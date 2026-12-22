@@ -118,7 +118,7 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		Dir   string `json:"dir"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || !validName(req.Name) {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()
@@ -159,7 +159,7 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 	nc := c.conns[fm.Node]
 	c.mu.Unlock()
 	if nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "that node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "checking", BytesTotal: fm.Bytes})
@@ -206,7 +206,7 @@ func (c *Controller) finishNodeAdopt(fm foundModel) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
 	defer cancel()
 	if err := c.waitNodeOp(ctx, fm.Node, "model.adopt", fm.Name, 6*time.Hour); err != nil {
-		c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "failed", Error: err.Error()})
+		c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "failed", Error: explainErr(err)})
 		return
 	}
 	c.mu.Lock()
@@ -236,14 +236,14 @@ func (c *Controller) handlePinModel(w http.ResponseWriter, r *http.Request) {
 		Pinned bool `json:"pinned"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	m.Pinned, m.PinnedAt = req.Pinned, nil

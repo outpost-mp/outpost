@@ -143,7 +143,7 @@ func (c *Controller) saveCadLocked(rec *CadRec) {
 	}
 	dir := filepath.Join(c.cadDir(), rec.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("3d model %s: %v", rec.ID, err)
+		log.Printf("3D model %s could not be made: %v", rec.ID, explainErr(err))
 		return
 	}
 	rec.Updated = time.Now()
@@ -526,7 +526,7 @@ func (c *Controller) startCad(rec *CadRec, job cadJob) {
 		case errors.Is(ctx.Err(), context.Canceled):
 			rec.Status, rec.Error = "stopped", ""
 		case err != nil:
-			rec.Status, rec.Error = "failed", err.Error()
+			rec.Status, rec.Error = "failed", explainErr(err)
 		default:
 			rec.Status = "done"
 		}
@@ -843,7 +843,7 @@ func (c *Controller) cadOr404(w http.ResponseWriter, r *http.Request) *CadRec {
 	rec := c.cad.recs[r.PathValue("id")]
 	c.cad.mu.Unlock()
 	if rec == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such 3D model"})
+		writeJSON(w, 404, map[string]string{"error": gone("3D model")})
 	}
 	return rec
 }
@@ -874,7 +874,7 @@ type cadNewReq struct {
 func (c *Controller) handleNewCad(w http.ResponseWriter, r *http.Request) {
 	var req cadNewReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	rec, code, err := c.newCad(c.me(r).ID, req)
@@ -934,7 +934,7 @@ func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {
 	c.cad.mu.Lock()
 	if rec.busy() {
 		c.cad.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model is still being worked on"})
+		writeJSON(w, 409, map[string]string{"error": "this model is still being downloaded, copied or checked: try again when that has finished"})
 		return
 	}
 	rec.Asks = append(rec.Asks, CadTurn{Text: strings.TrimSpace(req.Text), At: time.Now()})
@@ -957,13 +957,13 @@ func (c *Controller) handleCadParams(w http.ResponseWriter, r *http.Request) {
 		Values map[string]string `json:"values"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.cad.mu.Lock()
 	if rec.busy() {
 		c.cad.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model is still being worked on"})
+		writeJSON(w, 409, map[string]string{"error": "this model is still being downloaded, copied or checked: try again when that has finished"})
 		return
 	}
 	defs, err := cadOverrides(rec.Params, req.Values)
@@ -1022,12 +1022,12 @@ func (c *Controller) handleCadFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
 	media := map[string]string{"model.stl": "model/stl", "model.scad": "text/plain; charset=utf-8"}[name]
 	if media == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	b, err := os.ReadFile(filepath.Join(c.cadDir(), rec.ID, name))
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "not rendered yet"})
+		writeJSON(w, 404, map[string]string{"error": "it is not rendered yet: wait for it to finish"})
 		return
 	}
 	w.Header().Set("Content-Type", media)

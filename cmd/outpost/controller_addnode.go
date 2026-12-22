@@ -206,7 +206,7 @@ func (c *Controller) keepAddNodeCopy(p, newVersion string) {
 	}
 	if err != nil {
 		_ = os.RemoveAll(c.addNodeDir(p))
-		log.Printf("add node: could not keep v%s for %s: %v", Version, p, err)
+		log.Printf("add node: could not keep v%s for %s: %v", Version, p, explainErr(err))
 	}
 }
 
@@ -288,7 +288,7 @@ func (c *Controller) fetchAddNodeTag(ctx context.Context, plats []string) error 
 	}
 	sumAsset, ok := assets["SHA256SUMS"]
 	if !ok {
-		return errors.New("release " + tag + " has no SHA256SUMS file")
+		return errors.New("release " + tag + " has no SHA256SUMS file, so its files cannot be checked: pick another release")
 	}
 	sr, err := src.get(ctx, sumAsset.downloadURL(token != ""), "application/octet-stream", token)
 	if err != nil {

@@ -77,7 +77,7 @@ func (c *Controller) ensureToolArchive(ctx context.Context, tool, goos, goarch s
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("Chrome for Testing list: HTTP %d", resp.StatusCode)
+			return nil, fmt.Errorf("Chrome for Testing list: %s", httpSays(resp.StatusCode))
 		}
 		var doc struct {
 			Channels struct {
@@ -259,7 +259,7 @@ func (c *Controller) removeToolchainOn(id, tool string) error {
 func (c *Controller) handleRemoveToolchain(w http.ResponseWriter, r *http.Request) {
 	id, tool := r.PathValue("id"), r.PathValue("tool")
 	if installableTools[tool] == "" {
-		writeJSON(w, 400, map[string]string{"error": "unknown tool"})
+		writeJSON(w, 400, map[string]string{"error": "unknown tool: reload the page"})
 		return
 	}
 	if err := c.removeToolchainOn(id, tool); err != nil {

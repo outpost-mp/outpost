@@ -174,7 +174,7 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 		}
 	}
 	if err := c.sendChannels(ns, token, n); err != nil {
-		log.Printf("notification %q: %v", event, err)
+		log.Printf("notification %q was not sent; check the address under Settings → Display: %v", event, explainErr(err))
 	}
 }
 
@@ -212,7 +212,7 @@ func (c *Controller) post(u, token string, body any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	return nil
 }
@@ -222,7 +222,7 @@ func (c *Controller) post(u, token string, body any) error {
 func (c *Controller) sendNtfy(topicURL, token string, n Notification) error {
 	u, err := url.Parse(topicURL)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("bad topic URL")
+		return fmt.Errorf("bad topic address: it should look like https://ntfy.sh/my-topic")
 	}
 	topic := strings.Trim(u.Path, "/")
 	prefix := ""

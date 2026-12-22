@@ -26,7 +26,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 		var list []sshView
 		raw, err := c.getJSON("/api/ssh-servers", &list)
 		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return cliConnError
 		}
 		if cc.asJSON {
@@ -69,7 +69,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 	lc.http = &long
 	b, status, err := lc.do("POST", "/api/ssh-servers/"+url.PathEscape(pos[0])+"/run", strings.NewReader(string(body)), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -81,7 +81,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 	}
 	var res sshResult
 	if err := json.Unmarshal(b, &res); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	fmt.Fprint(out, res.Stdout)

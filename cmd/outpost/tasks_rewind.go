@@ -48,7 +48,7 @@ func (t *Task) rewindable(n int) bool {
 func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -56,11 +56,11 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 		FilesOnly bool `json:"files_only"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil || req.Round < 1 {
-		writeJSON(w, 400, map[string]string{"error": "bad request number"})
+		writeJSON(w, 400, map[string]string{"error": "that request number is not in this task: reload the page"})
 		return
 	}
 	if !t.idle() {
-		writeJSON(w, 409, map[string]string{"error": "wait until the task has stopped"})
+		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
 	if !t.rewindable(req.Round) {

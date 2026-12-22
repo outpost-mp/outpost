@@ -18,12 +18,12 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req projectReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	p.mu.Lock()

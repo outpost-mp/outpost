@@ -26,7 +26,7 @@ async function freshAddToken() {
         addToken = await post('/api/tokens');
         return `${st.node || 'A node'} joined with the last code. This is a new one.`;
       }
-    } catch (e) { if (e.message === 'login required') throw e; }
+    } catch (e) { if (e.message === SIGNED_OUT) throw e; }
   }
   addToken = await post('/api/tokens');
   return null;

@@ -96,7 +96,7 @@ func handlePreviewMermaid(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req struct {
@@ -104,7 +104,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		Content string `json:"content"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxRepoFileSize+4096)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	rel := readRel(req.Path)
@@ -113,7 +113,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if len(req.Content) > maxRepoFileSize {
-		writeJSON(w, 400, map[string]string{"error": "the file is too large"})
+		writeJSON(w, 400, map[string]string{"error": "the file is too large to open here: download it instead"})
 		return
 	}
 	select {
@@ -128,7 +128,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 	p.mu.Unlock()
 	fp, err := safeJoin(repo, rel)
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	_, statErr := os.Stat(fp)

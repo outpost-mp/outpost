@@ -51,7 +51,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	if !*noStdin && cliStdinPiped() {
 		b, err := io.ReadAll(io.LimitReader(cliStdin, cliMaxStdin+1))
 		if err != nil {
-			fmt.Fprintln(errOut, "error: reading input:", err)
+			fmt.Fprintln(errOut, "error: reading input:", explainErr(err))
 			return 2
 		}
 		if len(b) > cliMaxStdin {
@@ -80,7 +80,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", c.base+"/v1/chat/completions", bytes.NewReader(body))
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return 2
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
@@ -93,7 +93,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 			fmt.Fprintln(errOut, "timeout: no answer in", *timeout)
 			return cliTimeout
 		}
-		fmt.Fprintln(errOut, "error:", c.explain(err))
+		fmt.Fprintln(errOut, "error:", explainErr(c.explain(err)))
 		return cliConnError
 	}
 	defer resp.Body.Close()
@@ -108,7 +108,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	if cc.asJSON {
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return cliFailed
 		}
 		fmt.Fprintln(out, strings.TrimSpace(string(b)))
@@ -185,7 +185,7 @@ func readAskStream(r io.Reader, out, errOut io.Writer, think bool) error {
 		return err
 	}
 	if !done {
-		return errors.New("the answer stopped before it finished")
+		return errors.New("the answer stopped before it finished: ask again, and check the node on the Nodes page if it keeps happening")
 	}
 	return nil
 }

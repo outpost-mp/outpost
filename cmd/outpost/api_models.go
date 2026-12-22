@@ -372,7 +372,7 @@ func (c *Controller) apiPreload(ctx context.Context, model string, mayRemove boo
 	ok := c.modelServedLocked(model, time.Now())
 	c.mu.Unlock()
 	if !ok {
-		return 404, fmt.Errorf("no ready node has %s loaded", model)
+		return 404, fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model)
 	}
 	return 0, nil
 }

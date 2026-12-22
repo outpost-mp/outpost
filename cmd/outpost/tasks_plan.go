@@ -209,7 +209,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
 	}
 	if plan == nil {
-		c.failTask(t, fmt.Errorf("the planner did not produce a usable plan: %v", lastErr))
+		c.failTask(t, fmt.Errorf("the planner did not produce a usable plan: %v. Try again, describe the task in smaller steps, or pick a bigger planner", lastErr))
 		return
 	}
 	t.mu.Lock()
@@ -543,7 +543,7 @@ func (c *Controller) failTask(t *Task, err error) {
 		return
 	}
 	t.mu.Lock()
-	t.Error = err.Error()
+	t.Error = explainErr(err)
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "error", Text: err.Error()})
 	t.mu.Unlock()
 	t.setStatus("failed")

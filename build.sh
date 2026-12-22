@@ -61,6 +61,8 @@ restore() {
 # proto.go and the committed Windows resource file are put back on exit, whatever the build did to them.
 SAVE=$(mktemp -d "${TMPDIR:-/tmp}/outpost-build.XXXXXX")
 trap restore EXIT
+# dash does not run the EXIT trap when a signal ends the shell; an explicit exit from the signal trap does.
+trap 'exit 130' INT TERM HUP
 cp cmd/outpost/proto.go "$SAVE/proto.go"
 cp cmd/outpost/rsrc_windows_amd64.syso "$SAVE/syso"
 if [ -n "$OUTPOST_VERSION" ]; then

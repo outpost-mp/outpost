@@ -162,7 +162,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 			}
 			c.mu.Unlock()
 			if rel == nil {
-				lastErr = errors.New("no newer release for this node")
+				lastErr = errors.New("there is no newer release for this node's system")
 				continue
 			}
 			if err := c.startNodeUpdate(id); err != nil {
@@ -343,7 +343,7 @@ func (c *Controller) waitCanaryBack(id, version string) error {
 			return nil
 		}
 		if failed {
-			return errors.New(firstNonEmpty(failMsg, "the update failed"))
+			return errors.New(firstNonEmpty(failMsg, "the update failed: see the node's details for the reason"))
 		}
 		time.Sleep(rolloutPoll)
 	}
@@ -400,7 +400,7 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New("its model did not load again")
+			return errors.New("its model did not load again after the update: load it from the Nodes page, or roll the node back")
 		}
 		time.Sleep(rolloutPoll)
 	}

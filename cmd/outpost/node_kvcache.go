@@ -240,7 +240,7 @@ func (n *Node) kvWipeSession() {
 	n.kvMu.Lock()
 	defer n.kvMu.Unlock()
 	if err := os.RemoveAll(n.kvSessionDir()); err != nil {
-		log.Printf("chat caches: could not delete the session-only caches: %v", err)
+		log.Printf("chat caches: could not delete the session-only caches: %v", explainErr(err))
 	}
 }
 
@@ -446,7 +446,7 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 	for i := 0; i < parallel; i++ {
 		f, err := kvMemFile()
 		if err != nil {
-			log.Printf("chat caches are off for this load: %v", err)
+			log.Printf("chat caches are off for this load: %v", explainErr(err))
 			st.closeMem()
 			return nil
 		}
@@ -580,14 +580,14 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 	default:
 		if prev.owner != "" && prev.dirty && keep {
 			if err := l.n.kvSave(ctx, st, srv, slot, prev); err != nil {
-				log.Printf("chat cache %s… was not saved: %v", prev.owner[:8], err)
+				log.Printf("chat cache %s… was not saved: %v", prev.owner[:8], explainErr(err))
 			}
 		} else if prev.owner != "" && prev.dirty {
 			log.Printf("chat cache %s… was not kept: %s", prev.owner[:8], st.whyNot(prev.tokens))
 		}
 		if ref != nil {
 			if tokens, err := l.n.kvRestore(ctx, st, srv, slot, ref); err != nil {
-				log.Printf("chat cache %s… was not loaded: %v", ref.ID[:8], err)
+				log.Printf("chat cache %s… was not loaded: %v", ref.ID[:8], explainErr(err))
 			} else {
 				next.tokens = tokens
 			}
@@ -683,7 +683,7 @@ func (n *Node) kvBeforeStop(st *kvState, srv kvServer) {
 		// older chat caches make room.
 		s.rp = nil
 		if err := n.kvSave(ctx, st, srv, i, s); err != nil {
-			log.Printf("chat cache %s… was not saved before the unload: %v", s.owner[:8], err)
+			log.Printf("chat cache %s… was not saved before the unload: %v", s.owner[:8], explainErr(err))
 		}
 	}
 }

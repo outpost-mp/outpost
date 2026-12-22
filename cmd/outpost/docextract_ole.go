@@ -270,7 +270,7 @@ func docText(data []byte) (string, error) {
 	}
 	flags := le.Uint16(wd[0x0A:])
 	if flags&0x0100 != 0 {
-		return "", errors.New("the Word document is password protected")
+		return "", errors.New("the Word document is password protected: save a copy without the password and attach that")
 	}
 	if le.Uint16(wd[2:]) < 0xC0 { // nFib: Word 97 is 0xC1; Word 6 (101) and 95 (104) files have a different layout
 		return "", errors.New("Word documents older than Word 97 are not read; save it as .docx")
@@ -284,39 +284,39 @@ func docText(data []byte) (string, error) {
 	csw := int(le.Uint16(wd[p:]))
 	p += 2 + 2*csw
 	if p+2 > len(wd) {
-		return "", errors.New("the Word document's header is cut short")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	cslw := int(le.Uint16(wd[p:]))
 	p += 2 + 4*cslw
 	if p+2 > len(wd) {
-		return "", errors.New("the Word document's header is cut short")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	if int(le.Uint16(wd[p:])) <= 33 {
-		return "", errors.New("the Word document has no text table")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	p += 2 + 33*8
 	if p+8 > len(wd) {
-		return "", errors.New("the Word document's header is cut short")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	fcClx, lcbClx := int64(le.Uint32(wd[p:])), int64(le.Uint32(wd[p+4:]))
 	if fcClx+lcbClx > int64(len(table)) || lcbClx < 5 {
-		return "", errors.New("the Word document's text table is missing")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	clx := table[fcClx : fcClx+lcbClx]
 	// Clx: any number of Prc (0x01, int16 size, data), then one Pcdt (0x02, uint32 size, PlcPcd).
 	i := 0
 	for i < len(clx) && clx[i] == 0x01 {
 		if i+3 > len(clx) {
-			return "", errors.New("the Word document's text table is damaged")
+			return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 		}
 		size := int(int16(le.Uint16(clx[i+1:])))
 		if size < 0 { // the format allows 0 to 0x3FA2; a negative size would walk backwards, or in place, forever
-			return "", errors.New("the Word document's text table is damaged")
+			return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 		}
 		i += 3 + size
 	}
 	if i+5 > len(clx) || clx[i] != 0x02 {
-		return "", errors.New("the Word document's text table is damaged")
+		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	plc := clx[i+5:]
 	if n := int(le.Uint32(clx[i+1:])); n < len(plc) {
@@ -546,7 +546,7 @@ func xlsText(data []byte) (string, int, error) {
 	biffRecords(wb, 0, func(_ int, r biffRec) bool {
 		switch r.typ {
 		case 0x002F: // FILEPASS
-			bad = errors.New("the Excel workbook is password protected")
+			bad = errors.New("the Excel workbook is password protected: save a copy without the password and attach that")
 			return false
 		case 0x0809: // BOF
 			if len(r.data) >= 2 && le.Uint16(r.data) != 0x0600 {
@@ -580,7 +580,7 @@ func xlsText(data []byte) (string, int, error) {
 		return "", 0, bad
 	}
 	if len(sheets) == 0 {
-		return "", 0, errors.New("the workbook has no sheets")
+		return "", 0, errors.New("the workbook has no sheets to read")
 	}
 	num := func(v float64) string {
 		if v == math.Trunc(v) && math.Abs(v) < 1e15 {
@@ -745,7 +745,7 @@ func pptText(data []byte) (string, int, error) {
 		return "", 0, errors.New("not a PowerPoint 97-2003 file (no PowerPoint Document stream)")
 	}
 	if f.stream("EncryptedSummary") != nil {
-		return "", 0, errors.New("the PowerPoint file is password protected")
+		return "", 0, errors.New("the PowerPoint file is password protected: save a copy without the password and attach that")
 	}
 	le := binary.LittleEndian
 	var b strings.Builder

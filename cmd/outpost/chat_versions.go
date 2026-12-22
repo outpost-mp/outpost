@@ -88,11 +88,11 @@ func (ch *Chat) cutTail(i int) []ChatAlt {
 func (c *Controller) chatForChange(w http.ResponseWriter, r *http.Request, req any) *Chat {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return nil
 	}
 	if err := readJSONBody(w, r, req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return nil
 	}
 	return ch
@@ -120,11 +120,11 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case ch.Busy != "":
 		ch.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	case i < 0 || ch.Messages[i].Role != "user":
 		ch.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such message"})
+		writeJSON(w, 404, map[string]string{"error": gone("message")})
 		return
 	}
 	imgs, docs, replyTo := ch.Messages[i].Images, ch.Messages[i].Docs, ch.Messages[i].ReplyTo
@@ -154,11 +154,11 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 	switch {
 	case ch.Busy != "":
 		ch.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	case i < 1 || ch.Messages[i].Role != "assistant":
 		ch.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such answer"})
+		writeJSON(w, 404, map[string]string{"error": gone("answer")})
 		return
 	}
 	all := ch.cutTail(i)
@@ -186,11 +186,11 @@ func (c *Controller) handleChatVersion(w http.ResponseWriter, r *http.Request) {
 	defer ch.mu.Unlock()
 	i := ch.msgIndex(req.MsgID)
 	if ch.Busy != "" {
-		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	}
 	if i < 0 || req.Ver < 0 || req.Ver > len(ch.Messages[i].Alts) {
-		writeJSON(w, 404, map[string]string{"error": "no such version"})
+		writeJSON(w, 404, map[string]string{"error": gone("version")})
 		return
 	}
 	all := ch.cutTail(i)
@@ -221,7 +221,7 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	i := ch.msgIndex(req.MsgID)
 	if i < 0 {
 		ch.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such message"})
+		writeJSON(w, 404, map[string]string{"error": gone("message")})
 		return
 	}
 	now := time.Now()

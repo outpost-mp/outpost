@@ -84,17 +84,17 @@ func (c *Controller) anyVisionNode(pref string) bool {
 func (c *Controller) handleChatImage(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	raw, err := os.ReadFile(filepath.Join(ch.imagesDir(), filepath.Base(r.URL.Query().Get("name"))))
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such image"})
+		writeJSON(w, 404, map[string]string{"error": gone("image")})
 		return
 	}
 	media := http.DetectContentType(raw)
 	if _, ok := imageExt[media]; !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such image"})
+		writeJSON(w, 404, map[string]string{"error": gone("image")})
 		return
 	}
 	w.Header().Set("Content-Type", media)

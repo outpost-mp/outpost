@@ -436,7 +436,7 @@ func (c *Controller) startBenchmark(id string) error {
 	n := c.nodes[id]
 	if n == nil {
 		c.mu.Unlock()
-		return errors.New("no such node")
+		return errors.New(gone("node"))
 	}
 	c.reserved[id] = exclusive
 	n.Benching = true
@@ -542,7 +542,7 @@ func (c *Controller) handleGPURecheck(w http.ResponseWriter, r *http.Request) {
 	nc := c.conns[r.PathValue("id")]
 	c.mu.Unlock()
 	if nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "The node is offline."})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	if err := nc.send("gpu.recheck", struct{}{}); err != nil {
@@ -568,7 +568,7 @@ func (c *Controller) handleSetModelTier(w http.ResponseWriter, r *http.Request) 
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	m.Tier = strings.ToLower(req.Tier)
@@ -585,7 +585,7 @@ func (c *Controller) handleSetDifficulty(w http.ResponseWriter, r *http.Request)
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	t.mu.Lock()
@@ -612,7 +612,7 @@ func (c *Controller) handleSetDifficulty(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if !found {
-		writeJSON(w, 404, map[string]string{"error": "no such subtask"})
+		writeJSON(w, 404, map[string]string{"error": gone("subtask")})
 		return
 	}
 	t.saveLocked()

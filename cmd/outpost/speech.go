@@ -172,7 +172,7 @@ func (c *Controller) handleSpeechTranscribe(w http.ResponseWriter, r *http.Reque
 		Audio string `json:"audio"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, speechBodyMax)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "the audio could not be read (too large or not JSON)"})
+		writeJSON(w, 400, map[string]string{"error": "the audio could not be read (it may be too large): record a shorter piece"})
 		return
 	}
 	data := req.Audio
@@ -183,7 +183,7 @@ func (c *Controller) handleSpeechTranscribe(w http.ResponseWriter, r *http.Reque
 	}
 	wav, err := base64.StdEncoding.DecodeString(data)
 	if err != nil || len(wav) == 0 {
-		writeJSON(w, 400, map[string]string{"error": "the audio could not be read"})
+		writeJSON(w, 400, map[string]string{"error": "the audio could not be read: record it again"})
 		return
 	}
 	secs, err := parseWAV(wav)

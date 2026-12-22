@@ -137,7 +137,7 @@ func (c *Controller) handleNodeEvents(w http.ResponseWriter, r *http.Request) {
 	_, ok := c.nodes[id]
 	c.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	e := c.nodeEventsStore()

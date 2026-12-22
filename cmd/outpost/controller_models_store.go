@@ -178,11 +178,11 @@ func hfTree(ctx context.Context, base, repo, token string) ([]hfTreeEntry, error
 		return nil, fmt.Errorf("%s refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), repo, resp.Status)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: %s for %s", srcName(base), resp.Status, repo)
+		return nil, fmt.Errorf("%s: %s for %s", srcName(base), httpSays(resp.StatusCode), repo)
 	}
 	var tree []hfTreeEntry
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
-		return nil, errors.New(srcName(base) + ": unexpected answer")
+		return nil, errors.New(srcName(base) + " gave an answer Outpost cannot read: try again later")
 	}
 	return tree, nil
 }
@@ -228,7 +228,7 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 		return // deleted or switched while resolving
 	}
 	if err != nil {
-		m.Status, m.Error = "failed", err.Error()
+		m.Status, m.Error = "failed", explainErr(err)
 	} else {
 		m.Files, m.BytesTotal, m.BytesDone, m.Status = files, total, 0, "ready"
 		if folder {
@@ -290,7 +290,7 @@ func (c *Controller) unstoreModel(name string) error {
 	m, ok := c.models[name]
 	if !ok || m.Storage == "direct" {
 		c.mu.Unlock()
-		return errors.New("that model is not stored on the controller")
+		return errors.New("that model is not stored on the controller, so there is nothing to remove here")
 	}
 	if m.Share != "" {
 		c.mu.Unlock()
@@ -391,7 +391,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	}
 	if push && (nc == nil || c.pipelines[id] != nil) {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "that node is busy or offline"})
+		writeJSON(w, 409, map[string]string{"error": "that node is busy or offline: try again when it is idle, or pick another"})
 		return
 	}
 	// Checked and marked under one lock, so two clicks cannot start two releases.
@@ -438,8 +438,8 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		defer end()
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: name, State: "downloading", BytesTotal: totalBytes(files)})
 		fail := func(err error) {
-			log.Printf("release %s to node %s failed: %v (the controller keeps its copy)", name, id, err)
-			c.setNodeOp(id, OpStatus{Op: "model.push", Target: name, State: "failed", Error: err.Error()})
+			log.Printf("release %s to node %s failed: %v (the controller keeps its copy)", name, id, explainErr(err))
+			c.setNodeOp(id, OpStatus{Op: "model.push", Target: name, State: "failed", Error: explainErr(err)})
 		}
 		if err := nc.send("model.push", ModelPush{Name: name, Files: files}); err != nil {
 			fail(err)
@@ -450,7 +450,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !c.nodeHasModel(id, name) {
-			fail(errors.New("the node did not report the model after copying"))
+			fail(errors.New("the node did not report the model after copying: check its free disk space and logs, then try again"))
 			return
 		}
 		// The node has it: it is free for other work while nodes that started copying it from the controller

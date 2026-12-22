@@ -173,8 +173,8 @@ func TestBackupHeaderIsChecked(t *testing.T) {
 		"cut in the header":    {change(func(b []byte) []byte { return b[:iterAt] }), "not an Outpost backup"},
 		"empty":                {change(func(b []byte) []byte { return nil }), "not an Outpost backup"},
 		// The count comes from the file: too low is a weakened key, too high ties up the CPU for minutes.
-		"999 rounds":           {iter(999), "unsupported backup header"},
-		"5000001 rounds":       {iter(5_000_001), "unsupported backup header"},
+		"999 rounds":           {iter(999), "a header this version cannot read"},
+		"5000001 rounds":       {iter(5_000_001), "a header this version cannot read"},
 		"1000 rounds":          {iter(1000), ErrBadBackup.Error()}, // allowed, but not this file's key
 		"cut before any chunk": {change(func(b []byte) []byte { return b[:iterAt+4] }), ErrBadBackup.Error()},
 		"cut inside a length":  {change(func(b []byte) []byte { return b[:iterAt+6] }), ErrBadBackup.Error()},

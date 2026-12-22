@@ -27,16 +27,30 @@ func hubController(t *testing.T) (*Controller, string) {
 }
 
 // connectAndDrop connects as node n1, runs before (which may send messages),
-// then drops the connection and waits until the controller has noticed.
+// then drops the connection and waits until the controller's handler for it has
+// returned: its last act is to record the drop in the data folder, which must
+// not happen while the test's folder is being removed.
 func connectAndDrop(t *testing.T, c *Controller, key string, before func(conn *websocket.Conn), code websocket.StatusCode) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(c.handleNodeWS))
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		c.handleNodeWS(w, r)
+	}))
 	defer srv.Close()
 	ctx := context.Background()
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + key}}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { // also when a check in between stops the test
+		conn.CloseNow()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Error("the controller did not finish with the dropped connection")
+		}
+	}()
 	send := func(typ string, body any) {
 		b, err := newEnvelope(typ, body)
 		if err != nil {
@@ -58,18 +72,6 @@ func connectAndDrop(t *testing.T, c *Controller, key string, before func(conn *w
 	} else {
 		conn.CloseNow()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		c.mu.Lock()
-		gone := c.conns["n1"] == nil
-		c.mu.Unlock()
-		if gone {
-			time.Sleep(50 * time.Millisecond) // the deferred health record runs right after
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("controller did not notice the disconnect")
 }
 
 func healthScore(c *Controller) int {

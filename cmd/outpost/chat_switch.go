@@ -833,7 +833,7 @@ func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) erro
 		nc := c.conns[plan.Node]
 		c.mu.Unlock()
 		if nc == nil {
-			return errors.New("node is offline")
+			return errors.New(msgNodeOffline)
 		}
 		if err := nc.send("model.remove", ModelRemove{Name: r.Name}); err != nil {
 			return err
@@ -854,7 +854,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 		ID     string `json:"id"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	action := req.Action
@@ -887,7 +887,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	ans := c.chatSw.prompts[id]
 	c.chatSw.mu.Unlock()
 	if ans == nil {
-		writeJSON(w, 409, map[string]string{"error": "nothing to answer (it may have timed out)"})
+		writeJSON(w, 409, map[string]string{"error": "nothing is waiting for an answer: it may have timed out, so ask again"})
 		return
 	}
 	select {

@@ -283,8 +283,8 @@ $('bk-download').onclick = async () => {
   if (passphrase.length < 8) return toast('The passphrase needs 8 or more characters');
   $('bk-download').disabled = true; toast('Building the backup…', 8000);
   try {
-    const r = await fetch('/api/backup', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase, include_large: $('bk-large').checked }) });
-    if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+    const r = await send('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase, include_large: $('bk-large').checked }) });
+    if (!r.ok) throw new Error(failText(r, await r.json().catch(() => null)));
     const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
     a.download = (r.headers.get('Content-Disposition') || '').split('filename=')[1]?.replace(/"/g, '') || 'outpost-backup.opb'; a.click(); $('bk-pass').value = ''; toast('Backup downloaded');
   } catch (e) { toast(e.message); } finally { $('bk-download').disabled = false; }

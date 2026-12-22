@@ -225,7 +225,7 @@ func (n *oauthNet) allow(ip net.IP) bool {
 func oauthURL(raw string, reach oauthReach) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
-		return nil, errors.New("the server gave an address Outpost cannot use")
+		return nil, errors.New("the server gave an address Outpost cannot use: ask whoever runs the server")
 	}
 	switch {
 	case u.Scheme == "https":
@@ -528,7 +528,7 @@ func oauthRegister(ctx context.Context, hc *http.Client, plan *oauthPlan, redire
 		Method   string `json:"token_endpoint_auth_method"`
 	}
 	if resp.StatusCode/100 != 2 || json.Unmarshal(raw, &rr) != nil || rr.ClientID == "" || len(rr.ClientID) > 1024 || len(rr.Secret) > 1024 {
-		return "", "", "", fmt.Errorf("the sign-in service would not register Outpost (HTTP %d)", resp.StatusCode)
+		return "", "", "", fmt.Errorf("the sign-in service would not register Outpost: %s", httpSays(resp.StatusCode))
 	}
 	return rr.ClientID, rr.Secret, oauthMethod(rr.Method, rr.Secret, plan.authMethods), nil
 }
@@ -617,11 +617,11 @@ func oauthTokenCall(ctx context.Context, hc *http.Client, endpoint string, form 
 		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
 			return nil, &oauthRefused{code: clipAudit(er.Error, 60), status: resp.StatusCode}
 		}
-		return nil, fmt.Errorf("the sign-in service answered HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("the sign-in service answered %s", httpSays(resp.StatusCode))
 	}
 	var t oauthTokens
 	if json.Unmarshal(raw, &t) != nil || !tokenOK(t.Access) || (t.Refresh != "" && !tokenOK(t.Refresh)) {
-		return nil, errors.New("the sign-in service's answer holds no usable token")
+		return nil, errors.New("the sign-in service's answer holds no usable token: sign in again, and ask whoever runs the server if it repeats")
 	}
 	if t.Type != "" && !strings.EqualFold(t.Type, "bearer") {
 		return nil, fmt.Errorf("the sign-in service issued a %q token; Outpost only uses Bearer tokens", clipAudit(t.Type, 30))
@@ -665,7 +665,7 @@ func randToken() string {
 func oauthRedirectFor(r *http.Request) (string, error) {
 	u, err := url.Parse("https://" + r.Host)
 	if err != nil || r.Host == "" || u.Host != r.Host || u.Path != "" || u.User != nil {
-		return "", errors.New("the controller's own address could not be read from the request")
+		return "", errors.New("the controller's own address could not be read from the request: open the web UI by its address and try again")
 	}
 	return "https://" + r.Host + oauthCallbackPath, nil
 }
@@ -680,7 +680,7 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 	id := r.PathValue("id")
 	x := c.connByID(id)
 	if x == nil {
-		fail(404, "no such connector")
+		fail(404, gone("connector"))
 		return
 	}
 	redirect, err := oauthRedirectFor(r)
@@ -930,7 +930,7 @@ func (c *Controller) handleConnOAuthSignOut(w http.ResponseWriter, r *http.Reque
 	err := c.connSaveLocked()
 	c.conn.mu.Unlock()
 	if name == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
 	if err != nil {
@@ -941,7 +941,7 @@ func (c *Controller) handleConnOAuthSignOut(w http.ResponseWriter, r *http.Reque
 	c.refreshConnector(r.Context(), id)
 	x := c.connByID(id)
 	if x == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
 	writeJSON(w, 200, viewOf(x))
@@ -1001,7 +1001,7 @@ func (c *Controller) connBearer(id, forURL string) func(ctx context.Context, sta
 			return "", nil
 		}
 		if x.URL != forURL {
-			return "", errors.New("the connector's address changed; try again")
+			return "", errors.New("the connector's address changed: sign in to it again")
 		}
 		o := x.OAuth
 		tok, err := c.decrypt(o.AccessEnc)

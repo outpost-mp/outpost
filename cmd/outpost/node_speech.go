@@ -118,7 +118,7 @@ func speechRequest(ctx context.Context, port int, key, model, wavB64 string) (st
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Choices) == 0 {
-		return "", errf("internal", true, "unreadable answer from the speech server")
+		return "", errf("internal", true, "the speech model gave an answer that cannot be read: try again")
 	}
 	return cleanASR(r.Choices[0].Message.Content), nil
 }

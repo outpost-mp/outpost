@@ -112,9 +112,9 @@ async function taskPost(url, body) {
     const fd = new FormData();
     fd.append('payload', JSON.stringify(body));
     ntFiles.forEach((f) => fd.append('files', f, f.name));
-    const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', body: fd });
+    const resp = await send(url, { method: 'POST', body: fd });
     r = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(r.error || resp.statusText);
+    if (!resp.ok) throw new Error(failText(resp, r));
   } else r = await post(url, body);
   ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); chatImg.clear();
   return r;

@@ -282,7 +282,7 @@ async function waitControllerBack(version, word, done) {
   }
   ctlUpdating = false;
   if (done) done();
-  toast(`The controller did not come back on the ${word === 'rollback' ? 'old' : 'new'} version; check journalctl -u outpost-controller`, 6000);
+  toast(`The controller did not come back on the ${word === 'rollback' ? 'old' : 'new'} version yet. Reload this page in a minute. If it still does not answer, look at its log on that machine: journalctl -u outpost-controller`, 6000);
 }
 async function restartHoldAction(action) {
   if (action === 'now') {
@@ -320,10 +320,10 @@ function uploadRelease(f, onProgress) {
     x.withCredentials = true;
     x.setRequestHeader('X-Filename', f.name);
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round(100 * e.loaded / e.total)); };
-    x.onerror = () => reject(new Error('network error'));
+    x.onerror = () => reject(new Error(NO_ANSWER));
     x.onload = () => {
       let body = {}; try { body = JSON.parse(x.responseText); } catch (e) {}
-      x.status >= 200 && x.status < 300 ? resolve(body) : reject(new Error(body.error || x.statusText || 'upload failed'));
+      x.status >= 200 && x.status < 300 ? resolve(body) : reject(new Error(failText(x, body)));
     };
     x.send(f);
   });

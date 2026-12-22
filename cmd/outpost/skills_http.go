@@ -79,7 +79,7 @@ func (c *Controller) handleGetSkill(w http.ResponseWriter, r *http.Request) {
 	uid := c.me(r).ID
 	s := c.skillFor(uid, r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such skill"})
+		writeJSON(w, 404, map[string]string{"error": gone("skill")})
 		return
 	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("v"))
@@ -132,7 +132,7 @@ func (c *Controller) handleEditSkill(w http.ResponseWriter, r *http.Request) {
 	s := c.skillFor(me.ID, id)
 	switch {
 	case s == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such skill"})
+		writeJSON(w, 404, map[string]string{"error": gone("skill")})
 		return
 	case s.Builtin || !owns(me.ID, s.Owner):
 		writeJSON(w, 403, map[string]string{"error": errSkillNotYours.Error()})
@@ -175,7 +175,7 @@ func (c *Controller) handleEditSkill(w http.ResponseWriter, r *http.Request) {
 		f[skillMDName] = setSkillName(f[skillMDName], name)
 		files, source = f, "renamed from "+s.Name
 	case files == nil:
-		writeJSON(w, 400, map[string]string{"error": "nothing to change"})
+		writeJSON(w, 400, map[string]string{"error": "nothing to change: the request names no setting"})
 		return
 	}
 	out, warn, err := c.saveSkillVersion(me.ID, id, files, source, outside)
@@ -192,12 +192,12 @@ func (c *Controller) handleSkillEnabled(w http.ResponseWriter, r *http.Request) 
 		On bool `json:"on"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	s := c.skillFor(uid, r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such skill"})
+		writeJSON(w, 404, map[string]string{"error": gone("skill")})
 		return
 	}
 	c.setSkillOff(uid, s.ID, !req.On)
@@ -234,7 +234,7 @@ func (c *Controller) handleDownloadSkill(w http.ResponseWriter, r *http.Request)
 	uid := c.me(r).ID
 	s := c.skillFor(uid, r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such skill"})
+		writeJSON(w, 404, map[string]string{"error": gone("skill")})
 		return
 	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("v"))
@@ -285,7 +285,7 @@ func (c *Controller) handleUploadSkill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s := c.skillFor(uid, replace); s == nil || s.Builtin || !owns(uid, s.Owner) {
-			writeJSON(w, 404, map[string]string{"error": "no such skill of yours"})
+			writeJSON(w, 404, map[string]string{"error": gone("skill of yours")})
 			return
 		}
 	}

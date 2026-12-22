@@ -81,7 +81,7 @@ func (c *Controller) startEverything() (nodes int, controller bool, canary strin
 	c.mu.Lock()
 	if c.everything.running() || c.restartHold.active() {
 		c.mu.Unlock()
-		return 0, false, "", errors.New("an update is already running")
+		return 0, false, "", errors.New("an update is already running: wait for it to finish")
 	}
 	var ids []string
 	for id, n := range c.nodes {

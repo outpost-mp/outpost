@@ -108,7 +108,7 @@ func (l *llamaMgr) yieldObserve(util []int, now time.Time) {
 			l.yieldMu.Lock()
 			l.yield.yielding = false // could not unload now; look again
 			l.yieldMu.Unlock()
-			log.Printf("gpu yield: %v", err)
+			log.Printf("making room for another program on the GPU did not work: %v", explainErr(err))
 		}
 	case yieldReload:
 		go func() {

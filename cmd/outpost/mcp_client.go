@@ -156,7 +156,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 		return nil, fmt.Errorf("the server refused the request (HTTP %d): check the header", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("the server answered HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("the server answered %s", httpSays(resp.StatusCode))
 	}
 	if !wantID {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -168,7 +168,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	} else {
 		raw, err = io.ReadAll(io.LimitReader(resp.Body, mcpClientMaxReply+1))
 		if err == nil && len(raw) > mcpClientMaxReply {
-			err = errors.New("the server's reply is larger than 2 MB")
+			err = errors.New("the server's reply is larger than 2 MB: ask for less at a time")
 		}
 	}
 	if err != nil {
@@ -179,7 +179,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 		Error  *rpcErr         `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &rr); err != nil {
-		return nil, errors.New("the server's reply is not JSON-RPC")
+		return nil, errors.New("the server's reply is not MCP: check the address, which often ends in /mcp")
 	}
 	if rr.Error != nil {
 		return nil, fmt.Errorf("%s (code %d)", rr.Error.Message, rr.Error.Code)
@@ -187,7 +187,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	return rr.Result, nil
 }
 
-var errMCPSessionGone = errors.New("the server forgot the session")
+var errMCPSessionGone = errors.New("the server forgot the session: try again")
 
 // readSSEReply returns the data of the event that answers request id.
 func readSSEReply(r io.Reader, id int) ([]byte, error) {
@@ -225,7 +225,7 @@ func readSSEReply(r io.Reader, id int) ([]byte, error) {
 	if sc.Err() != nil {
 		return nil, errors.New("the server's reply is larger than 2 MB or was cut off")
 	}
-	return nil, errors.New("the server's event stream ended without an answer")
+	return nil, errors.New("the server's event stream ended without an answer: try again")
 }
 
 func (m *mcpClient) initialize(ctx context.Context) error {
@@ -303,7 +303,7 @@ func (m *mcpClient) listTools(ctx context.Context) ([]mcpToolInfo, error) {
 			NextCursor string `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(res, &tr); err != nil {
-			return nil, errors.New("the server's tool list could not be read")
+			return nil, errors.New("the server's tool list could not be read: check that the address is an MCP server")
 		}
 		for _, t := range tr.Tools {
 			if t.Name != "" && len(out) < mcpClientMaxTools {
@@ -335,7 +335,7 @@ func (m *mcpClient) callTool(ctx context.Context, name string, args map[string]a
 		IsError bool `json:"isError"`
 	}
 	if err := json.Unmarshal(res, &cr); err != nil {
-		return "", false, errors.New("the tool's result could not be read")
+		return "", false, errors.New("the tool's result could not be read: try again, and tell whoever runs the server if it repeats")
 	}
 	var sb strings.Builder
 	dropped := 0

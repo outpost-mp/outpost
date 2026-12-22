@@ -215,7 +215,7 @@ func (n *Node) fetchPyLibs() {
 		if errors.As(err, &skip) {
 			return // not an event worth a log line each time
 		}
-		log.Printf("Excel and Word packages for Run code were not fetched: %v", err)
+		log.Printf("Excel and Word packages for Run code were not fetched: %v", explainErr(err))
 		return
 	}
 	log.Printf("Excel and Word packages for Run code are ready (%s)", strings.Join(pyLibPins, ", "))

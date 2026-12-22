@@ -33,7 +33,7 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 		}
 		if f.Blob {
 			if blobs += f.Bytes; blobs > maxJobFiles {
-				return errf("too_large", false, "input files exceed %d bytes", int64(maxJobFiles))
+				return errf("too_large", false, "the input files are larger than %d bytes together: remove big files from the project or task", int64(maxJobFiles))
 			}
 			if free := diskFree(dir); free > 0 && uint64(f.Bytes) > free {
 				return errf("disk_full", true, "not enough disk space for %s", f.Path)
@@ -50,7 +50,7 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 		}
 		sum := sha256.Sum256(data)
 		if f.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256) {
-			return errf("checksum_mismatch", true, "file %s failed sha256 check", f.Path)
+			return errf("checksum_mismatch", true, "file %s arrived damaged (its SHA-256 differs): try again", f.Path)
 		}
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			return errf("disk_full", true, "%v", err)
@@ -87,7 +87,7 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 					return out, errf("collect_too_large", false, "%s is %d bytes and this node is not sharing files (peer server is off)", rel, info.Size())
 				}
 				if blobs += info.Size(); blobs > maxJobFiles {
-					return out, errf("collect_too_large", false, "collected files exceed %d bytes", int64(maxJobFiles))
+					return out, errf("collect_too_large", false, "the files to bring back are larger than %d bytes together: make the artifact patterns narrower", int64(maxJobFiles))
 				}
 				sum, err := hashFile(m)
 				if err != nil {
@@ -104,7 +104,7 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 				continue
 			}
 			if inline += info.Size(); inline > collectCap {
-				return out, errf("collect_too_large", false, "small collected files exceed %d bytes", collectCap)
+				return out, errf("collect_too_large", false, "the small files to bring back are larger than %d bytes together: make the artifact patterns narrower", collectCap)
 			}
 			data, err := os.ReadFile(m)
 			if err != nil {

@@ -103,7 +103,7 @@ func xlsbText(data []byte) (string, int, error) {
 		return true
 	})
 	if len(sheets) == 0 {
-		return "", 0, errors.New("the workbook has no sheets")
+		return "", 0, errors.New("the workbook has no sheets to read")
 	}
 	var shared []string
 	if part, err := zipPart(zr, "xl/sharedStrings.bin"); err == nil {

@@ -138,7 +138,7 @@ func (t *trayApp) control() (*controlFile, error) {
 	}
 	var cf controlFile
 	if err := json.Unmarshal(b, &cf); err != nil || cf.Port == 0 {
-		return nil, errors.New("bad control file")
+		return nil, errors.New("the control file of the node could not be read: restart the node")
 	}
 	return &cf, nil
 }
@@ -163,7 +163,7 @@ func (t *trayApp) call(method, path string) (*controlStatus, error) {
 		if json.NewDecoder(resp.Body).Decode(&e) == nil && e.Error != "" {
 			return nil, fmt.Errorf("node said %s: %s", resp.Status, e.Error)
 		}
-		return nil, fmt.Errorf("node said %s", resp.Status)
+		return nil, fmt.Errorf("the node answered %s", httpSays(resp.StatusCode))
 	}
 	var st controlStatus
 	if path == "/quit" {
@@ -328,7 +328,7 @@ func (t *trayApp) setWorkMode(path string) {
 	}
 	nst, err := t.call("POST", path)
 	if err != nil {
-		log.Printf("tray: %s: %v", path, err)
+		log.Printf("tray: %s: %v", path, explainErr(err))
 		return
 	}
 	t.mu.Lock()
@@ -356,7 +356,7 @@ func unloadItemState(st *controlStatus) (string, bool) {
 func (t *trayApp) unload() {
 	nst, err := t.call("POST", "/unload")
 	if err != nil {
-		log.Printf("tray: unload: %v", err)
+		log.Printf("tray: unload: %v", explainErr(err))
 		return
 	}
 	t.mu.Lock()
@@ -375,7 +375,7 @@ func (t *trayApp) openJoin() {
 	req.Header.Set("X-Outpost-Token", cf.Token)
 	resp, err := t.client.Do(req)
 	if err != nil {
-		log.Printf("tray: join link: %v", err)
+		log.Printf("tray: join link: %v", explainErr(err))
 		return
 	}
 	defer resp.Body.Close()
@@ -398,7 +398,7 @@ func (t *trayApp) startNode() {
 		start = startNodeService // the Windows service, after Quit stopped it
 	}
 	if err := start(t.dataDir); err != nil {
-		log.Printf("tray: starting the node: %v", err)
+		log.Printf("tray: starting the node: %v", explainErr(err))
 	}
 	t.render(nil)
 }
@@ -408,7 +408,7 @@ func (t *trayApp) quit() {
 	t.quitting = true
 	t.mu.Unlock()
 	if _, err := t.call("POST", "/quit"); err != nil {
-		log.Printf("tray: quit: %v", err)
+		log.Printf("tray: quit: %v", explainErr(err))
 	}
 	trayQuitUI()
 }

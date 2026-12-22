@@ -77,7 +77,7 @@ func (c *Controller) handleUploadRelease(w http.ResponseWriter, r *http.Request)
 	_, err = io.Copy(tmp, http.MaxBytesReader(w, r.Body, maxUploadBytes))
 	tmp.Close()
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "upload failed: " + err.Error()})
+		writeJSON(w, 400, map[string]string{"error": "the upload failed: " + err.Error()})
 		return
 	}
 	rel, err := c.installRelease(tmp.Name(), filepath.Base(r.Header.Get("X-Filename")))
@@ -127,7 +127,7 @@ func (c *Controller) handleDeleteRelease(w http.ResponseWriter, r *http.Request)
 	delete(c.releases, p)
 	c.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such release"})
+		writeJSON(w, 404, map[string]string{"error": gone("release")})
 		return
 	}
 	_ = os.RemoveAll(filepath.Dir(c.releasePath(p)))
@@ -180,16 +180,16 @@ func (c *Controller) startNodeUpdate(id string) error {
 	nc := c.conns[id]
 	if !ok || nc == nil {
 		c.mu.Unlock()
-		return errors.New("node is offline")
+		return errors.New(msgNodeOffline)
 	}
 	rel := c.updateCandidateLocked(n)
 	if rel == nil {
 		c.mu.Unlock()
-		return errors.New("no newer release uploaded for this node's platform")
+		return errors.New("no newer release is uploaded for this node's system: check for updates or upload one on the Nodes page (Details in the update bar)")
 	}
 	if c.runningLocked(id) > 0 {
 		c.mu.Unlock()
-		return errors.New("node has running jobs; try again when it is idle")
+		return errors.New("the node has running jobs: try again when it is idle, or pause it first so that no new ones start")
 	}
 	if probs := updatePreflight(n.Hello, rel); len(probs) > 0 {
 		c.mu.Unlock()
@@ -316,11 +316,11 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	switch {
 	case nc == nil:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 	case to == "":
 		writeJSON(w, 409, map[string]string{"error": "this node has no older version to roll back to"})
 	case running > 0:
-		writeJSON(w, 409, map[string]string{"error": "node has running jobs; try again when it is idle"})
+		writeJSON(w, 409, map[string]string{"error": "the node has running jobs: try again when it is idle, or pause it first so that no new ones start"})
 	default:
 		log.Printf("node %s: rollback to %s requested", id, to)
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
@@ -334,7 +334,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Request) {
 	to := previousVersion(c.agentDir())
 	if to == "" {
-		writeJSON(w, 409, map[string]string{"error": "no older controller version is installed"})
+		writeJSON(w, 409, map[string]string{"error": "no older controller version is kept on this machine, so there is nothing to go back to"})
 		return
 	}
 	target, err := prepareRollback(c.agentDir(), to)
@@ -366,7 +366,7 @@ func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	if nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	log.Printf("node %s: restart requested", id)
@@ -401,7 +401,7 @@ func (c *Controller) handlePauseNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req NodePause
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Mode != "drain" && req.Mode != "now" && req.Mode != "resume" {
@@ -418,7 +418,7 @@ func (c *Controller) handlePauseNode(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	switch {
 	case nc == nil:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case !has:
 		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that can only be paused from its tray icon; update it first"})

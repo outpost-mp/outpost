@@ -142,7 +142,7 @@ func validUserName(n string) error {
 	}
 	for _, r := range n {
 		if r < 32 || strings.ContainsRune("<>\"'&/\\", r) {
-			return errors.New("that name has a character that is not allowed")
+			return errors.New("that name has a character that is not allowed: use letters, digits, spaces, dots, dashes and underscores")
 		}
 	}
 	return nil
@@ -242,7 +242,7 @@ func (c *Controller) tokenUserLocked(t *apiToken) *User {
 func (c *Controller) authAdmin(h http.HandlerFunc) http.HandlerFunc {
 	return c.authSession(func(w http.ResponseWriter, r *http.Request) {
 		if !c.me(r).isAdmin() {
-			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
 			return
 		}
 		h(w, r)
@@ -305,7 +305,7 @@ func (c *Controller) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Role string `json:"role"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
@@ -345,14 +345,14 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		Paid     *bool   `json:"paid"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	u := c.userByIDLocked(r.PathValue("id"))
 	if u == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such user"})
+		writeJSON(w, 404, map[string]string{"error": gone("user")})
 		return
 	}
 	was := *u
@@ -402,7 +402,7 @@ func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	u := c.userByIDLocked(r.PathValue("id"))
 	if u == nil {
 		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such user"})
+		writeJSON(w, 404, map[string]string{"error": gone("user")})
 		return
 	}
 	u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
@@ -451,7 +451,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 		Password string `json:"password"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if err := validNewPassword(req.Password); err != nil {

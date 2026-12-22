@@ -175,7 +175,7 @@ func (c *Controller) settledSaveLocked() {
 	b, _ := json.MarshalIndent(&c.rtCache.st, "", "  ")
 	_ = os.MkdirAll(c.runtimeDir(), 0o755)
 	if err := writeFileAtomic(c.settledPath(), b, 0o644); err != nil {
-		log.Printf("settled llama.cpp build: not saved: %v", err)
+		log.Printf("settled llama.cpp build: not saved: %v", explainErr(err))
 	}
 }
 
@@ -493,7 +493,7 @@ func (c *Controller) settledAction(action string) error {
 		}
 		st.settle(time.Now())
 	default:
-		return fmt.Errorf("unknown action")
+		return fmt.Errorf("unknown action: reload the page, or check the API call against the docs")
 	}
 	c.settledSaveLocked()
 	return nil

@@ -73,7 +73,7 @@ func (c *Controller) handleImageModels(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleImageAccept(w http.ResponseWriter, r *http.Request) {
 	d := imageModel(r.PathValue("id"))
 	if d == nil {
-		writeJSON(w, 404, map[string]string{"error": "unknown model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	c.gens.mu.Lock()
@@ -89,7 +89,7 @@ func (c *Controller) handleImageAccept(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleImageInstall(w http.ResponseWriter, r *http.Request) {
 	d := imageModel(r.PathValue("id"))
 	if d == nil {
-		writeJSON(w, 404, map[string]string{"error": "unknown model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	var req struct {
@@ -100,12 +100,12 @@ func (c *Controller) handleImageInstall(w http.ResponseWriter, r *http.Request) 
 	online := c.conns[req.Node] != nil
 	c.mu.Unlock()
 	if !online {
-		writeJSON(w, 409, map[string]string{"error": "that node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	go func() {
 		if err := c.ensureSDOnNode(context.Background(), req.Node, d); err != nil {
-			c.setNodeOp(req.Node, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "failed", Error: err.Error()})
+			c.setNodeOp(req.Node, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "failed", Error: explainErr(err)})
 		}
 	}()
 	writeJSON(w, 202, map[string]bool{"ok": true})
@@ -120,7 +120,7 @@ func (c *Controller) handleImageSettings(w http.ResponseWriter, r *http.Request)
 			PauseForTasks *bool `json:"pause_for_tasks"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "bad request"})
+			writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 			return
 		}
 		if (req.RetentionDays != nil && (*req.RetentionDays < 0 || *req.RetentionDays > 3650)) || (req.MaxGB != nil && (*req.MaxGB < 0 || *req.MaxGB > 100000)) {
@@ -187,7 +187,7 @@ func (c *Controller) handleListGens(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCreateGen(w http.ResponseWriter, r *http.Request) {
 	var req GenRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	req.Owner = c.me(r).ID
@@ -205,7 +205,7 @@ func (c *Controller) genOr404(w http.ResponseWriter, r *http.Request) *GenRec {
 	rec := c.gens.recs[id]
 	c.gens.mu.Unlock()
 	if rec == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such generation"})
+		writeJSON(w, 404, map[string]string{"error": gone("generation")})
 	}
 	return rec
 }
@@ -228,7 +228,7 @@ func (c *Controller) handleGenFile(w http.ResponseWriter, r *http.Request) {
 	ok := err == nil && idx >= 0 && idx < len(rec.Items) && rec.Items[idx].Status == "done"
 	c.gens.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such picture"})
+		writeJSON(w, 404, map[string]string{"error": gone("picture")})
 		return
 	}
 	c.gens.mu.Lock()
@@ -252,7 +252,7 @@ func (c *Controller) handleGenFile(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleCancelGen(w http.ResponseWriter, r *http.Request) {
 	if !c.cancelGen(r.PathValue("id")) {
-		writeJSON(w, 404, map[string]string{"error": "no such generation"})
+		writeJSON(w, 404, map[string]string{"error": gone("generation")})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

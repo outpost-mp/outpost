@@ -51,7 +51,7 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 		}
 		raw, err := base64.StdEncoding.DecodeString(data)
 		if err != nil || len(raw) == 0 {
-			return nil, fmt.Errorf("%s could not be read", name)
+			return nil, fmt.Errorf("%s could not be read: it may be damaged, so open it, save it again and attach that", name)
 		}
 		if total += len(raw); total > maxChatDocBytes {
 			return nil, fmt.Errorf("documents in one message are limited to %d MB", maxChatDocBytes>>20)
@@ -233,17 +233,17 @@ func clipForContext(msgs []ChatMessage, limit, budget int) {
 func (c *Controller) handleChatDoc(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	name := filepath.Base(r.URL.Query().Get("file"))
 	if !strings.HasSuffix(name, ".txt") {
-		writeJSON(w, 404, map[string]string{"error": "no such document"})
+		writeJSON(w, 404, map[string]string{"error": gone("document")})
 		return
 	}
 	raw, err := os.ReadFile(filepath.Join(ch.docsDir(), name))
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such document"})
+		writeJSON(w, 404, map[string]string{"error": gone("document")})
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

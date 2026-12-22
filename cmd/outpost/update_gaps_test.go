@@ -127,7 +127,7 @@ func TestPruneKeepsWhatIsNeeded(t *testing.T) {
 
 func TestRollbackRefusals(t *testing.T) {
 	dir := agentFolder(t, "0.1.0", Version, "99.1.0")
-	for v, want := range map[string]string{"0.5.0": "not installed", Version: "not older", "99.1.0": "not older"} {
+	for v, want := range map[string]string{"0.5.0": "not kept on this machine", Version: "not older", "99.1.0": "not older"} {
 		if _, err := prepareRollback(dir, v); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("rollback to %s: %v, want %q", v, err, want)
 		}
@@ -307,7 +307,7 @@ func TestNodeButtons(t *testing.T) {
 		{"pause for over a week", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"drain","minutes":10081}`, nil, 400, "a week"},
 		{"pause for less than nothing", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"drain","minutes":-1}`, nil, 400, "a week"},
 		{"pause in another way", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"stop"}`, nil, 400, "mode must be"},
-		{"pause with nonsense", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{`, nil, 400, "bad request"},
+		{"pause with nonsense", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{`, nil, 400, "could not read this request"},
 		{"pause offline", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, func(c *Controller) { delete(c.conns, "n") }, 409, "offline"},
 		{"pause an old node", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, func(c *Controller) { c.nodes["n"].Hello.Features = []string{"other"} }, 409, "update it first"},
 	} {

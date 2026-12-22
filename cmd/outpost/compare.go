@@ -66,7 +66,7 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 		Nodes  [2]string `json:"nodes"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	req.Prompt = strings.TrimSpace(req.Prompt)
@@ -81,7 +81,7 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 	cmp := &Compare{ID: newID("cmp"), Owner: c.me(r).ID, Prompt: req.Prompt, Created: time.Now()}
 	for i, id := range req.Nodes {
 		if !c.compareReady(id) {
-			writeJSON(w, 400, map[string]string{"error": "that node is offline, paused or has no model ready"})
+			writeJSON(w, 400, map[string]string{"error": "that node is offline, paused or has no model ready: check it on the Nodes page, or pick another"})
 			return
 		}
 		cmp.Sides[i] = CompareSide{Node: c.nodeLabel(id), Model: c.loadedModelOf(id), Status: "waiting"}
@@ -149,7 +149,7 @@ func (c *Controller) compareUpdate(cmp *Compare, i int, f func(s *CompareSide)) 
 func (c *Controller) compareSide(ctx context.Context, cmp *Compare, i int, node string) {
 	got, err := c.acquireNodeWhere(ctx, node, nil, nil, chatWait)
 	if err != nil {
-		c.compareUpdate(cmp, i, func(s *CompareSide) { s.Status, s.Error = compareStatus(ctx, err), err.Error() })
+		c.compareUpdate(cmp, i, func(s *CompareSide) { s.Status, s.Error = compareStatus(ctx, err), explainErr(err) })
 		return
 	}
 	defer c.releaseNode(got)
@@ -164,7 +164,7 @@ func (c *Controller) compareSide(ctx context.Context, cmp *Compare, i int, node 
 	secs := time.Since(start).Seconds()
 	c.compareUpdate(cmp, i, func(s *CompareSide) {
 		if err != nil {
-			s.Status, s.Error = compareStatus(ctx, err), err.Error()
+			s.Status, s.Error = compareStatus(ctx, err), explainErr(err)
 			if s.Status == "stopped" {
 				s.Error = "stopped"
 			}
@@ -207,7 +207,7 @@ func (c *Controller) handleCompareStop(w http.ResponseWriter, r *http.Request) {
 	cmp := st.m[r.PathValue("id")]
 	st.mu.Unlock()
 	if cmp == nil || !owns(c.me(r).ID, cmp.Owner) {
-		writeJSON(w, 404, map[string]string{"error": "no such comparison"})
+		writeJSON(w, 404, map[string]string{"error": gone("comparison")})
 		return
 	}
 	cmp.cancel()

@@ -120,7 +120,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 		New     string `json:"new"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	me := c.me(r)
@@ -150,7 +150,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	if c.authenticate(me.Name, req.Current) == nil {
 		c.auditAs(me.ID, me.Name, ip, "user.password", "wrong current password")
 		time.Sleep(500 * time.Millisecond)
-		writeJSON(w, 403, map[string]string{"error": "current password is wrong"})
+		writeJSON(w, 403, map[string]string{"error": "the current password is wrong: type it again. An admin can make a reset link, or run outpost reset-password on the controller"})
 		return
 	}
 	c.mu.Lock()

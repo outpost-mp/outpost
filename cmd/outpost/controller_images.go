@@ -184,7 +184,7 @@ func (c *Controller) saveGen(rec *GenRec) {
 	defer c.gens.saveMu.Unlock()
 	dir := filepath.Join(c.genDir(), rec.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("generation %s: %v", rec.ID, err)
+		log.Printf("image request %s failed: %v", rec.ID, explainErr(err))
 		return
 	}
 	c.gens.mu.Lock()
@@ -231,7 +231,7 @@ func (c *Controller) sdReleases(ctx context.Context, force bool) ([]ghRelease, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub: %s", resp.Status)
+		return nil, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
 	}
 	var rels []ghRelease
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rels); err != nil {
@@ -384,7 +384,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		stuck := st != nil && (st.Op == "runtime.sd" || st.Op == "model.fetch") && st.State != "failed" && st.State != "done" && st.State != "ready"
 		if stuck {
 			op := st.OpStatus
-			op.State, op.Error = "failed", err.Error()
+			op.State, op.Error = "failed", explainErr(err)
 			c.recordNodeOpLocked(id, op)
 		}
 		c.mu.Unlock()
@@ -684,9 +684,9 @@ func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err erro
 	it.Attempts++
 	if retry && it.Attempts < genAttempts {
 		it.Status = "queued"
-		log.Printf("generation %s picture %d: %v; trying again", rec.ID, it.Index, err)
+		log.Printf("generation %s picture %d: %v; trying again", rec.ID, it.Index, explainErr(err))
 	} else {
-		it.Status, it.Error = "failed", err.Error()
+		it.Status, it.Error = "failed", explainErr(err)
 	}
 	c.gens.mu.Unlock()
 	c.saveGen(rec)
@@ -760,7 +760,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	arts, err := c.fetchJobFiles(ctx, gn.ID, job.JobID, res.Files, tmp, nil)
 	if err != nil || len(arts) == 0 {
 		if err == nil {
-			err = errors.New("the node returned no picture")
+			err = errors.New("the node returned no picture: try again, or see the node's logs on the Nodes page")
 		}
 		os.RemoveAll(tmp)
 		c.failGenItem(rec, it, gn.ID, err, true)
@@ -902,7 +902,7 @@ type GenRequest struct {
 func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	def := imageModel(req.Model)
 	if def == nil {
-		return nil, fmt.Errorf("unknown model %q", req.Model)
+		return nil, fmt.Errorf("there is no image or video model %q: Models lists the ones there are", req.Model)
 	}
 	if req.Width == 0 {
 		req.Width = def.Size

@@ -114,7 +114,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 	}
 	models, raw, err := c.models()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -127,7 +127,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	on := map[string][]string{}
@@ -166,13 +166,13 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	var node *cliNode
 	if *nodeArg != "" {
 		if node, err = findNode(st.Nodes, *nodeArg); err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return cliFailed
 		}
 	} else {
@@ -199,12 +199,12 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	}
 	models, _, err := c.models()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	m, err := findModel(models, pos[0])
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	req := map[string]any{"name": m.Name, "ctx": *ctx, "gpu_layers": "", "threads": 0, "extra_args": "", "pool": []string{}}
@@ -239,7 +239,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	body, _ := json.Marshal(req)
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(node.ID)+"/load", strings.NewReader(string(body)), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -280,7 +280,7 @@ func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, time
 		}
 		if err != nil {
 			if failures++; failures >= waitMaxFailures {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
@@ -329,17 +329,17 @@ func cliModelUnload(args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/unload", strings.NewReader("{}"), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {

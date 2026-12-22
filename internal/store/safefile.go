@@ -129,7 +129,7 @@ func syncDir(dir string) {
 }
 
 // ErrBothDamaged is returned when neither a file nor its .bak could be parsed.
-var ErrBothDamaged = errors.New("file and its backup are both unreadable")
+var ErrBothDamaged = errors.New("the file and its backup are both unreadable: restore it from an Outpost backup")
 
 // ReadWithBackup reads path, and if parse fails on it (or it is missing while
 // a backup exists) tries path+".bak". usedBackup says which one was used.

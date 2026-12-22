@@ -62,7 +62,7 @@ func (c *Controller) handleChatReact(w http.ResponseWriter, r *http.Request) {
 	i := ch.msgIndex(req.MsgID)
 	if i < 0 || ch.Messages[i].Role != "assistant" {
 		ch.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such answer"})
+		writeJSON(w, 404, map[string]string{"error": gone("answer")})
 		return
 	}
 	m := &ch.Messages[i]

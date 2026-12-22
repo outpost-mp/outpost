@@ -188,7 +188,7 @@ func (c *Controller) nodeLabelLocked(id string) string {
 func (c *Controller) handleTaskModelPlan(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	swaps, kept := c.taskModelPlan(t)
@@ -326,7 +326,7 @@ func (c *Controller) loadForTask(ctx context.Context, id, name string) error {
 	m := c.models[name]
 	c.mu.Unlock()
 	if m == nil {
-		return errors.New("model not in the library")
+		return errors.New("the model is not in the library: add it on the Models page")
 	}
 	return c.loadWithPrefs(ctx, id, ModelLoad{Name: name, Ctx: m.Ctx}, prepareFreeWait)
 }
@@ -370,7 +370,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	case n == nil || c.conns[id] == nil:
 		c.mu.Unlock()
 		cancel()
-		return errors.New("node is offline")
+		return errors.New(msgNodeOffline)
 	case c.pipelines[id] != nil:
 		c.mu.Unlock()
 		cancel()
@@ -378,7 +378,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	case m == nil || m.Status != "ready":
 		c.mu.Unlock()
 		cancel()
-		return fmt.Errorf("%s is not ready in the library", ml.Name)
+		return fmt.Errorf("%s is not ready in the library: check its download on the Models page", ml.Name)
 	}
 	if ml.Ctx <= 0 {
 		ml.Ctx = m.Ctx
@@ -391,7 +391,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	defer c.endPipeline(id, p)
 	err := c.loadPipeline(pctx, id, ml)
 	if err != nil && pctx.Err() == nil {
-		c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: err.Error()})
+		c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: explainErr(err)})
 	}
 	return err
 }
@@ -417,7 +417,7 @@ func (c *Controller) unloadForTask(id string) error {
 	}
 	c.mu.Unlock()
 	if nc == nil {
-		return errors.New("node is offline")
+		return errors.New(msgNodeOffline)
 	}
 	return nc.send("model.unload", struct{}{})
 }

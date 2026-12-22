@@ -112,7 +112,7 @@ func parseDecide(raw []byte, options map[string]bool) (*DecideOutput, error) {
 	}
 	a, ok := r.Answers["q"]
 	if !ok {
-		return nil, errors.New("the decision server gave no answer")
+		return nil, errors.New("the decision model gave no answer: try again, or load the model again")
 	}
 	if _, ok := options[a.Choice]; !ok {
 		return nil, errors.New("the decision server chose an answer that was not offered")

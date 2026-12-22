@@ -123,11 +123,11 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	defer e.n.markModelBusy(model)() // not deleted between finding its file and the server opening it
 	rt := e.n.currentRuntime()
 	if rt == nil {
-		return 0, errf("no_runtime", false, "llama.cpp is not installed on this node yet")
+		return 0, errf("no_runtime", false, "llama.cpp is not installed on this node yet: loading a model from the Models page installs it")
 	}
 	path, err := e.n.mainModelPath(model)
 	if err != nil {
-		return 0, errf("no_model", false, "%s model %s is not on this node", e.what(), model)
+		return 0, errf("no_model", false, "%s model %s is not on this node yet: try again in a few minutes", e.what(), model)
 	}
 	port, err := freePort()
 	if err != nil {
@@ -193,7 +193,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 		}
 	}
 	e.stop()
-	return 0, errf("timeout", true, "the %s server did not become ready in time", e.what())
+	return 0, errf("timeout", true, "the %s server did not become ready in time: the node may be short of memory or busy, so unload another model and try again", e.what())
 }
 
 // idleLoop stops the server after embedIdle without a request.
@@ -296,7 +296,7 @@ func parseEmbeddings(raw []byte, want int) ([][]float32, int, error) {
 	vecs := make([][]float32, want)
 	for _, d := range r.Data {
 		if d.Index < 0 || d.Index >= want || len(d.Embedding) == 0 {
-			return nil, 0, errors.New("the embedding server returned a bad vector")
+			return nil, 0, errors.New("the embedding model returned a bad vector: load it again, or pick another")
 		}
 		vecs[d.Index] = d.Embedding
 	}

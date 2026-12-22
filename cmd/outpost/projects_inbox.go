@@ -58,7 +58,7 @@ func (c *Controller) handleTaskStartProject(w http.ResponseWriter, r *http.Reque
 	t := c.getTask(r.PathValue("id"))
 	me := c.me(r)
 	if t == nil || !owns(me.ID, t.Owner) {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	t.mu.Lock()

@@ -35,7 +35,7 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 		SplitMode string `json:"split_mode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -57,7 +57,7 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 	defer c.mu.Unlock()
 	n := c.nodes[id]
 	if n == nil {
-		writeJSON(w, 404, map[string]string{"error": "unknown node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	if !upsertProfile(n, p) {
@@ -74,7 +74,7 @@ func (c *Controller) handleDeleteLoadProfile(w http.ResponseWriter, r *http.Requ
 	defer c.mu.Unlock()
 	n := c.nodes[id]
 	if n == nil {
-		writeJSON(w, 404, map[string]string{"error": "unknown node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	out := n.Profiles[:0:0]

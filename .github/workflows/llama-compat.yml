@@ -41,7 +41,8 @@ env:
 
 jobs:
   check:
-    if: ${{ !inputs.sign_only }}
+    # Only on main: publish runs only there, so a run from another branch would leave a draft that nothing publishes.
+    if: ${{ !inputs.sign_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.t.outputs.tag }}
@@ -155,12 +156,18 @@ jobs:
               # are printed. libllama-common and libllama-server-impl are not checked: they carry
               # BoringSSL, whose AVX2 routines (vpxor on ymm registers, seen in the run of 2026-11-22)
               # are chosen at run time from the CPU's CPUID and are never executed without AVX2.
+              # libmtmd carries the wuffs image decoder, which does the same (it asks the CPU before
+              # it uses its AVX2 routines; the run of 2026-12-21 failed on them). So libmtmd is still
+              # checked, but instructions inside a function whose name holds "wuffs" are let through.
+              # Offenders are printed with their function, so a hit anywhere else names itself.
               bad=0
               for f in build/bin/libggml*.dylib build/bin/libllama.*dylib build/bin/libmtmd.*dylib; do
                 [ -f "$f" ] || continue
                 hits=$(otool -tv "$f" | awk -F'\t' '
+                  NF == 1 && /:$/ { fn = $1; next }
+                  fn ~ /wuffs/ { next }
                   $2 ~ /^v(fmadd|fnmadd|fmsub|fnmsub)/ || $2 ~ /^vperm(d|q|ps)$/ || $3 ~ /zmm/ ||
-                  ($2 ~ /^vp(add|sub|and|or|xor|cmpeq|max|min|shuf|maddubs|mull|broadcast)[a-z]*$/ && $3 ~ /ymm/)' | head -n 3)
+                  ($2 ~ /^vp(add|sub|and|or|xor|cmpeq|max|min|shuf|maddubs|mull|broadcast)[a-z]*$/ && $3 ~ /ymm/) { print fn " " $0 }' | head -n 3)
                 if [ -n "$hits" ]; then echo "$f has AVX2, FMA or AVX-512 instructions:"; echo "$hits"; bad=1; fi
               done
               [ "$bad" = 0 ] ;;

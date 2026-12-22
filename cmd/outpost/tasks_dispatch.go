@@ -21,7 +21,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	plan := t.Plan
 	t.mu.Unlock()
 	if plan == nil {
-		c.failTask(t, errors.New("no plan"))
+		c.failTask(t, errors.New("the task has no plan: start it again"))
 		return
 	}
 	if err := c.applyFileOps(t, plan); err != nil {
@@ -93,7 +93,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			break
 		}
 		if len(ready) == 0 && running == 0 {
-			c.failTask(t, errors.New("remaining subtasks depend on subtasks that failed"))
+			c.failTask(t, errors.New("the remaining subtasks depend on subtasks that failed: open the failed ones to see why, then use Resume"))
 			return
 		}
 		workers := c.taskWorkers(t)
@@ -273,7 +273,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				now := time.Now()
 				st.Ended = &now
 				if err != nil {
-					st.Status, st.Error = "failed", err.Error()
+					st.Status, st.Error = "failed", explainErr(err)
 				} else {
 					st.Status, st.ByPlanner, st.Error = "done", true, ""
 				}

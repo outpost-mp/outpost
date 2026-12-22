@@ -130,7 +130,7 @@ func (c *Controller) claimProjectChat(projectID, chatID string) {
 	p.ConvChatID = chatID
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save the project chat: %v", projectID, err)
+		log.Printf("project %s: could not save the project chat: %v", projectID, explainErr(err))
 	}
 }
 

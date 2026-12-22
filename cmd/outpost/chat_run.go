@@ -298,7 +298,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		run.Node = "stub"
 		out, files, err := r.stub(run.Lang, run.Code)
 		if err != nil {
-			run.Error = err.Error()
+			run.Error = explainErr(err)
 			return "Error: the program did not finish on stub: " + run.Error
 		}
 		var res JobResult
@@ -345,7 +345,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 	out, res, err := runJob(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
 	if err != nil {
 		r.c.releaseJobFiles(node, res)
-		run.Error = err.Error()
+		run.Error = explainErr(err)
 		if (res != nil && res.Status == "timeout") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
 			run.Error = fmt.Sprintf("Stopped after the %d-second limit.", int(chatRunTimeout.Seconds()))
 		}
@@ -601,13 +601,13 @@ func (c *Controller) runLangNames() []string {
 func (c *Controller) handleChatRunFile(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	name := filepath.Base(r.URL.Query().Get("file"))
 	raw, err := os.ReadFile(filepath.Join(ch.runsDir(), name))
 	if name == "." || name == "/" || err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	ext := strings.ToLower(path.Ext(name))

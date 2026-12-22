@@ -456,7 +456,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		oaiError(w, 500, "server_error", "streaming not supported")
+		oaiError(w, 500, "server_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

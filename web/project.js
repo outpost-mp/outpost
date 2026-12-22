@@ -445,7 +445,7 @@ async function openPjFile(path, line) {
   $('pjf-body').textContent = 'Loading…';
   openModal('modal-pj-file');
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+    const r = await send(`/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`);
     const text = await r.text();
     if (!r.ok) { $('pjf-body').textContent = 'This file is not in the project now (a later task may have moved or deleted it).'; return; }
     setHTML('pjf-body', numbered(text, path).split('\n').map((l, i) => i + 1 === +line ? `<span class="pj-hl">${l}</span>` : l).join('\n'));
@@ -778,8 +778,8 @@ async function pjStashUpload(fileList) {
   let ok = 0;
   for (const f of files) {
     try {
-      const r = await fetch(`/api/stash/${encodeURIComponent(sid)}/resources?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, credentials: 'same-origin' });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      const r = await send(`/api/stash/${encodeURIComponent(sid)}/resources?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
+      if (!r.ok) throw new Error(failText(r, await r.json().catch(() => null)));
       ok++;
     } catch (e) { toast(`${f.name}: ${e.message}`, 5000); }
   }

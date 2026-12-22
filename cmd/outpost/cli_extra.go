@@ -28,7 +28,7 @@ func cliModelCatalog(args []string, out, errOut io.Writer) int {
 		Models  []cliModel           `json:"models"`
 	}
 	if _, err := c.getJSON("/api/models", &v); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	have := map[string]bool{}
@@ -113,7 +113,7 @@ func cliModelAdd(args []string, out, errOut io.Writer) int {
 	body, _ := json.Marshal(req)
 	b, status, err := c.do("POST", "/api/models", strings.NewReader(string(body)), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -144,7 +144,7 @@ func (c *cliClient) waitModel(name string, timeout, poll time.Duration, out, err
 		models, _, err := c.models()
 		if err != nil {
 			if failures++; failures >= waitMaxFailures {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
@@ -224,12 +224,12 @@ func cliNodeBench(args []string, out, errOut io.Writer) int {
 	}
 	n, before, err := read()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/benchmark", strings.NewReader("{}"), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -258,7 +258,7 @@ func cliNodeBench(args []string, out, errOut io.Writer) int {
 		_, s, err := read()
 		if err != nil {
 			if failures++; failures >= waitMaxFailures {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			continue
@@ -305,7 +305,7 @@ func cliProjects(args []string, out, errOut io.Writer) int {
 	}
 	raw, err := c.getJSON("/api/projects", &list)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -333,7 +333,7 @@ func cliProjectGet(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if err := c.downloadZip("/api/projects/"+url.PathEscape(pos[0])+"/download", *files); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	fmt.Fprintf(errOut, "files written to %s\n", *files)

@@ -115,7 +115,7 @@ func fetchPR(ctx context.Context, repo string, n int, token string) (info prInfo
 		return
 	}
 	if code != 200 {
-		err = fmt.Errorf("GitHub answered %d", code)
+		err = fmt.Errorf("GitHub answered %s", httpSays(code))
 		return
 	}
 	if err = json.Unmarshal(b, &info); err != nil {
@@ -126,7 +126,7 @@ func fetchPR(ctx context.Context, repo string, n int, token string) (info prInfo
 		return
 	}
 	if code != 200 {
-		err = fmt.Errorf("GitHub answered %d for the diff", code)
+		err = fmt.Errorf("GitHub answered %s for the diff", httpSays(code))
 		return
 	}
 	if len(d) > prDiffMax {
@@ -179,7 +179,7 @@ type prReviewReq struct {
 func (c *Controller) prReviewTarget(r *http.Request, rawURL string) (p *Project, repo string, n int, token, name string, code int, err error) {
 	p = c.getProject(r.PathValue("id"))
 	if p == nil {
-		return nil, "", 0, "", "", 404, errors.New("no such project")
+		return nil, "", 0, "", "", 404, errors.New(gone("project"))
 	}
 	if !owns(c.me(r).ID, p.Owner) {
 		return nil, "", 0, "", "", 403, errors.New("only the project's owner can review pull requests: it uses the project's own GitHub token")
@@ -207,7 +207,7 @@ func (c *Controller) prReviewTarget(r *http.Request, rawURL string) (p *Project,
 func (c *Controller) handlePRReview(w http.ResponseWriter, r *http.Request) {
 	var req prReviewReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	p, repo, n, token, pname, code, err := c.prReviewTarget(r, req.URL)
@@ -265,7 +265,7 @@ const prCommentFooter = "\n\n---\n_Draft review written by a model through Outpo
 func (c *Controller) handlePRReviewPost(w http.ResponseWriter, r *http.Request) {
 	var req prReviewReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<17)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	_, repo, n, token, _, code, err := c.prReviewTarget(r, req.URL)
@@ -291,7 +291,7 @@ func (c *Controller) handlePRReviewPost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if status != 201 {
-		msg := fmt.Sprintf("GitHub answered %d", status)
+		msg := fmt.Sprintf("GitHub answered %s", httpSays(status))
 		if status == 401 || status == 403 || status == 404 {
 			msg += ": the project's token may not be allowed to comment on pull requests"
 		}
