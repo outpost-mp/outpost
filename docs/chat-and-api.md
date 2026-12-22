@@ -112,6 +112,10 @@ happened to the node and to send the message again once it is back. A node that 
 reconnects with its model; one that stayed connected but could not answer is left out for 15 seconds. When the node
 was restarted on purpose (**Restart** on the Nodes page, or an update), the answer waits for it to come back with its model
 and is answered there, with a note, and a message sent while a node restarts waits for it instead of failing.
+The wait also holds for a chat set to a model by name, and for a chat that already has an image in it (a new message with a picture attached is still refused at once while no node has a Vision model ready). One case is not answered again on its own:
+when the answer had already done something you allowed (started a task, loaded or unloaded a model, made an image,
+ran a command over SSH, changed something through a saved API or a connector, saved a skill), a second try would do
+it twice, so the chat says so and leaves it to you to send the message again.
 A message or attached document that is too long for the model's context is cut to fit, and stays cut the same
 way on later messages, so the cache holds. Only when the whole chat no longer fits are older long messages cut
 to a quarter of that, once, and the message after that reads the chat again from there.
@@ -234,7 +238,7 @@ conversation, a round **↓** button appears above the message box and takes you
 **Editing, regenerating and branching.** Under your message, **Edit** changes it and answers again from
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
 **Branch** starts a new chat with the conversation up to that point (its images and instructions come
-too). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
+too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
@@ -253,7 +257,7 @@ messages contain every word.
 
 **Archiving chats.** A chat's **⋯** menu has **Archive** (not for conversations inside a project; the project keeps those). An archived chat leaves the sidebar and the Chat page lists, but nothing is deleted: open **Filter → Archived chats** to see them, and use **Unarchive** in a chat's menu to bring it back. Sending a message to an archived chat (from a link, say) also brings it back. **Filter → Archive chats older than…** asks for a number of days and archives your chats outside projects that had no new message for that long, except one that is answering; nothing is ever archived automatically. Search in that view looks inside archived chats too. API: `POST /api/chats/{id}/meta` with `{"archived": true}`, `GET /api/chats?archived=1`, `POST /api/chats/archive-older` with `{"days": 30}`.
 
-**Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents.
+**Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents. A thread stays with its project chat, and a project chat that has threads stays with its project: both moves are refused. When a project's own chat is moved out, the project starts a new project chat at the next message.
 
 
 **Chats in a project (API).** A chat can belong to a project: `POST /api/chats` takes `project_id`, and
@@ -286,7 +290,7 @@ your messages state a lasting fact; if so a card under the answer offers **Remem
 or **Not this**. Nothing is saved without your click, a conversation gets at most one open suggestion
 and stops asking after 3 answers, and paid planners never make suggestions. Facts can be edited,
 moved between everywhere and a project, or forgotten; the list shows about how many tokens it adds
-to each message. Up to 100 facts of 300 characters, kept in `memory.json` on the controller and in
+to each message. Up to 100 facts of 300 characters for each person, kept in `memory.json` on the controller and in
 backups. When Claude or OpenRouter answers a project conversation, that project's facts and the
 everywhere facts go with the request. A task in a project is planned with the same facts (the project's and
 the everywhere ones; with Claude or OpenRouter they go with the planning request); tasks outside a project

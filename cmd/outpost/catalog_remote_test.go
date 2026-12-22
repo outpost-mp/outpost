@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,30 @@ func TestCatalogUpdateFromRelease(t *testing.T) {
 	c2.loadSavedCatalog()
 	if len(catalogNow()) != len(modelCatalog)+1 {
 		t.Fatal("saved catalog not loaded")
+	}
+}
+
+// MD-7: a catalog.json kept by an older release must not override this release's built-in catalog.
+func TestSavedCatalogFromOlderReleaseIgnored(t *testing.T) {
+	defer activeCatalog.Store(nil)
+	old := modelCatalog[0]
+	old.Label = "Old label from an earlier release"
+	for _, tc := range []struct {
+		version string
+		applied bool
+	}{{"0.0.1", false}, {"", false}, {Version, true}, {"99.0.0", true}} {
+		activeCatalog.Store(nil)
+		c := &Controller{dataDir: t.TempDir()}
+		b, _ := json.Marshal(catalogFile{Schema: 1, Version: tc.version, Entries: []CatalogEntry{old}})
+		if err := os.WriteFile(c.catalogPath(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c.loadSavedCatalog()
+		if got := catalogNow()[0].Label == old.Label; got != tc.applied {
+			t.Errorf("saved catalog version %q: applied = %v, want %v", tc.version, got, tc.applied)
+		}
+		if !tc.applied && c.ghState.Catalog != "" {
+			t.Errorf("version %q: catalog in use recorded as %q", tc.version, c.ghState.Catalog)
+		}
 	}
 }

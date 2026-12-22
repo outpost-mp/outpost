@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 // zipTestRepo writes enough files that zipping takes a moment, and returns how many.
@@ -122,5 +123,64 @@ func TestTwoTaskZipsAtOnce(t *testing.T) {
 	wholeZip(t, "the kept result.zip", b, n)
 	if left, _ := filepath.Glob(filepath.Join(tk.dir, "*.tmp")); len(left) != 0 {
 		t.Errorf("files left behind: %v", left)
+	}
+}
+
+// TK-6: the saved result.zip is not served once the files changed without a
+// finished round (Undo, a rewind, a picked version): the download has what
+// the file browser shows.
+func TestResultZipIsRebuiltWhenFilesChanged(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	os.MkdirAll(filepath.Join(repo, "sub"), 0o755)
+	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("round two"), 0o644)
+	os.WriteFile(filepath.Join(repo, "sub", "new.txt"), []byte("added in round two"), 0o644)
+	tk := &Task{ID: "t1", Title: "Zip", dir: dir}
+	read := func() map[string]string {
+		t.Helper()
+		zp, _, err := taskResultZip(tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zr, err := zip.OpenReader(zp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer zr.Close()
+		out := map[string]string{}
+		for _, f := range zr.File {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			out[f.Name] = string(b)
+		}
+		return out
+	}
+	if got := read(); got["a.txt"] != "round two" || got["sub/new.txt"] == "" {
+		t.Fatalf("first zip: %v", got)
+	}
+	// The zip is older than nothing: put it clearly in the past, then undo the round.
+	zp := filepath.Join(dir, "result.zip")
+	past := time.Now().Add(-time.Hour)
+	for _, p := range []string{zp, repo, filepath.Join(repo, "sub"), filepath.Join(repo, "a.txt"), filepath.Join(repo, "sub", "new.txt")} {
+		os.Chtimes(p, past.Add(-time.Minute), past.Add(-time.Minute))
+	}
+	os.Chtimes(zp, past, past)
+	if repoChangedSince(repo, past) {
+		t.Fatal("nothing changed yet")
+	}
+	os.WriteFile(filepath.Join(repo, "a.txt"), []byte("round one"), 0o644) // put back
+	os.Remove(filepath.Join(repo, "sub", "new.txt"))                       // added by the undone round
+	if got := read(); got["a.txt"] != "round one" || got["sub/new.txt"] != "" {
+		t.Fatalf("the download still has the undone files: %v", got)
+	}
+	// Only a removal: the folder's time shows it.
+	os.Chtimes(filepath.Join(repo, "a.txt"), past, past)
+	os.Chtimes(filepath.Join(repo, "sub"), past, past)
+	os.Chtimes(repo, past, past)
+	os.Chtimes(zp, past.Add(time.Minute), past.Add(time.Minute))
+	os.Remove(filepath.Join(repo, "a.txt"))
+	if got := read(); len(got) != 0 {
+		t.Fatalf("a removed file is still in the download: %v", got)
 	}
 }

@@ -85,7 +85,8 @@ For a model too big for any single machine, open **Load model** on the node that
 and pick helpers under **Pool memory from other nodes**. The size check counts the whole pool's
 RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 
-- Helpers stop their own model while lending. Their card says **Lending memory to X**.
+- Helpers stop their own model while lending. Their card says **Lending memory to X**. A helper that was
+  offline when its pool was unloaded and starts lending again after a restart is told to stop when it reports in.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
 - **Over TLS:** the helper's RPC server listens on
   `127.0.0.1` only. The main node reaches it through the helper's model-transfer port (8444) over a TLS

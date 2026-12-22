@@ -485,21 +485,36 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	// Checked before anything is applied: a refused request must leave the
+	// project as it was (it used to keep the bad branch in memory, and the next
+	// save wrote it to project.json).
+	p.mu.Lock()
+	branch, push, pr, gitURL := p.GitBranch, p.GitPush, p.GitPR, p.GitURL
+	p.mu.Unlock()
+	if req.GitBranch != nil {
+		if b := strings.TrimSpace(*req.GitBranch); b != "" || gitURL == "" {
+			branch = b
+		} else {
+			req.GitBranch = nil // an empty name on a git project keeps the branch it has: pushes need one
+		}
+	}
+	if req.GitPush != nil {
+		push = *req.GitPush
+	}
+	if req.GitPR != nil {
+		pr = *req.GitPR
+	}
+	if ((push || pr) && gitURL == "") || (branch != "" && gitURL != "" && !validBranch(branch)) {
+		writeJSON(w, 400, map[string]string{"error": "check the git branch name; pushing needs a git URL"})
+		return
+	}
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	p.mu.Lock()
 	instrChanged, plannerChanged, newPlanner := p.Instructions != oldInstr, p.Planner != oldPlanner, p.Planner
-	bad := (p.GitPush || p.GitPR) && p.GitURL == ""
-	if p.GitBranch != "" && p.GitURL != "" && !validBranch(p.GitBranch) {
-		bad = true
-	}
 	p.mu.Unlock()
-	if bad {
-		writeJSON(w, 400, map[string]string{"error": "check the git branch name; pushing needs a git URL"})
-		return
-	}
 	if err := p.save(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

@@ -214,3 +214,38 @@ func TestSpendOwnerSurvivesDeletedTask(t *testing.T) {
 		t.Fatalf("admin total %v", v.Total)
 	}
 }
+
+// TK-9: a call made for a task that has already ended (the project rule
+// suggestion after failing tests) is refused at the cap; the finished task
+// does not turn into a paused one that nothing can wake.
+func TestCapDoesNotPauseAFinishedTask(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, projects: map[string]*Project{}}
+	c.settings = defaultSettings()
+	c.settings.MonthlyCapUSD = 1
+	l := c.spendLedger()
+	l.mu.Lock()
+	l.addLocked(time.Now(), "claude", "other", "Earlier", "Claude", 1, 1, 1, 1) // the month is already at the cap
+	l.mu.Unlock()
+	p := &Project{ID: "proj_1", Name: "demo", dir: t.TempDir()}
+	c.projects[p.ID] = p
+	for _, status := range []string{"done", "failed", "cancelled"} {
+		tk := &Task{ID: "t-" + status, dir: t.TempDir(), ProjectID: p.ID, Planner: "claude", ClaudeModel: "claude-sonnet-5-5", CapUSD: 10, Status: status,
+			TestStatus: "failing", TestOutput: "boom", resume: make(chan struct{}, 1)}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := c.plannerCall(ctx, tk, llmRequest{System: "s", User: "u", MaxTokens: 100, Label: "Suggesting a project rule"})
+		cancel()
+		if err == nil || ctx.Err() != nil && err == errCancelled {
+			t.Fatalf("%s: the call should be refused at once, got %v", status, err)
+		}
+		c.suggestFromFailure(tk)
+		if tk.Status != status || tk.PausedFrom != "" || tk.CapKind != "" {
+			t.Fatalf("%s task became %q (from %q, cap %q)", status, tk.Status, tk.PausedFrom, tk.CapKind)
+		}
+	}
+	// The task's own cap, likewise.
+	c.settings.MonthlyCapUSD = 0
+	tk := &Task{ID: "own", dir: t.TempDir(), Planner: "claude", ClaudeModel: "claude-sonnet-5-5", CapUSD: 1, CostUSD: 1, Status: "done", resume: make(chan struct{}, 1)}
+	if _, err := c.plannerCall(context.Background(), tk, llmRequest{System: "s", User: "u", MaxTokens: 100}); err == nil || tk.Status != "done" {
+		t.Fatalf("own cap: %v, status %q", err, tk.Status)
+	}
+}

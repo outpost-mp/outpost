@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -129,5 +131,99 @@ func TestCutTailCapsVersions(t *testing.T) {
 			t.Fatalf("kept %d versions", len(all))
 		}
 		ch.Messages = []ChatMsg{{ID: "u", Role: "user", Alts: all, Ver: len(all)}}
+	}
+}
+
+// CH-2: Regenerate, then a controller restart before the new answer is in: the
+// old answer and its versions are still in the saved chat and come back on the
+// restart note.
+func TestRegenerateThenRestartKeepsTheOldAnswer(t *testing.T) {
+	c := chatController(t)
+	c.conns = map[string]*nodeConn{} // no node answers: the chat stays busy
+	c.lastHB = map[string]*Heartbeat{}
+	ch := &Chat{ID: "chat_r", Title: "t", dir: c.chatsDir(), Messages: []ChatMsg{
+		{ID: "u1", Role: "user", Text: "question"}, {ID: "a1", Role: "assistant", Text: "the old answer"}}}
+	c.chats[ch.ID] = ch
+	ch.mu.Lock()
+	all := ch.cutTail(1)
+	c.beginAnswerLocked(ch, all, len(all)) // unlocks ch.mu
+	saved, err := os.ReadFile(filepath.Join(c.chatsDir(), ch.ID+".json"))
+	ch.mu.Lock()
+	if ch.cancel != nil {
+		ch.cancel()
+	}
+	ch.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The restart: a new controller reads what was on disk while the answer was on its way.
+	c2 := chatController(t)
+	os.MkdirAll(c2.chatsDir(), 0o700)
+	os.WriteFile(filepath.Join(c2.chatsDir(), ch.ID+".json"), saved, 0o600)
+	c2.loadChats()
+	got := c2.chats[ch.ID]
+	if got == nil || len(got.Messages) != 2 {
+		t.Fatalf("loaded %+v", got)
+	}
+	note := got.Messages[1]
+	if note.Error != chatRestartNote || len(note.Alts) != 1 || note.Ver != 1 || len(note.Alts[0].Msgs) != 1 || note.Alts[0].Msgs[0].Text != "the old answer" {
+		t.Fatalf("the old answer is gone after the restart: %+v", note)
+	}
+	if got.PendingAlts != nil || got.PendingVer != 0 {
+		t.Fatal("the pending versions should be on the note only")
+	}
+	waitFor(t, func() bool { ch.mu.Lock(); defer ch.mu.Unlock(); return ch.Busy == "" })
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if n := len(ch.Messages); ch.PendingAlts != nil || len(ch.Messages[n-1].Alts) != 1 {
+		t.Fatalf("after the answer the versions belong to it: pending %v, alts %d", ch.PendingAlts, len(ch.Messages[n-1].Alts))
+	}
+}
+
+// CH-5: a branch of a project conversation is a conversation of that project,
+// and a branch of an agent's chat is still an agent's chat with its connectors.
+func TestBranchKeepsProjectAgentAndConnectors(t *testing.T) {
+	c := chatController(t)
+	src := &Chat{ID: "chat_p", Title: "t", dir: c.chatsDir(), ProjectID: "proj_1", ParentID: "chat_main", Agent: true, Connectors: []string{"con_1"},
+		Messages: []ChatMsg{{ID: "u1", Role: "user", Text: "question"}, {ID: "a1", Role: "assistant", Text: "answer"}}}
+	c.chats[src.ID] = src
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/chats/{id}/branch", c.handleChatBranch)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats/chat_p/branch", strings.NewReader(`{"msg_id":"u1"}`)))
+	var br struct{ ID string }
+	json.Unmarshal(rec.Body.Bytes(), &br)
+	nb := c.getChat(br.ID)
+	if rec.Code != 200 || nb == nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if nb.ProjectID != "proj_1" || !nb.Agent || len(nb.Connectors) != 1 || nb.Connectors[0] != "con_1" {
+		t.Fatalf("branch lost what the chat was: project %q agent %v connectors %v", nb.ProjectID, nb.Agent, nb.Connectors)
+	}
+	if nb.ParentID != "" {
+		t.Fatalf("a branch is a conversation of its own, not a thread: parent %q", nb.ParentID)
+	}
+	if !c.chatIsAgent(nb.ID) {
+		t.Fatal("the branch of an agent's chat must get no tools")
+	}
+}
+
+// CH-6 (D1-5): a new chat sent as a command with an attachment and no text is
+// refused; it used to panic in appendCommand and leave an empty chat behind.
+func TestNewChatCommandNeedsACommand(t *testing.T) {
+	c := chatController(t)
+	for _, body := range []string{
+		`{"command":true,"images":[{"name":"a.png","type":"image/png","data":"iVBORw0KGgo="}]}`,
+		`{"command":true,"text":"   ","docs":[{"name":"a.txt","data":"aGk="}]}`,
+		`{"command":true,"text":"hello"}`,
+	} {
+		rec := httptest.NewRecorder()
+		c.handleNewChat(rec, httptest.NewRequest("POST", "/api/chats", strings.NewReader(body)))
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), "a command starts with /") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if len(c.chats) != 0 {
+		t.Fatalf("a refused command left %d chats behind", len(c.chats))
 	}
 }

@@ -339,3 +339,34 @@ func TestNodeRemovalClearsOpFinal(t *testing.T) {
 		t.Fatal("opFinal kept a removed node's results")
 	}
 }
+
+// PL-4: a helper that was offline when its pool was unloaded lends again after its restart. With pooling
+// on and no pool naming it, its heartbeat makes the controller tell it to stop; a helper of a pool is left.
+func TestHeartbeatStopsLendingNodeNoPoolNames(t *testing.T) {
+	c := chatController(t)
+	on := true
+	c.mu.Lock()
+	c.settings.PoolingEnabled = &on
+	c.nodes["a"] = &NodeRec{ID: "a", Pool: []string{"h"}}
+	c.nodes["h"] = &NodeRec{ID: "h"}
+	c.mu.Unlock()
+	got := recordingNode(t, c, "h")
+	hb, _ := json.Marshal(Heartbeat{RPCEndpoint: "192.0.2.10:50052"})
+
+	c.handleNodeMessage("h", &Envelope{Type: "node.heartbeat", Body: hb})
+	time.Sleep(150 * time.Millisecond)
+	if msgs := got(); len(msgs) != 0 {
+		t.Fatalf("a helper of a pool was told %v", msgs)
+	}
+
+	c.mu.Lock()
+	c.nodes["a"].Pool = nil // unloaded while h was away
+	c.mu.Unlock()
+	c.handleNodeMessage("h", &Envelope{Type: "node.heartbeat", Body: hb})
+	for i := 0; i < 100 && len(got()) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if msgs := got(); len(msgs) != 1 || msgs[0] != "rpc.stop" {
+		t.Fatalf("messages to a node that lends to no pool: %v", msgs)
+	}
+}

@@ -209,3 +209,42 @@ func TestAutoResumeLockOrder(t *testing.T) {
 		t.Fatal("deadlock between auto-resume and task dispatch")
 	}
 }
+
+// TK-3: a task that waited at a cap while planning and was then interrupted by
+// a restart goes back to planning on Resume, not to running a plan it does not
+// have (or an old plan the person had asked to change).
+func TestResumeAfterCapPauseAndRestartGoesBackToPlanning(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir()}
+	save := func(tk *Task) {
+		tk.dir = filepath.Join(c.tasksDir(), tk.ID)
+		os.MkdirAll(tk.dir, 0o755)
+		tk.saveLocked()
+	}
+	plan, now := &Plan{Title: "p"}, time.Now()
+	save(&Task{ID: "noplan", Planner: "claude", Status: "paused_cap", PausedFrom: "planning"})
+	save(&Task{ID: "revising", Planner: "claude", Status: "paused_cap", PausedFrom: "planning", Plan: plan,
+		Messages: []TaskMessage{{Role: "assistant", Kind: "plan"}, {Role: "user", Kind: "text", Text: "use SQLite"}, {Role: "event", Kind: "event"}}})
+	save(&Task{ID: "fixing", Planner: "claude", Status: "paused_cap", PausedFrom: "fixing", Plan: plan, Approved: &now,
+		Messages: []TaskMessage{{Role: "assistant", Kind: "plan"}}})
+	c.loadTasks()
+	for id, want := range map[string]string{"noplan": "planning", "revising": "planning", "fixing": "running"} {
+		tk := c.tasks[id]
+		if tk.Status != "interrupted" || tk.AutoResume {
+			t.Fatalf("%s: status %s auto-resume %v", id, tk.Status, tk.AutoResume)
+		}
+		tk.mu.Lock()
+		got := tk.resumeFromLocked(tk.Status, tk.PausedFrom)
+		tk.mu.Unlock()
+		if got != want {
+			t.Errorf("%s resumes into %q, want %q", id, got, want)
+		}
+	}
+	// Unchanged: a saved step is used as it is, a failed task is worked out afresh.
+	tk := &Task{Plan: plan}
+	if got := tk.resumeFromLocked("interrupted", "planning"); got != "planning" {
+		t.Errorf("saved step: %q", got)
+	}
+	if got := tk.resumeFromLocked("failed", "running"); got != "awaiting_approval" {
+		t.Errorf("failed with an unapproved plan: %q", got)
+	}
+}
