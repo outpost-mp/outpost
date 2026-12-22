@@ -6,12 +6,13 @@
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
 #   sh testing/run_all.sh perf     the controller under 10 to 200 simulated nodes (cmd/outpost/perf_nodes_test.go, about a minute)
+#   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py) and the perf step.
+# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py), the perf step and the fuzz step.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -59,6 +60,19 @@ fast() {
 perf() {
 	step "controller with many simulated nodes (go test -tags perf)"
 	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
+}
+
+# fuzz runs every Go fuzz test in turn (go test can only fuzz one at a time). A failure stops the run; go
+# writes the input that failed to that package's testdata/fuzz/<test>/ folder: commit it with the fix, and
+# every later "go test" runs it again.
+fuzz() {
+	secs="${FUZZ_SECONDS:-30}"
+	for pkg in $(go list ./cmd/... ./internal/... ./transfer/...); do
+		for name in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+			step "fuzz $name ($pkg, ${secs}s)"
+			go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -fuzzminimizetime 5s "$pkg"
+		done
+	done
 }
 
 race() {
@@ -121,6 +135,9 @@ e2e() {
 	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (perf); then
 		failed="$failed perf_nodes_test.go"
 	fi
+	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (fuzz); then
+		failed="$failed fuzz"
+	fi
 	if [ -n "$failed" ]; then
 		echo "e2e: these scripts failed:$failed" >&2
 		exit 1
@@ -132,7 +149,8 @@ fast) fast ;;
 race) race ;;
 e2e) e2e ;;
 perf) perf ;;
+fuzz) fuzz ;;
 all) fast; race; e2e ;;
-*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|all]" >&2; exit 2 ;;
+*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|fuzz|all]" >&2; exit 2 ;;
 esac
 step "done: ${1:-fast} passed"

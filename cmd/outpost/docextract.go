@@ -37,6 +37,7 @@ const (
 	maxXLSXSheets   = 200       // sheets read from one workbook
 	maxXLSXShared   = 2_000_000 // entries kept from a workbook's shared strings
 	maxXLSXUnpacked = 256 << 20 // unpacked bytes of sheet parts read from one workbook
+	maxCSVColumns   = 20_000    // separators on one line of a CSV or TSV file before it is read as plain text
 )
 
 // DocInfo describes what was read from a document; it is shown on the chip.
@@ -291,10 +292,40 @@ func openZip(data []byte, what string) (*zip.Reader, error) {
 	return zr, nil
 }
 
+// maxXMLDepth is how deeply elements may nest in a part. Real documents stay under a hundred levels (nested
+// tables are the deepest), while the decoder remembers every open element: a few kilobytes of zipped "<a><a><a>…"
+// unpack to a 64 MB part of twenty million open elements, which cost gigabytes before anything was read.
+const maxXMLDepth = 512
+
+var errXMLTooDeep = errors.New("the XML is nested too deeply")
+
+// xmlWalker is an xml.Decoder that refuses to go deeper than maxXMLDepth. Every reader of a document's XML
+// takes its tokens from one of these.
+type xmlWalker struct {
+	*xml.Decoder
+	open int
+}
+
+func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{Decoder: xml.NewDecoder(r)} }
+
+// Token is the decoder's Token with the depth limit.
+func (x *xmlWalker) Token() (xml.Token, error) {
+	tok, err := x.Decoder.Token()
+	switch tok.(type) {
+	case xml.StartElement:
+		if x.open++; x.open > maxXMLDepth {
+			return nil, errXMLTooDeep
+		}
+	case xml.EndElement:
+		x.open--
+	}
+	return tok, err
+}
+
 // xmlText walks an XML part: text inside elements named by isText is kept,
 // elements in breaks end a line, and tab adds a tab.
 func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec := newXMLWalker(bytes.NewReader(data))
 	dec.Strict = false
 	var b strings.Builder
 	depth := 0
@@ -378,6 +409,13 @@ func xmlSmall(part []byte, v any) error {
 	if len(part) > maxXMLSmallPart {
 		return errors.New("the part is too large")
 	}
+	for w := newXMLWalker(bytes.NewReader(part)); ; { // xml.Unmarshal has no depth limit of its own
+		if _, err := w.Token(); err == errXMLTooDeep {
+			return err
+		} else if err != nil {
+			break // the end, or a fault that Unmarshal reports in its own words
+		}
+	}
 	return xml.Unmarshal(part, v)
 }
 
@@ -389,7 +427,7 @@ func xlsxText(data []byte) (string, int, error) {
 	// Shared strings: most text cells point into this list.
 	var shared []string
 	if part, err := zipPart(zr, "xl/sharedStrings.xml"); err == nil {
-		dec := xml.NewDecoder(bytes.NewReader(part))
+		dec := newXMLWalker(bytes.NewReader(part))
 		var cur strings.Builder
 		in, inT := false, false
 		sharedBytes := 0
@@ -521,7 +559,7 @@ func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) e
 		lvR
 		lvRT
 	)
-	dec := xml.NewDecoder(bytes.NewReader(part))
+	dec := newXMLWalker(bytes.NewReader(part))
 	level := lvTop
 	var cells []string
 	col, rowBytes := 0, 0
@@ -687,6 +725,21 @@ func csvText(name string, data []byte) (string, error) {
 	if strings.HasSuffix(strings.ToLower(name), ".tsv") {
 		r.Comma = '\t'
 	}
+	// A record's fields are all held at once, at some thirty bytes each beyond their text: 20 MB of bare
+	// commas on one line took over 3 GB. No real table has a line of tens of thousands of columns, so a file
+	// with one is handed over as plain text.
+	for rest := data; len(rest) > 0; {
+		line := rest
+		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+			line, rest = rest[:i], rest[i+1:]
+		} else {
+			rest = nil
+		}
+		if bytes.Count(line, []byte{byte(r.Comma)}) > maxCSVColumns {
+			return string(data), nil
+		}
+	}
+	r.ReuseRecord = true
 	var b strings.Builder
 	for b.Len() < maxDocText {
 		rec, err := r.Read()
