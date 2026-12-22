@@ -37,6 +37,10 @@ check "$work/files"
 cat "$work/SHA256SUMS"
 sh "$(dirname "$0")/sign-sums.sh" "$work"
 [ -s "$work/SHA256SUMS.sig" ] || { echo "no signature was made (the signing key is not configured)" >&2; exit 1; }
+# A re-run after a failed upload: remove the copies the earlier try left, or the upload is refused as a duplicate.
+gh api --paginate "$api/assets" --jq '.[]|select(.name=="SHA256SUMS" or .name=="SHA256SUMS.sig")|.id' | while read -r old; do
+  gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
+done
 for f in SHA256SUMS SHA256SUMS.sig; do
   gh api --method POST -H 'Content-Type: application/octet-stream' "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "$work/$f" >/dev/null
 done
