@@ -344,8 +344,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			return "no such task", true
 		}
 		t.mu.Lock()
-		status := t.Status
+		status, planner := t.Status, t.Planner
 		t.mu.Unlock()
+		if !allowPaid && isCloudPlanner(planner) {
+			// An answer or a follow-up makes the task's planner work again, which is a paid call here.
+			return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Answer it in the web UI: " + c.mcpLink("/tasks/"+id), true
+		}
 		text := argStr(a, "text")
 		if status == "awaiting_answers" {
 			ans := map[string][]string{}
