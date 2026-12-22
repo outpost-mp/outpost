@@ -287,6 +287,9 @@ func runController(args []string) error {
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
 	}
+	if err := checkSecretKey(*data); err != nil {
+		return err
+	}
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
@@ -305,7 +308,8 @@ func runController(args []string) error {
 		// message is read once instead of scrolling past every 3 seconds.
 		fmt.Fprintln(os.Stderr, "outpost: "+err.Error())
 		log.Printf("refusing to start: %v", err)
-		os.Exit(exitQuit)
+		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
+		os.Exit(quitCode())
 	}
 	writeStateMark(c.dataDir)
 	migrateControllerUnit(c.dataDir) // an install from before the confined unit gets it now (install_migrate.go)

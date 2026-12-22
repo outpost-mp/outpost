@@ -23,7 +23,7 @@ releases from a fork, make your own key with the three lines at the top of `.git
 empty to keep unsigned releases. Under
 **Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
-controller, only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
+controller in the same run once the first nodes have passed their check (if one fails, the controller is left alone), only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
 tab does the same once, on request. After a rollback, automatic install skips the version you left
 (and older ones) until a newer release appears. Nothing but the version check and the downloads goes to
 that server. This path has only been tested against stub servers, not the live GitHub, GitLab or Gitea APIs.

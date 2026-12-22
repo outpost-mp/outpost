@@ -40,11 +40,13 @@ func runChildLoop(agentDir string, args []string) {
 		cmd.Env = append(os.Environ(), "OUTPOST_CHILD=1")
 		err := cmd.Run()
 		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == relaunchExitCode {
-			continue
-		}
-		if errors.As(err, &ee) && ee.ExitCode() == exitQuit {
-			os.Exit(exitQuit) // quit from the tray icon
+		if errors.As(err, &ee) {
+			switch childExitAction(ee.ExitCode()) {
+			case "relaunch":
+				continue
+			case "quit":
+				os.Exit(exitQuit) // quit from the tray icon, or a start the child refused
+			}
 		}
 		if err != nil {
 			log.Printf("launcher: child exited: %v", err)
