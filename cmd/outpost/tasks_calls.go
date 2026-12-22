@@ -21,10 +21,15 @@ var errCancelled = errors.New("cancelled")
 func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (*llmResponse, error) {
 	for {
 		t.mu.Lock()
-		planner, model, orModel, cost, cap := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD
+		planner, model, orModel, cost, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD, t.Owner
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			return c.nodeCall(ctx, t, strings.TrimPrefix(planner, "node:"), req, true)
+		}
+		// The last check before money is spent: whatever route set the planner, the task's owner must
+		// hold the permission now (it may have been taken away since the task was made).
+		if !c.userMayPay(owner) {
+			return nil, errors.New("this task's owner does not have permission to use paid cloud models; switch it to a planner on your nodes, or ask an admin")
 		}
 		var est float64
 		if planner == "openrouter" {
