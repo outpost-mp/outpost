@@ -267,16 +267,22 @@ async function shChatSet(ids) {
 }
 function shChatChips() {
   const ids = shChatIds();
-  if (ids.length && ids.some((id) => !shNames[id]) && !shPickList) shNamesLoad();
+  if (ids.length && ids.some((id) => !shNames[id]) && !shPickList && !shNamesBusy) shNamesLoad();
   return ids.map((id) => `<button type="button" class="chat-pill on" data-sk-chip="stash" data-id="${esc(id)}" title="Stop searching this folder" aria-label="Searching ${esc(shNames[id] || '')}. Remove">▦ ${esc(shNames[id] || 'Folder')} ✕</button>`).join('');
 }
+// One load at a time, and a folder the list does not name (deleted since, or someone else's) gets a name
+// too: without both, drawing the chips asked for the list again on every draw, without end.
+let shNamesBusy = false;
 async function shNamesLoad() {
+  shNamesBusy = true;
+  const ids = shChatIds();
   try {
-    shPickList = await api('/api/stash?all=1');
-    for (const s of shPickList.stashes) shNames[s.id] = s.name;
-    shPickList = null;
+    const l = await api('/api/stash?all=1');
+    for (const s of l.stashes) shNames[s.id] = s.name;
+    for (const id of ids) if (!shNames[id]) shNames[id] = 'Removed folder';
+    shNamesBusy = false;
     skillRender();
-  } catch (e) { shPickList = null; }
+  } catch (e) { setTimeout(() => { shNamesBusy = false; }, 5000); }
 }
 async function shPickOpen() {
   let pop = $('sh-pop');

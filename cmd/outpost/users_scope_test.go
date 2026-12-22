@@ -35,27 +35,46 @@ func routePatterns(t *testing.T) []string {
 	return out
 }
 
-// userReachable is the complete list of /api routes a plain user may call (besides the ones that need an item of their own,
-// which are checked by owner). A new route is admin-only until someone adds it to userAny or puts it under an owned item,
-// and this list makes that a visible choice in review.
-const userReachable = `DELETE /api/apitokens/{id}
-DELETE /api/chats/{id}
-DELETE /api/compare/{id}
-DELETE /api/groups/{id}
-DELETE /api/images/{id}
-DELETE /api/cad/{id}
-DELETE /api/memory/{id}
-DELETE /api/projects/{id}
-DELETE /api/projects/{id}/artifacts
-DELETE /api/projects/{id}/chat
-DELETE /api/sessions/{id}
-DELETE /api/stash/{id}
-DELETE /api/stash/{id}/resources/{rid}
-DELETE /api/tasks/{id}
-DELETE /api/tasks/{id}/artifact
-DELETE /api/tasks/{id}/queued/{note}
-DELETE /api/templates/{id}
-DELETE /api/tryouts/{id}`
+// userRoutesFile is the complete list of /api routes a plain user may call: the ones open to every
+// signed-in person and the ones under an item of their own (checked by owner). scopeRule opens a new
+// route under an owned item (/api/tasks/{id}/anything) to every plain user the moment it is
+// registered, so the list is compared both ways: a new reachable route fails the test until
+// someone adds its line on purpose, which makes it a visible choice in review (GE-1).
+const userRoutesFile = "testdata/user_routes.txt"
+
+func userReachable(t *testing.T) map[string]bool {
+	t.Helper()
+	b, err := os.ReadFile(userRoutesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			out[line] = true
+		}
+	}
+	return out
+}
+
+// routeScopeDrift compares the routes a plain user can reach with the list kept for review.
+func routeScopeDrift(reach []string, listed map[string]bool) (unlisted, gone []string) {
+	is := map[string]bool{}
+	for _, p := range reach {
+		is[p] = true
+		if !listed[p] {
+			unlisted = append(unlisted, p)
+		}
+	}
+	for p := range listed {
+		if !is[p] {
+			gone = append(gone, p)
+		}
+	}
+	sort.Strings(unlisted)
+	sort.Strings(gone)
+	return unlisted, gone
+}
 
 func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 	pats := routePatterns(t)
@@ -79,38 +98,24 @@ func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 		"GET /api/hf/files", "POST /api/images/models/{id}/install", "POST /api/nodes/{id}/toolchain",
 		"POST /api/tasks/{id}/publish", // replaces the stored release, although it sits under a task
 	} {
-		if !admin[p] && scopeRule(p).kind != scopeAdmin {
-			t.Errorf("%s must be admin-only", p)
+		if !admin[p] {
+			// An unknown pattern is admin-only by default, so a route that was renamed would pass unseen.
+			t.Errorf("%s must be a registered, admin-only route (renamed or removed? update this list)", p)
 		}
 	}
-	// The user-reachable set only changes on purpose.
+	// The user-reachable set only changes on purpose, in either direction.
 	var reach []string
 	for _, p := range pats {
 		if scopeRule(p).kind != scopeAdmin {
 			reach = append(reach, p)
 		}
 	}
-	for _, line := range strings.Split(userReachable, "\n") {
-		if line == "" {
-			continue
-		}
-		found := false
-		for _, p := range reach {
-			if p == line {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("expected user-reachable route is gone or became admin-only: %s", line)
-		}
+	unlisted, gone := routeScopeDrift(reach, userReachable(t))
+	for _, p := range unlisted {
+		t.Errorf("a plain user can call %s, which is not in %s: make it admin-only (adminOwned in userdata.go), or add the line once you have checked that it only reads or changes the caller's own things", p, userRoutesFile)
 	}
-	// Every owned route is under a resource the gate can look up.
-	for _, p := range reach {
-		if s := scopeRule(p); s.kind == scopeOwned {
-			if !strings.Contains(p, "/{id}") {
-				t.Errorf("owned route without {id}: %s", p)
-			}
-		}
+	for _, p := range gone {
+		t.Errorf("%s lists %s, which is gone or became admin-only: remove the line if that was meant", userRoutesFile, p)
 	}
 	t.Logf("%d routes, %d reachable by a plain user", len(pats), len(reach))
 }

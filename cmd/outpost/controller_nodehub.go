@@ -84,10 +84,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	var env Envelope
 	var hello Hello
-	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || json.Unmarshal(env.Body, &hello) != nil {
+	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || nodeBodyTooBig(env.Type, env.Body) || json.Unmarshal(env.Body, &hello) != nil {
 		conn.Close(websocket.StatusPolicyViolation, "expected node.hello")
 		return
 	}
+	clampFloats(&hello) // another machine's numbers (nodemsg_clean.go)
 	hello.Hostname = cleanHostname(hello.Hostname)
 	proto, protoOK := negotiateProtocol(hello.Protocol)
 	if !protoOK {
@@ -149,6 +150,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
+	// From here others can find the connection and send on it (the pool keeper, a settings broadcast, a
+	// waiting chat), but the node drops a connection whose first message is not the welcome. So the
+	// connection's write lock is held until the welcome is written, right after c.mu is released: nobody
+	// else has the pointer yet, and c.mu is not taken again while it is held.
+	nc.mu.Lock()
 	c.conns[n.ID] = nc
 	c.recordNodeEvent(n.ID, "connected", "Connected, version "+hello.AgentVersion, "")
 	c.lastSeen[n.ID] = time.Now()
@@ -172,13 +178,18 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	orphans := orphanJobsLocked(c.jobs, hello.RunningJobs)
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
+	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings})
+	if welcomeErr == nil {
+		welcomeErr = nc.writeHeld(welcome)
+	}
+	nc.mu.Unlock()
 	log.Printf("node %s (%s, %s/%s) connected from %s", n.ID, hello.Hostname, hello.OS, hello.Arch, r.RemoteAddr)
 	c.clearRepin(n.ID)
 	if trialNote != "" {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
 	}
 
-	if err := nc.send("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings}); err != nil {
+	if welcomeErr != nil {
 		return
 	}
 	for _, id := range orphans {
@@ -237,9 +248,13 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lastSeen[nodeID] = time.Now()
+	if nodeBodyTooBig(env.Type, env.Body) {
+		log.Printf("node %s: ignoring a %s of %d bytes", nodeID, env.Type, len(env.Body))
+		return
+	}
 	switch env.Type {
 	case "node.answer":
-		c.deliverAnswer(env.Body)
+		c.deliverAnswer(nodeID, env.Body)
 	case "node.repin_ack":
 		var a struct {
 			Fingerprint string `json:"fingerprint"`
@@ -250,6 +265,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	case "node.heartbeat":
 		var hb Heartbeat
 		if json.Unmarshal(env.Body, &hb) == nil {
+			hb.clean() // another machine's numbers: brought into range once, here (nodemsg_clean.go)
 			hb.recv = time.Now()
 			c.lastHB[nodeID] = &hb
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
@@ -272,14 +288,22 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 					go c.releaseHelpers(pool, nil) // takes c.mu itself
 				}
 			}
-			if hb.RPCEndpoint != "" && !c.poolingOnLocked() {
-				// A node is still lending (it resumed after a restart) while pooling is off.
+			if hb.RPCEndpoint != "" && (!c.poolingOnLocked() || c.lendingToLocked(nodeID) == "") {
+				// A node is still lending (it resumed after a restart) while pooling is off, or while no
+				// pool names it: its pool was unloaded or changed while it was offline, so nobody told it
+				// to stop. A pool is written to its main node's record before its helpers are started
+				// (handleLoadModel) and kept while the pool keeper retries, so a helper being set up is
+				// never stopped here.
 				if nc := c.conns[nodeID]; nc != nil {
 					name := nodeID // not c.nodeLabel: c.mu is held here, and taking it again stops the whole controller
 					if n := c.nodes[nodeID]; n != nil {
 						name = displayName(n)
 					}
-					log.Printf("pooling is off: telling %s to stop lending memory", name)
+					why := "pooling is off"
+					if c.poolingOnLocked() {
+						why = "no pool uses it"
+					}
+					log.Printf("%s: telling %s to stop lending memory", why, name)
 					go nc.send("rpc.stop", struct{}{})
 				}
 			}
@@ -320,11 +344,13 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if j.Kind == "exec" {
 			var eo ExecOutput
 			if len(res.Output) > 0 && json.Unmarshal(res.Output, &eo) == nil {
+				clampFloats(&eo)
 				j.ExecOutput = &eo
 			}
 		} else if j.Kind == "inference" {
 			var io InferenceOutput
 			if len(res.Output) > 0 && json.Unmarshal(res.Output, &io) == nil {
+				io.clean()
 				j.Inference = &io
 			}
 		}
@@ -332,6 +358,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	case "node.hello_update":
 		var h Hello
 		if json.Unmarshal(env.Body, &h) == nil {
+			clampFloats(&h)
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
@@ -343,6 +370,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	case "node.op_status":
 		var st OpStatus
 		if json.Unmarshal(env.Body, &st) == nil {
+			clampFloats(&st)
 			c.recordNodeOpLocked(nodeID, st)
 		}
 	case "node.update_status":

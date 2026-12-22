@@ -40,6 +40,7 @@ func TestSplitThreadBlocks(t *testing.T) {
 // project chat, and only it gets the rule for starting threads.
 func TestProjectChatStartsThread(t *testing.T) {
 	c := chatController(t)
+	dropThreadReportsAtCleanup(t, c)
 	p := testProjectIn(t, c, "proj_t", "dice")
 	var specs []InferenceSpec
 	var mu sync.Mutex

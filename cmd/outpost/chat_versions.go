@@ -226,6 +226,10 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	nc := &Chat{ID: newID("chat"), Owner: ch.Owner, Title: chatTitle("Branch: " + ch.Title), Node: ch.Node, Instructions: ch.Instructions, RunCode: ch.RunCode, RunCodeAuto: ch.RunCodeAuto, NetOpen: ch.NetOpen, Stashes: append([]string(nil), ch.Stashes...), GroupID: ch.GroupID, Created: now, Updated: now, dir: c.chatsDir()}
+	// A branch stays what the chat was: a conversation of the same project (not a
+	// thread: ParentID is left empty), an agent's chat (which gets no tools) and
+	// with the same connectors.
+	nc.ProjectID, nc.Agent, nc.Connectors = ch.ProjectID, ch.Agent, append([]string(nil), ch.Connectors...)
 	for _, m := range ch.Messages[:i+1] {
 		m.Alts, m.Ver = nil, 0
 		nc.Messages = append(nc.Messages, m)

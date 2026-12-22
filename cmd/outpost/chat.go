@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -122,15 +123,21 @@ type Chat struct {
 	// Sending a message to one brings it back (see chatArchive in groups.go).
 	Archived bool `json:"archived,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
-	Instructions string   `json:"instructions,omitempty"`
-	Busy         string   `json:"busy,omitempty"`          // "" | waiting | answering (not saved meaningfully; reset at load)
-	MemTries     int      `json:"mem_tries,omitempty"`     // answers that asked for a memory suggestion (memory.go)
-	Connectors   []string `json:"connectors,omitempty"`    // connectors (connectors.go) this chat may use
-	RunCode      bool     `json:"run_code,omitempty"`      // the model may run code on an exec node (chat_run.go)
-	NetOpen      bool     `json:"net_open,omitempty"`      // "Per chat" only: code the model runs here may use the network (ownnet.go); closed at first
-	RunCodeAuto  bool     `json:"run_code_auto,omitempty"` // Run code was on from the start (some node allows commands), not chosen by the owner: quiet when it cannot be used
-	RunOn        string   `json:"run_on,omitempty"`        // while Busy is "running": the node running it
-	Stashes      []string `json:"stashes,omitempty"`       // stashes searched before each answer (stash_chat.go)
+	Instructions string `json:"instructions,omitempty"`
+	Busy         string `json:"busy,omitempty"` // "" | waiting | answering (not saved meaningfully; reset at load)
+	// PendingAlts and PendingVer: the earlier versions of the answer being written
+	// again (Regenerate). They are saved while the answer is on its way, so a
+	// controller restart in between does not lose the old answer (loadChats
+	// puts them on the restart note).
+	PendingAlts []ChatAlt `json:"pending_alts,omitempty"`
+	PendingVer  int       `json:"pending_ver,omitempty"`
+	MemTries    int       `json:"mem_tries,omitempty"`     // answers that asked for a memory suggestion (memory.go)
+	Connectors  []string  `json:"connectors,omitempty"`    // connectors (connectors.go) this chat may use
+	RunCode     bool      `json:"run_code,omitempty"`      // the model may run code on an exec node (chat_run.go)
+	NetOpen     bool      `json:"net_open,omitempty"`      // "Per chat" only: code the model runs here may use the network (ownnet.go); closed at first
+	RunCodeAuto bool      `json:"run_code_auto,omitempty"` // Run code was on from the start (some node allows commands), not chosen by the owner: quiet when it cannot be used
+	RunOn       string    `json:"run_on,omitempty"`        // while Busy is "running": the node running it
+	Stashes     []string  `json:"stashes,omitempty"`       // stashes searched before each answer (stash_chat.go)
 	// OffersDeclined are setting offers the owner said Not now to here (setting_offers.go).
 	OffersDeclined []string `json:"offers_declined,omitempty"`
 	// Research is the live state of a research answer while it works (research.go).
@@ -204,8 +211,11 @@ func (c *Controller) loadChats() {
 		if n := len(ch.Messages); ch.Busy != "" && n > 0 && ch.Messages[n-1].Role == "user" {
 			// Saved while an answer was on its way and never finished: say so,
 			// so the message does not sit there unanswered without a word.
-			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now()})
+			// The versions of an answer that was being written again go on the note,
+			// so the old answer can still be picked.
+			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 		}
+		ch.PendingAlts, ch.PendingVer = nil, 0
 		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
@@ -399,6 +409,11 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	var req chatReq
 	if err := readJSONBody(w, r, &req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	if req.Command && !strings.HasPrefix(strings.TrimSpace(req.Text), "/") {
+		// An attachment lets the text be empty; appendCommand needs the command word.
+		writeJSON(w, 400, map[string]string{"error": "a command starts with /"})
 		return
 	}
 	imgs, err := req.checked(c)
@@ -628,6 +643,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	if askMem {
 		ch.MemTries++
 	}
+	ch.PendingAlts, ch.PendingVer = alts, ver
 	ch.saveLocked()
 	skillID, owner := lastUserSkill(ch.Messages), ch.Owner
 	bg := &bgReq{uid: ownerID(ch.Owner), project: ch.ProjectID != ""} // skills_background.go: what the background skills look at
@@ -726,6 +742,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.mu.Lock()
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
 		ch.Messages = append(ch.Messages, msg)
+		ch.PendingAlts, ch.PendingVer = nil, 0 // they are on the answer now
 		ch.Updated, ch.Busy, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", "", nil, nil
 		wantTitle := msg.Error == "" && !cloud && pref != chatResearch && proj == nil
 		if msg.research != "" && proj != nil {
@@ -871,12 +888,23 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
 func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) ChatMsg {
+	acted, _ := ctx.Value(actedKey{}).(*actedFlag)
+	if acted == nil {
+		acted = &actedFlag{}
+		ctx = context.WithValue(ctx, actedKey{}, acted)
+	}
 	skip := map[string]bool{}
 	var dropped []string // labels of the nodes that dropped out, in order
 	restarted := map[string]bool{}
 	firstErr := "" // why the first node could not finish, when one dropped out
 	for attempt := 0; ; attempt++ {
 		msg, lost := c.answerChatOnce(ctx, chatID, pref, hist, askMem, run, started, skip)
+		if lost != "" && acted.get() && ctx.Err() == nil {
+			// A second try runs the whole answer again, tools included: the task would be started twice,
+			// the command run twice on the server. So this one is not answered again without the person.
+			msg.Error = strings.TrimRight(withoutErrCode(msg.Error), ". ") + ". " + notAnsweredAgain
+			return msg
+		}
 		if lost == "" || attempt >= chatNodeRetries || ctx.Err() != nil {
 			if msg.Error != "" && firstErr != "" && msg.Error != "stopped" {
 				// No other node could answer either: say what happened to the
@@ -920,6 +948,25 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 		}
 	}
 }
+
+// actedFlag records, for one answer over all its tries, that a tool call that changes something went
+// ahead: the person said yes on its card, or Always allow or the connector's own setting let it through
+// (cluster_tools.go, skills_chat.go, connectors.go). answerChatNode reads it before a retry.
+type actedFlag struct{ v atomic.Bool }
+
+type actedKey struct{}
+
+// markActed notes on the answer ctx belongs to that an action went ahead. Outside a chat answer it does nothing.
+func markActed(ctx context.Context) {
+	if f, _ := ctx.Value(actedKey{}).(*actedFlag); f != nil {
+		f.v.Store(true)
+	}
+}
+
+func (f *actedFlag) get() bool { return f != nil && f.v.Load() }
+
+// notAnsweredAgain follows the node's error when an answer is not retried because it had already acted.
+const notAnsweredAgain = "It was not answered again on its own: this answer had already done something you allowed, and a second try would do it twice. Check what was done, then send the message again if you still need the answer."
 
 // nodeConnOf is the node's current connection (nil when it is offline).
 func (c *Controller) nodeConnOf(node string) *nodeConn {
@@ -977,7 +1024,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	var want func(string) bool
 	for _, m := range hist {
 		if len(m.Images) > 0 {
-			want = c.nodeVision // an image in the call needs a node that can read it
+			want = c.chatNodeVision // an image in the call needs a node that can read it
 		}
 	}
 	noneErr := errNoVisionChat
@@ -1030,7 +1077,6 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		c.setChatLoading(chatID, name)
 		defer c.setChatLoading(chatID, "")
 	}
-	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
@@ -1054,6 +1100,14 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 		}
 	}
+	// The summary covers what the answer's own path will cut. Answers with tools
+	// (cluster tools, Run code, a project conversation, local web search) go
+	// through chatWithToolset, which keeps half the context for tool results.
+	sumBudget := (ctxTok - maxOut) * 3
+	if ct != nil || run != nil || pj != nil || (c.chatToolsOn() && !c.chatIsAgent(chatID)) {
+		sumBudget /= 2
+	}
+	hist, sumNote := c.withSummary(ctx, chatID, node, hist, sumBudget)
 	// skills_background.go: notes next to the newest message, sized to this model. They go in ask, the request;
 	// hist stays as the person wrote it, because the memory question reads it.
 	ask := hist
@@ -1191,12 +1245,7 @@ const chatModelPref = "model:"
 func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, wait time.Duration) (string, error) {
 	var want func(string) bool
 	if model != "" {
-		want = func(id string) bool {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			hb := c.lastHB[id]
-			return hb != nil && hb.LoadedModel == model
-		}
+		want = func(id string) bool { return c.chatNodeModel(id) == model }
 	}
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
 }
@@ -1209,6 +1258,45 @@ const modelBackWait = 2 * time.Minute
 // model loaded (nodes that are only busy are waited for instead).
 var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
 
+// modelComingBackLocked is the model a node loads back when it is restarting on purpose, or has just
+// connected again (autoload, or a pool re-forming): its saved load settings name it. "" for any other
+// node. The caller holds c.mu.
+func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
+	n := c.nodes[id]
+	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Name == "" {
+		return ""
+	}
+	if c.restartingLocked(id, now) {
+		return n.LoadPrefs.Name
+	}
+	if nc := c.conns[id]; nc != nil && now.Sub(nc.since) < modelBackWait {
+		return n.LoadPrefs.Name
+	}
+	return ""
+}
+
+// chatNodeModel is the model a chat can count on from a node: the one its heartbeat shows, or, while
+// that shows none because the node is restarting or loading its model back, the one that comes back.
+// The tests a chat puts on a node (this model, a model that reads images) use it, so a node counted by
+// nodeMayBecomeReady as worth waiting for is not then thrown out for having no model at the moment.
+func (c *Controller) chatNodeModel(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
+		return hb.LoadedModel
+	}
+	return c.modelComingBackLocked(id, time.Now())
+}
+
+// chatNodeVision is nodeVision for picking a chat's node: it also counts the model that is loading back.
+func (c *Controller) chatNodeVision(id string) bool {
+	name := c.chatNodeModel(id)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.models[name]
+	return name != "" && m != nil && m.hasVision()
+}
+
 // nodeMayBecomeReady reports whether any connected, unpaused node with a model
 // loaded fits pref and want. Such a node that is not ready right now is only
 // cooling down, rendering or starting up, so a short wait can pay off; with
@@ -1217,17 +1305,14 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 	c.mu.Lock()
 	var ids []string
 	now := time.Now()
-	for id, n := range c.nodes {
+	for id := range c.nodes {
 		hb := c.lastHB[id]
 		// A node that is restarting (asked from the Nodes page, or into an
 		// update) is away for a moment and loads its model again: wait for it
 		// too, so a one-node cluster does not answer "no node is online". Its
 		// last heartbeat before it went shows no model (it stopped llama-server
 		// first), so its saved load settings say whether one comes back.
-		restarting := n.LoadPrefs != nil && n.LoadPrefs.Name != "" && c.restartingLocked(id, now)
-		if nc := c.conns[id]; nc != nil && n.LoadPrefs != nil && n.LoadPrefs.Name != "" && now.Sub(nc.since) < modelBackWait {
-			restarting = true // just connected again: its model is still being loaded back (autoload, or a pool re-formed)
-		}
+		restarting := c.modelComingBackLocked(id, now) != ""
 		if hb == nil || hb.Paused || (hb.LoadedModel == "" && !restarting) {
 			continue
 		}
@@ -1255,13 +1340,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		// "model:<name>": any free node that has this model loaded.
 		pref, noneErr = "auto", fmt.Errorf("no ready node has %s loaded", model)
 		inner := want
-		want = func(id string) bool {
-			c.mu.Lock()
-			hb := c.lastHB[id]
-			ok := hb != nil && hb.LoadedModel == model
-			c.mu.Unlock()
-			return ok && (inner == nil || inner(id))
-		}
+		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
 	deadline := time.Now().Add(wait)
 	for {

@@ -243,7 +243,7 @@ func hasOverrideTensorArg(args []string) bool {
 
 // moeCandidates lists the placements to time against the split that is loaded.
 func (n *Node) moeCandidates(rt *runtimeRecord, split ModelLoad, shape *gguf.Shape, weights int64, usable float64) []moeCand {
-	split.LoadNone = false // each placement is timed as llama.cpp maps it by default; the next load decides the load mode again
+	split.LoadNone, split.BigBatch = false, false // each placement is timed as llama.cpp maps it by default; the next load decides the load mode again
 	fit := split
 	fit.CPUMoe, fit.MoECacheMiB = "", 0
 	out := []moeCand{{moeFit, fit}}

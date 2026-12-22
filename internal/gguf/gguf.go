@@ -232,10 +232,15 @@ func (g *ggufReader) u64() uint64 {
 }
 
 func (g *ggufReader) skip(n uint64) {
-	if g.err == nil {
-		_, g.err = g.r.Discard(int(n))
-		g.pos += int64(n)
+	if g.err != nil {
+		return
 	}
+	if n > maxHeaderBytes {
+		g.err = io.ErrUnexpectedEOF // more than a header may hold: the file is cut short or lying
+		return
+	}
+	_, g.err = g.r.Discard(int(n))
+	g.pos += int64(n)
 }
 
 func (g *ggufReader) str(keep bool) string {
@@ -259,14 +264,29 @@ func (g *ggufReader) str(keep bool) string {
 	return string(b)
 }
 
+// scalarSize is the byte length of a fixed-size value type, or 0 for strings, arrays and unknown types.
+func scalarSize(t uint32) int {
+	switch t {
+	case ggufU8, ggufI8, ggufBool:
+		return 1
+	case ggufU16, ggufI16:
+		return 2
+	case ggufU32, ggufI32, ggufF32:
+		return 4
+	case ggufU64, ggufI64, ggufF64:
+		return 8
+	}
+	return 0
+}
+
 // scalar reads one value of type t; numbers come back as int64 (floats are
 // truncated, which is fine for the keys used here).
 func (g *ggufReader) scalar(t uint32, keepStr bool) (int64, string) {
 	var b [8]byte
-	size := map[uint32]int{ggufU8: 1, ggufI8: 1, ggufBool: 1, ggufU16: 2, ggufI16: 2, ggufU32: 4, ggufI32: 4, ggufF32: 4, ggufU64: 8, ggufI64: 8, ggufF64: 8}[t]
 	if t == ggufString {
 		return 0, g.str(keepStr)
 	}
+	size := scalarSize(t)
 	if size == 0 {
 		g.err = fmt.Errorf("gguf: unknown value type %d", t)
 		return 0, ""
@@ -349,17 +369,27 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 		return nil, fmt.Errorf("gguf: %d metadata keys", n)
 	}
 	out := map[string]ggufValue{}
+	var kept uint64 // array values kept so far
 	for i := uint64(0); i < n && g.err == nil; i++ {
 		key := g.str(true)
 		t := g.u32()
 		if t == ggufArray {
 			et, cnt := g.u32(), g.u64()
+			if size := scalarSize(et); size > 0 && (cnt > 4096 || kept+cnt > maxKeptNumbers) {
+				// a long array of numbers nothing here reads: stepped over in one go
+				if cnt > maxHeaderBytes {
+					return nil, fmt.Errorf("gguf: array of %d values", cnt)
+				}
+				g.skip(cnt * uint64(size))
+				continue
+			}
 			if et == ggufString || cnt > 4096 {
 				for j := uint64(0); j < cnt && g.err == nil; j++ {
 					g.scalar(et, false)
 				}
 				continue
 			}
+			kept += cnt
 			v := ggufValue{nums: make([]int64, 0, cnt)}
 			for j := uint64(0); j < cnt && g.err == nil; j++ {
 				x, _ := g.scalar(et, false)
@@ -389,18 +419,23 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 		if nd > 8 {
 			return &header{meta: out}, nil
 		}
-		elems := int64(1)
+		elems := uint64(1)
 		for d := uint32(0); d < nd; d++ {
-			elems *= int64(g.u64())
+			dim := g.u64()
+			if dim != 0 && elems > maxTensorElems/dim { // checked by division: the product itself could wrap
+				elems = maxTensorElems + 1
+			} else {
+				elems *= dim
+			}
 		}
 		typ := g.u32()
-		off := int64(g.u64())
+		off := g.u64()
 		blk, ok := ggufBlock[typ]
-		if !ok {
-			known = false
+		if !ok || elems > maxTensorElems || off > maxTensorOffset {
+			known = false // a type this code does not know, or sizes no real file has: the table is not used
 			continue
 		}
-		tensors = append(tensors, ggufTensor{name: name, bytes: elems / blk[0] * blk[1], offset: off})
+		tensors = append(tensors, ggufTensor{name: name, bytes: int64(elems) / blk[0] * blk[1], offset: int64(off)})
 	}
 	if g.err != nil || !known {
 		return &header{meta: out}, nil // the metadata alone is still useful
@@ -446,6 +481,26 @@ func activeFracFromTensors(meta map[string]ggufValue, tensors []ggufTensor) floa
 // maxLayers bounds the layer count a model file may claim.
 const maxLayers = 4096
 
+// Bounds on what a header may claim. The header comes from a downloaded or uploaded file, so every number
+// in it is untrusted; these are far above any real model and low enough that the sums below cannot wrap.
+const (
+	maxHeaderBytes  = 256 << 20 // bytes of a file read as its header
+	maxKeptNumbers  = 1 << 20   // array values kept from one header (per-layer head counts and the like)
+	maxTensorElems  = 1 << 38   // elements of one tensor (the largest real ones have a few billion); 2^20 tensors of 8-byte elements still sum below 2^63
+	maxTensorOffset = 1 << 50   // where a tensor starts in the file
+	maxTokenBytes   = 1 << 32   // KV cache bytes per token over all layers (real models: about 1 MB)
+	maxModelDim     = 1 << 20   // heads, key and value lengths, embedding length
+	maxModelCtx     = 1 << 30   // trained context and sliding window, in tokens
+)
+
+// countOf is a count the file gives, or 0 when it is negative or beyond limit.
+func countOf(n, limit int64) int {
+	if n < 0 || n > limit {
+		return 0
+	}
+	return int(n)
+}
+
 // shapeFromMeta works out the per-token KV cache size. Per-layer head counts
 // (arrays) are used when present; a layer with 0 KV heads has no cache
 // (recurrent layers in hybrid models). Hybrid models that only give
@@ -464,6 +519,9 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	if layers <= 0 || embd <= 0 {
 		return nil, fmt.Errorf("gguf: %s has no layer count or embedding length", arch)
 	}
+	if embd > maxModelDim {
+		return nil, fmt.Errorf("gguf: %s claims an embedding length of %d", arch, embd)
+	}
 	if layers > maxLayers {
 		return nil, fmt.Errorf("gguf: %s claims %d layers", arch, layers) // the count comes from the file and drives a loop
 	}
@@ -478,14 +536,20 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	}
 	kvHeads := k("attention.head_count_kv")
 	keyLen, valLen := k("attention.key_length").num, k("attention.value_length").num
-	interval := int(k("full_attention_interval").num)
+	if keyLen > maxModelDim || valLen > maxModelDim {
+		return nil, fmt.Errorf("gguf: %s claims a key or value length of %d", arch, max(keyLen, valLen))
+	}
+	interval := countOf(k("full_attention_interval").num, maxLayers)
 	pattern := k("attention.sliding_window_pattern").nums
-	s := &Shape{Arch: arch, Layers: layers, TrainCtx: int(k("context_length").num), SWAWindow: int(k("attention.sliding_window").num), NextN: int(k("nextn_predict_layers").num)}
+	s := &Shape{Arch: arch, Layers: layers, TrainCtx: countOf(k("context_length").num, maxModelCtx), SWAWindow: countOf(k("attention.sliding_window").num, maxModelCtx), NextN: countOf(k("nextn_predict_layers").num, maxLayers)}
 	for i := 0; i < layers; i++ {
 		h := at(heads, i, 0)
 		kv := at(kvHeads, i, h)
 		if kv <= 0 || h <= 0 {
 			continue
+		}
+		if kv > maxModelDim || h > maxModelDim {
+			return nil, fmt.Errorf("gguf: %s claims %d attention heads in a layer", arch, max(kv, h))
 		}
 		if interval > 1 && (i+1)%interval != 0 {
 			continue
@@ -507,6 +571,9 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	if s.SWABytesPerToken == 0 {
 		s.SWAWindow = 0
 	}
+	if s.FullBytesPerToken+s.SWABytesPerToken > maxTokenBytes {
+		return nil, fmt.Errorf("gguf: %s claims %d bytes of cache per token", arch, s.FullBytesPerToken+s.SWABytesPerToken)
+	}
 	if s.FullBytesPerToken+s.SWABytesPerToken == 0 {
 		return nil, fmt.Errorf("gguf: %s has no attention heads", arch)
 	}
@@ -514,7 +581,7 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 }
 
 func ReadShape(r io.Reader) (*Shape, error) {
-	meta, tensors, err := readGGUFHeader(io.LimitReader(r, 256<<20), true)
+	meta, tensors, err := readGGUFHeader(io.LimitReader(r, maxHeaderBytes), true)
 	if err != nil {
 		return nil, err
 	}

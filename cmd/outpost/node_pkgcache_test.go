@@ -147,7 +147,10 @@ func TestPromoteNPM(t *testing.T) {
 func waitGone(t *testing.T, p string) {
 	t.Helper()
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(p); os.IsNotExist(err) {
+		// A retired cache is first moved to "<name>.gone-<hex>" and deleted from there, so the folder
+		// is only gone once those are gone too (or the test's temp folder is removed under the delete).
+		left, _ := filepath.Glob(p + ".gone-*")
+		if _, err := os.Stat(p); os.IsNotExist(err) && len(left) == 0 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -248,4 +251,46 @@ func TestMatchGlobs(t *testing.T) {
 			t.Errorf("matchGlobs(%q, %q) = %v", c.g, c.p, got)
 		}
 	}
+}
+
+// SB-5: a task that runs again while its previous cache is still being retired must get a folder that the
+// retirement does not delete.
+func TestCacheReacquiredWhileRetiring(t *testing.T) {
+	t.Setenv("GOSUMDB", "off")
+	n := newTestPeerNode(t)
+	d1, rel1 := n.acquireCache("task_r", "job1")
+	os.WriteFile(filepath.Join(d1, "old"), []byte("x"), 0o644)
+
+	n.storeMu.Lock() // a retirement in progress holds this for as long as its checks take
+	rel1()
+	n.closeCacheScope("task_r")
+	d2, rel2 := n.acquireCache("task_r", "job2")
+	if d2 != d1 {
+		t.Fatalf("second run got %s, want %s", d2, d1)
+	}
+	if _, err := os.Stat(filepath.Join(d2, "old")); err == nil {
+		t.Fatal("the second run was given the cache that is being retired")
+	}
+	if err := os.WriteFile(filepath.Join(d2, "new"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n.storeMu.Unlock()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		entries, _ := os.ReadDir(n.cacheRoot())
+		if len(entries) == 1 && entries[0].Name() == "task_r" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("retired cache not removed: %v", entries)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(d2, "new")); err != nil {
+		t.Fatal("the running job's cache was deleted by the earlier retirement")
+	}
+	rel2()
+	n.closeCacheScope("task_r")
+	waitGone(t, d2)
 }

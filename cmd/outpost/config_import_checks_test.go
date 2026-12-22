@@ -83,3 +83,51 @@ func TestImportKeepsSavedTaskOwnerAndHistory(t *testing.T) {
 		t.Errorf("new saved task: %+v", n)
 	}
 }
+
+// AU-4: every setting the table marks "keep" stays as it was, whatever the file says.
+func TestImportKeepsEveryKeepSetting(t *testing.T) {
+	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	before := c.settings
+	file := map[string]any{}
+	rt := reflect.TypeOf(Settings{})
+	fields := map[string]int{}
+	for i := 0; i < rt.NumField(); i++ {
+		name := strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]
+		if importedSettingFields[name] != "keep" {
+			continue
+		}
+		fields[name] = i
+		// A value of the field's kind that differs from the one held now.
+		cur := reflect.ValueOf(before).Field(i)
+		switch cur.Kind() {
+		case reflect.Bool:
+			file[name] = !cur.Bool()
+		case reflect.Int:
+			file[name] = cur.Int() + 7
+		case reflect.String:
+			file[name] = cur.String() + "changed"
+		case reflect.Slice:
+			if cur.Type().Elem().Kind() == reflect.String {
+				file[name] = []string{"changed"}
+			} else {
+				file[name] = []map[string]any{{"name": "changed", "path": "/mnt/changed"}}
+			}
+		default:
+			t.Fatalf("%s: add a case for kind %s", name, cur.Kind())
+		}
+	}
+	for _, name := range []string{"chat_recall", "skills_off", "connector_oauth", "setup_wizard", "model_shares"} {
+		if _, ok := file[name]; !ok {
+			t.Fatalf("%s is not exercised", name)
+		}
+	}
+	if _, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: file}, ""); err != nil {
+		t.Fatal(err)
+	}
+	for name, i := range fields {
+		was, now := reflect.ValueOf(before).Field(i).Interface(), reflect.ValueOf(c.settings).Field(i).Interface()
+		if !reflect.DeepEqual(was, now) {
+			t.Errorf("%s was taken from the file: %v -> %v", name, was, now)
+		}
+	}
+}

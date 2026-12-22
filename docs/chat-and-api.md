@@ -112,6 +112,10 @@ happened to the node and to send the message again once it is back. A node that 
 reconnects with its model; one that stayed connected but could not answer is left out for 15 seconds. When the node
 was restarted on purpose (**Restart** on the Nodes page, or an update), the answer waits for it to come back with its model
 and is answered there, with a note, and a message sent while a node restarts waits for it instead of failing.
+The wait also holds for a chat set to a model by name, and for a chat that already has an image in it (a new message with a picture attached is still refused at once while no node has a Vision model ready). One case is not answered again on its own:
+when the answer had already done something you allowed (started a task, loaded or unloaded a model, made an image,
+ran a command over SSH, changed something through a saved API or a connector, saved a skill), a second try would do
+it twice, so the chat says so and leaves it to you to send the message again.
 A message or attached document that is too long for the model's context is cut to fit, and stays cut the same
 way on later messages, so the cache holds. Only when the whole chat no longer fits are older long messages cut
 to a quarter of that, once, and the message after that reads the chat again from there.
@@ -173,13 +177,13 @@ pages, sheets, slides, chapters or files and word count, and **Text** opens what
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"); text past about
-400,000 characters is cut (the chip says "cut to fit"); and when the conversation is longer than the
+400,000 characters is cut (the chip says "cut to fit"); an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Office 97-2003 files (`.doc`, `.xls`, `.ppt`) are read for their text only:
 Word's text with tables as tab-separated cells and fields as their shown result, Excel cells with numbers as stored
 (a date shows as its serial number, because cell formats are not read) and string and number formula results, and the
 text of each PowerPoint slide (speaker notes after the slides). Files from before Office 97 (Word 6 and 95, Excel 5 and 95) and password-protected ones are refused
-with a message. Tar archives (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`) are read like a `.zip`: a listing, then the text files and up to 10 documents inside (archives inside are listed only; at most 512 MB of an archive is walked, so a huge or bomb archive gets a shortened listing). A single gzip file such as `server.log.gz` or `report.pdf.gz` is read as the file inside (up to 64 MB unpacked). `.rar`, `.7z` and `.xz` archives are refused. Encrypted or password-protected files are untested.
+with a message. Tar archives (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`) are read like a `.zip`: a listing, then the text files and up to 10 documents inside (archives inside are listed only; at most 512 MB of an archive is walked, so a huge or bomb archive gets a shortened listing). A single gzip file such as `server.log.gz` or `report.pdf.gz` is read as the file inside (up to 64 MB unpacked). `.rar`, `.7z` and `.xz` archives are refused. Encrypted or password-protected files are untested. A file built to exhaust the controller is refused or cut instead: XML nested more than 512 levels deep stops being read there, a CSV or TSV with a record of more than about 20,000 columns is read as plain text, and a PDF whose pages unpack to more than about 1 GB of memory is refused with a message (PDFs are read in a separate process with that limit and a 30 second limit).
 
 **Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
 
@@ -234,7 +238,7 @@ conversation, a round **↓** button appears above the message box and takes you
 **Editing, regenerating and branching.** Under your message, **Edit** changes it and answers again from
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
 **Branch** starts a new chat with the conversation up to that point (its images and instructions come
-too). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
+too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
@@ -253,7 +257,7 @@ messages contain every word.
 
 **Archiving chats.** A chat's **⋯** menu has **Archive** (not for conversations inside a project; the project keeps those). An archived chat leaves the sidebar and the Chat page lists, but nothing is deleted: open **Filter → Archived chats** to see them, and use **Unarchive** in a chat's menu to bring it back. Sending a message to an archived chat (from a link, say) also brings it back. **Filter → Archive chats older than…** asks for a number of days and archives your chats outside projects that had no new message for that long, except one that is answering; nothing is ever archived automatically. Search in that view looks inside archived chats too. API: `POST /api/chats/{id}/meta` with `{"archived": true}`, `GET /api/chats?archived=1`, `POST /api/chats/archive-older` with `{"days": 30}`.
 
-**Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents.
+**Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents. A thread stays with its project chat, and a project chat that has threads stays with its project: both moves are refused. When a project's own chat is moved out, the project starts a new project chat at the next message.
 
 
 **Chats in a project (API).** A chat can belong to a project: `POST /api/chats` takes `project_id`, and
@@ -286,7 +290,7 @@ your messages state a lasting fact; if so a card under the answer offers **Remem
 or **Not this**. Nothing is saved without your click, a conversation gets at most one open suggestion
 and stops asking after 3 answers, and paid planners never make suggestions. Facts can be edited,
 moved between everywhere and a project, or forgotten; the list shows about how many tokens it adds
-to each message. Up to 100 facts of 300 characters, kept in `memory.json` on the controller and in
+to each message. Up to 100 facts of 300 characters for each person, kept in `memory.json` on the controller and in
 backups. When Claude or OpenRouter answers a project conversation, that project's facts and the
 everywhere facts go with the request. A task in a project is planned with the same facts (the project's and
 the everywhere ones; with Claude or OpenRouter they go with the planning request); tasks outside a project
@@ -452,7 +456,7 @@ An AI agent can use the cluster as its model backend, so the computing happens o
 **Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
 `previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
 message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
-and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+and for the newest 200 answers or 256 MiB of text and pictures in all (the oldest go first), and only the token's owner can continue them, so after a restart or a long pause the
 answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
 again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
 (`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).
@@ -806,6 +810,33 @@ The token is stored encrypted on the controller and is never sent to a node, bac
 There is no slash command or `outpost` command-line equivalent yet, and no upload of a file from Outpost (for example a release asset); a workflow that builds and publishes its own release (as Gitea Actions and GitHub Actions can, with their job token) does that part.
 
 **Untested:** against real Gitea, Forgejo, GitHub and Proxmox servers (the tests use a small API inside the test), whether Proxmox accepts every call with a JSON body, real local models choosing the tool, the real cluster, Windows and macOS controllers, Firefox and Safari.
+
+### Scripts: several tool calls in one step
+
+When a chat has tools with long or many results, a local model may write one short script instead of calling the tools one at a time. Every other tool of the chat is a function in the script, and only what the script prints goes back to the model. Asked "which open issues mention a timeout?", a model with an issue-tracker connector can write
+
+```python
+for i in list_issues():
+    if i["state"] == "open" and "timeout" in get_issue(number=i["number"])["body"]:
+        print(i["number"], i["title"])
+```
+
+and read two lines back, where calling the tools directly would put every issue's full text into its context. Under the answer the chips show **Ran a script**, then each tool the script used.
+
+Where it is offered: project conversations, and chats that have a connector, a saved web API or a saved server. Models of 3B and smaller get no tools at all, as before, and a model whose context is under 6,000 tokens is not offered scripts. A plain chat without those tools is sent exactly what it was sent before. There is no setting.
+
+What a script can and cannot do:
+
+- A script runs on the controller, in a small built-in interpreter (a Python subset). It has no files, no network, no imports and no clock. All it can do is call the chat's tools and work on what they return. It never runs on a node, and it cannot call **Run code** or start another script.
+- Each script is interpreted in a short-lived process of its own (the Outpost program started a second time, with an empty environment), which the controller ends when the script is done or will not stop. The tools themselves still run in the controller: the script's process only asks for them.
+- A tool that asks first still asks. A call from a script takes the same path as a direct call: the same card with the same details and the same **Always allow** rules. When you say no, that call is not made and the script stops there; the model is told which calls had already run. Once an answer has read outside text, the stricter rules for it apply to the rest of the script too, and what comes back from the script (what it printed, or its error) is handed to the model marked as outside text.
+- A person's script has the tools that person's chat has, no others.
+- A script written as plain text in an answer is never run; only a real tool call is.
+- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts run at a time on the controller; a third waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
+
+The language is Python's basics: variables, `if`, `for`, `while`, functions, lists and dicts, string methods, f-strings (not raw ones, `rf"..."`), `json.loads` and `json.dumps`. A tool's result is text (`"timeout" in page`, `page[:500]`), and when the text is JSON it can be used as data straight away (`issue["title"]`, `for i in list_issues()`). There is no `import`, `try`/`except`, `class` or file access; the model is told what to write instead when it tries one.
+
+**Checked with real models, on a CPU only:** Qwen3.5 4B and 9B (Q4_K_M) against a made-up issue tracker, thinking off. The numbers are in `docs/roadmap/tool-scripts.md`. **Untested:** the real cluster, other models, thinking on, project conversations with a real model, Windows and macOS controllers.
 
 ### Loading a model from chat
 

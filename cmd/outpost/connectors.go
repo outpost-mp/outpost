@@ -851,6 +851,9 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 			return actionDeclined
 		}
 	}
+	if !t.ReadOnly {
+		markActed(ctx) // it may change something on that server, card or no card: no second try on its own
+	}
 	cl, err := cn.c.connClient(x)
 	if err != nil {
 		return "Error: " + err.Error()

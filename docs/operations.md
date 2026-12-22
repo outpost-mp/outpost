@@ -136,7 +136,9 @@ like the binaries). When the controller checks GitHub for updates it fetches tha
 release and uses it on top of the one built into its own version: entries are updated and new models
 are added, none are removed. So new good models show up on the Models page without updating Outpost.
 The update Details say which list is in use. Every entry is still checked against each node's memory
-before it is suggested. Turning off GitHub checks (Settings) turns this off too.
+before it is suggested. Turning off GitHub checks (Settings) turns this off too. A list fetched by an
+older Outpost version is not used after an update: the newer version's built-in list wins until a newer
+list is fetched.
 
 ### Rolling back
 
@@ -195,7 +197,7 @@ A plan that is **held for your click** (text from outside, such as a web page, w
 Tokens cannot manage tokens, sessions, the certificate or backups; only a browser sign-in can. A token
 made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Chat and the API](chat-and-api.md)).
 
-**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
+**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. Have the proxy pass the address people typed, as `Host` or as `X-Forwarded-Host`: a browser too old to send `Sec-Fetch-Site` is checked by its `Origin` header against those, and its sign-in and saves are refused (403, "this request came from another web page") when neither matches. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
 
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
 images only from the controller itself, no inline code), `X-Frame-Options: DENY`,

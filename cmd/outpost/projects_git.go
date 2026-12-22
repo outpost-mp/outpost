@@ -184,10 +184,15 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 	}
 
 	// -F: the account's ~/.ssh/config is found through passwd, not $HOME, and could add its own keys or a ProxyCommand.
-	ssh := "ssh -F " + os.DevNull + " -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + filepath.Join(dir, "known_hosts")
+	// git runs this line through a shell, so both paths are quoted for it: the macOS data folder
+	// ("/Library/Application Support/...") has a space, and the shell would eat the backslashes of a
+	// Windows path, so those are given with forward slashes. UserKnownHostsFile takes a list of files split
+	// at spaces, so its value also carries ssh's own double quotes.
+	ssh := "ssh -F " + os.DevNull + " -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o " +
+		shellQuote(`UserKnownHostsFile="`+filepath.ToSlash(filepath.Join(dir, "known_hosts"))+`"`)
 	switch {
 	case keyFile != "":
-		ssh += " -i " + keyFile + " -o IdentitiesOnly=yes -o IdentityAgent=none"
+		ssh += " -i " + shellQuote(filepath.ToSlash(keyFile)) + " -o IdentitiesOnly=yes -o IdentityAgent=none"
 	default:
 		ssh += " -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none"
 	}

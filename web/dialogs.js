@@ -40,7 +40,12 @@ function addOsRender() {
   const have = (addToken && addToken.platforms) || [];
   const want = addOs === 'win' ? ['windows-amd64'] : ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64'];
   const missing = want.filter((p) => !have.includes(p)), np = $('add-noplat');
-  np.textContent = missing.length ? `The one-paste command needs each system's program on this controller. Missing: ${missing.join(', ')}. ${addFetching ? 'The controller is downloading them from the latest release; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}` : '';
+  const newer = (addToken && addToken.newer) || {}, late = addFetching ? [] : missing.filter((p) => newer[p]), none = missing.filter((p) => !late.includes(p));
+  const notes = [];
+  if (none.length) notes.push(`The one-paste command needs each system's program on this controller. Missing: ${none.join(', ')}. ${addFetching ? 'The controller is downloading them; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}`);
+  // A stored program newer than the controller is never handed out (controller_addnode.go).
+  if (late.length) notes.push(`This controller runs ${addToken.version}, but its programs for ${late.map((p) => `${p} (${newer[p]})`).join(', ')} are newer, and a new node must not be newer than its controller. Update the controller on the Nodes page first.`);
+  np.textContent = notes.join(' ');
   np.classList.toggle('hidden', !missing.length);
   // Download links for "Other ways": the controller serves each program to a holder of the join code.
   const tok = (addToken && addToken.token) || '';
@@ -74,7 +79,8 @@ async function pollAddToken() {
     const st = await api(`/api/tokens/${addToken.id}`);
     const was = addFetching;
     addFetching = !!st.fetching;
-    if (st.platforms && st.platforms.join() !== (addToken.platforms || []).join()) { addToken.platforms = st.platforms; addOsRender(); }
+    const offer = (t) => JSON.stringify([t.platforms || [], t.newer || {}]);
+    if (st.platforms && offer(st) !== offer(addToken)) { addToken.platforms = st.platforms; addToken.newer = st.newer; addOsRender(); }
     else if (addFetching !== was) addOsRender();
   } catch (e) {}
   addTimer = setTimeout(pollAddToken, 3000);
@@ -213,6 +219,7 @@ function openModal(id) {
   const h = m.querySelector('h3, h2');
   if (h && !m.hasAttribute('aria-labelledby') && !ov.hasAttribute('aria-labelledby')) { if (!h.id) h.id = id + '-title'; m.setAttribute('aria-labelledby', h.id); }
   if (ov.classList.contains('hidden')) modalReturn[id] = { el: document.activeElement, mark: focusMark(document.body) };
+  if (sideIsOpen()) closeSide(); // the phone drawer and its scrim sit above dialogs
   ov.classList.remove('hidden');
   if (!m.contains(document.activeElement)) {
     const f = [...m.querySelectorAll(FOCUSABLE)].find((x) => x.offsetParent !== null && !x.closest('.modal-foot'));
@@ -232,6 +239,8 @@ document.addEventListener('keydown', (e) => {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
 function closeModal(id) {
+  // The leave prompt is waited on (guard.js): closing it by the backdrop or Esc is the same as Stay.
+  if (id === 'modal-leave') { if (!$(id).classList.contains('hidden')) $('leave-stay').click(); return; }
   const wasOpen = !$(id).classList.contains('hidden');
   $(id).classList.add('hidden');
   const back = modalReturn[id]; delete modalReturn[id];
@@ -449,6 +458,7 @@ document.addEventListener('click', async (e) => {
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;
       case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
+      case 'project-git-show': case 'project-git-connect':
       case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': case 'pr-review-draft': case 'pr-review-post': await projectAction(act, el); break;
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
         if (act.startsWith('task-') || ['show-changes', 'rewind-round', 'rewind-files', 'undo-round'].includes(act)) { await taskAction(act, el); return; }

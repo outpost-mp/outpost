@@ -39,6 +39,32 @@ func (c *Controller) identify(r *http.Request) *User {
 	return nil
 }
 
+// runTokenRoutes are the only /api/ routes a saved-task ("run") token may call: starting a saved task and reading
+// its status (authRun in templates.go).
+var runTokenRoutes = map[string]bool{
+	"GET /api/templates/{id}/status": true,
+	"POST /api/templates/{id}/run":   true,
+}
+
+// identifyAPI is identify for the web UI's own API under /api/, for the route pattern pat: a limited token is
+// nobody there, as it is to every handler (authWith), so the gate answers it nothing about what exists. The
+// one exception is a saved-task token on its own two routes, which rely on the gate's owner check.
+func (c *Controller) identifyAPI(r *http.Request, pat string) *User {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k, found := c.liveSessionLocked(r); found {
+		if u := c.sessionUserLocked(k); u != nil {
+			return u
+		}
+	}
+	if i := c.bearerAPIToken(r); i >= 0 {
+		if s := c.apiTokens[i].Scope; s == "" || (s == "run" && runTokenRoutes[pat]) {
+			return c.tokenUserLocked(&c.apiTokens[i])
+		}
+	}
+	return nil
+}
+
 // ---- the rule table ----
 
 type scopeKind int
@@ -210,7 +236,8 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		u := c.identify(r)
+		_, pat := mux.Handler(r)
+		u := c.identifyAPI(r, pat)
 		if u != nil && r.Method == http.MethodPost {
 			c.noteChatSender(mux, r, u) // recall.go: whose turn the next answer is
 		}
@@ -218,7 +245,6 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		_, pat := mux.Handler(r)
 		if !strings.Contains(pat, " /api/") { // no such API route (the router answers 404 or serves the page)
 			mux.ServeHTTP(w, r)
 			return

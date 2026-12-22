@@ -63,7 +63,7 @@ func fakeNodeServer(t *testing.T, c *Controller, n *Node, answer bool) *nodeConn
 				ans.Data, _ = json.Marshal(lt)
 			}
 			body, _ := json.Marshal(ans)
-			c.deliverAnswer(body)
+			c.deliverAnswer("n1", body)
 		}
 	}))
 	t.Cleanup(srv.Close)

@@ -64,6 +64,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		if need := toolsInCommand(cmd); len(need) > 0 {
 			capable := c.execNodesWithAuto(ctx, t, execs, need)
+			if ctx.Err() != nil {
+				return // stopped during the install: the task is cancelled, not done
+			}
 			if len(capable) == 0 {
 				t.mu.Lock()
 				t.TestStatus = "skipped"

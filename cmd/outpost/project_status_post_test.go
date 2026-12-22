@@ -29,11 +29,14 @@ func TestStatusLine(t *testing.T) {
 // Finished work is held while another thread the project chat briefed is still answering, and posted
 // with that thread under "still working" once statusHoldMax has passed; a waiting question posts at once.
 func TestStatusPostHoldsWhileWorking(t *testing.T) {
-	oldW, oldH := threadReportWindow, statusHoldMax
-	threadReportWindow, statusHoldMax = 200*time.Millisecond, 900*time.Millisecond
-	defer func() { threadReportWindow, statusHoldMax = oldW, oldH }()
+	// No wall-clock upper bounds here (GD-5): a runner that stalls for a second must not fail it.
+	// While the two threads are started the hold keeps its long default, so their first answers
+	// come as one report however far apart they are.
+	setThreadReportTimes(t, 200*time.Millisecond, 0)
 	c, _, main, ths, _ := projectWithThreads(t, "First look", "Second look")
 	waitChatIdle(t, main, 4) // the two threads' first answers, reported together
+	const hold = 900 * time.Millisecond
+	setThreadReportTimes(t, 200*time.Millisecond, hold)
 	// The second thread is busy again with something the project chat sent it.
 	ths[1].mu.Lock()
 	ths[1].Messages = append(ths[1].Messages, ChatMsg{ID: "m_x", Role: "user", From: threadFrom, Text: "more"})
@@ -41,20 +44,14 @@ func TestStatusPostHoldsWhileWorking(t *testing.T) {
 	ths[1].mu.Unlock()
 	start := time.Now()
 	c.addReport(main.ID, threadReport{id: ths[0].ID, title: "First look", text: "All good. See https://github.com/example/repo/pull/7 for it."})
-	time.Sleep(500 * time.Millisecond)
-	main.mu.Lock()
-	n := len(main.Messages)
-	main.mu.Unlock()
-	if n != 4 {
-		t.Fatalf("posted while another thread was working (%d messages)", n)
-	}
 	waitChatIdle(t, main, 6)
-	if time.Since(start) < statusHoldMax {
-		t.Fatalf("posted after %v, before the hold ran out", time.Since(start))
-	}
 	main.mu.Lock()
 	rep := main.Messages[4]
 	main.mu.Unlock()
+	// The message's own time says when it was posted, however late this test looks.
+	if held := rep.At.Sub(start); held < hold {
+		t.Fatalf("posted after %v while another thread was working, before the hold ran out", held)
+	}
 	st := rep.Status
 	if st == nil || len(st.Items) != 2 || rep.Auto != "2 threads" {
 		t.Fatalf("status %+v auto %q", st, rep.Auto)
@@ -65,8 +62,9 @@ func TestStatusPostHoldsWhileWorking(t *testing.T) {
 	if !strings.Contains(rep.Text, "Still working: thread \"Second look\"") {
 		t.Fatalf("model not told about the working thread: %q", rep.Text)
 	}
-	// A question for the owner is not held.
-	start = time.Now()
+	// A question for the owner is not held. The hold is long again: a held question would not be
+	// posted before the wait below gives up.
+	setThreadReportTimes(t, 200*time.Millisecond, 10*time.Minute)
 	c.addReport(main.ID, threadReport{id: ths[0].ID, title: "First look", text: "Done. Should I also fix it?"})
 	ths[0].mu.Lock()
 	ths[0].Messages = append(ths[0].Messages, ChatMsg{ID: "m_q", Role: "assistant", Text: "Done. Should I also fix it?"})
@@ -78,16 +76,17 @@ func TestStatusPostHoldsWhileWorking(t *testing.T) {
 	if rep.Status == nil || rep.Status.Summary != "One thing needs you." || rep.Status.Items[0].State != "needs" || rep.Status.Items[0].Line != "Should I also fix it?" {
 		t.Fatalf("needs status %+v", rep.Status)
 	}
-	if time.Since(start) > statusHoldMax {
-		t.Fatalf("a question waited for the hold")
+	ths[1].mu.Lock()
+	stillWorking := ths[1].Busy == "answering"
+	ths[1].mu.Unlock()
+	if !stillWorking || len(rep.Status.Items) != 2 || rep.Status.Items[1].State != "working" {
+		t.Fatalf("test set-up: the question was posted with nothing to hold it for: %+v", rep.Status.Items)
 	}
 }
 
 // A task the project chat started is reported through the same batch, with its result and PR.
 func TestStatusPostTask(t *testing.T) {
-	oldW := threadReportWindow
-	threadReportWindow = 100 * time.Millisecond
-	defer func() { threadReportWindow = oldW }()
+	setThreadReportTimes(t, 100*time.Millisecond, 0)
 	c, p, main, _, _ := projectWithThreads(t)
 	tk := &Task{ID: "t_1", Title: "Fix the parser", Status: "done", TestStatus: "passed", ProjectID: p.ID, ChatID: main.ID, FromChat: true, Round: 1, Owner: p.Owner}
 	tk.Messages = append(tk.Messages, TaskMessage{Role: "event", Kind: "event", Text: "Pull request: https://github.com/example/repo/pull/2"})

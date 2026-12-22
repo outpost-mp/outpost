@@ -533,7 +533,7 @@ function artifactsBlock(t) {
   if (t.build_status === 'failed') return `<details class="testout"><summary>The build failed</summary><pre class="out">${esc(t.build_output || '')}</pre></details>`;
   if (!arts.length) return '';
   const links = arts.map((a) => `<a href="/api/tasks/${t.id}/artifact?path=${encodeURIComponent(a.path)}" data-act="view-file" data-path="${esc(a.path)}" data-art="1">${esc(a.path)} <span class="muted">(${bytes(a.bytes)})</span></a>`).join('');
-  const publish = arts.some((a) => /^(.*\/)?outpost-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/.test(a.path))
+  const publish = me && me.role === 'admin' && arts.some((a) => /^(.*\/)?outpost-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/.test(a.path))
     ? '<button class="small" data-act="task-publish" title="Upload the outpost-&lt;platform&gt; binaries as releases. Updating the controller and nodes stays a click on the Nodes page.">Publish release</button>' : '';
   return `<div class="changed"><span class="hint">Build outputs</span>${links}</div>
     <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip" class="btn small">artifacts.zip</a><a href="/api/tasks/${t.id}/download?artifacts=1" class="btn small">Source and build outputs .zip</a></div>`;

@@ -35,7 +35,7 @@ async def main():
             # one node: no filter bar, tiles as before in a strip, two-line list rows; no Grid view or view switch
             await pg.goto(U + "/#/nodes"); await pg.wait_for_selector(".nv-row"); await pg.wait_for_timeout(800)
             assert await pg.locator("#node-filter").is_hidden(), "filter bar must stay hidden for a small cluster"
-            assert await pg.locator(".strip > div").count() == 6
+            assert await pg.locator(".nsum > div").count() == 6
             assert await pg.locator(".nv-box.dense").count() == 0
             assert await pg.locator("[data-node-view=grid]").count() == 0 and await pg.locator(".gc").count() == 0, "the Grid view is gone"
             assert await pg.locator("[data-node-view=detail]").count() == 0, "the Detailed list view is gone"  # List / Settings always show since #568

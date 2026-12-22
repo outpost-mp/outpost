@@ -141,7 +141,7 @@ func silentNode(t *testing.T, c *Controller, id string) {
 			}
 		}
 	}()
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 		c.mu.Lock()
 		_, ok := c.conns[id]
 		c.mu.Unlock()

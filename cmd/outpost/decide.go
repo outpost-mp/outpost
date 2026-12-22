@@ -65,6 +65,23 @@ var decideCoolUntil atomic.Int64 // unix nanoseconds
 func decideCooling() bool { return time.Now().UnixNano() < decideCoolUntil.Load() }
 func decideCoolDown()     { decideCoolUntil.Store(time.Now().Add(decideCooldown).UnixNano()) }
 
+// decideSlowLimit is how many picks in a row may arrive too late before the decision model is skipped for
+// decideCooldown. One late pick is a cold start or another chat deciding; several in a row is a node that
+// cannot make the pick in time, and every such try holds the answer back and leaves a job running there.
+const decideSlowLimit = 3
+
+var decideSlowRuns atomic.Int32
+
+// decideTooSlow notes a pick that did not arrive in time; decideInTime notes one that did.
+func decideTooSlow() {
+	if decideSlowRuns.Add(1) >= decideSlowLimit {
+		decideSlowRuns.Store(0)
+		log.Printf("routing model: %d picks in a row were too slow; not asking it for %s", decideSlowLimit, decideCooldown)
+		decideCoolDown()
+	}
+}
+func decideInTime() { decideSlowRuns.Store(0) }
+
 var (
 	decideNodeLocks sync.Map // node id -> chan struct{} (size 1)
 	decideWarming   sync.Map // node id -> struct{}: one background copy of the model per node
@@ -306,8 +323,12 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 			var ei *ErrInfo
 			switch {
 			case errors.Is(err, errDecideNotReady):
-			case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ei) && ei.Code == "bad_request"):
-				// too slow this time (a cold start, another chat deciding) or this message was too long: no pick
+			case errors.Is(err, context.DeadlineExceeded):
+				// too slow this time (a cold start, another chat deciding): no pick, and a pause after several in a row
+				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
+				decideTooSlow()
+			case errors.As(err, &ei) && ei.Code == "bad_request":
+				// this message was too long: no pick
 				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
 			default:
 				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
@@ -323,6 +344,7 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 		}
 		log.Printf("routing model: chat %s -> %s %s (%.0f%% sure, %s)", ch.ID, pk.choice, pk.threadID, 100*pk.conf, time.Since(run.started).Round(time.Millisecond))
 		run.pick = pk
+		decideInTime()
 	}()
 }
 

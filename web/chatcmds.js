@@ -35,7 +35,7 @@ function cmdMatches() {
   const q = v.slice(1).toLowerCase();
   return chatCommandsNow().filter((c) => c.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q)); // a full name comes first, so /task is not taken for /tasks
 }
-function cmdMenuClose() { cmdMenuOpen = false; const m = $('chat-cmd-menu'); m.classList.add('hidden'); m.innerHTML = ''; $('chat-text').removeAttribute('aria-activedescendant'); }
+function cmdMenuClose() { cmdMenuOpen = false; const m = $('chat-cmd-menu'); m.classList.add('hidden'); m.innerHTML = ''; m._h = null; $('chat-text').removeAttribute('aria-activedescendant'); }
 function cmdMenuRender() {
   const list = cmdMatches();
   if (!list.length) { cmdMenuClose(); return; }

@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // "load X on node" from chat: names from the catalog, the plan, and when a typed /load still asks.
@@ -94,15 +93,7 @@ func TestLoadCommandRunsInTheBackground(t *testing.T) {
 	c, a, _ := clusterFixture(t)
 	req := httptest.NewRequest("POST", "/", nil)
 	c.appendCommand(req, a, "/load no-such-model-xyz on gpu-box")
-	for i := 0; i < 200; i++ {
-		a.mu.Lock()
-		n, busy := len(a.Messages), a.Busy
-		a.mu.Unlock()
-		if n == 2 && busy == "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitChatIdle(t, a, 2)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.Messages) != 2 || a.Busy != "" || a.cancel != nil {

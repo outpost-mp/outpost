@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
@@ -36,6 +37,7 @@ const (
 	maxXLSXSheets   = 200       // sheets read from one workbook
 	maxXLSXShared   = 2_000_000 // entries kept from a workbook's shared strings
 	maxXLSXUnpacked = 256 << 20 // unpacked bytes of sheet parts read from one workbook
+	maxCSVColumns   = 20_000    // separators in one record of a CSV or TSV file before it is read as plain text
 )
 
 // DocInfo describes what was read from a document; it is shown on the chip.
@@ -290,10 +292,64 @@ func openZip(data []byte, what string) (*zip.Reader, error) {
 	return zr, nil
 }
 
+// maxXMLDepth is how deeply elements may nest in a part. Real documents stay under a hundred levels (nested
+// tables are the deepest), while the decoder remembers every open element: a few kilobytes of zipped "<a><a><a>…"
+// unpack to a 64 MB part of twenty million open elements, which cost gigabytes before anything was read.
+const maxXMLDepth = 512
+
+var errXMLTooDeep = errors.New("the XML is nested too deeply")
+
+// xmlWalker is an xml.Decoder that refuses to go deeper than maxXMLDepth. Every reader of a document's XML
+// takes its tokens from one of these. The decoder is a named field on purpose: were it embedded, its own
+// Skip (and anything else that reads tokens) would be used and go around the limit.
+type xmlWalker struct {
+	dec    *xml.Decoder
+	open   int
+	Strict bool // as xml.Decoder.Strict; set before the first Token
+	set    bool
+}
+
+func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{dec: xml.NewDecoder(r), Strict: true} }
+
+// Token is the decoder's Token with the depth limit.
+func (x *xmlWalker) Token() (xml.Token, error) {
+	if !x.set {
+		x.dec.Strict, x.set = x.Strict, true
+	}
+	tok, err := x.dec.Token()
+	switch tok.(type) {
+	case xml.StartElement:
+		if x.open++; x.open > maxXMLDepth {
+			return nil, errXMLTooDeep
+		}
+	case xml.EndElement:
+		x.open--
+	}
+	return tok, err
+}
+
+// Skip reads to the end of the element whose start was just returned, as xml.Decoder.Skip does, under
+// the same depth limit.
+func (x *xmlWalker) Skip() error {
+	for depth := 1; depth > 0; {
+		tok, err := x.Token()
+		if err != nil {
+			return err
+		}
+		switch tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return nil
+}
+
 // xmlText walks an XML part: text inside elements named by isText is kept,
 // elements in breaks end a line, and tab adds a tab.
 func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (string, error) {
-	dec := xml.NewDecoder(bytes.NewReader(data))
+	dec := newXMLWalker(bytes.NewReader(data))
 	dec.Strict = false
 	var b strings.Builder
 	depth := 0
@@ -362,8 +418,30 @@ type xlsxSheet struct {
 	RID  string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 }
 
-// xlsxPartsRead counts sheet parts read (tests).
-var xlsxPartsRead int
+// xlsxPartsRead counts sheet parts read (tests). Atomic: several uploads are read at once.
+var xlsxPartsRead atomic.Int64
+
+const (
+	maxXMLSmallPart = 4 << 20 // an XML part that is decoded whole into a list (relationships, workbook, package file)
+	maxXLSXRowCells = 16384   // cells kept from one row: the widest sheet Excel can make
+	maxXLSXCells    = 1 << 20 // rows and cells looked at in one workbook (one sheet can have 1,048,576 rows)
+)
+
+// xmlSmall decodes a small XML part whole. xml.Unmarshal builds a struct for every element, many times the
+// size of the text, so a part that is larger than any real one is refused instead of decoded.
+func xmlSmall(part []byte, v any) error {
+	if len(part) > maxXMLSmallPart {
+		return errors.New("the part is too large")
+	}
+	for w := newXMLWalker(bytes.NewReader(part)); ; { // xml.Unmarshal has no depth limit of its own
+		if _, err := w.Token(); err == errXMLTooDeep {
+			return err
+		} else if err != nil {
+			break // the end, or a fault that Unmarshal reports in its own words
+		}
+	}
+	return xml.Unmarshal(part, v)
+}
 
 func xlsxText(data []byte) (string, int, error) {
 	zr, err := openZip(data, "Excel (.xlsx)")
@@ -373,7 +451,7 @@ func xlsxText(data []byte) (string, int, error) {
 	// Shared strings: most text cells point into this list.
 	var shared []string
 	if part, err := zipPart(zr, "xl/sharedStrings.xml"); err == nil {
-		dec := xml.NewDecoder(bytes.NewReader(part))
+		dec := newXMLWalker(bytes.NewReader(part))
 		var cur strings.Builder
 		in, inT := false, false
 		sharedBytes := 0
@@ -413,7 +491,7 @@ func xlsxText(data []byte) (string, int, error) {
 		Sheets []xlsxSheet `xml:"sheets>sheet"`
 	}
 	if part, err := zipPart(zr, "xl/workbook.xml"); err == nil {
-		xml.Unmarshal(part, &wb)
+		xmlSmall(part, &wb)
 	}
 	rels := map[string]string{}
 	if part, err := zipPart(zr, "xl/_rels/workbook.xml.rels"); err == nil {
@@ -423,7 +501,7 @@ func xlsxText(data []byte) (string, int, error) {
 				Target string `xml:"Target,attr"`
 			} `xml:"Relationship"`
 		}
-		xml.Unmarshal(part, &r)
+		xmlSmall(part, &r)
 		for _, x := range r.Rel {
 			t := strings.TrimPrefix(x.Target, "/")
 			if !strings.HasPrefix(t, "xl/") {
@@ -456,9 +534,10 @@ func xlsxText(data []byte) (string, int, error) {
 	// read once however many sheet entries name it, and the parts read may not unpack to more than
 	// maxXLSXUnpacked in all. XML compresses about 1000 to 1, so without these a small upload (or a document from
 	// a link) could keep the controller parsing for minutes.
-	var b strings.Builder
+	var b bytes.Buffer
 	seen := map[string]bool{}
 	unpacked := 0
+	budget := maxXLSXCells
 	for i, sh := range sheets {
 		if b.Len() > maxDocText || i >= maxXLSXSheets || unpacked > maxXLSXUnpacked {
 			break
@@ -472,64 +551,178 @@ func xlsxText(data []byte) (string, int, error) {
 			continue
 		}
 		unpacked += len(part)
-		xlsxPartsRead++
+		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
-		var ws struct {
-			Rows []struct {
-				Cells []struct {
-					Ref string `xml:"r,attr"`
-					T   string `xml:"t,attr"`
-					V   string `xml:"v"`
-					IS  struct {
-						T []string `xml:"t"`
-						R []struct {
-							T string `xml:"t"`
-						} `xml:"r"`
-					} `xml:"is"`
-				} `xml:"c"`
-			} `xml:"sheetData>row"`
+		start := b.Len()
+		if xlsxSheetRows(part, shared, &b, &budget) != nil {
+			b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 		}
-		if xml.Unmarshal(part, &ws) != nil {
-			continue
+		if budget <= 0 { // said here, not at the next sheet: the last or only sheet is cut short too
+			b.WriteString("(not read past this point: the workbook has too many cells)\n")
+			break
 		}
-		for _, row := range ws.Rows {
-			var cells []string
-			col := 0
-			for _, c := range row.Cells {
-				if want := xlsxCol(c.Ref); want > col { // keep empty cells, so columns line up
+	}
+	return b.String(), len(sheets), nil
+}
+
+// xlsxSheetRows writes the rows of one sheet part to b, one line per row with tabs between the cells. It reads
+// the part token by token and keeps one row at a time, so memory does not grow with the number of cells (decoding
+// the whole part into structs took about 100 times its size). It stops when b passes maxDocText or when budget
+// (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
+// read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
+func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) error {
+	const (
+		lvTop = iota
+		lvRoot
+		lvData
+		lvRow
+		lvCell
+		lvV
+		lvIS
+		lvIST
+		lvR
+		lvRT
+	)
+	dec := newXMLWalker(bytes.NewReader(part))
+	level := lvTop
+	var cells []string
+	col, rowBytes := 0, 0
+	var ref, typ string
+	var val, isT, isR, rT []byte
+	// add keeps text for the cell being read, up to a little over what the whole document may keep.
+	add := func(dst []byte, s []byte) []byte {
+		if len(dst) > maxDocText {
+			return dst
+		}
+		return append(dst, s...)
+	}
+	flush := func() { // writes the row read so far, without its empty cells at the end
+		for len(cells) > 0 && cells[len(cells)-1] == "" {
+			cells = cells[:len(cells)-1]
+		}
+		if len(cells) > 0 {
+			b.WriteString(strings.Join(cells, "\t") + "\n")
+		}
+		cells = cells[:0]
+	}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := t.Name.Local
+			switch {
+			case level == lvTop:
+				level = lvRoot
+			case level == lvRoot && name == "sheetData":
+				level = lvData
+			case level == lvData && name == "row":
+				level = lvRow
+				cells, col, rowBytes = cells[:0], 0, 0
+				*budget--
+			case level == lvRow && name == "c":
+				level = lvCell
+				ref, typ = "", ""
+				for _, a := range t.Attr {
+					switch a.Name.Local {
+					case "r":
+						ref = a.Value
+					case "t":
+						typ = a.Value
+					}
+				}
+				val, isT, isR = val[:0], isT[:0], isR[:0]
+				*budget--
+			case level == lvCell && name == "v":
+				level = lvV
+				val = val[:0] // a second <v> replaces the first
+			case level == lvCell && name == "is":
+				level = lvIS
+			case level == lvIS && name == "t":
+				level = lvIST
+			case level == lvIS && name == "r":
+				level = lvR
+				rT = rT[:0]
+			case level == lvR && name == "t":
+				level = lvRT
+				rT = rT[:0]
+			default:
+				if err := dec.Skip(); err != nil {
+					return err
+				}
+			}
+		case xml.CharData:
+			switch level {
+			case lvV:
+				val = add(val, t)
+			case lvIST:
+				isT = add(isT, t)
+			case lvRT:
+				rT = add(rT, t)
+			}
+		case xml.EndElement:
+			switch level {
+			case lvRoot:
+				return nil
+			case lvData:
+				level = lvRoot
+			case lvRow:
+				level = lvData
+				flush()
+				if b.Len() > maxDocText || *budget <= 0 {
+					return nil
+				}
+			case lvCell:
+				level = lvRow
+				if *budget <= 0 { // one row of millions of cells: keep what was read and stop
+					flush()
+					return nil
+				}
+				if len(cells) >= maxXLSXRowCells || rowBytes > maxDocText {
+					break // the row is already wider or longer than anything that is kept
+				}
+				if want := xlsxCol(ref); want > col { // keep empty cells, so columns line up
 					for ; col < want && col < 200; col++ {
 						cells = append(cells, "")
 					}
 				}
-				v := c.V
-				switch c.T {
+				v := ""
+				switch typ {
 				case "s":
-					if i, err := strconv.Atoi(c.V); err == nil && i >= 0 && i < len(shared) {
+					if i, err := strconv.Atoi(string(val)); err == nil && i >= 0 && i < len(shared) {
 						v = shared[i]
+					} else {
+						v = string(val)
 					}
 				case "inlineStr":
-					v = strings.Join(c.IS.T, "")
-					for _, r := range c.IS.R {
-						v += r.T
-					}
+					v = string(isT) + string(isR)
 				case "b":
-					v = map[string]string{"1": "TRUE", "0": "FALSE"}[c.V]
+					v = map[string]string{"1": "TRUE", "0": "FALSE"}[string(val)]
+				default:
+					v = string(val)
 				}
-				cells = append(cells, strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " "))
+				if v != "" {
+					v = strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " ")
+				}
+				cells = append(cells, v)
+				rowBytes += len(v)
 				col++
-			}
-			for len(cells) > 0 && cells[len(cells)-1] == "" {
-				cells = cells[:len(cells)-1]
-			}
-			if len(cells) > 0 {
-				b.WriteString(strings.Join(cells, "\t") + "\n")
-			}
-			if b.Len() > maxDocText {
-				break
+			case lvV:
+				level = lvCell
+			case lvIS:
+				level = lvCell
+			case lvIST:
+				level = lvIS
+			case lvR:
+				level = lvIS
+				isR = add(isR, rT)
+			case lvRT:
+				level = lvR
 			}
 		}
 	}
-	return b.String(), len(sheets), nil
 }
 
 // xlsxCol turns a cell reference like "C7" into a 0-based column (2).
@@ -546,18 +739,50 @@ func xlsxCol(ref string) int {
 
 // ---- CSV ----
 
+// csvSource hands a CSV file to the reader in small pieces and counts the separators handed over while one
+// record is being read (csvText sets seps to 0 before each). More than maxCSVColumns, plus the one piece the
+// reader may hold ahead, means a record wider than any real table, and the read fails.
+type csvSource struct {
+	data []byte
+	sep  byte
+	seps int
+}
+
+const csvPiece = 4096
+
+var errCSVWide = errors.New("a record has too many columns")
+
+func (s *csvSource) Read(p []byte) (int, error) {
+	if len(s.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), csvPiece)], s.data)
+	if s.seps += bytes.Count(s.data[:n], []byte{s.sep}); s.seps > maxCSVColumns+csvPiece {
+		return 0, errCSVWide
+	}
+	s.data = s.data[n:]
+	return n, nil
+}
+
 func csvText(name string, data []byte) (string, error) {
 	if !utf8.Valid(data) {
 		return "", errors.New("the file is not UTF-8 text")
 	}
-	r := csv.NewReader(bytes.NewReader(data))
+	// A record's fields are all held at once, at some thirty bytes each beyond their text: 20 MB of bare
+	// commas on one line took over 3 GB. No real table has tens of thousands of columns, so a file with such
+	// a record is handed over as plain text. The limit is kept by the source the reader pulls from, because
+	// only the reader knows where a record ends (quoted fields span lines).
+	src := &csvSource{data: data, sep: ','}
+	r := csv.NewReader(src)
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
 	if strings.HasSuffix(strings.ToLower(name), ".tsv") {
-		r.Comma = '\t'
+		r.Comma, src.sep = '\t', '\t'
 	}
+	r.ReuseRecord = true
 	var b strings.Builder
 	for b.Len() < maxDocText {
+		src.seps = 0
 		rec, err := r.Read()
 		if err == io.EOF {
 			break

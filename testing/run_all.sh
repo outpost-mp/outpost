@@ -6,12 +6,13 @@
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
 #   sh testing/run_all.sh perf     the controller under 10 to 200 simulated nodes (cmd/outpost/perf_nodes_test.go, about a minute)
+#   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py) and the perf step.
+# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py), the perf step and the fuzz step.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -61,6 +62,25 @@ perf() {
 	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
 }
 
+# fuzz runs every Go fuzz test in turn (go test can only fuzz one at a time). A failure stops the run; go
+# writes the input that failed to that package's testdata/fuzz/<test>/ folder: commit it with the fix, and
+# every later "go test" runs it again.
+fuzz() {
+	secs="${FUZZ_SECONDS:-30}"
+	rc=0
+	pkgs=$(go list ./cmd/... ./internal/... ./transfer/...) || return 1
+	for pkg in $pkgs; do
+		# its own status is checked: a package that does not compile must fail the step, not fuzz nothing
+		list=$(go test -list '^Fuzz' "$pkg") || { echo "fuzz: listing the fuzz tests of $pkg failed" >&2; rc=1; continue; }
+		for name in $(printf '%s\n' "$list" | grep '^Fuzz' || true); do
+			step "fuzz $name ($pkg, ${secs}s)"
+			# "|| rc=1", not set -e: this also runs inside an "if" in e2e, where set -e does nothing
+			go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -fuzzminimizetime 5s "$pkg" || { rc=1; echo "fuzz: $name failed" >&2; }
+		done
+	done
+	return $rc
+}
+
 race() {
 	step "go test -race"
 	# The default 10 minutes is no longer enough for cmd/outpost with the race detector on a CI runner.
@@ -78,13 +98,13 @@ e2e() {
 	sh testing/e2e/run.sh up
 	python3 testing/e2e/rigreset.py save
 	# groups.py goes first: it expects no groups yet and drags rows in a short sidebar.
-	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py staleui.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py connoauth.py updinterval.py pickbestall.py taskrewind.py"
+	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py staleui.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py connoauth.py updinterval.py pickbestall.py taskrewind.py attack.py"
 	# E2E_FULL (the nightly run) also runs every other browser script, about 25 more minutes; until 2026-12-11 these
 	# only ran by hand, so they had gone stale unseen
 	# (TestE2EScriptsAreRun fails for a script in no list). shots.py is a screenshot helper, not a test, and stays out.
 	if [ "${E2E_FULL:-}" = 1 ]; then
-		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py nodesscale.py nodesettings.py manyperf.py notifyact.py callcapture.py launch.py routedecide.py"
-		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py"
+		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py nodebulk.py nodesscale.py nodesettings.py manyperf.py notifyact.py callcapture.py launch.py routedecide.py"
+		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py labbench.py"
 		scripts="$scripts flow.py soak.py chaos.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
@@ -121,6 +141,9 @@ e2e() {
 	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (perf); then
 		failed="$failed perf_nodes_test.go"
 	fi
+	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (fuzz); then
+		failed="$failed fuzz"
+	fi
 	if [ -n "$failed" ]; then
 		echo "e2e: these scripts failed:$failed" >&2
 		exit 1
@@ -132,7 +155,8 @@ fast) fast ;;
 race) race ;;
 e2e) e2e ;;
 perf) perf ;;
+fuzz) fuzz ;;
 all) fast; race; e2e ;;
-*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|all]" >&2; exit 2 ;;
+*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|fuzz|all]" >&2; exit 2 ;;
 esac
 step "done: ${1:-fast} passed"

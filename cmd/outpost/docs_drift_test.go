@@ -163,8 +163,48 @@ func TestDocsEnvVarsExist(t *testing.T) {
 	}
 }
 
+// routeParam is a path parameter in a route pattern; its name is not part of the route.
+var routeParam = regexp.MustCompile(`\{[^}]*\}`)
+
+// servedRoutes reads the route patterns the program registers: every quoted path in the Go
+// source that is not a test, with parameter names taken out. Tests, the web UI, scripts and
+// mocks do not count: a route only they still name is not served.
+func servedRoutes(t *testing.T, r *repoFiles) []string {
+	t.Helper()
+	lit := regexp.MustCompile(`"(?:(?:GET|POST|PUT|DELETE|PATCH) )?(/[^"\s]*)"`)
+	seen := map[string]bool{}
+	for rel := range r.all {
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "testing/") {
+			continue
+		}
+		for _, m := range lit.FindAllStringSubmatch(r.read(t, rel), -1) {
+			seen[strings.TrimRight(routeParam.ReplaceAllString(m[1], "{}"), "/")] = true
+		}
+	}
+	var out []string
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// docRouteServed says whether a route named in the docs is one of the served patterns, whatever
+// the parameters are called. A pattern mounted under a prefix counts (`/api/tags` in the docs
+// is served as /ollama/api/tags).
+func docRouteServed(route string, served []string) bool {
+	n := routeParam.ReplaceAllString(route, "{}")
+	for _, p := range served {
+		if p == n || strings.HasSuffix(p, n) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestDocsRoutesExist(t *testing.T) {
 	r := loadRepoFiles(t)
+	served := servedRoutes(t, r)
 	route := regexp.MustCompile("`(?:GET |POST |PUT |DELETE |PATCH )?(/(?:api|v1)/[A-Za-z0-9_/{}.-]*)`")
 	for _, doc := range r.docs {
 		if doc == "docs/ROADMAP.md" {
@@ -177,10 +217,29 @@ func TestDocsRoutesExist(t *testing.T) {
 				continue
 			}
 			seen[p] = true
-			prefix := regexp.MustCompile(`/\{[^}]*\}.*$`).ReplaceAllString(p, "")
-			if !strings.Contains(r.code, p) && !strings.Contains(r.code, prefix) {
+			if !docRouteServed(p, served) {
 				t.Errorf("%s mentions route %s, which the code does not serve", doc, p)
 			}
+		}
+	}
+}
+
+// GB-1: the check used to pass any route whose first segment exists. A route that was renamed
+// or removed must be reported, also when a longer or shorter one with the same start is served.
+func TestDocsRouteCheckSeesAGoneRoute(t *testing.T) {
+	served := servedRoutes(t, loadRepoFiles(t))
+	for route, want := range map[string]bool{
+		"/api/chats/{id}/messages":      true,
+		"/api/chats/{chat}/messages":    true, // the parameter's name does not matter
+		"/api/tags":                     true, // served under /ollama
+		"/api/chats/{id}/no-such-route": false,
+		"/api/chats/{id}/message":       false, // the start of a served route is not a route
+		"/api/{id}/no-such-route":       false,
+		"/api/no-such-route":            false,
+		"/v1/no-such-route":             false,
+	} {
+		if got := docRouteServed(route, served); got != want {
+			t.Errorf("docRouteServed(%s) = %v, want %v", route, got, want)
 		}
 	}
 }

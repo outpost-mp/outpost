@@ -134,7 +134,7 @@ function schedText(t) {
     const txt = d.join() === '1,2,3,4,5' ? 'Weekdays' : d.join() === '6,0' ? 'Weekends' : d.map((x) => DAYS[x]).join(', ');
     return `${txt} at ${s.at}`;
   }
-  return (s.every === 'weekly' ? `Every ${DAYS_LONG[s.weekday]}` : 'Every day') + ` at ${s.at}`;
+  return (s.every === 'weekly' ? `Every ${DAYS_LONG[s.weekday || 0]}` : 'Every day') + ` at ${s.at}`;
 }
 // nextRunText: the weekday is enough within a week; further out (monthly) the date is shown too.
 function nextRunText(iso) {
@@ -166,7 +166,7 @@ function openSched(id) {
   if (!schedTpl) return;
   const s = schedTpl.schedule || {};
   $('sched-name').textContent = schedTpl.name;
-  $('sched-every').value = s.every || ''; $('sched-day').value = String(s.weekday || 1); $('sched-at').value = s.at || '02:00';
+  $('sched-every').value = s.every || ''; $('sched-day').value = s.every === 'weekly' ? String(s.weekday || 0) : '1'; // Sunday is 0 and is left out of the JSON $('sched-at').value = s.at || '02:00';
   $('sched-hours').value = String(s.hours || 6); $('sched-mday').value = String(s.day || 1);
   const days = s.days || [1, 2, 3, 4, 5];
   document.querySelectorAll('#sched-days-wrap input').forEach((c) => { c.checked = days.includes(+c.value); });

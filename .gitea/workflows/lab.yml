@@ -4,9 +4,10 @@ name: Lab
 # this repository and an Actions runner (label lab-runner) picks these jobs up. Gitea also lists
 # the .github/workflows/ files of the mirror; they ask for ubuntu-24.04 runners, which the lab
 # runner does not have, so they only queue. Do not give the lab runner that label. Nothing here
-# triggers on a pull request: this job talks to the real cluster, so it starts by hand (Run workflow),
-# on the nightly schedule, or when the mirror syncs a new commit of dev (read-only stages only, so each dev
-# build gets a lab/features status on its commit). Write, cluster, update and pool stages stay hand-started.
+# triggers on a push or a pull request: this job talks to the real cluster, so it starts only by hand (Run
+# workflow) or on the nightly schedule (read-only stages only). A mirror sync must never start it: a run per
+# dev commit disturbs timed work on the cluster (TestLabWorkflowNeverRunsOnPush). Write, cluster, update and
+# pool stages stay hand-started.
 #
 # Secrets (the mirror's Settings, Actions, Secrets; never in the repository):
 #   OUTPOST_LAB_URL          controller address, e.g. https://192.0.2.10:8443
@@ -22,19 +23,17 @@ name: Lab
 #                            failure (report only). Without the token nothing is posted.
 #   OUTPOST_LAB2_URL, OUTPOST_LAB2_TOKEN, OUTPOST_LAB2_FINGERPRINT, OUTPOST_LAB2_PASSWORD (optional)
 #                            the same four for a second, separate test cluster. A run started with cluster "lab2" uses only
-#                            these, stops if the first three are missing, and never posts GitHub statuses. Scheduled and push
+#                            these, stops if the first three are missing, and never posts GitHub statuses. Scheduled
 #                            runs always use the main cluster.
 # See testing/README.md, "Lab checks".
 on:
-  push:
-    branches: [dev]
   workflow_dispatch:
     inputs:
       cluster:
         description: "Cluster to test: main (OUTPOST_LAB_* secrets) or lab2 (OUTPOST_LAB2_* secrets, the separate test cluster for disruptive runs)"
         default: "main"
       stages:
-        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
+        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; benchmark times loads and answers on bench_nodes (docs/BENCHMARK.md); share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
         description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks)"
@@ -65,6 +64,12 @@ on:
         default: ""
       pool_model:
         description: "For the pool stage: library model to load pooled"
+        default: ""
+      bench_nodes:
+        description: "For the benchmark stage: nodes to measure, comma-separated; empty = every online node with a model loaded"
+        default: ""
+      bench_model:
+        description: "For the benchmark stage: library model to load with default settings (on the node's disk already); empty = the model each node has loaded"
         default: ""
   schedule:
     - cron: "30 8 * * *"
@@ -115,10 +120,16 @@ jobs:
           OUTPOST_LAB_POOL_MAIN: ${{ github.event.inputs.pool_main }}
           OUTPOST_LAB_POOL_HELPER: ${{ github.event.inputs.pool_helper }}
           OUTPOST_LAB_POOL_MODEL: ${{ github.event.inputs.pool_model }}
+          OUTPOST_LAB_CLUSTER: ${{ github.event.inputs.cluster || 'main' }}
+          OUTPOST_LAB_BENCH_NODES: ${{ github.event.inputs.bench_nodes }}
+          OUTPOST_LAB_BENCH_MODEL: ${{ github.event.inputs.bench_model }}
         run: python3 testing/lab_smoke.py
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true
+      - name: Benchmark results (add them with testing/bench_history.py add)
+        if: always() && contains(github.event.inputs.stages, 'benchmark')
+        run: cat bench-results.jsonl 2>/dev/null || true
       - name: Prompt scores (tier prompts; keep with prompt_eval.py --save-baseline --from)
         if: always() && contains(github.event.inputs.tiers, 'prompts')
         run: cat prompt-scores.json 2>/dev/null || true

@@ -365,6 +365,7 @@ func (ct *clusterTools) confirmAlways(ignoreAlways bool, ctx context.Context, ki
 // ask shows an action card and waits. A typed command (ct.asked) skips it unless force is set.
 func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *ChatPrompt) bool {
 	if (ct.asked && !force) || (!ignoreAlways && ct.c.alwaysAllowed(ct.uid, p.Kind)) {
+		markActed(ctx) // the action goes ahead: this answer is not retried on its own (answerChatNode)
 		return true
 	}
 	p.ID = newID("act")
@@ -373,8 +374,10 @@ func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *Ch
 	ct.c.setChatPrompt(ct.chatID, nil)
 	switch ans {
 	case "yes":
+		markActed(ctx)
 		return true
 	case "always":
+		markActed(ctx)
 		if !p.NoAlways { // a card without the button is a plain yes, however the answer was sent
 			ct.c.setAlwaysAllow(ct.uid, p.Kind, true)
 		}
@@ -720,6 +723,13 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		if !ct.ask(ctx, ignoreAlways, ct.asked, card) {
 			return actionDeclined, false
 		}
+		// The card may have waited two minutes: the node must still be free and hold what the card said.
+		if why := ct.nodeBlocked(id); why != "" {
+			return why, false
+		}
+		if now := ct.loadedOn(id); now != plan.Prev {
+			return "The model on " + nodeName + " changed while waiting for your OK, so nothing was loaded; try again.", false
+		}
 	}
 	if !plan.Download && len(plan.Removals) == 0 && !pk.catalog {
 		code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/load", ct.loadBody(id, pk.name))
@@ -744,12 +754,13 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 				return
 			}
 		}
-		// The card may have waited two minutes: check again that the node is free and the same models may go.
+		// The card may have waited two minutes, and adding to the library takes a while: check again that
+		// the node is free and the same models may go.
+		if why := ct.nodeBlocked(id); why != "" {
+			fail(errors.New(why))
+			return
+		}
 		if len(plan.Removals) > 0 {
-			if why := ct.nodeBlocked(id); why != "" {
-				fail(errors.New(why))
-				return
-			}
 			again, why := ct.c.planNamedLoad(id, pk)
 			if again == nil || !sameRemovals(again.Removals, plan.Removals) {
 				fail(errors.New("the node changed while waiting for your OK, so nothing was removed; try again" + map[bool]string{true: ": " + why, false: ""}[why != ""]))
@@ -813,6 +824,13 @@ func (ct *clusterTools) unloadModel(ctx context.Context, node string) (string, b
 	}
 	if !ct.confirm(ctx, actUnload, "Unload the model on "+nodeName+"?", "Unload "+cur+" from "+nodeName, "", "The model file stays on the node, so loading it again is quick.") {
 		return actionDeclined, false
+	}
+	// The card may have waited two minutes: the node must still be free and hold the model the card named.
+	if why := ct.nodeBlocked(id); why != "" {
+		return why, false
+	}
+	if now := ct.loadedOn(id); now != cur {
+		return "The model on " + nodeName + " changed while waiting for your OK, so nothing was unloaded.", false
 	}
 	code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/unload", map[string]any{})
 	if code != 200 {

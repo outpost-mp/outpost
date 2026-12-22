@@ -20,8 +20,26 @@ import (
 
 const (
 	loadModeFlag   = "--load-mode"
+	bigBatch       = 2048    // see hasBatchArg
 	loadNoneMargin = 4 << 30 // RAM left over for the context, the system and other programs, besides a fifth more
 )
+
+// hasBatchArg is true when the extra arguments already choose a batch size. Otherwise a load that gets -lm none also
+// reads prompts in batches of bigBatch tokens (-b and -ub 2048; llama.cpp's own is 512): every batch copies the
+// experts it needs from RAM to the GPU, so fewer, bigger batches copy less. On node02 (now 8 CPUs, 64 GB RAM, same
+// model and split) a 2,600-token prompt went from about 260 to about 600 tokens per second, 10.5 s to 4.9 s before
+// the first word, for 0.2 GB more GPU memory and the same answer speed (2026-12-22). Outpost's split leaves a tenth
+// of the card and 600 MB free, which covers that. CPU-only runs gained nothing from it and keep the default.
+func hasBatchArg(args []string) bool {
+	for _, a := range args {
+		name, _, _ := strings.Cut(a, "=")
+		switch name {
+		case "-b", "--batch-size", "-ub", "--ubatch-size":
+			return true
+		}
+	}
+	return false
+}
 
 // hasLoadModeArg is true when the extra arguments already choose how the file is read.
 func hasLoadModeArg(args []string) bool {

@@ -416,7 +416,7 @@ function pjLinkRefs(html, known) {
   const tpl = document.createElement('template'); tpl.innerHTML = html;
   const walk = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
   const nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
-  const re = /([\w./-]+\.[A-Za-z0-9]{1,8})(?::(\d+)(?:-\d+)?)?/g;
+  const re = /([\w./-]{1,300}\.[A-Za-z0-9]{1,8})(?::(\d+)(?:-\d+)?)?/g;
   nodes.forEach((n) => {
     if (n.parentElement && n.parentElement.closest('a, pre')) return;
     const s = n.nodeValue; let last = 0, frag = null, m;

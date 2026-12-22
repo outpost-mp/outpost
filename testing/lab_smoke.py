@@ -35,8 +35,14 @@ Environment:
                          loads it on one node and removes it again (testing/lab_share.py); refused on a schedule
                          "chaos" CHANGES the cluster: failure drills on one node in the middle of chat answers
                          (testing/lab_chaos.py, which lists its variables); refused on a schedule
+                         "attack" CHANGES the cluster: tries real attacks on sign-in, accounts and the node
+                         connection and fails when one gets through (testing/lab_attack.py, which lists its
+                         variables); needs OUTPOST_LAB_PASSWORD; refused on a schedule; for a throwaway cluster
                          "uipass" is read-only: clicks every button of the web UI with writes blocked in the
                          browser (testing/lab_uipass.py; Playwright from OUTPOST_UIPASS_PYTHON)
+                         "benchmark" CHANGES the cluster while it runs: loads each node's model a few times and
+                         times loads, first words, reading and writing against the committed history
+                         (testing/lab_bench.py, which lists its variables); refused on a schedule
   "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
                          read is the default and is safe on a schedule, write and cluster are refused on a schedule
   OUTPOST_LAB_SKIP_PEER  optional (inspect): node names the runner cannot reach on their sharing port
@@ -270,12 +276,12 @@ def run_uipass():
 
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass"}
+    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass", "benchmark", "attack"}
     if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass)", file=sys.stderr)
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass, benchmark, attack)", file=sys.stderr)
         sys.exit(2)
-    if stages & {"update", "pool", "share", "chaos"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        print("stages update, pool, share and chaos change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
+    if stages & {"update", "pool", "share", "chaos", "benchmark", "attack"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        print("stages update, pool, share, chaos, benchmark and attack change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
         sys.exit(2)
     pin_certificate()
     state = check_state()
@@ -306,6 +312,14 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_chaos
         lab_chaos.run(sys.modules[__name__], state)
+    if "attack" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_attack
+        lab_attack.run(sys.modules[__name__], state)
+    if "benchmark" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_bench
+        lab_bench.run(sys.modules[__name__], state)
     if "uipass" in stages:
         run_uipass()
     report()

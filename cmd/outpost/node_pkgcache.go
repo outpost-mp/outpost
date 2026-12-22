@@ -111,12 +111,14 @@ func (n *Node) acquireCache(scope, jobID string) (string, func()) {
 		s.active--
 		s.last = time.Now()
 		done := s.active == 0 && (oneShot || s.closing)
+		gone := ""
 		if done && n.scopes[scope] == s {
 			delete(n.scopes, scope)
+			gone = retireName(dir)
 		}
 		n.mu.Unlock()
-		if done {
-			go n.retireCache(dir)
+		if gone != "" {
+			go n.retireCache(gone)
 		}
 	}
 }
@@ -134,11 +136,28 @@ func (n *Node) closeCacheScope(scope string) {
 		return
 	}
 	delete(n.scopes, scope)
+	gone := retireName(filepath.Join(n.cacheRoot(), scope))
 	n.mu.Unlock()
-	dir := filepath.Join(n.cacheRoot(), scope)
-	if _, err := os.Stat(dir); err == nil {
-		go n.retireCache(dir)
+	if gone != "" {
+		go n.retireCache(gone)
 	}
+}
+
+// retireName moves a cache folder that is about to be retired to a name of its own and returns it ("" when
+// there is no folder). Call it with n.mu held, in the same step that removes the scope: retiring takes
+// seconds to minutes (checksum lookups, then the delete), and a new run of the same task that starts
+// meanwhile gets a fresh folder under the scope's name instead of one that is deleted under it. Where the
+// rename fails (a file still open on Windows) the folder is retired under its own name, as before. A
+// renamed folder left by a crash is retired by sweepCaches at the next start.
+func retireName(dir string) string {
+	if _, err := os.Lstat(dir); err != nil {
+		return ""
+	}
+	gone := dir + ".gone-" + randHex(4)
+	if os.Rename(dir, gone) == nil {
+		return gone
+	}
+	return dir
 }
 
 // expireCacheScopes retires caches no job used for cacheScopeTTL (a task whose
@@ -148,13 +167,15 @@ func (n *Node) expireCacheScopes() {
 	var old []string
 	for id, s := range n.scopes {
 		if s.active == 0 && time.Since(s.last) > cacheScopeTTL {
-			old = append(old, id)
 			delete(n.scopes, id)
+			if gone := retireName(filepath.Join(n.cacheRoot(), id)); gone != "" {
+				old = append(old, gone)
+			}
 		}
 	}
 	n.mu.Unlock()
-	for _, id := range old {
-		n.retireCache(filepath.Join(n.cacheRoot(), id))
+	for _, dir := range old {
+		n.retireCache(dir)
 	}
 }
 

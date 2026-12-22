@@ -30,8 +30,8 @@ its output elsewhere (>/dev/null 2>&1), or the stage waits its full 120 s for th
 Environment:
   OUTPOST_LAB_CHAOS_NODE   name of the node to break (required; the Gitea workflow's load_node input fills it, so the
                            restart and unload drills run from "Run workflow" with stages "chaos"); it must have a model loaded
-  OUTPOST_LAB_CHAOS_DELAY  seconds after the answer starts before breaking things (default 8)
-  OUTPOST_LAB_CHAOS_PROMPT the long question to ask (default: a 600-word essay)
+  OUTPOST_LAB_CHAOS_DELAY  seconds after the answer starts before breaking things (default 2: small models finish fast)
+  OUTPOST_LAB_CHAOS_PROMPT the long question to ask (default: a 1500-word essay)
 """
 import os
 import subprocess
@@ -39,7 +39,7 @@ import time
 
 POLL = float(os.environ.get("OUTPOST_LAB_POLL", "3"))
 PROMPT = os.environ.get("OUTPOST_LAB_CHAOS_PROMPT", "").strip() or \
-    "Write a detailed essay of about 600 words on how suspension bridges carry their load, with headings."
+    "Write a detailed essay of about 1500 words on how suspension bridges carry their load, with headings."
 ALL = ["restart", "unload", "netdrop", "reset", "ctl-restart", "ctl-kill"]
 COMMANDS = {"netdrop": "OUTPOST_LAB_CHAOS_NET_DOWN", "reset": "OUTPOST_LAB_CHAOS_RESET_NODE",
             "ctl-restart": "OUTPOST_LAB_CHAOS_CTL_RESTART", "ctl-kill": "OUTPOST_LAB_CHAOS_CTL_KILL"}
@@ -53,7 +53,7 @@ def _int(name, default):
 
 
 END, BACK, DELAY, NET_SECS = _int("OUTPOST_LAB_CHAOS_END", 180), _int("OUTPOST_LAB_CHAOS_BACK", 900), \
-    _int("OUTPOST_LAB_CHAOS_DELAY", 8), _int("OUTPOST_LAB_CHAOS_NET_SECS", 60)
+    _int("OUTPOST_LAB_CHAOS_DELAY", 2), _int("OUTPOST_LAB_CHAOS_NET_SECS", 60)
 
 
 def _state(lab):
@@ -130,7 +130,9 @@ def _start_chat(lab, node_id, made):
     time.sleep(DELAY)
     ch = lab.call("GET", f"/api/chats/{cid}")[1] or {}
     if not ch.get("busy"):
-        lab.say("warn", f"the answer finished within {DELAY} s, before the break: raise OUTPOST_LAB_CHAOS_PROMPT's length")
+        # Breaking things now would test nothing and still pass (the first controller restart drill did, 2026-12-22).
+        lab.fail(f"the answer ended within {DELAY} s, so nothing was broken: set a longer OUTPOST_LAB_CHAOS_PROMPT or a shorter OUTPOST_LAB_CHAOS_DELAY")
+        return None
     return cid
 
 

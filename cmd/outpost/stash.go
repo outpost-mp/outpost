@@ -405,8 +405,10 @@ func (c *Controller) stashWork(s *Stash) {
 		cancel()
 		s.mu.Lock()
 		if err != nil && r.Status != resReady {
+			// Its passages from an earlier index stay (stashIndexResource swaps
+			// them only when it has the new ones): dropping them here emptied
+			// the search in memory while passages.json still held them.
 			r.Status, r.Error = resFailed, err.Error()
-			s.dropPassagesLocked(r.ID)
 		}
 		s.Updated = time.Now()
 		_ = s.saveLocked()

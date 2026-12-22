@@ -19,7 +19,7 @@ What it does, in the same style the table rows used: behaviour, where the code i
 ```
 
 - `title`, `status` and `size` (S, M or L) are required. `release` is optional.
-- `checks` are ids from `testing/lab_checks/`, `e2e` are scripts in `testing/e2e/`, `stages` are lab stages (`smoke`, `inspect`, `update`, `pool`, `share`, `chaos`). With none of the three, `manual` must say why.
+- `checks` are ids from `testing/lab_checks/`, `e2e` are scripts in `testing/e2e/`, `stages` are lab stages (`smoke`, `inspect`, `update`, `pool`, `share`, `chaos`, `attack`). With none of the three, `manual` must say why.
 - The file name is a lowercase-hyphen slug and is the item's stable id. Do not rename it later; other notes may refer to it. The lab suite runs it with `OUTPOST_LAB_ROWS=<slug>`.
 - To change an older numbered row, edit its row in the table (or its note below it) as before; to record a decision, a drop or a follow-up, add or edit an item file.
 - `TestRoadmapRowsHaveManifestEntries` (`cmd/outpost/roadmap_manifest_test.go`) checks the front matter and that named checks and scripts exist; `testing/lab_suite.py` reads the same files.

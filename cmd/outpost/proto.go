@@ -576,6 +576,8 @@ type ModelLoad struct {
 	// LoadNone is set by the node only (node_loadmode.go): -lm none, the weights read into RAM instead of a memory map,
 	// for a GPU run that keeps experts in RAM when they fit the free RAM. Never taken from the controller.
 	LoadNone bool `json:"load_none,omitempty"`
+	// BigBatch is set by the node only (node_loadmode.go): prompts are read in batches of 2048 tokens, with LoadNone.
+	BigBatch bool `json:"big_batch,omitempty"`
 	// FitTargetMiB is set by the node only (node_keepfree.go): llama-server --fit-target, the memory it leaves free on each GPU.
 	FitTargetMiB int `json:"fit_target_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's

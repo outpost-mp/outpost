@@ -8,8 +8,9 @@
 # It runs every check it can by itself (service, folder permissions, firewall, Defender, node.log), then
 # asks you to do the few things only a person can (tray icon, Quit and Start, a web-UI update) and checks
 # the result of each. It ends with a PASS/FAIL summary and writes a report file to paste back.
-# It changes nothing on the machine, except that "Quit" and "Start" are done by you in the tray, and the
-# optional second-account probe starts one short PowerShell as that account.
+# It changes nothing on the machine, except that "Quit" and "Start" are done by you in the tray, the
+# optional second-account probe starts one short PowerShell as that account, and -ThrowawayAccount makes a
+# standard local account for a few seconds and removes it again (see Test-ThrowawayAccount).
 #
 # Not run on a real Windows PC when written: expect a wrong guess or two, and send the report back.
 # Keep this file plain ASCII: Windows PowerShell 5.1 reads a file without a byte-order mark as ANSI.
@@ -19,6 +20,10 @@ param(
     [string]$DataDir = 'C:\ProgramData\outpost',      # where the node is installed
     [string]$Controller = '',                           # controller address (host or host:8443): also tests reaching it
     [string]$SecondAccount = '',                        # a standard (non-admin) local account name: tests the folder lock as that person
+    [switch]$ThrowawayAccount,                          # make a standard local account, test the folder lock as it, remove it (works with -NoPrompts and as SYSTEM)
+    [switch]$PlantFolder,                               # BEFORE Outpost is installed: make a standard local account and, as it, make the Outpost folder with a rule and a program of its own (lab stage install)
+    [switch]$PlantedFolder,                             # after that install: test the folder lock as that same account, check what it planted is gone, remove the account
+    [switch]$RemoveProbeAccount,                        # only remove an account left by -PlantFolder or -ThrowawayAccount
     [string]$RepoPath = '',                             # a checkout of the repository: also runs the Windows job-object go tests
     [switch]$NoPrompts,                                 # no questions: only the checks that need nobody
     [switch]$Reboot,                                    # write a marker and restart the PC in 60 seconds; run again with -AfterReboot
@@ -100,11 +105,15 @@ function Get-AgentVersions {
     if (-not (Test-Path -LiteralPath $AgentDir)) { return @() }
     $out = @()
     foreach ($f in Get-ChildItem -LiteralPath $AgentDir -Filter 'outpost-*.exe' -ErrorAction SilentlyContinue) {
-        if ($f.Name -match '^outpost-(\d+\.\d+\.\d+)\.exe$') {
-            $out += [pscustomobject]@{ Version = [version]$Matches[1]; Name = $f.Name; Path = $f.FullName }
+        # outpost-1.5.11.exe, or a branch build such as outpost-1.5.11-dev.300.exe. A branch build sorts below the
+        # release with the same number and above any lower number, as the node itself orders them.
+        if ($f.Name -match '^outpost-((\d+\.\d+\.\d+)(?:-[A-Za-z]+\.(\d+))?)\.exe$') {
+            $build = [int]::MaxValue
+            if ($Matches[3]) { $build = [int]$Matches[3] }
+            $out += [pscustomobject]@{ Version = $Matches[1]; Number = [version]$Matches[2]; Build = $build; Name = $f.Name; Path = $f.FullName }
         }
     }
-    return @($out | Sort-Object Version -Descending)
+    return @($out | Sort-Object -Property @{ Expression = 'Number'; Descending = $true }, @{ Expression = 'Build'; Descending = $true })
 }
 
 # Folder rules as plain objects: who, what, may they write, may they read.
@@ -208,6 +217,259 @@ exit (64 + `$c)
     if ($code -band 8) { Add-Result 'FAIL' "$SecondAccount cannot read control.json (the tray needs it)" } else { Add-Result 'PASS' "$SecondAccount can read control.json" }
 }
 
+# The same probe with nobody to type a password (the lab runner): makes a standard local account with a random
+# password that is never printed or stored, signs in as it inside this process (LogonUser, then the probes run
+# while impersonating it, so Windows checks every file call against that account), and removes the account.
+# No program is started as the account and no profile folder is made, so it also works when this script runs
+# as SYSTEM, where Start-Process -Credential does not. The account is a member of Users only.
+#
+# It was asked for by name, so a probe that cannot run is a FAIL, not a SKIP: a test that never ran must not
+# look like a pass.
+#
+# Control checks, so a pass means something: the account must be able to create a folder in C:\ProgramData
+# (what every local account may do by default, and why the node folder needs its own lock), must not be an
+# administrator, and the probes must have run under its name.
+$ProbeAccountNote = 'Outpost folder-lock probe (temporary)'   # Windows allows at most 48 characters here
+
+function Remove-ProbeAccounts {
+    foreach ($u in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote })) {
+        try { Remove-LocalUser -SID $u.SID -ErrorAction Stop } catch { Add-Result 'WARN' 'Throwaway account removed' ('could not remove ' + $u.Name + ': ' + $_.Exception.Message + ' (remove it by hand: Remove-LocalUser ' + $u.Name + ')') }
+    }
+}
+
+$PlantedProgram = 'outpost-99.0.0.exe'   # named like an agent newer than any real one; it holds a line of text
+
+# Builds the helper that signs in as the account and tries things as it. $false (with a FAIL line) if it cannot.
+function Initialize-LockProbe {
+    if (-not (Test-Admin)) { Add-Result 'FAIL' 'Throwaway account probe did not run' 'needs an Administrator PowerShell (it makes and removes a local account)'; return $false }
+    if (-not (Get-Command New-LocalUser -ErrorAction SilentlyContinue)) { Add-Result 'FAIL' 'Throwaway account probe did not run' 'this Windows has no New-LocalUser command'; return $false }
+    if (-not ('OutpostLockProbe' -as [type])) {
+        try {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+public static class OutpostLockProbe {
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+
+    static bool CanCreate(string dir) {
+        string f = Path.Combine(dir, "probe-" + Guid.NewGuid().ToString("N") + ".txt");
+        try { File.WriteAllText(f, "x"); } catch { return false; }
+        try { File.Delete(f); } catch { }
+        return true;
+    }
+    static bool CanRead(string file) {
+        try { using (FileStream s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { s.ReadByte(); } return true; } catch { return false; }
+    }
+    static bool CanMakeFolder(string parent) {
+        string d = Path.Combine(parent, "outpost-probe-" + Guid.NewGuid().ToString("N"));
+        try { Directory.CreateDirectory(d); } catch { return false; }
+        try { Directory.Delete(d); } catch { }
+        return true;
+    }
+
+    // 2 = an interactive sign-in, the same kind as a person at the PC. Where this PC's policy does not let
+    // ordinary accounts sign in at the desktop (Windows error 1385), 3 = a network sign-in: the same
+    // account and groups for file rules, without the "signed in at this PC" group.
+    static IntPtr SignIn(string user, string password, out string err) {
+        IntPtr token = IntPtr.Zero;
+        err = "";
+        if (!LogonUser(user, ".", password, 2, 0, out token)) {
+            int first = Marshal.GetLastWin32Error();
+            if (first != 1385 || !LogonUser(user, ".", password, 3, 0, out token)) {
+                err = "error|sign-in as " + user + " failed, Windows error " + first;
+                return IntPtr.Zero;
+            }
+        }
+        return token;
+    }
+
+    // As the account, before Outpost is installed: makes dataDir (so the account owns it), gives the account
+    // full control of it and of everything made in it later, and leaves a file named like a newer agent
+    // program and a tray-sid file naming the account. Returns "who|admin|sid" or "error|<text>".
+    public static string Plant(string user, string password, string dataDir, string nodeDir, string agentDir, string program) {
+        string err;
+        IntPtr token = SignIn(user, password, out err);
+        if (token == IntPtr.Zero) return err;
+        try {
+            using (WindowsIdentity id = new WindowsIdentity(token))
+            using (WindowsImpersonationContext ctx = id.Impersonate()) {
+                try {
+                    WindowsIdentity me = WindowsIdentity.GetCurrent();
+                    bool admin = new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator);
+                    if (admin) return "error|" + me.Name + " counts as an administrator";
+                    if (Directory.Exists(dataDir)) return "error|" + dataDir + " is already there";
+                    Directory.CreateDirectory(dataDir);
+                    DirectorySecurity ds = Directory.GetAccessControl(dataDir);
+                    ds.AddAccessRule(new FileSystemAccessRule(me.User, FileSystemRights.FullControl,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                    Directory.SetAccessControl(dataDir, ds);
+                    Directory.CreateDirectory(agentDir);
+                    File.WriteAllText(Path.Combine(agentDir, program), "not a program: planted by the Outpost lab test");
+                    File.WriteAllText(Path.Combine(nodeDir, "tray-sid"), me.User.Value + "\n");
+                    return me.Name + "|standard|" + me.User.Value;
+                } finally { ctx.Undo(); }
+            }
+        } catch (Exception e) { return "error|" + e.GetType().Name + ": " + e.Message; }
+        finally { CloseHandle(token); }
+    }
+
+    // Returns "who|admin|bits" or "error|<text>". bits: 1 created a file in dataDir, 2 created one in agentDir,
+    // 4 opened node.json, 8 could NOT read control.json, 16 could NOT create a folder in programData (the control),
+    // 32 created a file in nodeDir.
+    public static string Run(string user, string password, string dataDir, string nodeDir, string agentDir, string programData) {
+        string err;
+        IntPtr token = SignIn(user, password, out err);
+        if (token == IntPtr.Zero) return err;
+        try {
+            using (WindowsIdentity id = new WindowsIdentity(token))
+            using (WindowsImpersonationContext ctx = id.Impersonate()) {
+                try {
+                    string who = WindowsIdentity.GetCurrent().Name;
+                    bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+                    int bits = 0;
+                    if (CanCreate(dataDir)) bits |= 1;
+                    if (CanCreate(agentDir)) bits |= 2;
+                    if (CanRead(Path.Combine(nodeDir, "node.json"))) bits |= 4;
+                    if (!CanRead(Path.Combine(nodeDir, "control.json"))) bits |= 8;
+                    if (!CanMakeFolder(programData)) bits |= 16;
+                    if (CanCreate(nodeDir)) bits |= 32;
+                    return who + "|" + (admin ? "admin" : "standard") + "|" + bits;
+                } finally { ctx.Undo(); }
+            }
+        } catch (Exception e) { return "error|" + e.GetType().Name + ": " + e.Message; }
+        finally { CloseHandle(token); }
+    }
+}
+'@
+        } catch { Add-Result 'FAIL' 'Throwaway account probe did not run' ('could not build the probe: ' + $_.Exception.Message); return $false }
+    }
+    return $true
+}
+
+# 30 random characters with every class Windows' password rules ask for. Never printed, logged or written.
+function New-ProbePassword {
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 30
+    $rng.GetBytes($bytes)
+    $alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    return 'Aa9!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
+}
+
+# Makes the standard account. Returns its name, or '' with a FAIL line.
+function New-ProbeAccount([string]$Plain) {
+    $name = 'op-probe-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    try {
+        $null = New-LocalUser -Name $name -Password (ConvertTo-SecureString -String $Plain -AsPlainText -Force) -Description $ProbeAccountNote -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
+        Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop   # Users: what an ordinary account is
+    } catch { Add-Result 'FAIL' 'Throwaway account probe did not run' ('could not make the account: ' + $_.Exception.Message); return '' }
+    return $name
+}
+
+# Before Outpost is installed: the account makes the Outpost folder its own. The account stays, so that
+# -PlantedFolder can test the installed node as the very account that owned the folder; its password is not
+# kept anywhere (-PlantedFolder sets a new one).
+function Invoke-PlantFolder {
+    if (-not (Initialize-LockProbe)) { return }
+    Remove-ProbeAccounts   # one left behind by a run that was cut off
+    if (Test-Path -LiteralPath $DataDir) { Add-Result 'FAIL' 'Planted folder' "$DataDir is already there; this is for a PC without Outpost"; return }
+    $plain = New-ProbePassword
+    $name = New-ProbeAccount $plain
+    if (-not $name) { return }
+    $result = [OutpostLockProbe]::Plant($name, $plain, $DataDir, $NodeDir, $AgentDir, $PlantedProgram)
+    $plain = $null
+    $parts = $result -split '\|'
+    if ($parts.Count -ne 3 -or $parts[0] -eq 'error' -or $parts[0] -notlike "*\$name") {
+        Add-Result 'FAIL' 'Planted folder' ('the account could not make the folder: ' + ($result -replace '^error\|', ''))
+        Remove-ProbeAccounts
+        return
+    }
+    $owner = (Get-Rules $DataDir).Owner
+    if ($owner -notlike "*\$name") { Add-Result 'FAIL' 'Planted folder' "$DataDir is owned by $owner, not by $name; that proves nothing"; Remove-ProbeAccounts; return }
+    Add-Result 'PASS' "A standard account made $DataDir before the install" "$name owns it, gave itself full control of everything in it, and left agent\$PlantedProgram and a tray-sid file"
+}
+
+# After the install over a planted folder: nothing of the account's may be left.
+function Test-PlantedLeftovers([string]$Name, [string]$Sid) {
+    if (Test-Path -LiteralPath (Join-Path $AgentDir $PlantedProgram)) { Add-Result 'FAIL' 'The planted program was removed' "agent\$PlantedProgram is still there; the service would start the newest program in that folder as SYSTEM" }
+    else { Add-Result 'PASS' 'The planted program was removed' "agent\$PlantedProgram" }
+    $traySid = ''
+    try { $traySid = ([string](Get-Content -LiteralPath (Join-Path $NodeDir 'tray-sid') -TotalCount 1 -ErrorAction Stop)).Trim() } catch { }
+    if ($traySid -eq $Sid) { Add-Result 'FAIL' 'The planted tray-sid file was replaced' 'it still names the account, whose programs the service would then trust' }
+    else { Add-Result 'PASS' 'The planted tray-sid file was replaced' }
+    $owned = @(); $ruled = @(); $unread = 0
+    $items = @(Get-Item -LiteralPath $DataDir -Force) + @(Get-ChildItem -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue)
+    foreach ($it in $items) {
+        try {
+            $acl = Get-Acl -LiteralPath $it.FullName -ErrorAction Stop
+            $o = ''
+            try { $o = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { }
+            if ($o -eq $Sid) { $owned += $it.FullName }
+            foreach ($r in $acl.Access) {
+                $rs = ''
+                try { $rs = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $rs = [string]$r.IdentityReference }
+                if ($rs -eq $Sid) { $ruled += $it.FullName; break }
+            }
+        } catch { $unread++ }
+    }
+    $n = $items.Count
+    if ($owned.Count -eq 0) { Add-Result 'PASS' 'Nothing in the folder is owned by the account that planted it' "$n files and folders looked at" }
+    else { Add-Result 'FAIL' 'Something in the folder is still owned by the account that planted it' ((@($owned | Select-Object -First 5)) -join '; ') }
+    if ($ruled.Count -eq 0) { Add-Result 'PASS' 'No rule in the folder names the account that planted it' "$n files and folders looked at" }
+    else { Add-Result 'FAIL' 'A rule in the folder still names the account that planted it' ((@($ruled | Select-Object -First 5)) -join '; ') }
+    if ($unread -gt 0) { Add-Result 'WARN' 'Planted folder: rules that could not be read' "$unread of $n" }
+}
+
+# -Reuse: test as the account -PlantFolder left (it gets a new password), then remove it.
+function Test-ThrowawayAccount([switch]$Reuse) {
+    if (-not (Initialize-LockProbe)) { return }
+    $plain = New-ProbePassword
+    $result = ''
+    $name = ''
+    try {
+        if ($Reuse) {
+            $left = @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote })
+            if ($left.Count -ne 1) { Add-Result 'FAIL' 'Throwaway account probe did not run' ('expected the one account -PlantFolder made, found ' + $left.Count); return }
+            $name = $left[0].Name
+            try { Set-LocalUser -SID $left[0].SID -Password (ConvertTo-SecureString -String $plain -AsPlainText -Force) -ErrorAction Stop }
+            catch { Add-Result 'FAIL' 'Throwaway account probe did not run' ('could not set a new password on ' + $name + ': ' + $_.Exception.Message); return }
+            Test-PlantedLeftovers $name $left[0].SID.Value
+        } else {
+            Remove-ProbeAccounts   # one left behind by a run that was cut off
+            $name = New-ProbeAccount $plain
+            if (-not $name) { return }
+        }
+        $result = [OutpostLockProbe]::Run($name, $plain, $DataDir, $NodeDir, $AgentDir, $env:ProgramData)
+    } finally {
+        $plain = $null
+        Remove-ProbeAccounts
+    }
+    if (@(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }).Count -eq 0) { Add-Result 'PASS' 'Throwaway account was removed again' $name }
+    else { Add-Result 'FAIL' 'Throwaway account was removed again' ("$name is still there; remove it by hand: Remove-LocalUser $name") }
+    $parts = $result -split '\|'
+    if ($parts.Count -ne 3 -or $parts[0] -eq 'error') { Add-Result 'FAIL' 'Throwaway account probe did not run' ('the probe did not run: ' + ($result -replace '^error\|', '')); return }
+    $who = $parts[0]; $bits = [int]$parts[2]
+    if ($who -notlike "*\$name") { Add-Result 'FAIL' 'Throwaway account probe did not run' ("the probes ran as $who, not as $name; that proves nothing"); return }
+    if ($parts[1] -ne 'standard') { Add-Result 'FAIL' 'Throwaway account probe did not run' "$name counted as an administrator; that proves nothing"; return }
+    Say "  (probes ran as $who, a member of Users only)"
+    if ($bits -band 16) { Add-Result 'WARN' 'Control: a standard account can create a folder in C:\ProgramData' 'it could not on this PC, so the results below may only show that this PC is locked down in general' }
+    else { Add-Result 'PASS' 'Control: a standard account can create a folder in C:\ProgramData' 'so the node folder needs its own lock' }
+    if ($bits -band 1) { Add-Result 'FAIL' "A standard account can create files in $DataDir" } else { Add-Result 'PASS' "A standard account cannot create files in $DataDir" }
+    if ($bits -band 32) { Add-Result 'FAIL' "A standard account can create files in $NodeDir" } else { Add-Result 'PASS' "A standard account cannot create files in $NodeDir" }
+    if ($bits -band 2) { Add-Result 'FAIL' 'A standard account can create files in the agent folder' 'it could plant a program that the service runs as SYSTEM' } else { Add-Result 'PASS' 'A standard account cannot create files in the agent folder' }
+    if (Test-Path -LiteralPath (Join-Path $NodeDir 'node.json')) {
+        if ($bits -band 4) { Add-Result 'FAIL' 'A standard account can open node.json' 'it holds the node''s key' } else { Add-Result 'PASS' 'A standard account cannot open node.json' }
+    } else { Add-Result 'SKIP' 'A standard account cannot open node.json' 'file not found (node not joined yet?)' }
+    if (Test-Path -LiteralPath (Join-Path $NodeDir 'control.json')) {
+        if ($bits -band 8) { Add-Result 'FAIL' 'A standard account can read control.json (the tray needs it)' } else { Add-Result 'PASS' 'A standard account can read control.json (the tray needs it)' }
+    } else { Add-Result 'SKIP' 'A standard account can read control.json' 'file not found (is the node running?)' }
+}
+
 function Test-ServiceState {
     $si = Get-ServiceInfo
     if (-not $si) {
@@ -233,13 +495,13 @@ function Test-Processes {
     $procs = Get-OutpostProcesses
     if ($procs.Count -eq 0) { Add-Result 'FAIL' 'Outpost processes are running' "none found under $DataDir"; return }
     foreach ($p in $procs) { Say ('  running: ' + $p.ExecutablePath + '  (pid ' + $p.ProcessId + ')') }
-    $versions = Get-AgentVersions
+    $versions = @(Get-AgentVersions)   # one agent comes back as a single object, which has no Count under strict mode
     if ($versions.Count -gt 0) {
         $newest = $versions[0]
         $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path })
         if ($running.Count -gt 0) { Add-Result 'PASS' ('Newest agent ' + $newest.Version + ' is the one running') }
         else { Add-Result 'WARN' 'Newest agent is running' ('newest on disk is ' + $newest.Name + ' but it is not running; the node may be mid-update') }
-        Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version.ToString() }) -join ', '))
+        Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version }) -join ', '))
     } else { Add-Result 'WARN' 'Agent programs' "no outpost-<version>.exe in $AgentDir (a fresh install runs the launcher copy)" }
     $tray = @($procs | Where-Object { $_.CommandLine -match '\stray\s' })
     if ($tray.Count -gt 0) { Add-Result 'PASS' 'Tray program is running' } else { Add-Result 'WARN' 'Tray program is running' 'no "tray" process found; it starts when someone signs in' }
@@ -430,6 +692,17 @@ if (-not (Test-Admin)) {
     Say 'This needs an Administrator PowerShell (right-click Start, Terminal (Admin)).' 'Red'
     exit 2
 }
+if ($RemoveProbeAccount) {
+    Remove-ProbeAccounts
+    $n = @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote }).Count
+    Say "Probe accounts left: $n"
+    if ($n -gt 0) { exit 1 } else { exit 0 }
+}
+if ($PlantFolder) {
+    Section 'Planted folder'
+    Invoke-PlantFolder
+    if (@($script:Results | Where-Object { $_.Status -eq 'FAIL' }).Count -gt 0) { exit 1 } else { exit 0 }
+}
 if (-not (Test-Path -LiteralPath $DataDir)) {
     Say "No $DataDir here. Install the node first (Add node > Windows) or pass -DataDir." 'Red'
     exit 2
@@ -454,7 +727,7 @@ else {
     Test-Processes
     Section 'Folder permissions'
     Test-FolderLock 'Now:'
-    Test-SecondAccount
+    if ($PlantedFolder) { Test-ThrowawayAccount -Reuse } elseif ($ThrowawayAccount) { Test-ThrowawayAccount } else { Test-SecondAccount }
     Section 'Firewall and network'
     Test-Firewall
     Section 'Defender'
@@ -481,7 +754,7 @@ if ($fail -gt 0) { $sumColor = 'Red' } elseif ($warn -gt 0) { $sumColor = 'Yello
 Say ("PASS $pass   FAIL $fail   WARN $warn   SKIP $skip") $sumColor
 foreach ($r in ($script:Results | Where-Object { $_.Status -eq 'FAIL' -or $_.Status -eq 'WARN' })) { Say ('  [' + $r.Status + '] ' + $r.Name + $(if ($r.Detail) { ' - ' + $r.Detail } else { '' })) }
 Say ''
-Say 'Not covered by this script (by hand, see testing/README.md): per-user (--no-service) folder lock, a clean-PC install with a pre-planted agent folder, screen reader (NVDA), BIOS Wake-on-LAN, one-node-first rollout with Defender blocking the new exe, first-run SmartScreen prompts.'
+Say 'Not covered by this script (by hand, see testing/README.md): per-user (--no-service) folder lock, a clean-PC install with a pre-planted agent folder (the lab install stage does that one with -PlantFolder), screen reader (NVDA), BIOS Wake-on-LAN, one-node-first rollout with Defender blocking the new exe, first-run SmartScreen prompts.'
 
 $file = Join-Path $ReportDir ('windows-check-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
 Set-Content -LiteralPath $file -Value $script:Report -Encoding UTF8
