@@ -95,6 +95,15 @@ def _msg(res):
     return ((res.get("choices") or [{}])[0].get("message") or {}) if "error" not in res else {}
 
 
+def cut_off(res):
+    """Says so when an answer stopped at the length limit (a thinking model can spend all of it before it answers)."""
+    c = (res.get("choices") or [{}])[0]
+    if c.get("finish_reason") != "length":
+        return ""
+    n, text = (res.get("usage") or {}).get("completion_tokens", 0), (c.get("message") or {}).get("content") or ""
+    return f", cut off at the length limit ({n} tokens, {len(text)} characters of answer)"
+
+
 def _pct(ok, total):
     return round(100 * ok / total) if total else 0
 
@@ -186,7 +195,7 @@ def probe_planner(chat, model, say):
         asked += kind == "asked"
         secs.append(dt)
         if kind != "plan":
-            say(f"planner {name}: {kind or why} ({dt:.0f} s)")
+            say(f"planner {name}: {kind or why}{cut_off(res)} ({dt:.0f} s)")
     return {"planner_valid_first_try": _pct(ok, total), "planner_asked_instead": _pct(asked, total),
             "planner_median_seconds": round(statistics.median(secs)) if secs else 0}
 
@@ -324,7 +333,7 @@ def probe_worker(chat, model, say):
             miss = [m for m in c.get("must", []) if m not in allc]
             why = why or (f"missing {', '.join(miss)}" if miss else "")
         if why:
-            say(f"worker {c['name']}: {why}")
+            say(f"worker {c['name']}: {why}{cut_off(res)}")
         else:
             good += 1
     return {"worker_files_valid": _pct(good, total)}
@@ -357,7 +366,7 @@ def probe_review(chat, model, say):
             if not why and (any(s not in fixed for s in c.get("fixed_has", [])) or any(s in fixed for s in c.get("fixed_lacks", []))):
                 why = "bug not fixed"
         if why:
-            say(f"review {c['name']}: {why}")
+            say(f"review {c['name']}: {why}{cut_off(res)}")
         else:
             good += 1
     return {"review_right": _pct(good, total)}
