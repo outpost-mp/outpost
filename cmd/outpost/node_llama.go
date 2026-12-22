@@ -893,7 +893,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		l.n.kvAfterStop(kv)
 		return errSuperseded
 	}
-	l.hung = false
+	l.hung, l.readyAt = false, time.Time{}
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -939,7 +939,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
-	if wasUp || hung {
+	if !l.readyAt.IsZero() { // it did work
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
