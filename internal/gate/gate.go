@@ -34,13 +34,6 @@ type Exit struct {
 	Inside []netip.Addr
 }
 
-func (e Exit) host() string {
-	if e.Name != "" {
-		return e.Name
-	}
-	return e.Addr.String()
-}
-
 const (
 	maxConns    = 32
 	maxPerMin   = 120
