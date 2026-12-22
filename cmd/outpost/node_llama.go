@@ -210,7 +210,8 @@ type llamaMgr struct {
 	model   string
 	opts    ModelLoad
 	ready   bool
-	hung    bool // the watchdog killed this process because it stopped answering (killHung)
+	readyAt time.Time // when this process became ready
+	hung    bool      // the watchdog killed this process because it stopped answering (killHung)
 	busy    int
 	served  int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr string
@@ -892,7 +893,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		l.n.kvAfterStop(kv)
 		return errSuperseded
 	}
-	l.hung = false
+	l.hung, l.readyAt = false, time.Time{}
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -909,7 +910,19 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	return nil
 }
 
-// watch restarts llama-server if it exits unexpectedly (3 tries).
+// crashForget is how long a model server must have worked for its earlier crashes to stop counting against it.
+// Without it a model that crashes once a week stayed down after the fourth week.
+var crashForget = 30 * time.Minute
+
+// crashesBefore is how many earlier crashes still count when a server that worked for ran ends by itself.
+func crashesBefore(restarts int, ran time.Duration) int {
+	if ran >= crashForget {
+		return 0
+	}
+	return restarts
+}
+
+// watch restarts llama-server if it exits unexpectedly: 3 tries, counted anew after a good run (crashForget).
 func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
 	err := cmd.Wait()
 	close(exited)
@@ -926,6 +939,9 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
+	if !l.readyAt.IsZero() {       // it did work
+		restarts = crashesBefore(restarts, time.Since(l.readyAt))
+	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
@@ -1031,7 +1047,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 					l.mu.Unlock()
 					return errSuperseded
 				}
-				l.ready = true
+				l.ready, l.readyAt = true, time.Now()
 				l.mu.Unlock()
 				return nil
 			}
