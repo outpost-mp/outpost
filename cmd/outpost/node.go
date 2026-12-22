@@ -127,6 +127,23 @@ func writeNodeConfig(path string, cfg NodeConfig) error {
 	return writeFileAtomicBackup(path, b, 0o600)
 }
 
+// removeNodeConfig deletes a removed node's config together with the copy kept beside it
+// (writeNodeConfig keeps the last version as .bak). Left behind, the next start would take the
+// copy for a damaged config and come back with the removed key, or the one of an earlier controller.
+func removeNodeConfig(cfgPath string) {
+	_ = os.Remove(cfgPath)
+	_ = os.Remove(cfgPath + ".bak")
+}
+
+// nodeConfigMissing reports whether there is neither a config nor a kept copy to start from.
+func nodeConfigMissing(cfgPath string) bool {
+	if _, err := os.Stat(cfgPath); err == nil {
+		return false
+	}
+	_, berr := os.Stat(cfgPath + ".bak")
+	return berr != nil
+}
+
 func runNode(args []string) error {
 	fsf := flag.NewFlagSet("node", flag.ExitOnError)
 	join := fsf.String("join", "", "join token from the controller UI (first run only)")
@@ -178,10 +195,8 @@ func runNode(args []string) error {
 		return err
 	}
 	defer unlock()
-	if _, err := os.Stat(cfgPath); err != nil {
-		if _, berr := os.Stat(cfgPath + ".bak"); berr != nil {
-			return fmt.Errorf("no node config at %s; run once with --join TOKEN (create one in the controller UI)", cfgPath)
-		}
+	if nodeConfigMissing(cfgPath) {
+		return fmt.Errorf("no node config at %s; run once with --join TOKEN (create one in the controller UI)", cfgPath)
 	}
 	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
 	if err != nil {
@@ -229,7 +244,7 @@ func runNode(args []string) error {
 			time.Sleep(time.Second)
 			n.sweepWorkRoot()
 			n.wipeCaches()
-			_ = os.Remove(cfgPath)
+			removeNodeConfig(cfgPath)
 			return nil
 		}
 		if welcomed {
