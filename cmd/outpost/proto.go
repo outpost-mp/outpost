@@ -201,6 +201,7 @@ type Hello struct {
 	MACs              []string     `json:"macs,omitempty"`             // wired/wireless interfaces with an IPv4 address, for Wake-on-LAN
 	CanSleep          bool         `json:"can_sleep,omitempty"`        // the node can suspend the machine and be woken again (node_sleep.go)
 	SleepNote         string       `json:"sleep_note,omitempty"`       // why it cannot, or why the last try to sleep failed
+	RunID             string       `json:"run_id,omitempty"`           // random, new each time this program starts
 	UptimeS           int64        `json:"uptime_s,omitempty"`         // seconds since this program started (node_uptime.go)
 	MachineUptimeS    int64        `json:"machine_uptime_s,omitempty"` // seconds since the machine started; 0 = unknown
 	LinkStory         string       `json:"link_story,omitempty"`       // how this run lost its last connection to the controller, in the node's words

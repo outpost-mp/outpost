@@ -298,7 +298,7 @@ func (c *Controller) nodeHistoryText(names map[string]string) string {
 		list := e.events[id]
 		for i := len(list) - 1; i >= 0; i-- {
 			ev := list[i]
-			fmt.Fprintf(&b, "  %s %-13s %s\n", ev.T.Format("01-02 15:04:05"), ev.Kind, joinParts(ev.Text, ev.Error, ev.Detail))
+			fmt.Fprintf(&b, "  %s %-13s %s\n", ev.T.Format("01-02 15:04:05"), ev.Kind, joinParts(cleanLine(ev.Text), cleanLine(ev.Error), cleanLine(ev.Detail)))
 		}
 		b.WriteString("\n")
 	}

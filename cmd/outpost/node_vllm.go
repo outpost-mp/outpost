@@ -1064,7 +1064,7 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
 		log.Printf("%s: %s", v.model, v.lastErr)
 		if wasUp {
-			crash = v.model + ": " + v.lastErr
+			crash = fmt.Sprintf("%s: vLLM exited (%v)", v.model, err) // not its output: some versions log prompts
 		}
 		v.model = ""
 		v.gen++

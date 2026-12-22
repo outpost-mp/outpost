@@ -876,6 +876,7 @@ func (n *Node) hello() Hello {
 	h.MACs = wakeMACs()
 	h.CanSleep, h.SleepNote = n.sleepHello()
 	h.LinkStory = n.linkStory()
+	h.RunID = procRunID
 	h.UptimeS, h.MachineUptimeS = uptimes() // last: the hardware checks above can take seconds
 	return h
 }

@@ -90,7 +90,7 @@ const maxReportedUptimeS = 100 * 366 * 24 * 3600
 func (h *Hello) clean() {
 	clampFloats(h)
 	h.UptimeS, h.MachineUptimeS = clampI(h.UptimeS, 0, maxReportedUptimeS), clampI(h.MachineUptimeS, 0, maxReportedUptimeS)
-	h.LinkStory = cutText(h.LinkStory)
+	h.LinkStory, h.RunID = cutText(h.LinkStory), cleanText(h.RunID, 64)
 }
 
 // clean brings the speeds and counts a node measured for one model call into range.

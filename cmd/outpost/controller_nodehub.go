@@ -203,14 +203,6 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
 	}
 
-	if welcomeErr != nil {
-		return
-	}
-	for _, id := range orphans {
-		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
-		_ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "controller restarted"})
-	}
-
 	var readErr error
 	defer func() {
 		c.mu.Lock()
@@ -232,9 +224,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		if c.nodes[n.ID] == n { // not one that was just removed
 			w := c.whyLocked(n.ID)
 			w.drops[reason]++
-			w.lastDrop = ""
-			if reason == drop.reason {
-				w.lastDrop = drop.text
+			if drop.reason != dropReplaced { // a replaced connection is noticed late: a newer drop may have been noted already
+				w.lastDrop = ""
+				if reason == drop.reason {
+					w.lastDrop = drop.text
+				}
 			}
 		}
 		c.mu.Unlock()
@@ -258,6 +252,16 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.recordNodeEventAt(n.ID, nodeEvent{T: drop.at, Kind: "disconnected", Text: drop.text, Error: errText, Detail: drop.detail})
 		}
 	}()
+
+	if welcomeErr != nil {
+		readErr = welcomeErr
+		conn.CloseNow()
+		return
+	}
+	for _, id := range orphans {
+		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
+		_ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "controller restarted"})
+	}
 
 	for {
 		_, msg, err := conn.Read(ctx)
@@ -592,9 +596,12 @@ const maxHostnameRunes = 253
 // control and formatting characters (line breaks, bidi overrides) are dropped and the length is capped.
 func cleanHostname(s string) string { return cleanText(s, maxHostnameRunes) }
 
-// cleanLine tidies a sentence a node reports before it goes into the history.
-func cleanLine(s string) string { return cleanText(s, nodeEventsErrMax) }
+// cleanLine makes one tidy line of a text a node reports, for the history and the log.
+func cleanLine(s string) string {
+	return cleanText(strings.Join(strings.Fields(s), " "), nodeEventsErrMax)
+}
 
+// cleanText drops control and formatting characters, and what is past limit characters.
 func cleanText(s string, limit int) string {
 	var b strings.Builder
 	n := 0

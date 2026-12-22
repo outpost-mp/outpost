@@ -28,6 +28,9 @@ var dropReasons = []string{dropTimeout, dropClosed, dropReplaced, dropPlanned, d
 type nodeWhy struct {
 	started, booted time.Time // when the node's program and its machine started, by the controller's clock; zero = not reported
 
+	runID    string    // the run of the node's program that said hello last; "" = a node too old to say
+	troubled time.Time // when noteTroubleLocked last reported something
+
 	seen    bool   // ooms and crashes below are from a report, so the next one can be compared with them
 	ooms    uint64 // the node's own counters, as last reported
 	crashes int
@@ -79,12 +82,16 @@ func ramPct(hb *Heartbeat) float64 {
 	return 100 * float64(hb.RAMUsedBytes) / float64(hb.RAMTotalBytes)
 }
 
+// troubleEvery is the least time between two trouble entries for a node; what happens in between is added up.
+var troubleEvery = 30 * time.Second
+
 // vitals is a node's last report in one line: memory, heat, disk and what it was doing.
 func vitals(hb *Heartbeat, hello *Hello) string {
 	if hb == nil {
 		return ""
 	}
 	var p []string
+	model := cleanText(hb.LoadedModel, nodeEventsTextMax)
 	if hb.RAMTotalBytes > 0 {
 		p = append(p, fmt.Sprintf("RAM %.0f%% of %s", ramPct(hb), humanBytes(int64(hb.RAMTotalBytes))))
 	}
@@ -104,10 +111,10 @@ func vitals(hb *Heartbeat, hello *Hello) string {
 		p = append(p, humanBytes(int64(s.DiskFree))+" of disk left")
 	}
 	switch {
-	case hb.InferenceBusy > 0 && hb.LoadedModel != "":
-		p = append(p, countOf(hb.InferenceBusy, "answer")+" running on "+hb.LoadedModel)
-	case hb.LoadedModel != "":
-		p = append(p, hb.LoadedModel+" loaded")
+	case hb.InferenceBusy > 0 && model != "":
+		p = append(p, countOf(hb.InferenceBusy, "answer")+" running on "+model)
+	case model != "":
+		p = append(p, model+" loaded")
 	}
 	if n := len(hb.RunningJobs) - hb.InferenceBusy; n > 0 { // an answer is a job too
 		p = append(p, countOf(n, "job")+" running")
@@ -135,15 +142,15 @@ func (c *Controller) markDropLocked(id string, nc *nodeConn, reason string, now 
 	}
 	// A report kept from before this connection says nothing about how it ended.
 	if hb != nil && !hb.recv.IsZero() && hb.recv.After(nc.since) {
-		if ramPct(hb) >= nearlyFullRAMPct {
-			d.text += "; the machine was nearly out of memory"
-		}
 		var hello *Hello
 		if n := c.nodes[id]; n != nil {
 			hello = n.Hello
 		}
+		if ramPct(hb) >= nearlyFullRAMPct && (hello == nil || hello.OS != "darwin") { // macOS fills its memory on purpose
+			d.text += "; the machine was nearly out of memory"
+		}
 		if v := vitals(hb, hello); v != "" {
-			d.detail = fmt.Sprintf("Last report, %s before: %s", now.Sub(hb.recv).Round(time.Second), v)
+			d.detail = fmt.Sprintf("Last report, %s before: %s", max(0, d.at.Sub(hb.recv)).Round(time.Second), v)
 		}
 	}
 	nc.drop = d
@@ -162,6 +169,14 @@ func (c *Controller) awayLocked(id string, h *Hello, slept bool, now time.Time) 
 	if machineUp > 0 {
 		w.booted = now.Add(-machineUp)
 	}
+	restarted := h.RunID != w.runID
+	if restarted {
+		w.crashes = 0 // counted by the program; the machine's own counter goes on
+	}
+	if w.runID == "" {
+		w.seen = false // it reported no counts until now, so the first ones are a starting point
+	}
+	w.runID = h.RunID
 	last, ok := c.lastSeen[id]
 	if !ok || slept {
 		return ""
@@ -169,21 +184,24 @@ func (c *Controller) awayLocked(id string, h *Hello, slept bool, now time.Time) 
 	gone := now.Sub(last)
 	text := "back after " + gone.Round(time.Second).String()
 	switch {
-	case machineUp > 0 && machineUp < gone:
-		w.seen = false // its counters started again
+	case h.RunID == "":
+		return text // a node too old to say
+	case restarted && machineUp > 0 && machineUp < gone:
+		w.seen = false // the machine's counter started again too
 		return text + ": the machine restarted"
-	case up > 0 && up < gone:
-		w.crashes = 0 // counted by the program; the machine's own counter goes on
+	case restarted && up < gone: // an update from a version without run ids: only the time tells
 		return text + ": Outpost restarted there, the machine did not"
-	case up > 0:
-		return text + ": Outpost kept running there, so look at the network or a machine that froze for a while"
+	default:
+		return text + ": Outpost kept running there, so look at the network or a machine that froze or slept for a while"
 	}
-	return text // a node too old to say
 }
 
 // noteTroubleLocked compares a heartbeat's crash counters with the last ones and puts what is new in the
 // node's history. The first report after the controller starts only sets the starting point.
 func (c *Controller) noteTroubleLocked(id string, hb *Heartbeat) {
+	if c.nodes[id] == nil { // removed while this was on its way
+		return
+	}
 	w := c.whyLocked(id)
 	oom, crash := uint64(0), 0
 	if w.seen {
@@ -194,10 +212,15 @@ func (c *Controller) noteTroubleLocked(id string, hb *Heartbeat) {
 			crash = hb.ServerCrashes - w.crashes
 		}
 	}
+	if (oom > 0 || crash > 0) && time.Since(w.troubled) < troubleEvery {
+		return // the counts stay as they were, so a later report brings it all
+	}
 	w.seen, w.ooms, w.crashes = true, hb.OOMKills, hb.ServerCrashes
 	if oom == 0 && crash == 0 {
 		return
 	}
+	w.troubled = time.Now()
+	oom, crash = min(oom, 1000), min(crash, 1000) // no machine loses more in a moment
 	w.oomTotal += oom
 	w.crashTotal += uint64(crash)
 	name, text, errText := id, "", ""
@@ -205,8 +228,10 @@ func (c *Controller) noteTroubleLocked(id string, hb *Heartbeat) {
 		name = displayName(n)
 	}
 	switch {
-	case oom > 0 && crash > 0:
+	case oom > 0 && crash > 0 && strings.Contains(hb.LastCrash, "killed"):
 		text, errText = "The machine ran out of memory and its system stopped the model server", hb.LastCrash
+	case oom > 0 && crash > 0:
+		text, errText = "The machine ran out of memory and the model server crashed", hb.LastCrash
 	case oom > 0:
 		text = "The machine ran out of memory and its system stopped a program"
 	default:
@@ -220,7 +245,7 @@ func (c *Controller) noteTroubleLocked(id string, hb *Heartbeat) {
 		kind = "out_of_memory"
 	}
 	c.recordNodeEventAt(id, nodeEvent{T: time.Now(), Kind: kind, Text: text, Error: errText, Detail: vitals(hb, nil)})
-	log.Printf("node %s: %s", nodeInLog(name, id), joinParts(text, firstLine(errText, 200)))
+	log.Printf("node %s: %s", nodeInLog(name, id), joinParts(text, cleanLine(errText)))
 }
 
 // nodeInLog names a node in a log line: the name people know, and the id the API uses.

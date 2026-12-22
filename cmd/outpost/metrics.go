@@ -62,6 +62,7 @@ func (c *Controller) renderMetrics() string {
 		hasSkew  bool
 		version  string
 		platform string
+		asleep   bool
 		why      nodeWhy // a copy, its maps included
 	}
 	asked := time.Now()
@@ -73,6 +74,7 @@ func (c *Controller) renderMetrics() string {
 		_, on := c.conns[id]
 		r := row{id: id, name: displayName(n), online: on, hb: c.lastHB[id]}
 		r.seen, _ = c.lastSeenOfLocked(id)
+		r.asleep = n.AsleepSince != nil
 		r.skew, r.hasSkew = c.clockSkew[id]
 		if n.Hello != nil {
 			r.version, r.platform = n.Hello.AgentVersion, n.Hello.OS+"/"+n.Hello.Arch
@@ -136,6 +138,9 @@ func (c *Controller) renderMetrics() string {
 	lbl := func(r row) string { return `node="` + promEscape(r.name) + `"` }
 	for _, r := range rows {
 		p.sample("outpost_node_up", "gauge", "1 when the node is connected.", lbl(r), b2f(r.online))
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_asleep", "gauge", "1 while the node sleeps on purpose.", lbl(r), b2f(r.asleep))
 	}
 	for _, r := range rows {
 		p.sample("outpost_node_info", "gauge", "Version and platform the node last reported.", lbl(r)+`,version="`+promEscape(r.version)+`",platform="`+promEscape(r.platform)+`"`, 1)

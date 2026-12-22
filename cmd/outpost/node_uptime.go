@@ -14,14 +14,22 @@ import (
 	"outpost/internal/platform"
 )
 
-var procStarted = time.Now()
+var (
+	procStarted    = time.Now()
+	machineAtStart = platform.MachineUptime()
+	procRunID      = randHex(8) // tells the controller whether this program restarted
+)
 
 // uptimes are whole seconds, at least 1, since this program and the machine started; the machine's is 0 when unknown.
 func uptimes() (proc, machine int64) {
-	proc = max(1, int64(time.Since(procStarted).Seconds()))
+	up := time.Since(procStarted)
 	if m := platform.MachineUptime(); m > 0 {
 		machine = max(1, int64(m.Seconds()))
+		if machineAtStart > 0 { // counts the time a machine was suspended, which Go's clock does not
+			up = max(up, m-machineAtStart)
+		}
 	}
+	proc = max(1, int64(up.Seconds()))
 	return proc, machine
 }
 

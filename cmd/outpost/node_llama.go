@@ -892,6 +892,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		l.n.kvAfterStop(kv)
 		return errSuperseded
 	}
+	l.hung = false
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -914,6 +915,9 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	close(exited)
 	l.mu.Lock()
 	if l.gen != gen { // stopped or replaced on purpose
+		if l.cmd == nil {
+			l.hung = false
+		}
 		l.mu.Unlock()
 		return
 	}

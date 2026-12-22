@@ -9,7 +9,7 @@ groups:
         for: 5m
         annotations: { summary: "The Outpost controller does not answer (or refuses the token)" }
       - alert: OutpostNodeOffline
-        expr: outpost_node_up == 0 and time() - outpost_node_last_seen_timestamp_seconds < 86400
+        expr: outpost_node_up == 0 and time() - outpost_node_last_seen_timestamp_seconds < 86400 unless outpost_node_asleep == 1
         for: 5m
         annotations: { summary: "{{ $labels.node }} is offline" }
       - alert: OutpostNodeKeepsDropping

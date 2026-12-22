@@ -158,9 +158,9 @@ offline. Under the time it happened you see:
 | **... nearly out of memory** | The last report had 95% or more of the RAM in use. Use a smaller model or context length |
 | **back after ...: the machine restarted** | A crash, a power cut or an update of its system. Look at its system log from before the restart (`journalctl -b -1 -e` on Linux) |
 | **back after ...: Outpost restarted there** | Outpost stopped and its service started it again. The node log says why; with an *out of memory* entry beside it, the system stopped it |
-| **back after ...: Outpost kept running there** | The network between them, or a machine that froze for a while. The line below it says how the node saw the break |
+| **back after ...: Outpost kept running there** | The network between them, or a machine that froze or slept for a while. The line below it says how the node saw the break |
 | **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host |
-| **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; the text is the end of its output. **Logs** has the rest |
+| **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest |
 
 The line under a lost connection is the node's last report before it: memory, swap, a hot GPU, a nearly full disk and
 what it was doing. The controller's log has the same words, and so does the *Node offline* notification in short.

@@ -98,14 +98,16 @@ func TestAwaySaysWhatRestarted(t *testing.T) {
 		slept bool
 		want  string
 	}{
-		{"machine", Hello{UptimeS: 20, MachineUptimeS: 60}, false, "the machine restarted"},
-		{"program", Hello{UptimeS: 20, MachineUptimeS: 9000}, false, "Outpost restarted there"},
-		{"program, machine unknown", Hello{UptimeS: 20}, false, "Outpost restarted there"},
-		{"network", Hello{UptimeS: 8000, MachineUptimeS: 9000}, false, "kept running"},
+		{"machine", Hello{RunID: "new", UptimeS: 20, MachineUptimeS: 60}, false, "the machine restarted"},
+		{"program", Hello{RunID: "new", UptimeS: 20, MachineUptimeS: 9000}, false, "Outpost restarted there"},
+		{"program, machine unknown", Hello{RunID: "new", UptimeS: 20}, false, "Outpost restarted there"},
+		{"network", Hello{RunID: "old", UptimeS: 8000, MachineUptimeS: 9000}, false, "kept running"},
+		{"suspended", Hello{RunID: "old", UptimeS: 20, MachineUptimeS: 9000}, false, "kept running"},
 		{"old node", Hello{}, false, "back after 5m0s"},
 		{"slept", Hello{UptimeS: 8000}, true, ""},
 	} {
 		c := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-5 * time.Minute)}}
+		c.whyLocked("n").runID = "old"
 		if got := c.awayLocked("n", &x.h, x.slept, now); !strings.Contains(got, x.want) || (x.want == "") != (got == "") {
 			t.Errorf("%s: %q, want %q", x.name, got, x.want)
 		}
@@ -118,7 +120,12 @@ func TestAwaySaysWhatRestarted(t *testing.T) {
 }
 
 func TestCrashAndMemoryEvents(t *testing.T) {
+	defer func(d time.Duration) { troubleEvery = d }(troubleEvery)
+	troubleEvery = 0
 	c, _ := hubController(t)
+	c.mu.Lock()
+	c.whyLocked("n1").runID = "first"
+	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 7, ServerCrashes: 2, LastCrash: "old news"})
 	if h := history(c, "n1"); len(h) != 0 {
 		t.Fatalf("counts from before the controller started were reported: %+v", h)
@@ -139,7 +146,7 @@ func TestCrashAndMemoryEvents(t *testing.T) {
 	// Outpost itself was killed: its own counter starts again, the machine's goes on.
 	c.mu.Lock()
 	c.lastSeen["n1"] = time.Now().Add(-time.Minute)
-	c.awayLocked("n1", &Hello{UptimeS: 5, MachineUptimeS: 9000}, false, time.Now())
+	c.awayLocked("n1", &Hello{RunID: "second", UptimeS: 5, MachineUptimeS: 9000}, false, time.Now())
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 9, ServerCrashes: 1, LastCrash: "again"})
 	c.mu.Lock()
@@ -149,13 +156,55 @@ func TestCrashAndMemoryEvents(t *testing.T) {
 	}
 	// The machine restarted: both start again, and nothing is new.
 	c.lastSeen["n1"] = time.Now().Add(-time.Minute)
-	c.awayLocked("n1", &Hello{UptimeS: 5, MachineUptimeS: 20}, false, time.Now())
+	c.awayLocked("n1", &Hello{RunID: "third", UptimeS: 5, MachineUptimeS: 20}, false, time.Now())
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 10})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if w.oomTotal != 2 {
 		t.Errorf("after a reboot: total %d, want 2", w.oomTotal)
+	}
+}
+
+// An update from a version without these counts must not report every kill since the machine started, and the
+// same run coming back must not have its crashes counted again.
+func TestCountsNeedAStartingPoint(t *testing.T) {
+	c, _ := hubController(t)
+	again := func(h Hello) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.lastSeen["n1"] = time.Now().Add(-time.Hour)
+		c.awayLocked("n1", &h, false, time.Now())
+	}
+	again(Hello{})
+	heartbeat(t, c, "n1", Heartbeat{})
+	again(Hello{RunID: "a", UptimeS: 5, MachineUptimeS: 9000})
+	heartbeat(t, c, "n1", Heartbeat{OOMKills: 4, ServerCrashes: 3})
+	again(Hello{RunID: "a", UptimeS: 60, MachineUptimeS: 9000})
+	heartbeat(t, c, "n1", Heartbeat{OOMKills: 4, ServerCrashes: 3})
+	if h := history(c, "n1"); len(h) != 0 {
+		t.Errorf("reported as new: %+v", h)
+	}
+}
+
+// A burst makes one entry; the rest is added to the next.
+func TestTroubleIsNotAFlood(t *testing.T) {
+	c, _ := hubController(t)
+	for i := range 5 {
+		heartbeat(t, c, "n1", Heartbeat{ServerCrashes: i, LastCrash: "x\r\n2026/01/01 forged"})
+	}
+	if h := history(c, "n1"); len(h) != 1 {
+		t.Errorf("entries: %+v", h)
+	}
+	c.mu.Lock()
+	c.why["n1"].troubled = time.Now().Add(-time.Hour)
+	c.mu.Unlock()
+	heartbeat(t, c, "n1", Heartbeat{ServerCrashes: 4})
+	if ev := lastOf(t, c, "n1", "crash"); ev.Text != "The model server crashed 3 times" {
+		t.Errorf("held back: %+v", ev)
+	}
+	if s := c.nodeHistoryText(map[string]string{"n1": "box"}); strings.Contains(s, "\r") || strings.Count(s, "\n") != 4 {
+		t.Errorf("one line for each entry: %q", s)
 	}
 }
 
