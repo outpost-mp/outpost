@@ -102,11 +102,15 @@ function Get-AgentVersions {
     if (-not (Test-Path -LiteralPath $AgentDir)) { return @() }
     $out = @()
     foreach ($f in Get-ChildItem -LiteralPath $AgentDir -Filter 'outpost-*.exe' -ErrorAction SilentlyContinue) {
-        if ($f.Name -match '^outpost-(\d+\.\d+\.\d+)\.exe$') {
-            $out += [pscustomobject]@{ Version = [version]$Matches[1]; Name = $f.Name; Path = $f.FullName }
+        # outpost-1.5.11.exe, or a branch build such as outpost-1.5.11-dev.300.exe. A branch build sorts below the
+        # release with the same number and above any lower number, as the node itself orders them.
+        if ($f.Name -match '^outpost-((\d+\.\d+\.\d+)(?:-[A-Za-z]+\.(\d+))?)\.exe$') {
+            $build = [int]::MaxValue
+            if ($Matches[3]) { $build = [int]$Matches[3] }
+            $out += [pscustomobject]@{ Version = $Matches[1]; Number = [version]$Matches[2]; Build = $build; Name = $f.Name; Path = $f.FullName }
         }
     }
-    return @($out | Sort-Object Version -Descending)
+    return @($out | Sort-Object -Property @{ Expression = 'Number'; Descending = $true }, @{ Expression = 'Build'; Descending = $true })
 }
 
 # Folder rules as plain objects: who, what, may they write, may they read.
@@ -371,7 +375,7 @@ function Test-Processes {
         $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path })
         if ($running.Count -gt 0) { Add-Result 'PASS' ('Newest agent ' + $newest.Version + ' is the one running') }
         else { Add-Result 'WARN' 'Newest agent is running' ('newest on disk is ' + $newest.Name + ' but it is not running; the node may be mid-update') }
-        Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version.ToString() }) -join ', '))
+        Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version }) -join ', '))
     } else { Add-Result 'WARN' 'Agent programs' "no outpost-<version>.exe in $AgentDir (a fresh install runs the launcher copy)" }
     $tray = @($procs | Where-Object { $_.CommandLine -match '\stray\s' })
     if ($tray.Count -gt 0) { Add-Result 'PASS' 'Tray program is running' } else { Add-Result 'WARN' 'Tray program is running' 'no "tray" process found; it starts when someone signs in' }
