@@ -97,6 +97,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		cores int
 	}
 	var cands []cand
+	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
 	c.mu.Lock()
 	for id := range c.conns {
@@ -120,9 +121,16 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 				has = true
 			}
 		}
+		if feature == "job.decide" && !decideHasRoom(n.Hello, hb, m, n.keepFreeRAM(), now.Sub(c.decideRan[id])) {
+			full, fullHas = true, fullHas || has
+			continue
+		}
 		cands = append(cands, cand{id, has, n.Hello.CPU.Threads})
 	}
 	c.mu.Unlock()
+	if len(cands) == 0 && full {
+		return "", errDecideNoRoom
+	}
 	if len(cands) == 0 {
 		if feature != "" {
 			what := "turn speech into text"
@@ -145,6 +153,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		}
 		return cands[i].id < cands[j].id
 	})
+	if fullHas && !cands[0].has {
+		return "", errDecideNoRoom // wait for that node rather than copy the model to another one
+	}
 	return cands[0].id, nil
 }
 

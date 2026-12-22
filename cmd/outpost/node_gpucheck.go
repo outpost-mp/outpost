@@ -86,7 +86,7 @@ func (n *Node) clearGPUCheck() {
 // ensureGPUCheck runs the check if this build and GPU set have none yet, and returns the
 // result (nil when no check applies). It is called with no llama-server running, so the
 // GPU is free.
-func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string) *GPUCheck {
+func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GPUCheck {
 	hw := detectHardware()
 	gpus := hw.checkGPUs()
 	if !gpuCheckWanted(rt.Variant, gpus) {
@@ -105,6 +105,9 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string) *GPUCheck {
 		}
 		go n.resendHello()
 		return c
+	}
+	if waiting {
+		return &GPUCheck{Skipped: "a request waits for this load"} // the next ordinary load times the card
 	}
 	n.opStatus("model.load", model, "checking GPU speed", 0, 0, "")
 	c := n.runGPUCheck(rt, gpus, hw.RAMBytes)

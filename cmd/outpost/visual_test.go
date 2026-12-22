@@ -132,13 +132,20 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	t.TempDir() // the folders the jobs use are deleted after the clean-up below
+	done := make(chan struct{})
+	t.Cleanup(func() { // a cancelled job may still run, and writes into its folder
+		cancel()
+		<-done
+	})
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
+		close(done)
 		t.Fatal(err)
 	}
 	ws.SetReadLimit(64 << 20)
 	go func() {
+		defer close(done)
 		for {
 			_, b, err := ws.Read(ctx)
 			if err != nil {

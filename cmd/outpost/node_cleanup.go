@@ -86,9 +86,9 @@ func dirBytes(dir string) int64 {
 }
 
 // cleanupModels deletes the named model folders from this node's disk, except
-// the protected ones. With req.Incomplete it also deletes folders that have no
-// manifest (interrupted downloads). Only direct children of the models folder
-// that are real directories are touched: validName rules out separators and
+// the protected ones. With req.Incomplete it also deletes interrupted
+// downloads; a model copied in by hand has no manifest either and is kept.
+// Only direct children of the models folder that are real directories are touched: validName rules out separators and
 // "..", and a symlinked folder is skipped rather than followed.
 func (n *Node) cleanupModels(req ModelCleanup) {
 	prot := n.protectedModels()
@@ -107,7 +107,7 @@ func (n *Node) cleanupModels(req ModelCleanup) {
 		entries, _ := os.ReadDir(n.modelsDir())
 		for _, e := range entries {
 			if e.IsDir() {
-				if _, err := n.modelManifest(e.Name()); err != nil {
+				if _, err := n.modelManifest(e.Name()); err != nil && interruptedDownload(filepath.Join(n.modelsDir(), e.Name())) {
 					add(e.Name())
 				}
 			}

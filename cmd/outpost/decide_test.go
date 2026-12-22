@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -338,6 +339,68 @@ func TestTakeRouteDecision(t *testing.T) {
 	routeRuns.Store("c4", &routeRun{started: time.Now().Add(-time.Hour), done: done, owner: "hi", pick: pk})
 	if c.takeRouteDecision("c4", "hi") != nil {
 		t.Fatal("old pick applied")
+	}
+}
+
+// D2-3: the decision server must not start on a node whose memory is already taken.
+func TestDecideHasRoom(t *testing.T) {
+	const gb = 1 << 30
+	m := &ModelRec{Files: []ModelFile{{Bytes: 5 * gb}, {Bytes: 1 * gb}}}
+	h := &Hello{RAMBytes: 32 * gb}
+	long := 24 * time.Hour
+	for _, tc := range []struct {
+		name    string
+		h       *Hello
+		hb      *Heartbeat
+		keep    int64
+		lastRan time.Duration
+		want    bool
+	}{
+		{"no report yet", h, nil, 0, long, true},
+		{"memory not reported", h, &Heartbeat{}, 0, long, true},
+		{"plenty free", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 10 * gb}, 0, long, true},
+		{"just fits", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 25 * gb}, 0, long, true},
+		{"just does not fit", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 25*gb + 1}, 0, long, false},
+		{"2 GB free", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 30 * gb}, 0, long, false},
+		{"owner keeps 8 GB free", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 20 * gb}, 8 * gb, long, false},
+		{"already running there", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 30 * gb}, 0, time.Minute, true},
+		{"ran a while ago", h, &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: 30 * gb}, 0, embedIdle, false},
+		{"older node without a total", h, &Heartbeat{RAMUsedBytes: 30 * gb}, 0, long, false},
+		{"offers a share of the machine", &Hello{RAMBytes: 16 * gb}, &Heartbeat{RAMTotalBytes: 64 * gb, RAMUsedBytes: 20 * gb}, 0, long, true},
+	} {
+		if got := decideHasRoom(tc.h, tc.hb, m, tc.keep, tc.lastRan); got != tc.want {
+			t.Errorf("%s: got %v", tc.name, got)
+		}
+	}
+}
+
+// A node whose memory is full for a moment is waited for: the model is not copied to another node for it.
+func TestDecideWaitsForTheNodeThatHasTheModel(t *testing.T) {
+	const gb = 1 << 30
+	c := newShotController("")
+	c.dataDir = t.TempDir()
+	m := &ModelRec{Name: "nemotron-3.5-decision-8b-q4", Files: []ModelFile{{Bytes: 6 * gb}}}
+	add := func(id string, used uint64, models ...ModelInfo) {
+		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{RAMBytes: 32 * gb, Features: []string{"job.decide"}, Runtime: &RuntimeInfo{Build: "b13600"}, Models: models}}
+		c.lastHB[id] = &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: used}
+		c.conns[id] = nil
+	}
+	add("has", 30*gb, ModelInfo{Name: m.Name})
+	if _, err := c.auxNode(m, "job.decide"); !errors.Is(err, errDecideNoRoom) {
+		t.Errorf("only a full node: %v", err)
+	}
+	add("other", 2*gb)
+	if id, err := c.auxNode(m, "job.decide"); !errors.Is(err, errDecideNoRoom) {
+		t.Errorf("picked %q (%v) while the node with the model is full", id, err)
+	}
+	c.decideRan = map[string]time.Time{"has": time.Now()}
+	if id, err := c.auxNode(m, "job.decide"); id != "has" || err != nil {
+		t.Errorf("its server is still up there: %q, %v", id, err)
+	}
+	c.decideRan = nil
+	c.lastHB["has"].RAMUsedBytes = 4 * gb
+	if id, err := c.auxNode(m, "job.decide"); id != "has" || err != nil {
+		t.Errorf("room again: %q, %v", id, err)
 	}
 }
 

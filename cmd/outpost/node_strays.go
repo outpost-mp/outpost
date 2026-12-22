@@ -9,7 +9,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -55,15 +57,83 @@ func (n *Node) listStrays() []StrayModel {
 	return out
 }
 
-// ggufFilesIn lists the .gguf files directly in dir (finished files only, not .part).
-func ggufFilesIn(dir string) []ModelFile {
-	entries, _ := os.ReadDir(dir)
-	var files []ModelFile
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".part") {
-			return nil // a download that did not finish: not a model to adopt
+// downloadingFile is in a model's folder while Outpost fetches the model's files, and names them, one a
+// line. A download that stopped between two files leaves no .part file, and without this it would look
+// like a model someone copied in.
+const downloadingFile = ".downloading"
+
+// markDownloading puts the mark in dir for the files about to be fetched and returns the call that removes
+// it once the model is complete. Files that somebody copied in before are left out: they are not ours to delete.
+func markDownloading(dir string, files []string) (done func()) {
+	p := filepath.Join(dir, downloadingFile)
+	resumed := interruptedDownload(dir)
+	var ours []string
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(dir, f)); resumed || err != nil {
+			ours = append(ours, f)
 		}
 	}
+	_ = os.WriteFile(p, []byte(strings.Join(ours, "\n")), 0o644)
+	return func() { _ = os.Remove(p) }
+}
+
+var splitGGUFRe = regexp.MustCompile(`(?i)^(.*)-(\d{5})-of-(\d{5})\.gguf$`)
+
+// interruptedDownload says whether a model folder without a manifest is a download that did not finish.
+// With the mark: files it names are missing, and nothing else is there. Without it (a download by an older
+// version): a .part file, a missing part of a split model, or an empty folder. Anything else in the models
+// folder was put there by hand, perhaps the only copy.
+func interruptedDownload(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	mark, err := os.ReadFile(filepath.Join(dir, downloadingFile))
+	marked := err == nil
+	missing := map[string]bool{} // named in the mark and not here
+	for _, f := range strings.Split(string(mark), "\n") {
+		if f != "" {
+			missing[f] = true
+		}
+	}
+	files, part := 0, false
+	parts := map[string]int{} // number of parts and split model -> parts here
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") {
+			part = true
+			continue
+		}
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		if marked && !missing[name] {
+			return false // not from the download: copied in by hand
+		}
+		delete(missing, name)
+		files++
+		if m := splitGGUFRe.FindStringSubmatch(name); m != nil {
+			parts[m[3]+m[1]]++
+		}
+	}
+	if marked {
+		return part || len(missing) > 0 || files == 0
+	}
+	for k, have := range parts {
+		if want, _ := strconv.Atoi(k[:5]); have < want {
+			return true
+		}
+	}
+	return part || files == 0
+}
+
+// ggufFilesIn lists the .gguf files directly in dir, none when they are a download that did not finish.
+func ggufFilesIn(dir string) []ModelFile {
+	if interruptedDownload(dir) {
+		return nil
+	}
+	entries, _ := os.ReadDir(dir)
+	var files []ModelFile
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") || !validName(e.Name()) {
 			continue

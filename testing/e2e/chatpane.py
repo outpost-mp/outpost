@@ -81,6 +81,19 @@ async def main():
         await frame_loaded(pg, th)
         await fr.locator("#chat-text").focus(); await pg.keyboard.press("Escape")
         await until(pg, f"location.hash === '#/projects/{pid}'")
+        # Esc that closes something open in the thread (the ＋ menu, the file viewer) stays there; the next one goes back
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
+        await frame_loaded(pg, th)
+        await fr.locator("#chat-plus").click(); await fr.locator("#chat-plus-menu").wait_for(state="visible")
+        await pg.keyboard.press("Escape"); await fr.locator("#chat-plus-menu").wait_for(state="hidden")
+        frame = await (await pg.query_selector("#pj-frame")).content_frame()
+        await frame.evaluate("() => { const a = document.createElement('a'); a.href = '/style.css'; a.textContent = 'style.css'; document.querySelector('main').append(a); fvOpen(a); a.remove(); }"); await fr.locator("#fileview").wait_for()
+        await pg.keyboard.press("Escape"); await fr.locator("#fileview").wait_for(state="detached")
+        await pg.wait_for_timeout(300)
+        assert await pg.evaluate("() => location.hash") == f"#/projects/{pid}/pane/{th}", "Esc left the thread"
+        await fr.locator("#chat-text").focus(); await pg.keyboard.press("Escape")
+        await until(pg, f"location.hash === '#/projects/{pid}'")
         # ✕ closes the pane and the thread; the project chat stays
         await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
         await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")

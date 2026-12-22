@@ -91,6 +91,11 @@ func (n *Node) pushModel(mp ModelPush) {
 		fail("%v", err)
 		return
 	}
+	names := make([]string, len(mp.Files))
+	for i, f := range mp.Files {
+		names[i] = f.Path
+	}
+	downloaded := markDownloading(dir, names)
 	var before int64
 	kept := false // a file already on disk was kept by its size alone, without hashing
 	n.opStatus(op, mp.Name, "downloading", 0, total, "")
@@ -126,6 +131,7 @@ func (n *Node) pushModel(mp ModelPush) {
 		fail("%v", err)
 		return
 	}
+	downloaded()
 	n.markVerified(mp.Name, !kept) // checked on arrival; a kept file is hashed before the first load instead
 	n.touchModel(mp.Name)
 	log.Printf("model %s stored (%s)", mp.Name, humanBytes(total))

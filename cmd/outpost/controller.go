@@ -185,6 +185,7 @@ type Controller struct {
 	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
+	decideRan   map[string]time.Time // node -> its last answer from the decision model (decide.go)
 	tokens      map[string]time.Time
 	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
 	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
