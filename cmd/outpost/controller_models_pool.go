@@ -129,7 +129,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
-			build = pick()
+			if !explicit { // a build that was asked for (a pool's one build, a rollback) stays the build
+				build = pick()
+			}
 			continue
 		}
 		if err != nil {
