@@ -367,7 +367,7 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
 		EngineNetLock: normOwnNet(c.settings.OwnNet) != ownNetOff,
 		SleepAfterS:   int(sleepAfterOf(n) / time.Second),
-		KeepFreeVRAM:  n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle}
+		KeepFreeVRAM:  n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle, MCPRun: c.settings.MCPPrograms && !n.Local}
 }
 
 // pushNodeSettings sends every connected node its settings again.

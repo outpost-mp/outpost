@@ -57,25 +57,48 @@ func uvFileSum(p string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// nodeJSVersion is the Node.js release that runs connector programs from npm (node_mcp.go) and tasks that need
+// it. Linux only; the SHA-256 values are those of nodejs.org's SHASUMS256.txt (checked 2026-12-22).
+const nodeJSVersion = "26.15.1"
+
+var nodeJSPins = map[string]uvPin{
+	"linux/amd64": {"node-v26.15.1-linux-x64.tar.gz", "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"},
+	"linux/arm64": {"node-v26.15.1-linux-arm64.tar.gz", "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"},
+}
+
 // ensureUV makes the controller hold the pinned uv archive for a platform.
 func (c *Controller) ensureUV(ctx context.Context, goos, goarch string) (*GoRec, error) {
 	pin, ok := uvPins[goos+"/"+goarch]
 	if !ok {
 		return nil, fmt.Errorf("Outpost has no uv build for %s/%s; install uv by hand", goos, goarch)
 	}
+	return c.ensurePinned(ctx, "uv", uvVersion, pin, "https://github.com/astral-sh/uv/releases/download/"+uvVersion+"/", goos, goarch)
+}
+
+// ensureNodeJS is ensureUV for Node.js.
+func (c *Controller) ensureNodeJS(ctx context.Context, goos, goarch string) (*GoRec, error) {
+	pin, ok := nodeJSPins[goos+"/"+goarch]
+	if !ok {
+		return nil, fmt.Errorf("Outpost installs Node.js on Linux only, not on %s/%s; install it by hand", goos, goarch)
+	}
+	return c.ensurePinned(ctx, "node", nodeJSVersion, pin, "https://nodejs.org/dist/v"+nodeJSVersion+"/", goos, goarch)
+}
+
+// ensurePinned downloads an archive whose hash is fixed in this source, unless it is here already.
+func (c *Controller) ensurePinned(ctx context.Context, tool, version string, pin uvPin, base, goos, goarch string) (*GoRec, error) {
 	goDLMu.Lock()
 	defer goDLMu.Unlock()
-	dir := c.toolchainDir("uv")
+	dir := c.toolchainDir(tool)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	dst := filepath.Join(dir, pin.file)
-	rec := &GoRec{Version: uvVersion, OS: goos, Arch: goarch, Archive: pin.file, SHA256: pin.sha256}
+	rec := &GoRec{Version: version, OS: goos, Arch: goarch, Archive: pin.file, SHA256: pin.sha256}
 	if st, err := os.Stat(dst); err == nil && uvFileSum(dst) == pin.sha256 {
 		rec.Bytes = st.Size()
 		return rec, nil
 	}
-	url := "https://github.com/astral-sh/uv/releases/download/" + uvVersion + "/" + pin.file
+	url := base + pin.file
 	if b := toolsDLBase(); b != "" {
 		url = b + "/" + pin.file
 	}
@@ -127,6 +150,25 @@ func unpackUV(archive, stage string) error {
 	os.RemoveAll(tmp)
 	if !found {
 		return fmt.Errorf("the uv archive has no uv program")
+	}
+	return nil
+}
+
+// unpackNodeJS unpacks the one folder of a Node.js archive into stage.
+func unpackNodeJS(archive, stage string) error {
+	tmp := filepath.Join(stage, ".x")
+	if err := extractTarGz(archive, tmp); err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	tops, _ := os.ReadDir(tmp)
+	if len(tops) != 1 {
+		return fmt.Errorf("the Node.js archive is not laid out as expected")
+	}
+	for _, d := range []string{"bin", "lib", "LICENSE"} {
+		if err := os.Rename(filepath.Join(tmp, tops[0].Name(), d), filepath.Join(stage, d)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -214,7 +256,7 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 // (other than Go, which has its own slot) that exist now: they go on a sandboxed job's PATH.
 func (n *Node) installedToolBins() []string {
 	var out []string
-	for _, d := range []string{filepath.Join(n.toolchainDir(), "uv", "bin")} {
+	for _, d := range []string{filepath.Join(n.toolchainDir(), "uv", "bin"), filepath.Join(n.toolchainDir(), "node", "bin")} {
 		if st, err := os.Stat(d); err == nil && st.IsDir() {
 			out = append(out, d)
 		}

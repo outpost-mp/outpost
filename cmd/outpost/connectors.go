@@ -46,6 +46,7 @@ type Connector struct {
 	Error      string            `json:"error,omitempty"`
 	Changed    []string          `json:"changed,omitempty"` // tools whose description or schema changed on a refresh: back to Ask until reviewed
 	OAuth      connOAuth         `json:"oauth,omitzero"`    // OAuth sign-in (connectors_oauth.go)
+	Local      *LocalProgram     `json:"local,omitempty"`   // a program on a node instead of an address (controller_mcp.go)
 }
 
 type connStore struct {
@@ -53,6 +54,7 @@ type connStore struct {
 	loaded   bool
 	items    []*Connector
 	clients  map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
+	programs map[string]*mcpClient    // for programs, by id and person
 	pending  map[string]*oauthPending // OAuth sign-ins under way, by state (connectors_oauth.go)
 	oauthMu  map[string]*sync.Mutex   // by connector id: one token renewal at a time
 	oauthGen map[string]int           // by connector id: raised when a sign-in is changed by hand
@@ -67,6 +69,17 @@ func (c *Controller) connLoadLocked() {
 	c.conn.loaded = true
 	if b, err := os.ReadFile(c.connectorsPath()); err == nil {
 		_ = json.Unmarshal(b, &c.conn.items)
+	}
+	for _, x := range c.conn.items {
+		if l := x.Local; l != nil && l.State == mcpInstalling {
+			if l.Previous != nil {
+				l = l.Previous
+			} else {
+				l.State = mcpFailed
+			}
+			l.Error = "The controller restarted while it was being installed: try again."
+			x.Local = l
+		}
 	}
 }
 
@@ -88,8 +101,21 @@ func (c *Controller) connByID(id string) *Connector {
 	return nil
 }
 
-// connClient is the client for a connector, kept so the session survives between calls.
-func (c *Controller) connClient(x *Connector) (*mcpClient, error) {
+// connClient is the client for a connector, kept so the session survives between calls. A program runs once
+// for each person, so uid picks the copy.
+func (c *Controller) connClient(x *Connector, uid string) (*mcpClient, error) {
+	if x.Local != nil {
+		c.conn.mu.Lock()
+		defer c.conn.mu.Unlock()
+		if c.conn.programs == nil {
+			c.conn.programs = map[string]*mcpClient{}
+		}
+		k := x.ID + "/" + uid
+		if c.conn.programs[k] == nil {
+			c.conn.programs[k] = &mcpClient{send: (&mcpRunner{c: c, conn: x.ID, uid: uid}).send}
+		}
+		return c.conn.programs[k], nil
+	}
 	hv, _ := c.decrypt(x.HeaderEnc)
 	signedIn := x.OAuth.AccessEnc != "" && c.connOAuthOn()
 	c.conn.mu.Lock()
@@ -133,6 +159,7 @@ type connectorView struct {
 	Changed    []string          `json:"changed,omitempty"`
 	Warning    string            `json:"warning,omitempty"`
 	OAuth      connOAuthView     `json:"oauth"`
+	Local      *localView        `json:"local,omitempty"`
 }
 
 func viewOf(x *Connector) connectorView {
@@ -173,6 +200,16 @@ func mcpToolSig(t mcpToolInfo) string {
 	return hex.EncodeToString(h[:])[:12]
 }
 
+// toolSig is the fingerprint of one of its tools. An update of a program is another program: a standing
+// "always" for its tools does not carry over.
+func (x *Connector) toolSig(t mcpToolInfo) string {
+	if x.Local == nil || x.Local.Lock == nil {
+		return mcpToolSig(t)
+	}
+	h := sha256.Sum256([]byte(mcpToolSig(t) + x.Local.Lock.ID()))
+	return hex.EncodeToString(h[:])[:12]
+}
+
 func connToolByName(tools []mcpToolInfo, name string) (mcpToolInfo, bool) {
 	for _, t := range tools {
 		if t.Name == name {
@@ -198,6 +235,7 @@ func (c *Controller) connectorsFor(uid string, admin bool) []*Connector {
 }
 
 func (c *Controller) connectorRoutes(mux *http.ServeMux) {
+	c.mcpProgramRoutes(mux)
 	mux.HandleFunc("GET /api/connectors", c.authAdmin(c.handleListConnectors))
 	mux.HandleFunc("POST /api/connectors", c.authAdmin(c.handleAddConnector))
 	mux.HandleFunc("POST /api/connectors/{id}", c.authAdmin(c.handleEditConnector))
@@ -213,13 +251,11 @@ func (c *Controller) connectorRoutes(mux *http.ServeMux) {
 }
 
 func (c *Controller) handleListConnectors(w http.ResponseWriter, r *http.Request) {
-	c.conn.mu.Lock()
-	c.connLoadLocked()
-	out := make([]connectorView, 0, len(c.conn.items))
-	for _, x := range c.conn.items {
-		out = append(out, viewOf(x))
+	all := c.connectorsFor("", true)
+	out := make([]connectorView, 0, len(all))
+	for _, x := range all {
+		out = append(out, c.connView(x))
 	}
-	c.conn.mu.Unlock()
 	writeJSON(w, 200, out)
 }
 
@@ -233,9 +269,13 @@ type connReq struct {
 	// OAuth sign-in: a client ID (and secret) from a sign-in service that does not register apps by itself.
 	OAuthClientID     *string `json:"oauth_client_id"`
 	OAuthClientSecret *string `json:"oauth_client_secret"`
+	mcpEdit
 }
 
 func (c *Controller) applyConnReq(x *Connector, req connReq) error {
+	if x.Local != nil { // a program has no address and no sign-in
+		req.URL, req.HeaderName, req.HeaderValue, req.OAuthClientID, req.OAuthClientSecret = nil, nil, nil, nil, nil
+	}
 	if req.Name != nil {
 		x.Name = strings.TrimSpace(*req.Name)
 	}
@@ -298,6 +338,9 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 	if x.Name == "" {
 		return errors.New("give the connector a name")
 	}
+	if x.Local != nil {
+		return nil
+	}
 	if _, err := newMCPClient(x.URL, "", ""); err != nil {
 		return err
 	}
@@ -306,13 +349,18 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 
 // refreshConnector asks the server for its tools and records the outcome on the connector.
 func (c *Controller) refreshConnector(ctx context.Context, id string) {
+	c.refreshConnectorAs(ctx, id, "")
+}
+
+// refreshConnectorAs is refreshConnector for a person: of a program, it asks their own copy.
+func (c *Controller) refreshConnectorAs(ctx context.Context, id, uid string) {
 	x := c.connByID(id)
 	if x == nil {
 		return
 	}
 	var tools []mcpToolInfo
 	var errMsg string
-	cl, err := c.connClient(x)
+	cl, err := c.connClient(x, uid)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(ctx, mcpClientTimeout)
 		defer cancel()
@@ -365,7 +413,7 @@ func (c *Controller) pruneConnAllowed() {
 	valid := map[string]bool{}
 	for _, x := range c.conn.items {
 		for _, t := range x.Tools {
-			valid[connKind(x.ID, t.Name, mcpToolSig(t))] = true
+			valid[connKind(x.ID, t.Name, x.toolSig(t))] = true
 		}
 	}
 	c.conn.mu.Unlock()
@@ -417,8 +465,8 @@ func (c *Controller) handleAddConnector(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c.audit(r, "connector.add", x.Name)
-	c.refreshConnector(r.Context(), x.ID)
-	writeJSON(w, 200, viewOf(c.connByID(x.ID)))
+	c.refreshConnectorAs(r.Context(), x.ID, c.me(r).ID)
+	writeJSON(w, 200, c.connView(c.connByID(x.ID)))
 }
 
 func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request) {
@@ -427,6 +475,18 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 	if err := readJSONBody(w, r, &req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
+	}
+	var program, before *LocalProgram
+	if x := c.connByID(id); x != nil && x.Local != nil && (req.Sites != nil || len(req.Env) > 0) {
+		var err error
+		if before = x.Local; before.State == mcpInstalling {
+			writeJSON(w, 409, map[string]string{"error": "it is being installed right now"})
+			return
+		}
+		if program, err = c.mcpApplyEdit(r.Context(), before, req.mcpEdit); err != nil { // looks names up: not under the lock
+			writeSiteErr(w, err)
+			return
+		}
 	}
 	c.conn.mu.Lock()
 	c.connLoadLocked()
@@ -451,6 +511,14 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	if program != nil {
+		if x.Local != before {
+			c.conn.mu.Unlock()
+			writeJSON(w, 409, map[string]string{"error": "it was changed at the same time: try again"})
+			return
+		}
+		cp.Local = program
+	}
 	changed := cp.URL != x.URL || cp.HeaderName != x.HeaderName || cp.HeaderEnc != x.HeaderEnc || cp.OAuth.AccessEnc != x.OAuth.AccessEnc
 	if cp.OAuth != x.OAuth || cp.URL != x.URL {
 		for k, q := range c.conn.pending { // a sign-in under way was for the connector as it was
@@ -468,32 +536,48 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c.audit(r, "connector.edit", cp.Name)
-	if changed {
-		c.refreshConnector(r.Context(), id)
+	if program != nil {
+		c.mcpStopConn(id) // the running copies have the old sites and settings
+		c.mcpForgive(id)
 	}
-	writeJSON(w, 200, viewOf(c.connByID(id)))
+	if changed {
+		c.refreshConnectorAs(r.Context(), id, c.me(r).ID)
+	}
+	writeJSON(w, 200, c.connView(c.connByID(id)))
 }
 
 func (c *Controller) handleRefreshConnector(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if c.connByID(id) == nil {
+	x := c.connByID(id)
+	if x == nil {
 		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
-	c.refreshConnector(r.Context(), id)
-	writeJSON(w, 200, viewOf(c.connByID(id)))
+	if x.Local != nil {
+		c.mcpForgive(id)
+	}
+	c.refreshConnectorAs(r.Context(), id, c.me(r).ID)
+	writeJSON(w, 200, c.connView(c.connByID(id)))
 }
 
 func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.conn.mu.Lock()
 	c.connLoadLocked()
-	name := ""
+	name, node := "", ""
 	for i, x := range c.conn.items {
 		if x.ID == id {
 			name = x.Name
 			c.conn.items = append(c.conn.items[:i], c.conn.items[i+1:]...)
 			delete(c.conn.clients, id)
+			for k := range c.conn.programs {
+				if strings.HasPrefix(k, id+"/") {
+					delete(c.conn.programs, k)
+				}
+			}
+			if x.Local != nil {
+				node = x.Local.Node
+			}
 			delete(c.conn.oauthMu, id)
 			delete(c.conn.oauthGen, id)
 			for k, q := range c.conn.pending {
@@ -514,6 +598,10 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if node != "" {
+		c.mcpStopConn(id)
+		c.mcpTidyNode(node)
+	}
 	c.pruneConnAllowed()
 	c.audit(r, "connector.delete", name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -523,7 +611,11 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 func (c *Controller) handleMyConnectors(w http.ResponseWriter, r *http.Request) {
 	me := c.me(r)
 	out := []map[string]any{}
+	programs := c.mcpProgramsOn()
 	for _, x := range c.connectorsFor(me.ID, me.isAdmin()) {
+		if x.Local != nil && !programs {
+			continue
+		}
 		out = append(out, map[string]any{"id": x.ID, "name": x.Name, "tools": len(x.Tools), "error": x.Error != ""})
 	}
 	writeJSON(w, 200, out)
@@ -601,6 +693,7 @@ func (c *Controller) newConnectorTools(chatID string, u *User, query string) *co
 	if len(ids) == 0 {
 		return nil
 	}
+	programs := c.mcpProgramsOn()
 	usable := map[string]*Connector{}
 	for _, x := range c.connectorsFor(u.ID, u.isAdmin()) {
 		usable[x.ID] = x
@@ -608,7 +701,7 @@ func (c *Controller) newConnectorTools(chatID string, u *User, query string) *co
 	ct := &connectorTools{c: c, items: map[string]connTool{}}
 	for _, id := range ids {
 		x := usable[id]
-		if x == nil {
+		if x == nil || x.Local != nil && !programs {
 			continue
 		}
 		for _, t := range x.Tools {
@@ -825,7 +918,7 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 		return "Error: the connector no longer offers this tool."
 	}
 	x = cur
-	kind := connKind(x.ID, t.Name, mcpToolSig(t))
+	kind := connKind(x.ID, t.Name, x.toolSig(t))
 	// A call that leaves Outpost is never silent once the answer read outside text from another source
 	// (the web, a document, another connector): that text could be steering the model.
 	other := ct.taintedApartFrom(x.ID)
@@ -840,6 +933,9 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 	echo := fromText && ct.isTainted()
 	if other || writeAfterReply || echo || (x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, kind)) {
 		note := "From the connector “" + x.Name + "”. It runs on that server, outside Outpost."
+		if x.Local != nil {
+			note = cn.c.mcpReach(x.Local)
+		}
 		if other {
 			note += " This answer read outside text first."
 		} else if echo {
@@ -854,13 +950,13 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 	if !t.ReadOnly {
 		markActed(ctx) // it may change something on that server, card or no card: no second try on its own
 	}
-	cl, err := cn.c.connClient(x)
+	cl, err := cn.c.connClient(x, ct.uid)
 	if err != nil {
 		return "Error: " + err.Error()
 	}
 	cctx, cancel := context.WithTimeout(ctx, mcpClientTimeout)
 	defer cancel()
-	text, isErr, err := cl.callTool(cctx, t.Name, args)
+	text, isErr, err := cl.callTool(cctx, t, args)
 	ct.setConnTainted(x.ID) // anything the server says, an error too, is outside text
 	if err != nil {
 		ct.note("Failed: " + x.Name + " · " + t.Name)

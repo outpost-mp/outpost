@@ -53,8 +53,8 @@ type Options struct {
 	// Over is called once, with the reason, when the program goes over a limit. The caller ends the run.
 	Over func(reason string)
 
-	lookup func(ctx context.Context, name string) ([]netip.Addr, error) // tests only
-	dial   func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	Lookup func(ctx context.Context, name string) ([]netip.Addr, error)     // nil: this machine's resolver
+	Dial   func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) // tests only
 }
 
 // Gate forwards for one run.
@@ -80,8 +80,8 @@ func New(exits []Exit, opt Options) *Gate {
 	if opt.Local == nil {
 		opt.Local = localNetworks
 	}
-	if opt.lookup == nil {
-		opt.lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
+	if opt.Lookup == nil {
+		opt.Lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", name+".") // the dot: never this machine's search domains
 		}
 	}
@@ -291,7 +291,7 @@ func (g *Gate) connect(e Exit) (net.Conn, error) {
 			return nil, netguard.ErrBlocked
 		}
 		var err error
-		if addrs, err = g.opt.lookup(ctx, e.Name); err != nil {
+		if addrs, err = g.opt.Lookup(ctx, e.Name); err != nil {
 			return nil, err
 		}
 	}
@@ -317,8 +317,8 @@ func (g *Gate) dialOne(ctx context.Context, e Exit, a netip.Addr) (net.Conn, err
 		return nil, err
 	}
 	to := netip.AddrPortFrom(a.Unmap(), e.Port)
-	if g.opt.dial != nil {
-		return g.opt.dial(ctx, to)
+	if g.opt.Dial != nil {
+		return g.opt.Dial(ctx, to)
 	}
 	// Checked again on the address the kernel is given, so nothing between here and there can change it.
 	d := net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {

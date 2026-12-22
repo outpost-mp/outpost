@@ -176,6 +176,7 @@ func withDefenderHint(msg, dataDir string) string {
 // children, so one left running keeps its memory and its port until the machine restarts.
 // forgetLending also removes the saved lending setup, so the node does not lend again at its next start.
 func (n *Node) stopServers(forgetLending bool) {
+	n.mcpEnd()
 	n.cancelTune() // a tuning run's benchmark program
 	if n.llama != nil {
 		n.llama.stop()

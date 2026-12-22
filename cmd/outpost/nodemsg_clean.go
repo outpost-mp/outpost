@@ -164,6 +164,10 @@ var nodeBodyLimit = map[string]int{
 	"node.update_status": 1 << 20,
 	"node.repin_ack":     4 << 10,
 	"ws.closed":          64 << 10,
+	"mcp.install_status": 4 << 20,
+	"mcp.started":        16 << 10,
+	"mcp.reply":          4 << 20,
+	"mcp.exit":           256 << 10,
 }
 
 // nodeBodyTooBig reports whether a message's body is over the limit for its kind.

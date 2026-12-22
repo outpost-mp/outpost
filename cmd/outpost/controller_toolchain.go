@@ -343,7 +343,7 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if installableTools[req.Tool] == "" {
-		writeJSON(w, 400, map[string]string{"error": "Outpost can install Go, Chromium and OpenSCAD; other tools are detected, not installed"})
+		writeJSON(w, 400, map[string]string{"error": "Outpost can install Go, Chromium, OpenSCAD, uv and Node.js; other tools are detected, not installed"})
 		return
 	}
 	c.mu.Lock()

@@ -12,6 +12,9 @@ var errSealed = errors.New("programs can only be sealed off on Linux (amd64 or a
 // StartSealed is only possible on Linux.
 func StartSealed(*SealedSpec) (*SealedProc, error) { return nil, errSealed }
 
+// StartUnlimited is only possible on Linux.
+func StartUnlimited(*SealedSpec) (*SealedProc, error) { return nil, errSealed }
+
 // Wait never has anything to wait for here.
 func (p *SealedProc) Wait() int { return -1 }
 
