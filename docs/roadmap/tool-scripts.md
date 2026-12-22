@@ -15,4 +15,17 @@ Limits: 16 tool calls per script and 32 per answer, 1,000,000 steps, 32 MB count
 
 Because models write Python, not Starlark, the script is rewritten first for the habits that failed most in the probe: `import json`, `x is None`, f-strings, chained comparisons (`1 <= n <= 12`), a connector tool called by its short name or with a positional argument, and a JSON result used as data (`issue["title"]`) without `json.loads`.
 
+Checked with real models on 2026-12-22 (`TestScriptProbe` in `cmd/outpost/chat_script_probe_test.go`, run by setting `OUTPOST_SCRIPT_PROBE_URL` to a llama-server; Qwen3.5 4B and 9B, Q4_K_M, thinking off, 8,192-token context, CPU only, a stub issue-tracker connector with 20 issues; prompt tokens are summed over the answer's requests):
+
+| Job | Model | With scripts | Without |
+| --- | --- | --- | --- |
+| Many calls (which of issues 1 to 12 mention a timeout) | 4B | 2 of 3 right, 1,600 to 9,600 tokens | 0 of 3 right, 13,900 to 15,400 |
+| | 9B | 2 of 2 right, 3,900 to 5,200 | 2 of 2 right, 13,600 |
+| One call, then counting | 4B | 3 of 3 right, 4,100 | 3 of 3 right, 1,500 |
+| | 9B | 2 of 2 right, 3,500 | 2 of 2 right, 1,500 |
+| One call | both | all right, 1,990 | all right, 1,430 |
+| Two calls in a row | both | all right, 3,900 to 4,000 | all right, 3,100 to 3,200 |
+
+So scripts decide whether a small model can do a job that fans out over many items, and cost a little (about 280 tokens per request, and sometimes a script that was not needed) on the others. That is why the tool is offered only where such jobs happen. Few runs, one stub connector, one model family; the 4B runs used the build before the review fixes.
+
 Untested: the real cluster, models other than Qwen3.5 4B and 9B, thinking switched on (the probe ran with it off to fit a CPU), project conversations with a real model, Windows and macOS controllers.
