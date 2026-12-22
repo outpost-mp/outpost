@@ -131,6 +131,9 @@ func TestCrossSiteSessionWriteRefused(t *testing.T) {
 		{"POST", "https://EXAMPLE.com", "", "/api/groups", true, true},                    // host names ignore case
 		{"POST", "https://outpost.example", "outpost.example", "/api/groups", true, true}, // behind a reverse proxy
 		{"POST", "https://attacker.example", "outpost.example", "/api/groups", true, false},
+		{"POST", "http://example.com", "", "/api/groups", true, false},                // plain http is another origin
+		{"POST", "https://example.com", "example.com:443", "/api/groups", true, true}, // a proxy that passes the default port
+		{"POST", "https://example.com:443", "", "/api/groups", true, true},
 		{"POST", "", "", "/api/groups", true, true},                              // curl, the CLI
 		{"POST", "https://app.example", "", "/v1/chat/completions", false, true}, // a page of an allowed origin, with a token
 		{"POST", "https://app.example", "", "/v1/chat/completions", true, false}, // ... but never with the cookie

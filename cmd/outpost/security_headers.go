@@ -71,20 +71,23 @@ func crossSiteSessionWrite(r *http.Request) bool {
 }
 
 // foreignOrigin reports a request whose Origin header names a page that is not this controller: another host or
-// port, or "null" (a sandboxed frame, a local file). No Origin header, as programs send, is not foreign. Behind a
-// reverse proxy the address the browser used is in X-Forwarded-Host; a page cannot set that header on a
-// request to another origin, so matching either is safe.
+// port, plain http (the controller serves only TLS, and anyone on the network can answer for http), or "null" (a
+// sandboxed frame, a local file). No Origin header, as programs send, is not foreign. Behind a reverse proxy the
+// address the browser used is in X-Forwarded-Host; a page cannot set that header on a request to another
+// origin, so matching either is safe.
 func foreignOrigin(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	if o == "" {
 		return false
 	}
 	u, err := url.Parse(o)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.Scheme != "https" {
 		return true
 	}
+	// A browser leaves the default port out of Origin; a proxy may or may not pass it on in Host.
+	bare := func(h string) string { return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), ":443")) }
 	for _, own := range append([]string{r.Host}, strings.Split(r.Header.Get("X-Forwarded-Host"), ",")...) {
-		if own = strings.TrimSpace(own); own != "" && strings.EqualFold(own, u.Host) {
+		if own = bare(own); own != "" && own == bare(u.Host) {
 			return false
 		}
 	}

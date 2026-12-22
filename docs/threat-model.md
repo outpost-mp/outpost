@@ -40,7 +40,7 @@ vLLM, Go or the operating system.
 | Boundary | Actors | Held by | State |
 | --- | --- | --- | --- |
 | Browser to controller | A1, A7 | TLS; session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), stored hashed; sign-in lockout per person and per address, also on the change-password route; first-run setup only from the LAN; strict Content-Security-Policy with no inline code; uploaded files are never served as HTML or script; requests that change something from another origin are refused before any handler (`crossSiteSessionWrite`: by `Sec-Fetch-Site`, or by `Origin` from a browser that does not send it) | Sound |
-| Token to controller | A6 | Tokens stored hashed, scoped (*chat*, *images*, *mcp*, *run*, full); a limited token is nobody under `/api/` (401 on every route, also at the gate); a full token cannot manage tokens, sessions, certificates or backups, and approves a held plan only when made for that | Sound |
+| Token to controller | A6 | Tokens stored hashed, scoped (*chat*, *images*, *mcp*, *run*, full); a limited token is nobody under `/api/` (401 on every route, also at the gate; a saved-task token is its owner only on the two routes that start a saved task and read its status); a full token cannot manage tokens, sessions, certificates or backups, and approves a held plan only when made for that | Sound |
 | Person to person | A2, A3 | Every item has an owner; `scopeRule` and `scopeGate` (`userdata.go`) refuse every `/api/` route not listed for plain users; another person's item answers 404; list handlers filter by owner; shared projects check a role per route (`projectshare.go`) | Sound in the code read; not yet used by a real household |
 | Person to controller machine | A2, A3 | Paths from requests go through `safeJoin` (text and resolved links); writes are temp-file-and-rename; archives skip links; git runs with an allow-listed environment, no hooks, no account keys, https and ssh only; links in a cloned repository are kept as plain files | Sound after the 2026-12-21 fix (links in cloned repositories) |
 | Person to node machine | A2 | The exec sandbox (Landlock, seccomp and a network namespace on Linux; a Job Object on Windows); a plain user's commands run only on nodes that confine files; code a chat model runs has the network closed unless the owner opens it; each task has its own build cache and only verified third-party packages are shared | Linux: sound. Windows and macOS do not confine files, so they are admin-only unless an admin ticks *everyone's commands* |
@@ -104,9 +104,11 @@ then reports on another node's job, asks for its files, uses its key as a sign-i
 messages (A5). It runs against the local rig in CI (`testing/e2e/attack.py`) and by hand against a throwaway cluster.
 
 First run, 2026-12-22: every admin-only route, other people's items, stolen and switched-off credentials and the forged
-node reports were refused. Three gaps were found and closed in the same change: a write with another origin's `Origin`
-header and no `Sec-Fetch-Site` was accepted with a session cookie (old browsers; `SameSite=Strict` still applied); a
-plain account's limited token was told 403 or 404 instead of 401 by the route gate, which showed whether an id existed;
-and an answer to a controller's question to one node was accepted from any node that knew the request id. A node that
+node reports were refused (pictures and 3D models were tried with made-up ids only: the stage makes none). Two gaps
+were found by the run and closed in the same change: a write with another origin's `Origin` header and no
+`Sec-Fetch-Site` was accepted with a session cookie (old browsers; `SameSite=Strict` still applied), and a plain
+account's limited token was told 403 or 404 instead of 401 by the route gate, which showed whether an id existed. A
+third was found by reading the node code for the stage and is covered by a unit test, not by the stage: an answer to
+the controller's question to one node was accepted from any node that knew the request id. A node that
 only says it has a model loaded was sent other people's chats: that is the accepted risk in section 5, and the stage
 reports it on every run.

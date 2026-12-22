@@ -26,5 +26,19 @@ left = [t["name"] for t in call("/api/apitokens") if t["name"].startswith("lab-a
 for path, key in (("/api/chats", "title"), ("/api/projects", "name"), ("/api/templates", "name"), ("/api/groups", "name")):
     left += [i[key] for i in call(path) if i.get(key, "").startswith("lab-attack-")]
 left += [m["text"] for m in call("/api/memory")["memories"] if m["text"].startswith("lab-attack-")]
+# The victim's own items: sign in as the victim through a fresh invite link and look at its lists.
+vid = [x for x in users if x["name"] == "lab-victim"][0]["id"]
+call(f"/api/users/{vid}", {"disabled": False, "role": "user"})
+link = call(f"/api/users/{vid}/invite", {})["invite"].rsplit("/", 1)[1]
+admin_op = op
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+import secrets
+call("/api/invite/" + link, {"password": secrets.token_urlsafe(24)})
+for path, key in (("/api/chats", "title"), ("/api/projects", "name"), ("/api/templates", "name"), ("/api/groups", "name"), ("/api/tasks", "prompt")):
+    left += ["victim: " + str(i.get(key)) for i in call(path) if str(i.get(key, "")).startswith("lab-attack-")]
+left += ["victim: " + m["text"] for m in call("/api/memory")["memories"] if m["text"].startswith("lab-attack-")]
+left += ["victim: " + s["name"] for s in call("/api/stash")["stashes"] if s["name"].startswith("lab-attack-")]
+op = admin_op
+call(f"/api/users/{vid}", {"disabled": True, "role": "user"})
 assert not left, f"left behind: {left}"
 print("attack ok")

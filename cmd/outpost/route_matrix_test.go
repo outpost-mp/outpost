@@ -22,12 +22,6 @@ var publicAPIRoutes = map[string]bool{
 	"POST /api/logout":         true, // signing out needs no proof
 }
 
-// runTokenRoutes are the only /api routes a token with scope "run" may call (saved-task start and status).
-var runTokenRoutes = map[string]bool{
-	"GET /api/templates/{id}/status": true,
-	"POST /api/templates/{id}/run":   true,
-}
-
 func TestEveryAPIRouteNeedsASignIn(t *testing.T) {
 	c := authTestController(t)
 	for _, scope := range []string{"chat", "images", "mcp", "run"} {
@@ -36,7 +30,7 @@ func TestEveryAPIRouteNeedsASignIn(t *testing.T) {
 	}
 	c.apiTokens = append(c.apiTokens, apiToken{ID: "t-full", Name: "full", Hash: hashAPIToken("tok-full"), Created: time.Now()})
 	c.users = append(c.users, &User{ID: "u_pat", Name: "Pat", Role: roleUser})
-	for _, scope := range []string{"chat", "images", "mcp"} {
+	for _, scope := range []string{"chat", "images", "mcp", "run"} {
 		c.apiTokens = append(c.apiTokens, apiToken{ID: "p-" + scope, Name: scope, Hash: hashAPIToken("pat-" + scope), Scope: scope, Owner: "u_pat", Created: time.Now()})
 	}
 	mux := c.controllerRoutes()
@@ -76,7 +70,10 @@ func TestEveryAPIRouteNeedsASignIn(t *testing.T) {
 		}
 		// A plain account's limited token is nobody under /api/: 401, never the gate's 403 or 404, which
 		// would tell its holder which ids exist (found against a running controller, 2026-12-22).
-		for _, scope := range []string{"chat", "images", "mcp"} {
+		for _, scope := range []string{"chat", "images", "mcp", "run"} {
+			if scope == "run" && runTokenRoutes[pat] {
+				continue
+			}
 			if code := call(pat, "pat-"+scope); code != http.StatusUnauthorized {
 				t.Errorf("%s with a plain account's %q token: %d, want 401", pat, scope, code)
 			}

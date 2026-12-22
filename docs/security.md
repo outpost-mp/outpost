@@ -34,7 +34,7 @@ a few people you invited.
    with 403 before any handler runs when it carries the cookie or goes to `/api/` (so sign-in, first-run setup and invite
    links are covered too; `crossSiteSessionWrite` in `security_headers.go`). A browser too old to send `Sec-Fetch-Site` is
    judged by its `Origin` header instead: a write that names another host or port, or `null`, is refused the same way
-   (behind a reverse proxy that changes the `Host` header, the proxy must pass `X-Forwarded-Host`). The model APIs with a
+   (the origin must be `https` and its host and port must match the `Host` header, or `X-Forwarded-Host` behind a reverse proxy that changes `Host`). The model APIs with a
    token from a page of an allowed origin, and programs that are not browsers, are not affected.
 
 ## Found while writing this page (not fixed here)

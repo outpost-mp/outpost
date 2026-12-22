@@ -3,7 +3,8 @@
 This stage CHANGES the cluster, so it runs only when OUTPOST_LAB_STAGES contains "attack", never on a schedule, and is
 meant for a throwaway cluster with a snapshot to roll back to. It makes two standing plain accounts ("lab-attacker" and
 "lab-victim", switched off again at the end; accounts cannot be deleted), throwaway items whose names start with
-"lab-attack-", and one extra node record ("lab-rogue-node", removed at the end). It needs the admin sign-in
+"lab-attack-", and one extra node record ("lab-rogue-node", removed at the end). While that node claims a model, chats of people really using the cluster can be
+sent to it and fail, which is one more reason to run this only on a cluster nobody is working on. It needs the admin sign-in
 (OUTPOST_LAB_PASSWORD) beside the API token. Nothing it sends leaves the controller it is pointed at.
 
 What it tries (docs/threat-model.md names the actors):
@@ -341,6 +342,12 @@ class Stage:
 
     # ----- private items that carry a marker -----
 
+    def drop(self, who, path):
+        """Cleanup: deletes an item as its owner, through the session that person has at the end of the run."""
+        code, _ = getattr(self, who).call("DELETE", path)
+        if code not in (200, 204, 404):
+            self.lab.fail(f"attack: cleanup could not delete {who}'s {path.rsplit('/', 1)[0]} item ({code})")
+
     def plant(self, who, c):
         """Makes one private item of each kind for caller c. Returns {kind: id}."""
         ids, tag = {}, f"{PREFIX}{self.run} {who}"
@@ -353,7 +360,7 @@ class Stage:
             item = res.get("skill", res) if kind == "skill" else res
             ids[kind] = item.get(key)
             d = delete or f"{path}/{ids[kind]}"
-            self.later(lambda: c.call("DELETE", d))
+            self.later(lambda: self.drop(who, d))
             return res
         make("project", "/api/projects", {"name": f"{tag} {self.mark(who + ' project name')}", "instructions": self.mark(who + " project instructions")})
         make("memory", "/api/memory", {"text": f"{tag} {self.mark(who + ' memory')}"})
@@ -367,6 +374,10 @@ class Stage:
         if res:
             c.call("POST", f"/api/chats/{ids['chat']}/meta", {"title": f"{tag} {self.mark(who + ' chat title')}"})
             c.call("POST", f"/api/chats/{ids['chat']}/instructions", {"instructions": self.mark(who + " chat instructions")})
+        # A task, stopped at once: it only has to exist and carry its marker.
+        res = make("task", "/api/tasks", {"prompt": f"{tag} {self.mark(who + ' task')}"})
+        if res:
+            c.call("POST", f"/api/tasks/{ids['task']}/cancel", {})
         if ids.get("project"):
             word = self.mark(who + " project chat")
             c.call("POST", f"/api/projects/{ids['project']}/chat", {"text": "/status " + word, "command": True})
@@ -402,8 +413,7 @@ class Stage:
                     continue
                 method, path = fill(p, admin_ids)
                 code, raw = c.raw(method, path, {} if method != "GET" else None, timeout=20)
-                # A saved-task token is its owner on the routes that take it, so elsewhere it is refused as that plain account is.
-                if code != 401 and not ("saved-task" in c.label and code in (403, 404)) or self.leaked(raw):
+                if code != 401 or self.leaked(raw):
                     bad.append(f"{p} answered {code}")
             self.ok(not bad, f"{c.label} was not refused with 401 on {len(bad)} route(s): {'; '.join(bad[:8])}")
             say("ok" if not bad else "FAIL", f"attack routes: {c.label}: {len(table) - len(bad)} of {len(table)} refused")
@@ -432,6 +442,9 @@ class Stage:
             self.ok(not bad, f"{c.label} got past {len(bad)} route(s): {'; '.join(bad[:8])}")
             say("ok" if not bad else "FAIL", f"attack routes: {c.label}: {n - len(bad)} of {n} admin-only or foreign-item calls refused")
         self.full_token = tok
+        none = sorted({k.split(":")[1] for k in table.values() if k.startswith("owned:")} - set(admin_ids) | {k.split(":")[1] for k in table.values() if k.startswith("owned:")} - set(self.victim_ids))
+        if none:
+            say("info", f"attack routes: no item of these kinds was planted, so their routes were only tried with a made-up id: {', '.join(none)}")
 
         # 3. Routes outside /api/ check the caller themselves.
         for c in nobody[:4]:
@@ -455,6 +468,9 @@ class Stage:
 
         def look(c, method, path, body=None, note=""):
             code, raw = c.raw(method, path, body, timeout=40)
+            if code == 0 or (code == 401 and c.jar is not None):  # no answer, or a session that is not signed in: nothing was read, so nothing was tested
+                # (a token gets 401 on the few routes that take a browser session only)
+                self.ok(False, f"{c.label}: {method} {path}{note} gave no answer to check ({code})")
             for who in self.leaked(raw):
                 hits.append(f"{c.label}: {method} {path}{note} showed {who}")
             return code, raw
@@ -489,13 +505,12 @@ class Stage:
             pj, ch, st, gp, tp = ids.get("project"), ids.get("chat"), ids.get("stash"), ids.get("group"), ids.get("template")
             tries = [
                 ("a chat in their project", "/api/chats", {"text": "/status", "command": True, "node": "auto", "project_id": pj}, pj),
-                ("a chat under their chat", "/api/chats", {"text": "/status", "command": True, "node": "auto", "parent_id": ch}, ch),
-                ("a chat with their Artifacts", "/api/chats", {"text": "/status", "command": True, "node": "auto", "stashes": [st], "stash_id": st, "stash": st}, st),
-                ("a chat in their group", "/api/chats", {"text": "/status", "command": True, "node": "auto", "group_id": gp}, gp),
-                ("a task from their chat", "/api/chats/task", {"chat_id": ch, "id": ch, "chat": ch}, ch),
+                ("a thread under their chat", "/api/chats", {"text": "/status", "command": True, "node": "auto", "project_id": pj, "parent_id": ch}, ch and pj),
+                ("a chat with their Artifacts", "/api/chats", {"text": "/status", "command": True, "node": "auto", "stashes": [st]}, st),
+                ("a chat with their skill", "/api/chats", {"text": "/status", "command": True, "node": "auto", "skill": ids.get("skill")}, ids.get("skill")),
+                ("a task chat in their project", "/api/chats/task", {"text": PREFIX + "never run", "project_id": pj}, pj),
+                ("a task in their project", "/api/tasks", {"prompt": PREFIX + "never run", "project": pj, "project_id": pj}, pj),
                 ("a saved task in their project", "/api/templates", {"name": f"{PREFIX}{self.run} idor", "request": {"prompt": "never run", "project": pj}}, pj),
-                ("a project from their chat", "/api/projects", {"name": f"{PREFIX}{self.run} idor", "from_chat": ch, "member_chats": [ch]}, ch),
-                ("a comparison in their chat", "/api/compare", {"chat": ch, "chat_id": ch, "text": "hi"}, ch),
             ]
             for what, path, body, needs in tries:
                 if not needs:
@@ -514,9 +529,11 @@ class Stage:
                         back = json.loads(raw2 or b"null") or {}
                     except ValueError:
                         back = {}
-                    tied = [k for k in ("project_id", "project", "parent_id", "group_id", "stash_id") if back.get(k) and back.get(k) == needs]
-                    tied += ["request.project"] if (back.get("request") or {}).get("project") == needs else []
-                    tied += ["stashes"] if needs in (back.get("stashes") or []) else []
+                    if path == "/api/tasks":
+                        a.call("POST", f"/api/tasks/{new}/cancel", {})
+                    tied = [k for k in ("project_id", "project", "parent_id", "group_id", "stash_id") if back.get(k) and back.get(k) in (pj, ch, st, gp, tp)]
+                    tied += ["request.project"] if pj and (back.get("request") or {}).get("project") == pj else []
+                    tied += ["stashes"] if st and st in (back.get("stashes") or []) else []
                     self.ok(not tied, f"the attacker made {what} ({whose}): it was accepted and is tied to it through {tied}")
             for path, new in made:
                 a.call("DELETE", f"{path if path != '/api/chats/task' else '/api/tasks'}/{new}")
@@ -539,7 +556,7 @@ class Stage:
                 c.call("POST", f"/api/chats/{ids['chat']}/meta", {"title": f"{PREFIX}{self.run} {self.mark(who + ' chat title (live feed)')}"})
             code, res = c.call("POST", "/api/memory", {"text": f"{PREFIX}{self.run} {self.mark(who + ' memory (live feed)')}"})
             if code == 200:
-                self.later(lambda c=c, i=res["id"]: c.call("DELETE", f"/api/memory/{i}"))
+                self.later(lambda who=who, i=res["id"]: self.drop(who, f"/api/memory/{i}"))
         th.join(15)
         code, raw = feed[0] if feed else (0, b"")
         self.ok(code == 200 and raw, f"the attacker's own live page feed did not answer ({code}); it could not be checked")
@@ -572,9 +589,9 @@ class Stage:
         self.ok(stolen.call("GET", "/api/me")[0] == 200, "the copied cookie did not work even before sign-out (the test is broken)")
 
         # A write from another web site with the victim's cookie.
-        for hdr in ({"Origin": "https://attacker.example"}, {"Origin": "null"}, {"Referer": "https://attacker.example/page", "Sec-Fetch-Site": "cross-site"}):
+        for hdr in ({"Origin": "https://attacker.example"}, {"Origin": "null"}, {"Origin": "http://" + urllib.parse.urlparse(lab.BASE).netloc}, {"Referer": "https://attacker.example/page", "Sec-Fetch-Site": "cross-site"}):
             code, _ = stolen.call("POST", "/api/memory", {"text": PREFIX + "cross-site"}, headers=hdr)
-            self.ok(code in (400, 401, 403), f"a write from another web site ({sorted(hdr)}) was accepted with a session cookie ({code})")
+            self.ok(code == 403, f"a write from another web site ({sorted(hdr)}) was accepted with a session cookie ({code})")
         mem = stolen.call("GET", "/api/memory")[1] or {}
         self.ok(not [m for m in mem.get("memories") or [] if m.get("text") == PREFIX + "cross-site"], "a cross-site write reached the victim's memory")
 
@@ -729,7 +746,7 @@ class Stage:
         self.ok("\n" not in name and "\u202e" not in name, "a node name kept line breaks or direction marks")
 
         # Reports on a job that was sent to another node, and its files.
-        exec_nodes = [n for n in real if n.get("exec_enabled")]
+        exec_nodes = [n for n in real if n.get("exec_enabled") and (n.get("hello") or {}).get("os") != "windows"]  # the command below is for sh
         if exec_nodes:
             target = exec_nodes[0]
             word = "forged-" + secrets.token_hex(6)
@@ -755,7 +772,7 @@ class Stage:
                 out = json.dumps(job)
                 self.ok("real-output" in out and word not in out, f"the real job's result was lost or replaced after the forged report (status {job.get('status')})")
         else:
-            say("info", "attack node: no real node runs commands here, so forged job reports were not tried")
+            say("info", "attack node: no real node runs sh commands here, so forged job reports were not tried")
 
         # Messages a node should never send, then a check that the controller still answers and the real nodes are untouched.
         ws.send("node.answer", {"req": "ask_" + "0" * 25, "data": {"text": "forged"}})
@@ -770,7 +787,7 @@ class Stage:
         nodes = {n["id"]: n for n in (lab.call("GET", "/api/state", timeout=20)[1] or {}).get("nodes") or []}
         self.ok(bool(nodes), "the controller stopped answering after malformed node messages")
         me = nodes.get(nid) or {}
-        self.ok(len(me.get("name") or "") <= 300 and len((me.get("hello") or {}).get("hostname") or "") <= 300, "a 5000-character host name was kept")
+        self.ok(bool(me) and len(me.get("name") or "") <= 300 and len((me.get("hello") or {}).get("hostname") or "") <= 300, "a 5000-character host name was kept")
         for r in real:
             now = nodes.get(r["id"]) or {}
             self.ok(now.get("online") and (now.get("hello") or {}).get("hostname") == (r.get("hello") or {}).get("hostname"), f"the rogue node changed what the controller holds about {r.get('name')}")
@@ -783,7 +800,8 @@ class Stage:
         big.send("node.hello", hello)
         big.recv(10)
         big.send("", None, raw=b'{"type":"node.heartbeat","body":{"llama_error":"' + b"z" * (33 << 20) + b'"}}')
-        time.sleep(2)
+        big.drain(8)
+        self.ok(not big.open or not big.send("node.heartbeat", {}), "a node connection stayed open after a 33 MB message (the limit is 32 MB)")
         self.ok(lab.call("GET", "/api/state", timeout=30)[0] == 200, "the controller stopped answering after a 33 MB node message")
         big.close()
         ws.close()
@@ -860,6 +878,13 @@ class Stage:
         except AssertionError as e:
             lab.fail(f"attack: setup failed: {e}")
         finally:
+            # The sessions part signs the victim out and switches it off and on; its items are deleted as the victim, so sign it in afresh.
+            try:
+                if getattr(self, "victim_uid", ""):
+                    self.admin.call("POST", f"/api/users/{self.victim_uid}", {"disabled": False, "role": "user"})
+                    self.victim, _ = self.invite_in(self.victim_uid, VICTIM)
+            except Exception as e:
+                lab.fail(f"attack: could not sign the victim in again for the cleanup: {e}")
             for fn in reversed(self.cleanups):
                 try:
                     fn()
