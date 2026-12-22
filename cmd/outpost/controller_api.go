@@ -561,6 +561,10 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		other.Pool = kept
 	}
 	delete(c.lastHB, id)
+	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
+	c.nt.mu.Lock()
+	delete(c.nt.offlined, id)
+	c.nt.mu.Unlock()
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	c.forgetNodeEvents(id)
