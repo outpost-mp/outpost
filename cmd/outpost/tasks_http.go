@@ -503,6 +503,7 @@ func serveRepoFile(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store") // the file changes under edits and reruns; never an old copy from the browser
 	if r.URL.Query().Get("download") != "" {
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(p), "\"", "")+"\"")
 		http.ServeContent(w, r, "", st.ModTime(), f)

@@ -480,10 +480,6 @@ func xlsxText(data []byte) (string, int, error) {
 		if b.Len() > maxDocText || i >= maxXLSXSheets || unpacked > maxXLSXUnpacked {
 			break
 		}
-		if budget <= 0 {
-			b.WriteString("(not read past this point: the workbook has too many cells)\n")
-			break
-		}
 		if seen[sh.file] {
 			continue
 		}
@@ -498,6 +494,10 @@ func xlsxText(data []byte) (string, int, error) {
 		start := b.Len()
 		if xlsxSheetRows(part, shared, &b, &budget) != nil {
 			b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
+		}
+		if budget <= 0 { // said here, not at the next sheet: the last or only sheet is cut short too
+			b.WriteString("(not read past this point: the workbook has too many cells)\n")
+			break
 		}
 	}
 	return b.String(), len(sheets), nil

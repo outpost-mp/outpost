@@ -296,3 +296,14 @@ func TestMsgSharedStreamNamesStaySmall(t *testing.T) {
 		t.Errorf("normal message: %v, %d bytes (want %d): %.80q", err, len(text), len(want), text)
 	}
 }
+
+// A workbook with one sheet says so too when its cells run past the limit (the note used to be written only
+// on reaching a further sheet).
+func TestXLSXOneSheetCutShortSaysSo(t *testing.T) {
+	row := `<row><c><v>1</v></c>` + strings.Repeat(`<c/>`, maxXLSXRowCells-1) + `</row>`
+	sheet := `<worksheet><sheetData>` + strings.Repeat(row, maxXLSXCells/maxXLSXRowCells+2) + `</sheetData></worksheet>`
+	text, _, err := xlsxText(testZip(map[string]string{"xl/worksheets/sheet1.xml": sheet}))
+	if err != nil || !strings.HasSuffix(text, "(not read past this point: the workbook has too many cells)\n") {
+		t.Fatalf("%v; the text ends %q", err, text[max(0, len(text)-80):])
+	}
+}
