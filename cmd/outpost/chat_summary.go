@@ -60,12 +60,15 @@ func summaryRequest(prev string, msgs []ChatMessage) string {
 // withSummary returns hist with a summary of the messages the context cannot hold added to
 // its system message, and a note for the answer. It returns hist unchanged when everything
 // fits or no summary could be made.
-func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist []ChatMessage, ctxTok, maxOut int) ([]ChatMessage, string) {
+// histBudget is the history budget, in characters, of the path that will answer:
+// the tool paths keep half of the context for tool results (chatWithToolset), so
+// the summary must start where that path cuts, not where a plain answer would.
+func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist []ChatMessage, histBudget int) ([]ChatMessage, string) {
 	ch := c.getChat(chatID)
 	if ch == nil || len(hist) < 4 {
 		return hist, ""
 	}
-	budget := (ctxTok-maxOut)*3 - summaryReserve
+	budget := histBudget - summaryReserve
 	start := fitStart(hist, budget)
 	if start <= 1 || start >= len(hist)-1 {
 		return hist, ""

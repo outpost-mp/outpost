@@ -101,6 +101,10 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 	c.flushState() // the latest node list, sessions and tokens (asyncwrite.go)
 	if err := writeBackup(w, c.dataDir, req.Passphrase, req.Big); err != nil {
 		log.Printf("backup: %v", err)
+		// The headers have gone out: cut the connection so the download fails
+		// in the browser instead of ending as a complete-looking file that
+		// cannot be restored.
+		panic(http.ErrAbortHandler)
 	}
 }
 

@@ -542,7 +542,10 @@ func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) 
 // taskResultZip is the zip of the task's files (made on first use) and the name to download it as.
 func taskResultZip(t *Task) (path, name string, err error) {
 	zp := filepath.Join(t.dir, "result.zip")
-	if _, err := os.Stat(zp); err != nil {
+	// The saved zip is reused only while nothing under the files is newer than
+	// it: Undo, a rewind, a picked version, a stopped later round or (in a
+	// project) another task change the files without finishing a round.
+	if st, err := os.Stat(zp); err != nil || repoChangedSince(t.repoDir(), st.ModTime()) {
 		if err := zipDir(t.repoDir(), zp); err != nil {
 			// Another download may have put its zip in place first (on Windows the rename over a
 			// file that is being served fails): that one is complete, so use it.
@@ -558,6 +561,27 @@ func taskResultZip(t *Task) (path, name string, err error) {
 		name = t.ID
 	}
 	return zp, name, nil
+}
+
+// repoChangedSince reports whether any file or folder under repo (outside
+// .git) was changed at or after since. A folder's time moves when a file in it
+// is added, removed or renamed, so deletions count too.
+func repoChangedSince(repo string, since time.Time) bool {
+	changed := false
+	_ = filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if info, ierr := d.Info(); ierr == nil && !info.ModTime().Before(since) {
+			changed = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return changed
 }
 
 func slug(s string) string {
@@ -913,15 +937,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) restartTask(t *Task, status, from, note string) {
 	t.mu.Lock()
 	t.Error = ""
-	if from == "" || status == "failed" {
-		if t.Plan == nil {
-			from = "planning"
-		} else if t.Approved == nil {
-			from = "awaiting_approval"
-		} else {
-			from = "running"
-		}
-	}
+	from = t.resumeFromLocked(status, from)
 	t.PausedFrom = ""
 	t.AutoResume = false
 	if status == "failed" && from == "running" {
@@ -945,6 +961,38 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: note})
 }
 
+// resumeFromLocked says which step a restarted task goes back to. from is the
+// saved PausedFrom. "paused_cap" is what loadTasks records for a task that was
+// waiting at a cap when the controller restarted: where the pause came from is
+// lost, so it is worked out like an unknown origin. t.mu is held.
+func (t *Task) resumeFromLocked(status, from string) string {
+	wasCap := from == "paused_cap"
+	if from != "" && !wasCap && status != "failed" {
+		return from
+	}
+	switch {
+	case t.Plan == nil:
+		return "planning"
+	case t.Approved == nil && wasCap && t.lastSaidByUserLocked():
+		return "planning" // paused while revising the plan: the old plan was never approved
+	case t.Approved == nil:
+		return "awaiting_approval"
+	}
+	return "running"
+}
+
+// lastSaidByUserLocked reports whether the newest message that is not an
+// event line is the person's (a reply to the plan that the planner has not
+// answered yet). t.mu is held.
+func (t *Task) lastSaidByUserLocked() bool {
+	for i := len(t.Messages) - 1; i >= 0; i-- {
+		if t.Messages[i].Role != "event" {
+			return t.Messages[i].Role == "user"
+		}
+	}
+	return false
+}
+
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = withCacheScope(ctx, t.ID)
@@ -953,6 +1001,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 		t.cancel()
 	}
 	t.cancel = cancel
+	t.runStarted = time.Now()
 	t.resume = make(chan struct{}, 1)
 	done := make(chan struct{})
 	t.done = done

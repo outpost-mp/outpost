@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +80,29 @@ func TestBackupRestoreRoundTripOfControllerState(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(dst, f)); err != nil || string(b) != "data of "+f {
 			t.Errorf("%s did not survive the round trip (%v)", f, err)
 		}
+	}
+}
+
+// failAfterWriter is a response writer whose body writes fail, as when the
+// disk under the data folder or the connection gives out mid-download.
+type failAfterWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (f failAfterWriter) Write(p []byte) (int, error) { return 0, errors.New("write failed") }
+
+// AU-5: a backup download that fails partway is cut off (the handler aborts
+// the connection), it does not end as a clean, complete-looking 200.
+func TestBackupDownloadThatFailsIsAborted(t *testing.T) {
+	c := chatController(t)
+	os.WriteFile(filepath.Join(c.dataDir, "settings.json"), []byte("{}"), 0o600)
+	req := httptest.NewRequest("POST", "/api/backup", strings.NewReader(`{"passphrase":"correct horse"}`))
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		c.handleBackup(failAfterWriter{httptest.NewRecorder()}, req)
+	}()
+	if got != http.ErrAbortHandler {
+		t.Fatalf("a failed backup download ended normally (recovered %v)", got)
 	}
 }

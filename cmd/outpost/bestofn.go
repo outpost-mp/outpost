@@ -496,9 +496,27 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 		}
 		return fb("the judge failed: " + firstLine(err.Error(), 80))
 	}
-	idx, reason, ok := parseJudge(resp.Text, len(cands))
+	win, reason, ok := judgedCandidate(resp.Text, cands)
 	if !ok {
 		return fb("the judge gave no usable answer")
 	}
-	return cands[idx], reason, judge
+	return win, reason, judge
+}
+
+// judgedCandidate finds the candidate the judge named. The judge sees each
+// version under its own letter, and the pool may have gaps (a copy dropped by
+// the syntax check keeps its letter), so the letter is matched against the
+// labels, never used as a position in the pool.
+func judgedCandidate(text string, cands []*bonCand) (*bonCand, string, bool) {
+	idx, reason, ok := parseJudge(text, 26)
+	if !ok {
+		return nil, "", false
+	}
+	label := string(rune('A' + idx))
+	for _, cd := range cands {
+		if cd.label == label {
+			return cd, reason, true
+		}
+	}
+	return nil, "", false
 }

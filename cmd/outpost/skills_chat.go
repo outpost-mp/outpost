@@ -550,6 +550,7 @@ func (ct *clusterTools) askNoAlways(ctx context.Context, kind, title, what, quot
 	ans := ct.c.askChat(ctx, ct.chatID, p, clusterAskTimeout)
 	ct.c.setChatPrompt(ct.chatID, nil)
 	if ans == "yes" || ans == "always" { // nothing is remembered: the next skill asks again
+		markActed(ctx)
 		return true
 	}
 	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(title, "?")) + " (not saved)")
