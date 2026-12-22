@@ -21,7 +21,7 @@ func installTestController(t *testing.T) (*Controller, string) {
 	c.tokens = map[string]time.Time{"sekrit": time.Now().Add(time.Hour)}
 	c.releases = map[string]*Release{}
 	body := []byte("#!/bin/true\n")
-	c.releases["linux-amd64"] = &Release{Platform: "linux-amd64", SHA256: "abc123"}
+	c.releases["linux-amd64"] = &Release{Platform: "linux-amd64", SHA256: "abc123", Version: Version}
 	if err := os.MkdirAll(c.releasesDir()+"/linux-amd64", 0o700); err != nil {
 		t.Fatal(err)
 	}
