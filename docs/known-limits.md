@@ -1,19 +1,33 @@
 # Known limits
 
-What Outpost does not do yet, and what is untested.
+What Outpost does not do yet, and what has and has not been tried on real machines. Last brought up to date on 2026-12-22.
 
 Part of the [Outpost user guide](USER-GUIDE.md).
 
 See also [SECURITY.md](../SECURITY.md) for the security model and its limits (the Linux-only command sandbox, unsigned binaries and checksums).
 
+## What has been tried on real machines
+
+Most of Outpost is built and tested against stand-ins (a stub cloud model, a fake llama-server) and then checked on one small home cluster of Linux, Windows and Apple Silicon machines, some with a GPU. "Tried" below means it passed there at least once, not that it is proven on every machine or model. Anything not listed, including a feature marked **untested** on another page, should be assumed not tried.
+
+- **Chat with local models** through a real llama-server, including the `/v1` API with a simple request: reading and editing Word, Excel, PDF and many other file types, pictures, transcribing an audio file, Run code, 3D models with OpenSCAD, skills, search of past chats, project chats and tasks, and web search with a local model. Local models do not get every request right.
+- **Pooling** two Linux machines (a GPU node with a CPU-only node lending memory) over encrypted connections. More than one helper, and Windows or macOS helpers, have not been tried.
+- **Updates and rollback** of the controller and of Linux nodes, and of an Apple Silicon Mac node. A nightly drill also upgrades and rolls back across published releases on the test rig.
+- **Windows:** the node service and the Go tests pass on Windows Server 2022. The update, reboot and clean-install checks for Windows have not run yet. A desktop Windows PC's tray, Defender behaviour, PowerShell test runs and Go install have not been checked.
+- **macOS** (Apple Silicon only): the one-paste install, the system service, Metal on the GPU from that service, update and rollback, and the Go tests. The menu bar item, the Gatekeeper prompt, a restart left at the login window, and Intel Macs have not been checked.
+- **Failures:** unloading a model and hard-resetting a node during a chat. A node restart, a dropped network and a controller restart or crash during a chat have only been passed on the test rig.
+- **Not tried on real hardware or services:** the Claude and OpenRouter APIs, the optional vLLM and Strata engines, picture and video generation, splitting a model across two GPUs, Wake-on-LAN and Sleep when idle.
+
+## Limits and untested details
+
 - Cluster size: the controller has been measured with up to 200 simulated nodes (`sh testing/run_all.sh perf`; at 200,
-  state answers take about 5 ms and every node reconnecting at once takes about 20 ms), but no real cluster larger than about
-  10 nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
+  state answers take about 5 ms and every node reconnecting at once takes about 20 ms), but no real cluster larger than 8
+  nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
   200 nodes, ten times that for a browser or proxy that does not take gzip).
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.
-- Nodes need this Outpost version for agent mode: update nodes before using it with them.
+- Nodes need a current Outpost version for agent mode: update old nodes before using it with them.
 - Outpost installs Go, Chromium and OpenSCAD on Linux and Windows (64-bit Intel/AMD) nodes only; on a Mac or an Arm machine they are detected, not installed. The Chromium and OpenSCAD downloads come with no publisher checksum (see install.md). The installs and PowerShell test runs are untested on real Windows.
 - Screenshots need a Chromium or Chrome that can run headless on the node. A snap-packaged Chromium may not
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
@@ -23,8 +37,7 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a
   LaunchDaemon (root system service) on macOS, because macOS blocks login items from the local network.
-  The macOS menu bar item is built but has never run on a real Mac; whether Metal works from the system
-  service is untested.
+  The macOS menu bar item has not been confirmed on a real Mac.
 - Files over 1 MiB travel between the controller and exec nodes through the node's file-sharing port
   (8444), which the controller must be able to reach. A failed build does not start fix rounds.
 - Agent fix rounds cost more per round than the old single request, because the conversation is sent
@@ -35,10 +48,9 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   the first time you download a Vision model. The Claude web search tool name and its price are
   unverified against the live API, and so are OpenRouter's web plugin (planner and chat
   search) and its per-result price.
-- Chat web search with the local model (built-in DuckDuckGo scrape, Brave failover, `read_page`) is tested
-  only against stubs: live DuckDuckGo and Brave behaviour, real models calling the tools, the cluster, Windows
-  and macOS are untested. DuckDuckGo's page layout is unofficial and may change; CAPTCHA pages are detected
-  and answered with the Brave fallback when a key is saved.
+- Chat web search with the local model (built-in DuckDuckGo scrape, Brave failover, `read_page`) has run
+  with real local models on Linux; the Brave fallback and CAPTCHA handling are tested only against stubs, and
+  Windows and macOS controllers are untested. DuckDuckGo's page layout is unofficial and may change.
 - Idle unload is covered by unit tests but its reload timing is **untested with a real llama-server** on
   the cluster. A request that wakes an unloaded model waits for the whole load (large models take minutes),
   and a node restart reloads a model that was unloaded for idleness.
@@ -46,13 +58,8 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   machine was actually woken. "Only when the PC has been idle" is not built; working hours are clock times.
 - Sleep when idle is tested with unit tests only: no machine has been suspended or woken by it yet. It is for
   Linux nodes; Windows and macOS nodes do not offer it.
-- Chat and the `/v1` API are tested against a fake node only, never with a real llama-server, a real
-  editor plugin or a thinking model. Streamed tool calls arrive whole at the end, not piece by piece.
-- Everything built since 0.8.0 is **untested on the real cluster** (nodes, GPUs, real transfer speeds), on real Windows
-  (service, PowerShell test runs, Go install, Defender) and on a real Mac. It was tested against stub
-  Claude and OpenRouter servers and fake llama-server and Chromium. The live OpenRouter API was never
-  called.
-
+- The `/v1` API has had only a simple request against a real llama-server; no real editor plugin or coding tool
+  has been tried with it. Streamed tool calls arrive whole at the end, not piece by piece.
 
 ## Browsers
 
@@ -65,6 +72,7 @@ llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an ol
 ## Dictation and audio files
 
 - The microphone needs a secure page: open Outpost by its `https://` address and accept its certificate first. Whether a browser lets a page with a self-signed certificate use the microphone differs by browser; Firefox on that setup has not been tried.
+- Turning an audio file into text has run once on a real node; the microphone has only been tried on the test rig.
 - Audio is cut into pieces of at most 30 seconds and turned into text piece by piece, so a word cut at a boundary may be missed, and a 60 minute file takes a while on a CPU. Silence is skipped.
 - Which audio formats an audio file can be depends on the browser (MP3, WAV, OGG and FLAC are safe; M4A and AAC depend on the system on Firefox for Linux). Decoding a long file needs memory in the browser.
 - Transcription quality of the small Qwen3-ASR 0.6B model has not been measured on this cluster; the 1.7B model may be better for noisy audio.
@@ -76,4 +84,4 @@ llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an ol
 - A node administrator can still read a chat while the model is answering it (it is in RAM and GPU memory unencrypted). Root, and programs running as the node's own account outside the command sandbox (commands on a node whose sandbox is off, or the basic sandbox on a Linux kernel older than 5.13), can reach the short-lived RAM copy through `/proc`. Keep the sandbox on for nodes that other people's commands run on. The kernel may move that copy to swap under memory pressure; use encrypted swap or no swap on a shared machine.
 - A node that was offline when a chat was deleted keeps the (unreadable) file until it is 30 days old.
 - A saved cache briefly needs as much free RAM as its size; with too little, it is not saved or loaded and the chat is read from the start.
-- Never run with a real model in the build environment: the save and load calls, the sizes and the time saved are untested on real nodes.
+- Saving and loading has been tried with a real llama-server on Linux. On a CPU-only node a returning 6,100 token chat answered in a few seconds instead of about 75 s after a reload. Large models, caches of several GB and the time saved on a GPU are untested.

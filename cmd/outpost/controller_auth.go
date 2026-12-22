@@ -60,10 +60,8 @@ type apiToken struct {
 func (c *Controller) heldPlanBlocked(r *http.Request) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if ck, err := r.Cookie("outpost_session"); err == nil {
-		if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-			return false
-		}
+	if _, found := c.liveSessionLocked(r); found {
+		return false
 	}
 	if i := c.bearerAPIToken(r); i >= 0 {
 		return !(c.apiTokens[i].ApproveHeld && c.apiTokens[i].Scope == "")
@@ -182,26 +180,28 @@ func (c *Controller) lockoutStatus() (failures int, locked []string) {
 	return
 }
 
-func sessionID(cookie string) string { return hashSecret("session-id", cookie)[:12] }
+// sessionID names a session in the web UI's list.
+func sessionID(k sessKey) string { return hashSecret("session-id", string(k))[:12] }
 
 func hashAPIToken(secret string) string {
 	h := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(h[:])
 }
 
-// newSessionLocked creates a session for a login; must hold c.mu.
+// newSessionLocked creates a session for a login and returns the token for the cookie; must hold c.mu.
 func (c *Controller) newSessionLocked(r *http.Request, userID string) string {
 	tok := randHex(32)
 	now := time.Now()
-	c.sessions[tok] = now.Add(sessionTTL)
+	k := sessionKey(tok)
+	c.sessions[k] = now.Add(sessionTTL)
 	if c.sessMeta == nil {
-		c.sessMeta = map[string]sessionMeta{}
+		c.sessMeta = map[sessKey]sessionMeta{}
 	}
 	ua := r.UserAgent()
 	if len(ua) > 200 {
 		ua = ua[:200]
 	}
-	c.sessMeta[tok] = sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}
+	c.sessMeta[k] = sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}
 	c.saveSessionsLocked()
 	return tok
 }
@@ -276,11 +276,9 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 		ok := false
 		var who *User
 		c.mu.Lock()
-		if ck, err := r.Cookie("outpost_session"); err == nil {
-			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				if who = c.sessionUserLocked(ck.Value); who != nil {
-					ok = true
-				}
+		if k, found := c.liveSessionLocked(r); found {
+			if who = c.sessionUserLocked(k); who != nil {
+				ok = true
 			}
 		}
 		if !ok && allowToken {
@@ -358,10 +356,10 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if ck, err := r.Cookie("outpost_session"); err == nil {
+	if k := cookieSession(r); k != "" {
 		c.mu.Lock()
-		delete(c.sessions, ck.Value)
-		delete(c.sessMeta, ck.Value)
+		delete(c.sessions, k)
+		delete(c.sessMeta, k)
 		c.saveSessionsLocked()
 		c.mu.Unlock()
 	}
@@ -372,10 +370,7 @@ func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
 // ---- sessions list ----
 
 func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	cur := ""
-	if ck, err := r.Cookie("outpost_session"); err == nil {
-		cur = ck.Value
-	}
+	cur := cookieSession(r)
 	me := c.me(r)
 	c.mu.Lock()
 	out := []map[string]any{}

@@ -3,6 +3,8 @@ title: Decision model checks project chat routing
 status: Built (this PR); lab probe on CPU only, untested on the real cluster
 size: M
 release: 1.0
+checks: live.route-decision
+e2e: routedecide.py
 manual: Needs a real decision model on a node and real project chats; the probe in testing/decision_probe is run by hand (Mac mini speed run pending)
 ---
 Survey idea 13 (2026-12-21). A **decision model** scores a short list of answers instead of writing text. llama.cpp's own server answers them at `POST /v1/systemone` (Nemotron 3.5 Decision 8B since b13209, Liquid d1 and others), so it runs under the llama-server Outpost already installs.

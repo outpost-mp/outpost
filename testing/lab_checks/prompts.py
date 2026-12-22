@@ -5,7 +5,7 @@ OUTPOST_LAB_TIERS=prompts OUTPOST_LAB_ROWS=prompt-quality-checks. A check fails 
 below testing/prompts/baseline.json for that model; a model with no baseline passes with a note. Every score is written
 to OUTPOST_LAB_PROMPT_SCORES (default prompt-scores.json) as it comes in, so a run's scores can be kept with
 `python3 testing/prompt_eval.py --save-baseline --from prompt-scores.json`. OUTPOST_LAB_PROMPT_MODELS (comma-separated
-model ids) limits the run to those models.
+model ids) limits the run to those models, OUTPOST_LAB_PROMPT_CHECKS (tools, memory, review, worker, edit, planner) to those checks.
 """
 import json
 import os
@@ -28,6 +28,11 @@ def _models(x):
 
 
 def _probe(x, name):
+    only = {c.strip() for c in os.environ.get("OUTPOST_LAB_PROMPT_CHECKS", "").split(",") if c.strip()}
+    if only - set(prompt_eval.PROBES):
+        raise AssertionError(f"unknown OUTPOST_LAB_PROMPT_CHECKS: {', '.join(sorted(only - set(prompt_eval.PROBES)))}")
+    if only and name not in only:
+        raise Skip("not in OUTPOST_LAB_PROMPT_CHECKS")
     timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "600"))
 
     def chat(body):
@@ -36,10 +41,14 @@ def _probe(x, name):
             return {"error": f"HTTP {code}: {str(res)[:120]}"}
         return res
 
-    drops = []
+    drops, lost = [], []
     for model in _models(x):
         say = lambda s, m=model: x.lab.say("info", f"{m}: {s}")
-        got = prompt_eval.PROBES[name](chat, model, say)
+        try:
+            got = prompt_eval.PROBES[name](prompt_eval.steady(chat, say), model, say)
+        except prompt_eval.NotScored as e:
+            lost.append(f"{model}: {e}")
+            continue
         x.lab.say("info", f"{model}: " + ", ".join(f"{k} {v}" for k, v in got.items()))
         entry = _scores.setdefault(model, {})
         entry.update(got)
@@ -50,8 +59,10 @@ def _probe(x, name):
         for n in notes:
             x.lab.say("info", n)
         drops += d
-    if drops:
-        raise AssertionError("score dropped more than 5 points: " + "; ".join(drops))
+    bad = (["score dropped more than 5 points: " + "; ".join(drops)] if drops else []) + (
+        ["not scored, the cluster lost the calls: " + "; ".join(lost)] if lost else [])
+    if bad:
+        raise AssertionError(" | ".join(bad))
 
 
 @check("prompts.tools", "prompts")

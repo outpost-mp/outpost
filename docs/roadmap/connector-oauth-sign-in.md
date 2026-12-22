@@ -2,6 +2,7 @@
 title: OAuth sign-in for connectors
 status: Built (this PR); tested against stub servers only, untested against real hosted servers and on the real cluster
 size: M
+checks: security.oauth-return-closed, admin.connector-oauth-guard
 e2e: connoauth.py
 ---
 Survey 2026-12b idea 7, owner approved 2026-12-21 as "off by default, but the option is there". An admin can sign a connector in on the MCP server's own sign-in page instead of pasting a header (the MCP authorization flow of 2025-11-25: OAuth 2.1 with PKCE S256, protected resource metadata, authorization server metadata or OpenID discovery, dynamic client registration or a typed client ID, resource indicators, refresh with rotation). Switch: **Allow OAuth sign-in for connectors** on Settings > Connections > Connectors (`connector_oauth`, off; not taken from an imported configuration). Tokens are stored encrypted in `connectors.json`, never sent to the browser, and sent only to the connector's address.

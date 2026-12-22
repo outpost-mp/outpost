@@ -16,7 +16,7 @@ import (
 
 func authTestController(t *testing.T) *Controller {
 	t.Helper()
-	c := &Controller{dataDir: t.TempDir(), sessions: map[string]time.Time{}, sessMeta: map[string]sessionMeta{},
+	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{},
 		loginFails: map[string][]time.Time{}}
 	if err := c.setAdminPassword("correct horse"); err != nil {
 		t.Fatal(err)
@@ -367,7 +367,7 @@ func setupPost(c *Controller, ip, pw string) *httptest.ResponseRecorder {
 
 func freshController(t *testing.T) *Controller {
 	t.Helper()
-	c := &Controller{dataDir: t.TempDir(), sessions: map[string]time.Time{}, sessMeta: map[string]sessionMeta{},
+	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{},
 		loginFails: map[string][]time.Time{}}
 	if err := c.loadAdmin(false); err != nil {
 		t.Fatal(err)
@@ -498,8 +498,8 @@ func TestChangePasswordLockout(t *testing.T) {
 func TestDisabledAccountCredentials(t *testing.T) {
 	c := authTestController(t)
 	c.users = append(c.users, &User{ID: "u1", Name: "sam", Role: roleUser}, &User{ID: "u2", Name: "kim", Role: roleUser, Disabled: true})
-	c.sessions["s-kim"] = time.Now().Add(time.Hour)
-	c.sessMeta["s-kim"] = sessionMeta{User: "u2"}
+	c.sessions[sessionKey("s-kim")] = time.Now().Add(time.Hour)
+	c.sessMeta[sessionKey("s-kim")] = sessionMeta{User: "u2"}
 	c.apiTokens = []apiToken{{ID: "t1", Hash: hashAPIToken("opt_sam"), Owner: "u1"}, {ID: "t2", Hash: hashAPIToken("opt_kim"), Owner: "u2", Scope: "chat"}}
 	r := httptest.NewRequest("GET", "/api/tasks", nil)
 	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s-kim"})

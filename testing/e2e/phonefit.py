@@ -1,6 +1,6 @@
 # Phone-width fit checks found by the Dec 13 UI sweep: in node details the Pause menu leaves its label alone, the
 # GPU line stays on one line and the model buttons keep the model name readable; in a new chat's Task mode a long
-# project name stays inside the chat box and the model box keeps a usable width. Run after `sh testing/e2e/run.sh up`.
+# project name stays inside the chat box and the model box keeps a usable width; no Settings section is wider than the screen. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
@@ -37,6 +37,14 @@ async def main():
         if await grow.count():
             assert (await grow.bounding_box())["width"] >= 100, "the model name keeps room next to its buttons"
         await pg.keyboard.press("Escape")
+        # every Settings section fits the phone's width (Models once ran 247 px past it)
+        await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
+        secs = await pg.eval_on_selector_all("#set-nav a", "l => l.map(a => a.dataset.sec)")
+        assert len(secs) > 8, f"the Settings sections are listed: {secs}"
+        for sec in secs:
+            await pg.locator(f"#set-nav a[data-sec={sec}]").click(); await pg.wait_for_timeout(200)
+            w = await pg.evaluate("document.documentElement.scrollWidth")
+            assert w <= 390, f"Settings, {sec} is {w} px wide on a 390 px phone"
         # task mode in a new chat, with a project whose name is long
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Phone fit check with a very long project name that goes on and on"}]))["id"]
         try:

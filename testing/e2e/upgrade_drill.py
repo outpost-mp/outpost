@@ -336,9 +336,15 @@ def drill(old, new_bin, new_ver, results):
           f"{len(before.get('/api/ssh-servers', [])) + len(before.get('/api/http-apis', []))} saved servers and APIs", flush=True)
     check(before["chats"] and before["projects"] and before["groups"] and before["memory"] and before["apitokens"], "seed data missing: " + json.dumps(before)[:400])
 
-    def verify(label, want_ver, a, extra=None):
-        until(f"controller on {want_ver}", lambda: version_of(a) == want_ver, 180)
-        # the browser session from before the restart must still work (sessions.json)
+    def verify(label, want_ver, a, extra=None, signed_out_ok=False):
+        def on_version():
+            # A rollback to a version that keeps sessions unhashed signs browsers out: it cannot read the hashed
+            # file (cmd/outpost/sessions.go).
+            if signed_out_ok and a.raw("GET", "/api/settings")[0] == 401:
+                login(a)
+            return version_of(a) == want_ver
+        until(f"controller on {want_ver}", on_version, 180)
+        # otherwise the browser session from before the restart must still work (sessions.json)
         check(a.raw("GET", "/api/settings")[0] == 200, f"{label}: the session from before the restart was signed out")
         compare(before, snapshot(a, st), label)
         if extra:
@@ -378,7 +384,7 @@ def drill(old, new_bin, new_ver, results):
     step(f"roll controller back to {old}")
     idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
     time.sleep(2)
-    verify("controller rollback", old, a, newer)
+    verify("controller rollback", old, a, newer, signed_out_ok=True)
 
     step(f"update again to {new_ver}")
     idle(a, "the second update"); a.call("POST", "/api/controller/update")
