@@ -149,6 +149,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
+	// From here others can find the connection and send on it (the pool keeper, a settings broadcast, a
+	// waiting chat), but the node drops a connection whose first message is not the welcome. So the
+	// connection's write lock is held until the welcome is written, right after c.mu is released: nobody
+	// else has the pointer yet, and c.mu is not taken again while it is held.
+	nc.mu.Lock()
 	c.conns[n.ID] = nc
 	c.recordNodeEvent(n.ID, "connected", "Connected, version "+hello.AgentVersion, "")
 	c.lastSeen[n.ID] = time.Now()
@@ -172,13 +177,18 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	orphans := orphanJobsLocked(c.jobs, hello.RunningJobs)
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
+	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings})
+	if welcomeErr == nil {
+		welcomeErr = nc.writeHeld(welcome)
+	}
+	nc.mu.Unlock()
 	log.Printf("node %s (%s, %s/%s) connected from %s", n.ID, hello.Hostname, hello.OS, hello.Arch, r.RemoteAddr)
 	c.clearRepin(n.ID)
 	if trialNote != "" {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
 	}
 
-	if err := nc.send("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings}); err != nil {
+	if welcomeErr != nil {
 		return
 	}
 	for _, id := range orphans {

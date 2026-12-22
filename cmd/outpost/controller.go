@@ -106,6 +106,11 @@ func (nc *nodeConn) send(typ string, body any) error {
 	}
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
+	return nc.writeHeld(b)
+}
+
+// writeHeld writes one message. The caller holds nc.mu.
+func (nc *nodeConn) writeHeld(b []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return nc.conn.Write(ctx, websocket.MessageText, b)
