@@ -68,6 +68,7 @@ def _node(st, name):
 
 
 def _ready(st, name, model):
+    st = _state(lab) or st  # fresh: earlier stages may have run for an hour
     n = _node(st, name)
     hb = (n or {}).get("heartbeat") or {}
     return bool(n and n.get("online") and hb.get("inference_ready") and (hb.get("loaded_model") or "") == model)
@@ -154,11 +155,13 @@ def _check_end(lab, drill, cid):
             lab.fail(f"{drill}: the error blames a missing Vision model for a chat without a picture")
         if "answered again" in note:
             lab.fail(f"{drill}: the note says it was answered on another node, but it failed")
-    elif "dropped out" in note:
-        lab.say("ok", f"{drill}: answered again on {a.get('node')} after {int(secs)} s, with the note")
+    elif "dropped out" in note or "answered again once it was back" in note:
+        lab.say("ok", f"{drill}: answered again on {a.get('node')} after {int(secs)} s ({len(text)} characters), note: {note[:160]}")
     else:
         # It finished without the break touching it, or on the same node after a quick return: both fine.
-        lab.say("ok", f"{drill}: the answer finished ({len(text)} characters) after {int(secs)} s")
+        lab.say("ok", f"{drill}: the answer finished ({len(text)} characters) after {int(secs)} s" + (f", note: {note[:160]}" if note else ", no note"))
+        if drill in ("restart", "unload", "reset") and not a.get("cut"):
+            lab.say("info", f"{drill}: it ends: ...{text[-120:]!r}")
 
 
 def _check_back(lab, drill, name, node_id, model, made):
@@ -267,9 +270,10 @@ def run(lab, st):
             if drill in ("restart", "reset", "netdrop"):
                 # The answer can end before the node is gone (a restart stops its jobs first): see it go, or a
                 # quick "ready" below would be the old process.
-                gone, _ = _wait("the node to go away", lambda: (lambda n: n is None or not n.get("online") or n.get("restarting"))(_node(_state(lab), name)), 90)
+                # A hard reset can come back within the heartbeat timeout, before the controller ever shows it offline.
+                gone, _ = _wait("the node to go away", lambda: (lambda n: n is None or not n.get("online") or n.get("restarting"))(_node(_state(lab), name)), 30)
                 if not gone:
-                    lab.say("warn", f"{drill}: {name} was never seen offline or restarting")
+                    lab.say("info", f"{drill}: {name} was not seen offline or restarting (it may have come back within 30 s)")
             _check_end(lab, drill, cid)
             if drill == "unload":
                 if prefs.get("name"):

@@ -1085,7 +1085,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 				c.coolDownLost(node, conn)
 			}
 		}
-		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
+		// Without the "inference_failed: " style code in front: the person reads it.
+		shown := err.Error()
+		if ei := (*ErrInfo)(nil); errors.As(err, &ei) && ei.Message != "" {
+			shown = ei.Message
+		}
+		return ChatMsg{Role: "assistant", Node: name, Error: shown, Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
 	}
 	text := out.Text
 	if out.FinishReason == "length" {

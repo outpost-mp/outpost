@@ -1182,6 +1182,15 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		}}, emit, prog, tool)
 }
 
+// serverGoingAway reports whether an error the model server sent in its stream
+// means it is being stopped (llama-server says "server is shutting down").
+func serverGoingAway(msg string) bool {
+	// Only this exact case: a refusal that merely says "unavailable" (an attached
+	// engine's "tool choice unavailable") would be retried on every node, and a
+	// task would requeue on it forever.
+	return strings.Contains(strings.ToLower(msg), "shutting down")
+}
+
 // errModelStopped says why an answer stopped halfway when the model server went away.
 const errModelStopped = "the model server stopped in the middle of the answer"
 
@@ -1272,6 +1281,11 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			continue
 		}
 		if chunk.Error != nil {
+			if serverGoingAway(chunk.Error.Message) {
+				// llama-server being stopped mid-answer (unload, restart) says so
+				// in the stream: the server is gone, so another node may answer.
+				return nil, errf("inference_unavailable", true, "%s (%s)", errModelStopped, chunk.Error.Message)
+			}
 			// The model's own refusal (context full, bad request): not a node
 			// problem, so it is not retried elsewhere, and its text is kept.
 			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))

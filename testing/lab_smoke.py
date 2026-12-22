@@ -299,7 +299,7 @@ if __name__ == "__main__":
     if "chaos" in stages:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_chaos
-        lab_chaos.run(sys.modules[__name__], check_state())
+        lab_chaos.run(sys.modules[__name__], state)
     if "uipass" in stages:
         run_uipass()
     report()
