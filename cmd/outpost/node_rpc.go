@@ -218,6 +218,7 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 	r.gen++
 	gen := r.gen
 	r.mu.Unlock()
+	up := time.Now()
 	log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
 	go func() {
 		<-exited
@@ -234,7 +235,7 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 		}
 		log.Printf("RPC server exited (%v): %s", err, lastLines(tail.String(), 3))
 		r.n.noteCrash(fmt.Sprintf("memory lending: the RPC server exited (%v): %s", err, lastLines(tail.String(), 3)))
-		if restarts < 5 {
+		if restarts := crashesBefore(restarts, time.Since(up)); restarts < 5 {
 			time.Sleep(time.Duration(2+3*restarts) * time.Second)
 			// stop() during the wait (the pool ended, or another start took
 			// over) bumps gen: do not start lending again behind its back.

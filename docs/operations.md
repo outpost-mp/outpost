@@ -392,6 +392,10 @@ for 3 minutes and llama-server's health check then fails twice, the call is stop
 restarted, and the subtask goes back in the queue for another node. A model that is merely slow (a long
 prompt on a CPU) keeps answering its health check and is left alone.
 
+**A model server that crashes.** The node starts it again by itself, up to 3 times (5 for the memory-lending server);
+after the next crash the model stays unloaded and you are notified, so a model that cannot run does not crash for
+ever. Once it has worked for 30 minutes, earlier crashes no longer count. Each crash is in the node's History.
+
 **Reading a node's log from the browser.** *Logs* on a node's card (Nodes → List, click the node) shows the end of
 that node's Outpost log, its llama-server output or its tray log, and follows new lines while it is open. It
 works on every platform, including Linux nodes whose log otherwise only goes to journald. Nodes older than
