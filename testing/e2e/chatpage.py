@@ -52,6 +52,7 @@ async def main():
         await pg.click("#side-tasks .side-chat a >> nth=0"); await pg.wait_for_timeout(1200)
         assert await pg.locator("#side.open").count() == 0, "picking a chat closes the drawer"
         await pg.screenshot(path=S + "phone-active.png")
-        print("console errors:", errs or "none")
         await b.close()
+        assert not errs, errs
+        print("chatpage ok")
 asyncio.run(main())

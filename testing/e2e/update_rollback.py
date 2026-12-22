@@ -6,7 +6,7 @@
 #   OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/update_rollback.py
 #
 # Leaves the rig on the old version when it passes. A failure leaves it wherever it stopped: run.sh up starts fresh.
-import http.cookiejar, json, os, ssl, subprocess, sys, time, urllib.request
+import http.cookiejar, json, os, re, ssl, subprocess, sys, time, urllib.request
 
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
@@ -45,11 +45,12 @@ def node():
 def main():
     call("POST", "/api/login", {"password": open(E + "pw.txt").read().strip()})
     old = node()["hello"]["agent_version"]
-    new = "9.9." + str((int(old.split(".")[-1]) + 1) % 10)  # same length as e.g. 1.0.0
-    assert len(new) == len(old), (old, new)
+    new = re.sub("[0-9]", "9", old)  # same length and higher, also for 1.0.10 or 1.10.0
+    assert new != old, old
     binary = open(E + "outpost", "rb").read()
+    # everywhere, not only in the OUTPOST_BUILD_INFO string: `outpost version` prints a copy of its own
     patched = binary.replace(old.encode(), new.encode())
-    assert patched != binary, "version string not found in the rig binary"
+    assert f"OUTPOST_BUILD_INFO|{new}|".encode() in patched, "version string not found in the rig binary"
     rel = call("POST", "/api/releases", raw=patched, headers={"X-Filename": "outpost-linux-amd64", "Content-Type": "application/octet-stream"})
     assert rel["version"] == new, rel
     print("uploaded", new, "over", old)

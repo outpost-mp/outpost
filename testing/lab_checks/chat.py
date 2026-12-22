@@ -7,7 +7,10 @@ def _chat_done(x, cid, timeout=240):
     def test():
         ch = x.ok("GET", f"/api/chats/{cid}")
         return ch if not ch.get("busy") and len(ch.get("messages") or []) >= 2 else None
-    return x.wait("the chat's answer", test, timeout)
+    ch = x.wait("the chat's answer", test, timeout)
+    last = ch["messages"][-1]
+    assert last.get("role") == "assistant" and not last.get("error"), f"the answer failed: {last.get('error') or last.get('role')}"
+    return ch
 
 
 def _new_chat(x, text="Reply with the single word: ok"):
@@ -38,8 +41,7 @@ def lifecycle(x):
 
 @check("chat.archive", "write")
 def archive(x):
-    # no model needed: a chat only has to exist
-    x.need_model()
+    x.need_model()  # a chat cannot be made without one: it starts with a message
     cid = _new_chat(x)
     _chat_done(x, cid)
     x.ok("POST", f"/api/chats/{cid}/meta", {"archived": True})
@@ -80,7 +82,7 @@ def prefs(x):
 
 @check("chat.task-in-chat", "write")
 def task_in_chat(x):
-    """Row 25/40: a task started from a chat plans and writes a tiny file. Needs a model and a project."""
+    """Row 25/40: a project chat answers a request for a file. It does not wait for the task's plan or file."""
     x.need_model()
     p = x.ok("POST", "/api/projects", {"name": x.name + " task project"})["id"]
     x.later(lambda: x.call("DELETE", f"/api/projects/{p}"), "delete project")

@@ -185,9 +185,10 @@ def run_stage(lab):
     excluded = defender_excluded(root)
     remote = firewall_remote()
 
-    moved, fresh_id = False, None
+    removed, moved, fresh_id = False, False, None
     try:
         # 3. uninstall
+        removed = True  # set before it runs: a failed uninstall may still have taken the service away
         if not uninstall(lab, exe, "original node"):
             return
         if wait_node(lab, lambda n: n.get("id") == old["id"] and not n.get("online"), 120):
@@ -251,10 +252,11 @@ def run_stage(lab):
     finally:
         if moved:
             restore(lab, root, keep, exe, excluded, remote, old, before, name, fresh_id, timeout)
+        elif removed:  # stopped before the folder was moved: the node's data is where it was, only the service is gone
+            reinstall(lab, root, exe, excluded, remote, old, before, name, None, timeout)
 
 
 def restore(lab, root, keep, exe, excluded, remote, old, before, name, fresh_id, timeout):
-    import lab_update
     lab.say("info", "putting the original node back")
     if os.path.exists(exe):
         run([exe, "uninstall", "node"], 300)
@@ -269,6 +271,12 @@ def restore(lab, root, keep, exe, excluded, remote, old, before, name, fresh_id,
     if not move(keep, root, lab):
         lab.fail(f"RESTORE: rename {keep} back to {root} by hand, then run {exe} install node as administrator")
         return
+    reinstall(lab, root, exe, excluded, remote, old, before, name, fresh_id, timeout)
+
+
+def reinstall(lab, root, exe, excluded, remote, old, before, name, fresh_id, timeout):
+    """Installs the service again over the original data folder and checks the same node is back."""
+    import lab_update
     if excluded:
         set_defender(root, True)
     code, out = run([exe, "install", "node"], 600)

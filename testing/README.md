@@ -153,6 +153,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodebulk.py` | Nodes page tick boxes and bulk bar: ticking a box does not open the details panel, Pause and Resume on the real rig node, History in the details; 12 simulated nodes in light, dark and phone width (set `NODEBULK_OUT` for screenshots). |
 | `nodesettings.py` | Node details panel and All settings window: quick settings, Changed from the defaults with Reset, the window's address, search, Changed switch, Esc, Allow commands from the window and the `?focus=exec` link on the real rig node; the Settings table, its `#/nodes?view=settings&focus=exec` address and Set… with Reset for ticked nodes; 12 simulated nodes in dark, light and phone width (set `NODESET_OUT` for screenshots). |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
+| `rigreset.py` | Not a test: `run_all.sh` calls it to save the rig's settings at the start and put them back after a failed script, so one failure does not cause others. |
 | `pwlaunch.py` | Not a test: helper every script launches its browser through; `OUTPOST_E2E_BROWSER` picks Chromium (default), Firefox or WebKit (see below). |
 | `manyperf.py` | Redraw time of the Nodes and Models pages with 1, 50, 100 and 200 simulated nodes (`SIZES`, `RUNS`); fails when a page's p95 redraw passes 250 ms at 100 nodes. The controller side is `sh testing/run_all.sh perf`. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |

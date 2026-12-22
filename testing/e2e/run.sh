@@ -19,17 +19,23 @@ export OUTPOST_TEST_DDG=http://127.0.0.1:18700/ddg
 export OUTPOST_GITHUB_API=http://127.0.0.1:1
 export OUTPOST_NO_PYLIBS=1   # the rig never fetches the Excel and Word packages from the Python package index
 
+stop_claude() { # this rig's stub Claude only
+  for p in $(pgrep "^python"); do
+    if tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -qF "$HERE/mock_claude.py"; then kill "$p"; fi
+  done
+}
+fail() { echo "$1" >&2; exit 1; }
+
 case "${1:-up}" in
 down)
   sh "$HERE/stop_all.sh"
-  for p in $(pgrep -x python3); do
-    tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q mock_claude.py && kill "$p"
-  done
+  stop_claude
   exit 0 ;;
 pw) cat "$RUN/pw.txt"; exit 0 ;;
 esac
 
 sh "$HERE/stop_all.sh" 2>/dev/null || true
+stop_claude # a second "up" would otherwise keep the old stub on the port
 rm -rf "$RUN"; mkdir -p "$RUN/ctl" "$RUN/node"
 (cd "$ROOT" && CGO_ENABLED=0 go build -tags e2e -o "$RUN/outpost" ./cmd/outpost)
 cp -r "$HERE/fixtures/ctl-seed/." "$RUN/ctl/"
@@ -49,6 +55,7 @@ python3 "$HERE/mock_claude.py" 18700 >"$RUN/claude.log" 2>&1 &
 cd "$RUN"
 ./outpost controller --listen 127.0.0.1:18460 --advertise "$U" --data "$RUN/ctl" >ctl.log 2>&1 &
 for i in $(seq 1 30); do grep -q "no admin password yet" ctl.log 2>/dev/null && break; sleep 0.5; done
+grep -q "no admin password yet" ctl.log || fail "the controller did not start; see $RUN/ctl.log"
 # first-run setup: the controller starts without a password; choose one through the setup endpoint
 PW=e2e-test-password
 echo "$PW" > pw.txt
@@ -64,9 +71,11 @@ echo "waiting for the node to come online..."
 for i in $(seq 1 60); do
   $C $U/api/state | grep -q '"online":true' && break; sleep 1
 done
+$C $U/api/state | grep -q '"online":true' || fail "the node did not come online; see $RUN/node.log"
 ID=$($C $U/api/state | python3 -c 'import json,sys;print(json.load(sys.stdin)["nodes"][0]["id"])')
 $C -X POST $U/api/nodes/$ID/settings -d '{"exec_enabled":true}' >/dev/null
 $C -X POST $U/api/nodes/$ID/load -d '{"name":"tiny-test","ctx":4096}' >/dev/null   # also installs the stub runtime
 grep -q "model tiny-test loaded" node.log 2>/dev/null || for i in $(seq 1 30); do grep -q "model tiny-test loaded" node.log && break; sleep 1; done
+grep -q "model tiny-test loaded" node.log || fail "the fake model did not load; see $RUN/node.log"
 echo "controller: $U   password: $PW   (pw.txt)"
 echo "try: python3 testing/e2e/flow.py dark   (OUTPOST_E2E_DIR=$RUN)"

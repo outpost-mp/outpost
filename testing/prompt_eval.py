@@ -45,13 +45,14 @@ import json
 import os
 import re
 import socket
-import ssl
 import statistics
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from lab_tls import PinnedContext
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPTS = os.path.join(HERE, "prompts")
@@ -463,9 +464,7 @@ def setup():
     if u.scheme not in ("http", "https") or not u.hostname:
         print("OUTPOST_LAB_URL must start with http:// or https:// and name the controller.", file=sys.stderr)
         sys.exit(2)
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx = PinnedContext()
     fp = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
     if u.scheme == "https" and (fp or os.environ.get("OUTPOST_LAB_INSECURE") != "1"):
         with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
@@ -479,6 +478,7 @@ def setup():
         if got != fp:
             print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
             sys.exit(2)
+        ctx.pin = fp
     return base, need("OUTPOST_LAB_TOKEN"), ctx
 
 

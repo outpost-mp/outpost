@@ -1,4 +1,5 @@
-# Send a note while the planner is working: the pass restarts with the note.
+# Send a note while the planner is working: the pass restarts with the note, and the plan follows it (the Claude stub
+# writes 20 s on this request unless the note is in it, and says in the plan's note that it read it).
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
@@ -26,14 +27,18 @@ async def main():
         await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI, slow plan.")
         await pg.click("#chat-send")
         await wait_status(pg, ["Planning"])
-        await pg.wait_for_timeout(1500)
+        await pg.wait_for_function("() => { const t = document.getElementById('tm-text'); return t && !t.disabled && t.offsetParent; }")
         await pg.fill("#tm-text", "Keep the counts in SQLite.")
         await pg.screenshot(path=E + "chat/steer-typing.png")
         await pg.click("#tm-send")
         await pg.wait_for_timeout(1200)
         await pg.screenshot(path=E + "chat/steer-sent.png")
         await wait_status(pg, ["Plan ready"])
+        t = await pg.evaluate("fetch('/api/tasks').then(r => r.json()).then(ts => ts.sort((a, b) => b.created < a.created ? -1 : 1)[0].id).then(id => fetch('/api/tasks/' + id)).then(r => r.json())")  # the newest task
+        assert any("Keep the counts in SQLite." in (m.get("text") or "") for m in t["messages"]), "the note is not in the task's messages"
+        assert "kept in SQLite, as you asked" in await pg.inner_text("body"), "the plan does not follow the note"
         await pg.screenshot(path=E + "chat/steer-plan.png")
-        print("page errors:", errors or "none")
         await b.close()
+        assert not errors, errors
+        print("steer ok")
 asyncio.run(main())

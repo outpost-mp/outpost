@@ -41,6 +41,9 @@ async def main():
         await pg.fill("#tm-text", "Keep the CLI output sorted alphabetically.")
         await pg.press("#tm-text", "Enter")
         await pg.wait_for_timeout(2500)
+        tid = await pg.evaluate("fetch('/api/tasks').then(r => r.json()).then(ts => ts.sort((a, b) => b.created < a.created ? -1 : 1)[0].id)")  # the newest task
+        notes = [m.get("text") or "" for m in (await pg.evaluate("(id) => fetch('/api/tasks/' + id).then(r => r.json())", tid))["messages"]]
+        assert any("sorted alphabetically" in n for n in notes), f"the note sent while working is not in the task: {notes}"
         await pg.screenshot(path=E + f"chat/4-working-{scheme}.png")
         await wait_status(pg, ["Done"], 180)
         await pg.wait_for_timeout(1500)
@@ -54,6 +57,7 @@ async def main():
         await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/6-followup-{scheme}.png", full_page=False)
         print("task url:", pg.url)
-        print("page errors:", errors)
         await b.close()
+        assert not errors, errors
+        print("flow ok")
 asyncio.run(main())

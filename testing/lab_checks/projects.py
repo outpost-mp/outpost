@@ -30,7 +30,7 @@ def files(x):
 def artifacts(x):
     pid = _project(x)
     r = x.ok("GET", f"/api/projects/{pid}/artifacts")
-    assert r is not None
+    assert not r.get("files") and r.get("bytes") == 0, f"a new project has no artifacts: {r}"
 
 
 @check("project.instructions", "write")
@@ -48,8 +48,12 @@ def conversation(x):
     x.ok("POST", f"/api/projects/{pid}/file", {"path": "notes.txt", "content": "The lab password word is pelican.\n"})
     cid = x.ok("POST", "/api/chats", {"text": "What does notes.txt say?", "node": "auto", "project_id": pid})["id"]
     x.later(lambda: x.call("DELETE", f"/api/chats/{cid}"), "delete chat")
-    x.wait("the project conversation's answer",
+    c = x.wait("the project conversation's answer",
            lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= 2 else None)(x.ok("GET", f"/api/chats/{cid}")), 240)
+    last = c["messages"][-1]
+    assert last.get("role") == "assistant" and not last.get("error"), f"the answer failed: {last.get('error') or last.get('role')}"
+    if "pelican" not in (last.get("text") or "").lower():  # a small model may miss it: reported, as answers are in this tier
+        x.lab.say("warn", f"  the answer does not name the word in notes.txt: {(last.get('text') or '')[:120]!r}")
 
 
 @check("task.saved-and-chains", "write")
