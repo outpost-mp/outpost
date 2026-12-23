@@ -107,7 +107,7 @@ func (c *Controller) runTune(id string, req TuneArgs, run *tuneRun) {
 	if err != nil {
 		run.State, run.Error = "failed", explainErr(err)
 		if errors.Is(err, errOldNode) {
-			run.Error = "the node did not answer in time; it may need an Outpost update"
+			run.Error = "this node runs an older Outpost that cannot do this: update it first"
 		}
 		return
 	}

@@ -29,7 +29,7 @@ func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
 		defer projectStashMu.Unlock()
 	}
 	p.mu.Lock()
-	id := p.StashID
+	id, name := p.StashID, p.Name
 	p.mu.Unlock()
 	if s := c.stashGet(id); s != nil {
 		return s, nil
@@ -37,7 +37,7 @@ func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
 	if !create {
 		return nil, nil
 	}
-	s, err := c.stashCreate(p.Owner, p.Name, "Documents for the project "+p.Name, p.ID)
+	s, err := c.stashCreate(p.Owner, name, "Documents for the project "+name, p.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (c *Controller) stashContext(ctx context.Context, t *Task) string {
 		return ""
 	}
 	s, _ := c.projectStash(p, false)
-	if s == nil || s.passageCount() == 0 {
+	if !s.hasPassages() {
 		return ""
 	}
 	if t.cloudPlanner() {
@@ -124,7 +124,7 @@ func (c *Controller) docsToolOn(t *Task, node string) bool {
 		return false
 	}
 	s, _ := c.projectStash(p, false)
-	return s != nil && s.passageCount() > 0
+	return s.hasPassages()
 }
 
 // withDocsTool adds search_docs to an agent's tools when docsToolOn allows it.
@@ -148,7 +148,7 @@ func (c *Controller) searchProjectDocs(ctx context.Context, t *Task, query strin
 		return "no project documents"
 	}
 	s, _ := c.projectStash(p, false)
-	if s == nil || s.passageCount() == 0 {
+	if !s.hasPassages() {
 		return "no project documents"
 	}
 	hits, _, err := c.stashSearch(ctx, []string{s.ID}, clip(query, 500), stashTaskK)

@@ -125,7 +125,10 @@ async function chatServerCommand(name, arg) {
     await post(`/api/chats/${chatCur.id}/command`, { text });
     await chatLoad(chatCur.id);
     if (chatProject) chatListChanged();
-  } catch (e) { toast(e.message); }
+  } catch (e) { // refused, for example while another command runs: what was typed goes back in the box
+    toast(e.message);
+    if (!$('chat-text').value) $('chat-text').value = text;
+  }
 }
 chatCommand('status', 'Nodes, loaded models, running tasks', (a) => chatServerCommand('status', a));
 chatCommand('models', 'Library models and where each is loaded', (a) => chatServerCommand('models', a));

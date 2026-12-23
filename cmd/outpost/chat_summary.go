@@ -84,7 +84,7 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 		if sum != "" && count > 0 && count <= len(covered) && summaryKey(covered[:count]) == have {
 			prev, add = sum, covered[count:] // only the messages cut since the last summary
 		}
-		sctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
 		defer cancel()
 		spec := InferenceSpec{Messages: []ChatMessage{
 			{Role: "system", Content: summarySystem},

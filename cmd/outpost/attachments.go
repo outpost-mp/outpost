@@ -134,14 +134,14 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			return fmt.Errorf("%s is larger than 1 MB; put big files in a .zip", f.Name)
 		}
 	}
-	used := map[string]bool{}
+	used := map[string]bool{} // by the name of the stored file: a document's text is kept as name.txt
 	for i, f := range files {
 		if d, ok := docs[i]; ok {
 			name := f.Name
-			for n := 2; used[name]; n++ {
+			for n := 2; used[name+".txt"]; n++ {
 				name = fmt.Sprintf("%d-%s", n, f.Name)
 			}
-			used[name] = true
+			used[name+".txt"] = true
 			dir := filepath.Join(t.dir, "attachments")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err

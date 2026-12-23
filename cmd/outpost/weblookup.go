@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -62,9 +63,26 @@ func blockedIP(ip net.IP) bool {
 		if ip4[0] == 0 || ip4[0] >= 240 { // "this network", reserved, broadcast
 			return true
 		}
+	} else if in := carriedIPv4(ip); in != nil {
+		return blockedIP(in)
+	} else if bytes.HasPrefix(ip, []byte{0, 0x64, 0xff, 0x9b, 0, 1}) { // 64:ff9b:1::/48, local NAT64: internal by definition
+		return true
 	}
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
 		ip.IsMulticast() || ip.IsUnspecified() || ip.IsInterfaceLocalMulticast()
+}
+
+// carriedIPv4 is the IPv4 address inside an IPv6 address that a network may send on to it: NAT64 (64:ff9b::/96) and
+// 6to4 (2002::/16). nil for every other address.
+func carriedIPv4(ip net.IP) net.IP {
+	switch {
+	case len(ip) != net.IPv6len:
+	case bytes.HasPrefix(ip, []byte{0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}):
+		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	case bytes.HasPrefix(ip, []byte{0x20, 0x02}):
+		return net.IPv4(ip[2], ip[3], ip[4], ip[5])
+	}
+	return nil
 }
 
 var errBlockedAddr = errors.New("address is internal and web lookups of internal addresses are off (Settings)")
@@ -132,11 +150,7 @@ func fetchPageText(ctx context.Context, raw string, allowPrivate bool) (string, 
 	}
 	text = strings.TrimSpace(text)
 	if len(text) > webMaxText {
-		text = text[:webMaxText]
-		for len(text) > 0 && text[len(text)-1]&0xC0 == 0x80 { // do not cut a UTF-8 sequence
-			text = text[:len(text)-1]
-		}
-		text += "\n[…cut]"
+		text = strings.ToValidUTF8(text[:webMaxText], "") + "\n[…cut]" // not half a character
 	}
 	return text, nil
 }

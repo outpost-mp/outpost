@@ -102,11 +102,11 @@ func TestAskLogTailRoundTrip(t *testing.T) {
 	}
 }
 
-func TestAskOldNodeTimesOut(t *testing.T) {
+func TestAskTimesOut(t *testing.T) {
 	c := &Controller{conns: map[string]*nodeConn{}}
 	c.conns["old"] = fakeNodeServer(t, c, nil, false)
-	if err := c.ask("old", "log.tail", LogTailArgs{}, 200*time.Millisecond, nil); err != errOldNode {
-		t.Fatalf("err = %v, want errOldNode", err)
+	if err := c.ask("old", "log.tail", LogTailArgs{}, 200*time.Millisecond, nil); err != errAskTimeout {
+		t.Fatalf("err = %v, want errAskTimeout", err)
 	}
 }
 

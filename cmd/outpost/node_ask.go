@@ -44,6 +44,8 @@ type LogTail struct {
 	Note   string `json:"note,omitempty"` // e.g. "no tray on this node"
 }
 
+var errAskTimeout = errors.New("the node did not answer in time: it may be busy or have lost its connection, so try again in a moment")
+
 var errOldNode = errors.New("this node runs an older Outpost that cannot send its logs; update it first")
 
 // ---- controller side ----
@@ -98,7 +100,7 @@ func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, o
 		}
 		return nil
 	case <-time.After(timeout):
-		return errOldNode
+		return errAskTimeout
 	}
 }
 

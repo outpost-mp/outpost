@@ -13,7 +13,7 @@ const (
 	stashChunkDefault   = 800  // characters per passage
 	stashOverlapDefault = 120  // characters repeated at the start of the next passage
 	stashChunkMin       = 300  // limits for the Advanced settings
-	stashChunkMax       = 2400 // about 600 tokens: well inside the embedding window
+	stashChunkMax       = 2400 // about 600 tokens in English, inside the embedding window; Embed cuts what is not (clipForEmbed)
 )
 
 // pageMarkRe is the "[page N]" line the PDF reader writes before each page.

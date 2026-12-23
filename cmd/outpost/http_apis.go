@@ -451,7 +451,7 @@ func (c *Controller) apiClient(a *HTTPAPI, base *url.URL, header string, follow,
 			}
 		}
 		for _, ip := range ips {
-			if ip.IsLoopback() && !internal || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || blockedIP(ip) && !internal {
+			if ip.IsLoopback() && !internal || ipNever(ip) || blockedIP(ip) && !internal {
 				return nil, errAPIRedirectAddr
 			}
 		}

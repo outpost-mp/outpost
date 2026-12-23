@@ -189,12 +189,15 @@ func (c *Controller) loadTemplates() {
 		return
 	}
 	now := time.Now()
+	c.mu.Lock()
+	allPaused := c.settings.SchedulesPaused
+	c.mu.Unlock()
 	for _, t := range list {
 		if t.Schedule == nil || t.Schedule.check() != nil {
 			t.Schedule, t.NextRun = nil, nil
 			continue
 		}
-		if t.NextRun != nil && !t.NextRun.After(now) {
+		if t.NextRun != nil && !t.NextRun.After(now) && t.Paused == nil && !allPaused { // a paused one missed nothing
 			if now.Sub(*t.NextRun) <= catchUpWindow {
 				t.lateFrom = *t.NextRun // runDue starts it at once and says it is late
 				continue
@@ -410,7 +413,13 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	if len(c.templates) >= maxTemplates {
+	mine := 0
+	for _, o := range c.templates {
+		if owns(t.Owner, o.Owner) {
+			mine++
+		}
+	}
+	if mine >= maxTemplates {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("at most %d saved tasks; delete one first", maxTemplates)})
 		return
@@ -530,7 +539,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 			cp.Paused = nil
 			if cp.Schedule != nil { // resume from now: what was paused is not made up
 				n := cp.Schedule.next(time.Now())
-				cp.NextRun = &n
+				cp.NextRun, cp.lateFrom = &n, time.Time{}
 			}
 		}
 	}
@@ -538,6 +547,9 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 	if t := c.templateLocked(cp.ID); t != nil {
 		// Runs started while this edit was checked (a schedule, a chain or an event trigger) stay recorded.
 		cp.Runs, cp.LastRun, cp.LastTask, cp.LastNote = t.Runs, t.LastRun, t.LastTask, t.LastNote
+		if req.Schedule == nil && req.Paused == nil { // and a run that came due meanwhile is not started again
+			cp.Schedule, cp.Paused, cp.NextRun, cp.lateFrom = t.Schedule, t.Paused, t.NextRun, t.lateFrom
+		}
 		*t = cp
 		c.saveTemplatesLocked()
 	}

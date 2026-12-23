@@ -77,6 +77,11 @@ func (x *captureIDs) list() []string {
 	return append([]string(nil), x.ids...)
 }
 
+// withoutCapture is for a chat answer's side calls (its summary, the memory question), which are never kept.
+func withoutCapture(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captureCtxKey{}, (*captureIDs)(nil))
+}
+
 // recordCapture keeps one finished (or failed) call when captures are on.
 func (c *Controller) recordCapture(ctx context.Context, node, label string, spec InferenceSpec, out *InferenceOutput, callErr error) {
 	ids, ok := ctx.Value(captureCtxKey{}).(*captureIDs)
@@ -106,7 +111,14 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 	if len(specJSON) > captureMaxBytes*3/4 {
 		// Too long to keep whole: keep it as a quoted, shortened string so it is still valid JSON, and leave
 		// a quarter of the room for the reply.
-		short, _ := json.Marshal(string(specJSON[:captureMaxBytes*3/4]))
+		// Quoting writes every quote and backslash twice, so the text is cut again until the quoted form fits.
+		const most = captureMaxBytes * 3 / 4
+		cut := specJSON[:most]
+		short, _ := json.Marshal(string(cut))
+		for len(short) > most {
+			cut = cut[:len(cut)*9/10]
+			short, _ = json.Marshal(string(cut))
+		}
 		cp.Request, cp.Cut = short, true
 	}
 	if out != nil {

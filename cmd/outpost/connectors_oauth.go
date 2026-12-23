@@ -124,6 +124,9 @@ const (
 )
 
 func ipNever(ip net.IP) bool {
+	if in := carriedIPv4(ip); in != nil {
+		return ipNever(in)
+	}
 	if ip4 := ip.To4(); ip4 != nil && (ip4[0] == 0 || ip4[0] >= 240) {
 		return true
 	}
