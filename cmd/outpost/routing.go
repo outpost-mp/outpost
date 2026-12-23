@@ -239,10 +239,13 @@ func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Dur
 
 // pickReviewer chooses a reviewer among the free nodes other than the writer:
 // one at least as strong as the writer when there is one (the fastest of them),
-// otherwise the best free node.
+// otherwise the best free node that may review it.
 func pickReviewer(writer nodeScore, free []nodeScore) string {
-	var strong []nodeScore
+	var strong, may []nodeScore
 	for _, n := range free {
+		if mayReview(writer, n) {
+			may = append(may, n)
+		}
 		if n.Tier >= writer.Tier {
 			strong = append(strong, n)
 		}
@@ -255,8 +258,12 @@ func pickReviewer(writer nodeScore, free []nodeScore) string {
 			return a.ID < b.ID
 		})
 	}
-	return bestOf(free, betterNode)
+	return bestOf(may, betterNode)
 }
+
+// mayReview keeps a small model from reviewing a large one's work. On the lab a 0.5b model "reviewed" what a 35b had
+// written: in 8 of 9 tasks it gave an unusable answer, and one it does give replaces the better version.
+func mayReview(writer, reviewer nodeScore) bool { return reviewer.Tier >= writer.Tier-1 }
 
 // scoreNodes describes the given workers for routing.
 func (c *Controller) scoreNodes(ids []string) []nodeScore {

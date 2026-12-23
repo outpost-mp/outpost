@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -372,5 +373,37 @@ func TestShotProxyArgLimitsHosts(t *testing.T) {
 	}
 	if !strings.Contains(appShotScript, `"$4"`) {
 		t.Error("the app screenshot script does not pass the proxy flag")
+	}
+}
+
+// Chromium's socket in TMPDIR may not have a path over about 100 characters, and a job folder's often is.
+func TestScreenshotsUseAShortTempFolder(t *testing.T) {
+	if st, err := os.Stat("/dev/shm"); runtime.GOOS != "linux" || err != nil || !st.IsDir() {
+		t.Skip("needs /dev/shm")
+	}
+	run := func(tmp string) string {
+		argv := shotArgv([]string{"/bin/sh", "-c", `echo "$TMPDIR"; test -d "$TMPDIR" && echo "$0"; exit 3`, "a b"})
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != 3 {
+			t.Fatalf("exit code lost: %v %s", err, out)
+		}
+		return string(out)
+	}
+	short := t.TempDir()[:4]
+	if got := run(short); got != short+"\na b\n" {
+		t.Errorf("a short one stays: %q", got)
+	}
+	got := run("/tmp/" + strings.Repeat("x", 80))
+	dir, _, _ := strings.Cut(got, "\n")
+	if !strings.HasPrefix(dir, "/dev/shm/ob") || !strings.HasSuffix(got, "\na b\n") {
+		t.Fatalf("got %q", got)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Errorf("%s was left behind", dir)
+	}
+	if a := shotArgv([]string{`C:\chrome.exe`, "x"}); a[0] != `C:\chrome.exe` {
+		t.Errorf("no sh on Windows: %v", a)
 	}
 }
