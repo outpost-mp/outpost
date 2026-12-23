@@ -1,0 +1,7 @@
+---
+title: Weekly UI review, Dec 23 (tight fits and wording)
+status: Built; Chromium, WebKit and Firefox on the e2e rig with 25 simulated nodes; untested on a real phone, real Safari and the real cluster
+size: S
+e2e: tightfit.py
+---
+A walk of every page, Settings section and dialog at 1280 and 390 px, light and dark, with 25 simulated nodes. Fixed, all in the last block of `web/style.css` unless named: on a 1280 px window the Models library pushed **Load on…** and the ⋯ menu past its edge once many nodes held a model (the Last used column had taken their room); the six Usage cards broke into five and one; the name of a task in the pane beside its chat shrank to one letter (the cost meter's bar and cap now give way, and stay in its tooltip); command palette rows with a note were taller than the others; menus and times inside a labeled pill had a second border; four sentences ended in "…" with no way to read the rest (Electricity, the node charts, image models, Settings view of Nodes); cards touched the line above them on Projects and New 3D model. On a phone, **Add node** and an answer's **Branch** sat alone on a second row, node details badges ran under the arrows and Recent jobs was cut off. Wording: "node card" is "the node's details" everywhere (a banned word in `web_terms_test.go` now), the Security page is titled **Security and tokens** like its link, **Edit first in New task** is **Edit in a chat first** (there is no New task page), and the empty Scheduled page follows the other empty pages.

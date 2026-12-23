@@ -2769,3 +2769,34 @@ details.cn-add > summary::-webkit-details-marker { display: none; }
 .cl-row .cl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cl-row .cl-meta { text-align: right; }
 td.mlu { white-space: nowrap; }
+/* ---- Weekly UI review (2026-12-23) ---- */
+/* Models library on a 1280 px window: the row buttons stay in view when many nodes hold a model */
+details.holders summary { white-space: nowrap; }
+@media (min-width: 861px) and (max-width: 1360px) { #models-list td:first-child { min-width: 200px; } #models-list td.mlu { white-space: normal; min-width: 100px; } }
+/* Usage: six cards are two rows of three on a window too narrow for one row, not five and one */
+@media (min-width: 861px) and (max-width: 1400px) { #sp-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(3, 1fr); } }
+/* Command palette: a row with a note at its end is as tall as one without */
+.pal-item .sub { margin: 0; }
+/* A menu or a time in a labeled pill: the pill is the border */
+.chip-input select, .chip-input input[type=time] { width: auto; border: 0; background: transparent; padding: 1px 4px; font-size: 12.5px; }
+/* Sentences that were cut off with "…" and could not be read in full */
+#sp-energy-body .sub, .hist-box > .sub, .gen-model .sub, .nst-note.sub { white-space: normal; }
+/* Room between a page's intro or status line and the card under it */
+section[data-page="projects"] > .hint { margin-bottom: 12px; }
+#cad-note > .card { margin-top: 12px; }
+/* The ＋ menu: icons share one column, so the words line up */
+.plus-menu button > span[aria-hidden]:first-child { flex: none; width: 16px; text-align: center; }
+@media (max-width: 640px) {
+  /* Nodes: the three heading buttons share one row */
+  section[data-page="nodes"] > .page-head { column-gap: 6px; }
+  section[data-page="nodes"] > .page-head > button { padding-left: 8px; padding-right: 8px; font-size: 13px; }
+  /* Node details: the name's badges wrap instead of running under the arrows */
+  .nd-title { flex-wrap: wrap; row-gap: 2px; }
+  /* Nodes: the summary's longest label and all four Recent jobs columns fit */
+  .nsum > div { padding-left: 7px; padding-right: 7px; }
+  #jobs th, #jobs td { padding-left: 6px; padding-right: 6px; }
+  #jobs td.cmd { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+}
+/* A task in a narrow pane: its name keeps room; the cost stays and the meter and the cap give way (both are in its tooltip) */
+.chat-wrap.pane-task .page-task.in-pane .task-bar { container: taskbar / inline-size; }
+@container taskbar (max-width: 700px) { .task-bar-tools .spend-bar, .task-bar-tools .spend-cap { display: none; } }

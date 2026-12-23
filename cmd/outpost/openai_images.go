@@ -57,7 +57,7 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if !session {
 			if scope != "" && scope != "images" {
-				oaiError(w, 403, "invalid_request_error", "this token is chat only; make one with picture access under Settings → Security and tokens")
+				oaiError(w, 403, "invalid_request_error", "this token is chat only; make one with Chat and images access under Settings → Security and tokens")
 				return
 			}
 			if !c.imageAPIOn() {

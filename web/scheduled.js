@@ -194,7 +194,7 @@ function renderScheduled() {
   setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
   const sched = list.filter(startsOnOwn), plain = list.filter((t) => !startsOnOwn(t));
   let h = '';
-  if (!list.length) h = `<div class="card empty-card"><p>No saved tasks yet. Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
+  if (!list.length) h = `<div class="card sh-empty"><p><b>No saved tasks yet</b></p><p class="sub wrap">Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
   else {
     h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved task below, or open it and add a trigger.</p>`;
     if (plain.length) h += `<div class="section-head sc-group"><h2>Saved, not scheduled</h2></div><div class="card sc-list">${plain.map(scRow).join('')}</div>`;
@@ -209,7 +209,7 @@ function openScMenu(id, btn) {
   scMenuFor = id; scMenuBack = btn;
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-act="${act}" data-id="${esc(id)}" ${extra}>${text}</button>`;
   const m = $('sc-ctx');
-  m.innerHTML = [item('sc-edit', 'Edit request…'), item('tpl-sched', t.schedule ? 'Edit schedule…' : 'Schedule…'), item('sc-use', 'Edit first in New task'), item('sc-dup', 'Duplicate'),
+  m.innerHTML = [item('sc-edit', 'Edit request…'), item('tpl-sched', t.schedule ? 'Edit schedule…' : 'Schedule…'), item('sc-use', 'Edit in a chat first'), item('sc-dup', 'Duplicate'),
     t.schedule ? item('sc-unsched', 'Remove schedule') : '', '<hr>', item('tpl-del', 'Delete…', 'class="danger"')].join('');
   m.setAttribute('aria-label', `Actions for ${t.name}`);
   const r = btn.getBoundingClientRect();
