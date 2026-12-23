@@ -15,6 +15,7 @@ stop() {
   for f in node ctl; do
     if [ -s "$RUN/$f.pid" ]; then
       p=$(cat "$RUN/$f.pid")
+      pkill -TERM -P "$p" 2>/dev/null || true # its model server: a node stopped by a signal leaves it running
       kill "$p" 2>/dev/null || true
       # two model servers at once do not fit in memory: wait for this one to be gone
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
@@ -66,6 +67,6 @@ $C -X POST $U/api/nodes/$ID/load -d "{\"name\":\"grade-model\",\"ctx\":$CTX}"; e
 umask 077
 printf 'export OUTPOST_LAB_URL=%s OUTPOST_LAB_TOKEN=%s OUTPOST_LAB_INSECURE=1\n' "$U" "$API" >env.sh
 echo "waiting for the model..."
-for i in $(seq 1 300); do grep -q "model grade-model loaded" node.log && break; sleep 1; done
-grep -q "model grade-model loaded" node.log || { echo "the model did not load; see $RUN/node.log" >&2; exit 1; }
+for i in $(seq 1 300); do grep -q "model grade-model loaded\|load grade-model: llama-server stopped" node.log && break; sleep 1; done
+grep -q "model grade-model loaded" node.log || { echo "the model did not load; see $RUN/node.log" >&2; stop; exit 1; }
 echo "ready: $U   admin password: $PW"

@@ -24,6 +24,7 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *A node said it has Go, and its commands could not find it.* A node started from a shell reports tools from that shell's PATH, but a sandboxed command got only the standard one, so tests failed with "go: not found" and the fixer looked for Go instead of the bug. The folders of found tools that a command may read anyway (`/usr`, `/opt`, `/snap`) now end its PATH (`hostToolBins`).
 - *Ten minutes of the same two lines.* Asked again for a plan, the model wrote one shell command over and over inside an instruction, up to the 8,000 token limit. A task call whose last 5,000 characters are one repeated piece is now stopped and asked again, warmer and with that reason (`tasks_repeat.go`); lists in the plan's JSON shape have limits.
 - *A new plan because two steps waited for each other.* A cycle, a wait for itself or for an unknown step is now taken out of the plan (`repairDeps`) instead of asking for all of it again.
+- *A program that does not compile, handed over as done.* When no usable plan comes and one agent does the whole request, nobody had written a test command, so nothing was run at the end. The usual one for the project now is (`usualTestCommand`), with fix rounds.
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
 **Untested:** Windows and macOS nodes as workers or for grading.

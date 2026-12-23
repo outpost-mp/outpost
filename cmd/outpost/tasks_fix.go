@@ -4,6 +4,7 @@ package main
 // Split out of tasks.go; see that file for the task model and overview.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -257,6 +258,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 // the check. fmtCmd is the check, "" when there is none.
 func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd string) {
 	cmd = strings.TrimSpace(plan.TestCommand)
+	if cmd == "" && plan.Fallback {
+		cmd = firstNonEmpty(strings.TrimSpace(c.projectTestCommand(t)), usualTestCommand(t.repoDir()))
+	}
 	fmtCmd = strings.TrimSpace(c.projectFormatCommand(t))
 	if fmtCmd == "" {
 		return cmd, ""
@@ -265,6 +269,38 @@ func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd stri
 		return fmtCmd, fmtCmd
 	}
 	return fmtCmd + " && " + cmd, fmtCmd
+}
+
+// usualTestCommand is how a project of this kind is normally tested, "" when that is not clear. It is for the plan the
+// controller makes itself after the planner failed: nobody wrote a test command there, and without one a program that
+// does not even compile was handed over as done.
+func usualTestCommand(repo string) string {
+	has := map[string]bool{}
+	py := ""
+	for _, f := range listRepo(repo) {
+		has[f.Path] = true
+		if !strings.HasSuffix(f.Path, ".py") || !isTestFilePath(f.Path) {
+			continue
+		}
+		// pytest is not everywhere, and unittest finds nothing in tests written for it
+		if b, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path))); err != nil || !bytes.Contains(b, []byte("unittest")) {
+			continue
+		}
+		if strings.HasPrefix(f.Path, "tests/") {
+			py = "python3 -m unittest discover -s tests"
+		} else if py == "" {
+			py = "python3 -m unittest discover"
+		}
+	}
+	switch {
+	case has["go.mod"] && !hasTestFiles(repo):
+		return "go vet ./..." // at least it compiles
+	case has["go.mod"]:
+		return "go vet ./... && go test ./..."
+	case has["Cargo.toml"]:
+		return "cargo test"
+	}
+	return py
 }
 
 // withFormatNote adds a line to the test command shown to the fix prompts that says what the check is.
