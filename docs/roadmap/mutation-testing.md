@@ -1,6 +1,6 @@
 ---
 title: Mutation testing, and tests for what it found
-status: Built (this PR); runs on the build machine only
+status: Built; runs on the build machine only
 size: L
 release: 1.5
 manual: Go unit tests, and a tool that is run by hand (testing/mutate); nothing here needs the cluster
@@ -21,4 +21,26 @@ New tests, by what would have gone wrong unseen:
 
 One bug was found and fixed: the time a share link was last opened was written to disk one view late, so after a restart a link opened once showed as never used (`shareLookup` in `taskshare.go`). One loop of the pool keeper was split into `poolKeeperPass` so that a test can call it; its behaviour is the same.
 
-Not covered: most of what is still unnoticed is outside the risky areas (document readers, model tuning, the command line client, texts and sort orders), and the code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.
+## Second round
+
+The second round (also December 2026) went through what the first one left: document readers, model tuning and the start-up of llama.cpp and vLLM, the command line client, saving and restoring chat caches on a node, SSH servers, and how the controller loads a model on a node.
+
+- **Loading a model** (`model_load_gaps_test.go`): what is told to which node and in which order, copies and downloads that fail, refusals that must leave the running model alone.
+- **Chat caches on a node** (`chat_cache_gaps_test.go`): when a cache is saved, restored, refused and deleted, damaged or foreign files, the disk limit.
+- **SSH servers** (`ssh_gaps_test.go`): the host key check, who may run what, time limits, cut output.
+- **Start-up, crashes, vLLM and tuning** (`node_start_gaps_test.go`, `model_control_gaps_test.go`): the command line llama.cpp gets, falling back after a failed start, a crashed model server, tuning that keeps or drops a setting, trials of a new llama.cpp build.
+- **Document readers** (`document_gaps_test.go`): text in the right cell, row and order, for Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, email and PDF files made in the test.
+- **Command line client** (`cli_gaps_test.go`): exit codes for every way a wait or a command can end, refusals never pass as success, the right node and model, whole downloads, the remembered certificate.
+
+Bugs found and fixed:
+
+- An email whose text is HTML lost all of it when a mailing list had added a plain-text footer, or when its plain-text part was empty.
+- In Word 97-2003 files, the result of a field inside another field's code showed up as text.
+- In Excel files, the phonetic reading of a Japanese cell was glued to its text.
+- `outpost models load` of the same model again dropped the "split across GPUs" setting that it says it reuses.
+- When the controller's certificate had changed, the command line client advised `outpost repin`, which is for nodes, and `--trust`, which does not help there. It now says what to do.
+- Unpacking files with the command line client ignored an error on closing a file (a full disk or a lost network drive can show up only there).
+
+Known and not fixed: text from PDF files (`docextract_pdf.go`) joins the last word of a line to the first of the next in files from many programs, joins table cells, and reads pages printed by Chrome from the bottom up; an empty cell in a Word 97-2003 table ends the row early.
+
+Not covered: what is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.
