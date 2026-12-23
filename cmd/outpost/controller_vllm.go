@@ -460,7 +460,10 @@ func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (sta
 		AutoMap map[string]any `json:"auto_map"`
 		MaxPos  int            `json:"max_position_embeddings"`
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil { // the connection ended first, which says nothing about the repo
+		return 0, 0, fmt.Errorf("%s: %w", srcName(base), err)
+	}
 	if json.Unmarshal(b, &cfg) != nil {
 		return 0, 0, fmt.Errorf("%s: its config.json could not be read, so vLLM cannot serve it: pick another repo", repo)
 	}
