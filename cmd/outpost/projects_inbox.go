@@ -97,7 +97,7 @@ func (c *Controller) handleTaskStartProject(w http.ResponseWriter, r *http.Reque
 		fail(500, err)
 		return
 	}
-	if err := copyTree(src, p.repoDir()); err != nil {
+	if err := copyProjectFiles(src, p.repoDir()); err != nil {
 		fail(500, err)
 		return
 	}

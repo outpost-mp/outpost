@@ -203,17 +203,18 @@ func (c *Controller) handleTaskModelPlan(w http.ResponseWriter, r *http.Request)
 
 // prepareTaskModels loads the chosen models before the task's work starts.
 // It does nothing unless the task asked for it, and nothing again on a resume
-// (the swaps are saved with the task).
+// (the swaps are saved with the task). A run after the previous models were put
+// back (Try again, Redo, Re-run) loads them again.
 func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	t.mu.Lock()
-	want := t.AutoModels && t.ModelSwaps == nil
+	want := t.AutoModels && (t.ModelSwaps == nil || t.SwapsOver)
 	t.mu.Unlock()
 	if !want {
 		return
 	}
 	swaps, _ := c.taskModelPlan(t)
 	t.mu.Lock()
-	t.ModelSwaps = append([]ModelSwap{}, swaps...)
+	t.ModelSwaps, t.SwapsOver = append([]ModelSwap{}, swaps...), false
 	t.saveLocked()
 	t.mu.Unlock()
 	if len(swaps) == 0 {
@@ -251,6 +252,16 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	wg.Wait()
 }
 
+// swapsOver reports whether no model is on a node for the task any more.
+func swapsOver(swaps []ModelSwap) bool {
+	for _, s := range swaps {
+		if s.State != "restored" && s.State != "kept" && s.State != "failed" {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Controller) setSwapState(t *Task, i int, state, errText string) {
 	t.mu.Lock()
 	if i < len(t.ModelSwaps) {
@@ -266,12 +277,23 @@ func (c *Controller) setSwapState(t *Task, i int, state, errText string) {
 func (c *Controller) restoreTaskModels(t *Task) {
 	t.mu.Lock()
 	if !t.AutoModels || t.KeepModels || len(t.ModelSwaps) == 0 {
+		t.SwapsOver = swapsOver(t.ModelSwaps)
 		t.mu.Unlock()
 		return
 	}
 	swaps := append([]ModelSwap(nil), t.ModelSwaps...)
 	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.SwapsOver = swapsOver(t.ModelSwaps)
+		t.saveLocked()
+		t.mu.Unlock()
+	}()
 	for i, s := range swaps {
+		if s.State == "loading" { // the task was stopped meanwhile
+			c.setSwapState(t, i, "failed", "stopped while it was loading")
+			continue
+		}
 		if s.State != "loaded" {
 			continue
 		}
@@ -487,9 +509,9 @@ func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
 		time.Sleep(2 * time.Second) // let a cancel mark the task cancelled first
 	}
 	t.mu.Lock()
-	st := t.Status
+	over := taskEnded(t.Status) || t.deleted // a deleted task keeps the status it had
 	t.mu.Unlock()
-	if taskEnded(st) {
+	if over {
 		go c.restoreTaskModels(t)
 	}
 }

@@ -58,6 +58,9 @@ func (t *Task) saveBonRecord(rec *bonRecord) error {
 	if err != nil {
 		return err
 	}
+	if t.isDeleted() {
+		return errTaskDeleted
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}

@@ -113,7 +113,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	st := t.subtask(sid)
+	st := t.subtaskIfAny(sid)
 	t.mu.Unlock()
 	switch {
 	case status != "done" && status != "failed" && status != "cancelled":

@@ -77,11 +77,19 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 	return nil
 }
 
-// applyFileOps runs the plan's renames, then its deletions. It can run again
-// on a resumed round: a rename whose source is gone and a deletion of a file
-// that is gone are skipped.
+// applyFileOps runs the plan's renames, then its deletions, once for each approval: when the same plan goes on
+// (Resume, Try again, Redo), a file that a fix or the person made again at one of those paths stays.
+// It can run again on a round that was stopped halfway: a rename whose source is gone and a deletion of a
+// file that is gone are skipped.
 func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 	if len(plan.Delete) == 0 && len(plan.Rename) == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	approved := t.Approved
+	done := approved != nil && t.FileOpsFor != nil && t.FileOpsFor.Equal(*approved)
+	t.mu.Unlock()
+	if done {
 		return nil
 	}
 	repo := t.repoDir()
@@ -107,6 +115,9 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 		}
 		if err := t.writeFile(r.To, string(b)); err != nil {
 			return fmt.Errorf("renaming %s: %w", r.From, err)
+		}
+		if st, err := os.Stat(from); err == nil {
+			_ = os.Chmod(to, st.Mode().Perm()) // a script stays executable
 		}
 		if err := t.removeFile(r.From); err != nil {
 			return fmt.Errorf("renaming %s: %w", r.From, err)
@@ -138,6 +149,8 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 	for _, r := range plan.Rename {
 		t.Touched = appendUnique(t.Touched, r.To)
 	}
+	t.FileOpsFor, t.FileOpsRound = approved, max(t.Round, 1)
+	t.saveLocked()
 	t.mu.Unlock()
 	return nil
 }
@@ -145,6 +158,7 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 // removeFile deletes a project file, keeping its content for the round so Undo
 // can put it back.
 func (t *Task) removeFile(rel string) error {
+	rel = shortRel(rel)
 	if err := t.snapshot(rel); err != nil {
 		return err
 	}

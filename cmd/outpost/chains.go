@@ -154,7 +154,7 @@ func (c *Controller) chainNext(t *Task) {
 	}
 	c.mu.Unlock()
 	if err != nil {
-		go c.deliverNotification("failed", "Task chain", "The next step did not start: "+err.Error(), "")
+		go c.deliverNotificationTo(owner, "failed", "Task chain", "The next step did not start: "+err.Error(), "")
 	}
 }
 

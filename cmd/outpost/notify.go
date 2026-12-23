@@ -17,7 +17,7 @@ import (
 // Notifications: a few events (question, plan ready, task done or failed,
 // spending cap pause, node offline for 5 minutes) go to ntfy and/or a webhook,
 // and are kept in a short in-memory list the browser polls to show desktop
-// notifications. Every notification links to the task.
+// notifications. A notification links to its task or to the page it is about, once the web address is known.
 
 // NotifySettings is stored inside Settings. An event missing from Events is on.
 type NotifySettings struct {
@@ -136,6 +136,16 @@ func (c *Controller) notifyNodeOffline(name, why string) {
 }
 
 func (c *Controller) deliverNotification(event, title, message, taskID string) {
+	owner := ""
+	if taskID != "" {
+		owner, _ = c.ownerOfItem("task", taskID)
+	}
+	c.deliverNotificationTo(owner, event, title, message, taskID)
+}
+
+// deliverNotificationTo is deliverNotification for something that belongs to one person ("" = the admin) and
+// has no task yet, such as a saved task that did not start.
+func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID string) {
 	c.mu.Lock()
 	ns := c.settings.Notify
 	enc := ns.NtfyTokenEnc
@@ -144,10 +154,6 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 		return
 	}
 	token, _ := c.decrypt(enc)
-	owner := ""
-	if taskID != "" {
-		owner, _ = c.ownerOfItem("task", taskID)
-	}
 	c.nt.mu.Lock()
 	base := strings.TrimRight(strings.TrimSpace(ns.PublicURL), "/")
 	if base == "" && c.nt.host != "" {

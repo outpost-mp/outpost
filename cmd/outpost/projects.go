@@ -19,9 +19,7 @@ package main
 // <task>/repo. A task whose project was deleted becomes unfiled on load. Deleting a project
 // deletes its tasks too (handleDeleteProject).
 //
-// Schema version 1. Later rows build on this: project instructions (1.1) will add an
-// Instructions field next to the defaults, and the large codebase index will live under
-// projects/<id>/ next to repo/.
+// Schema version 1. The large codebase index lives under projects/<id>/ next to repo/.
 
 import (
 	"context"
@@ -688,7 +686,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 		fail(err)
 		return
 	}
-	if err := copyTree(src, cp.repoDir()); err != nil {
+	if err := copyProjectFiles(src, cp.repoDir()); err != nil {
 		fail(err)
 		return
 	}

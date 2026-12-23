@@ -6,8 +6,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -19,6 +21,26 @@ var snapMu sync.Mutex
 
 type roundManifest struct {
 	Files map[string]string `json:"files"` // path -> "modified" | "added"
+	// Modes holds the permission bits of the changed files, so that Undo gives a script its executable bit
+	// back. Rounds kept by older versions have none.
+	Modes map[string]os.FileMode `json:"modes,omitempty"`
+}
+
+var errTaskDeleted = errors.New("the task was deleted")
+
+func (t *Task) isDeleted() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.deleted
+}
+
+// shortRel gives a path its shortest form, so that src//app.py and app.py/../src/app.py count as one file.
+// safeJoin still decides whether the path may be used.
+func shortRel(rel string) string {
+	if rel == "" {
+		return rel
+	}
+	return path.Clean(filepath.ToSlash(rel))
 }
 
 func (t *Task) roundsDir() string { return filepath.Join(t.dir, "rounds") }
@@ -39,9 +61,13 @@ func readManifest(dir string) roundManifest {
 // snapshot keeps the current content of rel the first time the current round
 // writes it.
 func (t *Task) snapshot(rel string) error {
+	rel = shortRel(rel)
 	t.mu.Lock()
-	n := t.Round
+	n, deleted := t.Round, t.deleted
 	t.mu.Unlock()
+	if deleted { // a late worker must not make the removed folder again
+		return errTaskDeleted
+	}
 	if n == 0 {
 		n = 1
 	}
@@ -67,6 +93,12 @@ func (t *Task) snapshot(rel string) error {
 			return err
 		}
 		m.Files[rel] = "modified"
+		if st, err := os.Stat(cur); err == nil {
+			if m.Modes == nil {
+				m.Modes = map[string]os.FileMode{}
+			}
+			m.Modes[rel] = st.Mode().Perm()
+		}
 	case os.IsNotExist(err):
 		m.Files[rel] = "added"
 	default:
@@ -81,6 +113,7 @@ func (t *Task) snapshot(rel string) error {
 
 // writeFile writes a project file, keeping its previous content for the round.
 func (t *Task) writeFile(rel, content string) error {
+	rel = shortRel(rel)
 	if err := t.snapshot(rel); err != nil {
 		return err
 	}
@@ -228,6 +261,11 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 
 // undoRound restores round n's files and removes its kept copy.
 func (t *Task) undoRound(n int) (int, error) {
+	t.mu.Lock()
+	if t.FileOpsRound == n {
+		t.FileOpsFor = nil // the plan's deletes and renames are undone too
+	}
+	t.mu.Unlock()
 	dir := t.roundDir(n)
 	snapMu.Lock()
 	defer snapMu.Unlock()
@@ -251,7 +289,14 @@ func (t *Task) undoRound(n int) (int, error) {
 			if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
 				return count, err
 			}
-			if err := os.WriteFile(cur, b, 0o600); err != nil {
+			mode, ok := m.Modes[p]
+			if !ok {
+				mode = 0o644
+				if st, err := os.Stat(cur); err == nil {
+					mode = st.Mode().Perm()
+				}
+			}
+			if err := writeFileAtomic(cur, b, mode); err != nil {
 				return count, err
 			}
 		}

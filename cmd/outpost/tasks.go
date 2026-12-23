@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	maxSubtasks     = 16
+	maxSubtasks     = 16 // the planner is asked for at most 12; a few more is not worth another call
 	workerAttempts  = 3
 	maxFixRounds    = 3
 	testTimeout     = 10 * time.Minute
@@ -193,6 +193,11 @@ type Task struct {
 	KeepModels bool        `json:"keep_models,omitempty"`
 	ModelCapGB float64     `json:"model_cap_gb,omitempty"` // download cap; 0 = defaultModelCapGB
 	ModelSwaps []ModelSwap `json:"model_swaps,omitempty"`
+	// SwapsOver: the task ended and none of ModelSwaps is on a node any more, so the next run picks again.
+	SwapsOver bool `json:"swaps_over,omitempty"`
+	// FileOpsFor is the approval (Approved) whose deletes and renames are done, in round FileOpsRound (fileops.go).
+	FileOpsFor   *time.Time `json:"file_ops_for,omitempty"`
+	FileOpsRound int        `json:"file_ops_round,omitempty"`
 	// Stalled: no sign of life for stallAfter (tasks_stalled.go); memory only.
 	Stalled   bool      `json:"-"`
 	stallNote time.Time // time of the stall warning event, so it is not counted as life
