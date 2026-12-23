@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // minGoMinor is the oldest Go 1.x that builds Outpost (see go.mod).
@@ -239,6 +242,24 @@ func pickGo(rels []goRelease, goos, goarch string) (*GoRec, error) {
 	return nil, fmt.Errorf("no stable Go 1.%d or newer for %s/%s", minGoMinor, goos, goarch)
 }
 
+// heldGoPath is the note about the Go archive the controller has for a platform (its version and checksum).
+func (c *Controller) heldGoPath(goos, goarch string) string {
+	return filepath.Join(c.toolchainDir("go"), "held-"+goos+"-"+goarch+".json")
+}
+
+// heldGo is the Go archive already on the controller, or nil: another node can have it while go.dev cannot be reached.
+func (c *Controller) heldGo(goos, goarch string) *GoRec {
+	b, err := os.ReadFile(c.heldGoPath(goos, goarch))
+	var rec GoRec
+	if err != nil || json.Unmarshal(b, &rec) != nil || !toolFileRe.MatchString(rec.Archive) || rec.SHA256 == "" {
+		return nil
+	}
+	if !strings.EqualFold(uvFileSum(filepath.Join(c.toolchainDir("go"), rec.Archive)), rec.SHA256) {
+		return nil
+	}
+	return &rec
+}
+
 // ensureGo makes sure the controller holds the newest official Go archive for
 // a platform, checked against the SHA-256 that go.dev publishes.
 func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec, error) {
@@ -247,6 +268,10 @@ func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec,
 	req, _ := http.NewRequestWithContext(ctx, "GET", goDLBase()+"/?mode=json", nil)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
+		if rec := c.heldGo(goos, goarch); rec != nil && netguard.Unreachable(err) {
+			log.Printf("go.dev could not be reached (%v); using Go %s, which the controller has", explainErr(err), rec.Version)
+			return rec, nil
+		}
 		return nil, fmt.Errorf("go.dev: %w", err)
 	}
 	defer resp.Body.Close()
@@ -273,6 +298,9 @@ func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec,
 	if !strings.EqualFold(sum, rec.SHA256) {
 		os.Remove(dst)
 		return nil, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", rec.Archive)
+	}
+	if b, err := json.Marshal(rec); err == nil {
+		_ = writeFileAtomic(c.heldGoPath(goos, goarch), b, 0o644)
 	}
 	// Keep only the newest archive for each platform.
 	if i := strings.Index(rec.Archive, "."+goos+"-"+goarch); i >= 0 {

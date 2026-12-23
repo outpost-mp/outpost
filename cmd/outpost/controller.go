@@ -393,6 +393,7 @@ func runController(args []string) error {
 	go c.poolKeeper()
 	go c.backupLoop()
 	go c.heartbeatLoop()
+	go c.netRetryLoop()
 	go c.storageLoop()
 	go c.modelUseLoop()
 	go c.kvLoop()

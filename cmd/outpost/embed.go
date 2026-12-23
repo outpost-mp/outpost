@@ -97,6 +97,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		cores int
 	}
 	var cands []cand
+	resting := false              // a node was left out only because a job on it just failed
 	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
 	c.mu.Lock()
@@ -107,6 +108,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			continue
 		}
 		if until, ok := c.cooldown[id]; ok && now.Before(until) {
+			resting = true
 			continue
 		}
 		if feature != "" && !hasFeature(n.Hello.Features, feature) {
@@ -130,6 +132,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	c.mu.Unlock()
 	if len(cands) == 0 && full {
 		return "", errDecideNoRoom
+	}
+	if len(cands) == 0 && resting && feature == "" {
+		return "", errors.New("the nodes that could do this are resting after a job that just failed: try again in a minute")
 	}
 	if len(cands) == 0 {
 		if feature != "" {

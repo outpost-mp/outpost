@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // ---------- pooling (llama.cpp RPC) ----------
@@ -128,6 +130,23 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		}
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "preparing"})
 		rt, err := c.ensureRuntimeBuild(ctx, variant, build)
+		out := err != nil && netguard.Unreachable(err) && ctx.Err() == nil // no internet: that says nothing about the build
+		if r := hello.Runtime; r != nil && r.Build != "" {
+			if explicit && out && r.Build == build {
+				return nil // on another variant, such as Vulkan while CUDA was wanted
+			}
+			if !explicit && (out || err == nil && c.onlyHeld(ctx, rt.Build, build, r.Build)) {
+				log.Printf("%s: llama.cpp could not be looked up or downloaded; staying on %s (%s)", c.nodeLabel(id), r.Build, r.Variant)
+				return nil
+			}
+		}
+		if explicit && out {
+			return fmt.Errorf("llama.cpp %s: %w", build, err)
+		}
+		if err == nil && explicit && rt.Build != build {
+			// The controller had only another build to offer; the nodes of a pool must run the same one.
+			return fmt.Errorf("llama.cpp %s could not be downloaded for %s, and the controller keeps only %s: check the controller's internet connection, then try again", build, c.nodeLabel(id), rt.Build)
+		}
 		if err != nil && variant == "macos-x64-compat-metal" {
 			// No Metal build published for this llama.cpp release yet: use the CPU one.
 			log.Printf("%s: no Metal build of llama.cpp available (%v); using the CPU compatible build", c.nodeLabel(id), err)
@@ -147,7 +166,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		if err != nil && variant == "win-x64-cuda" {
 			// The CUDA build is only an optimisation: stay on Vulkan and do not retry for a day.
 			log.Printf("%s: the CUDA build of llama.cpp is not available (%v); staying on Vulkan", c.nodeLabel(id), err)
-			c.markCUDABad(id)
+			if !out {
+				c.markCUDABad(id)
+			}
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
 			if !explicit { // a build that was asked for (a pool's one build, a rollback) stays the build
@@ -228,6 +249,20 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 	}
 }
 
+// onlyHeld says whether got is only what the controller happened to have, given out because the build a node should
+// run (want, or "" for the newest) could not be looked up or downloaded. A node that runs on stays there then: got may
+// be older, or one that failed its trial.
+func (c *Controller) onlyHeld(ctx context.Context, got, want, on string) bool {
+	if want != "" {
+		return got != want
+	}
+	if got == on || olderOf(on, got) != got {
+		return false
+	}
+	_, err := c.latestReleases(ctx, false)
+	return err != nil
+}
+
 // compatReason says in plain words why a node needs the compatible llama.cpp build.
 func compatReason(h *Hello) string {
 	if h.OS == "darwin" {
@@ -249,6 +284,49 @@ func (c *Controller) compatPin(ctx context.Context, pin, variant, cur string) st
 		}
 	}
 	return cur
+}
+
+// sharedBuildLocked is the llama.cpp build that all these nodes run now, or "". c.mu must be held.
+func (c *Controller) sharedBuildLocked(members []string) string {
+	shared := ""
+	for i, id := range members {
+		n := c.nodes[id]
+		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (i > 0 && n.Hello.Runtime.Build != shared) {
+			return ""
+		}
+		shared = n.Hello.Runtime.Build
+	}
+	return shared
+}
+
+// poolBuildHere is build, or the one that all members run now when build cannot be downloaded for want of a connection.
+func (c *Controller) poolBuildHere(ctx context.Context, members []string, build string) string {
+	c.mu.Lock()
+	shared := c.sharedBuildLocked(members)
+	hellos := map[string]Hello{}
+	for _, id := range members {
+		if n := c.nodes[id]; n != nil && n.Hello != nil {
+			hellos[id] = *n.Hello
+		}
+	}
+	c.mu.Unlock()
+	if shared == "" || shared == build {
+		return build
+	}
+	variants := map[string]bool{}
+	for id, h := range hellos {
+		h.CUDABlocked = c.cudaBlocked(id)
+		v, _ := nodeVariant(&h)
+		variants[v] = true
+	}
+	for v := range variants {
+		rt, err := c.ensureRuntimeBuild(ctx, v, build)
+		if ctx.Err() == nil && (netguard.Unreachable(err) || err == nil && rt.Build != build) {
+			log.Printf("llama.cpp %s could not be downloaded for the pool; it stays on %s, which all its nodes run", build, shared)
+			return shared
+		}
+	}
+	return build
 }
 
 // poolBuild picks one llama.cpp build that all pool members can run.
@@ -284,9 +362,12 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 	}
 	rels, err := c.latestReleases(ctx, false)
 	if err != nil {
-		// Offline: use the build the controller already has, if all variants share it.
+		// No internet: the build every member runs already, else the one the controller has, if all variants share it.
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if b := c.sharedBuildLocked(members); b != "" {
+			return b, nil
+		}
 		b := ""
 		for _, v := range variants {
 			rt := c.runtimes[v]

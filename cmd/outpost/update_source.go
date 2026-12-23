@@ -252,6 +252,7 @@ func resolveSource(ctx context.Context, s updSource) (updSource, error) {
 func detectHostKind(ctx context.Context, origin string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	var down error // why the last probe got no answer
 	probe := func(path string) (int, http.Header, []byte) {
 		req, err := http.NewRequestWithContext(ctx, "GET", origin+path, nil)
 		if err != nil {
@@ -261,6 +262,7 @@ func detectHostKind(ctx context.Context, origin string) (string, error) {
 		req.Header.Set("User-Agent", "outpost/"+Version)
 		resp, err := updClient().Do(req)
 		if err != nil {
+			down = err
 			return 0, nil, nil
 		}
 		defer resp.Body.Close()
@@ -272,7 +274,7 @@ func detectHostKind(ctx context.Context, origin string) (string, error) {
 	}
 	code, _, b := probe("/api/v1/version") // Gitea and Forgejo: public
 	if code == 0 {
-		return "", fmt.Errorf("could not reach %s", origin)
+		return "", fmt.Errorf("could not reach %s: %w", origin, down)
 	}
 	if code == 200 && json.Unmarshal(b, &v) == nil && v.Version != "" {
 		return kindGitea, nil

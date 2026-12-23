@@ -100,7 +100,7 @@ func (c *Controller) startModelWorkLocked(m *ModelRec) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
-	m.Error = ""
+	m.Error, m.WaitNet = "", false
 	m.gen++
 	gen, prev, run := m.gen, m.running, make(chan struct{})
 	m.running = run
@@ -243,6 +243,7 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) 
 			total += mf.Bytes
 		}
 	}
+	wait := ctx.Err() == nil && c.worthWaiting(err, false)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.models[m.Name] != m || m.Storage != "direct" {
@@ -254,7 +255,11 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) 
 	}
 	if err != nil {
 		m.Status, m.Error = "failed", explainErr(err)
+		if wait {
+			m.waitNet()
+		}
 	} else {
+		m.netTries = 0
 		m.Files, m.BytesTotal, m.BytesDone, m.Status = files, total, 0, "ready"
 		if folder {
 			m.HFFiles = hfFiles

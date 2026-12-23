@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Notifications: a few events (question, plan ready, task done or failed,
@@ -103,6 +105,8 @@ type notifier struct {
 	offlined map[string]bool
 	client   *http.Client
 
+	late []lateNote // could not be sent for want of a connection (net_retry.go)
+
 	actMu    sync.Mutex // acts and actFails (notify_actions.go); never held while taking c.mu, n.mu or a task lock
 	acts     map[string]*actLink
 	actFails map[string][]time.Time
@@ -184,25 +188,54 @@ func (c *Controller) deliverNotificationTo(owner, event, title, message, taskID 
 			n.actLabel, n.actURL = label, pub+path // on this copy only: the list the browser reads never has it
 		}
 	}
-	if err := c.sendChannels(ns, token, n); err != nil {
-		log.Printf("notification %q was not sent; check the address under Settings → Display and alerts: %v", event, explainErr(err))
+	for ch, err := range c.sendEach(ns, token, n) {
+		if netguard.NeverSent(err) { // after a time-out it may have arrived
+			log.Printf("notification %q could not be sent; it is sent once %s can be reached again: %v", event, ch, explainErr(err))
+			c.nt.keepLate(ch, n)
+			continue
+		}
+		log.Printf("notification %q was not sent; check the address under Settings → Display and alerts: %v", event, explainErr(fmt.Errorf("%s: %w", ch, err)))
 	}
 }
 
 // sendChannels posts to ntfy and the webhook, returning the first error.
 func (c *Controller) sendChannels(ns NotifySettings, ntfyToken string, n Notification) error {
-	var first error
-	if u := strings.TrimSpace(ns.NtfyURL); u != "" {
-		if err := c.sendNtfy(u, ntfyToken, n); err != nil {
-			first = fmt.Errorf("ntfy: %w", err)
+	errs := c.sendEach(ns, ntfyToken, n)
+	for _, ch := range []string{chanNtfy, chanWebhook} {
+		if err := errs[ch]; err != nil {
+			return fmt.Errorf("%s: %w", ch, err)
 		}
 	}
-	if u := strings.TrimSpace(ns.WebhookURL); u != "" {
-		if err := c.sendWebhook(u, n); err != nil && first == nil {
-			first = fmt.Errorf("webhook: %w", err)
+	return nil
+}
+
+// The places a notification is sent to, besides the browser.
+const (
+	chanNtfy    = "ntfy"
+	chanWebhook = "webhook"
+)
+
+// sendEach posts to every address that is set and returns the errors by place.
+func (c *Controller) sendEach(ns NotifySettings, ntfyToken string, n Notification) map[string]error {
+	errs := map[string]error{}
+	for _, ch := range []string{chanNtfy, chanWebhook} {
+		if _, err := c.sendTo(ch, ns, ntfyToken, n); err != nil {
+			errs[ch] = err
 		}
 	}
-	return first
+	return errs
+}
+
+// sendTo posts to one place; set says whether it has an address.
+func (c *Controller) sendTo(ch string, ns NotifySettings, ntfyToken string, n Notification) (set bool, err error) {
+	if ch == chanNtfy {
+		if u := strings.TrimSpace(ns.NtfyURL); u != "" {
+			return true, c.sendNtfy(u, ntfyToken, n)
+		}
+	} else if u := strings.TrimSpace(ns.WebhookURL); u != "" {
+		return true, c.sendWebhook(u, n)
+	}
+	return false, nil
 }
 
 func (c *Controller) post(u, token string, body any) error {

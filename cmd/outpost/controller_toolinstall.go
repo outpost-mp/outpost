@@ -11,12 +11,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // installableTools are the tools the one-click button can install.
@@ -76,6 +79,10 @@ func (c *Controller) ensureToolArchive(ctx context.Context, tool, goos, goarch s
 		req, _ := http.NewRequestWithContext(ctx, "GET", chromeListURL(), nil)
 		resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 		if err != nil {
+			if rec := c.heldTool(tool, goos, goarch); rec != nil && netguard.Unreachable(err) {
+				log.Printf("the Chrome for Testing list could not be reached (%v); using version %s, which the controller has", explainErr(err), rec.Version)
+				return rec, nil
+			}
 			return nil, fmt.Errorf("Chrome for Testing list: %w", err)
 		}
 		defer resp.Body.Close()
@@ -158,6 +165,28 @@ func sameToolPlatform(tool, name, goos string) bool {
 		return strings.HasPrefix(name, "chrome-"+map[string]string{"linux": "linux64", "windows": "win64"}[goos]+"-")
 	}
 	return (goos == "linux") == strings.HasSuffix(name, ".AppImage")
+}
+
+// heldTool is the browser archive already on the controller for a platform, or nil. A finished download has a
+// ".sha256" file beside it.
+func (c *Controller) heldTool(tool, goos, goarch string) *GoRec {
+	dir := c.toolchainDir(tool)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := e.Name()
+		b, err := os.ReadFile(filepath.Join(dir, n+".sha256"))
+		if err != nil || !sameToolPlatform(tool, n, goos) {
+			continue
+		}
+		rec := &GoRec{OS: goos, Arch: goarch, Archive: n, Version: strings.TrimSuffix(n[strings.LastIndex(n, "-")+1:], ".zip")}
+		if _, err := fmt.Sscanf(string(b), "%s %d", &rec.SHA256, &rec.Bytes); err != nil {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, n)); err == nil && st.Size() == rec.Bytes {
+			return rec
+		}
+	}
+	return nil
 }
 
 // toolRec is one "install this tool" notice for the Nodes page.
