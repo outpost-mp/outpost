@@ -48,6 +48,7 @@ type Request struct {
 type Response struct {
 	Text          string
 	Cut           bool // the answer stopped at the length limit, so its end is missing
+	Looped        bool // it was stopped because it only repeated itself; Cut is set too
 	InTokens      int
 	OutTokens     int
 	CacheRead     int

@@ -201,6 +201,7 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		}
 		return c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
 	}
+	infer = withRepeatStop(infer, live)
 	if len(req.JSONSchema) == 0 {
 		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
 		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.
@@ -214,7 +215,10 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		}
 		return nil, err
 	}
-	return &llmResponse{Text: out.Text, Cut: out.FinishReason == "length", Calls: fromWireCalls(out.ToolCalls), InTokens: out.PromptTokens, OutTokens: out.OutputTokens, Model: out.Model,
+	if out.FinishReason == repeatFinish {
+		t.logf("warn", "%s: stopped %s, it kept writing the same lines.", firstNonEmpty(req.Sub, req.Label), c.nodeLabel(nodeID))
+	}
+	return &llmResponse{Text: out.Text, Cut: out.FinishReason == "length" || out.FinishReason == repeatFinish, Looped: out.FinishReason == repeatFinish, Calls: fromWireCalls(out.ToolCalls), InTokens: out.PromptTokens, OutTokens: out.OutputTokens, Model: out.Model,
 		TokensPerSec: out.TokensPerSec, ElapsedSecond: time.Since(start).Seconds()}, nil
 }
 

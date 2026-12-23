@@ -83,11 +83,11 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	mockup := t.Mockup
 	testFirst := t.TestFirst && t.Round == 1 && !t.Seeded
 	t.mu.Unlock()
-	fetched := false
+	fetched, temp := false, 0.2
 	var plan *Plan
 	var lastErr error
 	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
-		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: 8000, Temperature: 0.2, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
+		req := llmRequest{System: plannerSystem + c.toolsPrompt(), User: user, MaxTokens: 8000, Temperature: temp, Label: "Planning", WebSearch: webSearch, Images: t.roundImages()}
 		if indexed {
 			req.System += plannerIndexHelp
 		}
@@ -175,6 +175,15 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		p := &Plan{}
 		if err := json.Unmarshal(raw, p); err != nil {
+			if resp.Looped {
+				temp = 0.6 // at the same temperature it tends to run into the same loop
+				lastErr = &parseError{errors.New("it kept repeating the same lines; keep the instructions short and write nothing twice")}
+				continue
+			}
+			if resp.Cut {
+				lastErr = &parseError{errors.New("it reached the length limit before the end; use fewer subtasks and shorter instructions")}
+				continue
+			}
 			lastErr = &parseError{fmt.Errorf("not valid JSON (%v)", err)}
 			continue
 		}
@@ -182,6 +191,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		dropWrapUps(p)
 		mergeSharedFiles(p)
 		foldInvestigations(p)
+		if gone := repairDeps(p); len(gone) > 0 {
+			t.logf("info", "Took impossible waits out of the plan: %s.", strings.Join(gone, ", "))
+		}
 		if err := validatePlan(p); err != nil {
 			lastErr = err
 			continue
@@ -429,6 +441,39 @@ func dropWrapUps(p *Plan) {
 			}
 		}
 	}
+}
+
+// repairDeps takes out what makes a plan's order impossible, instead of asking for the whole plan again (minutes on a
+// local model): a subtask waiting for itself or for one that does not exist, and in a cycle the wait for a subtask that
+// comes later in the plan. Merging subtasks can close a cycle too. It returns what it took out.
+func repairDeps(p *Plan) (gone []string) {
+	at := map[string]int{}
+	for i := range p.Subtasks {
+		s := &p.Subtasks[i]
+		s.ID = strings.TrimSpace(s.ID)
+		at[s.ID] = i
+		for j := range s.DependsOn {
+			s.DependsOn[j] = strings.TrimSpace(s.DependsOn[j])
+		}
+	}
+	drop := func(s *PlanSubtask, d string, yes bool) bool {
+		if yes {
+			gone = append(gone, fmt.Sprintf("%s for %q", s.ID, d))
+		}
+		return yes
+	}
+	for i := range p.Subtasks {
+		s := &p.Subtasks[i]
+		s.DependsOn = slices.DeleteFunc(s.DependsOn, func(d string) bool {
+			_, ok := at[d]
+			return drop(s, d, !ok || d == s.ID)
+		})
+	}
+	for i := range p.Subtasks {
+		s := &p.Subtasks[i]
+		s.DependsOn = slices.DeleteFunc(slices.Clone(s.DependsOn), func(d string) bool { return drop(s, d, at[d] > i && dependsOn(p, d, s.ID)) })
+	}
+	return gone
 }
 
 // dependsOn says whether subtask a waits for b, directly or through others.
