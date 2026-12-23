@@ -65,16 +65,17 @@ type clusterTools struct {
 	notes   []string
 	onNote  func([]string)
 	// connectors: outside MCP servers (connectors.go). noCluster is set when only those are on (the cluster tools setting is off).
-	conn      *connectorTools
-	noCluster bool
-	connSrc   map[string]bool // connectors whose replies are in this answer
-	skills    *skillTools     // skills_chat.go; nil when skills are off
-	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
-	ssh       bool            // ssh_chat.go, http_apis_chat.go: this answer may run commands on saved SSH servers and call saved web APIs (an admin's own plain chat)
-	held      bool            // chat_slow.go: the cluster tools are held back behind more_tools
-	short     bool            // chat_slow.go: short descriptions and rules, for a node that reads slowly
-	opened    bool            // more_tools was called; the next request takes it
-	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
+	conn       *connectorTools
+	noCluster  bool
+	connSrc    map[string]bool // connectors whose replies are in this answer
+	skills     *skillTools     // skills_chat.go; nil when skills are off
+	recall     *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
+	ssh        bool            // ssh_chat.go, http_apis_chat.go: this answer may run commands on saved SSH servers and call saved web APIs (an admin's own plain chat)
+	held       bool            // chat_slow.go: the cluster tools are held back behind more_tools
+	heldRemote bool            // the same for ssh_run and api_request
+	short      bool            // chat_slow.go: short descriptions and rules, for a node that reads slowly
+	opened     bool            // more_tools was called; the next request takes it
+	flag       *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -206,8 +207,8 @@ func (ct *clusterTools) names() []string {
 
 func (ct *clusterTools) tools() []agentTool {
 	var out []agentTool
-	if !ct.held {
-		for _, n := range ct.names() {
+	for _, n := range ct.names() {
+		if !ct.isHeld(n) {
 			out = append(out, ct.def(n))
 		}
 	}
@@ -229,7 +230,10 @@ func (ct *clusterTools) has(name string) bool {
 func (ct *clusterTools) ownSystem() string {
 	s := ""
 	if !ct.noCluster && !ct.held {
-		s = ct.rules() + ct.sshSystem() + ct.apiSystem()
+		s = ct.rules()
+	}
+	if !ct.noCluster && !ct.heldRemote {
+		s += ct.sshSystem() + ct.apiSystem()
 	}
 	return s + ct.recall.system() + ct.skills.system()
 }

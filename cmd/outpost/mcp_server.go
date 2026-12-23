@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -469,10 +470,30 @@ func (c *Controller) projectIDByName(p string) string {
 
 func (c *Controller) mcpClusterStatus() string { return c.clusterStatusFor("", true) }
 
+// statusNodes lists every node that is connected, those that can take work first and strongest first, then the others
+// (no model, loading, paused) by name; and the names of the nodes that are offline.
+func (c *Controller) statusNodes() (online, offline []string) {
+	online = c.workerNodes()
+	var rest []string
+	c.mu.Lock()
+	for id, n := range c.nodes {
+		switch {
+		case c.conns[id] == nil:
+			offline = append(offline, displayName(n))
+		case !slices.Contains(online, id):
+			rest = append(rest, id)
+		}
+	}
+	sort.Slice(rest, func(i, j int) bool { return displayName(c.nodes[rest[i]]) < displayName(c.nodes[rest[j]]) })
+	c.mu.Unlock()
+	sort.Strings(offline)
+	return append(online, rest...), offline
+}
+
 // clusterStatusFor is cluster_status; with all false the task counts are the person's own (chat tools).
 func (c *Controller) clusterStatusFor(uid string, all bool) string {
 	var sb strings.Builder
-	nodes := c.workerNodes()
+	nodes, offline := c.statusNodes()
 	fmt.Fprintf(&sb, "%d node(s) online.\n", len(nodes))
 	for _, id := range nodes {
 		c.mu.Lock()
@@ -486,10 +507,16 @@ func (c *Controller) clusterStatusFor(uid string, all bool) string {
 		if busy || (hb != nil && hb.InferenceBusy > 0) {
 			state = "busy"
 		}
+		if hb != nil && hb.LoadedModel != "" && !hb.InferenceRdy {
+			state = "loading"
+		}
 		if hb != nil && hb.Paused {
 			state = "paused"
 		}
 		fmt.Fprintf(&sb, "- %s: %s (%s)\n", c.nodeLabel(id), model, state)
+	}
+	if len(offline) > 0 {
+		fmt.Fprintf(&sb, "Offline: %s.\n", strings.Join(offline, ", "))
 	}
 	counts := map[string]int{}
 	for _, t := range c.tasksFor(uid, all) {

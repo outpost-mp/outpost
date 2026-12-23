@@ -75,7 +75,7 @@ func scriptOffered(ts chatToolset, tools []agentTool, ctxTok int) bool {
 		return false
 	}
 	ct := ts.cluster
-	if ts.project == nil && !(ct != nil && (ct.conn != nil || !ct.held && (ct.apiOffered() || ct.sshOffered()))) {
+	if ts.project == nil && !(ct != nil && (ct.conn != nil || !ct.heldRemote && (ct.apiOffered() || ct.sshOffered()))) {
 		return false
 	}
 	n := 0

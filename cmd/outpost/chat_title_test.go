@@ -55,3 +55,26 @@ func TestChatGetsModelTitle(t *testing.T) {
 	}
 	t.Fatal("the chat was not renamed")
 }
+
+// A title request that fails is made again after the next answer.
+func TestAutoTitleIsAskedAgainAfterAFailure(t *testing.T) {
+	autoTitleOff = false
+	t.Cleanup(func() { autoTitleOff = true })
+	c := chatController(t) // no node is connected, so the call fails
+	ch := &Chat{ID: "chat_t", dir: c.chatsDir(), Title: "Is node02 busy", AutoTitle: true, aff: chatAff{node: "n", model: "m"}}
+	c.maybeAutoTitle(ch, []ChatMessage{{Role: "user", Content: "Is node02 busy"}}, "No.")
+	for i := 0; ; i++ {
+		ch.mu.Lock()
+		again := ch.AutoTitle
+		ch.mu.Unlock()
+		if again {
+			break
+		}
+		if i > 3000 {
+			t.Fatal("the title is never asked for again")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ch.mu.Lock() // the save is part of the same step: let it finish before the folder goes
+	defer ch.mu.Unlock()
+}

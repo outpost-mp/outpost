@@ -34,7 +34,7 @@ func cleanChatTitle(s string) string {
 
 // maybeAutoTitle asks for the title of a chat whose title is still the automatic one.
 // hist is the conversation the answer was given to. It runs in the background and
-// asks only once per chat.
+// asks once per chat, and again after the next answer when that call failed.
 func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string) {
 	ch.mu.Lock()
 	if autoTitleOff || !ch.AutoTitle || strings.TrimSpace(answer) == "" {
@@ -59,6 +59,13 @@ func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string)
 		spec := InferenceSpec{Messages: fitHistory(hist, (c.nodeCtx(node)-64)*3), Params: InferenceParams{MaxTokens: 32, NoThink: true}}
 		out, err := c.runInferenceJob(ctx, node, spec, "Chat: title", time.Minute)
 		if err != nil || out == nil {
+			// Not answered, such as a slow node that was busy with the next message: the next answer asks again.
+			ch.mu.Lock()
+			if ch.Title == old {
+				ch.AutoTitle = true
+				ch.saveLocked()
+			}
+			ch.mu.Unlock()
 			return
 		}
 		t := cleanChatTitle(out.Text)
