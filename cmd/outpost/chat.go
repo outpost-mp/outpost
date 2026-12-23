@@ -155,9 +155,11 @@ type Chat struct {
 	// typed by the owner, so its answers get no tools at all: no cluster actions, Always allow, SSH or APIs.
 	Agent bool `json:"agent,omitempty"`
 
+	// MoreTools: the model asked for the tools held back on a slow node, so this chat keeps them (chat_slow.go).
+	MoreTools bool `json:"more_tools,omitempty"`
+
 	aff          chatAff  // the node and model that answered last (chat_cache.go); memory only
 	slow         chatSlow // whether its node reads slowly (chat_slow.go); memory only
-	moreTools    bool     // the model asked for the tools held back on a slow node (chat_slow.go); memory only
 	needOverride string   // the next answer is for this need (the "chosen for" menu)
 	projRes      bool     // the busy work is a project research run (chat_project.go)
 	dir          string

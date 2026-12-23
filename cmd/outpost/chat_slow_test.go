@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -157,18 +158,21 @@ func TestMoreToolsBringsBackWhatWasHeld(t *testing.T) {
 	var call toolCall
 	call.Name, call.Args = toolMoreTools, "{}"
 	text := ct.run(t.Context(), call, 300)
-	if !strings.Contains(text, "load_model") || !strings.Contains(text, "You can look at the cluster") || !strings.Contains(text, "call save_skill") {
+	if !strings.Contains(text, "load_model") || !strings.Contains(text, "[Skills that match") {
 		t.Errorf("more_tools said %q", text)
 	}
 	var got, want []string
-	for _, d := range ct.takeOpened() {
+	if !ct.takeOpened() || ct.takeOpened() {
+		t.Error("the tools must join one request, once")
+	}
+	for _, d := range ct.tools() {
 		got = append(got, d.Name)
 	}
 	for _, d := range all.tools() {
 		want = append(want, d.Name)
 	}
-	if !slices.Equal(got, want) || len(ct.takeOpened()) != 0 {
-		t.Errorf("brought %v, want %v once", got, want)
+	if !slices.Equal(got, want) || ct.system() != all.system() {
+		t.Errorf("brought %v, want %v", got, want)
 	}
 	if ct.holding() || !strings.Contains(ct.openMore(), "already") {
 		t.Error("still holding tools back")
@@ -251,5 +255,42 @@ func TestDumpSlowPrompts(t *testing.T) {
 		if err := os.WriteFile(dir+"/"+name+".json", b, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// After more_tools the rest of the answer and the chat's next message have the same prompt start, so a slow node
+// reads the longer one once.
+func TestMoreToolsKeepsOnePromptStart(t *testing.T) {
+	c, send := slowChat(t, 18)
+	id, _ := send("", "Say hi")
+	ct := c.newClusterTools(id, true, "n")
+	ct.skills = c.newSkillTools(ct.uid, "Say hi")
+	ct.holdBack("Say hi")
+	var reqs []InferenceSpec
+	infer := func(_ context.Context, s InferenceSpec) (*InferenceOutput, error) {
+		s.Messages = slices.Clone(s.Messages)
+		reqs = append(reqs, s)
+		if len(reqs) > 1 {
+			return &InferenceOutput{Text: "Done."}, nil
+		}
+		var call WireToolCall
+		call.ID, call.Type, call.Function.Name, call.Function.Arguments = "c1", "function", toolMoreTools, "{}"
+		return &InferenceOutput{ToolCalls: []WireToolCall{call}}, nil
+	}
+	hist := []ChatMessage{{Role: "system", Content: chatBase()}, {Role: "user", Content: "Say hi"}}
+	for range 2 {
+		if _, _, err := c.chatWithToolset(t.Context(), infer, hist, 16384, 4096, chatToolset{web: true, cluster: ct}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(reqs) != 3 || !slices.Equal(specToolNames(t, reqs[0]), []string{"web_search", "read_page", toolMoreTools}) {
+		t.Fatalf("%d requests, first with %v", len(reqs), specToolNames(t, reqs[0]))
+	}
+	a, b := specToolNames(t, reqs[1]), specToolNames(t, reqs[2])
+	if !slices.Contains(a, actLoadModel) || !slices.Equal(a, b) || reqs[1].Messages[0].Content != reqs[2].Messages[0].Content {
+		t.Errorf("tools %v then %v", a, b)
+	}
+	if !strings.Contains(reqs[1].Messages[0].Content, "You can look at the cluster") {
+		t.Error("the tools came without their rules")
 	}
 }

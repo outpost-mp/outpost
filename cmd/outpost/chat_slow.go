@@ -89,7 +89,7 @@ func (c *Controller) chatSlowOn(chatID, node, model string) bool {
 // Words that are about the cluster tools. One of heldWords is enough; heldWeak count two or more together.
 var (
 	heldWords = []string{"node*", "gpu", "gpus", "vram", "cluster", "outpost", "unload", "gguf", "tok s", "tokens per second",
-		"task", "tasks", "model", "models", "ssh", "api", "server", "servers"}
+		"task", "tasks", "model", "models", "ssh", "api", "server", "servers", "vm", "vms"}
 	heldWeak = []string{"load", "loaded", "speed", "fast", "faster", "slow", "memory", "status", "running", "build", "code", "project", "start", "run"}
 )
 
@@ -206,39 +206,34 @@ func (ct *clusterTools) moreToolsDef() agentTool {
 		". Not for: anything you can answer yourself.", Params: objSchema(nil, map[string]any{})}
 }
 
-// openMore runs the more_tools call: the held-back tools join the next request, and stay for the rest of the chat.
+// openMore runs the more_tools call: the held-back tools and their rules join the next request (chatWithToolset puts
+// them where they would have been), and stay for the rest of the chat.
 func (ct *clusterTools) openMore() string {
 	defs := ct.heldTools()
 	if len(defs) == 0 {
 		return "All tools are already listed."
 	}
-	cluster, skills := ct.held, ct.skills.isHeld()
-	ct.held, ct.opened = false, append(ct.opened, defs...)
+	ct.held, ct.opened = false, true
+	if ct.skills != nil {
+		ct.skills.held = false
+	}
+	if ch := ct.c.getChat(ct.chatID); ch != nil {
+		ch.mu.Lock()
+		ch.MoreTools = true
+		ch.mu.Unlock()
+	}
 	text := "These tools can be called now:"
 	for _, d := range defs {
 		text += " " + d.Name
 	}
-	text += "."
-	if cluster {
-		text += ct.clusterText()
-	}
-	if skills {
-		ct.skills.held = false
-		text += ct.skills.system() + ct.skills.front()
-	}
-	if ch := ct.c.getChat(ct.chatID); ch != nil {
-		ch.mu.Lock()
-		ch.moreTools = true
-		ch.mu.Unlock()
-	}
-	return text
+	return text + ". How to use them is in your instructions." + ct.skills.front()
 }
 
-// takeOpened returns the tools more_tools brought since the last round (once each).
-func (ct *clusterTools) takeOpened() []agentTool {
-	p := ct.opened
-	ct.opened = nil
-	return p
+// takeOpened is true once after more_tools brought the held-back tools.
+func (ct *clusterTools) takeOpened() bool {
+	o := ct.opened
+	ct.opened = false
+	return o
 }
 
 // typedInChat is everything the person typed in the chat, and whether the model already asked for the tools held
@@ -257,5 +252,5 @@ func (c *Controller) typedInChat(chatID string) (typed string, opened bool) {
 			b.WriteByte('\n')
 		}
 	}
-	return b.String(), ch.moreTools
+	return b.String(), ch.MoreTools
 }

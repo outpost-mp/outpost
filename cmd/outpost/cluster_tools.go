@@ -72,7 +72,7 @@ type clusterTools struct {
 	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
 	ssh       bool            // ssh_chat.go, http_apis_chat.go: this answer may run commands on saved SSH servers and call saved web APIs (an admin's own plain chat)
 	held      bool            // chat_slow.go: the cluster tools are held back behind more_tools
-	opened    []agentTool     // what more_tools brought, until the next request takes it
+	opened    bool            // more_tools was called; the next request takes it
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
@@ -224,17 +224,18 @@ func (ct *clusterTools) has(name string) bool {
 	return name == toolMoreTools || slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name) || ct.recall.has(name)
 }
 
-// clusterText is the part of system about the cluster tools themselves.
-func (ct *clusterTools) clusterText() string { return clusterSystem + ct.sshSystem() + ct.apiSystem() }
+// ownSystem is the part of system about Outpost's own tools.
+func (ct *clusterTools) ownSystem() string {
+	s := ""
+	if !ct.noCluster && !ct.held {
+		s = clusterSystem + ct.sshSystem() + ct.apiSystem()
+	}
+	return s + ct.recall.system() + ct.skills.system()
+}
 
 // system is the text added to the system message for these tools.
 func (ct *clusterTools) system() string {
-	s := ""
-	if !ct.noCluster && !ct.held {
-		s = ct.clusterText()
-	}
-	s += ct.recall.system()
-	s += ct.skills.system()
+	s := ct.ownSystem()
 	if ct.conn != nil {
 		s += connectorSystem
 		if ct.conn.shortlisted() {
