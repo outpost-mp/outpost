@@ -29,22 +29,23 @@ func (t *Task) cloudPlanner() bool {
 // minimum here; validatePlan still checks them.
 func planSchemaFor(mayAsk, wantFiles bool) json.RawMessage {
 	str := map[string]any{"type": "string"}
-	strs := map[string]any{"type": "array", "items": str}
+	// Every list has a limit: held to a shape, a small model can add items to an open one until the length limit.
+	upTo := func(n int) map[string]any { return map[string]any{"type": "array", "items": str, "maxItems": n} }
 	obj := func(required []string, props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "required": required, "properties": props}
 	}
 	plan := obj([]string{"title", "summary", "subtasks"}, map[string]any{
 		"title": str, "summary": str, "language": str,
 		"setup_command": str, "test_command": str, "build_command": str,
-		"artifacts":    strs,
+		"artifacts":    upTo(20),
 		"preview_page": str, "preview_command": str, "preview_url": str,
 		"note": str,
 		"assumptions": map[string]any{"type": "array", "maxItems": 6, "items": obj([]string{"topic", "choice"}, map[string]any{
-			"topic": str, "choice": str, "options": strs})},
-		"delete": strs,
-		"rename": map[string]any{"type": "array", "items": obj([]string{"from", "to"}, map[string]any{"from": str, "to": str})},
+			"topic": str, "choice": str, "options": upTo(5)})},
+		"delete": upTo(40),
+		"rename": map[string]any{"type": "array", "maxItems": 40, "items": obj([]string{"from", "to"}, map[string]any{"from": str, "to": str})},
 		"subtasks": map[string]any{"type": "array", "maxItems": 12, "items": obj([]string{"id", "title", "files", "instructions"}, map[string]any{
-			"id": str, "title": str, "files": strs, "depends_on": strs, "kind": str,
+			"id": str, "title": str, "files": upTo(12), "depends_on": upTo(11), "kind": str,
 			"difficulty":   map[string]any{"type": "string", "enum": []string{"easy", "normal", "hard"}},
 			"instructions": str})},
 	})
@@ -54,7 +55,7 @@ func planSchemaFor(mayAsk, wantFiles bool) json.RawMessage {
 			"questions": map[string]any{"type": "array", "maxItems": 2, "items": obj([]string{"id", "question", "options"}, map[string]any{
 				"id": str, "question": str,
 				"options": map[string]any{"type": "array", "minItems": 2, "maxItems": 4, "items": str},
-				"multi":   map[string]any{"type": "boolean"}, "recommended": strs})},
+				"multi":   map[string]any{"type": "boolean"}, "recommended": upTo(4)})},
 			"note": str}))
 	}
 	if wantFiles {

@@ -349,7 +349,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	}
 	budget := (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 	feedback := ""
-	ask := spec.Files
+	ask, temp := spec.Files, 0.2
 	kept := map[string]string{} // files earlier answers finished
 	cutWarned := map[string]bool{}
 	var lastErr error
@@ -360,7 +360,7 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		}
 		label := fmt.Sprintf("%s · %s%s (attempt %d)", t.Title, spec.ID, extra, attempt)
 		t.logf("info", "%s: %s → %s (attempt %d)", spec.ID, spec.Title, c.nodeLabel(node), attempt)
-		resp, err := c.nodeCall(ctx, t, node, llmRequest{System: workerSystem, User: user, MaxTokens: maxOut, Temperature: 0.2, Label: label, Sub: spec.ID}, false)
+		resp, err := c.nodeCall(ctx, t, node, llmRequest{System: workerSystem, User: user, MaxTokens: maxOut, Temperature: temp, Label: label, Sub: spec.ID}, false)
 		if err != nil && !errors.Is(err, errCancelled) && isNodeProblem(err) {
 			t.logf("warn", "%s is not ready (%v); %s goes back in the queue.", c.nodeLabel(node), err, spec.ID)
 			c.coolDown(node, 15*time.Second)
@@ -395,7 +395,12 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			feedback = "\n\nYour previous answer did not include complete content for: " + strings.Join(missing, ", ") +
 				". The other files are saved. Output only these missing files, using the <<<FILE path>>> ... <<<END>>> format."
 			kept, ask = got, missing
-			if resp.Cut {
+			if resp.Looped {
+				lastErr = fmt.Errorf("the model kept repeating the same lines before %s was complete: try a bigger model", strings.Join(missing, ", "))
+				feedback = "\n\nYour previous answer got stuck repeating the same lines before these files were complete: " + strings.Join(missing, ", ") +
+					". The other files are saved. Write only these files now, each one complete and compact, and write nothing twice."
+				temp = 0.6 // at the same temperature it tends to run into the same loop
+			} else if resp.Cut {
 				// Asking the same again would stop at the same place: keep the files it finished, ask only for the
 				// rest and give the answer as much room as the context allows.
 				lastErr = fmt.Errorf("the answer reached its length limit (%d tokens) before %s was complete: split the file, or load the model with a bigger context", maxOut, strings.Join(missing, ", "))

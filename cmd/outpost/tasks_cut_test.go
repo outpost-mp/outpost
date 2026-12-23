@@ -114,3 +114,23 @@ func TestWrapUpSubtaskDoesNotSwallowThePlan(t *testing.T) {
 		t.Errorf("%d subtasks", len(p.Subtasks))
 	}
 }
+
+func TestRepairDepsMakesThePlanRunnable(t *testing.T) {
+	p := &Plan{Subtasks: []PlanSubtask{
+		{ID: "t1", Files: []string{"a"}, DependsOn: []string{"t2", "t1", "nope"}},
+		{ID: "t2", Files: []string{"b"}, DependsOn: []string{"t3"}},
+		{ID: "t3", Files: []string{"c"}, DependsOn: []string{"t1"}},
+		{ID: "t4", Files: []string{"d"}, DependsOn: []string{"t5", "t3"}},
+		{ID: "t5", Files: []string{"e"}},
+	}}
+	repairDeps(p)
+	if err := validatePlan(p); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{}, {"t3"}, {"t1"}, {"t5", "t3"}, nil} // only what closed the cycle is gone: t4 may wait for a later one
+	for i, s := range p.Subtasks {
+		if len(s.DependsOn) != len(want[i]) || (len(want[i]) > 0 && !reflect.DeepEqual(s.DependsOn, want[i])) {
+			t.Errorf("%s waits for %v, want %v", s.ID, s.DependsOn, want[i])
+		}
+	}
+}
