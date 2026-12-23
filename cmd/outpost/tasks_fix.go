@@ -11,6 +11,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -212,7 +214,35 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		history = append(history, fmt.Sprintf("round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
+		if tests := changedTests(changed); len(tests) > 0 {
+			t.logf("warn", "Fix round %d also changed tests (%s). Check that they still expect what you asked for.", round+1, strings.Join(tests, ", "))
+		}
 	}
+}
+
+// fixRequest is the user's request for a fix prompt. Without it a fixer has only the plan's summary to tell
+// a wrong test from wrong code, and can make both agree on something nobody asked for.
+func fixRequest(t *Task, budget int) string {
+	req := roundRequestText(t)
+	if req == "" {
+		return ""
+	}
+	return fmt.Sprintf("\nWhat the user asked for, in their own words. The code must still do all of this after your fix, and a test that expects something else is wrong:\n%s\n",
+		clipText(req, min(6000, max(1000, budget/6))))
+}
+
+// testNameRe finds tests that isTestFilePath leaves out, such as test.sh, but not latest.py or inspector.py.
+var testNameRe = regexp.MustCompile(`(?i)(^|[/_.-])tests?[_.-][^/]*$`)
+
+// changedTests returns the test files among those a fix round changed, each once.
+func changedTests(changed []string) []string {
+	var tests []string
+	for _, f := range changed {
+		if (isTestFilePath(f) || testNameRe.MatchString(f)) && !slices.Contains(tests, f) {
+			tests = append(tests, f)
+		}
+	}
+	return tests
 }
 
 // fixOnce asks the planner for one fix of a failing run: as an agent with tools when agent mode is
@@ -250,9 +280,10 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			earlier.WriteString("- " + h + "\n")
 		}
 	}
-	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-		plan.Title, plan.Summary, shownCmd, shown, earlier.String(),
-		repoSnapshotFirst(t.repoDir(), budget-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
+	asked := fixRequest(t, budget)
+	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n%s\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
+		plan.Title, plan.Summary, asked, shownCmd, shown, earlier.String(),
+		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
 		return nil, err

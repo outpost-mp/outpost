@@ -376,3 +376,10 @@ func TestCutThinkingBecomesNotes(t *testing.T) {
 		t.Error("no room, no notes")
 	}
 }
+
+func TestChangedTests(t *testing.T) {
+	got := changedTests([]string{"backup.sh", "test.sh", "app.py", "latest.py", "inspector.py", "run-tests.sh", "tests/test_app.py", "test.sh"})
+	if !slices.Equal(got, []string{"test.sh", "run-tests.sh", "tests/test_app.py"}) {
+		t.Fatalf("got %v", got)
+	}
+}
