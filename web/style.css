@@ -902,7 +902,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .st-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 .st-c0 { background: var(--accent); } .st-c1 { background: #8e6bd6; } .st-c2 { background: #d6913a; }
 .st-c3 { background: #3aa7a0; } .st-c4 { background: #c95b8f; } .st-c5 { background: #7d8590; }
-.st-c6 { background: #5aa0e0; } .st-c7 { background: #b5b548; } .st-c8 { background: #d8665a; } .st-c9 { background: #5f9f5f; }
+.st-c6 { background: #5aa0e0; } .st-c7 { background: #b5b548; } .st-c8 { background: #d8665a; } .st-c9 { background: #5f9f5f; } .st-c10 { background: #a08060; }
 .st-cx { background: color-mix(in srgb, var(--muted) 45%, var(--panel)); } .st-free { background: transparent; }
 label.check input.st-days, input.st-days { width: 5.5em; flex: none; display: inline-block; padding: 2px 6px; margin: 0 4px; }
 .stats-line { font-size: 12.5px; color: var(--muted); margin: -2px 0 8px; }
@@ -1066,7 +1066,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 @media (max-width: 640px) { .page-image { padding-top: 3vh; } .gen-grid { grid-template-columns: repeat(2, 1fr); } }
 .kind-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--bg); }
 .kind-switch button { border: 0; border-radius: 0; background: transparent; padding: 4px 12px; font-size: 12.5px; color: var(--muted); }
-.kind-switch button.on { background: var(--ink); color: var(--bg); }
+.kind-switch button.on { background: var(--tint); color: var(--accent); font-weight: 600; }
 .gen-shot video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
 .gen-grid.clips { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .gen-grid.small video { aspect-ratio: 16 / 9; object-fit: cover; }
@@ -2805,3 +2805,17 @@ section[data-page="projects"] > .hint { margin-bottom: 12px; }
 .nv-row.dn > b:has(> .upd-chip) { display: flex; align-items: center; }
 .nv-row.dn > b > .dn-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nv-row.dn > b > .upd-chip { flex: none; }
+
+/* ---- Firefox walk (2026-12-23) ---- */
+/* Tick boxes, radio buttons and sliders follow the chosen color instead of the browser's own blue */
+:root { accent-color: var(--accent-fill); }
+/* Messages at the foot of the page: as wide as they need, not half the window (left: 50% halved the room) */
+#toast { width: max-content; max-width: min(640px, calc(100vw - 24px)); }
+/* A hint that does not fit its box ends in "…" */
+input:placeholder-shown { text-overflow: ellipsis; }
+@media (max-width: 640px) {
+  /* Node details, Recent jobs: status, job and time fit without scrolling sideways */
+  .nd-jobs td { padding-left: 6px; padding-right: 6px; }
+  .nd-jobs td.cmd { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+  .nd-jobs td:last-child { white-space: nowrap; }
+}

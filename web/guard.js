@@ -2,6 +2,17 @@
 // Unsaved-changes guard and text drafts. Loaded before app.js; it reads app.js globals
 // (page, pageArg, planEdit, editing, taskDetail) only when called, never at load time.
 
+// ---------- reload ----------
+// Firefox puts back what every box, menu and tick box held before a reload, without an event. The page then showed one
+// thing and did another: the job list's filter said "failed" above all jobs, and options picked in a dialog came back
+// unseen. Every field starts as the page has it; what should last is kept on purpose (drafts, settings).
+for (const el of document.querySelectorAll('input, select, textarea')) {
+  if (el.type === 'file') continue;
+  if (el.type === 'checkbox' || el.type === 'radio') el.checked = el.defaultChecked;
+  else if (el.tagName !== 'SELECT') el.value = el.defaultValue;
+  else if (el.options.length) el.selectedIndex = Math.max(0, [...el.options].findIndex((o) => o.defaultSelected));
+}
+
 // ---------- drafts ----------
 // Typed text in the new-task box, the reply box and answer boxes is kept in this browser's
 // localStorage (nothing goes to the controller or the nodes). Never used for key or token fields.

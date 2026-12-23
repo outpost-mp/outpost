@@ -219,7 +219,7 @@ class H(BaseHTTPRequestHandler):
             ch = {"choices": [{"index": 0, "delta": {"content": text[i:i+40]}, "finish_reason": None}]}
             self.wfile.write(b"data: " + json.dumps(ch).encode() + b"\n\n"); self.wfile.flush(); time.sleep(pace)
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"%s"}]}\n\n' % finish.encode())
-        self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":%d},"timings":{"prompt_n":500,"prompt_per_second":850.0}}\n\n' % (len(text)//4))
+        self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":%d},"timings":{"prompt_n":500,"prompt_per_second":850.0}}\n\n' % ((len(reason) + len(text))//4))  # thinking counts, as in llama-server
         self.wfile.write(b"data: [DONE]\n\n")
 SCAD = """w = {w}; // [40:200] base width
 angle = 65; // [30:85] backrest angle
