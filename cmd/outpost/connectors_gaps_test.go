@@ -321,10 +321,8 @@ func TestConnectorToolSigOfPrograms(t *testing.T) {
 func TestConnectorsOfAPersonAndAChat(t *testing.T) {
 	c, _, uch := clusterFixture(t)
 	c.conn.loaded = true
-	var ids []string
 	for i := range maxChatConnectors + 2 {
 		id := fmt.Sprint("c", i)
-		ids = append(ids, id)
 		c.conn.items = append(c.conn.items, &Connector{ID: id, Name: "N" + id, Everyone: i > 0, Error: strings.Repeat("e", i%2), Tools: make([]mcpToolInfo, i)})
 	}
 	c.conn.items = append(c.conn.items, &Connector{ID: "prog", Name: "prog", Everyone: true, Local: &LocalProgram{}})

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -238,6 +239,60 @@ func apiReplies(t *testing.T, c *Controller, h http.HandlerFunc) *HTTPAPI {
 		t.Fatal(err)
 	}
 	return &HTTPAPI{ID: "api_r", Name: "r", Kind: apiKindOther, BaseURL: srv.URL, HeaderName: "Authorization", HeaderEnc: enc, TokenEnc: enc}
+}
+
+// Go drops only an Authorization header when a redirect leaves the host. A key in a header of another name must stay
+// at the saved address too, and is not sent again after a detour.
+func TestAPIKeyHeaderStaysAtTheAddress(t *testing.T) {
+	c, _, _ := apiFixture(t)
+	var mu sync.Mutex
+	seen := map[string]string{}
+	note := func(what string, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen[what] = r.Header.Get("X-Api-Key")
+	}
+	var home string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		note("other", r)
+		if r.URL.Path == "/back" {
+			http.Redirect(w, r, home+"/api/end", http.StatusFound)
+		}
+	}))
+	defer other.Close()
+	a := apiReplies(t, c, func(w http.ResponseWriter, r *http.Request) {
+		note(r.URL.Path, r)
+		switch r.URL.Path {
+		case "/api/away":
+			http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+		case "/api/detour":
+			http.Redirect(w, r, other.URL+"/back", http.StatusFound)
+		case "/api/outside":
+			http.Redirect(w, r, "/apis", http.StatusFound)
+		case "/api/inside":
+			http.Redirect(w, r, "/api/end", http.StatusFound)
+		}
+	})
+	home = a.BaseURL
+	a.BaseURL += "/api"
+	a.HeaderName = "X-Api-Key"
+	const key = "Bearer k-123456"
+	for path, want := range map[string]map[string]string{
+		"/away":    {"/api/away": key, "other": ""},
+		"/detour":  {"/api/detour": key, "other": "", "/api/end": ""},
+		"/outside": {"/api/outside": key, "/apis": ""},
+		"/inside":  {"/api/inside": key, "/api/end": key},
+	} {
+		seen = map[string]string{}
+		if _, err := c.apiDo(context.Background(), a, &apiRequest{Path: path}); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+		mu.Lock()
+		if !reflect.DeepEqual(seen, want) {
+			t.Errorf("%s: %v, want %v", path, seen, want)
+		}
+		mu.Unlock()
+	}
 }
 
 // A reply that broke off is said to be incomplete: half a log must not be read as "no errors".
