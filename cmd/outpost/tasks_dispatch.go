@@ -4,6 +4,7 @@ package main
 // Split out of tasks.go; see that file for the task model and overview.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -55,6 +56,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	readySince := map[string]time.Time{}
 	waited := map[string]time.Duration{} // how long placed subtasks waited, for one that comes back
 	weakLogged := map[string]bool{}
+	tooWeak := map[string]bool{} // subtasks whose first model gave no usable answer: they go to the strongest
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
@@ -136,6 +138,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			prefer := state[id].Prefer
 			t.mu.Unlock()
+			if prefer == "" && tooWeak[id] {
+				prefer = "strongest"
+			}
 			if prefer == "planner" {
 				placed++
 				delete(readySince, id)
@@ -146,6 +151,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			free := c.freeScores(scores, "")
 			if len(free) == 0 {
 				break
+			}
+			if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
+				if free = c.roomyNodes(t, specs[id], free, scores, time.Since(readySince[id])); len(free) == 0 {
+					heldBack = true
+					if !weakLogged[id] && time.Since(readySince[id]) > 15*time.Second {
+						weakLogged[id] = true
+						t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
+					}
+					continue
+				}
 			}
 			diff := normDifficulty(specs[id].Difficulty)
 			if prefer == "strongest" {
@@ -283,6 +298,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				}
 				continue
 			}
+			if errors.Is(m.err, errTooWeak) && !tooWeak[m.id] {
+				tooWeak[m.id] = true
+				t.logf("info", "%s: %v; a stronger model gets it.", m.id, m.err)
+				t.mu.Lock()
+				st := state[m.id]
+				st.Status, st.Node, st.NodeName, st.Started = "pending", "", "", nil
+				t.saveLocked()
+				t.mu.Unlock()
+				continue
+			}
 			if m.err != nil {
 				// Last resort: the planner writes the subtask itself.
 				t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
@@ -334,6 +359,24 @@ func (c *Controller) runSubtask(ctx context.Context, t *Task, spec PlanSubtask, 
 		return err
 	}
 	return c.commitSubtask(t, spec, node, res)
+}
+
+// errTooWeak ends a subtask on a model that twice left files out while a stronger one is ready. A third try on a tiny
+// model nearly always fails the same way.
+var errTooWeak = errors.New("two answers without the files")
+
+// strongerReady says whether a worker of the task has a model of a higher size class than node's and no smaller context.
+// Not for a subtask the person sent to one node (Redo).
+func (c *Controller) strongerReady(t *Task, spec PlanSubtask, node string) bool {
+	t.mu.Lock()
+	pinned := t.subtask(spec.ID).Prefer != ""
+	t.mu.Unlock()
+	if pinned {
+		return false
+	}
+	scores := c.scoreNodesLang(c.taskWorkers(t), "")
+	mine := scoreOf(scores, node).Tier
+	return slices.ContainsFunc(scores, func(n nodeScore) bool { return n.Tier > mine && c.nodeCtx(n.ID) >= c.nodeCtx(node) })
 }
 
 // savedFilesText shows a worker the files its earlier answers finished, as far as room goes, so the rest fits them.
@@ -438,6 +481,9 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				maxOut = min(maxOut*2, ctxTokens/2)
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 			}
+			if primary && attempt == 2 && len(kept) == 0 && c.strongerReady(t, spec, node) {
+				return nil, fmt.Errorf("%w (%v)", errTooWeak, lastErr)
+			}
 			feedback += savedFilesText(spec.Files, kept, budget/3)
 			continue
 		}
@@ -531,7 +577,7 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 		}
 	}
 	if len(existing) > 0 && withCurrent {
-		b.WriteString("\nCurrent content of the existing files you are changing. Output each one complete, with your changes:\n")
+		b.WriteString("\nCurrent content of the existing files you are changing. Output each one complete, with your changes. Whatever the request does not ask to change must keep working as it does now: options and where they are given, defaults, names, output:\n")
 		for _, f := range existing {
 			data, _ := os.ReadFile(filepath.Join(t.repoDir(), filepath.FromSlash(f)))
 			s := string(data)
@@ -677,12 +723,8 @@ func goPackageNote(repo string, plan *Plan, files []string) string {
 			}
 		}
 		if pkg == "" {
-			names, _ := filepath.Glob(filepath.Join(repo, filepath.FromSlash(dir), "*.go"))
-			for _, n := range names {
-				if a, err := parser.ParseFile(token.NewFileSet(), n, nil, parser.PackageClauseOnly); err == nil && !strings.HasSuffix(n, "_test.go") {
-					pkg = a.Name.Name
-					break
-				}
+			if has := goPackagesOf(repo, dir); len(has) > 0 {
+				pkg = has[0]
 			}
 		}
 		if pkg == "" {
@@ -695,6 +737,38 @@ func goPackageNote(repo string, plan *Plan, files []string) string {
 		fmt.Fprintf(&out, "All Go files directly in %s belong to one package: start them with `package %s`, and do not import that package from there.\n", where, pkg)
 	}
 	return out.String()
+}
+
+// goPackagesOf are the packages of the Go files in a folder of the project, without tests and files with a build tag.
+func goPackagesOf(repo, dir string) []string {
+	var out []string
+	names, _ := filepath.Glob(filepath.Join(repo, filepath.FromSlash(dir), "*.go"))
+	for _, n := range names {
+		b, err := os.ReadFile(n)
+		if err != nil || strings.HasSuffix(n, "_test.go") || bytes.Contains(b, []byte("//go:build ")) {
+			continue
+		}
+		if a, err := parser.ParseFile(token.NewFileSet(), n, b, parser.PackageClauseOnly); err == nil && !slices.Contains(out, a.Name.Name) {
+			out = append(out, a.Name.Name)
+		}
+	}
+	return out
+}
+
+// goPackageClash refuses a new Go file whose package differs from its folder's: with it nothing there compiles any more.
+// Fixers write such a file to try something out (a debug.go with its own main) and leave it behind.
+func goPackageClash(repo, rel, content string) string {
+	if path.Ext(rel) != ".go" || strings.HasSuffix(rel, "_test.go") || strings.Contains(content, "//go:build ") {
+		return ""
+	}
+	a, err := parser.ParseFile(token.NewFileSet(), rel, content, parser.PackageClauseOnly)
+	if err != nil {
+		return ""
+	}
+	if has := goPackagesOf(repo, path.Dir(rel)); len(has) > 0 && !slices.Contains(has, a.Name.Name) {
+		return fmt.Sprintf("error: not written: the Go files in that folder are `package %s`, and with a `package %s` file beside them nothing there compiles. To try something out, write a test, or put a program in its own folder.", has[0], a.Name.Name)
+	}
+	return ""
 }
 
 func writeRepoFile(repo, rel, content string) error {

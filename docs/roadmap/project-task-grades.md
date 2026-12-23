@@ -33,9 +33,15 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *The smallest model wrote the main file.* With three tasks at once the 35b was planning for another one, so a 0.5b model got the program's main file, and hours of fix rounds followed. Normal and hard subtasks now wait up to 10 minutes when only models two size classes below the best ready one are free (`weakWait`); easy ones still go anywhere.
 - *Half the time spent on thinking that was thrown away.* The 35b planner used up its thinking share with no answer 26 times in 80 minutes, and each time was asked again without thinking. After two of those in one task, that node's model answers directly for the rest of the task (`maxThinkCuts`).
 - *A Go project without go.mod.* No subtask had it, so nothing compiled, and the fixer made it with `go mod init` in a command whose files are not kept. The first Go subtask of a new project now gets it (`addGoMod`), and the result of such a command says that the file has to be written.
+- *Half a file in, a different program out.* An existing program was cut to fit a 4,096 token context, and the rewrite moved an option that had worked. A subtask now waits up to 10 minutes for a ready node with room for the files it changes and builds on (`roomyNodes`), and workers are told that what the request does not mention must keep working.
+- *A command that was written and never connected.* The instructions said "Update `main.go`", and the subtask's file list did not have it, so the worker could not. Existing files that instructions change and no subtask lists are now added (`addForgottenFiles`).
+- *Three tries on the model that cannot do it.* After two answers without the files, a subtask goes to a stronger model when one is ready, and to the planner only if that fails too (`errTooWeak`).
+- *A leftover debug program.* A fixer put a small program beside a Go package to try something, and nothing compiled after that. Such a file is now refused, with the reason (`goPackageClash`).
 - *No screenshots: "Socket path too long".* The browser's temp folder was under the job folder, whose path is too long for its socket. It now gets a short one in `/dev/shm` when needed (`shortTmpSh`).
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
 **On the lab cluster before this tuning** (2026-12-23, planner qwen3.6-35b, Outpost 1.5.11-dev.310, one node on 1.5.13-dev.344): 7 of 19 graded tasks right. First part, one task at a time: 4 of 10, 65% of the checks, 17 minutes a task. Second part, three at a time: 3 of 9, 76% of the checks, 29 minutes a task. Five were wrong although Outpost's own tests passed. JavaScript tasks are not scored there, since no node that allows commands has Node.js.
+
+**After the first tuning** (same day, 1.5.14-dev.376, three at a time): the first part got 2 of 9 right and 57% of the checks. Before, it ran one task at a time, when the largest model wrote most of the code, so the two do not compare; what went wrong is in the last points above.
 
 **Untested:** Windows and macOS nodes as workers or for grading.

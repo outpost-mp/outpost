@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -248,6 +249,9 @@ type FileBlock struct {
 	Content string
 }
 
+// brokenEnd is an end marker a small model got slightly wrong, on a last line of its own.
+var brokenEnd = regexp.MustCompile(`(?m)^<{2,3}END>{2,4}\s*\z`)
+
 func ParseFileBlocks(text string) []FileBlock {
 	var out []FileBlock
 	rest := text
@@ -271,6 +275,7 @@ func ParseFileBlocks(text string) []FileBlock {
 		} else {
 			content, rest = rest[:k], rest[k+len("<<<END>>>"):]
 		}
+		content = brokenEnd.ReplaceAllString(content, "")
 		content = StripFence(content)
 		if p != "" {
 			out = append(out, FileBlock{Path: p, Content: content})

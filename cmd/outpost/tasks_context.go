@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 )
 
 // promptWasCut says whether subtaskPromptWith had to cut or leave out file content.
@@ -33,6 +35,47 @@ func existingFilesWarning(repo string, spec PlanSubtask, budget int) string {
 		return fmt.Sprintf("%s: the existing files it changes are %d KB but only about %d KB fit in the model's context window", spec.ID, total/1024, budget/2/1024)
 	}
 	return ""
+}
+
+// workerRoom is how many bytes of project files a worker with this context can be shown.
+func workerRoom(ctxTokens int) int {
+	return ((ctxTokens-min(4096, ctxTokens/2))*3 - len(workerSystem) - 1500) / 2
+}
+
+// roomyNodes leaves out the free nodes whose context is too small for the files the subtask changes and builds on, when a
+// ready node with room for them and a model at least as strong exists. A model that sees half a file writes the other half from imagination. After
+// weakWait any free node will do.
+func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore, waited time.Duration) []nodeScore {
+	need := 0
+	files := slices.Clone(spec.Files)
+	t.mu.Lock()
+	if t.Plan != nil {
+		for _, s := range t.Plan.Subtasks {
+			if slices.Contains(spec.DependsOn, s.ID) {
+				files = append(files, s.Files...)
+			}
+		}
+	}
+	t.mu.Unlock()
+	for _, f := range files {
+		if p, err := safeJoin(t.repoDir(), f); err == nil {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				need += int(st.Size())
+			}
+		}
+	}
+	if need == 0 || waited >= weakWait {
+		return free
+	}
+	best := -1 // the strongest tier among the nodes with room
+	for _, n := range all {
+		if need <= workerRoom(c.nodeCtx(n.ID)) {
+			best = max(best, n.Tier)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool {
+		return need > workerRoom(c.nodeCtx(n.ID)) && n.Tier <= best
+	})
 }
 
 // warnContextCut logs the warning once per subtask in this run.
