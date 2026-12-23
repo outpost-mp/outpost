@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -290,6 +291,14 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	if have == f.Bytes {
 		if !isGGUFFile(part) {
 			os.Remove(part)
+			c.mu.Lock()
+			if len(m.Files) == 1 && c.models[name] == m { // nothing to go on with: do not leave "choose the same file again" in the library
+				delete(c.models, name)
+				if err := os.RemoveAll(dir); err != nil {
+					log.Printf("the folder of the refused upload %s could not be removed: %v", name, err)
+				}
+			}
+			c.mu.Unlock()
 			writeJSON(w, 400, map[string]string{"error": f.Path + " is not a GGUF model file (it does not start with GGUF)"})
 			return
 		}

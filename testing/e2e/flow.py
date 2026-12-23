@@ -1,6 +1,6 @@
 import asyncio, sys, json
 from playwright.async_api import async_playwright
-from pwlaunch import launch, task_mode, console_noise
+from pwlaunch import launch, console_noise
 import os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
@@ -24,7 +24,7 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/1-new-{scheme}.png")
-        await task_mode(pg); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
         await pg.click("#chat-send")
         await wait_status(pg, ["Has questions"])
         await pg.wait_for_timeout(800)

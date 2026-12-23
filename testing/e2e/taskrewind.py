@@ -5,7 +5,7 @@
 # Run after `sh testing/e2e/run.sh up`; takes about two task runs on the stub.
 import asyncio, json, os, re
 from playwright.async_api import async_playwright
-from pwlaunch import launch, task_mode, console_noise
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
@@ -44,7 +44,7 @@ async def main():
         await pg.evaluate("new MutationObserver(() => { const b = document.querySelector('#modal-ask:not(.hidden) #ask-yes'); if (b) b.click(); }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']})")
 
         # request 1: the task
-        await task_mode(pg); await pg.fill("#chat-text", "Build a word counter CLI.")
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI.")
         await pg.click("#chat-send")
         await run_to_done(pg)
         m = re.search(r"/tasks/(task_[0-9a-z]+)", pg.url)

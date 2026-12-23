@@ -1,7 +1,7 @@
 # Edit the plan (before approval and after a finished run) and re-run it.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch, task_mode, console_noise
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -22,7 +22,7 @@ async def main():
         pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
-        await task_mode(pg); await pg.fill("#chat-text", "Build a word counter CLI.")
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI.")
         await pg.click("#chat-send")
         await wait_status(pg, ["Plan ready"])
         await pg.wait_for_timeout(800)

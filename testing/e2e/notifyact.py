@@ -4,7 +4,7 @@
 import asyncio, json, os, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.async_api import async_playwright
-from pwlaunch import launch, task_mode, console_noise
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 posts = []
@@ -38,7 +38,7 @@ async def main():
         assert (await pg.evaluate("api('/api/settings')"))["notify_actions"] is True
         # 2. a task whose planner asks first: the ntfy post carries an Answer button, then (after the answers) an Approve button
         await pg.goto(U + "/#/"); await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(800)
-        await task_mode(pg); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
         await pg.click("#chat-send")
         async def button(label):
             for _ in range(240):
