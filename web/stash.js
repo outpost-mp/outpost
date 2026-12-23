@@ -156,8 +156,9 @@ async function shUpload(files, id = pageArg) {
     shUploading = `Uploading ${i} of ${files.length}: ${f.name}`;
     shRender();
     try {
+      const at = signIns;
       const r = await send(`/api/stash/${encodeURIComponent(id)}/resources?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
-      if (r.status === 401) { showLogin(); failed += files.length - i + 1; break; }
+      if (r.status === 401) { if (at === signIns) showLogin(); failed += files.length - i + 1; break; }
       if (!r.ok) { let b = null; try { b = await r.json(); } catch (e) {} failed++; toast(`${f.name}: ${failText(r, b)}`, 5000); }
     } catch (e) { failed++; toast(`${f.name}: ${e.message}`, 5000); }
   }
