@@ -102,30 +102,17 @@ func (c *Controller) weeklyText(now time.Time) string {
 
 // nextWeekly is the next Monday at hour h after now.
 func nextWeekly(now time.Time, h int) time.Time {
-	t := time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, now.Location())
-	for t.Weekday() != time.Monday || !t.After(now) {
-		t = t.AddDate(0, 0, 1)
+	for i := 0; ; i++ {
+		if t := time.Date(now.Year(), now.Month(), now.Day()+i, h, 0, 0, 0, now.Location()); t.Weekday() == time.Monday && t.After(now) || i > 14 {
+			return t
+		}
 	}
-	return t
 }
 
 func (c *Controller) weeklyLoop() {
 	for {
-		c.mu.Lock()
-		h := c.settings.Notify.digestHour()
-		c.mu.Unlock()
-		due := nextWeekly(time.Now(), h)
-		for time.Now().Before(due) {
-			time.Sleep(min(time.Until(due), 5*time.Minute))
-			c.mu.Lock()
-			nh := c.settings.Notify.digestHour()
-			c.mu.Unlock()
-			if nh != h {
-				break
-			}
-		}
-		if time.Now().Before(due) {
-			continue // the hour changed
+		if due := nextWeekly(time.Now(), c.digestHour()); !waitForHour(due, c.digestHour, nextWeekly) {
+			continue
 		}
 		c.mu.Lock()
 		on := c.settings.Notify.eventOn(weeklyEvent)

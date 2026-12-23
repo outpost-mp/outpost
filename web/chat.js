@@ -111,9 +111,9 @@ function setupCardHTML() {
     for (const n of online) {
       const o = state.ops && state.ops[n.id];
       if (!o || !o.op) continue;
-      const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
+      const lf = o.last_failure && (srvNow() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
       if (lf) return { err: lf.error, node: n };
-      if (o.state === 'failed' && (Date.now() - new Date(o.updated)) < 3600000) return { err: o.error, node: n };
+      if (o.state === 'failed' && (srvNow() - new Date(o.updated)) < 3600000) return { err: o.error, node: n };
     }
     for (const n of online) {
       const o = state.ops && state.ops[n.id];
@@ -430,7 +430,7 @@ function chatBubble(m, i, last) {
 // Call captures (callcapture.go): an admin chose to keep the exact text of recent model calls. Every answer whose calls
 // were kept says so, to whoever reads it, for as long as the text can still be kept (a day). Admins can open it.
 function chatCallsTag(m) {
-  if (!(m.calls || []).length || !m.at || Date.now() - new Date(m.at) > 864e5) return '';
+  if (!(m.calls || []).length || !m.at || srvNow() - new Date(m.at) > 864e5) return '';
   const admin = typeof me !== 'undefined' && me && me.role === 'admin';
   const title = 'An admin turned on Keep exact prompts: the full text sent to the model and its reply stay on the controller for 24 hours (never on a node), where admins can read them.';
   return ` <span class="chip calls-kept" title="${esc(title)}">Exact prompt kept${admin ? ` <button type="button" class="link-btn" data-calls="${esc(m.calls.join(','))}">View</button>` : ''}</span>`;
@@ -739,7 +739,7 @@ async function chatQueueFlush() {
   chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
     await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill, reply_to: q.reply_to });
-    if (chatProject) chatSentAt = Date.now();
+    if (chatProject) chatSentAt = srvNow();
     if (chatProject && q.node === 'research') chatNodeFor = '';
     await chatLoad(q.id);
   } catch (e) {
@@ -792,7 +792,7 @@ async function chatSendNow(accepted) {
       if (typeof cadChatOnlyMade === 'function') cadChatOnlyMade(r.id);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
       if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
-      if (chatProject) chatSentAt = Date.now();
+      if (chatProject) chatSentAt = srvNow();
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
@@ -802,7 +802,7 @@ async function chatSendNow(accepted) {
     chatReplySet('');
     if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
-    if (chatProject) chatSentAt = Date.now();
+    if (chatProject) chatSentAt = srvNow();
     if (chatProject && node === 'research') chatNodeFor = ''; // in a project Research is for one message
     await chatLoad(id);
     if (node === 'research' && chatShows(id) && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');

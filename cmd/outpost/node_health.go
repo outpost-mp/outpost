@@ -83,8 +83,11 @@ func (c *Controller) recordHealth(node, kind string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
-	h.events[node] = append(trimHealth(h.events[node], now), healthEvent{now, kind})
-	if now.Sub(h.saved) > time.Minute {
+	if c.clk.settled(now) {
+		h.events[node] = trimHealth(h.events[node], now)
+	}
+	h.events[node] = append(h.events[node], healthEvent{now, kind})
+	if isDue(h.saved, now, time.Minute) {
 		h.saved = now
 		if b, err := json.Marshal(h.events); err == nil {
 			if err := writeFileAtomic(h.path, b, 0o600); err != nil {
@@ -137,6 +140,9 @@ func (c *Controller) healthOf(node string) (int, string, string) {
 func scoreHealth(ev []healthEvent, now time.Time, amber, red int) (int, string, string) {
 	score, disc, prob := 0, 0, 0
 	for _, e := range trimHealth(ev, now) {
+		if e.T.After(now.Add(clockFuture)) {
+			continue // noted while the clock was ahead
+		}
 		score += healthWeights[e.Kind]
 		switch e.Kind {
 		case "disconnect":

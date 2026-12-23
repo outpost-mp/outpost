@@ -54,6 +54,22 @@ func Fingerprint(der []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
+// ClockFloor is a date before which no Outpost that has this line can run: an earlier clock is certainly wrong.
+var ClockFloor = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+// CertDates is how long a certificate made now is good for: ten years, counted so that it is also good when the clock
+// turns out to have been wrong (a machine without a battery clock starts in 1970 or 2020).
+func CertDates(now time.Time) (from, to time.Time) {
+	from, to = now.Add(-time.Hour), now
+	if to.Before(ClockFloor) {
+		to = ClockFloor
+	}
+	if from.After(ClockFloor) {
+		from = ClockFloor
+	}
+	return from, to.AddDate(10, 0, 0)
+}
+
 // LoadOrCreateCert keeps a self-signed certificate in dir (peer.crt, peer.key)
 // and returns it with its fingerprint.
 func LoadOrCreateCert(dir, name string) (tls.Certificate, string, error) {
@@ -65,11 +81,12 @@ func LoadOrCreateCert(dir, name string) (tls.Certificate, string, error) {
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
+	from, to := CertDates(time.Now())
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject:      pkix.Name{CommonName: "Outpost peer " + name},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(10, 0, 0),
+		NotBefore:    from,
+		NotAfter:     to,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

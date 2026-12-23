@@ -1334,7 +1334,7 @@ func (c *Controller) mcpApplyEdit(ctx context.Context, l *LocalProgram, e mcpEdi
 // mcpLookForNewer notes, at most once a day, that a newer version has been out for two weeks.
 func (c *Controller) mcpLookForNewer(conn string) {
 	x := c.connByID(conn)
-	if x == nil || x.Local == nil || x.Local.State != mcpReady || netguard.On() || time.Since(x.Local.NewerSeen) < mcpNewerEvery {
+	if x == nil || x.Local == nil || x.Local.State != mcpReady || netguard.On() || !isDue(x.Local.NewerSeen, time.Now(), mcpNewerEvery) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

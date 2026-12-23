@@ -164,6 +164,30 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, c.settingsView())
 }
 
+// backupTime is when a backup was made by this controller's own clock, from its name (the date of the file is that of
+// the disk's server when the folder is a network share).
+func backupTime(path string) (time.Time, bool) {
+	stamp := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "outpost-backup-"), ".opb")
+	t, err := time.ParseInLocation("20060102-150405", stamp, time.Local)
+	return t, err == nil
+}
+
+func fromFuture(path string) bool {
+	t, ok := backupTime(path)
+	return ok && time.Until(t) > 24*time.Hour
+}
+
+// newestBackup is the copy that makes another one unnecessary now, "" without one. A name from the future (the clock was
+// ahead) does not count, or no backup would be made until then; an hour or two is a time zone or summer time.
+func newestBackup(files []string, now time.Time) string {
+	for i := len(files) - 1; i >= 0; i-- {
+		if t, ok := backupTime(files[i]); ok && !isDue(t, now, 23*time.Hour) {
+			return files[i]
+		}
+	}
+	return ""
+}
+
 // runScheduledBackup writes one backup now if the schedule is on and the
 // newest copy is over a day old; it keeps the last backupKeep copies.
 func (c *Controller) runScheduledBackup() error {
@@ -179,13 +203,13 @@ func (c *Controller) runScheduledBackup() error {
 	files, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*.opb"))
 	sort.Strings(files)
 	if len(files) > 0 {
-		if st, err := os.Stat(files[len(files)-1]); err == nil && time.Since(st.ModTime()) < 23*time.Hour {
+		if newest := newestBackup(files, time.Now()); newest != "" {
 			c.mu.Lock()
 			known := c.lastBackup != nil && c.lastBackup.Verified
 			c.mu.Unlock()
 			if !known { // after a restart: check the newest copy once, so Settings can say it is good
 				if pass, err := c.decrypt(enc); err == nil && pass != "" {
-					c.checkBackup(files[len(files)-1], pass)
+					c.checkBackup(newest, pass)
 				}
 			}
 			return nil
@@ -216,7 +240,13 @@ func (c *Controller) runScheduledBackup() error {
 		return err
 	}
 	files = append(files, path)
-	for len(files) > backupKeep {
+	keep := backupKeep
+	if !c.clk.settled(time.Now()) {
+		keep *= 2 // the names sort by a clock that may be wrong: the good copies could be the ones that go
+	} else { // names from the future sort last but are older than the copy just made
+		sort.SliceStable(files, func(i, j int) bool { return fromFuture(files[i]) && !fromFuture(files[j]) })
+	}
+	for len(files) > keep {
 		os.Remove(files[0])
 		files = files[1:]
 	}

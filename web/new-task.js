@@ -144,7 +144,7 @@ function schedText(t) {
 // nextRunText: the weekday is enough within a week; further out (monthly) the date is shown too.
 function nextRunText(iso) {
   const d = new Date(iso);
-  const far = d - Date.now() > 6 * 86400e3;
+  const far = d - srvNow() > 6 * 86400e3;
   return d.toLocaleString([], far ? { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
 function renderSaved() {

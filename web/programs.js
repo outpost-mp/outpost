@@ -13,7 +13,7 @@ const CP_SHOWN = 8;       // nodes listed before "Show more"
 const cpFrom = (r) => (r === 'npm' ? 'npm' : 'PyPI');
 const cpSite = (s) => esc(s.host) + (s.port && s.port !== 443 ? ` <span class="muted">port ${s.port}</span>` : '') + ((s.inside || []).length ? ` <span class="muted">your network, ${s.inside.map(esc).join(', ')} only</span>` : '');
 const cpDays = (n) => (n === 0 ? 'published today' : `${n} day${n === 1 ? '' : 's'} old`);
-const cpAge = (at) => Math.max(0, Math.floor((Date.now() - new Date(at)) / 864e5));
+const cpAge = (at) => Math.max(0, Math.floor((srvNow() - new Date(at)) / 864e5));
 
 // ---- the list ----
 const cpWhere = (p) => `<span class="muted"><span class="tag">program</span> on ${esc(p.node_name)}</span>`;

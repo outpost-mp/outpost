@@ -23,7 +23,7 @@ function yourTime(iso, withDate) {
   const o = withDate ? { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
   return new Date(iso).toLocaleString([], o);
 }
-const farFromNow = (iso) => Math.abs(new Date(iso) - Date.now()) > 6 * 86400e3;
+const farFromNow = (iso) => Math.abs(new Date(iso) - srvNow()) > 6 * 86400e3;
 function utcLabel(min) {
   if (!min) return 'UTC';
   const h = Math.floor(Math.abs(min) / 60), m = Math.abs(min) % 60;

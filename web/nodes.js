@@ -32,7 +32,7 @@ const nodesDense = (nodes) => nodes.length >= NODE_FILTER_MIN;
 // holds the buttons. In the list the chip only says "update" (long names leave no room for the version, which is in its
 // tooltip); the node's details (full) name the version. The chip and the thin progress bar read the same node.update state the Updates table used.
 function nodeUpdChip(n, full) {
-  const u = n.update, recent = u && (Date.now() - new Date(u.updated)) < 600000;
+  const u = n.update, recent = u && (srvNow() - new Date(u.updated)) < 600000;
   const ro = state.rollout, ue = state.update_everything;
   const running = (ro && !ro.ended) || (ue && !ue.ended);
   let t = '', cls = '', pct = null;
@@ -55,6 +55,12 @@ function setNodeView(v) {
   renderNodes();
 }
 
+// spanWords: a length of time in its largest unit ("3 hours").
+function spanWords(secs) {
+  const s = Math.abs(secs), [n, u] = s >= 2 * 31536000 ? [s / 31536000, 'year'] : s >= 172800 ? [s / 86400, 'day'] : s >= 7200 ? [s / 3600, 'hour'] : [s / 60, 'minute'];
+  return `${Math.round(n)} ${u}${Math.round(n) === 1 ? '' : 's'}`;
+}
+
 // nodeFacts gathers what the list views show for one node.
 function nodeFacts(n) {
   const h = n.hello || {}, hb = n.online ? n.heartbeat : null;
@@ -65,11 +71,12 @@ function nodeFacts(n) {
   const issues = [];
   const o = state.ops && state.ops[n.id];
   if (n.health) issues.push({ lvl: n.health === 'red' ? 'bad' : 'warn', short: n.health === 'red' ? 'Unreliable' : 'Shaky', text: n.health_note, act: 'health-reset', fix: 'Reset health' });
+  if (n.clock_off) issues.push({ lvl: 'warn', short: 'Clock off', text: `Its clock is ${spanWords(n.clock_off)} ${n.clock_off > 0 ? 'ahead of' : 'behind'} the controller's. It still works; turn on time sync on the machine that is wrong.` });
   if (!n.online && n.asleep_since) issues.push({ lvl: 'off', short: asleepWord(n), text: asleepText(n), ...(n.can_wake ? { act: 'wake', fix: 'Wake' } : {}) });
   else if (!n.online) issues.push({ lvl: 'off', short: 'Offline', text: n.last_seen ? `Last seen ${ago(n.last_seen)}.` : 'Never connected.', ...(n.can_wake ? { act: 'wake', fix: 'Wake' } : {}) });
   else {
     if (n.off_hours) issues.push({ lvl: 'info', short: 'Off hours', text: `Outside its working hours (${hoursText(n.hours)}): takes no new work.`, act: 'hours', fix: 'Hours…' });
-    const lf = o && o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
+    const lf = o && o.last_failure && (srvNow() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
     if (lf) issues.push({ lvl: 'bad', short: 'Failed', text: lf.error || 'The last model operation failed.', act: 'load', fix: 'Load model…' });
     else if (hb && hb.engine && hb.llama_error && !ready) issues.push({ lvl: 'warn', short: 'Server not answering', text: hb.llama_error });
     else if (hb && hb.llama_error && !ready) issues.push({ lvl: 'bad', short: 'Model error', text: hb.llama_error, act: 'load', fix: 'Load model…' });
@@ -303,7 +310,7 @@ function opRate(nodeId, o) {
   const key = `${o.op}|${o.target || ''}`;
   let r = opRates[nodeId];
   if (!r || r.key !== key || o.bytes_done < r.pts[r.pts.length - 1].b) r = opRates[nodeId] = { key, pts: [] };
-  const now = Date.now(), last = r.pts[r.pts.length - 1];
+  const now = srvNow(), last = r.pts[r.pts.length - 1];
   if (!last || o.bytes_done !== last.b) r.pts.push({ t: now, b: o.bytes_done });
   const keepFrom = r.pts[r.pts.length - 1].t - 8000;
   while (r.pts.length > 2 && r.pts[0].t < keepFrom) r.pts.shift();
@@ -316,10 +323,10 @@ function opRate(nodeId, o) {
 function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
-  const age = (Date.now() - new Date(o.updated)) / 1000;
+  const age = (srvNow() - new Date(o.updated)) / 1000;
   const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
   if (o.op === 'model.cleanup' && o.state === 'done') return age < 600 && o.detail ? `<div class="sub u17">Cleanup: ${esc(o.detail)}</div>` : '';
-  const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
+  const lf = o.last_failure && (srvNow() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
   if (lf) {
     // One steady message: it names the failed step, counts the tries and does not change while retries run.
     const lwhat = { runtime: 'llama.cpp', 'model.load': 'Loading model', 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face' }[lf.op] || lf.op;
@@ -340,7 +347,7 @@ function opView(n, details) {
 // "Recommended for this node" row: the best coding model that fits, one click to load.
 function opActive(n) {
   const o = state.ops && state.ops[n.id];
-  return !!(o && o.op && !['done', 'ready', 'failed'].includes(o.state) && (Date.now() - new Date(o.updated)) < 600000);
+  return !!(o && o.op && !['done', 'ready', 'failed'].includes(o.state) && (srvNow() - new Date(o.updated)) < 600000);
 }
 function recRow(n, loaded) {
   const rec = n.online && models && models.recommended && models.recommended[n.id];
@@ -528,7 +535,7 @@ function nodeCard(n, simple) {
       <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>' : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
       ${recRow(n, loaded)}
-      ${h.freed_note && Date.now() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
+      ${h.freed_note && srvNow() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
       ${llamaSet}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
@@ -772,7 +779,7 @@ function storageBox(n) {
     ...(u.chat_caches ? [['kv', u.chat_caches, 'Chat caches', '<span class="muted" title="What the model has already read of chats, saved so a returning chat answers sooner. Each is encrypted with its chat\'s own key, which only the controller keeps. When room is needed, stored models that are not in use go first, then the oldest caches.">encrypted</span>']] : []),
     ['other', u.other, 'Agent, other', '']];
   const of = lim ? `of ${bytes(lim)} limit · ${Math.round(pct)}%${u.disk_free ? ' · disk has ' + bytes(u.disk_free) + ' free' : ''}` : `no limit · ${bytes(u.disk_free)} free on the disk`;
-  const recent = h.limit_note && Date.now() / 1000 - h.limit_at < 86400;
+  const recent = h.limit_note && srvNow() / 1000 - h.limit_at < 86400;
   const gb = n.storage_limit_gb ? String(+n.storage_limit_gb.toFixed(1)) : '';
   return `<div class="stor"><div class="stor-g">
     <div class="stor-main">

@@ -1348,7 +1348,7 @@ $('chat-pane-close').onclick = () => { location.hash = '#/chat/' + pageArg; };
 // "11m ago" under a message in a project conversation.
 function pjAgo(at) {
   const t = new Date(at).getTime(); if (isNaN(t)) return '';
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  const s = Math.max(0, Math.round((srvNow() - t) / 1000));
   if (s < 60) return 'just now';
   if (s < 3600) return Math.floor(s / 60) + 'm ago';
   if (s < 86400) return Math.floor(s / 3600) + 'h ago';

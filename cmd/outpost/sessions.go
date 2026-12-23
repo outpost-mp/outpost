@@ -70,10 +70,11 @@ func (c *Controller) loadSessions() {
 		return
 	}
 	now := time.Now()
+	keepOld := !c.clk.settled(now) // refused while they look expired, but there again once the clock is right
 	var f sessionsFile
 	if json.Unmarshal(b, &f) == nil && f.Format == sessionsFormat {
 		for k, s := range f.Sessions {
-			if now.Before(s.Expires) {
+			if keepOld || now.Before(s.Expires) {
 				c.sessions[k], c.sessMeta[k] = s.Expires, s.sessionMeta
 			}
 		}

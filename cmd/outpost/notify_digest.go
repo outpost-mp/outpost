@@ -86,33 +86,38 @@ func (c *Controller) digestText(since time.Time) string {
 
 // nextDigest is the next time the summary is due at hour h (local time).
 func nextDigest(now time.Time, h int) time.Time {
-	t := time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, now.Location())
-	if !t.After(now) {
-		t = t.AddDate(0, 0, 1)
+	for i := 0; ; i++ { // each day's own h o'clock: adding a day to a time that a clock change moved would keep it moved
+		if t := time.Date(now.Year(), now.Month(), now.Day()+i, h, 0, 0, 0, now.Location()); t.After(now) || i > 2 {
+			return t
+		}
 	}
-	return t
+}
+
+// waitForHour sleeps until due, in short steps so a changed hour (hour) is picked up, and so is a clock that was ahead when
+// due was worked out (next). It returns false when due has to be worked out again.
+func waitForHour(due time.Time, hour func() int, next func(now time.Time, h int) time.Time) bool {
+	h := hour()
+	for time.Now().Before(due) {
+		time.Sleep(min(time.Until(due), 5*time.Minute))
+		if hour() != h || next(time.Now(), h).Before(due) {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Controller) digestHour() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.settings.Notify.digestHour()
 }
 
 // digestLoop sends the summary each day. The first one covers the last 24 hours.
 func (c *Controller) digestLoop() {
 	last := time.Now().Add(-24 * time.Hour)
 	for {
-		c.mu.Lock()
-		ns := c.settings.Notify
-		c.mu.Unlock()
-		due := nextDigest(time.Now(), ns.digestHour())
-		// Sleep in short steps so a changed hour is picked up.
-		for time.Now().Before(due) {
-			time.Sleep(min(time.Until(due), 5*time.Minute))
-			c.mu.Lock()
-			h := c.settings.Notify.digestHour()
-			c.mu.Unlock()
-			if h != ns.digestHour() {
-				break
-			}
-		}
-		if time.Now().Before(due) {
-			continue // hour changed
+		if due := nextDigest(time.Now(), c.digestHour()); !waitForHour(due, c.digestHour, nextDigest) {
+			continue
 		}
 		c.mu.Lock()
 		on := c.settings.Notify.eventOn("digest")
@@ -123,5 +128,6 @@ func (c *Controller) digestLoop() {
 			}
 		}
 		last = time.Now()
+		time.Sleep(time.Minute) // a clock set back by a moment must not send the same summary twice
 	}
 }

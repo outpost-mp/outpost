@@ -549,7 +549,8 @@ func taskResultZip(t *Task) (path, name string, err error) {
 	// The saved zip is reused only while nothing under the files is newer than
 	// it: Undo, a rewind, a picked version, a stopped later round or (in a
 	// project) another task change the files without finishing a round.
-	if st, err := os.Stat(zp); err != nil || repoChangedSince(t.repoDir(), st.ModTime()) {
+	// A zip dated in the future (the clock was ahead) says nothing about that.
+	if st, err := os.Stat(zp); err != nil || st.ModTime().After(time.Now().Add(time.Minute)) || repoChangedSince(t.repoDir(), st.ModTime()) {
 		if err := zipDir(t.repoDir(), zp); err != nil {
 			// Another download may have put its zip in place first (on Windows the rename over a
 			// file that is being served fails): that one is complete, so use it.

@@ -49,12 +49,21 @@ async function send(path, opts = {}) {
 async function api(path, opts = {}) {
   const at = signIns;
   const r = await send(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  noteClock(r);
   let body = null;
   try { body = await r.json(); } catch (e) {}
   if (r.status === 401 && path !== '/api/login') { if (at === signIns) showLogin(); throw new Error(SIGNED_OUT); }
   if (!r.ok) throw Object.assign(new Error(failText(r, body)), { body, status: r.status });
   return body;
 }
+// Times in the state are the controller's. When this device's clock is off, "3m ago" is counted from the controller's now,
+// which every answer carries in its Date header (whole seconds; under a minute apart counts as the same).
+let clockOff = 0;
+function noteClock(r) {
+  const d = Date.parse(r.headers.get('Date') || ''), off = d - Date.now();
+  if (d) clockOff = Math.abs(off) > 60000 ? off : 0;
+}
+const srvNow = () => Date.now() + clockOff;
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
 // Screen readers hear a short line without the focus moving. Two lines within the same moment are read together.
 let srLines = [], srTimer = 0;
@@ -83,7 +92,7 @@ function bytes(n) {
 function usd(v) { v = v || 0; return '$' + (v >= 0.1 || v === 0 ? v.toFixed(2) : v.toFixed(3)); }
 function ago(t) {
   if (!t) return '';
-  const s = Math.max(0, (Date.now() - new Date(t)) / 1000);
+  const s = Math.max(0, (srvNow() - new Date(t)) / 1000);
   if (s < 60) return Math.floor(s) + 's ago';
   if (s < 3600) return Math.floor(s / 60) + 'm ago';
   if (s < 86400) return Math.floor(s / 3600) + 'h ago';
@@ -541,6 +550,9 @@ function renderDiskWarning() {
   const w = state && state.disk_warning;
   $('disk-banner').classList.toggle('hidden', !w);
   if (w) $('disk-banner').textContent = w;
+  const k = state && state.clock_warning;
+  $('clock-banner').classList.toggle('hidden', !k);
+  if (k) $('clock-banner').textContent = k;
 }
 function renderRecovered() {
   const notes = (state && state.recovered) || [];

@@ -116,11 +116,27 @@ func (st *settledState) settle(now time.Time) {
 	st.Trial, st.TrialNode, st.TrialStart, st.Proven = "", "", time.Time{}, time.Time{}
 }
 
+// latest is the newest time noted in the state.
+func (st *settledState) latest() time.Time {
+	last := st.Since
+	for _, t := range []time.Time{st.TrialStart, st.Proven} {
+		if t.After(last) {
+			last = t
+		}
+	}
+	return last
+}
+
 // decide returns the build node should run (empty when nothing is known and the caller should use the
 // newest) and says whether the state changed. have lists the builds the nodes run now; newest is the newest
 // release that has a binary for the node's variant.
 func (st *settledState) decide(now time.Time, node, newest string, have []string) (string, bool) {
 	changed := false
+	for _, t := range []*time.Time{&st.Since, &st.TrialStart, &st.Proven} {
+		if t.After(now.Add(clockFuture)) { // noted while the clock was ahead: the wait starts again instead of lasting for years
+			*t, changed = now, true
+		}
+	}
 	if st.Build == "" {
 		if st.Build = highestBuild(have); st.Build == "" {
 			st.Build = newest
@@ -267,7 +283,11 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		}
 	}
 	was := st.Trial
-	target, changed := st.decide(time.Now(), id, newest, have)
+	now := time.Now()
+	if last := st.latest(); !last.IsZero() && !c.clk.settled(now) {
+		now = last // the clock may be ahead: no waiting time is over yet
+	}
+	target, changed := st.decide(now, id, newest, have)
 	if changed || repaired {
 		c.settledSaveLocked()
 		if st.Trial != "" && st.Trial != was {

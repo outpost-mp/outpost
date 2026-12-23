@@ -76,7 +76,7 @@ function lastUsedCell(m) {
   const t = (models.last_used || {})[m.name];
   const since = models.use_since ? new Date(models.use_since).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '';
   if (!t) return `<span class="muted" title="No node has loaded it since Outpost began keeping track${since ? ' on ' + esc(since) : ''}">never</span>`;
-  const old = Date.now() - new Date(t) > 7 * 864e5;
+  const old = srvNow() - new Date(t) > 7 * 864e5;
   return `<span class="${old ? 'muted' : ''}" title="Last loaded on a node ${esc(new Date(t).toLocaleString())}">${ago(t)}</span>`;
 }
 // checkBadge shows what the background check of a model's files found (model_check.go). It only warns:

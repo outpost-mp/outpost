@@ -63,8 +63,8 @@ const rerankCooldown = 10 * time.Minute
 
 var rerankCoolUntil atomic.Int64 // unix nanoseconds
 
-func rerankCooling() bool { return time.Now().UnixNano() < rerankCoolUntil.Load() }
-func rerankCoolDown()     { rerankCoolUntil.Store(time.Now().Add(rerankCooldown).UnixNano()) }
+func rerankCooling() bool { return monoNow() < rerankCoolUntil.Load() }
+func rerankCoolDown()     { rerankCoolUntil.Store(monoNow() + int64(rerankCooldown)) }
 
 // rerankNodeLocks makes one job run on a node at a time.
 var rerankNodeLocks sync.Map // node id -> chan struct{} (size 1, so a waiting search can give up with its context)

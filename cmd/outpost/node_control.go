@@ -130,12 +130,18 @@ func (n *Node) pauseInfo() (bool, string, *time.Time) {
 	return true, n.pausedBy, &u
 }
 
+// pauseOver: the pause has run out by the seconds counted or by the clock on the wall, whichever comes first (the
+// first stands still while the computer sleeps, the second may be set back).
+func pauseOver(until, now time.Time) bool {
+	return now.After(until) || now.Round(0).After(until.Round(0))
+}
+
 // pauseTimer resumes a node whose timed pause has run out.
 func (n *Node) pauseTimer() {
 	for {
 		time.Sleep(15 * time.Second)
 		n.mu.Lock()
-		due := n.paused && !n.pausedUntil.IsZero() && time.Now().After(n.pausedUntil)
+		due := n.paused && !n.pausedUntil.IsZero() && pauseOver(n.pausedUntil, time.Now())
 		n.mu.Unlock()
 		if due {
 			n.setPausedBy(false, "timer", time.Time{})

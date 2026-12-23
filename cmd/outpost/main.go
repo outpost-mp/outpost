@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"outpost/internal/netguard"
+
+	"outpost/transfer"
 )
 
 func usage() {
@@ -172,11 +174,12 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", err
 	}
 	host, _ := os.Hostname()
+	from, to := transfer.CertDates(time.Now())
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject:      pkix.Name{CommonName: "Outpost controller " + host},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(10, 0, 0),
+		NotBefore:    from,
+		NotAfter:     to,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{"localhost", host},
@@ -257,11 +260,12 @@ func makeHandoff(oldDER []byte, oldKey crypto.Signer, newFP string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	from, to := transfer.CertDates(time.Now())
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject:      pkix.Name{CommonName: handoffPrefix + strings.ToLower(newFP)},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(10, 0, 0),
+		NotBefore:    from,
+		NotAfter:     to,
 	}
 	return x509.CreateCertificate(rand.Reader, tmpl, old, oldKey.Public(), oldKey)
 }

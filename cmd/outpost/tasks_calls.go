@@ -149,18 +149,22 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		limit, spent := c.monthlyCap()
 		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
 		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
-		tm := time.NewTimer(untilNextMonth(time.Now()) + time.Second)
+		tm := time.NewTicker(time.Minute) // by the clock on the wall: one long timer stands still while the machine sleeps
 		defer tm.Stop()
 		nextMonth = tm.C
 	} else {
 		c.notifyTask(t, "cap", fmt.Sprintf("Paused at %s of the %s cap. Raise the cap or switch planner to continue.", fmtUSD(cost), fmtUSD(cap)))
 		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s cap (spent %s). Raise the cap or switch to a local planner to continue.", fmtUSD(est), fmtUSD(cap), fmtUSD(cost))
 	}
-	select {
-	case <-ctx.Done():
-		return errCancelled
-	case <-ch:
-	case <-nextMonth:
+	for month, waiting := monthKey(time.Now()), true; waiting; {
+		select {
+		case <-ctx.Done():
+			return errCancelled
+		case <-ch:
+			waiting = false
+		case <-nextMonth:
+			waiting = monthKey(time.Now()) == month
+		}
 	}
 	t.mu.Lock()
 	t.Status, t.PausedFrom, t.CapKind = from, "", ""

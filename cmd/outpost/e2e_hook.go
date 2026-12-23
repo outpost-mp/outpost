@@ -23,6 +23,10 @@ func init() {
 	if v := os.Getenv("OUTPOST_TEST_DDG"); v != "" {
 		ddgURL, searchAllowPrivate = v, true
 	}
+	// Trust a clock that was set after this long instead of ten minutes (testing/clock_drill.py).
+	if v, err := time.ParseDuration(os.Getenv("OUTPOST_TEST_CLOCK_STEADY")); err == nil && v > 0 {
+		clockSteadyFor = v
+	}
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {
 		memBWFixed = v

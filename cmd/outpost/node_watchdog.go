@@ -23,13 +23,14 @@ var (
 )
 
 type watchdog struct {
-	last    atomic.Int64 // unix nanos of the last line from llama-server
+	last    atomic.Int64 // when (monoNow) llama-server wrote its last line
 	tripped atomic.Bool
 	quiet   time.Duration
 }
 
-func (d *watchdog) alive()     { d.last.Store(time.Now().UnixNano()) }
-func (d *watchdog) hung() bool { return d.tripped.Load() }
+func (d *watchdog) alive()                { d.last.Store(monoNow()) }
+func (d *watchdog) silent() time.Duration { return time.Duration(monoNow() - d.last.Load()) }
+func (d *watchdog) hung() bool            { return d.tripped.Load() }
 func (d *watchdog) err() *ErrInfo {
 	return errf("model_hung", true, "llama-server stopped answering (no output and no health check for %s); it is being restarted and the work goes to another node", d.quiet.Round(time.Second))
 }
@@ -47,7 +48,7 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc)
 				return
 			case <-t.C:
 			}
-			if time.Since(time.Unix(0, d.last.Load())) < watchdogQuiet {
+			if d.silent() < watchdogQuiet {
 				strikes = 0
 				continue
 			}
@@ -60,7 +61,7 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc)
 				continue
 			}
 			d.tripped.Store(true)
-			log.Printf("watchdog: llama-server gave no output for %s and failed its health check twice; restarting it", time.Since(time.Unix(0, d.last.Load())).Round(time.Second))
+			log.Printf("watchdog: llama-server gave no output for %s and failed its health check twice; restarting it", d.silent().Round(time.Second))
 			cancel()
 			l.killHung()
 			return

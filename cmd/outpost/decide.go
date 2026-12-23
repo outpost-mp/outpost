@@ -64,8 +64,8 @@ var routeFixedOptions = []DecideOption{
 
 var decideCoolUntil atomic.Int64 // unix nanoseconds
 
-func decideCooling() bool { return time.Now().UnixNano() < decideCoolUntil.Load() }
-func decideCoolDown()     { decideCoolUntil.Store(time.Now().Add(decideCooldown).UnixNano()) }
+func decideCooling() bool { return monoNow() < decideCoolUntil.Load() }
+func decideCoolDown()     { decideCoolUntil.Store(monoNow() + int64(decideCooldown)) }
 
 // decideSlowLimit is how many picks in a row may arrive too late before the decision model is skipped for
 // decideCooldown. One late pick is a cold start or another chat deciding; several in a row is a node that

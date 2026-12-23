@@ -752,7 +752,7 @@ func (c *Controller) pruneCad() {
 		days = c.gens.settings.RetentionDays
 		c.gens.mu.Unlock()
 	}
-	if days <= 0 {
+	if days <= 0 || !c.clk.settled(time.Now()) {
 		return
 	}
 	cut := time.Now().AddDate(0, 0, -days)

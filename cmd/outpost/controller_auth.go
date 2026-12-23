@@ -84,9 +84,12 @@ func clientIP(r *http.Request) string {
 // sweepAuthLocked drops expired sessions and old failed-sign-in records; must hold c.mu. They are otherwise only
 // removed when touched, which is harmless but never frees an address that never came back.
 func (c *Controller) sweepAuthLocked(now time.Time) {
-	changed := false
+	changed, settled := false, c.clk.settled(now)
 	for tok, exp := range c.sessions {
-		if now.After(exp) {
+		if settled && exp.Sub(now) > sessionTTL+clockFuture { // made while the clock was ahead: it must not last for years
+			c.sessions[tok] = now.Add(sessionTTL)
+			changed = true
+		} else if settled && now.After(exp) {
 			delete(c.sessions, tok)
 			delete(c.sessMeta, tok)
 			changed = true
@@ -274,7 +277,7 @@ func (c *Controller) runTokenOK(r *http.Request) bool {
 		return false
 	}
 	*r = *r.WithContext(context.WithValue(r.Context(), userKey{}, owner))
-	if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
+	if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 		c.apiTokens[i].LastUsed = time.Now()
 		c.saveAPITokensLocked()
 	}
@@ -300,7 +303,7 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope == "" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
 				who = c.tokenUserLocked(&c.apiTokens[i])
-				if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
+				if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[i].LastUsed = time.Now()
 					c.saveAPITokensLocked()
 				}

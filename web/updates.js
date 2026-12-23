@@ -11,12 +11,12 @@ let holdWatched = ''; // the restart (its start time) this page already waits fo
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
-    if (u && UPD_BUSY.includes(u.state) && (Date.now() - new Date(u.updated)) < 600000) {
+    if (u && UPD_BUSY.includes(u.state) && (srvNow() - new Date(u.updated)) < 600000) {
       const pct = u.state === 'downloading' && u.bytes_total ? 100 * u.bytes_done / u.bytes_total : u.state === 'sent' ? 2 : u.state === 'downloading' ? 5 : u.state === 'installing' ? 85 : 95;
       const what = { sent: 'requested', downloading: u.bytes_total ? `downloading ${bytes(u.bytes_done)} of ${bytes(u.bytes_total)}` : 'downloading', installing: 'verifying and installing', restarting: 'restarting' }[u.state];
       prog = `<div class="prog"><span>${esc(what)}</span>${bar(pct, 'good')}</div>`;
     } else if (u && u.state === 'failed') prog = `<span class="error-msg u2">${esc(u.error)}</span>`;
-    else if (u && u.state === 'done' && (Date.now() - new Date(u.updated)) < 600000) prog = `<span class="st-done">✓ updated</span>`;
+    else if (u && u.state === 'done' && (srvNow() - new Date(u.updated)) < 600000) prog = `<span class="st-done">✓ updated</span>`;
     const ro0 = state.rollout;
     if (ro0 && !ro0.ended && ro0.state === 'checking' && ro0.canary === n.id && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
     const busy = u && UPD_BUSY.includes(u.state);
@@ -123,7 +123,7 @@ function renderUpdates() {
   const ut = $('upd-table').querySelector('table'); if (ut) ut.classList.toggle('noprog', ![...ut.querySelectorAll('tbody td:nth-child(6)')].some((td) => td.textContent.trim()));
   const uc = updateCounts(), ro = state.rollout, ue = state.update_everything;
   const roRunning = ro && !ro.ended, ueRunning = ue && !ue.ended;
-  const recent = (x) => x && x.ended && Date.now() - new Date(x.ended) < 24 * 3600e3;
+  const recent = (x) => x && x.ended && srvNow() - new Date(x.ended) < 24 * 3600e3;
   // A controller restart that waits for downloads, uploads or copies to finish (restart_hold.go).
   const hold = state.restart_hold, holdWaiting = hold && !hold.ended && hold.state === 'waiting';
   const holdFailed = hold && hold.state === 'failed' && recent(hold);
@@ -143,7 +143,7 @@ function renderUpdates() {
     // Real progress: machines finished out of all the machines in this run. The nodes still waiting for the first
     // one's check (ro.rest) and the controller (last, when it has an update) count as not done yet; a node that is
     // downloading or installing earns part of a machine, so the bar moves while a long download runs.
-    const flagged = state.nodes.filter((n) => n.update && (n.update_to || n.update.state === 'done') && (UPD_BUSY.includes(n.update.state) || n.update.state === 'done') && Date.now() - new Date(n.update.updated) < 3600e3);
+    const flagged = state.nodes.filter((n) => n.update && (n.update_to || n.update.state === 'done') && (UPD_BUSY.includes(n.update.state) || n.update.state === 'done') && srvNow() - new Date(n.update.updated) < 3600e3);
     const done = flagged.filter((n) => n.update.state === 'done').length;
     const partial = flagged.reduce((a, n) => {
       const u = n.update;
@@ -265,7 +265,7 @@ async function updateEverything() {
 $('btn-upd-indiv').onclick = () => { updIndiv = !updIndiv; renderUpdates(); };
 // Wait for the restarted controller to answer on the expected version, then reload the page.
 async function waitControllerBack(version, word, done) {
-  const since = Date.now();
+  const since = srvNow();
   // "Restarting" is said once the restart begins, not while it still waits for transfers (the bar shows those).
   let said = false;
   const say = () => { if (!said) { said = true; ctlUpdating = true; renderUpdates(); toast('Controller restarting…'); } };

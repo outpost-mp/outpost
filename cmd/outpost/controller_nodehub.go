@@ -532,7 +532,7 @@ func (c *Controller) saveLastSeenLocked(id string, minStep time.Duration) {
 	if n == nil || t.IsZero() {
 		return
 	}
-	if n.LastSeenAt != nil && t.Sub(*n.LastSeenAt) < minStep {
+	if n.LastSeenAt != nil && !isDue(*n.LastSeenAt, t, minStep) {
 		return
 	}
 	n.LastSeenAt = &t

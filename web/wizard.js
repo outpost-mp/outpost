@@ -333,7 +333,7 @@ function wizModelLive() {
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.op === 'model.load' ? 100 : 0);
       right = `<span class="wz-prog"><small>${what}${o.target ? ' ' + esc(o.target) : ''}${o.bytes_total ? ` · ${Math.round(pct)}% of ${bytes(o.bytes_total)}` : '…'}</small>${bar(pct, 'good')}</span>`;
     } else if (hb.loaded_model) right = `<span class="wz-prog"><small>Loading ${esc(hb.loaded_model)}…</small>${bar(100, 'good')}</span>`;
-    else if (o && o.state === 'failed' && o.error && (Date.now() - new Date(o.updated)) < 3600000) { bad = o.error; right = wizPickHTML(n); }
+    else if (o && o.state === 'failed' && o.error && (srvNow() - new Date(o.updated)) < 3600000) { bad = o.error; right = wizPickHTML(n); }
     else right = wizPickHTML(n);
     return `<div class="wz-row"><span class="tdot work"></span><span class="grow"><b>${esc(nodeName(n))}</b><small>${esc(wizNodeHw(n))}</small>${bad ? `<small class="wz-bad">Failed: ${esc(bad)}</small>` : ''}</span>${right}</div>`;
   }).join('');

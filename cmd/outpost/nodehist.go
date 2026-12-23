@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -58,6 +59,7 @@ type nodeHist struct {
 	pts    []histPoint // 30 s steps, the last hour
 	coarse []histPoint // 5 minute steps, the last seven days
 	daily  []histPoint // one point a day, the last 90 days
+	hold   bool        // the clock may be wrong: drop nothing for its age (clockwatch.go)
 }
 
 // histSample turns one heartbeat into the values of a point.
@@ -96,9 +98,9 @@ func histSample(h *Hello, hb *Heartbeat, bench *NodeBench) histPoint {
 
 // add merges a sample into the current 30 s, 5 minute and daily points.
 func (h *nodeHist) add(now time.Time, s histPoint) {
-	mergeHist(&h.pts, histStep, histPoints, now, s)
-	mergeHist(&h.coarse, histCoarseStep, histCoarsePoints, now, s)
-	mergeHist(&h.daily, histDayStep, histDayPoints, now, s)
+	mergeHist(&h.pts, histStep, histPoints, now, s, h.hold)
+	mergeHist(&h.coarse, histCoarseStep, histCoarsePoints, now, s, h.hold)
+	mergeHist(&h.daily, histDayStep, histDayPoints, now, s, h.hold)
 }
 
 // callSample is a point carrying only what one model call measured; every other field is "not reported".
@@ -142,6 +144,7 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 		h = &nodeHist{}
 		c.hist[id] = h
 	}
+	h.hold = !c.clk.settled(now)
 	h.add(now, s)
 	if s.FT >= 0 {
 		w := c.whyLocked(id)
@@ -153,10 +156,15 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 // mergeHist merges a sample into the point for its step (a running average per
 // field, each with its own count; a "not reported" value stays -1 only if every
 // sample in the step lacked it), starts a new point when the step changed and
-// drops points older than keep steps.
-func mergeHist(pts *[]histPoint, step time.Duration, keep int, now time.Time, s histPoint) {
+// drops points older than keep steps (with hold, only when there are twice as many). Points stay in the order of
+// their times also when the clock was set back.
+func mergeHist(pts *[]histPoint, step time.Duration, keep int, now time.Time, s histPoint, hold bool) {
 	t := now.Truncate(step).Unix()
-	if n := len(*pts); n > 0 && (*pts)[n-1].T == t {
+	n := len(*pts)
+	for n > 0 && (*pts)[n-1].T > t {
+		n--
+	}
+	if n > 0 && (*pts)[n-1].T == t {
 		p := &(*pts)[n-1]
 		pv, sv := p.vals(), s.vals()
 		for i := range pv {
@@ -183,7 +191,13 @@ func mergeHist(pts *[]histPoint, step time.Duration, keep int, now time.Time, s 
 			s.n[i] = 1
 		}
 	}
-	*pts = append(*pts, s)
+	*pts = slices.Insert(*pts, n, s)
+	if hold {
+		if over := len(*pts) - 2*keep; over > 0 {
+			*pts = append((*pts)[:0], (*pts)[over:]...)
+		}
+		return
+	}
 	cut := now.Add(-time.Duration(keep) * step).Unix()
 	i := 0
 	for i < len(*pts) && (*pts)[i].T <= cut {
@@ -209,6 +223,7 @@ func (c *Controller) recordHistLocked(id string, hb *Heartbeat, now time.Time) {
 	if n := c.nodes[id]; n != nil {
 		hello, bench = n.Hello, n.Bench
 	}
+	h.hold = !c.clk.settled(now)
 	h.add(now, histSample(hello, hb, bench))
 	c.recordEnergyLocked(id, hb, now)
 }
@@ -230,6 +245,7 @@ func (c *Controller) handleNodeHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	out := map[string][]histPoint{}
+	now := time.Now()
 	r1 := func(v float32) float32 { return float32(math.Round(float64(v)*10) / 10) } // one decimal is plenty for a chart
 	for id, h := range c.hist {
 		if _, known := c.nodes[id]; known {
@@ -239,6 +255,9 @@ func (c *Controller) handleNodeHistory(w http.ResponseWriter, r *http.Request) {
 				src = h.daily
 			case keep > 0:
 				src = h.coarse[max(0, len(h.coarse)-keep):]
+			}
+			for len(src) > 0 && src[len(src)-1].T > now.Unix() { // written while the clock was ahead
+				src = src[:len(src)-1]
 			}
 			pts := make([]histPoint, len(src))
 			for i, p := range src {
@@ -311,6 +330,14 @@ func (c *Controller) loadHist() {
 		c.hist = map[string]*nodeHist{}
 	}
 	now := time.Now()
+	from := func(keep int, step time.Duration) (int64, int) {
+		if !c.clk.settled(now) {
+			return 0, 2 * keep
+		}
+		return now.Add(-time.Duration(keep) * step).Unix(), keep
+	}
+	coarseCut, coarseMax := from(histCoarsePoints, histCoarseStep)
+	dailyCut, dailyMax := from(histDayPoints, histDayStep)
 	get := func(id string) *nodeHist {
 		if c.hist[id] == nil {
 			c.hist[id] = &nodeHist{}
@@ -318,12 +345,12 @@ func (c *Controller) loadHist() {
 		return c.hist[id]
 	}
 	for id, pts := range saved.Nodes {
-		if keep := fromSaved(pts, now.Add(-histCoarsePoints*histCoarseStep).Unix(), histCoarsePoints); len(keep) > 0 {
+		if keep := fromSaved(pts, coarseCut, coarseMax); len(keep) > 0 {
 			get(id).coarse = keep
 		}
 	}
 	for id, pts := range saved.Daily {
-		if keep := fromSaved(pts, now.Add(-histDayPoints*histDayStep).Unix(), histDayPoints); len(keep) > 0 {
+		if keep := fromSaved(pts, dailyCut, dailyMax); len(keep) > 0 {
 			get(id).daily = keep
 		}
 	}

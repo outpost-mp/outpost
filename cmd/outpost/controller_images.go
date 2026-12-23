@@ -871,7 +871,7 @@ func (c *Controller) pruneGens() {
 	c.gens.mu.Unlock()
 	sort.Slice(cand, func(i, j int) bool { return cand[i].Created.Before(cand[j].Created) })
 	del := map[string]bool{}
-	if st.RetentionDays > 0 {
+	if st.RetentionDays > 0 && c.clk.settled(time.Now()) {
 		cut := time.Now().AddDate(0, 0, -st.RetentionDays)
 		for _, r := range cand {
 			if r.Created.Before(cut) {
