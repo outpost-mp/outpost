@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -108,7 +109,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 				// llama-server holds it to the plan's shape, and only to the answers still allowed
 				// (no questions once it may not ask; files only while the index is in use).
 				req.JSONSchema = planSchemaFor(mayAsk, indexed && !fetched)
-				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape.")
+				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape (%v).", lastErr)
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
@@ -178,7 +179,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			continue
 		}
 		p.Assumptions = cleanAssumptions(p.Assumptions)
+		dropWrapUps(p)
 		mergeSharedFiles(p)
+		foldInvestigations(p)
 		if err := validatePlan(p); err != nil {
 			lastErr = err
 			continue
@@ -376,6 +379,80 @@ func cleanQuestions(in []Question) []Question {
 	return out
 }
 
+// dropWrapUps takes back the files a subtask claims on top of others that already write them. Small models like to end a
+// plan with "put the package together", listing every file again; merging by shared files would then make one giant
+// subtask of the whole plan. Such a subtask keeps the files only it has, or goes when it has none.
+func dropWrapUps(p *Plan) {
+	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
+	for i := 0; i < len(p.Subtasks); i++ {
+		s := &p.Subtasks[i]
+		mine := map[string]bool{}
+		for _, f := range s.Files {
+			mine[norm(f)] = true
+		}
+		var covered []string       // ids of smaller subtasks all of whose files s claims too
+		taken := map[string]bool{} // their files
+		for _, o := range p.Subtasks {
+			inside, fresh := len(o.Files) > 0 && len(o.Files) < len(mine), false
+			for _, f := range o.Files {
+				inside, fresh = inside && mine[norm(f)], fresh || !taken[norm(f)]
+			}
+			if o.ID == s.ID || !inside || !fresh {
+				continue
+			}
+			covered = append(covered, o.ID)
+			for _, f := range o.Files {
+				taken[norm(f)] = true
+			}
+		}
+		if len(covered) < 2 {
+			continue
+		}
+		s.Files = slices.DeleteFunc(s.Files, func(f string) bool { return taken[norm(f)] })
+		if len(s.Files) > 0 {
+			continue
+		}
+		gone := s.ID
+		p.Subtasks = slices.Delete(p.Subtasks, i, i+1)
+		i--
+		// Whoever waited for it waits for the parts instead, except parts that wait for them.
+		for j := range p.Subtasks {
+			d := &p.Subtasks[j]
+			if !slices.Contains(d.DependsOn, gone) {
+				continue
+			}
+			d.DependsOn = slices.DeleteFunc(d.DependsOn, func(x string) bool { return x == gone })
+			for _, c := range covered {
+				if c != d.ID && !slices.Contains(d.DependsOn, c) && !dependsOn(p, c, d.ID) {
+					d.DependsOn = append(d.DependsOn, c)
+				}
+			}
+		}
+	}
+}
+
+// dependsOn says whether subtask a waits for b, directly or through others.
+func dependsOn(p *Plan, a, b string) bool {
+	seen := map[string]bool{}
+	var walk func(id string) bool
+	walk = func(id string) bool {
+		if id == b {
+			return true
+		}
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		for _, s := range p.Subtasks {
+			if s.ID == id {
+				return slices.ContainsFunc(s.DependsOn, walk)
+			}
+		}
+		return false
+	}
+	return walk(a)
+}
+
 // mergeSharedFiles folds subtasks that claim the same file into the first one
 // that claims it, so two workers never write one file at once. Small models do
 // this often (for example an index.html split into "markup" and "script").
@@ -402,46 +479,72 @@ func mergeSharedFiles(p *Plan) {
 		if from < 0 {
 			return
 		}
-		dst, src := &p.Subtasks[into], p.Subtasks[from]
-		have := map[string]bool{}
-		for _, f := range dst.Files {
+		mergeSubtask(p, into, from)
+	}
+}
+
+// foldInvestigations makes one investigation of those that could run side by side. Small models plan one per symptom
+// ("find out why the total is wrong", "find out why shipping is wrong"), and each then reads the same files from the start.
+func foldInvestigations(p *Plan) {
+	key := func(s PlanSubtask) string {
+		deps := slices.Clone(s.DependsOn)
+		sort.Strings(deps)
+		return strings.Join(slices.Compact(deps), "\x00")
+	}
+	digs := func(s PlanSubtask) bool {
+		return strings.EqualFold(strings.TrimSpace(s.Kind), "investigate") && len(s.Files) == 0 && !s.Edits
+	}
+	for i := 0; i < len(p.Subtasks); i++ {
+		for j := len(p.Subtasks) - 1; j > i; j-- {
+			if a, b := p.Subtasks[i], p.Subtasks[j]; a.ID != b.ID && digs(a) && digs(b) && key(a) == key(b) {
+				mergeSubtask(p, i, j)
+			}
+		}
+	}
+}
+
+// mergeSubtask folds subtask from into subtask into (indexes in p.Subtasks).
+func mergeSubtask(p *Plan, into, from int) {
+	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
+	dst, src := &p.Subtasks[into], p.Subtasks[from]
+	have := map[string]bool{}
+	for _, f := range dst.Files {
+		have[norm(f)] = true
+	}
+	for _, f := range src.Files {
+		if !have[norm(f)] {
+			dst.Files = append(dst.Files, f)
 			have[norm(f)] = true
 		}
-		for _, f := range src.Files {
-			if !have[norm(f)] {
-				dst.Files = append(dst.Files, f)
-				have[norm(f)] = true
+	}
+	if dst.Title != "" && src.Title != "" {
+		dst.Title += " + " + src.Title
+	}
+	if si := strings.TrimSpace(src.Instructions); si != "" {
+		dst.Instructions = strings.TrimSpace(dst.Instructions + "\n\n" + si)
+	}
+	if src.Kind == "" {
+		dst.Kind = ""
+	}
+	if dst.Difficulty != src.Difficulty && src.Difficulty == "hard" {
+		dst.Difficulty = "hard"
+	}
+	dst.DependsOn = append(dst.DependsOn, src.DependsOn...)
+	p.Subtasks = append(p.Subtasks[:from], p.Subtasks[from+1:]...)
+	for i := range p.Subtasks {
+		s := &p.Subtasks[i]
+		seen := map[string]bool{}
+		var deps []string
+		for _, d := range s.DependsOn {
+			if d == src.ID {
+				d = p.Subtasks[into].ID
+			}
+			if d != s.ID && !seen[d] {
+				seen[d] = true
+				deps = append(deps, d)
 			}
 		}
-		if dst.Title != "" && src.Title != "" {
-			dst.Title += " + " + src.Title
-		}
-		if si := strings.TrimSpace(src.Instructions); si != "" {
-			dst.Instructions = strings.TrimSpace(dst.Instructions + "\n\n" + si)
-		}
-		if src.Kind == "" {
-			dst.Kind = ""
-		}
-		if dst.Difficulty != src.Difficulty && src.Difficulty == "hard" {
-			dst.Difficulty = "hard"
-		}
-		dst.DependsOn = append(dst.DependsOn, src.DependsOn...)
-		p.Subtasks = append(p.Subtasks[:from], p.Subtasks[from+1:]...)
-		for i := range p.Subtasks {
-			s := &p.Subtasks[i]
-			seen := map[string]bool{}
-			var deps []string
-			for _, d := range s.DependsOn {
-				if d == src.ID {
-					d = p.Subtasks[into].ID
-				}
-				if d != s.ID && !seen[d] {
-					seen[d] = true
-					deps = append(deps, d)
-				}
-			}
-			s.DependsOn = deps
-		}
+		s.DependsOn = deps
 	}
 }
 

@@ -3,15 +3,18 @@
 Makes tasks in the standing test account (live_users.py), so the owner gets no notifications, and deletes them again. Each
 takes minutes on the loaded models, about 30 of them several hours, so the tier is hand-started and works in parts:
 OUTPOST_LAB_TIERS=tasks OUTPOST_LAB_ROWS=project-task-grades. OUTPOST_LAB_TASKS (comma-separated ids) limits the run to those
-tasks, OUTPOST_LAB_TASK_PLANNER names the node that plans (default: Auto), and no task is started after
-OUTPOST_LAB_TASK_MINUTES (default 150); what was left out is printed as the list for the next part. Every result is written
+tasks, OUTPOST_LAB_TASK_PLANNER names the node that plans (default: Auto), OUTPOST_LAB_TASK_PARALLEL tasks run side by side
+(default 3; they share the nodes, so minutes per task compare only between runs with the same number), and no task is started
+after OUTPOST_LAB_TASK_MINUTES (default 90, so the last ones end within a runner's usual 3 hours); what was left out is printed as the list for the next part. Every result is written
 to OUTPOST_LAB_TASK_GRADES (default task-grades.jsonl) as it comes in; read it with testing/grade_tasks.py report.
 The scores are figures to compare, not a pass mark: the check fails only when a task could not be scored.
 """
 import json
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import check, Skip
 
@@ -34,20 +37,24 @@ def grade(x):
             raise AssertionError(f"OUTPOST_LAB_TASK_PLANNER: no node is called {planner}")
         planner = "node:" + hit[0]["id"]
     need_live(x)  # tasks and chats load no model during the run
-    r = runner.Runner(as_user(x), x, x.lab.say, planner)
+    r = runner.Runner(as_user(x), x, x.lab.say, planner, minutes=75)
     r.sweep()
     x.later(r.sweep, "delete the graded tasks")
-    end = time.time() + 60 * float(os.environ.get("OUTPOST_LAB_TASK_MINUTES", "") or 150)
-    recs, left = [], []
-    for t in todo:
+    end = time.time() + 60 * float(os.environ.get("OUTPOST_LAB_TASK_MINUTES", "") or 90)
+    recs, left, lock = [], [], threading.Lock()
+
+    def one(t):
         if time.time() > end:
             left.append(t.id)
-            continue
+            return
         rec = r.run(t)
-        recs.append(rec)
-        with open(os.environ.get("OUTPOST_LAB_TASK_GRADES", "task-grades.jsonl"), "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec) + "\n")
-        x.lab.say("info", runner.line(rec))
+        with lock:
+            recs.append(rec)
+            with open(os.environ.get("OUTPOST_LAB_TASK_GRADES", "task-grades.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+            x.lab.say("info", runner.line(rec))
+    with ThreadPoolExecutor(int(os.environ.get("OUTPOST_LAB_TASK_PARALLEL", "") or 3)) as pool:
+        list(pool.map(one, todo))
     for s in runner.summary(recs):
         x.lab.say("info", s)
     if left:

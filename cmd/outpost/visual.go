@@ -419,7 +419,7 @@ func (c *Controller) reviewShots(ctx context.Context, t *Task, plan *Plan, shots
 	if err != nil {
 		return nil, "", err
 	}
-	blocks := parseFileBlocks(resp.Text)
+	blocks := resp.FileBlocks()
 	if len(blocks) == 0 {
 		return nil, "the screenshots look right.", nil
 	}

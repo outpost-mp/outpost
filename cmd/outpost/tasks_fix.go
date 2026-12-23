@@ -239,7 +239,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range parseFileBlocks(resp.Text) {
+	for _, b := range resp.FileBlocks() {
 		p := strings.TrimPrefix(b.Path, "./")
 		if err := t.writeFile(p, b.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)

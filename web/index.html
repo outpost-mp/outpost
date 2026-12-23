@@ -777,7 +777,7 @@
           <select id="set-bestofn"><option value="hard">Hard subtasks (default)</option><option value="all">All subtasks</option><option value="off">Off</option></select>
           <p class="hint">When a subtask starts and two or more other nodes are idle with nothing waiting for them, up to two of them also write it. Copies that fail a quick syntax check are dropped and a judge node picks the best of the rest. Spare copies give up their node as soon as other work needs it. Local nodes only, so no Claude cost.</p>
           <label class="check"><input type="checkbox" id="set-agent"> Agent mode for fixes</label>
-          <p class="hint">Fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each. Off uses one request per fix.</p>
+          <p class="hint">Fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each (investigators 12 and 8). Off uses one request per fix.</p>
           <div class="modal-foot"><button class="primary" id="set-run-save">Save</button></div>
         </div>
         <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>

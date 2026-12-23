@@ -119,7 +119,7 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 	argv = append([]string{"--chrome", chrome, "--target", target, "--actions", raw}, argv...)
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	limit := shotTimeout
-	if left := maxAgentTime - a.active; left < limit {
+	if left := a.limit - a.active; left < limit {
 		limit = left
 	}
 	if limit < 20*time.Second {

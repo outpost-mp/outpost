@@ -27,10 +27,14 @@ import (
 )
 
 const (
-	maxAgentCalls  = 30
-	maxAgentTime   = 20 * time.Minute // active time; waiting for the user does not count
-	agentRunLimit  = 5 * time.Minute  // one `run` command
-	agentResultCap = 24000            // characters of one tool result for cloud models
+	maxAgentCalls = 30
+	maxAgentTime  = 20 * time.Minute // active time; waiting for the user does not count
+	// An investigation reports what it found and changes nothing: past this, small models only repeat themselves.
+	maxInvestigateCalls = 12
+	maxInvestigateTime  = 8 * time.Minute
+	maxSameCalls        = 3               // the same call with nothing changed in between, before the agent is stopped
+	agentRunLimit       = 5 * time.Minute // one `run` command
+	agentResultCap      = 24000           // characters of one tool result for cloud models
 )
 
 // errAgentUnsupported means the model or server refused tools, so the caller
@@ -133,6 +137,8 @@ type agentRun struct {
 	resCap  int    // characters per tool result
 	budget  int    // characters of conversation kept
 	maxOut  int
+	calls   int           // most tool calls
+	limit   time.Duration // most active time
 
 	parseFails int // tool calls llama-server could not parse so far
 	msgs       []agentMsg
@@ -481,7 +487,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	node := execs[a.Calls%len(execs)]
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	limit := agentRunLimit
-	if left := maxAgentTime - a.active; left < limit {
+	if left := a.limit - a.active; left < limit {
 		limit = left
 	}
 	if limit < 10*time.Second {
@@ -614,7 +620,8 @@ func (t *Task) hasPendingAsk() bool {
 
 // compact drops the oldest tool output once the conversation outgrows the
 // model's window, keeping the first prompt and the newest turns.
-func compactMsgs(msgs []agentMsg, budget int) {
+// It reports whether it dropped any.
+func compactMsgs(msgs []agentMsg, budget int) (dropped bool) {
 	total := func() int {
 		n := 0
 		for _, m := range msgs {
@@ -628,24 +635,33 @@ func compactMsgs(msgs []agentMsg, budget int) {
 	for i := 1; i < len(msgs)-4 && total() > budget; i++ {
 		if msgs[i].Role == "tool" && len(msgs[i].Text) > 80 {
 			msgs[i].Text = "(earlier output dropped to save room)"
+			dropped = true
 		}
 	}
+	return dropped
 }
 
 // loop runs the conversation until the model answers without a tool call, or
 // a limit is reached.
 func (a *agentRun) loop(ctx context.Context) error {
 	a.msgs = []agentMsg{{Role: "user", Text: a.user}}
+	same, repeated := map[string]int{}, false // calls made since a file last changed
 	for {
-		if a.Calls >= maxAgentCalls {
-			a.Stopped = fmt.Sprintf("it used all %d tool calls", maxAgentCalls)
+		if a.Calls >= a.calls {
+			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
 			break
 		}
-		if a.active >= maxAgentTime {
-			a.Stopped = "it ran for 20 minutes"
+		if a.active >= a.limit {
+			a.Stopped = fmt.Sprintf("it ran for %d minutes", int(a.limit.Minutes()))
 			break
 		}
-		compactMsgs(a.msgs, a.budget)
+		if repeated {
+			a.Stopped = "it kept making the same tool call"
+			break
+		}
+		if compactMsgs(a.msgs, a.budget) {
+			clear(same) // reading a dropped file again is no repeat
+		}
 		if a.subtask == "" {
 			a.t.actBeginQ(fmt.Sprintf("%s: the planner is working out the next step (%d tool calls so far)", a.label, a.Calls), "", true)
 		}
@@ -673,7 +689,7 @@ func (a *agentRun) loop(ctx context.Context) error {
 		}
 		a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: resp.Text, Calls: resp.Calls})
 		for _, call := range resp.Calls {
-			if a.Calls >= maxAgentCalls {
+			if a.Calls >= a.calls {
 				a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: "error: out of tool calls"})
 				continue
 			}
@@ -692,7 +708,23 @@ func (a *agentRun) loop(ctx context.Context) error {
 			if strings.TrimSpace(out) == "" {
 				out = "(empty)"
 			}
-			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: clipText(out, a.resCap)})
+			note := ""
+			switch call.Name {
+			case "ask_user":
+			case "edit_file", "write_file", "append_file":
+				if !strings.HasPrefix(out, "error:") {
+					clear(same)
+					break
+				}
+				fallthrough
+			default:
+				k := call.Name + " " + call.Args
+				if same[k]++; same[k] > 1 {
+					note = "\n(You already made exactly this call and no file has changed since. Do not repeat it: take the next step, or give your final answer.)"
+				}
+				repeated = repeated || same[k] >= maxSameCalls
+			}
+			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: clipText(out, a.resCap) + note})
 			a.t.mu.Lock()
 			if st := a.t.subtaskIfAny(a.subtask); st != nil {
 				st.AgentCalls = a.Calls
@@ -717,7 +749,8 @@ func (a *agentRun) loop(ctx context.Context) error {
 // newAgent sizes the conversation to the model that will run it. node is a
 // worker node's id, or "" for the task's planner (cloud or local).
 func (c *Controller) newAgent(t *Task, node, label, system, user, subtask string, tools []agentTool) *agentRun {
-	a := &agentRun{c: c, t: t, label: label, system: system, user: user, tools: tools, subtask: subtask, resCap: agentResultCap, budget: 600000, maxOut: 8000}
+	a := &agentRun{c: c, t: t, label: label, system: system, user: user, tools: tools, subtask: subtask, resCap: agentResultCap, budget: 600000, maxOut: 8000,
+		calls: maxAgentCalls, limit: maxAgentTime}
 	local := node
 	if node == "" {
 		t.mu.Lock()
@@ -815,7 +848,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 
 const agentInvestigateSystem = `You are an investigator on a software team. Your job is to find things out, not to write the project's code: read the files, search, and run commands to answer the question you are given, so that the workers who write code afterwards start from facts.
 
-You have tools: list_files, read_file and search to look through the project, run to execute a command on a build node (each run starts from a fresh copy of the project; chain steps with &&), and ask_user only if you need a decision from the person. You cannot change files. You have at most 30 tool calls and 20 minutes.
+You have tools: list_files, read_file and search to look through the project, run to execute a command on a build node (each run starts from a fresh copy of the project; chain steps with &&), and ask_user only if you need a decision from the person. You cannot change files. You have at most 12 tool calls and 8 minutes, so stop as soon as you know the cause: do not try the same thing in many variations, and do not ask whether to fix something.
 
 When you are done, answer with a short report: what you found, with file paths and line numbers, the cause or the facts that matter, and what you recommend changing. Under 400 words.`
 
@@ -864,6 +897,9 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 		t.logf("info", "%s: investigating on %s", spec.ID, who)
 	}
 	a := c.newAgent(t, node, label, system+c.toolsPrompt(), b.String(), spec.ID, tools)
+	if !spec.Edits {
+		a.calls, a.limit = maxInvestigateCalls, maxInvestigateTime
+	}
 	if err := a.loop(ctx); err != nil {
 		if errors.Is(err, errAgentUnsupported) {
 			return fmt.Errorf("%s cannot use tools (is the model one that supports tool calling?)", who)
@@ -914,7 +950,7 @@ func (c *Controller) dependencyReports(t *Task, spec PlanSubtask) string {
 
 const plannerInvestigateHelp = `
 
-Investigate subtasks: when the request needs digging before code can be written (find the cause of a bug, understand unfamiliar code, check what a tool or library does here), you may add up to two subtasks with "kind": "investigate" and "files": []. An investigator reads the project, searches and runs commands, and writes a short report; it changes no files. Make the subtasks that need its findings depend on it with depends_on, and they will receive the report. For ordinary subtasks leave "kind" out.`
+Investigate subtasks: when the request needs digging before code can be written (find the cause of a bug, understand unfamiliar code, check what a tool or library does here), you may add one subtask with "kind": "investigate" and "files": []. An investigator reads the project, searches and runs commands, and writes a short report; it changes no files. Make the subtasks that need its findings depend on it with depends_on, and they will receive the report. Do not investigate what the request and the files shown to you already explain: put the cause and the change straight into the instructions of the subtask that fixes it. For ordinary subtasks leave "kind" out.`
 
 // noteCall puts a fixer tool call on the activity card: before it runs (out is
 // "") as the running step, after it as a finished one. Investigate subtasks

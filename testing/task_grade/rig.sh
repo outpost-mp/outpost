@@ -13,7 +13,13 @@ RUN=${OUTPOST_GRADE_RIG:-/tmp/outpost-grade-rig}
 U=https://127.0.0.1:18480
 stop() {
   for f in node ctl; do
-    if [ -s "$RUN/$f.pid" ]; then kill "$(cat "$RUN/$f.pid")" 2>/dev/null || true; rm -f "$RUN/$f.pid"; fi
+    if [ -s "$RUN/$f.pid" ]; then
+      p=$(cat "$RUN/$f.pid")
+      kill "$p" 2>/dev/null || true
+      # two model servers at once do not fit in memory: wait for this one to be gone
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+      rm -f "$RUN/$f.pid"
+    fi
   done
 }
 case "${1:-}" in

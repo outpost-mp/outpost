@@ -194,6 +194,7 @@ func TestPromptEvalPlannerAnswers(t *testing.T) {
 		p := &Plan{}
 		err := json.Unmarshal([]byte(extractJSON(c.text)), p)
 		if err == nil {
+			dropWrapUps(p)
 			mergeSharedFiles(p)
 			err = validatePlan(p)
 		}
