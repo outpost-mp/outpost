@@ -53,6 +53,7 @@ type Connector struct {
 type connStore struct {
 	mu       sync.Mutex
 	loaded   bool
+	unread   bool // the file was there but could not be read: the list may lack programs that are in use
 	items    []*Connector
 	clients  map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
 	programs map[string]*mcpClient    // for programs, by id and person
@@ -68,10 +69,15 @@ func (c *Controller) connLoadLocked() {
 		return
 	}
 	c.conn.loaded = true
-	if b, err := os.ReadFile(c.connectorsPath()); err == nil {
+	b, err := os.ReadFile(c.connectorsPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.conn.unread = true
+		log.Printf("connectors: %s cannot be read: %v", c.connectorsPath(), explainErr(err))
+	}
+	if err == nil {
 		if err := json.Unmarshal(b, &c.conn.items); err != nil {
 			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
-			c.conn.items = nil
+			c.conn.items, c.conn.unread = nil, true
 			_ = writeFileAtomic(c.connectorsPath()+".bad", b, 0o600)
 			log.Printf("connectors: %s cannot be read (%v); a copy is kept as connectors.json.bad", c.connectorsPath(), explainErr(err))
 		}

@@ -23,6 +23,7 @@ const (
 	pdfMaxForms     = 2000 // forms (drawings used inside a page) read per page: one can draw another, many times over
 	pdfMaxFormDepth = 8
 	pdfMaxWidths    = 1 << 16 // glyph widths read per font
+	pdfMaxFontCodes = 1 << 18 // codes a font's tables may name in all: a short file can repeat a range of 65,535 without end
 )
 
 // pdfMatrix is [a b c d e f] of the PDF specification: x' = ax + cy + e, y' = bx + dy + f.
@@ -71,11 +72,12 @@ func newPDFFont(v pdf.Value) *pdfFont {
 		}
 		// W is a list of "first [w1 w2 ...]" and "first last w".
 		w := d.Key("W")
-		for i := 0; i+1 < w.Len() && len(f.widths) < pdfMaxWidths; {
+		for i, named := 0, 0; i+1 < w.Len() && len(f.widths) < pdfMaxWidths && named < pdfMaxFontCodes; {
 			first := int(w.Index(i).Int64())
 			if list := w.Index(i + 1); list.Kind() == pdf.Array {
 				for j := 0; j < min(list.Len(), pdfMaxWidths); j++ {
 					f.widths[first+j] = list.Index(j).Float64() / 1000
+					named++
 				}
 				i += 2
 				continue
@@ -83,6 +85,7 @@ func newPDFFont(v pdf.Value) *pdfFont {
 			last, width := int(w.Index(i+1).Int64()), w.Index(i+2).Float64()/1000
 			for c := max(first, 0); c <= min(last, pdfMaxWidths-1); c++ {
 				f.widths[c] = width
+				named++
 			}
 			i += 3
 		}
@@ -124,6 +127,7 @@ func pdfToUnicode(strm pdf.Value) map[int]string {
 	defer rd.Close()
 	data, _ := io.ReadAll(io.LimitReader(rd, 4<<20))
 	m := map[int]string{}
+	named := 0
 	s := string(data)
 	for {
 		_, rest, ok := strings.Cut(s, "beginbf")
@@ -135,7 +139,7 @@ func pdfToUnicode(strm pdf.Value) map[int]string {
 		isRange := strings.HasPrefix(section, "range")
 		var args []string // the hex strings so far, "[" for the start of a list
 		inList := false
-		for section != "" && len(m) < pdfMaxWidths {
+		for section != "" && len(m) < pdfMaxWidths && named < pdfMaxFontCodes {
 			i := strings.IndexAny(section, "<[]")
 			if i < 0 {
 				break
@@ -163,6 +167,7 @@ func pdfToUnicode(strm pdf.Value) map[int]string {
 			case isRange && len(args) >= 3:
 				lo, hi := pdfHexCode(args[0]), pdfHexCode(args[1])
 				for c := lo; c <= hi && c-lo < pdfMaxWidths; c++ {
+					named++
 					if args[2] != "[" {
 						m[c] = pdfHexText(args[2], c-lo)
 					} else if n := 3 + c - lo; n < len(args) {

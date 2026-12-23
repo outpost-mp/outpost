@@ -370,7 +370,9 @@ func (c *Controller) mcpNodeUp(node string, nc *nodeConn, features []string) {
 	}
 	c.mcpEndNode(node, nil, nc, "its node connected again")
 	_ = nc.send("mcp.stop", MCPStop{})
-	_ = nc.send("mcp.keep", MCPKeep{Locks: c.mcpLocks(node)})
+	if locks, known := c.mcpLocks(node); known {
+		_ = nc.send("mcp.keep", MCPKeep{Locks: locks})
+	}
 }
 
 // mcpEndNode ends every run and install of a node that went over a connection which is gone: only that one,
@@ -393,7 +395,9 @@ func (c *Controller) mcpEndNode(node string, only, keep *nodeConn, why string) {
 	}
 }
 
-func (c *Controller) mcpLocks(node string) []string {
+// mcpLocks lists the installed programs that connectors use on a node. known is false when the saved list could
+// not be read: nothing may be deleted then, because putting the file back would leave connectors without a program.
+func (c *Controller) mcpLocks(node string) (locks []string, known bool) {
 	out := []string{}
 	c.conn.mu.Lock()
 	defer c.conn.mu.Unlock()
@@ -405,7 +409,7 @@ func (c *Controller) mcpLocks(node string) []string {
 			}
 		}
 	}
-	return out
+	return out, !c.conn.unread
 }
 
 // mcpSwitched runs when the cluster's switch changed. Off stops every program at once.
@@ -1271,7 +1275,9 @@ func (c *Controller) mcpDoInstall(id, uid string, l *LocalProgram) {
 
 // mcpTidyNode lets a node delete programs that are no longer used.
 func (c *Controller) mcpTidyNode(node string) {
-	_ = c.mcpSendTo(node, "mcp.keep", MCPKeep{Locks: c.mcpLocks(node)})
+	if locks, known := c.mcpLocks(node); known {
+		_ = c.mcpSendTo(node, "mcp.keep", MCPKeep{Locks: locks})
+	}
 }
 
 func (c *Controller) handleMCPStop(w http.ResponseWriter, r *http.Request) {

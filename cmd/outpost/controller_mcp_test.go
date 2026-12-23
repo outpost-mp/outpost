@@ -360,3 +360,40 @@ func TestMCPOnlyRegistries(t *testing.T) {
 	}
 	_ = mcppkg.MinAge
 }
+
+// A connectors file that cannot be read says nothing about which programs are in use: the nodes keep them all, so
+// that putting the file back is enough.
+func TestMCPDamagedListDeletesNothing(t *testing.T) {
+	m := newMCPCluster(t)
+	id := m.install(t).ID
+	installed := func() int { es, _ := os.ReadDir(m.n.mcpDir()); return len(es) }
+	if installed() != 2 {
+		t.Fatalf("%d entries after the install", installed())
+	}
+	good, err := os.ReadFile(m.connectorsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restart := func(b []byte) { // of the controller, as far as this list goes
+		if err := os.WriteFile(m.connectorsPath(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.conn.mu.Lock()
+		m.conn.loaded, m.conn.unread, m.conn.items = false, false, nil
+		m.conn.mu.Unlock()
+		link := m.mcpNodeLink("box")
+		m.drop()
+		m.until(t, "the node is back", func() bool { l := m.mcpNodeLink("box"); return l != nil && l != link })
+		time.Sleep(300 * time.Millisecond) // time to delete something
+	}
+	restart(good[:len(good)/2])
+	if installed() != 2 {
+		t.Fatalf("%d entries left after a start with a damaged list", installed())
+	}
+	restart(good)
+	if got, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err != nil || got != "eu" {
+		t.Errorf("after the list was put back: %q, %v", got, err)
+	}
+	restart([]byte("[]"))
+	m.until(t, "a program in no list is deleted", func() bool { return installed() == 0 })
+}
