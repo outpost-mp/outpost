@@ -36,7 +36,7 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *Half a file in, a different program out.* An existing program was cut to fit a 4,096 token context, and the rewrite moved an option that had worked. A subtask now waits up to 10 minutes for a ready node with room for the files it changes and builds on (`roomyNodes`), and workers are told that what the request does not mention must keep working.
 - *A command that was written and never connected.* The instructions said "Update `main.go`", and the subtask's file list did not have it, so the worker could not. Existing files that instructions change and no subtask lists are now added (`addForgottenFiles`).
 - *Three tries on the model that cannot do it.* After two answers without the files, a subtask goes to a stronger model when one is ready, and to the planner only if that fails too (`errTooWeak`).
-- *A leftover `debug.go`.* A fixer put a small program beside a Go package to try something, and nothing compiled after that. Such a file is now refused, with the reason (`goPackageClash`).
+- *A leftover debug program.* A fixer put a small program beside a Go package to try something, and nothing compiled after that. Such a file is now refused, with the reason (`goPackageClash`).
 - *No screenshots: "Socket path too long".* The browser's temp folder was under the job folder, whose path is too long for its socket. It now gets a short one in `/dev/shm` when needed (`shortTmpSh`).
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
