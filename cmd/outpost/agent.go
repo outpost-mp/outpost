@@ -241,6 +241,11 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
+		if len(prev) == 0 {
+			if msg := goPackageClash(repo, p, content); msg != "" {
+				return msg
+			}
+		}
 		if shrink, _ := args["shrink"].(bool); call.Name == "write_file" && !shrink {
 			if msg := shrinkRefusal(string(prev), content); msg != "" {
 				return msg

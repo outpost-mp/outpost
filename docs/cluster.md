@@ -34,7 +34,7 @@ Each model also has a **tier**, Small, Medium or Large, guessed from the paramet
 name (under 9B, under 25B, larger); change it in the Tier column on the Models page.
 
 The planner tags every subtask `easy`, `normal` or `hard`, and the plan card lets you change the tag
-before you approve. Normal and hard subtasks wait up to 10 minutes for a busy large model when only small ones are free. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
+before you approve. Normal and hard subtasks wait up to 10 minutes for a busy large model when only small ones are free, and any subtask waits as long for a node with room for its files when they do not fit the context of the free ones. After two answers without the files a subtask moves to a stronger model. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
 before taking any free node. Easy ones go to the fastest free node. Normal ones take the best mix of
 tier and speed. Reviews prefer a node at least as strong as the one that wrote the code, and are skipped when only much weaker ones are left (a small model never reviews a large one's work).
 Pooled models are not benchmarked: a pool reads prompts across the network, so a test there is slow and says little about one node, and it would keep chat waiting. The same goes for a node that is lending memory.

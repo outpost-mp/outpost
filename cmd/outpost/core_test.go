@@ -21,7 +21,7 @@ func TestCompareVersions(t *testing.T) {
 }
 
 func TestParseFileBlocks(t *testing.T) {
-	text := "Sure!\n<<<FILE a/b.py>>>\n```python\nprint(1)\n```\n<<<END>>>\nnoise\n<<<FILE ./c.txt>>>\nhello<<<END>>>\n<<<FILE d.go>>>\npackage d\n"
+	text := "Sure!\n<<<FILE a/b.py>>>\n```python\nprint(1)\n```\n<<<END>>>\nnoise\n<<<FILE ./c.txt>>>\nhello<<<END>>>\n<<<FILE d.go>>>\npackage d\n<<<END>>\n"
 	blocks := parseFileBlocks(text)
 	if len(blocks) != 3 {
 		t.Fatalf("got %d blocks", len(blocks))
@@ -32,7 +32,7 @@ func TestParseFileBlocks(t *testing.T) {
 	if blocks[1].Content != "hello\n" {
 		t.Errorf("block 2: %q", blocks[1].Content)
 	}
-	if blocks[2].Path != "d.go" || !strings.HasPrefix(blocks[2].Content, "package d") {
+	if blocks[2].Path != "d.go" || blocks[2].Content != "package d\n" { // also without the end marker the model got wrong
 		t.Errorf("truncated last block: %+v", blocks[2])
 	}
 }

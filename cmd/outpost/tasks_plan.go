@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -192,6 +193,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		dropWrapUps(p)
 		mergeSharedFiles(p)
 		foldInvestigations(p)
+		for _, s := range addForgottenFiles(p, t.repoDir()) {
+			t.logf("info", "The plan's instructions change a file no subtask had: %s.", s)
+		}
 		if id := addGoMod(p, t.repoDir()); id != "" {
 			t.logf("info", "The plan had Go files but no go.mod; %s writes it too.", id)
 		}
@@ -445,6 +449,60 @@ func dropWrapUps(p *Plan) {
 			}
 		}
 	}
+}
+
+// changesFile finds "add the command to main.go", "update README.md" and the like in a subtask's instructions.
+// The file follows the verb at once, or after "in", "to" or "into": "add tests that use main.go" does not change it.
+var changesFile = regexp.MustCompile("(?i)\\b(?:(?:update|change|modify|edit|extend)|(?:update|change|modify|edit|extend|add|register|wire|insert)\\b([^.\\n]{0,60}?) (?:in|to|into))(?: the| existing| file)* [`'\"(]*([\\w./-]*\\w\\.\\w+)")
+
+// otherFile finds words after which "in store.go" says where something is, not what to change: "add a list that uses the
+// helper in store.go".
+var otherFile = regexp.MustCompile(`(?i)\b(that|which|with|using|uses?|like|similar|from|writes?|reads?)\b`)
+
+// addForgottenFiles gives a subtask the existing files its own instructions change but no subtask lists: a worker may
+// only write the files on its list, so a new command was written and never connected. It returns what it added.
+func addForgottenFiles(p *Plan, repo string) []string {
+	norm := func(f string) string { return strings.TrimPrefix(strings.TrimSpace(f), "./") }
+	owned, exists := map[string]bool{}, map[string]bool{}
+	for _, s := range p.Subtasks {
+		for _, f := range s.Files {
+			owned[norm(f)] = true
+		}
+	}
+	for _, f := range listRepo(repo) {
+		switch path.Ext(f.Path) {
+		case ".json", ".jsonl", ".csv", ".tsv", ".txt", ".log", ".lock", ".sum": // data a program writes, not a file to write anew
+		default:
+			exists[f.Path] = f.Bytes <= 12000 // a longer one may be shown in part and lose the rest
+		}
+	}
+	for _, f := range p.Delete {
+		owned[norm(f)] = true
+	}
+	for _, r := range p.Rename {
+		owned[norm(r.From)], owned[norm(r.To)] = true, true
+	}
+	var added []string
+	for i := range p.Subtasks {
+		s := &p.Subtasks[i]
+		if !slices.ContainsFunc(s.Files, func(f string) bool { return !isTestFilePath(f) }) {
+			continue
+		}
+		for _, line := range strings.Split(s.Instructions, "\n") {
+			low := strings.ToLower(line)
+			if strings.Contains(low, "not ") || strings.Contains(low, "n't ") || strings.Contains(low, "without ") {
+				continue // "do not change main.go"
+			}
+			for _, m := range changesFile.FindAllStringSubmatch(line, -1) {
+				if f := norm(m[2]); !otherFile.MatchString(m[1]) && exists[f] && !owned[f] {
+					owned[f] = true
+					s.Files = append(s.Files, f)
+					added = append(added, fmt.Sprintf("%s now writes %s", s.ID, f))
+				}
+			}
+		}
+	}
+	return added
 }
 
 // addGoMod gives a new Go project the go.mod its plan forgot: without one nothing compiles, and no worker writes a file that
