@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,10 +57,22 @@ func (c *Controller) mem() *memoryStore {
 	if !m.done || m.path != p { // tests use several data folders
 		m.path, m.list, m.done = p, nil, true
 		if b, err := os.ReadFile(p); err == nil {
-			json.Unmarshal(b, &m.list)
+			if err := json.Unmarshal(b, &m.list); err != nil {
+				m.list = nil
+				keepDamaged("memory", p, b, err)
+			}
 		}
 	}
 	return m
+}
+
+// keepDamaged keeps a copy of a saved list that cannot be read as <file>.bad: the next save writes over the file.
+func keepDamaged(what, path string, b []byte, why error) {
+	if err := writeFileAtomic(path+".bad", b, 0o600); err != nil {
+		log.Printf("%s: %s cannot be read (%v), and no copy could be kept: %v", what, path, explainErr(why), explainErr(err))
+		return
+	}
+	log.Printf("%s: %s cannot be read (%v); a copy is kept as %s.bad", what, path, explainErr(why), filepath.Base(path))
 }
 
 func (m *memoryStore) saveLocked() error {
@@ -382,6 +395,7 @@ func (c *Controller) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 		if m.list[i].ID != r.PathValue("id") {
 			continue
 		}
+		was := m.list[i]
 		if req.Text != nil {
 			t := cleanMemory(*req.Text)
 			if t == "" {
@@ -394,6 +408,7 @@ func (c *Controller) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 			m.list[i].Project = *req.Project
 		}
 		if err := m.saveLocked(); err != nil {
+			m.list[i] = was
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
@@ -409,8 +424,10 @@ func (c *Controller) handleDeleteMemory(w http.ResponseWriter, r *http.Request) 
 	defer m.mu.Unlock()
 	for i := range m.list {
 		if m.list[i].ID == r.PathValue("id") {
-			m.list = append(m.list[:i], m.list[i+1:]...)
+			was := m.list[i]
+			m.list = slices.Delete(m.list, i, i+1)
 			if err := m.saveLocked(); err != nil {
+				m.list = slices.Insert(m.list, i, was)
 				writeJSON(w, 500, map[string]string{"error": err.Error()})
 				return
 			}
@@ -437,6 +454,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	source := ""
+	clearCard := func() {} // takes the suggestion off the message; called once the fact is saved, so a failed save does not lose it
 	var rulesChat *Chat
 	switch {
 	case req.Chat != "":
@@ -446,22 +464,26 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		rulesChat = ch
-		ch.mu.Lock()
-		found := false
-		for i := range ch.Messages {
-			if ch.Messages[i].ID == req.Msg {
-				ch.Messages[i].Suggest, ch.Messages[i].SuggestRule, found = "", false, true
+		clearCard = func() {
+			ch.mu.Lock()
+			found := false
+			for i := range ch.Messages {
+				if ch.Messages[i].ID == req.Msg {
+					ch.Messages[i].Suggest, ch.Messages[i].SuggestRule, found = "", false, true
+				}
 			}
+			if found {
+				ch.saveLocked()
+			}
+			ch.mu.Unlock()
+			taskLive.changed("chat_" + ch.ID)
 		}
+		ch.mu.Lock()
 		source = "from \"" + ch.Title + "\""
 		if ch.ProjectID != "" && req.Project == "" && c.getProject(ch.ProjectID) != nil {
 			req.Project = ch.ProjectID // a project conversation's fact is kept for that project
 		}
-		if found {
-			ch.saveLocked()
-		}
 		ch.mu.Unlock()
-		taskLive.changed("chat_" + ch.ID)
 	case req.Project != "":
 		p := c.getProject(req.Project)
 		if p == nil || c.projectAccess(c.me(r).ID, p) == "" {
@@ -470,15 +492,17 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		}
 		// The suggestion is on a message of the person's project conversation chat.
 		if ch := c.projectConvChatFor(p, c.me(r).ID, false); ch != nil {
-			ch.mu.Lock()
-			for i := range ch.Messages {
-				if ch.Messages[i].ID == req.Msg {
-					ch.Messages[i].Suggest = ""
+			clearCard = func() {
+				ch.mu.Lock()
+				for i := range ch.Messages {
+					if ch.Messages[i].ID == req.Msg {
+						ch.Messages[i].Suggest = ""
+					}
 				}
+				ch.saveLocked()
+				ch.mu.Unlock()
+				taskLive.changed("chat_" + ch.ID)
 			}
-			ch.saveLocked()
-			ch.mu.Unlock()
-			taskLive.changed("chat_" + ch.ID)
 		}
 		source = "from the project chat"
 	default:
@@ -486,6 +510,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if strings.TrimSpace(req.Text) == "" {
+		clearCard()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
@@ -495,6 +520,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		clearCard()
 		writeJSON(w, 200, map[string]string{"where": where})
 		return
 	}
@@ -503,6 +529,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
+	clearCard()
 	log.Printf("memory: remembered %q (%s)", clip(x.Text, 60), source)
 	writeJSON(w, 200, x)
 }

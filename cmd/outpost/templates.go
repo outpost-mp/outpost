@@ -185,7 +185,8 @@ func (c *Controller) loadTemplates() {
 	}
 	var list []*Template
 	if err := json.Unmarshal(b, &list); err != nil {
-		log.Printf("templates.json could not be read, so no saved task runs; restore it from a backup: %v", explainErr(err))
+		log.Printf("no saved task runs until templates.json is restored from a backup")
+		keepDamaged("saved tasks", c.templatesPath(), b, err)
 		return
 	}
 	now := time.Now()
@@ -483,8 +484,12 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, 400, map[string]string{"error": "a saved task needs a request"})
 			return
 		}
+		if nr.Project != "" && nr.Project != cp.Request.Project && !c.canUseProject(c.me(r), nr.Project) {
+			writeJSON(w, 404, map[string]string{"error": gone("project")})
+			return
+		}
 		cp.Request = nr
-		if cp.Schedule != nil && req.Schedule == nil {
+		if (cp.Schedule != nil && req.Schedule == nil) || (cp.Headless && req.Headless == nil) {
 			if err := c.scheduleAllowed(cp.Request, cp.Owner); err != nil {
 				writeJSON(w, 400, map[string]string{"error": err.Error()})
 				return

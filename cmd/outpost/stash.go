@@ -62,7 +62,7 @@ type Stash struct {
 	Model       string      `json:"model,omitempty"`      // embedding model the passages were made with
 	Dim         int         `json:"dim,omitempty"`
 	ChunkChars  int         `json:"chunk_chars,omitempty"`
-	Overlap     int         `json:"overlap,omitempty"`
+	Overlap     int         `json:"overlap,omitempty"` // 0 = never set, -1 = none (cut)
 	Created     time.Time   `json:"created"`
 	Updated     time.Time   `json:"updated"`
 	Resources   []*Resource `json:"resources"`
@@ -82,6 +82,14 @@ type stashStore struct {
 	m    map[string]*Stash
 }
 
+// cut is the passage size and overlap in use (s.mu held, or the stash not shared yet).
+func (s *Stash) cut() (size, overlap int) {
+	if s.ChunkChars != 0 && s.Overlap == 0 { // "none", chosen in a version that saved it as 0
+		return s.ChunkChars, 0
+	}
+	return firstInt(s.ChunkChars, stashChunkDefault), max(firstInt(s.Overlap, stashOverlapDefault), 0)
+}
+
 func (c *Controller) stashDir() string { return filepath.Join(c.dataDir, "stash") }
 
 // stashAll loads the stashes from disk the first time it is called.
@@ -95,11 +103,15 @@ func (c *Controller) stashAll() map[string]*Stash {
 			}
 			dir := filepath.Join(c.stashDir(), e.Name())
 			b, err := os.ReadFile(filepath.Join(dir, "stash.json"))
-			if err != nil {
-				continue
-			}
 			s := &Stash{}
-			if json.Unmarshal(b, s) != nil || s.ID != e.Name() {
+			if err == nil {
+				err = json.Unmarshal(b, s)
+			}
+			if err == nil && s.ID != e.Name() {
+				err = fmt.Errorf("it belongs to %q", s.ID)
+			}
+			if err != nil {
+				log.Printf("artifacts: the stash in %s is left out, its stash.json cannot be used: %v", dir, explainErr(err))
 				continue
 			}
 			s.dir = dir
@@ -373,7 +385,9 @@ func (c *Controller) stashAddResource(s *Stash, name string, data []byte) (*Reso
 	}
 	s.Resources = append(s.Resources, r)
 	s.Updated = time.Now()
-	if err := s.saveLocked(); err != nil {
+	if err := s.saveLocked(); err != nil { // not added: left in the list it would wait to be indexed for ever
+		s.Resources = s.Resources[:len(s.Resources)-1]
+		os.Remove(filepath.Join(s.dir, "files", r.File))
 		return nil, err
 	}
 	c.stashKick(s)
@@ -458,7 +472,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		}
 	}
 	s.mu.RLock()
-	size, overlap := s.ChunkChars, s.Overlap
+	size, overlap := s.cut()
 	s.mu.RUnlock()
 	ps := chunkText(r.ID, text, size, overlap)
 	if len(ps) == 0 {
@@ -489,6 +503,9 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		}
 		if model == "" {
 			model, dim = res.Model, len(res.Vectors[0])
+		}
+		if res.Model != model { // vectors of two models cannot be compared
+			return errors.New("the embedding model changed while it was being indexed; use Re-index")
 		}
 		for _, v := range res.Vectors {
 			vecs = append(vecs, v...)
@@ -521,10 +538,10 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	s.idx.ps = append(s.idx.ps, ps...)
 	s.idx.vecs = append(s.idx.vecs, vecs...)
 	s.idx.post = nil
-	r.Status, r.Passages, r.Done = resReady, len(ps), len(ps)
 	if err := s.saveIndexLocked(); err != nil {
-		return err
+		return err // not ready: after a restart its passages would be gone
 	}
+	r.Status, r.Passages, r.Done = resReady, len(ps), len(ps)
 	return nil
 }
 
@@ -648,6 +665,9 @@ func (c *Controller) stashReembed(s *Stash) error {
 		if model == "" {
 			model, dim = res.Model, len(res.Vectors[0])
 		}
+		if res.Model != model { // vectors of two models cannot be compared
+			return errors.New("the embedding model changed while it was being indexed; use Re-index")
+		}
 		for _, v := range res.Vectors {
 			vecs = append(vecs, v...)
 		}
@@ -664,13 +684,17 @@ func (c *Controller) stashReembed(s *Stash) error {
 	if len(s.idx.ps) != len(ps) {
 		return errors.New("the stash changed while it was being re-indexed; try again")
 	}
+	oldModel, oldDim, oldVecs := s.Model, s.Dim, s.idx.vecs
 	s.Model, s.Dim, s.idx.dim, s.idx.vecs, s.idx.post = model, dim, dim, vecs, nil
+	if err := s.saveIndexLocked(); err != nil { // the new vectors are not on disk, so the new model's name must not be either
+		s.Model, s.Dim, s.idx.dim, s.idx.vecs = oldModel, oldDim, oldDim, oldVecs
+		return err
+	}
 	for _, r := range s.Resources {
 		if r.Status == resIndexing {
 			r.Status, r.Done = resReady, r.Passages
 		}
 	}
 	s.Updated = time.Now()
-	_ = s.saveLocked()
-	return s.saveIndexLocked()
+	return s.saveLocked()
 }

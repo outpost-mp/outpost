@@ -330,6 +330,7 @@ func readSkillUpload(body []byte) ([]map[string]string, []string, error) {
 	// Each SKILL.md marks a skill folder; every other file belongs to the deepest skill folder above it.
 	var roots []string
 	for _, f := range zr.File {
+		f.Name = strings.ReplaceAll(f.Name, "\\", "/") // older Windows zip tools write folders this way
 		if path.Base(f.Name) == skillMDName && !f.FileInfo().IsDir() {
 			roots = append(roots, path.Dir(f.Name))
 		}

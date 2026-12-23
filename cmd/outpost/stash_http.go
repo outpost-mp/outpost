@@ -51,8 +51,9 @@ type stashView struct {
 func (c *Controller) stashViewOf(s *Stash) stashView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	size, overlap := s.cut()
 	v := stashView{ID: s.ID, Name: s.Name, Description: s.Description, ProjectID: s.ProjectID, Status: c.stashStatusLocked(s), Resources: len(s.Resources),
-		Passages: s.passageCount(), Model: s.Model, ChunkChars: firstInt(s.ChunkChars, stashChunkDefault), Overlap: firstInt(s.Overlap, stashOverlapDefault), Updated: s.Updated}
+		Passages: s.passageCount(), Model: s.Model, ChunkChars: size, Overlap: overlap, Updated: s.Updated}
 	var done, total int
 	for _, r := range s.Resources {
 		v.Bytes += r.Bytes
@@ -187,9 +188,11 @@ func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overl
 	rebuild := false
 	size, ov := s.ChunkChars, s.Overlap
 	if chunk != nil || overlap != nil {
-		size, ov = firstInt(s.ChunkChars, stashChunkDefault), firstInt(s.Overlap, stashOverlapDefault)
+		oldSize, oldOv := s.cut()
+		size, ov = oldSize, oldOv
 		if chunk != nil {
 			size = *chunk
+			ov = min(ov, size/3) // the overlap in use may be too much for smaller passages
 		}
 		if overlap != nil {
 			ov = *overlap
@@ -197,7 +200,10 @@ func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overl
 		if size < stashChunkMin || size > stashChunkMax || ov < 0 || ov > size/3 {
 			return &httpErr{400, fmt.Sprintf("passage size must be %d to %d characters and the overlap at most a third of it", stashChunkMin, stashChunkMax)}
 		}
-		rebuild = size != firstInt(s.ChunkChars, stashChunkDefault) || ov != firstInt(s.Overlap, stashOverlapDefault)
+		rebuild = size != oldSize || ov != oldOv
+		if ov == 0 {
+			ov = -1 // none (0 is "never set": the default)
+		}
 	}
 	if rebuild && len(s.Resources) > 0 && s.working {
 		return &httpErr{409, "indexing is running; change the passage size when it is done"}
@@ -281,7 +287,7 @@ func (c *Controller) handleStashFile(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := os.Open(filepath.Join(s.dir, "files", res.File))
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "the file is gone from the disk: it may have been cleaned up, so run the step again"})
+		writeJSON(w, 404, map[string]string{"error": "the file is gone from the controller's disk: add it again"})
 		return
 	}
 	defer f.Close()

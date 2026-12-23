@@ -72,6 +72,7 @@ type clusterTools struct {
 	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
 	ssh       bool            // ssh_chat.go, http_apis_chat.go: this answer may run commands on saved SSH servers and call saved web APIs (an admin's own plain chat)
 	held      bool            // chat_slow.go: the cluster tools are held back behind more_tools
+	short     bool            // chat_slow.go: short descriptions and rules, for a node that reads slowly
 	opened    bool            // more_tools was called; the next request takes it
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
@@ -207,7 +208,7 @@ func (ct *clusterTools) tools() []agentTool {
 	var out []agentTool
 	if !ct.held {
 		for _, n := range ct.names() {
-			out = append(out, clusterToolDefs[n])
+			out = append(out, ct.def(n))
 		}
 	}
 	if ct.holding() {
@@ -228,7 +229,7 @@ func (ct *clusterTools) has(name string) bool {
 func (ct *clusterTools) ownSystem() string {
 	s := ""
 	if !ct.noCluster && !ct.held {
-		s = clusterSystem + ct.sshSystem() + ct.apiSystem()
+		s = ct.rules() + ct.sshSystem() + ct.apiSystem()
 	}
 	return s + ct.recall.system() + ct.skills.system()
 }

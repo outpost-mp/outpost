@@ -43,4 +43,25 @@ Bugs found and fixed:
 
 Text from PDF files was the largest thing the tests showed; it has its own item, `pdf-text.md`. Known and not fixed: an empty cell in a Word 97-2003 table ends the row early.
 
+## Third round
+
+The third round (December 2026) went through connectors and their sign-in, saved HTTP APIs, programs as connectors (local MCP servers) on the controller and the node, Outpost's own MCP server, skills, memory, the knowledge store (Stash), search in earlier chats, notifications and saved tasks. About 9,600 breaks were tried before the tests were written, of which 52% were noticed, and 8,300 after, of which 79% were (for the largest part of the local MCP code a random sample). Saved resources went from 35% to 73%, notifications from 50% to 81%, connectors and their sign-in from 63% to 84%, and Outpost's MCP server from 40% to 77%.
+
+- **Connectors, their sign-in and HTTP APIs** (`connectors_gaps_test.go`, `connectors_oauth_gaps_test.go`, `http_apis_gaps_test.go`): what survives a restart, a secret never follows a changed address, refusals, what a chat may call.
+- **Programs as connectors** (`controller_mcp_gaps_test.go`, `node_mcp_gaps_test.go`, `internal/mcppkg/gaps_test.go`, `internal/mcprun/gaps_test.go`): why a node cannot run one, runs end with the right link and reason, the limits per person and node, sites in the owner's own network, failed installs and updates.
+- **MCP client and Outpost's MCP server** (`mcp_gaps_test.go`): odd and oversized answers, who gets in, paid planners and held plans stay out of an agent's reach.
+- **Skills, memory and saved tasks** (`skills_gaps_test.go`, `memory_gaps_test.go`, `saved_tasks_gaps_test.go`), **knowledge and search in chats** (`stash_gaps_test.go`, `recall_gaps_test.go`), **notifications** (`notify_gaps_test.go`): damaged files, failed saves, limits at the exact number, one person's things in another's view.
+
+Bugs found and fixed:
+
+- The morning and weekly summaries, which go to the admin's phone or webhook, listed other people's tasks by title. They now cover only the admin's own.
+- A damaged `memory.json` or `templates.json` was overwritten by the next save. It is now kept as `.bad`.
+- When saving failed, a memory that was changed or deleted, an uploaded resource, or a program being installed stayed changed until the restart; the program said "being installed" and refused every later try.
+- The overlap between passages of a resource was shown as 120 characters but was 0 unless it had been set by hand, and 0 could not be chosen.
+- When indexing a resource again failed halfway, new vectors could be kept under the old model's name, so search compared unlike things. A resource also counted as ready before its index was saved.
+- A headless saved task on a paid planner could have its request changed without the check that applies when it is made, and a saved task could be moved to a project its owner cannot use.
+- Skill files with escaped quotes or a byte order mark in the front matter, and zip files made with backslashes, were read wrongly.
+- Large whole numbers in an answer of an HTTP API lost their last digits, and a chat was not told when an answer had been cut off.
+- `CMD.EXE /C npx` in upper case was not understood when setting up a program.
+
 Not covered: what is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.

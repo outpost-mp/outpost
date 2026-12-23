@@ -499,6 +499,7 @@ func TestAgentFixWithClaude(t *testing.T) {
 	c.settings = defaultSettings()
 	c.settings.AnthropicKeyEnc = enc
 	tk := agentTask(t, map[string]string{"calc.go": "package calc\n\nfunc Add(a, b int) int { return a - b }\n"})
+	tk.Prompt = "Add takes two numbers and returns their sum."
 	changed, err := c.agentFix(context.Background(), tk, tk.Plan, "go test ./...", "--- FAIL: TestAdd\n    got -1 want 5", []string{"round 1 changed calc.go"}, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -513,7 +514,7 @@ func TestAgentFixWithClaude(t *testing.T) {
 		t.Fatalf("requests %d", len(reqs))
 	}
 	first := reqs[0]["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	for _, want := range []string{"go test ./...", "got -1 want 5", "round 1 changed calc.go", "calc.go ("} {
+	for _, want := range []string{"go test ./...", "got -1 want 5", "round 1 changed calc.go", "calc.go (", tk.Prompt} {
 		if !strings.Contains(first, want) {
 			t.Errorf("prompt lacks %q", want)
 		}

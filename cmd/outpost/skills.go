@@ -158,9 +158,12 @@ func parseFrontMatter(md string) (fields map[string]string, lists map[string][]s
 
 func unquoteFM(v string) string {
 	if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
+		double := v[0] == '"'
 		v = v[1 : len(v)-1]
-		if v != "" && v[0] != '\'' {
+		if double {
 			v = strings.ReplaceAll(v, `\"`, `"`)
+		} else {
+			v = strings.ReplaceAll(v, "''", "'") // how YAML writes a quote inside single quotes
 		}
 	}
 	return strings.TrimSpace(v)
@@ -206,7 +209,7 @@ func skillMetaOf(md string) (skillMeta, []string, error) {
 
 // setSkillName rewrites the name: line of SKILL.md's front matter (or adds it).
 func setSkillName(md, name string) string {
-	s := strings.ReplaceAll(md, "\r\n", "\n")
+	s := strings.ReplaceAll(strings.TrimPrefix(md, "\ufeff"), "\r\n", "\n") // Windows editors put a byte order mark first
 	lines := strings.Split(s, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return "---\nname: " + name + "\n---\n" + s

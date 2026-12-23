@@ -1205,6 +1205,7 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 	id := d.conn
 	c.conn.mu.Lock()
 	c.connLoadLocked()
+	undo := func() {}
 	if id == "" {
 		if len(c.conn.items) >= maxConnectors {
 			c.conn.mu.Unlock()
@@ -1213,16 +1214,25 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		id = newID("conn")
 		c.conn.items = append(c.conn.items, &Connector{ID: id, Name: name, Local: l})
+		undo = func() { c.conn.items = c.conn.items[:len(c.conn.items)-1] }
 	} else {
 		for _, x := range c.conn.items {
 			if x.ID == id {
+				was, called := x.Local, x.Name
 				x.Local, x.Name = l, name
+				undo = func() { x.Local, x.Name = was, called }
 			}
 		}
 	}
 	err = c.connSaveLocked()
+	if err != nil {
+		undo() // nothing installs it, so it must not stay "being installed", which refuses every later try
+	}
 	c.conn.mu.Unlock()
 	if err != nil {
+		c.mcp.mu.Lock()
+		c.mcp.drafts[req.Draft] = d // the same click can be tried again
+		c.mcp.mu.Unlock()
 		bad(500, err.Error())
 		return
 	}
