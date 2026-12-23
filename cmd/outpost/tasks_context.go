@@ -46,36 +46,55 @@ func workerRoom(ctxTokens int) int {
 // ready node with room for them and a model at least as strong exists. A model that sees half a file writes the other half from imagination. After
 // weakWait any free node will do.
 func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore, waited time.Duration) []nodeScore {
-	need := 0
-	files := slices.Clone(spec.Files)
+	if waited >= weakWait {
+		return free
+	}
+	repo := t.repoDir()
+	size := func(files []string) (n int) {
+		for _, f := range files {
+			if p, err := safeJoin(repo, f); err == nil {
+				if st, err := os.Stat(p); err == nil && !st.IsDir() {
+					n += int(st.Size())
+				}
+			}
+		}
+		return n
+	}
+	var deps []string
 	t.mu.Lock()
 	if t.Plan != nil {
 		for _, s := range t.Plan.Subtasks {
 			if slices.Contains(spec.DependsOn, s.ID) {
-				files = append(files, s.Files...)
+				deps = append(deps, s.Files...)
 			}
 		}
 	}
 	t.mu.Unlock()
-	for _, f := range files {
-		if p, err := safeJoin(t.repoDir(), f); err == nil {
-			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				need += int(st.Size())
+	own, whole := size(spec.Files), size(deps)
+	decls := -1 // the size of the dependencies' declarations, worked out when needed
+	fits := func(n nodeScore) bool {
+		room := workerRoom(c.nodeCtx(n.ID))
+		if own+whole <= room {
+			return true
+		}
+		if own > room || !repoNeedsIndex(repo, room*4) { // as subtaskPromptWith: in a large project it shows only declarations
+			return false
+		}
+		if decls < 0 {
+			decls = 0
+			for _, f := range deps {
+				decls += len(declsText(repo, f))
 			}
 		}
-	}
-	if need == 0 || waited >= weakWait {
-		return free
+		return own+decls <= room
 	}
 	best := -1 // the strongest tier among the nodes with room
 	for _, n := range all {
-		if need <= workerRoom(c.nodeCtx(n.ID)) {
+		if fits(n) {
 			best = max(best, n.Tier)
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool {
-		return need > workerRoom(c.nodeCtx(n.ID)) && n.Tier <= best
-	})
+	return slices.DeleteFunc(slices.Clone(free), func(n nodeScore) bool { return n.Tier <= best && !fits(n) })
 }
 
 // warnContextCut logs the warning once per subtask in this run.

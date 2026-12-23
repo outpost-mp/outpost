@@ -271,7 +271,7 @@ func TestCancelExtrasFreesNodes(t *testing.T) {
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
 	<-started
 	<-started
-	if n := c.cancelExtras(r.task, g, "s1", 1); n != 1 {
+	if n := c.cancelExtras(r.task, g, "s1", 1, nil); n != 1 {
 		t.Fatalf("cancelled %d, want 1", n)
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -281,7 +281,10 @@ func TestCancelExtrasFreesNodes(t *testing.T) {
 	if len(g.running()) != 1 {
 		t.Fatalf("running extras = %d, want 1 after cancelling one", len(g.running()))
 	}
-	if c.cancelExtras(r.task, g, "s1", 0) != 1 {
+	if c.cancelExtras(r.task, g, "s1", 0, func(string) bool { return false }) != 0 {
+		t.Error("a copy on a node that helps nobody was stopped")
+	}
+	if c.cancelExtras(r.task, g, "s1", 0, nil) != 1 {
 		t.Fatal("cancel the rest")
 	}
 	win, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") })

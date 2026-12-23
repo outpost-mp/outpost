@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -158,6 +159,46 @@ stop
 tail -n 20 preview.log >&2
 exit $rc`
 
+// appNoStart is the preview's error when nothing answers at the app's address, with the end of what the app printed.
+type appNoStart struct{ tail string }
+
+func (e appNoStart) Error() string {
+	return "the app did not start, so there is no screenshot: " + firstLine(strings.ReplaceAll(e.tail, "\n", " "), 400)
+}
+
+// notItsFault finds why an app did not start that no change of the code would mend: something missing on that node, or a port in use.
+var notItsFault = regexp.MustCompile(`(?i)No module named|ModuleNotFoundError|cannot find (module|package)|not found|No such file|unable to access jarfile|Permission denied|Operation not permitted|address already in use|EADDRINUSE`)
+
+// compiles finds commands that may still be compiling when the wait for the app ends.
+var compiles = regexp.MustCompile(`\b(go run|cargo run|mvn|gradlew?|dotnet run)\b`)
+
+// appFault is what the app printed when it did not start because of its own code, "" for any other outcome of a preview.
+func appFault(err error, cmd string) string {
+	var e appNoStart
+	if !errors.As(err, &e) || notItsFault.MatchString(e.tail) || compiles.MatchString(cmd) && !strings.Contains(e.tail, "\n") {
+		return ""
+	}
+	return e.tail
+}
+
+// appBroken says why the project's own app does not start, "" when it does or when that cannot be told. Tests written with
+// the code can all pass beside a server that never answers.
+func (c *Controller) appBroken(ctx context.Context, t *Task, plan *Plan) string {
+	targets := previewTargets(t, plan)
+	if len(targets) == 0 || targets[0].URL == "" {
+		return ""
+	}
+	_, err := c.renderShots(ctx, t, targets)
+	tail := appFault(err, targets[0].Cmd)
+	if tail == "" {
+		return ""
+	}
+	if len(tail) > 3000 {
+		tail = "…" + tail[len(tail)-3000:]
+	}
+	return fmt.Sprintf("The tests pass, but the program does not work: started with `%s`, it does not answer at %s. What it printed:\n%s\n\nFind out why by running it, fix the code, and add a test that starts it.", targets[0].Cmd, targets[0].URL, tail)
+}
+
 // runCollectJob runs an exec job and returns the files it collected (small
 // enough to come back inline, which a screenshot is).
 func (c *Controller) runCollectJob(ctx context.Context, node string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string) (*ExecOutput, map[string][]byte, error) {
@@ -217,7 +258,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			}
 			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL, shotProxyArg()}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
 			if err == nil && out.ExitCode == 97 {
-				err = fmt.Errorf("the app did not start, so there is no screenshot: %s", firstLine(strings.TrimSpace(strings.ReplaceAll(out.StderrTail, "\n", " ")), 400))
+				err = appNoStart{strings.TrimSpace(out.StderrTail)}
 			} else if err == nil && out.ExitCode != 0 {
 				err = fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(strings.TrimSpace(out.StderrTail), 400))
 			}
@@ -351,6 +392,7 @@ func (c *Controller) shotMessage(t *Task, kind, text string, shots []Shot) {
 // the planner can read images, reviews it. It never fails the task.
 func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	t.mu.Lock()
+	t.appDown = false
 	plan := t.Plan
 	t.mu.Unlock()
 	if plan == nil {
@@ -368,6 +410,9 @@ func (c *Controller) visualCheck(ctx context.Context, t *Task) {
 	}
 	if err != nil {
 		t.logf("warn", "Screenshots skipped: %v", err)
+		t.mu.Lock()
+		t.appDown = appFault(err, targets[0].Cmd) != ""
+		t.mu.Unlock()
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Screenshots skipped: " + err.Error()})
 		return
 	}

@@ -145,6 +145,18 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			output = withSandboxNote(output, out)
 		}
 		t.mu.Lock()
+		down := t.appDown
+		t.mu.Unlock()
+		if passed && down {
+			if why := c.appBroken(ctx, t, plan); why != "" {
+				t.logf("warn", "The tests pass, but the app still does not start.")
+				passed, output = false, why
+			}
+			if ctx.Err() != nil {
+				return
+			}
+		}
+		t.mu.Lock()
 		t.TestOutput = output
 		t.mu.Unlock()
 		if passed {
@@ -169,6 +181,9 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.logf("warn", "Tests failed; fix round %d of %d.", round+1, t.fixLimit())
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
+		if gone := t.deletedFiles(); len(gone) > 0 {
+			output += "\n(This change deleted " + strings.Join(gone, ", ") + ". What replaces them must behave the same; read_file still shows what they had.)"
+		}
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 		if err != nil {
 			switch {

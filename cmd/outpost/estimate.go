@@ -63,7 +63,7 @@ func (c *Controller) estimatePlan(t *Task) *planEstimate {
 	if len(ids) == 0 {
 		return nil
 	}
-	scores := c.scoreNodes(ids)
+	scores := withoutTiny(c.scoreNodes(ids))
 	var slots []*estSlot
 	maxTier := 0
 	c.mu.Lock()

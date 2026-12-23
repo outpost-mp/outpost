@@ -156,12 +156,15 @@ func (c *Controller) launchExtras(ctx context.Context, t *Task, g *bonGroup, spe
 }
 
 // cancelExtras stops up to n running copies (all when n <= 0); the scheduler
-// calls it when a ready subtask has no free node.
-func (c *Controller) cancelExtras(t *Task, g *bonGroup, subID string, n int) int {
+// calls it when a ready subtask has no free node. on picks the nodes worth freeing (nil: any).
+func (c *Controller) cancelExtras(t *Task, g *bonGroup, subID string, n int, on func(node string) bool) int {
 	stopped := 0
 	for _, e := range g.running() {
 		if n > 0 && stopped >= n {
 			break
+		}
+		if on != nil && !on(e.node) {
+			continue
 		}
 		e.cancel()
 		stopped++
@@ -457,7 +460,7 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 	judge := ""
 	deadline := time.Now().Add(bonJudgeWait)
 	for judge == "" {
-		all := c.scoreNodes(c.taskWorkers(t))
+		all := withoutTiny(c.scoreNodes(c.taskWorkers(t)))
 		if w := pickReviewer(best, c.freeScores(all, "")); w != "" && c.tryReserve(w) {
 			judge = w
 			break
