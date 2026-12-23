@@ -1,6 +1,6 @@
 ---
 title: Short chats on slow nodes
-status: Built (PRs 828 and 833) and timed on a Jetson; the second round (free chat after the answer, "my machines") is untested on the real cluster
+status: Built (PRs 828, 833 and 839) and timed on a Jetson; the second and third rounds are untested on the real cluster
 size: M
 manual: The lab has no check that times a first answer on a CPU-only node; compare a five-word chat on such a node before and after
 ---
@@ -27,7 +27,7 @@ It read 22 tokens a second. Its thinking was 9 to 15 s of the first three.
 
 **Second round (PR 833), from those timings.** The chat stayed busy 10 to 29 s after each answer was written, because the "remember this?" question (`cmd/outpost/memory.go`) ran before the answer was saved. In a plain chat on a slow node the answer is now saved first and the question asked afterwards; the next message in the chat ends it. And the word check knows "my machines", "which computer" and the like, which saves the short prompt and the `more_tools` call in the last row; that first answer still has to read the full prompt once, about 3 minutes there.
 
-**Third round: short texts for the cluster tools (PR NNN).** A question about the cluster needs those tools, and their descriptions and rules were about 1,600 of the 2,250 tokens such a chat starts with since the second round. On a slow node they now come in a short version (`clusterShortDefs` in `cmd/outpost/chat_slow.go`): about 1,460 tokens in all, so some 35 seconds less reading on the jetson01, by calculation. Faster nodes keep the long texts, which were tuned on more models.
+**Third round: short texts for the cluster tools (PR 839).** A question about the cluster needs those tools, and their descriptions and rules were about 1,600 of the 2,250 tokens such a chat starts with since the second round. On a slow node they now come in a short version (`clusterShortDefs` in `cmd/outpost/chat_slow.go`): about 1,460 tokens in all, so some 35 seconds less reading on the jetson01, by calculation. Faster nodes keep the long texts, which were tuned on more models.
 
 Tool choice was compared with Qwen3.5 4B (Q4_K_M, temperature 0, no thinking) on 90 questions: 34 and 26 written for this, and the lab's own 30 (`testing/prompts/tool_questions.jsonl`). The first tool was right 88 times with the short texts and 87 with the long ones. The first short version sent "would a 70B model be usable on node01?" to `cluster_status`; one sentence in the rules fixed most of that, and the wording was changed after seeing the first two sets, so only the lab's 30 (29 right with either) are untouched by it. With thinking on, those 30 gave 30 right with the short texts and 29 with the long ones, and four answers written from tool results were right.
 
