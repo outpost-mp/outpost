@@ -1095,6 +1095,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	var thinkNote, contNote string
 	infer = withThinkBudget(infer, maxOut, chatThinkBudget(maxOut, c.chatSpeed(node)), &thinkNote)
+	infer = withAnswerAfterThinking(infer)
 	infer = withAutoContinue(infer, ctxTok, maxOut, &contNote)
 	var out *InferenceOutput
 	var note string
@@ -1158,7 +1159,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	ask := hist
 	if bg := bgFrom(ctx); bg != nil {
 		clusterOn := ct != nil && !ct.noCluster && !ct.held
-		bg.start(smallModel(loaded), clusterOn, clusterOn && (ct.sshOffered() || ct.apiOffered()))
+		bg.start(smallModel(loaded), clusterOn, ct != nil && !ct.noCluster && !ct.heldRemote && (ct.sshOffered() || ct.apiOffered()))
 		bg.model, bg.ctxTok, bg.tps, bg.used = strings.TrimSuffix(filepath.Base(loaded), ".gguf"), ctxTok, c.nodeSpeed(node), chatChars(hist)
 		if last := len(hist) - 1; last > 0 && hist[last].Role == "user" {
 			if t := c.bgForMessage(bg, (ctxTok-maxOut)*3); t != "" {

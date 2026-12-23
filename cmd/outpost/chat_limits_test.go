@@ -178,3 +178,32 @@ func TestNodeCallAsksAgainWithoutThinking(t *testing.T) {
 		t.Fatalf("a call held to a JSON schema has no thinking to limit: %v %+v", err, specs)
 	}
 }
+
+// A model that ends its turn while still thinking is asked again, so the person gets an answer.
+func TestWithAnswerAfterThinking(t *testing.T) {
+	think := InferenceOutput{Reasoning: "No, node02 is free.", ThinkSecs: 3, FinishReason: "stop"}
+	for name, tc := range map[string]struct {
+		first, second InferenceOutput
+		calls         int
+		text, think   string
+	}{
+		"thinking only":       {think, InferenceOutput{Text: "No, it is free.", FinishReason: "stop"}, 2, "No, it is free.", think.Reasoning},
+		"empty twice":         {think, InferenceOutput{FinishReason: "stop"}, 2, "", think.Reasoning},
+		"an answer":           {InferenceOutput{Text: "Yes.", Reasoning: "x", FinishReason: "stop"}, InferenceOutput{}, 1, "Yes.", "x"},
+		"a tool call":         {InferenceOutput{Reasoning: "x", FinishReason: "tool_calls", ToolCalls: make([]WireToolCall, 1)}, InferenceOutput{}, 1, "", "x"},
+		"at the length limit": {InferenceOutput{Reasoning: "x", FinishReason: "length"}, InferenceOutput{}, 1, "", "x"},
+	} {
+		calls := 0
+		out, err := withAnswerAfterThinking(func(_ context.Context, s InferenceSpec) (*InferenceOutput, error) {
+			calls++
+			o := tc.first
+			if s.Params.NoThink {
+				o = tc.second
+			}
+			return &o, nil
+		})(context.Background(), InferenceSpec{})
+		if err != nil || calls != tc.calls || out.Text != tc.text || out.Reasoning != tc.think {
+			t.Errorf("%s: %d calls, %+v, %v", name, calls, out, err)
+		}
+	}
+}

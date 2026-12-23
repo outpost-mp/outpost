@@ -472,7 +472,13 @@ func TestMCPServerClusterStatus(t *testing.T) {
 	d.says("list_models", nil, "busy)")
 	delete(d.reserved, "n")
 	d.lastHB["n"].LoadedModel = ""
-	status("0 node(s) online.") // no worker without a model
+	status("1 node(s) online.\n- gpu-box: no model loaded (free)\nTasks") // it takes no work, but it is online
+	d.lastHB["n"].Paused = true
+	status("no model loaded (paused)")
+	d.lastHB["n"].Paused = false
+	d.nodes["away"] = &NodeRec{ID: "away", Name: "attic-box"}
+	status("(free)\nOffline: attic-box.\nTasks")
+	delete(d.nodes, "away")
 	d.says("list_models", nil, "No model is loaded")
 	d.tasks = map[string]*Task{"a": {ID: "a", Status: "running"}, "b": {ID: "b", Status: "done"}, "c": {ID: "c", Status: "running"}, "d": {ID: "d", Status: "failed", Owner: "u1"}}
 	status("Tasks: done 1, failed 1, running 2.")

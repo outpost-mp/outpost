@@ -201,3 +201,28 @@ func tailBytes(s string, n int) string {
 
 // chatContinueAsk is what auto-continue asks after an answer that was cut off.
 const chatContinueAsk = "Please continue from exactly where you stopped."
+
+// withAnswerAfterThinking wraps infer for a thinking model that ends its turn without leaving its thinking: a short
+// answer after a tool result came back as thinking only, and the person saw an empty answer (lab, 2026-12-23,
+// Qwen3.5 4B). It is asked again without thinking. The first try's thinking stays on the answer.
+func withAnswerAfterThinking(infer inferFn) inferFn {
+	return func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		out, err := infer(ctx, spec)
+		if err != nil || out == nil || spec.Params.NoThink || out.FinishReason != "stop" || len(out.ToolCalls) > 0 ||
+			strings.TrimSpace(out.Text) != "" || strings.TrimSpace(out.Reasoning) == "" {
+			return out, err
+		}
+		spec.Params.NoThink = true
+		again, err := infer(ctx, spec)
+		if err != nil || again == nil || strings.TrimSpace(again.Text) == "" && len(again.ToolCalls) == 0 {
+			if ctx.Err() != nil {
+				return again, err // stopped by the person
+			}
+			return out, nil
+		}
+		if again.Reasoning == "" {
+			again.Reasoning, again.ThinkSecs = out.Reasoning, out.ThinkSecs
+		}
+		return again, nil
+	}
+}
