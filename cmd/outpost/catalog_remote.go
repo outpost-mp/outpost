@@ -134,6 +134,10 @@ func (c *Controller) applyCatalog(b []byte, save bool) (*catalogFile, error) {
 	}
 	merged := mergeCatalog(modelCatalog, cf.Entries)
 	activeCatalog.Store(&merged)
+	select {
+	case c.catShapesKick <- struct{}{}: // it may have entries whose headers were never read (catalog_shapes.go)
+	default:
+	}
 	if save {
 		if err := writeFileAtomic(c.catalogPath(), b, 0o600); err != nil {
 			return &cf, err

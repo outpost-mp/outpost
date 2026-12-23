@@ -116,10 +116,9 @@ func (s *Shape) ExpertBytesOf(mode string) int64 {
 // NeedsHeaderRefresh is true when a saved shape predates the fields added since
 // (active share, expert size), so the header should be read again.
 func (s *Shape) NeedsHeaderRefresh() bool {
-	if s == nil || s.ActiveFrac <= 0 || !s.SamplerRead {
-		return true
-	}
-	return s.ActiveFrac < 1 && s.ExpertBytes == 0
+	// SamplerRead came last, so a shape with it has them all. The values themselves cannot tell: a dense model with
+	// its own output layer has an active share just under 1 and no experts.
+	return s == nil || !s.SamplerRead
 }
 
 // expertLayerBytes sums the expert tensors of each block ("blk.N.ffn_*_exps.weight").

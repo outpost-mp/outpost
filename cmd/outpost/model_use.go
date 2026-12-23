@@ -76,8 +76,6 @@ func (c *Controller) useStore() *modelUseStore {
 	return c.modelUse
 }
 
-// note records that node has model loaded now. Called for every heartbeat; it writes to disk at most every
-// modelUseSaveEvery, from modelUseLoop.
 // noteModelUseLocked records a heartbeat's loaded model, and the draft model loaded beside it. c.mu held.
 func (c *Controller) noteModelUseLocked(node string, hb *Heartbeat) {
 	n := c.nodes[node]
@@ -91,6 +89,8 @@ func (c *Controller) noteModelUseLocked(node string, hb *Heartbeat) {
 	}
 }
 
+// note records that node has model loaded now. Called for every heartbeat; it writes to disk at most every
+// modelUseSaveEvery, from modelUseLoop.
 func (u *modelUseStore) note(node, model string, now time.Time) {
 	if model == "" {
 		return
@@ -310,7 +310,7 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 			skipped = append(skipped, pk.Name+": the controller's copy stays for now: "+why)
 			continue
 		}
-		if err := c.unstoreModel(pk.Name); err != nil {
+		if err := c.unstoreModel(pk.Name, nil); err != nil {
 			skipped = append(skipped, pk.Name+": "+err.Error())
 			continue
 		}

@@ -596,7 +596,7 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 	if keep || !stored || !c.nodeHasModel(nodeID, name) {
 		return
 	}
-	if err := c.unstoreModel(name); err != nil {
+	if err := c.unstoreModel(name, nil); err != nil {
 		log.Printf("the controller's copy of %s could not be removed and still takes disk space: %v", name, explainErr(err))
 		return
 	}
@@ -635,6 +635,9 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	var pool []string
 	c.mu.Lock()
 	p := c.pipelines[id]
+	if p != nil && p.release {
+		p = nil // a copy to this node that has nothing to do with the model it runs
+	}
 	if p != nil {
 		p.cancel() // stop a setup still in progress
 	}
@@ -687,9 +690,6 @@ func (c *Controller) handleCleanupNodeModels(w http.ResponseWriter, r *http.Requ
 	}
 	c.sendToNode(w, r.PathValue("id"), "model.cleanup", req)
 }
-
-// handleListModels returns the catalog, the controller's model store and the
-// llama.cpp builds it holds.
 
 // withBuildHint adds to a failed load's message what a special-build model needs and the llama.cpp
 // build the node runs, since a stock build that is too old is the likely cause. Other models get the

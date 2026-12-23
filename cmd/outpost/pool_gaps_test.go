@@ -178,6 +178,10 @@ func TestCheckPoolRefusals(t *testing.T) {
 		{"a node that runs a pool", "d", []string{"a"}, nil, "node-a runs its own pool"},
 		{"a helper of another", "d", []string{"b"}, nil, "node-b already lends its memory to node-a"},
 		{"a main node that lends", "b", nil, nil, "this node lends its memory to node-a"},
+		{"a helper that is loading a model", "a", []string{"d"}, func(c *Controller) { c.pipelines = map[string]*pipeline{"d": {}} }, "node-d is setting up or measuring"},
+		{"a main node that is loading it", "a", []string{"d"}, func(c *Controller) { c.pipelines = map[string]*pipeline{"a": {}} }, ""},
+		{"a helper that a model is being copied to", "a", []string{"d"}, func(c *Controller) { c.pipelines = map[string]*pipeline{"d": {release: true}} }, ""},
+		{"a helper that is being tuned", "a", []string{"d"}, func(c *Controller) { c.nodes["d"].Benching = true }, "node-d is setting up or measuring"},
 		{"a helper that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["d"].Hello.Peer.Stream = false }, "node-d runs an older Outpost"},
 		{"a main node that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["a"].Hello.Peer.Port = 0 }, "node-a runs an older Outpost"},
 	} {

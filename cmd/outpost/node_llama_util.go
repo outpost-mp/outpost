@@ -237,20 +237,21 @@ func pruneLlamaBuilds(root, current, previous string, keep ...string) {
 }
 
 // runningBuildDirs lists the build folders that a running llama-server or
-// ggml-rpc-server was started from.
+// ggml-rpc-server was started from. Both run in their build's folder; the command's path is Outpost's own
+// program when the network lock is on.
 func (n *Node) runningBuildDirs() []string {
 	var out []string
 	if n.llama != nil {
 		n.llama.mu.Lock()
-		if c := n.llama.cmd; c != nil && c.Path != "" {
-			out = append(out, filepath.Dir(c.Path))
+		if c := n.llama.cmd; c != nil && c.Dir != "" {
+			out = append(out, c.Dir)
 		}
 		n.llama.mu.Unlock()
 	}
 	if n.rpc != nil {
 		n.rpc.mu.Lock()
-		if c := n.rpc.cmd; c != nil && c.Path != "" {
-			out = append(out, filepath.Dir(c.Path))
+		if c := n.rpc.cmd; c != nil && c.Dir != "" {
+			out = append(out, c.Dir)
 		}
 		n.rpc.mu.Unlock()
 	}

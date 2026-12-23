@@ -511,6 +511,7 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 		Roles  []RoleCfg `json:"roles"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Mode != nil && *req.Mode != placeAuto && *req.Mode != placeAsk && *req.Mode != placeLoaded {
@@ -587,6 +588,7 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 		ID string `json:"id"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	var ev *PlaceEvent

@@ -444,7 +444,7 @@ func TestShareDownloadFolder(t *testing.T) {
 func TestShareModelsNotFreedOrReleased(t *testing.T) {
 	c, _, _ := shareController(t)
 	m := adoptShareModel(t, c)
-	if err := c.unstoreModel(m.Name); err == nil {
+	if err := c.unstoreModel(m.Name, nil); err == nil {
 		t.Fatal("unstore allowed")
 	}
 }

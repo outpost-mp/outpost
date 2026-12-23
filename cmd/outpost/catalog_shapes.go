@@ -64,7 +64,14 @@ func (c *Controller) fetchCatalogShapes() int {
 func (c *Controller) catalogShapeLoop() {
 	c.loadCatalogShapes()
 	time.Sleep(20 * time.Second) // let the controller finish starting
-	for c.fetchCatalogShapes() > 0 {
-		time.Sleep(30 * time.Minute)
+	for {
+		var again <-chan time.Time // nothing missing: only a catalog update gives it more to do
+		if c.fetchCatalogShapes() > 0 {
+			again = time.After(30 * time.Minute)
+		}
+		select {
+		case <-again:
+		case <-c.catShapesKick:
+		}
 	}
 }

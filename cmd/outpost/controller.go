@@ -143,41 +143,42 @@ type JobRec struct {
 }
 
 type Controller struct {
-	vllmUp      vllmUpdates      // newest vLLM version known (controller_vllm.go)
-	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
-	conn        connStore        // outside MCP servers for chat (connectors.go)
-	mcp         ctlMCP           // connectors that are a program on a node (controller_mcp.go)
-	sshs        sshStore         // saved SSH servers (ssh_servers.go)
-	apis        apiStore         // saved web APIs for chat (http_apis.go)
-	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
-	mu          sync.Mutex
-	opWake      wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
-	nodeWake    wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat, a released slot, a connection (acquireNodeWhere)
-	modelShares shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
-	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
-	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
-	execStub    func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for the best-of-N syntax check
-	dataDir     string
-	spend       *spendLedger // cloud spending ledger (spend.go); use spendLedger()
-	spendOnce   sync.Once
-	cmp         *compareStore // side-by-side comparisons (compare.go); use compares()
-	tryOnce     sync.Once
-	tryo        *tryoutStore
-	cmpOnce     sync.Once
-	local       *localUsage // local model usage per day (localusage.go); use localUsage()
-	localOnce   sync.Once
-	catShapes   map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
-	advertise   string
-	listen      string        // address the controller listens on (the built-in node connects to it)
-	localNode   *localNodeMgr // built-in node on this machine (controller_localnode.go)
-	fingerprint string
-	cert        tls.Certificate
-	repinAcks   map[string]string
-	admin       adminRecord
-	users       []*User        // users.json (users.go)
-	auditMu     sync.Mutex     // audit.log
-	setupAllow  []netip.Prefix // nil = private/LAN addresses only
-	setupMu     sync.Mutex     // makes "no password yet" + "set it" one step
+	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)
+	nodeGone      [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
+	conn          connStore        // outside MCP servers for chat (connectors.go)
+	mcp           ctlMCP           // connectors that are a program on a node (controller_mcp.go)
+	sshs          sshStore         // saved SSH servers (ssh_servers.go)
+	apis          apiStore         // saved web APIs for chat (http_apis.go)
+	v1State       v1StateStore     // stateful /v1/chat/completions (openai_state.go)
+	mu            sync.Mutex
+	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
+	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat, a released slot, a connection (acquireNodeWhere)
+	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
+	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
+	loadStub      func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
+	execStub      func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for the best-of-N syntax check
+	dataDir       string
+	spend         *spendLedger // cloud spending ledger (spend.go); use spendLedger()
+	spendOnce     sync.Once
+	cmp           *compareStore // side-by-side comparisons (compare.go); use compares()
+	tryOnce       sync.Once
+	tryo          *tryoutStore
+	cmpOnce       sync.Once
+	local         *localUsage // local model usage per day (localusage.go); use localUsage()
+	localOnce     sync.Once
+	catShapesKick chan struct{}          // tells catalogShapeLoop that the catalog changed
+	catShapes     map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
+	advertise     string
+	listen        string        // address the controller listens on (the built-in node connects to it)
+	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
+	fingerprint   string
+	cert          tls.Certificate
+	repinAcks     map[string]string
+	admin         adminRecord
+	users         []*User        // users.json (users.go)
+	auditMu       sync.Mutex     // audit.log
+	setupAllow    []netip.Prefix // nil = private/LAN addresses only
+	setupMu       sync.Mutex     // makes "no password yet" + "set it" one step
 
 	nodes       map[string]*NodeRec
 	conns       map[string]*nodeConn
@@ -310,7 +311,8 @@ func runController(args []string) error {
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
 		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
 		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
-		jobs: map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
+		catShapesKick: make(chan struct{}, 1),
+		jobs:          map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
 		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
 		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
 		resumeWake: make(chan struct{}, 1),

@@ -144,7 +144,6 @@ func TestStartCommandLine(t *testing.T) {
 		{"threads, GPU layers and memory to keep free", ModelLoad{Threads: 7, GPULayers: "20", FitTargetMiB: 900}, " -np 1 -t 7 -ngl 20 --fit-target 900 --jinja"},
 		{"cache and flash attention", ModelLoad{Threads: 1, CacheType: "q8_0", FlashAttn: "on"}, " -np 1 -ctk q8_0 -ctv q8_0 -fa on -t 1 --jinja"},
 		{"picture reader", ModelLoad{Threads: 1, MMProj: "/models/p.gguf"}, " --mmproj /models/p.gguf -np 1 -t 1 --jinja"},
-		{"memory pool", ModelLoad{Threads: 1, RPC: []string{"192.0.2.5:50052", "192.0.2.6:50052"}}, " -np 1 -t 1 --rpc 192.0.2.5:50052,192.0.2.6:50052 --jinja"},
 		{"extra arguments come last and replace Outpost's own", ModelLoad{ExtraArgs: []string{"--threads", "3", "--no-jinja"}}, " -np 1 --threads 3 --no-jinja"},
 	} {
 		tc.ml.Name = "m"
@@ -154,7 +153,11 @@ func TestStartCommandLine(t *testing.T) {
 	}
 
 	epoch, _ := s.llama.stopIf(s.llama.begin())
-	err := s.llama.start(s.rt, ModelLoad{Name: "m", ExtraArgs: []string{"-hf", "org/repo"}}, "/models/m.gguf", 0, epoch)
+	err := s.llama.start(s.rt, ModelLoad{Name: "m", RPC: []string{"192.0.2.5:50052"}}, "/models/m.gguf", 0, epoch)
+	if err == nil || !strings.Contains(err.Error(), "TLS") {
+		t.Errorf("a pool without TLS was accepted: %v", err)
+	}
+	err = s.llama.start(s.rt, ModelLoad{Name: "m", ExtraArgs: []string{"-hf", "org/repo"}}, "/models/m.gguf", 0, epoch)
 	if err == nil || !strings.Contains(err.Error(), "-hf") {
 		t.Errorf("an argument that downloads was accepted: %v", err)
 	}

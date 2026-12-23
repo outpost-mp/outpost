@@ -17,6 +17,7 @@ import (
 )
 
 func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
+	admin := c.me(r).isAdmin()
 	c.mu.Lock()
 	models := make([]*ModelRec, 0, len(c.models))
 	for _, m := range c.models {
@@ -56,6 +57,14 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	// them under the lock, and reading them after it was a data race.
 	modelsJSON, _ := json.Marshal(models)
 	rtsJSON, _ := json.Marshal(rts)
+	if !admin { // an address may carry a key, and where else models lie is not a user's concern
+		views := make([]ModelRec, len(models))
+		for i, m := range models {
+			views[i] = *m
+			views[i].SourceURLs = nil
+		}
+		modelsJSON, _ = json.Marshal(views)
+	}
 	names := make([]string, len(models))
 	for i, m := range models {
 		names[i] = m.Name
@@ -68,14 +77,18 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	transfers := c.heldCopiesLocked()
+	found := []foundModel{}
 	releasing := map[string]string{}
 	for k, v := range c.releasing {
 		releasing[k] = v
 	}
 	c.mu.Unlock()
+	if admin {
+		found = c.foundModels()
+	}
 	writeJSONGzip(w, r, 200, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
-		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames(), "download_share": dlShare,
+		"disk_free": diskFree(c.modelsStoreDir()), "found": found, "share_names": c.shareNames(), "download_share": dlShare,
 		"last_used": c.useStore().lastUsedMap(names), "use_since": c.useStore().since()})
 }
 
@@ -278,14 +291,16 @@ func (c *Controller) handleUnstoreModel(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 409, map[string]string{"error": "The controller's copy stays for now: " + why + "."})
 		return
 	}
-	if err := c.unstoreModel(r.PathValue("name")); err != nil {
+	if err := c.unstoreModel(r.PathValue("name"), nil); err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func (c *Controller) unstoreModel(name string) error {
+// unstoreModel frees the controller's copy of a model. rel is the record that a release of it just copied to a node:
+// the call then does nothing when another model has taken the name since, and is nil for everyone else.
+func (c *Controller) unstoreModel(name string, rel *ModelRec) error {
 	c.mu.Lock()
 	m, ok := c.models[name]
 	if !ok || m.Storage == "direct" {
@@ -300,9 +315,13 @@ func (c *Controller) unstoreModel(name string) error {
 		c.mu.Unlock()
 		return errors.New("this model did not come from Hugging Face, so the controller's copy is the only source; remove the model to delete it")
 	}
-	if c.modelServes[name] > 0 { // checked again under the lock that flips Storage (model_release_guard.go)
+	if rel != nil && rel != m {
 		c.mu.Unlock()
-		return errors.New("a node is copying it from the controller; try again when it finishes")
+		return errors.New("this model was removed and added again meanwhile, so the controller keeps the new copy")
+	}
+	if why := c.transferBusyLocked(name, rel != nil); why != "" { // checked again under the lock that flips Storage (model_release_guard.go)
+		c.mu.Unlock()
+		return errors.New(why)
 	}
 	if m.cancel != nil {
 		m.cancel()
@@ -365,16 +384,20 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	c.mu.Lock()
 	m := c.models[name]
+	var is ModelRec // as it is now: downloads and other releases change the record
+	if m != nil {
+		is = ModelRec{Name: m.Name, Storage: m.Storage, Status: m.Status, Share: m.Share, Source: m.Source}
+	}
 	c.mu.Unlock()
-	if m == nil || m.Storage == "direct" || m.Status != "ready" {
+	if m == nil || is.Storage == "direct" || is.Status != "ready" {
 		writeJSON(w, 409, map[string]string{"error": "that model is not stored (and ready) on the controller"})
 		return
 	}
-	if m.Share != "" {
+	if is.Share != "" {
 		writeJSON(w, 409, map[string]string{"error": "this model is kept in a network folder; there is no controller copy to release"})
 		return
 	}
-	if m.Source != "" {
+	if is.Source != "" {
 		writeJSON(w, 409, map[string]string{"error": "this model did not come from Hugging Face, so the controller's copy is the only source and cannot be released"})
 		return
 	}
@@ -408,6 +431,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := newPipeline(cancel)
+	p.release = true
 	if push {
 		c.pipelines[id] = p
 	}
@@ -415,7 +439,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	if !push {
 		cancel()
-		if err := c.unstoreModel(name); err != nil {
+		if err := c.unstoreModel(name, nil); err != nil {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
@@ -460,7 +484,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 			log.Printf("release %s: kept the controller's copy: %s", name, why)
 			return
 		}
-		if err := c.unstoreModel(name); err != nil {
+		if err := c.unstoreModel(name, m); err != nil {
 			fail(err)
 		}
 	}()

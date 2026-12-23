@@ -6,10 +6,10 @@ import (
 )
 
 // Memory pooling (llama.cpp RPC) is off by default. llama.cpp's RPC protocol
-// has no authentication or encryption; Outpost only keeps it on loopback
-// behind a source-IP allow-list (see node_rpc.go), which is fine on a trusted
-// LAN and nothing more. Until pooling is switched on in Settings the
-// controller never asks a node to lend memory and the pool option is hidden.
+// has no authentication or encryption of its own, so its server listens on
+// loopback only and nodes reach it over pinned TLS with a token per pool (see
+// node_rpc.go). Until pooling is switched on in Settings the controller never
+// asks a node to lend memory and the pool option is hidden.
 
 // poolingOnLocked reports whether pooling is enabled. Call with c.mu held.
 func (c *Controller) poolingOnLocked() bool {
