@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -421,5 +422,51 @@ func TestMemoryQuestionOutlivedByItsChat(t *testing.T) {
 	})
 	if len(ch.Messages) != 1 || ch.Messages[0].Suggest != "" || ch.cancelAsk != nil {
 		t.Errorf("after: %+v", ch.Messages)
+	}
+}
+
+// The short definitions a slow node gets describe the same tools: same names, and arguments the tools take.
+func TestShortClusterToolsMatchTheLongOnes(t *testing.T) {
+	for _, d := range clusterToolList() {
+		s, ok := clusterShortDefs[d.Name]
+		if !ok {
+			continue // no short version: the long one is used
+		}
+		if s.Name != d.Name || !reflect.DeepEqual(s.Params["required"], d.Params["required"]) || len(s.Description) >= len(d.Description) {
+			t.Errorf("%s: short definition %+v", d.Name, s)
+		}
+		long := d.Params["properties"].(map[string]any)
+		for name, p := range s.Params["properties"].(map[string]any) {
+			l, _ := long[name].(map[string]any)
+			if l == nil || l["type"] != p.(map[string]any)["type"] {
+				t.Errorf("%s: argument %s is not one of the tool's", d.Name, name)
+			}
+		}
+	}
+	for name := range clusterShortDefs {
+		if _, ok := clusterToolDefs[name]; !ok {
+			t.Errorf("%s is no cluster tool", name)
+		}
+	}
+}
+
+// A cluster question on a slow node gets the short definitions, also in later messages; elsewhere the long ones.
+func TestSlowNodeGetsShortClusterTools(t *testing.T) {
+	_, fast := slowChat(t, 0)
+	_, long := fast("", "Is node02 busy?")
+	_, slow := slowChat(t, 18)
+	id, short := slow("", "Is node02 busy?")
+	if a, b := specToolNames(t, long), specToolNames(t, short); !slices.Contains(b, actLoadModel) || !slices.Contains(a, actLoadModel) {
+		t.Fatalf("tools %v and %v", a, b)
+	}
+	if !strings.Contains(long.Messages[0].Content, clusterSystem) || !strings.Contains(short.Messages[0].Content, clusterSystemShort) {
+		t.Error("wrong rules")
+	}
+	if a, b := specChars(long), specChars(short); b*2 > a {
+		t.Errorf("%d characters where a faster node gets %d", b, a)
+	}
+	_, next := slow(id, "Thanks!")
+	if next.Messages[0].Content != short.Messages[0].Content || !slices.Equal(specToolNames(t, next), specToolNames(t, short)) {
+		t.Error("the prompt start changed with the next message")
 	}
 }
