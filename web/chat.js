@@ -169,7 +169,10 @@ function chatPickRender() {
 let chatNodeFor = ''; // the chat whose own model and Ask/Research choice were put in the box; after that it is the person's to change
 async function chatLoad(id) {
   let c;
-  try { c = await api('/api/chats/' + id); } catch (e) { if (chatShows(id)) setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); return; }
+  try { c = await api('/api/chats/' + id); } catch (e) {
+    if (chatShows(id)) { if (chatCur && chatCur.id === id) toast(e.message); else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
+    return;
+  }
   if (!chatShows(id)) return;
   if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was kept there. It returns when you open that chat.', 5000); }
   chatCur = c;
@@ -202,6 +205,7 @@ function chatStream(id) {
   chatES.addEventListener('ping', () => { chatESAt = Date.now(); }); // the server's keep-alive every 20 s: the stream is alive, only quiet (a model loading, a program running)
   chatES.onmessage = (e) => {
     chatESAt = Date.now();
+    if (!chatShows(id)) return; // another chat is opening: its live text is not this one's
     let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
     if (ev.t === 'start') { chatLast = null; chatLive[ev.call] = { text: ev.ans != null ? ev.ans : (ev.text || ''), think: ev.think || '', t0: Date.now(), tok: ev.tok || 0, node: ev.node, tps: ev.tps || 0, read: ev.read || 0, total: ev.total || 0, left: ev.left || 0 }; }
     else if (ev.t === 'end') { // keep what it wrote on screen until the saved answer replaces it (the controller still works on it after the call: blocks, memory)
@@ -694,7 +698,7 @@ const chatQueueKey = (id) => 'outpost.chatQueued.' + id;
 function chatQueueSave(q) {
   try {
     let raw = JSON.stringify(q);
-    if (raw.length > 400000) raw = JSON.stringify({ id: q.id, text: q.text, node: q.node, images: [], docs: [] }); // big attachments stay out of storage
+    if (raw.length > 400000) raw = JSON.stringify({ ...q, images: [], docs: [], dropped: true }); // big attachments stay out of storage
     sessionStorage.setItem(chatQueueKey(q.id), raw);
   } catch (e) { /* storage blocked or full: the queue still works in memory */ }
 }
@@ -706,16 +710,17 @@ function chatQueueRestore(c) {
   let q = null;
   try { q = JSON.parse(sessionStorage.getItem(chatQueueKey(c.id)) || 'null'); } catch (e) { q = null; }
   if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
-  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined }; return; }
+  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined, reply_to: typeof q.reply_to === 'string' ? q.reply_to : undefined }; return; }
   chatQueueForget(c.id);
   const box = $('chat-text');
-  if (box && !box.value.trim()) { box.value = q.text; toast('Your queued message was not sent. It is back in the box.', 5000); }
+  if (box && !box.value.trim()) { box.value = q.text; toast(`Your queued message was not sent. It is back in the box${q.dropped ? ', without its attachments: add them again' : ''}.`, 5000); }
 }
 function chatQueueTake(text, images, docs) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
-  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined };
+  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined, reply_to: chatReplyTo || undefined };
   chatQueueSave(chatQueued);
   if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null); // the skill goes with the queued message
+  chatReplySet(''); // and so does the quote
   $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
   chatQueueButtons(true);
 }
@@ -733,11 +738,16 @@ async function chatQueueFlush() {
   if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
   chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
-    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill });
+    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill, reply_to: q.reply_to });
     if (chatProject) chatSentAt = Date.now();
     if (chatProject && q.node === 'research') chatNodeFor = '';
     await chatLoad(q.id);
-  } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }
+  } catch (e) {
+    toast('Queued message not sent: ' + e.message, 6000);
+    const here = chatCur && chatCur.id === q.id, box = $('chat-text');
+    if (here && !box.value.trim() && !chatImg.payload().length && !chatImg.docs().length && !q.images.length && !q.docs.length) { box.value = q.text; if (q.reply_to) chatReplySet(q.reply_to); chatButtons(); }
+    else { chatQueueSave(q); if (here && !chatQueued) { chatQueued = q; chatQueueButtons(false); } } // something else is in the box, or it has attachments: it stays queued, and ✕ drops it
+  }
   finally { chatQueueSending = false; }
 }
 $('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
@@ -779,6 +789,7 @@ async function chatSendNow(accepted) {
       if (chatProject) body.project_id = chatProject;
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await post('/api/chats', body); accepted();
+      if (typeof cadChatOnlyMade === 'function') cadChatOnlyMade(r.id);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
       if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
       if (chatProject) chatSentAt = Date.now();
@@ -786,14 +797,15 @@ async function chatSendNow(accepted) {
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
-    await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }); accepted();
+    const id = chatCur.id;
+    await post(`/api/chats/${id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }); accepted();
     chatReplySet('');
     if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
     if (chatProject) chatSentAt = Date.now();
     if (chatProject && node === 'research') chatNodeFor = ''; // in a project Research is for one message
-    await chatLoad(chatCur.id);
-    if (node === 'research' && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');
+    await chatLoad(id);
+    if (node === 'research' && chatShows(id) && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');
     if (chatProject) chatListChanged();
   } catch (e) { toast(e.message); }
   chatButtons();
@@ -936,7 +948,8 @@ async function chatAct(t) {
   else if (b('instr')) chatInstrOpen();
 }
 async function chatDo(what, body) {
-  try { await post(`/api/chats/${chatCur.id}/${what}`, body); await chatLoad(chatCur.id); chatListChanged(); return true; } catch (e) { toast(e.message); chatRender(); return false; }
+  const id = chatCur.id;
+  try { await post(`/api/chats/${id}/${what}`, body); await chatLoad(id); chatListChanged(); return true; } catch (e) { toast(e.message); chatRender(); return false; }
 }
 async function chatInstrOpen() {
   $('chat-instr-text').value = (chatCur ? chatCur.instructions : chatPendingInstr) || '';
@@ -949,7 +962,7 @@ $('chat-instr-mine').onclick = () => { closeModal('modal-chat-instr'); const a =
 $('chat-instr-save').onclick = async () => {
   const text = $('chat-instr-text').value.trim();
   try {
-    if (chatCur) { await post(`/api/chats/${chatCur.id}/instructions`, { instructions: text }); await chatLoad(chatCur.id); }
+    if (chatCur) { const id = chatCur.id; await post(`/api/chats/${id}/instructions`, { instructions: text }); await chatLoad(id); }
     else { chatPendingInstr = text; chatButtons(); }
     closeModal('modal-chat-instr');
     toast(text ? 'Instructions saved' : 'Instructions removed');

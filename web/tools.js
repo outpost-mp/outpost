@@ -94,7 +94,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
       }
       if (/^image\/hei[cf]/.test(f.type) || /\.hei[cf]$/i.test(f.name || '')) { toast(`${f.name || 'That photo'} is a HEIC photo (the iPhone camera format), which is not read. Save or share it as JPEG and send that`, 5000); continue; }
       if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP, GIF, BMP or TIFF image'}`, 4000); continue; }
-      if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); break; }
+      if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); continue; } // documents after it still go
       try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }
     }
     refresh();
@@ -311,6 +311,7 @@ function renderStorage(s) {
 async function loadStorage() { try { const s = await api('/api/storage'), unsaved = SaveBar.unsaved(); renderStorage(s); SaveBar.putBack(unsaved); } catch (e) {} }
 async function saveStorage(run) {
   const days = $('st-on').checked ? parseInt($('st-days').value, 10) || 0 : 0;
+  if (run && days < 1) { toast('Turn clean-up on and choose the days first'); return; } // this also saves the form, and nothing would be cleaned
   if (run && !await askConfirm(`Remove old round copies${$('st-builds').checked ? ', build outputs' : ''} and screenshots of tasks finished more than ${days} days ago?`)) return;
   try { const s = await post('/api/storage', { cleanup_days: days, cleanup_builds: $('st-builds').checked, run }); renderStorage(s); toast(run ? `Freed ${bytes(s.last_freed)}` : 'Saved'); return true; }
   catch (e) { toast(e.message); }

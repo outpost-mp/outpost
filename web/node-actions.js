@@ -86,7 +86,7 @@ async function nkAction(kind, value) {
     nkBusy = true; nkResult = 'Update: starting…'; renderNodes();
     try {
       const r = await post('/api/nodes/update', { ids: ns.map((n) => n.id) });
-      const sk = (r.skipped || []).map((s) => `${esc(nodeName(nodeById(s.id)) || s.id)} (${esc(s.reason)})`);
+      const sk = (r.skipped || []).map((s) => { const n = nodeById(s.id); return `${esc(n ? nodeName(n) : s.id)} (${esc(s.reason)})`; });
       nkResult = `Update: started on ${esc(r.canary)} first${r.waiting ? `, ${r.waiting} more follow if it passes` : ''}${sk.length ? ` · skipped: ${sk.join(', ')}` : ''}`;
       nkPicked.clear();
     } catch (e) { nkResult = `<span class="bad">Update: ${esc(e.message)}</span>`; }

@@ -122,8 +122,9 @@ async function chatServerCommand(name, arg) {
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id;
       return;
     }
-    await post(`/api/chats/${chatCur.id}/command`, { text });
-    await chatLoad(chatCur.id);
+    const id = chatCur.id;
+    await post(`/api/chats/${id}/command`, { text });
+    await chatLoad(id);
     if (chatProject) chatListChanged();
   } catch (e) { // refused, for example while another command runs: what was typed goes back in the box
     toast(e.message);

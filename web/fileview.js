@@ -123,7 +123,7 @@ async function fvShow() {
   dl.href = e.dl; dl.setAttribute('download', e.file);
   fv.el.querySelector('.fv-tab').href = e.url;
   fv.el.querySelectorAll('.fv-nav').forEach((b) => { b.hidden = fv.list.length < 2; });
-  stage.textContent = '';
+  stage.textContent = ''; stage._h = null;
   if (e.kind === 'img' || e.kind === 'video' || e.kind === 'audio') {
     const m = document.createElement(e.kind);
     m.src = e.url;
@@ -153,10 +153,27 @@ async function fvShow() {
   }
   let shown = text, path = e.file;
   if (e.kind === 'json' && !cut) {
-    try { shown = JSON.stringify(JSON.parse(text), null, 2); } catch (err) { /* JSON Lines or broken JSON: show as written */ }
+    try { shown = fvJSON(text); } catch (err) { /* JSON Lines or broken JSON: show as written */ }
     if (!/\.json$/i.test(path)) path += '.json';
   }
   setHTML(stage, `<div class="fv-page">${more}<pre class="out code fv-code">${numbered(shown, path)}</pre></div>`);
+}
+
+// fvJSON lays JSON out over lines. It works on the text, not on the parsed values, so long numbers, 1.0 and repeated
+// keys stay as they are in the file. Throws when the text is not JSON.
+function fvJSON(text) {
+  JSON.parse(text);
+  const toks = text.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g) || [];
+  let out = '', deep = 0;
+  const line = () => '\n' + '  '.repeat(deep);
+  toks.forEach((t, i) => {
+    if (t === '{' || t === '[') { out += t; if (toks[i + 1] !== '}' && toks[i + 1] !== ']') { deep++; out += line(); } }
+    else if (t === '}' || t === ']') { if (toks[i - 1] !== '{' && toks[i - 1] !== '[') { deep--; out += line(); } out += t; }
+    else if (t === ',') out += ',' + line();
+    else if (t === ':') out += ': ';
+    else out += t[0] === '"' ? JSON.stringify(JSON.parse(t)) : t;
+  });
+  return out;
 }
 
 function fvStep(d) {

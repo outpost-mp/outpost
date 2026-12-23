@@ -166,11 +166,13 @@ function skillRender() {
     if (norender) note = cadInstallNote(c);
     else if (cadInfo && !nodes.length) note = `<div class="sk-note">No node has a model loaded, so nothing can write the file yet.</div>`;
   }
+  const box = document.activeElement && document.activeElement.id === 'sk-prompt' ? document.activeElement : null, caret = box && [box.selectionStart, box.selectionEnd];
   setHTML('chat-skill', `<div class="skill-card" role="group" aria-label="${k.title}"><div class="rowline"><b>${k.icon} ${k.title}</b><span class="spacer"></span><button type="button" class="link-btn" data-sk="cancel" aria-label="Cancel">✕</button></div>
 ${top}
     <textarea id="sk-prompt" rows="2" aria-label="Prompt">${esc(c.prompt)}</textarea>
     <div class="sk-opts">${opts}</div>${note}
     <div class="card-actions"><button type="button" class="primary" data-sk="go" ${can ? '' : 'disabled'}>Make it</button><button type="button" data-sk="more">More settings…</button>${foot}</div></div>`);
+  if (box && !box.isConnected && $('sk-prompt')) { $('sk-prompt').focus({ preventScroll: true }); $('sk-prompt').setSelectionRange(...caret); } // drawn again while typing
   cadWatch();
 }
 // No node renders: offer the same one-click OpenSCAD install as the Nodes page (controller_toolinstall.go).
@@ -236,7 +238,7 @@ function skillIntercept(e) {
 // "Answer in chat instead" was chosen.
 function cadSendRoute(e) {
   const text = $('chat-text').value.trim();
-  if (!text || cadIntent(text) !== 'clear') return;
+  if (!text || cadIntent(text) !== 'clear' || pjMode !== 'ask' || chatCommandParse(text)) return;
   if (chatCur ? cadChatOnly.has(chatCur.id) : cadChatOnlyNew) return;
   if (chatImg.payload().length || chatImg.docs().length) return;
   e.preventDefault(); e.stopImmediatePropagation();
@@ -324,12 +326,9 @@ $('chat-msgs').addEventListener('click', (e) => {
   const m = chatCur.messages[Number(b.dataset.skMake)];
   if (m) skillOpenCard('cad', m.text);
 });
-// A new chat whose first message went to chat from the 3D card keeps going to chat.
-window.addEventListener('hashchange', () => {
-  if (!cadChatOnlyNew) return;
-  const m = location.hash.match(/^#\/chat\/(.+)$/);
-  if (m) { cadChatOnlyAdd(decodeURIComponent(m[1])); cadChatOnlyNew = false; }
-});
+// A new chat whose first message went to chat from the 3D card keeps going to chat (chatSendNow calls this with its id).
+function cadChatOnlyMade(id) { if (cadChatOnlyNew) { cadChatOnlyAdd(id); cadChatOnlyNew = false; } }
+window.addEventListener('hashchange', () => { if (/^#\/chat\/[\w-]+/.test(location.hash)) cadChatOnlyNew = false; }); // another chat was opened instead
 // "More settings…": land on the full page with the prompt filled in.
 function skillFill() {
   const p = skillPending; if (!p) return;

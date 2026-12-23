@@ -4,7 +4,7 @@
 //   const name = await askText('Node name', current);   // null when cancelled
 // The first sentence (up to the first "?") becomes the title and the rest the body. The button is
 // named after the leading verb, and destructive verbs get the red button with Cancel focused.
-// Escape cancels (only this dialog, not the one beneath it), Enter confirms, Tab stays inside.
+// Escape cancels (only this dialog, not the one beneath it), Enter presses the focused button, Tab stays inside.
 const ASK_VERBS = [
   [/^(Delete|Remove|Clear|Revoke|Replace|Reset)\b/, 1], [/^Sign out\b/, 1, 'Sign out'], [/^Stop\b/, 1], [/^Restart\b/, 0],
   [/^Roll\b/, 1, 'Roll back'], [/^Pause\b/, 0], [/^Put the files back\b/, 1, 'Put files back'], [/^Trust\b/, 0],

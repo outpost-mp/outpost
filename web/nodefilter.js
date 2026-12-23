@@ -9,7 +9,7 @@ const NODE_CHIPS = [
   ['all', 'All', () => true],
   ['online', 'Online', (n) => n.online],
   ['offline', 'Offline', (n) => !n.online],
-  ['attention', 'Needs attention', (n, f) => f.worst === 'bad' || f.worst === 'warn'],
+  ['attention', 'Needs attention', (n, f) => f.worst === 'bad' || f.worst === 'warn' || (!n.online && !n.asleep_since)], // the rule of the count above the list (nodeSummary)
   ['gpu', 'Has GPU', (n) => ((n.hello || {}).gpus || []).length > 0],
   ['nomodel', 'No model', (n, f) => n.online && !f.loaded && !n.lending_to],
   ['update', 'Can update', (n) => !!n.update_to],

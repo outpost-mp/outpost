@@ -315,7 +315,7 @@ html.embed .skip-link { display: none; }
 .starter span { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .optline { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
 .optline .link-btn { text-decoration: underline; text-decoration-style: dotted; }
-.opts { margin-top: 10px; padding: 12px 14px; }
+.card.opts { margin-top: 10px; padding: 12px 14px; }
 .opts-grid { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .opt-field { width: auto; max-width: 260px; font-size: 12.5px; padding: 4px 8px; border-radius: 8px; }
 .task-menu { display: none; }
@@ -394,7 +394,7 @@ select.small { width: auto; font-size: 12px; padding: 2px 6px; border-radius: 6p
 .st-ins, .st-dep { font-size: 12.5px; color: var(--muted); white-space: pre-wrap; margin: 2px 0 8px; }
 fieldset.q { border: 0; padding: 0; margin: 12px 0 0; }
 fieldset.q legend { font-weight: 500; padding: 0; margin-bottom: 6px; }
-.opts { display: flex; flex-wrap: wrap; gap: 6px; }
+fieldset.q .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .opt { margin: 0; cursor: pointer; }
 .opt input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .opt span { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: var(--ink); background: var(--bg); }
@@ -776,7 +776,6 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nset-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 2px; }
 .nset-none { margin-top: 10px; }
 .nset-stor { margin-bottom: 4px; }
-.nset-foot { margin-top: 16px; }
 .nset-foot { margin-top: 12px; }
 .ownnet-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .nset-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
@@ -947,7 +946,6 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .chat-attach { font-size: 16px; padding: 2px 6px; }
 .chat-compose > .error-msg { margin: 0 0 6px; font-size: 12.5px; }
 .chat-compose > .img-strip:not(:empty) { margin: 2px 0 6px; }
-.drop-on { outline: 2px dashed var(--accent); outline-offset: -4px; }
 .rs-box { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; margin-bottom: 8px; font-size: 13px; }
 .rs-rec summary { cursor: pointer; }
 .rs-h { font-weight: 600; margin-bottom: 4px; }
@@ -2115,6 +2113,7 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .chat-jump { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px #0003; padding: 0; }
 .chat-jump:hover { background: var(--tint); color: var(--accent); }
 .chat-jump.hidden { display: none; }
+.chat-main:has(#chat-plus[aria-expanded="true"]) .chat-jump { visibility: hidden; } /* it would show through the open ＋ menu */
 .pj-tline { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 4px; font-size: 13px; }
 .pj-tline .sico { flex: none; }
 .pj-tline .pj-ttitle { font-weight: 560; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2323,7 +2322,7 @@ table.mini tr.good td { font-weight: 600; }
 .advisor { margin: 0 0 18px; }
 .advisor summary { cursor: pointer; }
 .advisor-list { list-style: none; margin: 8px 0 0; padding: 0; }
-.advisor-list li { padding: 6px 0; border-top: 1px solid var(--border); }
+.advisor-list li { padding: 6px 0; border-top: 1px solid var(--line); }
 .advisor-list li:first-child { border-top: 0; }
 .pr-row { display: flex; gap: 8px; align-items: center; }
 .pr-row input { flex: 1; min-width: 0; }

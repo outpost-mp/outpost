@@ -115,9 +115,9 @@ const Guard = (() => {
       if (s.length) return { what: 'Settings (' + s.join(', ') + ')', drop: settingsReset };
     }
     if (onTask() && planEdit && $('plan-edit')) {
-      readPlanEditor();
-      if (JSON.stringify(planEdit.plan) !== planEdit.orig) {
-        const id = curTask(), plan = planEdit.plan;
+      const plan = planFromEditor();
+      if (JSON.stringify(plan) !== planEdit.orig) {
+        const id = curTask();
         return { what: 'your edits to the plan', drop: () => { planEdit = null; },
           save: async () => { await post(`/api/tasks/${id}/plan/edit`, { plan, run: false, cap_usd: 0 }); planEdit = null; } };
       }

@@ -41,6 +41,61 @@ async def oauth_switch(pg):
         await until(pg, f"cnOAuthOn === {str(not was).lower()}")
         await until(pg, "Guard.pending() === null")
 
+async def leave_on_top(pg):
+    # The leave question is drawn above an open dialog, not under it.
+    await pg.goto(U + "/#/nodes"); await until(pg, "page === 'nodes'")
+    await pg.goto(U + "/#/projects"); await until(pg, "page === 'projects'")
+    await pg.evaluate("() => openModal('modal-newproj')"); await pg.fill("#np-name", "Half typed")
+    await pg.go_back(); await until(pg, "!$('modal-leave').classList.contains('hidden')")
+    assert await pg.evaluate("""() => { const r = $('leave-stay').getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('leave-stay'); }"""), "the leave question is under the dialog"
+    await pg.click("#leave-stay"); await until(pg, "$('modal-leave').classList.contains('hidden') && page === 'projects'")
+    await pg.fill("#np-name", ""); await pg.evaluate("() => closeModal('modal-newproj')")
+
+async def helpers(pg):
+    # JSON is laid out without changing what the file says.
+    raw = r'{"id":9007199254740993,"v":[1.0,1e3],"e":{},"a":"x, \"y\": {","a":2}'
+    want = r"""{
+  "id": 9007199254740993,
+  "v": [
+    1.0,
+    1e3
+  ],
+  "e": {},
+  "a": "x, \"y\": {",
+  "a": 2
+}"""
+    got = await pg.evaluate("(t) => fvJSON(t)", raw)
+    assert got == want, got
+    # Search terms are marked in the text, never inside an escaped character.
+    assert await pg.evaluate("shMark('R&D amp <b>', 'amp')") == "R&amp;D <mark>amp</mark> &lt;b&gt;"
+    # A folder may have any name.
+    assert "a.js" in await pg.evaluate("() => { pjCtx.openDirs.add('constructor/'); return pjTree([{ path: 'constructor/a.js', bytes: 1 }]); }")
+    # A skill's file is not a link to a project file, and neither is one outside a project.
+    assert "proj-file" not in await pg.evaluate("() => { const p = chatProject; chatProject = 'p1'; try { return pjReads(['Read a.md from skill x']); } finally { chatProject = p; } }")
+    assert "proj-file" in await pg.evaluate("() => { const p = chatProject; chatProject = 'p1'; try { return pjReads(['Read main.go 12']); } finally { chatProject = p; } }")
+    # Enter in front of a list item's words adds a line; on an empty item it ends the list.
+    await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")
+    async def enter(text, at):
+        await pg.fill("#chat-text", text); await pg.evaluate("(n) => { $('chat-text').focus(); $('chat-text').setSelectionRange(n, n); }", at)
+        await pg.keyboard.press("Shift+Enter"); return await pg.input_value("#chat-text")
+    assert await enter("1. words", 3) == "1. \n2. words"
+    assert await enter("1. words\n2. ", 12) == "1. words\n"
+    await pg.fill("#chat-text", "")
+
+async def queued_quote(pg):
+    # A message queued as a reply keeps its quote, the reply bar is empty again, and a refused one does not overwrite the box.
+    await pg.fill("#chat-text", "Name one colour."); await pg.keyboard.press("Enter")
+    await until(pg, "location.hash.startsWith('#/chat/') && chatCur && !chatCur.busy && chatCur.messages.length > 1", 60000)
+    await pg.evaluate("() => { chatReplySet(chatCur.messages[1].id); chatQueueTake('and another', [], []); }")
+    assert await pg.evaluate("chatQueued.reply_to === chatCur.messages[1].id && chatReplyTo === ''"), "the quote did not go with the queued message"
+    await pg.route("**/api/chats/*/messages", lambda r: r.fulfill(status=500, content_type="application/json", body='{"error":"no"}'))
+    await pg.fill("#chat-text", "typed since"); await pg.evaluate("() => chatQueueFlush()")
+    assert await pg.input_value("#chat-text") == "typed since" and await pg.evaluate("chatQueued && chatQueued.text") == "and another"
+    await pg.unroute("**/api/chats/*/messages"); await pg.evaluate("() => chatQueueFlush()")
+    await until(pg, "!chatQueued && !chatCur.busy && chatCur.messages.some((m) => m.text === 'and another')", 60000)
+    await pg.fill("#chat-text", "")
+
 async def main():
     async with async_playwright() as p:
         b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None, args=["--no-sandbox"])
@@ -48,7 +103,7 @@ async def main():
         errs = []; pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await until(pg, "!!state")
-        for step in (drawer, oauth_switch):
+        for step in (drawer, oauth_switch, leave_on_top, helpers, queued_quote):
             await step(pg)
         assert not errs, errs
         print("webfixes3 ok"); await b.close()

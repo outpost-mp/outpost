@@ -1,3 +1,6 @@
 'use strict';
 // Starts the UI. Loaded last so every page's code exists before the first state reply is handled.
-api('/api/state').then(showApp).catch(() => {});
+// A controller that is just restarting answers with an error or not at all: try again until it is there.
+(function start() {
+  api('/api/state').then(() => true, (e) => { if (e.message !== SIGNED_OUT) setTimeout(start, 2000); return false; }).then((ok) => { if (ok) showApp(); });
+})();

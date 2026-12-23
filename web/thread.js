@@ -16,8 +16,8 @@ async function pollTask() {
     taskTimer = setTimeout(pollTask, 1500);
     return;
   }
-  taskDetail = t;
   if (id !== curTask()) return;
+  taskDetail = t;
   await loadRounds();
   if (id !== curTask()) return;
   taskDetail = t; // a route change while the rounds loaded (the #/tasks redirect) reset it
@@ -339,16 +339,21 @@ function planEditor(t, m) {
 }
 // Read the editor fields back into planEdit.plan.
 function readPlanEditor() {
-  const root = $('plan-edit'); if (!root || !planEdit) return;
+  if ($('plan-edit') && planEdit) planEdit.plan = planFromEditor();
+}
+// The plan as it stands in the editor; planEdit itself is not changed, so asking does not redraw the card.
+function planFromEditor() {
+  const root = $('plan-edit');
   const v = (c) => (root.querySelector('.' + c) || {}).value || '';
   const list = (x) => x.split(',').map((a) => a.trim()).filter(Boolean);
-  const p = planEdit.plan;
+  const p = { ...planEdit.plan };
   p.title = v('pe-title'); p.summary = v('pe-summary'); p.language = v('pe-lang'); p.setup_command = v('pe-setup'); p.test_command = v('pe-test'); p.build_command = v('pe-build');
   p.artifacts = list(v('pe-arts'));
   p.subtasks = [...root.querySelectorAll('.pe-sub')].map((el, i) => {
     const old = p.subtasks[i] || {}, q = (c) => el.querySelector('.' + c).value;
     return { ...old, title: q('pe-s-title'), difficulty: q('pe-s-diff'), files: list(q('pe-s-files')), depends_on: list(q('pe-s-deps')), instructions: q('pe-s-ins') };
   });
+  return p;
 }
 
 // Minutes for the plan card's time estimate (estimate.go); always "about".
@@ -720,13 +725,18 @@ $('tm-queue').addEventListener('click', async (e) => {
   pollTask(); refresh();
 });
 
+let tmSending = false; // a second Enter before the first is accepted sends nothing
 async function sendTaskMessage() {
   const box = $('tm-text'), text = box.value.trim();
-  if (!text || !curTask()) return;
-  $('tm-send').disabled = true;
-  try { await post(`/api/tasks/${curTask()}/messages`, { text, images: tmImg.payload() }); box.value = ''; tmDraft.done(); tmImg.clear(); autoGrow(box); $('thread')._scrolled = false; }
-  catch (e) { toast(e.message, 4000); }
-  $('tm-send').disabled = false;
+  const id = curTask();
+  if (!text || !id || tmSending) return;
+  tmSending = true; $('tm-send').disabled = true;
+  try {
+    await post(`/api/tasks/${id}/messages`, { text, images: tmImg.payload() });
+    if (curTask() === id) { box.value = ''; tmDraft.done(); tmImg.clear(); autoGrow(box); $('thread')._scrolled = false; }
+    else Drafts.clear('task:' + id); // another task is open now: its box and draft are its own
+  } catch (e) { toast(e.message, 4000); }
+  tmSending = false; $('tm-send').disabled = false;
   pollTask(); refresh();
 }
 $('tm-send').onclick = sendTaskMessage;
@@ -1041,7 +1051,7 @@ async function renderShareList() {
   const box = $('share-list');
   try {
     const list = await api(`/api/tasks/${shareTask}/shares`);
-    box.innerHTML = list.length ? list.map((s) => `<div class="row"><span>Made ${esc(ago(s.created))} ago · ${s.expires ? (s.expired ? 'expired' : 'expires ' + esc(new Date(s.expires).toLocaleDateString())) : 'never expires'} · ${s.views} view${s.views === 1 ? '' : 's'}${s.last_used ? ', last ' + esc(ago(s.last_used)) + ' ago' : ''}</span> <button class="small danger" data-share-revoke="${esc(s.id)}">Revoke</button></div>`).join('') : 'None yet.';
+    box.innerHTML = list.length ? list.map((s) => `<div class="row"><span>Made ${esc(ago(s.created))} · ${s.expires ? (s.expired ? 'expired' : 'expires ' + esc(new Date(s.expires).toLocaleDateString())) : 'never expires'} · ${s.views} view${s.views === 1 ? '' : 's'}${s.last_used ? ', last ' + esc(ago(s.last_used)) : ''}</span> <button class="small danger" data-share-revoke="${esc(s.id)}">Revoke</button></div>`).join('') : 'None yet.';
   } catch (e) { box.textContent = 'Could not load the links: ' + e.message; }
 }
 function openShareDialog(id) {

@@ -136,7 +136,7 @@ function nodeRow(n, dense) {
 
 function nodeListView(nodes, dense) {
   const groups = [
-    ['Needs attention', nodes.filter((n) => { const w = nodeFacts(n).worst; return w === 'bad' || w === 'warn'; })],
+    ['Needs attention', nodes.filter((n) => { const w = nodeFacts(n).worst; return n.online && (w === 'bad' || w === 'warn'); })], // an offline node is listed once, under Offline
     ['Healthy', nodes.filter((n) => { const w = nodeFacts(n).worst; return n.online && w !== 'bad' && w !== 'warn'; })],
     ['Offline', nodes.filter((n) => !n.online)],
   ];
@@ -720,11 +720,13 @@ function openExecBox(n) {
   if ((h.sandbox_layers || []).some((l) => l.startsWith('landlock'))) return '';
   return `<label class="toggle" title="This node cannot confine commands to their own files. Select to let every account's tasks run commands here anyway; otherwise only admins' tasks do."><input type="checkbox" data-openexec="${n.id}" ${n.open_exec ? 'checked' : ''}> everyone's commands</label>`;
 }
+// A refused setting: the control goes back to what is saved. The drawn HTML has not changed, so it is drawn afresh.
+function nodeRefused(e) { toast(e.message); ['nodes', 'node-drawer', 'nset-body'].forEach((i) => { if ($(i)) $(i)._h = null; }); renderNodes(); }
 async function setOpenExec(id, on) {
-  try { await post(`/api/nodes/${id}/settings`, { open_exec: on }); toast(on ? "Everyone's tasks may run commands here" : 'Only admins\' tasks run commands here'); refresh(); } catch (e) { toast(e.message); }
+  try { await post(`/api/nodes/${id}/settings`, { open_exec: on }); toast(on ? "Everyone's tasks may run commands here" : 'Only admins\' tasks run commands here'); refresh(); } catch (e) { nodeRefused(e); }
 }
 async function setSandbox(id, v) {
-  try { await post(`/api/nodes/${id}/settings`, { sandbox: v }); toast('Sandbox ' + (v || 'default')); refresh(); } catch (e) { toast(e.message); }
+  try { await post(`/api/nodes/${id}/settings`, { sandbox: v }); toast('Sandbox ' + (v || 'default')); refresh(); } catch (e) { nodeRefused(e); }
 }
 
 function toolsBox(n) {
@@ -786,7 +788,7 @@ function storageBox(n) {
   </div></div>`;
 }
 async function setStorage(id, body, msg) {
-  try { await post(`/api/nodes/${id}/settings`, body); toast(msg); refresh(); } catch (e) { toast(e.message); }
+  try { await post(`/api/nodes/${id}/settings`, body); toast(msg); refresh(); } catch (e) { nodeRefused(e); }
 }
 
 // The node's clean package store (verified Go modules and npm packages that
@@ -799,7 +801,7 @@ function pkgStoreLine(n) {
 
 async function setExec(id, on) {
   try { await post(`/api/nodes/${id}/settings`, { exec_enabled: on }); toast(on ? 'Commands may run on this node' : 'No commands run on this node any more'); refresh(); }
-  catch (e) { toast(e.message); }
+  catch (e) { nodeRefused(e); }
 }
 async function renameNode(id) {
   const n = nodeById(id);
@@ -1365,7 +1367,7 @@ $('load-prof').onchange = () => {
 $('load-prof-del').onclick = async () => {
   const name = $('load-prof').value;
   if (!name) return;
-  try { await fetch(`/api/nodes/${loadNodeId}/profiles/${encodeURIComponent(name)}`, { method: 'DELETE', credentials: 'same-origin' }); await refresh(); fillProfiles(nodeById(loadNodeId)); toast('Deleted'); } catch (e) { toast(e.message); }
+  try { await api(`/api/nodes/${loadNodeId}/profiles/${encodeURIComponent(name)}`, { method: 'DELETE' }); await refresh(); fillProfiles(nodeById(loadNodeId)); toast('Deleted'); } catch (e) { toast(e.message); }
 };
 $('load-prof-save').onclick = async () => {
   const name = await askText('Name for these settings', '', { body: 'For example "32K, experts in RAM".' });
@@ -1394,14 +1396,16 @@ async function openBest(id) {
 }
 tpsWire('best-tps', (t) => { bestLoad(bestNode, t); tpsSave(bestNode, t); });
 // Fetch and draw the picks for a target speed (0 = the node's saved one).
+let bestSeq = 0; // the newest question; an older answer that arrives later is dropped
 async function bestLoad(id, target) {
+  const seq = ++bestSeq;
   const n = nodeById(id);
   const loaded = !n.lending_to && n.heartbeat && n.heartbeat.loaded_model;
   $('best-err').classList.add('hidden');
   $('best-go').disabled = true;
   let r;
-  try { r = await api(`/api/nodes/${id}/load-options${target ? '?target_tps=' + target : ''}`); } catch (e) { $('best-err').textContent = e.message; $('best-err').classList.remove('hidden'); return; }
-  if (id !== bestNode) return;
+  try { r = await api(`/api/nodes/${id}/load-options${target ? '?target_tps=' + target : ''}`); } catch (e) { if (seq === bestSeq) { $('best-err').textContent = e.message; $('best-err').classList.remove('hidden'); } return; }
+  if (id !== bestNode || seq !== bestSeq) return;
   setHTML('best-tps-hint', tpsHint(r.options, target || r.target_tps || 8));
   bestOpts = (r.options || []).filter((o) => o.rank > 0).sort((a, b) => a.rank - b.rank);
   const h = n.hello || {}, g = (h.gpus || [])[0], sf = storageFacts(n);

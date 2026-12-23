@@ -26,7 +26,7 @@ async function wizOpen(s, again, adv) {
     name: s.instance_name || '', accent: s.instance_accent || '',
     where: s.keep_model_copies ? 'keep' : 'nodes', nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
     os: /Windows/i.test(navigator.userAgent) ? 'win' : 'unix', cmdId: '',
-    local: !!s.local_node, opts: {}, optsBusy: {}, pick: {},
+    local: !!s.local_node, opts: {}, optsBusy: {}, optsRetry: {}, pick: {},
     upd: s.github_updates === false ? 'off' : s.github_auto_install ? 'install' : 'check',
     own: s.own_net || 'chat', localOnly: !!s.local_only, tls: null, certOpen: false, pemFor: '',
   };
@@ -41,7 +41,8 @@ async function wizOpen(s, again, adv) {
 }
 async function wizClose() {
   if (!wiz) return;
-  const again = wiz.again;
+  const again = wiz.again, step1 = wiz.step === 1 && !wiz.adv;
+  if (step1) applyBrand({ name: wiz.s.instance_name, accent: wiz.s.instance_accent }); // a name or color that was only previewed
   clearInterval(wiz.timer);
   wiz = null;
   $('wizard').classList.add('hidden'); setHTML('wizard', '');
@@ -348,13 +349,13 @@ function wizPickHTML(n) {
     `<button type="button" class="small primary" data-wz-load="${esc(n.id)}">Load</button></span>`;
 }
 async function wizFetchOpts(id) {
-  if (wiz.optsBusy[id]) return;
+  if (wiz.optsBusy[id] || Date.now() < (wiz.optsRetry[id] || 0)) return;
   wiz.optsBusy[id] = true;
   try {
     const r = await api(`/api/nodes/${id}/load-options`);
     if (!wiz) return;
     wiz.opts[id] = (r.options || []).filter((o) => o.rank > 0).sort((a, b) => a.rank - b.rank).slice(0, 5);
-  } catch (e) { if (wiz) wiz.opts[id] = []; }
+  } catch (e) { if (wiz) { wiz.optsBusy[id] = false; wiz.optsRetry[id] = Date.now() + 5000; } return; } // the 2 s redraw asks again
   if (wiz && wiz.step === 4 && !wiz.adv) wizLiveRender();
 }
 function wizSummary() {
@@ -386,6 +387,7 @@ function wizRender() {
 }
 function wizLiveRender() {
   if (!wiz || !$('wz-live')) return;
+  if (document.activeElement && document.activeElement.matches('[data-wz-pick]')) return; // an open list would close; drawn again once it is left
   setHTML('wz-live', wiz.step === 3 ? wizNodeLive() : wizModelLive());
 }
 // Every 2 s: the live parts follow state, and the join code is swapped once a node has used it.

@@ -122,7 +122,7 @@ async function pollJob() {
   if (!openJobId) return;
   const id = openJobId;
   let j;
-  try { j = await api(`/api/jobs/${id}`); } catch (e) { return; }
+  try { j = await api(`/api/jobs/${id}`); } catch (e) { if (id === openJobId && e.message !== SIGNED_OUT && !/no such job/.test(e.message)) { clearTimeout(jobTimer); jobTimer = setTimeout(pollJob, 1500); } return; }
   if (id !== openJobId) return;
   $('job-title').textContent = j.command;
   $('job-status').className = `pill st-${j.status}`; $('job-status').textContent = label(j.status);
@@ -143,7 +143,7 @@ async function pollJob() {
   if (err) $('job-err').textContent = `${err.code}: ${err.message}`;
   const files = (j.result && j.result.files) || [];
   $('job-files').innerHTML = files.length ? 'Collected: ' + files.map((f) =>
-    `<a download="${esc(f.path.split('/').pop())}" href="data:application/octet-stream;base64,${f.inline_b64}">${esc(f.path)} (${bytes(f.bytes)})</a>`).join('') : '';
+    `<a download="${esc(f.path.split('/').pop())}" href="data:application/octet-stream;base64,${esc(f.inline_b64)}">${esc(f.path)} (${bytes(f.bytes)})</a>`).join('') : '';
   $('job-cleaned').classList.toggle('hidden', !j.cleaned);
   if (j.cleaned) $('job-cleaned').textContent = `✓ Workspace deleted on the node (${bytes(j.cleaned.bytes_freed)} freed).`;
   const live = j.status === 'running' || j.status === 'dispatched';
@@ -296,7 +296,7 @@ document.addEventListener('change', async (e) => {
   }
   const tier = e.target.closest('[data-tier]');
   if (tier) {
-    try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); toast('Tier saved'); } catch (err) { toast(err.message); }
+    try { await post(`/api/models/${encodeURIComponent(tier.dataset.tier)}/tier`, { tier: tier.value }); toast('Tier saved'); } catch (err) { toast(err.message); $('models-list')._h = null; renderModels(); }
     return;
   }
   const pz = e.target.closest('[data-pause]');
