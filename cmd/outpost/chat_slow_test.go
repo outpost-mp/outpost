@@ -470,3 +470,41 @@ func TestSlowNodeGetsShortClusterTools(t *testing.T) {
 		t.Error("the prompt start changed with the next message")
 	}
 }
+
+// Saved SSH servers and web APIs have long texts of their own: a slow node gets them only when the message is about them.
+func TestHoldBackSavedAPIs(t *testing.T) {
+	c, srv, do := apiFixture(t)
+	apiAddTrusted(t, srv, do, "forge")
+	for _, tc := range []struct {
+		text            string
+		cluster, remote bool // offered
+	}{
+		{"What are my machines doing right now?", true, false},
+		{"What is two plus two?", false, false},
+		{"what did forge build last", false, true},
+		{"list my repos through the API", false, true},
+		{"is my server up?", true, true},
+	} {
+		ct := c.newClusterTools("", true, "n")
+		ct.ssh, ct.short = true, true
+		if !ct.apiOffered() {
+			t.Fatal("the fixture's API is not offered")
+		}
+		ct.holdBack(tc.text)
+		var names []string
+		for _, d := range ct.tools() {
+			names = append(names, d.Name)
+		}
+		if slices.Contains(names, "cluster_status") != tc.cluster || slices.Contains(names, toolAPIRequest) != tc.remote ||
+			strings.Contains(ct.system(), clusterSystemShort) != tc.cluster || strings.Contains(ct.system(), "saved these web APIs") != tc.remote {
+			t.Errorf("%q: offered %v with rules %q", tc.text, names, ct.system())
+		}
+		if more := ct.moreToolsDef().Description; slices.Contains(names, toolMoreTools) != (!tc.cluster || !tc.remote) || strings.Contains(more, "saved web API") == tc.remote {
+			t.Errorf("%q: more_tools %q, in %v", tc.text, more, names)
+		}
+		ct.openMore()
+		if ct.holding() || !strings.Contains(ct.system(), "saved these web APIs") || !strings.Contains(ct.system(), clusterSystemShort) {
+			t.Errorf("%q: more_tools did not bring everything", tc.text)
+		}
+	}
+}

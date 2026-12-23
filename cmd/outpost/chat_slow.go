@@ -90,17 +90,20 @@ func (c *Controller) chatSlowOn(chatID, node, model string) bool {
 // Words that are about the cluster tools. One of heldWords is enough; heldWeak count two or more together.
 var (
 	heldWords = []string{"node*", "gpu", "gpus", "vram", "cluster", "outpost", "unload", "gguf", "tok s", "tokens per second",
-		"task", "tasks", "model", "models", "ssh", "api", "server", "servers", "vm", "vms",
+		"task", "tasks", "model", "models", "server", "servers", "vm", "vms",
 		// Not "machine" alone: a washing machine is no node.
 		"my machine*", "our machine*", "the machines", "these machines", "all machines", "which machine*", "what machines", "each machine", "every machine",
 		"my computers", "our computers", "the computers", "all computers", "which computer*", "what computers", "each computer", "every computer"}
-	heldWeak = []string{"load", "loaded", "speed", "fast", "faster", "slow", "memory", "status", "running", "build", "code", "project", "start", "run"}
+	// remoteWords are about the saved SSH servers and web APIs, whose texts are as long as all the other cluster tools' together.
+	remoteWords = []string{"ssh", "api", "apis", "server", "servers", "vm", "vms", "gitea", "forgejo", "github", "proxmox"}
+	heldWeak    = []string{"load", "loaded", "speed", "fast", "faster", "slow", "memory", "status", "running", "build", "code", "project", "start", "run"}
 )
 
 // holdBack holds back the tools that nothing in typed (what the person wrote in this chat) is about.
 func (ct *clusterTools) holdBack(typed string) {
 	norm := strings.ReplaceAll(bgNorm(typed), " machine learning ", " ")
-	ct.held = len(ct.names()) > 0 && bgHits(norm, heldWords) == 0 && bgHits(norm, heldWeak) < 2 && !ct.namesSomething(norm)
+	ct.held = len(ct.names()) > 0 && bgHits(norm, heldWords) == 0 && bgHits(norm, heldWeak) < 2 && !named(norm, ct.nodeNames())
+	ct.heldRemote = !ct.noCluster && (ct.sshOffered() || ct.apiOffered()) && bgHits(norm, remoteWords) == 0 && !named(norm, ct.remoteNames())
 	if st := ct.skills; st != nil {
 		st.held = len(st.loaded) == 0 && !st.about(typed)
 		if st.shortlisted() && len(st.listed) > slowSkillList {
@@ -109,14 +112,19 @@ func (ct *clusterTools) holdBack(typed string) {
 	}
 }
 
-// namesSomething: the message names a node, a saved SSH server or a saved API.
-func (ct *clusterTools) namesSomething(norm string) bool {
+func (ct *clusterTools) nodeNames() []string {
 	var names []string
 	ct.c.mu.Lock()
+	defer ct.c.mu.Unlock()
 	for _, n := range ct.c.nodes {
 		names = append(names, n.Name)
 	}
-	ct.c.mu.Unlock()
+	return names
+}
+
+// remoteNames are the saved SSH servers and web APIs this chat may use.
+func (ct *clusterTools) remoteNames() []string {
+	var names []string
 	if ct.sshOffered() {
 		names = append(names, ct.c.sshChatNames()...)
 	}
@@ -126,6 +134,11 @@ func (ct *clusterTools) namesSomething(norm string) bool {
 			names = append(names, name)
 		}
 	}
+	return names
+}
+
+// named reports whether the message has one of the names in it.
+func named(norm string, names []string) bool {
 	for _, name := range names {
 		if n := strings.TrimSpace(bgNorm(name)); n != "" && strings.Contains(norm, " "+n+" ") {
 			return true
@@ -163,7 +176,15 @@ var skillFiller = map[string]bool{"use": true, "when": true, "asked": true, "ask
 
 // holding reports whether anything is held back in this answer.
 func (ct *clusterTools) holding() bool {
-	return ct != nil && (ct.held || ct.skills.isHeld())
+	return ct != nil && (ct.held || ct.heldRemote || ct.skills.isHeld())
+}
+
+// isHeld reports whether a tool of names is held back.
+func (ct *clusterTools) isHeld(name string) bool {
+	if name == toolSSHRun || name == toolAPIRequest {
+		return ct.heldRemote
+	}
+	return ct.held
 }
 
 func (st *skillTools) isHeld() bool { return st != nil && st.held }
@@ -174,8 +195,8 @@ func (ct *clusterTools) heldTools() []agentTool {
 		return nil
 	}
 	var out []agentTool
-	if ct.held {
-		for _, n := range ct.names() {
+	for _, n := range ct.names() {
+		if ct.isHeld(n) {
 			out = append(out, ct.def(n))
 		}
 	}
@@ -196,6 +217,8 @@ func (ct *clusterTools) moreToolsDef() agentTool {
 		if ct.admin {
 			use = append(use, "to load or unload a model")
 		}
+	}
+	if ct.heldRemote {
 		if ct.sshOffered() {
 			use = append(use, "to run a command on a saved server")
 		}
@@ -217,7 +240,7 @@ func (ct *clusterTools) openMore() string {
 	if len(defs) == 0 {
 		return "All tools are already listed."
 	}
-	ct.held, ct.opened = false, true
+	ct.held, ct.heldRemote, ct.opened = false, false, true
 	if ct.skills != nil {
 		ct.skills.held = false
 	}
