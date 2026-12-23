@@ -36,7 +36,7 @@ on:
         description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; benchmark times loads and answers on bench_nodes (docs/BENCHMARK.md); share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
-        description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks)"
+        description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks), tasks (grades about 30 project tasks on the loaded models with hidden checks, several hours in parts; use rows project-task-grades)"
         default: "read,account"
       rows:
         description: "For the features stage: only these roadmap rows or item slugs, comma-separated (e.g. lab-live-feature-runs); empty = all"
@@ -46,6 +46,12 @@ on:
         default: ""
       prompt_checks:
         description: "For the features stage, prompts tier: only these checks, comma-separated from tools, memory, review, worker, edit, planner; empty = all (planner is most of the time)"
+        default: ""
+      grade_tasks:
+        description: "For the features stage, tasks tier: only these tasks, comma-separated ids from testing/task_grade/tasks; empty = all, as far as 150 minutes go (the log lists the rest)"
+        default: ""
+      grade_planner:
+        description: "For the features stage, tasks tier: name of the node that plans; empty = Auto (the biggest loaded model)"
         default: ""
       load_node:
         description: "For the features stage, cluster tier, and the share stage: node to load a model on, then restore"
@@ -112,6 +118,8 @@ jobs:
           OUTPOST_LAB_ROWS: ${{ github.event.inputs.rows }}
           OUTPOST_LAB_PROMPT_MODELS: ${{ github.event.inputs.prompt_models }}
           OUTPOST_LAB_PROMPT_CHECKS: ${{ github.event.inputs.prompt_checks }}
+          OUTPOST_LAB_TASKS: ${{ github.event.inputs.grade_tasks }}
+          OUTPOST_LAB_TASK_PLANNER: ${{ github.event.inputs.grade_planner }}
           OUTPOST_LAB_PASSWORD: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_PASSWORD || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PASSWORD || '' }}
           OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
           OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}
@@ -133,6 +141,9 @@ jobs:
       - name: Prompt scores (tier prompts; keep with prompt_eval.py --save-baseline --from)
         if: always() && contains(github.event.inputs.tiers, 'prompts')
         run: cat prompt-scores.json 2>/dev/null || true
+      - name: Task grades (tier tasks; compare with grade_tasks.py report)
+        if: always() && contains(github.event.inputs.tiers, 'tasks')
+        run: cat task-grades.jsonl 2>/dev/null || true
       - name: Mark the dev commit as lab-tested (update stage only)
         if: success() && contains(github.event.inputs.stages, 'update') && github.event.inputs.cluster != 'lab2'
         env:

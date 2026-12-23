@@ -1,0 +1,142 @@
+lang: python
+kind: tests
+level: normal
+=== prompt
+Write unit tests for bank.py (unittest, in test_bank.py). Cover every rule in its docstrings, including the errors and the edge values. Do not change bank.py: it is correct.
+=== seed bank.py
+"""Accounts with an overdraft limit. All amounts are whole cents."""
+
+
+class BankError(Exception):
+    pass
+
+
+class Account:
+    """An account may go below zero, down to minus its overdraft limit and no further."""
+
+    def __init__(self, owner, overdraft=0):
+        if overdraft < 0:
+            raise BankError("the overdraft limit cannot be negative")
+        self.owner = owner
+        self.overdraft = overdraft
+        self.balance = 0
+        self.frozen = False
+
+    def deposit(self, cents):
+        """Adds money. The amount must be above 0. A frozen account can still receive money."""
+        if cents <= 0:
+            raise BankError("the amount must be above 0")
+        self.balance += cents
+
+    def withdraw(self, cents):
+        """Takes money out. The amount must be above 0; refused when frozen or beyond the overdraft limit."""
+        if cents <= 0:
+            raise BankError("the amount must be above 0")
+        if self.frozen:
+            raise BankError("the account is frozen")
+        if self.balance - cents < -self.overdraft:
+            raise BankError("not enough money")
+        self.balance -= cents
+
+
+def transfer(source, target, cents):
+    """Moves money and charges the source a fee of 1%, rounded up to a whole cent. Either both accounts change or neither."""
+    if source is target:
+        raise BankError("the accounts are the same")
+    fee = (cents + 99) // 100
+    source.withdraw(cents + fee)
+    target.deposit(cents)
+    return fee
+=== solution test_bank.py
+import unittest
+
+from bank import Account, BankError, transfer
+
+
+class T(unittest.TestCase):
+    def acc(self, money=0, overdraft=0):
+        a = Account("x", overdraft)
+        if money:
+            a.deposit(money)
+        return a
+
+    def bad(self, fn, *a):
+        with self.assertRaises(BankError):
+            fn(*a)
+
+    def test_new(self):
+        self.assertEqual(self.acc().balance, 0)
+        self.bad(Account, "x", -1)
+
+    def test_deposit(self):
+        a = self.acc(5)
+        self.assertEqual(a.balance, 5)
+        self.bad(a.deposit, 0)
+        self.bad(a.deposit, -1)
+        a.frozen = True
+        a.deposit(1)
+        self.assertEqual(a.balance, 6)
+
+    def test_withdraw(self):
+        a = self.acc(100, 50)
+        self.bad(a.withdraw, 0)
+        self.bad(a.withdraw, -5)
+        self.bad(a.withdraw, 151)
+        self.assertEqual(a.balance, 100)
+        a.withdraw(150)
+        self.assertEqual(a.balance, -50)
+
+    def test_frozen(self):
+        a = self.acc(100)
+        a.frozen = True
+        self.bad(a.withdraw, 1)
+
+    def test_transfer(self):
+        a, b = self.acc(1000), self.acc()
+        self.assertEqual(transfer(a, b, 101), 2)
+        self.assertEqual((a.balance, b.balance), (897, 101))
+        self.assertEqual(transfer(a, b, 100), 1)
+        self.bad(transfer, a, a, 1)
+        a, b = self.acc(100), self.acc()
+        self.bad(transfer, a, b, 100)
+        self.assertEqual((a.balance, b.balance), (100, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
+=== check
+SRC = "class BankError(Exception)"
+def passes(): return run("python3", "-m", "unittest", "test_bank", ok=False)[0] == 0
+def breaks(old, new):
+    s = read("bank.py")
+    assert old in s, "bank.py was changed"
+    write("bank.py", s.replace(old, new, 1))
+    assert not passes(), "the tests still pass when bank.py is broken"
+@case("the tests pass on the real code")
+def _():
+    code, out, err = run("python3", "-m", "unittest", "test_bank", ok=False)
+    assert code == 0 and "Ran 0" not in err, err[-300:]
+@case("bank.py is unchanged")
+def _():
+    import hashlib
+    assert hashlib.sha256(read("bank.py").strip().encode()).hexdigest() == "b569b52974541339f59c54628f114bc29b45fec2daf7fcdaed9b39851ec81aec", "bank.py was changed"
+@case("catches: overdraft limit off by one")
+def _(): breaks("< -self.overdraft", "<= -self.overdraft")
+@case("catches: overdraft ignored")
+def _(): breaks("< -self.overdraft", "< 0")
+@case("catches: negative overdraft allowed")
+def _(): breaks("if overdraft < 0:", "if False:")
+@case("catches: deposit of 0 allowed")
+def _(): breaks("if cents <= 0:", "if cents < 0:")
+@case("catches: withdrawing from a frozen account")
+def _(): breaks("if self.frozen:", "if False:")
+@case("catches: frozen account refuses deposits")
+def _(): breaks("        self.balance += cents", "        if self.frozen:\n            raise BankError('frozen')\n        self.balance += cents")
+@case("catches: fee rounded down")
+def _(): breaks("(cents + 99) // 100", "cents // 100")
+@case("catches: fee not charged")
+def _(): breaks("source.withdraw(cents + fee)", "source.withdraw(cents)")
+@case("catches: money lost in a refused transfer")
+def _(): breaks("    source.withdraw(cents + fee)\n    target.deposit(cents)", "    target.deposit(cents)\n    source.withdraw(cents + fee)")
+@case("catches: transfer to the same account")
+def _(): breaks("if source is target:", "if False:")

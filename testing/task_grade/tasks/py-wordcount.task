@@ -1,0 +1,67 @@
+lang: python
+kind: new
+level: easy
+=== prompt
+Make a small Python command line tool that counts words in a text file.
+
+- `wordcount.py` has a function `count_words(text)` that returns a dict of word to count. Words are case-insensitive and are runs of letters, digits and apostrophes, so "Don't" is one word (`don't`) and punctuation is dropped.
+- Running `python3 wordcount.py FILE` prints the words with their counts, one per line as `word count`, most frequent first; words with the same count are in alphabetical order.
+- `python3 wordcount.py FILE --top N` prints only the first N lines.
+- If the file does not exist, print a message to stderr and exit with code 1.
+
+Use only the standard library and include unit tests.
+=== solution wordcount.py
+import argparse
+import re
+import sys
+
+
+def count_words(text):
+    out = {}
+    for w in re.findall(r"[a-z0-9']+", text.lower()):
+        out[w] = out.get(w, 0) + 1
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("file")
+    ap.add_argument("--top", type=int)
+    a = ap.parse_args()
+    try:
+        with open(a.file, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        print(f"cannot read {a.file}: {e}", file=sys.stderr)
+        return 1
+    for w, n in sorted(count_words(text).items(), key=lambda x: (-x[1], x[0]))[:a.top]:
+        print(w, n)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== check
+@case("counts case-insensitively")
+def _(): py("from wordcount import count_words as c\nassert c('The the THE cat') == {'the': 3, 'cat': 1}, c('The the THE cat')")
+@case("apostrophes and punctuation")
+def _(): py("from wordcount import count_words as c\nr = c(\"Don't stop, don't! 42.\")\nassert r == {\"don't\": 2, 'stop': 1, '42': 1}, r")
+@case("empty text")
+def _(): py("from wordcount import count_words as c\nassert c('') == {}")
+@case("sorted output")
+def _():
+    write("in.txt", "b a b c a b")
+    out = run("python3", "wordcount.py", "in.txt").split("\n")
+    assert out[:3] == ["b 3", "a 2", "c 1"], out
+@case("ties are alphabetical")
+def _():
+    write("in.txt", "pear apple fig")
+    assert run("python3", "wordcount.py", "in.txt").split() == ["apple", "1", "fig", "1", "pear", "1"]
+@case("--top")
+def _():
+    write("in.txt", "b a b c a b")
+    assert run("python3", "wordcount.py", "in.txt", "--top", "2").strip() == "b 3\na 2"
+@case("missing file")
+def _():
+    code, out, err = run("python3", "wordcount.py", "nope.txt", ok=False)
+    assert code == 1 and err.strip() and "Traceback" not in err, (code, err[-200:])

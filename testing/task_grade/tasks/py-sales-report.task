@@ -1,0 +1,100 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+I have CSV exports of sales with the columns date,region,product,units,unit_price (date is YYYY-MM-DD). Write `report.py` that summarises them.
+
+`python3 report.py sales.csv --by region` prints a CSV table with the header `region,units,revenue`: one row per region, revenue with two decimals, sorted by revenue from high to low. `--by` also takes `product` and `month` (month is the YYYY-MM part of the date; month rows are sorted by month instead, and the header starts with `month`).
+
+`--since YYYY-MM-DD` leaves out rows before that date. Rows with a missing or non-numeric units or unit_price are skipped, and when any were skipped, the program says how many on stderr, for example `skipped 2 rows`.
+
+`--json` prints a JSON list of objects with the same fields instead of CSV; there units and revenue are numbers.
+
+Standard library only. Add tests.
+=== solution report.py
+import argparse
+import csv
+import json
+import sys
+
+ap = argparse.ArgumentParser()
+ap.add_argument("file")
+ap.add_argument("--by", choices=["region", "product", "month"], default="region")
+ap.add_argument("--since", default="")
+ap.add_argument("--json", action="store_true")
+
+
+def summarise(rows, by, since=""):
+    out, skipped = {}, 0
+    for r in rows:
+        try:
+            u, p = int(r["units"]), float(r["unit_price"])
+        except (TypeError, ValueError):
+            skipped += 1
+            continue
+        if since and r["date"] < since:
+            continue
+        k = r["date"][:7] if by == "month" else r[by]
+        e = out.setdefault(k, [0, 0.0])
+        e[0] += u
+        e[1] += u * p
+    rows = [{by: k, "units": u, "revenue": round(v, 2)} for k, (u, v) in out.items()]
+    rows.sort(key=(lambda r: r["month"]) if by == "month" else (lambda r: -r["revenue"]))
+    return rows, skipped
+
+
+def main():
+    a = ap.parse_args()
+    with open(a.file, newline="") as f:
+        rows, skipped = summarise(csv.DictReader(f), a.by, a.since)
+    if a.json:
+        print(json.dumps(rows))
+    else:
+        w = csv.writer(sys.stdout, lineterminator="\n")
+        w.writerow([a.by, "units", "revenue"])
+        for r in rows:
+            w.writerow([r[a.by], r["units"], f"{r['revenue']:.2f}"])
+    if skipped:
+        print(f"skipped {skipped} rows", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
+=== check
+DATA = """date,region,product,units,unit_price
+2026-01-05,North,Lamp,2,10.50
+2026-01-20,South,Desk,1,200.00
+2026-02-03,North,Desk,1,199.99
+2026-02-04,South,Lamp,x,10.50
+2026-02-05,"East, inner",Lamp,3,10.10
+2026-02-06,South,Lamp,,10.50
+"""
+def rep(*a):
+    write("s.csv", DATA)
+    return run("python3", "report.py", "s.csv", *a).replace("\r", "").strip().splitlines()
+@case("by region")
+def _():
+    out = rep("--by", "region")
+    assert out == ["region,units,revenue", "North,3,220.99", "South,1,200.00", '"East, inner",3,30.30'], out
+@case("by product")
+def _():
+    out = rep("--by", "product")
+    assert out == ["product,units,revenue", "Desk,2,399.99", "Lamp,5,51.30"], out
+@case("by month, in month order")
+def _():
+    out = rep("--by", "month")
+    assert out == ["month,units,revenue", "2026-01,3,221.00", "2026-02,4,230.29"], out
+@case("--since")
+def _():
+    out = rep("--by", "month", "--since", "2026-02-03")
+    assert out[1:] == ["2026-02,4,230.29"], out
+@case("skipped rows on stderr")
+def _():
+    write("s.csv", DATA)
+    code, out, err = run("python3", "report.py", "s.csv", "--by", "region", ok=False)
+    assert code == 0 and "skipped 2" in err.lower() and "skipped" not in out, (code, err)
+@case("--json")
+def _():
+    write("s.csv", DATA)
+    got = json.loads(run("python3", "report.py", "s.csv", "--by", "region", "--json"))
+    assert got[0]["region"] == "North" and got[0]["units"] == 3 and abs(got[0]["revenue"] - 220.99) < 1e-6 and len(got) == 3, got

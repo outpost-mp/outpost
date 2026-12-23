@@ -1,0 +1,114 @@
+lang: html
+kind: new
+level: normal
+needs: node
+=== prompt
+Make a tip calculator web page: plain HTML, CSS and JavaScript, no frameworks and nothing loaded from the internet, so it works by opening `index.html`.
+
+The page has number inputs for the bill (id `bill`), the tip percentage (id `tip`, starting at 15) and the number of people (id `people`, starting at 1), each with a visible label. It shows the tip (id `tip-amount`), the total (id `total`) and what each person pays (id `per-person`), updating while typing. It must look good on a phone and in dark mode.
+
+Put the arithmetic in `calc.js` as a function `split(bill, tipPercent, people)` that returns `{tip, total, perPerson}`, each rounded to 2 decimals, except that perPerson is rounded up to the next cent so the bill is always covered. Negative or non-numeric input counts as 0, and people below 1 as 1. `calc.js` must work both in the page and with `require('./calc.js')` in Node; test it with node.
+=== solution index.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tip calculator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Tip calculator</h1>
+<label for="bill">Bill</label><input id="bill" type="number" min="0" step="0.01">
+<label for="tip">Tip %</label><input id="tip" type="number" min="0" value="15">
+<label for="people">People</label><input id="people" type="number" min="1" value="1">
+<p>Tip <output id="tip-amount">0.00</output></p>
+<p>Total <output id="total">0.00</output></p>
+<p>Each <output id="per-person">0.00</output></p>
+</main>
+<script src="calc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
+=== solution style.css
+:root { color-scheme: light dark }
+body { font-family: system-ui; margin: 0 }
+main { max-width: 24rem; margin: auto; padding: 1rem }
+input { width: 100%; box-sizing: border-box; font-size: 1.1rem }
+@media (prefers-color-scheme: dark) { body { background: #111; color: #eee } }
+=== solution app.js
+const $ = id => document.getElementById(id)
+function show() {
+  const r = split($('bill').value, $('tip').value, $('people').value)
+  $('tip-amount').textContent = r.tip.toFixed(2)
+  $('total').textContent = r.total.toFixed(2)
+  $('per-person').textContent = r.perPerson.toFixed(2)
+}
+for (const id of ['bill', 'tip', 'people']) $(id).addEventListener('input', show)
+show()
+=== solution calc.js
+function split(bill, tipPercent, people) {
+  const num = v => { const n = parseFloat(v); return Number.isFinite(n) && n > 0 ? n : 0 }
+  const round = v => Math.round((v + Number.EPSILON) * 100) / 100
+  const n = Math.max(1, Math.floor(num(people)))
+  const tip = round(num(bill) * num(tipPercent) / 100)
+  const total = round(num(bill) + tip)
+  return { tip, total, perPerson: Math.ceil(Math.round(total * 100) / n - 1e-9) / 100 }
+}
+if (typeof module !== 'undefined') module.exports = { split }
+=== check
+from html.parser import HTMLParser
+class P(HTMLParser):
+    def __init__(s, t): super().__init__(); s.tags = []; s.feed(t)
+    def handle_starttag(s, t, a): s.tags.append((t, dict(a)))
+def page(): return P(read("index.html")).tags
+def byid(i):
+    hit = [t for t in page() if t[1].get("id") == i]
+    assert len(hit) == 1, f"{len(hit)} elements with id {i}"
+    return hit[0]
+def calc(expr, want):
+    out = run("node", "-e", f"const m = require('./calc.js'); const split = m.split || m; console.log(JSON.stringify({expr}))")
+    g = json.loads(out)
+    assert g == want, f"{expr} gave {g}"
+@case("inputs with labels and start values")
+def _():
+    for i in ("bill", "tip", "people"): assert byid(i)[0] == "input" and byid(i)[1].get("type") == "number", byid(i)
+    assert byid("tip")[1].get("value") == "15" and byid("people")[1].get("value") == "1"
+    fors = [a.get("for") for t, a in page() if t == "label"]
+    assert all(i in fors for i in ("bill", "tip", "people")), fors
+@case("results on the page")
+def _():
+    for i in ("tip-amount", "total", "per-person"): byid(i)
+@case("nothing from the internet, every file is there")
+def _():
+    for t, a in page():
+        u = a.get("src") if t in ("script", "img") else a.get("href") if t == "link" else None
+        if u and not u.startswith("data:"): assert "//" not in u and exists(u.split("?")[0].removeprefix("./")), u
+@case("phone and dark mode")
+def _():
+    css = read("index.html") + "".join(read(f) for f in files() if f.endswith(".css"))
+    assert "viewport" in css and ("prefers-color-scheme" in css or "light dark" in css)
+@case("split")
+def _(): calc("split(100, 15, 4)", {"tip": 15, "total": 115, "perPerson": 28.75}); calc("split(19.99, 18, 1)", {"tip": 3.6, "total": 23.59, "perPerson": 23.59})
+@case("rounds the share up")
+def _(): calc("split(100, 0, 3)", {"tip": 0, "total": 100, "perPerson": 33.34}); calc("split(1.10, 0, 1)", {"tip": 0, "total": 1.1, "perPerson": 1.1})
+@case("bad input")
+def _(): calc("split('abc', -5, 0)", {"tip": 0, "total": 0, "perPerson": 0}); calc("split('50', '10', '2')", {"tip": 5, "total": 55, "perPerson": 27.5})
+@case("the page works in a stand-in browser")
+def _():
+    scripts = [a["src"] for t, a in page() if t == "script" and a.get("src")]
+    import re
+    inline = "\n".join(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", read("index.html"), re.S))
+    write("_b.cjs", """const fs = require('fs'), vm = require('vm'); const els = {}, ready = [];
+const el = id => els[id] ??= {id, value: {tip: '15', people: '1'}[id] ?? '', textContent: '', innerText: '', innerHTML: '', style: {}, dataset: {}, classList: {add() {}, remove() {}, toggle() {}}, on: {}, setAttribute() {}, addEventListener(e, f) { (this.on[e] ??= []).push(f) }};
+const doc = {getElementById: el, querySelector: s => el(s.replace(/^.*#/, '')), querySelectorAll: s => s.includes('#') ? s.split(',').map(x => el(x.trim().replace(/^.*#/, ''))) : ['bill', 'tip', 'people'].map(el), addEventListener: (e, f) => ready.push(f), readyState: 'complete', documentElement: el('html'), body: el('body')};
+const g = {document: doc, console, Intl, setTimeout, addEventListener: (e, f) => ready.push(f)}; g.window = g.self = g.globalThis = g; vm.createContext(g);
+for (const f of process.argv.slice(2)) vm.runInContext(fs.readFileSync(f, 'utf8'), g, {filename: f});
+ready.forEach(f => f({})); el('bill').value = '80'; el('people').value = '2';
+for (const id of ['bill', 'people']) for (const e of ['input', 'change', 'keyup']) { (els[id].on[e] || []).forEach(f => f({target: els[id], preventDefault() {}})); const h = els[id]['on' + e]; if (typeof h === 'function') h({target: els[id]}) }
+const t = id => String(el(id).textContent || el(id).innerText || el(id).innerHTML || el(id).value); console.log(JSON.stringify(['tip-amount', 'total', 'per-person'].map(t)));""")
+    write("_inline.js", inline)
+    got = json.loads(run("node", "_b.cjs", *[s.split("?")[0] for s in scripts], "_inline.js").strip().splitlines()[-1])
+    nums = [float(re.sub(r"[^\d.]", "", x) or -1) for x in got]
+    assert nums == [12, 92, 46], got

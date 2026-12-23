@@ -1,0 +1,152 @@
+lang: go
+kind: new
+level: normal
+needs: go
+=== prompt
+Write a Go program (module `jl`, standard library only) that filters newline-delimited JSON, like a very small jq.
+
+`go run . --where level=error --where user.id=7 --fields time,user.name < app.log`
+
+- It reads JSON objects, one per line, from standard input and writes the matching ones to standard output, one per line.
+- `--where KEY=VALUE` may be given several times; all must match. KEY may use dots to go into nested objects. The value is compared with the field written as text (7, true, error). `KEY!=VALUE` matches when the field differs or is missing.
+- `--fields a,b.c` prints only those fields, as an object with the names as given (`{"time":"...","user.name":"..."}`) in the order given; missing fields are left out. Without it the original line is printed unchanged.
+- `--count` prints only the number of matching lines.
+- Lines that are not a JSON object are skipped, and when there were any, one line on stderr says how many.
+- Large whole numbers such as 9007199254740993 must keep their digits, and lines may be longer than 64 KB.
+
+Include tests.
+=== solution go.mod
+module jl
+
+go 1.21
+=== solution main.go
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+type wheres []string
+
+func (w *wheres) String() string     { return "" }
+func (w *wheres) Set(s string) error { *w = append(*w, s); return nil }
+
+func lookup(o map[string]any, key string) (any, bool) {
+	var v any = o
+	for _, k := range strings.Split(key, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if v, ok = m[k]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+func text(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func matches(o map[string]any, ws wheres) bool {
+	for _, w := range ws {
+		k, want, _ := strings.Cut(w, "=")
+		not := strings.HasSuffix(k, "!")
+		v, ok := lookup(o, strings.TrimSuffix(k, "!"))
+		if (ok && text(v) == want) == not {
+			return false
+		}
+	}
+	return true
+}
+
+func main() {
+	var ws wheres
+	flag.Var(&ws, "where", "KEY=VALUE or KEY!=VALUE")
+	fields := flag.String("fields", "", "fields to print")
+	count := flag.Bool("count", false, "only count")
+	flag.Parse()
+	in, out := bufio.NewReader(os.Stdin), bufio.NewWriter(os.Stdout)
+	defer out.Flush()
+	n, bad := 0, 0
+	for {
+		line, err := in.ReadBytes('\n')
+		line = bytes.TrimRight(line, "\r\n")
+		if len(bytes.TrimSpace(line)) > 0 {
+			var o map[string]any
+			d := json.NewDecoder(bytes.NewReader(line))
+			d.UseNumber()
+			if e := d.Decode(&o); e != nil || o == nil {
+				bad++
+			} else if matches(o, ws) {
+				n++
+				if !*count {
+					if *fields != "" {
+						line = pick(o, strings.Split(*fields, ","))
+					}
+					fmt.Fprintf(out, "%s\n", line)
+				}
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+	}
+	if *count {
+		fmt.Fprintln(out, n)
+	}
+	if bad > 0 {
+		fmt.Fprintf(os.Stderr, "skipped %d lines that are not JSON objects\n", bad)
+	}
+}
+
+func pick(o map[string]any, keys []string) []byte {
+	var parts []string
+	for _, k := range keys {
+		if v, ok := lookup(o, k); ok {
+			name, _ := json.Marshal(k)
+			val, _ := json.Marshal(v)
+			parts = append(parts, string(name)+":"+string(val))
+		}
+	}
+	return []byte("{" + strings.Join(parts, ",") + "}")
+}
+=== check
+IN = '{"t":1,"level":"error","user":{"id":7,"name":"Ann"}}\n{"t":2,"level":"info","user":{"id":7}}\nnope\n{"t":3, "level":"error","ok":true}\n[1]\n'
+def jl(*a, stdin=IN): return gorun(*a, stdin=stdin)
+@case("one condition, line unchanged")
+def _(): assert jl("--where", "level=error") == '{"t":1,"level":"error","user":{"id":7,"name":"Ann"}}\n{"t":3, "level":"error","ok":true}\n'
+@case("nested, several conditions, numbers and booleans")
+def _():
+    assert jl("--where", "level=error", "--where", "user.id=7").count("\n") == 1
+    assert '"t":3' in jl("--where", "ok=true").replace(" ", "")
+@case("not equal, or missing")
+def _():
+    out = jl("--where", "user.id!=7").replace(" ", "")
+    assert out.count("\n") == 1 and '"t":3' in out, out
+@case("fields in the order given")
+def _():
+    out = jl("--fields", "user.name,t").replace(" ", "")
+    assert out == '{"user.name":"Ann","t":1}\n{"t":2}\n{"t":3}\n', out
+@case("count")
+def _(): assert jl("--where", "level=error", "--count").strip() == "2"
+@case("bad lines on stderr")
+def _():
+    code, out, err = gorun("--count", stdin=IN, ok=False)
+    assert code == 0 and "2" in err and out.strip() == "3", (code, out, err)
+@case("big numbers")
+def _(): assert "9007199254740993" in jl("--fields", "n", stdin='{"n":9007199254740993}\n')
+@case("long lines")
+def _(): assert jl("--count", stdin='{"a":"' + "x" * 3000000 + '"}\n').strip() == "1"

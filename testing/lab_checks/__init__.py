@@ -10,6 +10,8 @@ A check is a function decorated with @check("id", tier). It gets a Ctx and eithe
            the results (live_*.py); makes throwaway items like write and deletes them; loads nothing; takes long
   prompts  scores the built-in prompts on every loaded chat model (prompts.py, testing/prompt_eval.py); read-only but
            30 to 60 minutes per model, so hand-started only
+  tasks    grades about 30 project tasks on the loaded models (tasks.py, testing/task_grade): makes and deletes tasks in the
+           test account; several hours, in parts, hand-started only
 Every check id must be named by a roadmap row (testing/features/manifest.json) or a docs/roadmap/<slug>.md item
 (cmd/outpost/roadmap_manifest_test.go checks that in CI).
 """
@@ -18,7 +20,7 @@ import os
 import time
 
 CHECKS = {}   # id -> (tier, function)
-TIERS = ("read", "account", "write", "cluster", "live", "prompts")
+TIERS = ("read", "account", "write", "cluster", "live", "prompts", "tasks")
 PREFIX = "lab-test-"
 
 
@@ -174,4 +176,4 @@ class Ctx:
 def load_all():
     from . import core, apis, chat, projects, admin, cluster, security, recent, dec21  # noqa: F401  (importing registers the checks)
     from . import live_files, live_skills, live_features, live_projects, live_users, live_ui  # noqa: F401
-    from . import prompts  # noqa: F401
+    from . import prompts, tasks  # noqa: F401

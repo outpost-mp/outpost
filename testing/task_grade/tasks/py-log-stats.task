@@ -1,0 +1,82 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+Write a Python script `logstats.py` that reads a web server access log in the common log format, such as
+
+192.0.2.7 - - [10/Oct/2026:13:55:36 +0000] "GET /index.html HTTP/1.1" 200 2326
+
+and prints a JSON report to stdout: `python3 logstats.py access.log`. When the file name is `-` it reads standard input.
+
+The report is one object with:
+- `requests`: number of readable lines
+- `bad_lines`: number of lines that do not match the format (blank lines are ignored)
+- `bytes`: total size sent (`-` counts as 0)
+- `status`: an object from status class ("2xx", "3xx", "4xx", "5xx") to count, only classes that occur
+- `top_paths`: up to 5 objects `{"path": ..., "count": ...}`, most requested first, ties in alphabetical order; the query string (everything from `?`) is not part of the path
+- `busiest_hour`: the hour with most requests as "2026-10-10 13", the earliest one on a tie, or null when there are no requests
+
+It must cope with big files without loading them into memory. Standard library only, with tests.
+=== solution logstats.py
+import json
+import re
+import sys
+from collections import Counter
+from datetime import datetime
+
+LINE = re.compile(r'^\S+ \S+ \S+ \[(\d{2}/\w{3}/\d{4}:\d{2}):\d{2}:\d{2} [+-]\d{4}\] "\S+ (\S+)[^"]*" (\d{3}) (\d+|-)')
+
+
+def stats(lines):
+    n = bad = size = 0
+    st, paths, hours = Counter(), Counter(), Counter()
+    for line in lines:
+        if not line.strip():
+            continue
+        m = LINE.match(line)
+        if not m:
+            bad += 1
+            continue
+        n += 1
+        size += 0 if m[4] == "-" else int(m[4])
+        st[m[3][0] + "xx"] += 1
+        paths[m[2].split("?")[0]] += 1
+        hours[datetime.strptime(m[1], "%d/%b/%Y:%H").strftime("%Y-%m-%d %H")] += 1
+    top = sorted(paths.items(), key=lambda x: (-x[1], x[0]))[:5]
+    return {"requests": n, "bad_lines": bad, "bytes": size, "status": dict(st), "top_paths": [{"path": p, "count": c} for p, c in top],
+            "busiest_hour": min(hours, key=lambda h: (-hours[h], h)) if hours else None}
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "-":
+        print(json.dumps(stats(sys.stdin)))
+    else:
+        with open(sys.argv[1], errors="replace") as f:
+            print(json.dumps(stats(f)))
+=== check
+def L(p="/", s=200, b="10", t="10/Oct/2026:13:55:36"): return f'192.0.2.7 - - [{t} +0000] "GET {p} HTTP/1.1" {s} {b}\n'
+def rep(text): return json.loads(run("python3", "logstats.py", "-", stdin=text))
+@case("counts and bytes")
+def _():
+    r = rep(L() + L(b="-") + "rubbish\n\n" + L(b="5"))
+    assert (r["requests"], r["bad_lines"], r["bytes"]) == (3, 1, 15), r
+@case("status classes")
+def _():
+    r = rep(L(s=200) + L(s=204) + L(s=404) + L(s=503))
+    assert r["status"] == {"2xx": 2, "4xx": 1, "5xx": 1}, r
+@case("top paths")
+def _():
+    r = rep("".join(L(p) for p in ("/b", "/a?x=1", "/b?y", "/a", "/c", "/d", "/e", "/f", "/g")))
+    assert r["top_paths"] == [{"path": "/a", "count": 2}, {"path": "/b", "count": 2}, {"path": "/c", "count": 1}, {"path": "/d", "count": 1}, {"path": "/e", "count": 1}], r["top_paths"]
+@case("busiest hour, earliest on a tie")
+def _():
+    r = rep(L(t="11/Oct/2026:09:00:00") + L(t="11/Oct/2026:09:10:00") + L(t="30/Sep/2026:23:00:00") + L(t="30/Sep/2026:23:59:59"))
+    assert r["busiest_hour"] == "2026-09-30 23", r
+@case("empty log")
+def _():
+    r = rep("")
+    assert r["requests"] == 0 and r["busiest_hour"] is None and r["top_paths"] == [] and r["status"] == {}, r
+@case("reads a file")
+def _():
+    write("a.log", L() * 3)
+    assert json.loads(run("python3", "logstats.py", "a.log"))["requests"] == 3

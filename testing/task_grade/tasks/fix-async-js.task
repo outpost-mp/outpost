@@ -1,0 +1,169 @@
+lang: javascript
+kind: fix
+level: hard
+needs: node
+=== prompt
+The tests of this project fail and I do not know why. Find the causes in the code and fix them so that `npm test` passes. The tests are right; do not change them.
+=== seed package.json
+{
+  "name": "loader",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}
+=== seed src/cache.js
+// Remembers results for ttl milliseconds.
+export class Cache {
+  constructor(ttl, now = Date.now) {
+    this.ttl = ttl
+    this.now = now
+    this.map = {}
+  }
+
+  get(key) {
+    const hit = this.map[key]
+    if (!hit) return undefined
+    if (this.now() - hit.at > this.ttl) return undefined
+    return hit.value || undefined
+  }
+
+  set(key, value) {
+    this.map[key] = { value, at: this.now() }
+  }
+}
+=== seed src/loader.js
+import { Cache } from './cache.js'
+
+// Loads values with fetchOne(key), remembers them, and never asks for the same key twice at once.
+export class Loader {
+  constructor(fetchOne, { ttl = 1000, now } = {}) {
+    this.fetchOne = fetchOne
+    this.cache = new Cache(ttl, now)
+    this.pending = new Map()
+  }
+
+  async load(key) {
+    const hit = this.cache.get(key)
+    if (hit !== undefined) return hit
+    const value = await this.fetchOne(key)
+    this.pending.set(key, value)
+    this.cache.set(key, value)
+    return value
+  }
+
+  // Loads many keys, in the order asked; a key that fails gives null.
+  async loadAll(keys) {
+    const out = []
+    keys.forEach(async key => {
+      try {
+        out.push(await this.load(key))
+      } catch {
+        out.push(null)
+      }
+    })
+    return out
+  }
+}
+=== seed test/loader.test.js
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Loader } from '../src/loader.js'
+
+const wait = ms => new Promise(r => setTimeout(r, ms))
+
+test('loads and remembers', async () => {
+  let calls = 0
+  const l = new Loader(async k => { calls++; return k + '!' })
+  assert.equal(await l.load('a'), 'a!')
+  assert.equal(await l.load('a'), 'a!')
+  assert.equal(calls, 1)
+})
+
+test('remembers 0 and empty text', async () => {
+  let calls = 0
+  const l = new Loader(async () => { calls++; return 0 })
+  assert.equal(await l.load('a'), 0)
+  assert.equal(await l.load('a'), 0)
+  assert.equal(calls, 1)
+})
+
+test('asks once for the same key at the same time', async () => {
+  let calls = 0
+  const l = new Loader(async k => { calls++; await wait(10); return k })
+  assert.deepEqual(await Promise.all([l.load('a'), l.load('a')]), ['a', 'a'])
+  assert.equal(calls, 1)
+})
+
+test('loadAll keeps the order and turns failures into null', async () => {
+  const l = new Loader(async k => { await wait(k === 'slow' ? 20 : 1); if (k === 'bad') throw new Error('x'); return k })
+  assert.deepEqual(await l.loadAll(['slow', 'bad', 'fast']), ['slow', null, 'fast'])
+})
+
+test('a failure is tried again next time', async () => {
+  let calls = 0
+  const l = new Loader(async () => { if (++calls === 1) throw new Error('x'); return 'ok' })
+  await assert.rejects(l.load('a'))
+  assert.equal(await l.load('a'), 'ok')
+})
+=== solution src/cache.js
+export class Cache {
+  constructor(ttl, now = Date.now) {
+    this.ttl = ttl
+    this.now = now
+    this.map = new Map()
+  }
+
+  get(key) {
+    const hit = this.map.get(key)
+    return hit && this.now() - hit.at <= this.ttl ? hit.value : undefined
+  }
+
+  set(key, value) {
+    this.map.set(key, { value, at: this.now() })
+  }
+}
+=== solution src/loader.js
+import { Cache } from './cache.js'
+
+export class Loader {
+  constructor(fetchOne, { ttl = 1000, now } = {}) {
+    this.fetchOne = fetchOne
+    this.cache = new Cache(ttl, now)
+    this.pending = new Map()
+  }
+
+  async load(key) {
+    const hit = this.cache.get(key)
+    if (hit !== undefined) return hit
+    if (this.pending.has(key)) return this.pending.get(key)
+    const p = (async () => {
+      try {
+        const value = await this.fetchOne(key)
+        this.cache.set(key, value)
+        return value
+      } finally {
+        this.pending.delete(key)
+      }
+    })()
+    this.pending.set(key, p)
+    return p
+  }
+
+  loadAll(keys) {
+    return Promise.all(keys.map(k => this.load(k).catch(() => null)))
+  }
+}
+=== check
+@case("the original tests pass, unchanged")
+def _():
+    assert "asks once for the same key at the same time" in read("test/loader.test.js") and read("test/loader.test.js").count("assert.") >= 11, "the tests were changed"
+    run("npm", "test", "--silent", timeout=60)
+I = "const {Loader} = await load('./src/loader.js');\nconst wait = ms => new Promise(r => setTimeout(r, ms));\n"
+@case("empty text and false are remembered")
+def _(): js(I + "for (const v of ['', false, 0]) { let n = 0; const l = new Loader(async () => { n++; return v }); await l.load('a'); assert.equal(await l.load('a'), v); assert.equal(n, 1) }")
+@case("expires, with the given clock")
+def _(): js(I + "let t = 0, n = 0; const l = new Loader(async () => ++n, {ttl: 100, now: () => t}); await l.load('a'); t = 50; assert.equal(await l.load('a'), 1); t = 151; assert.equal(await l.load('a'), 2)")
+@case("order and failures")
+def _(): js(I + "const l = new Loader(async k => { await wait(30 - k); if (k === 5) throw new Error('x'); return k }); assert.deepEqual(await l.loadAll([1, 5, 20, 1]), [1, null, 20, 1])")
+@case("a shared failure reaches both and is not kept")
+def _(): js(I + "let n = 0; const l = new Loader(async () => { n++; await wait(5); if (n === 1) throw new Error('x'); return n }); const r = await Promise.allSettled([l.load('a'), l.load('a')]); assert.deepEqual(r.map(x => x.status), ['rejected', 'rejected']); assert.equal(await l.load('a'), 2)")

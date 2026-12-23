@@ -1,0 +1,218 @@
+lang: python
+kind: change
+level: normal
+=== prompt
+Add tags to this bookmark manager.
+
+- `add` takes `--tag NAME`, which may be given several times. Tags are stored in lower case, without duplicates, in alphabetical order.
+- `list --tag NAME` shows only bookmarks with that tag. Each line of `list` ends with the tags as ` #news #tech` when there are any.
+- A new command `tags` prints every tag with its number of bookmarks, as `news 2`, in alphabetical order.
+- Bookmark files made by the current version, which have no tags, must keep working.
+
+Update the README and the tests.
+=== seed bookmarks/__init__.py
+=== seed bookmarks/store.py
+"""Reads and writes the bookmark file, a JSON list of objects with url and title."""
+import json
+import os
+
+
+def load(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save(path, items):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+
+
+def add(path, url, title):
+    items = load(path)
+    if any(i["url"] == url for i in items):
+        raise ValueError("already saved: " + url)
+    items.append({"url": url, "title": title})
+    save(path, items)
+=== seed bookmarks/cli.py
+import argparse
+import sys
+
+from . import store
+
+
+def format_item(item):
+    return f"{item['title']} <{item['url']}>"
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="bookmarks")
+    p.add_argument("--file", default="bookmarks.json")
+    sub = p.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("add", help="save a bookmark")
+    a.add_argument("url")
+    a.add_argument("title")
+    sub.add_parser("list", help="show the bookmarks")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.command == "add":
+        try:
+            store.add(args.file, args.url, args.title)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+    elif args.command == "list":
+        for item in store.load(args.file):
+            print(format_item(item))
+    return 0
+=== seed bookmarks/__main__.py
+import sys
+
+from .cli import main
+
+sys.exit(main())
+=== seed tests/__init__.py
+=== seed tests/test_store.py
+import os
+import tempfile
+import unittest
+
+from bookmarks import store
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "b.json")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_add_and_load(self):
+        store.add(self.path, "https://example.com", "Example")
+        self.assertEqual(store.load(self.path)[0]["title"], "Example")
+
+    def test_duplicate(self):
+        store.add(self.path, "https://example.com", "Example")
+        with self.assertRaises(ValueError):
+            store.add(self.path, "https://example.com", "Again")
+=== seed README.md
+# Bookmarks
+
+    python3 -m bookmarks add https://example.com "Example"
+    python3 -m bookmarks list
+
+Bookmarks are kept in `bookmarks.json`, or the file given with `--file`.
+
+Tests: `python3 -m unittest discover -s tests -t .`
+=== solution bookmarks/store.py
+import json
+import os
+
+
+def load(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        items = json.load(f)
+    for i in items:
+        i.setdefault("tags", [])
+    return items
+
+
+def save(path, items):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+
+
+def add(path, url, title, tags=()):
+    items = load(path)
+    if any(i["url"] == url for i in items):
+        raise ValueError("already saved: " + url)
+    items.append({"url": url, "title": title, "tags": sorted({t.lower() for t in tags})})
+    save(path, items)
+=== solution bookmarks/cli.py
+import argparse
+import sys
+from collections import Counter
+
+from . import store
+
+
+def format_item(item):
+    return f"{item['title']} <{item['url']}>" + "".join(" #" + t for t in item["tags"])
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="bookmarks")
+    p.add_argument("--file", default="bookmarks.json")
+    sub = p.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("add")
+    a.add_argument("url")
+    a.add_argument("title")
+    a.add_argument("--tag", action="append", default=[])
+    sub.add_parser("list").add_argument("--tag")
+    sub.add_parser("tags")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.command == "add":
+        try:
+            store.add(args.file, args.url, args.title, args.tag)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+    elif args.command == "list":
+        for item in store.load(args.file):
+            if not args.tag or args.tag.lower() in item["tags"]:
+                print(format_item(item))
+    else:
+        for t, n in sorted(Counter(t for i in store.load(args.file) for t in i["tags"]).items()):
+            print(t, n)
+    return 0
+=== solution README.md
+# Bookmarks
+
+    python3 -m bookmarks add https://example.com "Example" --tag news
+    python3 -m bookmarks list --tag news
+    python3 -m bookmarks tags
+=== check
+def b(*a, **kw): return run("python3", "-m", "bookmarks", "--file", "g.json", *a, **kw)
+def three():
+    b("add", "https://a.example", "A", "--tag", "Tech", "--tag", "news", "--tag", "tech"); b("add", "https://b.example", "B"); b("add", "https://c.example", "C", "--tag", "NEWS")
+@case("list shows the tags")
+def _():
+    three()
+    assert b("list").splitlines() == ["A <https://a.example> #news #tech", "B <https://b.example>", "C <https://c.example> #news"], b("list")
+@case("filter by tag")
+def _():
+    three()
+    assert [l[0] for l in b("list", "--tag", "news").splitlines()] == ["A", "C"] and b("list", "--tag", "none").strip() == ""
+@case("tags command")
+def _():
+    three()
+    assert b("tags").splitlines() == ["news 2", "tech 1"], b("tags")
+@case("old files keep working")
+def _():
+    write("g.json", '[{"url": "https://o.example", "title": "Old"}]')
+    assert b("list").strip() == "Old <https://o.example>" and b("tags").strip() == "" and b("list", "--tag", "x").strip() == ""
+    b("add", "https://n.example", "New", "--tag", "x")
+    assert b("tags").strip() == "x 1"
+@case("duplicates are still refused")
+def _():
+    three()
+    code, _, err = b("add", "https://a.example", "A2", ok=False)
+    assert code == 1 and "already" in err, (code, err[-200:])
+@case("the tests pass, the old ones are still there")
+def _():
+    t = "\n".join(read(f) for f in files() if "test" in f and f.endswith(".py"))
+    assert "test_duplicate" in t and "test_add_and_load" in t, "old tests are gone"
+    run("python3", "-m", "unittest", "discover", "-s", "tests", "-t", ".")
+@case("README covers tags")
+def _(): assert "--tag" in read("README.md") and "bookmarks list" in read("README.md")

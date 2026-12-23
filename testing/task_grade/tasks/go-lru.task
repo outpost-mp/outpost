@@ -1,0 +1,121 @@
+lang: go
+kind: new
+level: normal
+needs: go
+=== prompt
+Write a Go package for an in-memory cache with a size limit and expiry (module `cache`, package `cache` in the project root, standard library only, Go generics are fine).
+
+- `New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V]`; ttl 0 means entries never expire. A size below 1 counts as 1.
+- `Set(k, v)` adds or replaces an entry; when the cache is over its size, the entry used longest ago is dropped. Set and Get both count as use.
+- `Get(k) (V, bool)`; an entry older than ttl (since it was last Set) is gone.
+- `Delete(k)`, `Len() int` (without expired entries)
+- An exported field `Now func() time.Time` on Cache, used for all times, so tests can set the clock. New sets it to time.Now.
+
+It must be safe to use from many goroutines. Include tests and run them with the race detector off.
+=== solution go.mod
+module cache
+
+go 1.21
+=== solution cache.go
+// Package cache is a size-limited cache with expiry.
+package cache
+
+import (
+	"container/list"
+	"sync"
+	"time"
+)
+
+type entry[K comparable, V any] struct {
+	k  K
+	v  V
+	at time.Time
+}
+
+type Cache[K comparable, V any] struct {
+	Now  func() time.Time
+	mu   sync.Mutex
+	size int
+	ttl  time.Duration
+	l    *list.List
+	m    map[K]*list.Element
+}
+
+func New[K comparable, V any](size int, ttl time.Duration) *Cache[K, V] {
+	return &Cache[K, V]{Now: time.Now, size: max(size, 1), ttl: ttl, l: list.New(), m: map[K]*list.Element{}}
+}
+
+func (c *Cache[K, V]) drop(e *list.Element) {
+	c.l.Remove(e)
+	delete(c.m, e.Value.(*entry[K, V]).k)
+}
+
+func (c *Cache[K, V]) expire() {
+	if c.ttl <= 0 {
+		return
+	}
+	now := c.Now()
+	for e := c.l.Front(); e != nil; {
+		n := e.Next()
+		if now.Sub(e.Value.(*entry[K, V]).at) > c.ttl {
+			c.drop(e)
+		}
+		e = n
+	}
+}
+
+func (c *Cache[K, V]) Set(k K, v V) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire()
+	if e, ok := c.m[k]; ok {
+		c.drop(e)
+	}
+	c.m[k] = c.l.PushFront(&entry[K, V]{k, v, c.Now()})
+	for c.l.Len() > c.size {
+		c.drop(c.l.Back())
+	}
+}
+
+func (c *Cache[K, V]) Get(k K) (v V, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire()
+	e, ok := c.m[k]
+	if !ok {
+		return v, false
+	}
+	c.l.MoveToFront(e)
+	return e.Value.(*entry[K, V]).v, true
+}
+
+func (c *Cache[K, V]) Delete(k K) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.m[k]; ok {
+		c.drop(e)
+	}
+}
+
+func (c *Cache[K, V]) Len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire()
+	return c.l.Len()
+}
+=== check
+def T(body, imp='"testing"\n\t"time"'): gotest(f"package cache\n\nimport (\n\t{imp}\n)\n\nfunc TestGrade(t *testing.T) {{\n{body}\n}}\n")
+@case("set, get, replace, delete")
+def _(): T('c := New[string, int](2, time.Hour); c.Set("a", 1); c.Set("a", 2); if v, ok := c.Get("a"); !ok || v != 2 || c.Len() != 1 { t.Fatal(v, ok, c.Len()) }; c.Delete("a"); c.Delete("zz"); if _, ok := c.Get("a"); ok || c.Len() != 0 { t.Fatal("still there") }')
+@case("drops the one used longest ago")
+def _(): T('c := New[string, int](2, time.Duration(0)); c.Set("a", 1); c.Set("b", 2); c.Get("a"); c.Set("c", 3); if _, ok := c.Get("b"); ok { t.Fatal("b is still there") }; if _, ok := c.Get("a"); !ok { t.Fatal("a is gone") }; if c.Len() != 2 { t.Fatal(c.Len()) }')
+@case("set counts as use")
+def _(): T('c := New[string, int](2, time.Duration(0)); c.Set("a", 1); c.Set("b", 2); c.Set("a", 3); c.Set("c", 4); if _, ok := c.Get("b"); ok { t.Fatal("b is still there") }')
+@case("expiry")
+def _(): T('now := time.Unix(1000, 0); c := New[string, int](5, time.Minute); c.Now = func() time.Time { return now }; c.Set("a", 1); now = now.Add(50 * time.Second); if _, ok := c.Get("a"); !ok { t.Fatal("too early") }; c.Set("b", 2); now = now.Add(20 * time.Second); if _, ok := c.Get("a"); ok { t.Fatal("a did not expire (Get must not renew it)") }; if c.Len() != 1 { t.Fatal("Len", c.Len()) }')
+@case("ttl 0 never expires")
+def _(): T('now := time.Unix(1000, 0); c := New[int, string](5, 0); c.Now = func() time.Time { return now }; c.Set(1, "x"); now = now.Add(1e6 * time.Hour); if v, ok := c.Get(1); !ok || v != "x" { t.Fatal("expired") }')
+@case("size below 1")
+def _(): T('c := New[int, int](0, time.Duration(0)); c.Set(1, 1); c.Set(2, 2); if v, ok := c.Get(2); !ok || v != 2 || c.Len() != 1 { t.Fatal(v, ok, c.Len()) }')
+@case("many goroutines")
+def _(): T('c := New[int, int](50, time.Minute); var wg sync.WaitGroup; for i := 0; i < 16; i++ { wg.Add(1); go func(i int) { defer wg.Done(); for j := 0; j < 3000; j++ { c.Set((i*j)%90, j); c.Get(j % 90); c.Len(); if j%7 == 0 { c.Delete(j % 90) } } }(i) }; wg.Wait(); if c.Len() > 50 { t.Fatal(c.Len()) }', '"sync"\n\t"testing"\n\t"time"')

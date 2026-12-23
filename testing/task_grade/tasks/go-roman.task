@@ -1,0 +1,99 @@
+lang: go
+kind: new
+level: easy
+needs: go
+=== prompt
+Write a Go command line program (module name `roman`, standard library only) that converts between ordinary and Roman numbers.
+
+Package main in the project root, with
+- `func ToRoman(n int) (string, error)` for 1 to 3999, an error otherwise
+- `func FromRoman(s string) (int, error)` accepts upper and lower case and returns an error for anything that is not a correctly written Roman number (so "IIII", "VX", "IC" and "" are errors)
+
+`go run . 1994` prints MCMXCIV and `go run . MCMXCIV` prints 1994. Several arguments print one line each. Bad input prints an error to stderr and the exit code is 1.
+
+Include table tests.
+=== solution go.mod
+module roman
+
+go 1.21
+=== solution main.go
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+var table = []struct {
+	v int
+	s string
+}{{1000, "M"}, {900, "CM"}, {500, "D"}, {400, "CD"}, {100, "C"}, {90, "XC"}, {50, "L"}, {40, "XL"}, {10, "X"}, {9, "IX"}, {5, "V"}, {4, "IV"}, {1, "I"}}
+
+func ToRoman(n int) (string, error) {
+	if n < 1 || n > 3999 {
+		return "", fmt.Errorf("%d is not between 1 and 3999", n)
+	}
+	var b strings.Builder
+	for _, e := range table {
+		for n >= e.v {
+			b.WriteString(e.s)
+			n -= e.v
+		}
+	}
+	return b.String(), nil
+}
+
+func FromRoman(s string) (int, error) {
+	up, n := strings.ToUpper(s), 0
+	rest := up
+	for _, e := range table {
+		for strings.HasPrefix(rest, e.s) {
+			n += e.v
+			rest = rest[len(e.s):]
+		}
+	}
+	if back, err := ToRoman(n); err != nil || back != up {
+		return 0, fmt.Errorf("%q is not a Roman number", s)
+	}
+	return n, nil
+}
+
+func main() {
+	code := 0
+	for _, a := range os.Args[1:] {
+		var out string
+		var err error
+		if n, e := strconv.Atoi(a); e == nil {
+			out, err = ToRoman(n)
+		} else {
+			n, err = FromRoman(a)
+			out = strconv.Itoa(n)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+			continue
+		}
+		fmt.Println(out)
+	}
+	os.Exit(code)
+}
+=== check
+def T(body): gotest("package main\n\nimport \"testing\"\n\nfunc TestGrade(t *testing.T) {\n" + body + "\n}\n")
+@case("to Roman")
+def _(): T('for n, w := range map[int]string{1: "I", 4: "IV", 9: "IX", 40: "XL", 1994: "MCMXCIV", 3999: "MMMCMXCIX"} { if g, err := ToRoman(n); err != nil || g != w { t.Errorf("%d: %q %v", n, g, err) } }')
+@case("out of range")
+def _(): T('for _, n := range []int{0, -1, 4000} { if g, err := ToRoman(n); err == nil { t.Errorf("%d gave %q", n, g) } }')
+@case("every number there and back")
+def _(): T('for n := 1; n < 4000; n++ { r, _ := ToRoman(n); if g, err := FromRoman(r); err != nil || g != n { t.Fatalf("%s: %d %v", r, g, err) } }')
+@case("lower case")
+def _(): T('if g, err := FromRoman("mcmxciv"); err != nil || g != 1994 { t.Errorf("%d %v", g, err) }')
+@case("badly written numbers")
+def _(): T('for _, s := range []string{"", "IIII", "VX", "IC", "VV", "ABC", "IXI", "MMMM"} { if g, err := FromRoman(s); err == nil { t.Errorf("%q gave %d", s, g) } }')
+@case("command line")
+def _():
+    assert gorun("1994", "XII").split() == ["MCMXCIV", "12"]
+    code, _, err = gorun("IIII", ok=False)
+    assert code == 1 and err.strip(), (code, err)
