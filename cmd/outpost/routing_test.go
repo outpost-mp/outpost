@@ -86,6 +86,12 @@ func TestPickReviewer(t *testing.T) {
 	if got := pickReviewer(writer, []nodeScore{weak}); got != "weak" {
 		t.Errorf("want fallback to any free node, got %q", got)
 	}
+	if got := pickReviewer(strong, []nodeScore{weak}); got != "" {
+		t.Errorf("a small model must not review a large one's work, got %q", got)
+	}
+	if got := pickReviewer(strong, []nodeScore{weak, same}); got != "same" {
+		t.Errorf("got %q", got)
+	}
 	if got := pickReviewer(writer, nil); got != "" {
 		t.Errorf("got %q", got)
 	}

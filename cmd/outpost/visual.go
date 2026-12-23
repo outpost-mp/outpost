@@ -116,9 +116,25 @@ func chromeArgs(bin, out string, w, h int, target string) []string {
 		shotProxyArg(), "--virtual-time-budget=4000", "--window-size=" + fmt.Sprintf("%d,%d", w, h), "--screenshot=" + out, target}
 }
 
+// shortTmpSh gives the browser a temp folder with a short path, as shortTempDir does for the browse tool: Chromium puts a unix
+// socket there, and inside the exec sandbox TMPDIR is under the job folder, often past the limit ("Socket path too long").
+const shortTmpSh = `if [ "${#TMPDIR}" -ge 60 ] && short=$(mktemp -d /dev/shm/obXXXXXX 2>/dev/null); then
+  TMPDIR=$short; export TMPDIR
+  trap 'rm -rf "$short"' EXIT
+fi
+`
+
+// shotArgv is the command for one screenshot of a page file. A Windows node (its browser path has no leading slash) has no sh.
+func shotArgv(args []string) []string {
+	if !strings.HasPrefix(args[0], "/") {
+		return args
+	}
+	return append([]string{"sh", "-c", shortTmpSh + `"$@"`, "sh"}, args...)
+}
+
 // appShotScript starts the app, waits for its URL, takes both screenshots and
 // stops the app. Arguments: $1 browser, $2 start command, $3 URL, $4 the proxy flag (shotProxyArg).
-const appShotScript = `chrome="$1"; url="$3"
+const appShotScript = shortTmpSh + `chrome="$1"; url="$3"
 ( exec sh -c "$2" ) >preview.log 2>&1 &
 pid=$!
 i=0
@@ -223,7 +239,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			w, h int
 		}{{"desktop", shotDesktopW, shotDesktopH}, {"phone", shotPhoneW, shotPhoneH}} {
 			outName := "shot-" + v.kind + ".png"
-			out, files, err = c.runCollectJob(ctx, node, chromeArgs(bin, outName, v.w, v.h, tg.Page), inputs, srcs, []string{outName}, t.Title+" · screenshots")
+			out, files, err = c.runCollectJob(ctx, node, shotArgv(chromeArgs(bin, outName, v.w, v.h, tg.Page)), inputs, srcs, []string{outName}, t.Title+" · screenshots")
 			if err != nil {
 				return nil, err
 			}

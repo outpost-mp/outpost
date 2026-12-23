@@ -137,8 +137,10 @@ type agentRun struct {
 	resCap  int    // characters per tool result
 	budget  int    // characters of conversation kept
 	maxOut  int
-	calls   int           // most tool calls
-	limit   time.Duration // most active time
+	// mustWrite: the run is there to change files; ending without a change gets one reminder.
+	mustWrite bool
+	calls     int           // most tool calls
+	limit     time.Duration // most active time
 
 	parseFails int // tool calls llama-server could not parse so far
 	msgs       []agentMsg
@@ -646,11 +648,15 @@ func compactMsgs(msgs []agentMsg, budget int) (dropped bool) {
 	return dropped
 }
 
+// noChangeNote is the one reminder a fixer gets when it ends without having changed a file.
+const noChangeNote = "You have not changed any file, so the tests still fail. Describing a fix does not make it: call edit_file or write_file now. Only if you are sure that nothing in the project can be changed to fix this, say so in one sentence."
+
 // loop runs the conversation until the model answers without a tool call, or
 // a limit is reached.
 func (a *agentRun) loop(ctx context.Context) error {
 	a.msgs = []agentMsg{{Role: "user", Text: a.user}}
 	same, repeated := map[string]int{}, false // calls made since a file last changed
+	nudged := false
 	for {
 		if a.Calls >= a.calls {
 			a.Stopped = fmt.Sprintf("it used all %d tool calls", a.calls)
@@ -689,6 +695,13 @@ func (a *agentRun) loop(ctx context.Context) error {
 			return err
 		}
 		if len(resp.Calls) == 0 {
+			if a.mustWrite && !nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
+				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.
+				nudged = true
+				a.t.logf("info", "%s: the model stopped without changing a file; asking it to make the change.", a.label)
+				a.msgs = append(a.msgs, agentMsg{Role: "assistant", Text: firstNonEmpty(resp.Text, "(no answer)")}, agentMsg{Role: "user", Text: noChangeNote})
+				continue
+			}
 			a.Summary = strings.TrimSpace(resp.Text)
 			return nil
 		}
@@ -827,6 +840,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	b.WriteString(t.steeringText())
 	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
+	a.mustWrite = true
 	if err := a.loop(ctx); err != nil {
 		return nil, err
 	}

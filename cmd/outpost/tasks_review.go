@@ -35,24 +35,31 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 	reviewer := ""
 	deadline := time.Now().Add(2 * time.Minute)
 	for reviewer == "" {
-		others := 0
-		workers := c.taskWorkers(t)
-		for _, w := range workers {
-			if w != writer {
-				others++
-			}
-		}
-		scores := c.scoreNodes(workers)
+		scores := c.scoreNodes(c.taskWorkers(t))
 		var ws nodeScore
 		for _, s := range scores {
 			if s.ID == writer {
 				ws = s
 			}
 		}
+		others, weak := 0, 0
+		for _, s := range scores {
+			switch {
+			case s.ID == writer:
+			case mayReview(ws, s):
+				others++
+			default:
+				weak++
+			}
+		}
 		// A reviewer at least as strong as the writer when one is free.
 		if w := pickReviewer(ws, c.freeScores(scores, writer)); w != "" && c.tryReserve(w) {
 			reviewer = w
 			break
+		}
+		if others == 0 && weak > 0 {
+			note("skipped: the other nodes' models are much smaller than the writer's")
+			return
 		}
 		if others == 0 {
 			note("skipped: no second node with a model")

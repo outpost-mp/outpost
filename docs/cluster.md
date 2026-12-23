@@ -36,7 +36,7 @@ name (under 9B, under 25B, larger); change it in the Tier column on the Models p
 The planner tags every subtask `easy`, `normal` or `hard`, and the plan card lets you change the tag
 before you approve. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
 before taking any free node. Easy ones go to the fastest free node. Normal ones take the best mix of
-tier and speed. Reviews prefer a node at least as strong as the one that wrote the code.
+tier and speed. Reviews prefer a node at least as strong as the one that wrote the code, and are skipped when only much weaker ones are left (a small model never reviews a large one's work).
 Pooled models are not benchmarked: a pool reads prompts across the network, so a test there is slow and says little about one node, and it would keep chat waiting. The same goes for a node that is lending memory.
 
 The benchmark runs once for each node and model, when the model is ready; it is not repeated on
