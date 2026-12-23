@@ -138,7 +138,9 @@ func TestCIFixCap(t *testing.T) {
 	task.Plan = nil // ciFixRun stops at once, so no model is needed
 	note := func(string, string, ...any) {}
 	c.ciFailed(task, p, "abc", 1, "build", "log", note)
+	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
 	c.ciFailed(task, p, "abc", 1, "build", "log", note)
+	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
 	task.mu.Lock()
 	n := task.CIFixes
 	task.mu.Unlock()
@@ -152,11 +154,11 @@ func TestCIFixCap(t *testing.T) {
 	}
 	// A new round starts the count again.
 	c.ciFailed(task, p, "abc", 2, "build", "log", note)
+	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
 	task.mu.Lock()
 	n = task.CIFixes
 	task.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("new round count = %d", n)
 	}
-	stopTaskAndWait(task) // the started fix runs still write into the test's folder
 }
