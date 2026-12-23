@@ -47,6 +47,7 @@ type Request struct {
 
 type Response struct {
 	Text          string
+	Cut           bool // the answer stopped at the length limit, so its end is missing
 	InTokens      int
 	OutTokens     int
 	CacheRead     int
@@ -162,7 +163,8 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 						Name  string          `json:"name"`
 						Input json.RawMessage `json:"input"`
 					} `json:"content"`
-					Usage struct {
+					StopReason string `json:"stop_reason"`
+					Usage      struct {
 						In     int `json:"input_tokens"`
 						Out    int `json:"output_tokens"`
 						CacheW int `json:"cache_creation_input_tokens"`
@@ -189,7 +191,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 						calls = append(calls, ToolCall{ID: c.ID, Name: c.Name, Args: args})
 					}
 				}
-				r := &Response{Text: text.String(), Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
+				r := &Response{Text: text.String(), Cut: out.StopReason == "max_tokens", Calls: calls, InTokens: out.Usage.In, OutTokens: out.Usage.Out,
 					CacheRead: out.Usage.CacheR, CacheWrite: out.Usage.CacheW, Model: model,
 					WebSearches: out.Usage.Server.Searches, ElapsedSecond: time.Since(start).Seconds()}
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
@@ -266,6 +268,16 @@ func ParseFileBlocks(text string) []FileBlock {
 	}
 }
 
+// FileBlocks are the files in the answer. In an answer that stopped at the length limit the file it was writing is
+// left out: half a file is worse than none, because nothing after it would notice.
+func (r *Response) FileBlocks() []FileBlock {
+	blocks := ParseFileBlocks(r.Text)
+	if r.Cut && len(blocks) > 0 && strings.LastIndex(r.Text, "<<<FILE ") > strings.LastIndex(r.Text, "<<<END>>>") {
+		blocks = blocks[:len(blocks)-1]
+	}
+	return blocks
+}
+
 // StripFence removes a markdown fence that small models sometimes add anyway.
 func StripFence(s string) string {
 	t := strings.TrimSpace(s)
@@ -331,6 +343,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 				Type        string `json:"type"`
 				Text        string `json:"text"`
 				PartialJSON string `json:"partial_json"`
+				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Message struct {
 				Usage struct {
@@ -370,6 +383,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			}
 		case "message_delta":
 			r.OutTokens = ev.Usage.Out
+			r.Cut = ev.Delta.StopReason == "max_tokens"
 			if n := ev.Usage.Server.Searches; n > r.WebSearches {
 				r.WebSearches = n // web searches cost money too; the count arrives with the final usage
 			}

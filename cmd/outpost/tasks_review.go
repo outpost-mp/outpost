@@ -106,7 +106,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		}
 		return
 	}
-	blocks := parseFileBlocks(resp.Text)
+	blocks := resp.FileBlocks()
 	if len(blocks) == 0 {
 		if strings.Contains(resp.Text, "<<<OK>>>") {
 			t.logf("info", "%s: approved by %s.", spec.ID, c.nodeLabel(reviewer))

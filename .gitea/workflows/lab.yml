@@ -48,7 +48,7 @@ on:
         description: "For the features stage, prompts tier: only these checks, comma-separated from tools, memory, review, worker, edit, planner; empty = all (planner is most of the time)"
         default: ""
       grade_tasks:
-        description: "For the features stage, tasks tier: only these tasks, comma-separated ids from testing/task_grade/tasks; empty = all, as far as 150 minutes go (the log lists the rest)"
+        description: "For the features stage, tasks tier: only these tasks, comma-separated ids from testing/task_grade/tasks; empty = all, three side by side, none started after 90 minutes (the log lists the rest)"
         default: ""
       grade_planner:
         description: "For the features stage, tasks tier: name of the node that plans; empty = Auto (the biggest loaded model)"

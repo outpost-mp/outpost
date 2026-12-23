@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -313,6 +315,29 @@ func (c *Controller) runSubtask(ctx context.Context, t *Task, spec PlanSubtask, 
 	return c.commitSubtask(t, spec, node, res)
 }
 
+// savedFilesText shows a worker the files its earlier answers finished, as far as room goes, so the rest fits them.
+func savedFilesText(files []string, kept map[string]string, room int) string {
+	var b strings.Builder
+	for _, f := range files {
+		if text := kept[f]; text != "" && b.Len()+len(text) < room {
+			fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f, text)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\n\nSaved from your previous answers (do not write these again):\n" + b.String()
+}
+
+// mayBeEmpty says whether a file with nothing in it is a normal thing to write.
+func mayBeEmpty(f string) bool {
+	switch path.Base(f) {
+	case "__init__.py", "requirements.txt", "py.typed", ".gitkeep", ".nojekyll":
+		return true
+	}
+	return false
+}
+
 // generateSubtask gets the files for a subtask from one node without writing
 // them. extra marks a best-of-N copy: it adds to the label and does not count
 // as an attempt on the subtask.
@@ -324,10 +349,12 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	}
 	budget := (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 	feedback := ""
+	ask := spec.Files
+	kept := map[string]string{} // files earlier answers finished
 	cutWarned := map[string]bool{}
 	var lastErr error
 	for attempt := 1; attempt <= workerAttempts; attempt++ {
-		user := c.subtaskPrompt(t, spec, budget) + feedback
+		user := c.subtaskPromptWith(t, spec, budget-len(feedback), true) + feedback + answerSkeleton(ask)
 		if attempt == 1 && promptWasCut(user) {
 			c.warnContextCut(t, cutWarned, spec, node, ctxTokens)
 		}
@@ -351,21 +378,34 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 			lastErr = err
 			continue
 		}
-		blocks := parseFileBlocks(resp.Text)
-		got := map[string]string{}
-		for _, b := range blocks {
+		got := maps.Clone(kept)
+		for _, b := range resp.FileBlocks() {
 			got[strings.TrimPrefix(b.Path, "./")] = b.Content
 		}
 		var missing []string
 		for _, f := range spec.Files {
-			if strings.TrimSpace(got[f]) == "" {
+			if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
 				missing = append(missing, f)
+				delete(got, f)
 			}
 		}
 		if len(missing) > 0 {
 			lastErr = fmt.Errorf("missing %s", strings.Join(missing, ", "))
+			t.logf("warn", "%s: the answer had no %s; asking for the rest.", spec.ID, strings.Join(missing, ", "))
 			feedback = "\n\nYour previous answer did not include complete content for: " + strings.Join(missing, ", ") +
-				". Output every assigned file using the <<<FILE path>>> ... <<<END>>> format."
+				". The other files are saved. Output only these missing files, using the <<<FILE path>>> ... <<<END>>> format."
+			kept, ask = got, missing
+			if resp.Cut {
+				// Asking the same again would stop at the same place: keep the files it finished, ask only for the
+				// rest and give the answer as much room as the context allows.
+				lastErr = fmt.Errorf("the answer reached its length limit (%d tokens) before %s was complete: split the file, or load the model with a bigger context", maxOut, strings.Join(missing, ", "))
+				t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; giving it more room.", spec.ID, maxOut, strings.Join(missing, ", "))
+				feedback = "\n\nYour previous answer was too long and was cut off before these files were complete: " + strings.Join(missing, ", ") +
+					". Write only these files now, each one complete, and keep them compact."
+				maxOut = min(maxOut*2, ctxTokens/2)
+				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
+			}
+			feedback += savedFilesText(spec.Files, kept, budget/3)
 			continue
 		}
 		files := map[string]string{}
@@ -409,10 +449,6 @@ func (t *Task) subtask(id string) *SubtaskState {
 	return s
 }
 
-func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget int) string {
-	return c.subtaskPromptWith(t, spec, budget, true) + answerSkeleton(spec.Files)
-}
-
 // answerSkeleton ends a worker's prompt with the exact blocks to fill in, one per assigned file in
 // order. Small models copy a shape they are shown far more reliably than they follow a sentence
 // about it, and are less tempted to write a neighbour's file or return a fragment.
@@ -438,11 +474,19 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 	if plan.TestCommand != "" {
 		fmt.Fprintf(&b, "Tests run with: %s\n", plan.TestCommand)
 	}
+	// The planner's instructions leave out details the person gave: an exact format, an example, a name.
+	if req := roundRequestText(t); req != "" {
+		fmt.Fprintf(&b, "\nWhat the user asked for, in their own words. Do only your own subtask, but where this is more exact than your instructions (names, formats, examples), follow this:\n%s\n", clipText(req, min(6000, max(1000, budget/6))))
+	}
 	b.WriteString("\nAll subtasks (other workers write the files not assigned to you):\n")
 	for _, s := range plan.Subtasks {
 		fmt.Fprintf(&b, "- %s %s: %s\n", s.ID, s.Title, strings.Join(s.Files, ", "))
 	}
 	fmt.Fprintf(&b, "\nYour subtask %s: %s\n%s\n\nWrite these files: %s\n", spec.ID, spec.Title, spec.Instructions, strings.Join(spec.Files, ", "))
+	if slices.ContainsFunc(spec.Files, isTestFilePath) {
+		// Shown code with a mistake in it, small models write a test that expects the mistake.
+		b.WriteString("In tests, take every expected value from what the user asked for, never from what the code does now. If the code is wrong, its test must fail.\n")
+	}
 	if note := t.steeringText(); note != "" {
 		b.WriteString(note)
 	}
@@ -588,11 +632,14 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 		return err
 	}
 	got := map[string]string{}
-	for _, b := range parseFileBlocks(resp.Text) {
+	for _, b := range resp.FileBlocks() {
 		got[strings.TrimPrefix(b.Path, "./")] = b.Content
 	}
 	for _, f := range spec.Files {
-		if strings.TrimSpace(got[f]) == "" {
+		if text, ok := got[f]; strings.TrimSpace(text) == "" && !(ok && mayBeEmpty(f)) {
+			if resp.Cut {
+				return fmt.Errorf("the planner's answer reached its length limit before %s was complete", f)
+			}
 			return fmt.Errorf("the planner did not write %s", f)
 		}
 	}

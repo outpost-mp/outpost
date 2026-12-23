@@ -276,8 +276,9 @@ Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
 `list_files`, `read_file` (whole or a line range), `search` (regular expression), `edit_file`,
 `write_file`, `append_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
-20 minutes** (time spent waiting for your answer does not count); at the limit the agent is asked
-for a short summary and the round continues with whatever it changed.
+20 minutes**, an investigation to 12 and 8 (time spent waiting for your answer does not count); at the limit,
+or after the same call three times with nothing changed, the agent is asked for a short summary and the round
+continues with whatever it changed. Investigations a plan would run side by side are joined into one.
 
 - **`edit_file`** changes part of an existing file: the agent gives the exact old text and the new text, so a
   three-line fix does not mean writing a 1,500-line file out again (slow on a local model, and the place where

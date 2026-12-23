@@ -115,7 +115,7 @@ func TestAgentLimits(t *testing.T) {
 			return &llmResponse{Text: "ran out; found nothing"}, nil
 		}
 		n++
-		return &llmResponse{Calls: []toolCall{call(fmt.Sprint("c", n), "read_file", `{"path":"a.txt"}`)}}, nil
+		return &llmResponse{Calls: []toolCall{call(fmt.Sprint("c", n), "read_file", fmt.Sprintf(`{"path":"a.txt","start_line":%d}`, n))}}, nil
 	}
 	if err := a.loop(context.Background()); err != nil {
 		t.Fatal(err)
@@ -132,6 +132,40 @@ func TestAgentLimits(t *testing.T) {
 	}
 	if err := a.loop(context.Background()); err != nil || a.Calls != 0 || !strings.Contains(a.Stopped, "20 minutes") {
 		t.Fatalf("err=%v stopped=%q", err, a.Stopped)
+	}
+}
+
+// Small models get stuck on one call: they are told once, then stopped. A changed file starts the count again.
+func TestAgentStopsRepeatingItself(t *testing.T) {
+	tk := agentTask(t, map[string]string{"a.txt": "x"})
+	read := call("c", "read_file", `{"path":"a.txt"}`)
+	write := func(s string) toolCall { return call("c", "write_file", `{"path":"a.txt","content":"`+s+`"}`) }
+	for _, tc := range []struct {
+		calls   []toolCall
+		want    int
+		stopped bool
+	}{
+		{[]toolCall{read, read, read, read}, 3, true},
+		{[]toolCall{read, read, write("y"), read, read}, 5, false},
+	} {
+		a := (&Controller{}).newAgent(tk, "", "Fix", "sys", "go", "", []agentTool{toolReadFile, toolWriteFile})
+		i := 0
+		a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
+			if len(req.Tools) == 0 || i == len(tc.calls) {
+				return &llmResponse{Text: "done"}, nil
+			}
+			i++
+			return &llmResponse{Calls: tc.calls[i-1 : i]}, nil
+		}
+		if err := a.loop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if a.Calls != tc.want || (a.Stopped != "") != tc.stopped {
+			t.Errorf("%d calls, stopped %q; want %d calls", a.Calls, a.Stopped, tc.want)
+		}
+		if !strings.Contains(a.msgs[4].Text, "already made exactly this call") || strings.Contains(a.msgs[2].Text, "already made") {
+			t.Errorf("the second call should carry the note, the first not: %q %q", a.msgs[2].Text, a.msgs[4].Text)
+		}
 	}
 }
 

@@ -297,7 +297,7 @@ func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			}
 			_ = json.Unmarshal(raw, &out)
 			if resp.StatusCode == 200 && out.Error == nil && len(out.Choices) > 0 {
-				r := &Response{Text: out.Choices[0].Message.Content, Calls: FromWireCalls(out.Choices[0].Message.ToolCalls), Model: model, ElapsedSecond: time.Since(start).Seconds()}
+				r := &Response{Text: out.Choices[0].Message.Content, Cut: out.Choices[0].FinishReason == "length", Calls: FromWireCalls(out.Choices[0].Message.ToolCalls), Model: model, ElapsedSecond: time.Since(start).Seconds()}
 				if u := out.Usage; u != nil {
 					r.InTokens, r.OutTokens, r.CacheRead = u.In-u.Details.Cached, u.Out, u.Details.Cached
 					if r.InTokens < 0 {

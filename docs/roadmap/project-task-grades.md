@@ -1,6 +1,6 @@
 ---
 title: Project task grades on real models
-status: Built; proven with a real model on one machine, lab cluster runs to follow
+status: Built, with a first round of tuning from its results; lab cluster runs under way
 size: M
 release: 1.0
 checks: tasks.grade
@@ -12,5 +12,14 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - **The runner** (`testing/grade_tasks.py`, `testing/task_grade/runner.py`) approves the plan, answers questions with the planner's own recommendation, sends follow-ups, records models, node builds, attempts, fix rounds and times, and deletes the task. `report` compares two runs. A dropped cluster is "not scored", never a wrong answer.
 - **Lab stage.** Features tier `tasks` (hand-started, refused on a schedule): stages `features`, tiers `tasks`, rows `project-task-grades`; inputs `grade_tasks` and `grade_planner`. It stops in time for the runner's limit and prints the tasks left for the next part. It reports and does not fail on a low score.
 - **Without a cluster:** `testing/task_grade/rig.sh` starts a controller and node with a real model on one Linux machine.
+
+**Tuning from the first results (qwen3-coder-30b, 2026-12-23).** What failed, and what changed:
+
+- *One investigation per symptom.* A four-bug report on a 50-line file was planned as four investigations; one of them re-ran a growing version of the same command until its 20 minutes were nearly over. Side-by-side investigations are now one (`foldInvestigations`), an investigation gets 12 tool calls and 8 minutes instead of 30 and 20, the planner is told not to investigate what the files already show, and any agent that makes the same call three times with nothing changed is stopped (`agentRun.loop`).
+- *A plan that became one giant step.* A last "assemble the package" subtask listed every file again, so merging by shared files joined all 12 subtasks. Such a subtask now loses the files others write, or goes (`dropWrapUps`).
+- *Every file written again because one was missing.* An answer without one file, or with a rightly empty `__init__.py` or `requirements.txt`, was thrown away whole and asked for again, up to three times. Finished files are now kept and only the missing ones asked for (`generateSubtask`).
+- *Half a file saved as done.* An answer that stopped at the length limit counted as complete. The file it was writing is now dropped (`Response.FileBlocks`), and asked for with twice the room. Reviews and fixes drop it too.
+- *Tests that expect the bug.* A worker shown code with a mistake wrote a test that asserts the mistake. Workers and reviewers now see the user's own words beside the planner's instructions, and test files are to take expected values from those.
+- *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
 **Untested:** Windows and macOS nodes as workers or for grading.

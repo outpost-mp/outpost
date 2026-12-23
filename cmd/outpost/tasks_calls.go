@@ -214,7 +214,7 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		}
 		return nil, err
 	}
-	return &llmResponse{Text: out.Text, Calls: fromWireCalls(out.ToolCalls), InTokens: out.PromptTokens, OutTokens: out.OutputTokens, Model: out.Model,
+	return &llmResponse{Text: out.Text, Cut: out.FinishReason == "length", Calls: fromWireCalls(out.ToolCalls), InTokens: out.PromptTokens, OutTokens: out.OutputTokens, Model: out.Model,
 		TokensPerSec: out.TokensPerSec, ElapsedSecond: time.Since(start).Seconds()}, nil
 }
 
