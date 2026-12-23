@@ -41,7 +41,7 @@ func TestResolveFolderModelPicksOnlyWhatVLLMReads(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
 	m := &ModelRec{Name: "coder", Repo: "acme/coder", Storage: "direct", Format: modelFormatHF}
 	c.models[m.Name] = m
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 	if m.Status != "ready" {
 		t.Fatalf("status %s: %s", m.Status, m.Error)
 	}
@@ -59,7 +59,7 @@ func TestResolveFolderModelPicksOnlyWhatVLLMReads(t *testing.T) {
 	for repo, want := range map[string]string{"acme/custom": "code from its own repo", "acme/pickle": "safetensors"} {
 		bad := &ModelRec{Name: "bad", Repo: repo, Storage: "direct", Format: modelFormatHF}
 		c.models["bad"] = bad
-		c.resolveModel(context.Background(), bad)
+		c.resolveModel(context.Background(), bad, false)
 		if bad.Status != "failed" || !strings.Contains(bad.Error, want) {
 			t.Fatalf("%s: status %s, error %q", repo, bad.Status, bad.Error)
 		}
