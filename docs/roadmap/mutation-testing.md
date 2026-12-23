@@ -45,7 +45,7 @@ Text from PDF files was the largest thing the tests showed; it has its own item,
 
 ## Third round
 
-The third round (December 2026) went through connectors and their sign-in, saved HTTP APIs, programs as connectors (local MCP servers) on the controller and the node, Outpost's own MCP server, skills, memory, the knowledge store (Stash), search in earlier chats, notifications and saved tasks. About 9,700 breaks were tried.
+The third round (December 2026) went through connectors and their sign-in, saved HTTP APIs, programs as connectors (local MCP servers) on the controller and the node, Outpost's own MCP server, skills, memory, the knowledge store (Stash), search in earlier chats, notifications and saved tasks. About 9,600 breaks were tried before the tests were written, of which 52% were noticed, and 8,300 after, of which 79% were (for the largest part of the local MCP code a random sample). Saved resources went from 35% to 73%, notifications from 50% to 81%, connectors and their sign-in from 63% to 84%, and Outpost's MCP server from 40% to 77%.
 
 - **Connectors, their sign-in and HTTP APIs** (`connectors_gaps_test.go`, `connectors_oauth_gaps_test.go`, `http_apis_gaps_test.go`): what survives a restart, a secret never follows a changed address, refusals, what a chat may call.
 - **Programs as connectors** (`controller_mcp_gaps_test.go`, `node_mcp_gaps_test.go`, `internal/mcppkg/gaps_test.go`, `internal/mcprun/gaps_test.go`): why a node cannot run one, runs end with the right link and reason, the limits per person and node, sites in the owner's own network, failed installs and updates.
