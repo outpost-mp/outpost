@@ -23,7 +23,8 @@ const (
 	pdfMaxForms     = 2000 // forms (drawings used inside a page) read per page: one can draw another, many times over
 	pdfMaxFormDepth = 8
 	pdfMaxWidths    = 1 << 16 // glyph widths read per font
-	pdfMaxFontCodes = 1 << 18 // codes a font's tables may name in all: a short file can repeat a range of 65,535 without end
+	pdfMaxCodeHex   = 1024    // hex digits of the text one code stands for; the format allows 512 bytes
+	pdfMaxFontCodes = 1 << 18 // codes the ranges in each of a font's tables may cover together: a short file can repeat a range of 65,535
 )
 
 // pdfMatrix is [a b c d e f] of the PDF specification: x' = ax + cy + e, y' = bx + dy + f.
@@ -156,6 +157,9 @@ func pdfToUnicode(strm pdf.Value) map[int]string {
 				code, more, ok := strings.Cut(section, ">")
 				if !ok {
 					return m
+				}
+				if len(code) > pdfMaxCodeHex { // a range reads it once for each of its codes
+					code = ""
 				}
 				section, args = more, append(args, code)
 			}

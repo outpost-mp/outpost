@@ -387,8 +387,16 @@ func TestMCPDamagedListDeletesNothing(t *testing.T) {
 		time.Sleep(300 * time.Millisecond) // time to delete something
 	}
 	restart(good[:len(good)/2])
-	if installed() != 2 {
-		t.Fatalf("%d entries left after a start with a damaged list", installed())
+	if _, known := m.mcpLocks("box"); known || installed() != 2 {
+		t.Fatalf("known %v, %d entries left after a start with a damaged list", known, installed())
+	}
+	// Nor after a new list was saved and the controller started once more.
+	restart([]byte("[]"))
+	if _, known := m.mcpLocks("box"); known || installed() != 2 {
+		t.Fatalf("known %v, %d entries left after the next start", known, installed())
+	}
+	if err := os.Remove(m.connectorsBad()); err != nil {
+		t.Fatal(err)
 	}
 	restart(good)
 	if got, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err != nil || got != "eu" {
@@ -396,4 +404,28 @@ func TestMCPDamagedListDeletesNothing(t *testing.T) {
 	}
 	restart([]byte("[]"))
 	m.until(t, "a program in no list is deleted", func() bool { return installed() == 0 })
+}
+
+// A list that cannot be read for another reason than its content is moved aside by the next save, not replaced.
+func TestConnectorsUnreadableFileIsKept(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir()}
+	if err := os.Mkdir(c.connectorsPath(), 0o700); err != nil { // reading a folder fails for every account, root too
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.connectorsPath(), "old"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.conn.mu.Lock()
+	defer c.conn.mu.Unlock()
+	c.connLoadLocked()
+	c.conn.items = []*Connector{{ID: "new"}}
+	if err := c.connSaveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(c.connectorsBad(), "old")); err != nil || !c.conn.unread {
+		t.Errorf("the old list was not kept: %v", err)
+	}
+	if b, _ := os.ReadFile(c.connectorsPath()); !strings.Contains(string(b), "new") {
+		t.Errorf("saved: %s", b)
+	}
 }

@@ -113,19 +113,21 @@ func TestPDFFormsAreCounted(t *testing.T) {
 }
 
 // A font's tables name codes in ranges. One range of 65,535 codes, just under the limit on how many are kept, repeated
-// in a file of a few hundred bytes kept the reader busy until its time ran out.
+// (or with a very long text) in a file of about a kilobyte kept the reader busy until its time ran out.
 func TestPDFRepeatedCodeRangesAreCounted(t *testing.T) {
 	const times = 20000
+	long := pdfStream("", "1 beginbfrange <0000> <FFFE> <"+strings.Repeat("0041", 100000)+"> endbfrange")
 	table := pdfStream("", "1 beginbfrange "+strings.Repeat("<0000> <FFFE> <0041> ", times)+"endbfrange")
 	font := func(rest string) string {
 		return "/Font << /F1 << /Subtype /Type0 /Encoding /Identity-H " + rest + " >> >>"
 	}
 	for name, f := range map[string]string{
 		"text":   font("/ToUnicode 5 0 R /DescendantFonts [<< /Subtype /CIDFontType2 >>]"),
+		"long":   font("/ToUnicode 6 0 R /DescendantFonts [<< /Subtype /CIDFontType2 >>]"),
 		"widths": font("/DescendantFonts [<< /Subtype /CIDFontType2 /W [" + strings.Repeat("0 65534 500 ", times) + "] >>]"),
 	} {
 		start := time.Now()
-		if _, _, err := pdfText(pdfWith("BT /F1 12 Tf 72 700 Td <00010002> Tj ET", f, table)); err != nil {
+		if _, _, err := pdfText(pdfWith("BT /F1 12 Tf 72 700 Td <00010002> Tj ET", f, table, long)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if took := time.Since(start); took > 10*time.Second {
