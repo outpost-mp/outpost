@@ -21,6 +21,9 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *Half a file saved as done.* An answer that stopped at the length limit counted as complete. The file it was writing is now dropped (`Response.FileBlocks`), and asked for with twice the room. Reviews and fixes drop it too.
 - *Tests that expect the bug.* A worker shown code with a mistake wrote a test that asserts the mistake. Workers and reviewers now see the user's own words beside the planner's instructions, and test files are to take expected values from those.
 - *Minutes between two steps of a long fix round.* Over its window, an agent dropped one old tool result per step, and a local model then read everything after it again (5,800 tokens, about 5 minutes on a slow node). It now makes room for several steps at once (`compactMsgs`).
+- *A node said it has Go, and its commands could not find it.* A node started from a shell reports tools from that shell's PATH, but a sandboxed command got only the standard one, so tests failed with "go: not found" and the fixer looked for Go instead of the bug. The folders of found tools that a command may read anyway (`/usr`, `/opt`, `/snap`) now end its PATH (`hostToolBins`).
+- *Ten minutes of the same two lines.* Asked again for a plan, the model wrote one shell command over and over inside an instruction, up to the 8,000 token limit. A task call whose last 5,000 characters are one repeated piece is now stopped and asked again, warmer and with that reason (`tasks_repeat.go`); lists in the plan's JSON shape have limits.
+- *A new plan because two steps waited for each other.* A cycle, a wait for itself or for an unknown step is now taken out of the plan (`repairDeps`) instead of asking for all of it again.
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
 **Untested:** Windows and macOS nodes as workers or for grading.
