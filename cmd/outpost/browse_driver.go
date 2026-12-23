@@ -584,6 +584,18 @@ func runBrowseDriver(args []string) int {
 	var stopMu sync.Mutex
 	var stops []func()
 	onStop := func(f func()) { stopMu.Lock(); stops = append(stops, f); stopMu.Unlock() }
+	// startGroup starts cmd and notes how to stop it in one step: a signal in between would leave it running. The
+	// goroutine below keeps the lock until the exit, so nothing starts after the signal either.
+	startGroup := func(cmd *exec.Cmd) error {
+		stopMu.Lock()
+		defer stopMu.Unlock()
+		setProcGroup(cmd)
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		stops = append(stops, func() { killProcGroup(cmd) })
+		return nil
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, osInterrupt())
 	returned := make(chan struct{})
@@ -613,11 +625,9 @@ func runBrowseDriver(args []string) int {
 		if f, err := os.Create("preview.log"); err == nil {
 			app.Stdout, app.Stderr = f, f
 		}
-		setProcGroup(app)
-		if err := app.Start(); err != nil {
+		if err := startGroup(app); err != nil {
 			return fail("could not start the app: %v", err)
 		}
-		onStop(func() { killProcGroup(app) })
 		defer func() { killProcGroup(app); _ = app.Wait() }()
 		up := false
 		hc := &http.Client{Timeout: 5 * time.Second} // an app that takes the connection and never answers counts as not up
@@ -658,13 +668,11 @@ func runBrowseDriver(args []string) int {
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	}
 	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // file descriptors 3 and 4 in the browser
-	setProcGroup(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := startGroup(cmd); err != nil {
 		return fail("could not start the browser: %v", err)
 	}
 	toChromeR.Close()
 	fromChromeW.Close()
-	onStop(func() { killProcGroup(cmd) })
 	defer func() { killProcGroup(cmd); _ = cmd.Wait() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
