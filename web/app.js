@@ -483,11 +483,22 @@ function closeSide(fromBack) {
   $('side').classList.remove('open'); $('scrim').classList.add('hidden'); $('side-open').setAttribute('aria-expanded', 'false'); sideInert();
   if (was && fromBack !== true && history.state && history.state.side) history.back();
 }
+// Which way a Back or Forward press went: the guard's index of the entry that was shown before it.
+let sideFromOi = (history.state && history.state.oi) || 0;
+window.addEventListener('hashchange', () => { const s = history.state; if (s && typeof s.oi === 'number') sideFromOi = s.oi; });
 window.addEventListener('popstate', (e) => {
   const st = e.state || {};
+  const back = typeof st.oi !== 'number' || st.oi < sideFromOi;
+  if (typeof st.oi === 'number') sideFromOi = st.oi;
   if (sideIsOpen() && !st.side) { closeSide(true); return; } // Back with the drawer open
   // Back from a page that was picked in the drawer lands on the drawer's entry: step over it once the guard has run.
-  if (st.side && !sideIsOpen()) setTimeout(() => { if (history.state && history.state.side && !sideIsOpen() && $('modal-leave').classList.contains('hidden')) history.back(); }, 50);
+  // Forward steps over it the other way; with nothing in front of it, it goes back as well.
+  const onSide = () => history.state && history.state.side && !sideIsOpen() && $('modal-leave').classList.contains('hidden');
+  if (st.side && !sideIsOpen()) setTimeout(() => {
+    if (!onSide()) return;
+    if (back) { history.back(); return; }
+    history.forward(); setTimeout(() => { if (onSide()) history.back(); }, 150);
+  }, 50);
 });
 if (history.state && history.state.side) { const st = Object.assign({}, history.state); delete st.side; history.replaceState(st, ''); } // a reload with the drawer open
 $('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = () => closeSide(); $('scrim').onclick = () => closeSide();

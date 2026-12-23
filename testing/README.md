@@ -90,6 +90,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `chatcmds.py` | Slash commands in the Chat box: the "/" list, filtering, Esc, Enter picks, /help card (no message sent), unknown /word sent as text. |
 | `webfixes.py` | Web fixes from the line-by-line review: the "/" list a second time, a key box stays out of the Settings save bar, the leave prompt closed by its backdrop, Back then Discard draws the page in the address bar, Connect a git repository… in project Settings. |
 | `webfixes2.py` | More web fixes from the review: a chat reload keeps the model, the Ask, Task or Research choice and an open edit; two Enters send one message; Compare closed while it runs; the Settings save bar keeps a refused card and unsaved text; a connector's boxes and the image node list survive a redraw; the highlighter never changes the text; what a plain user may still use on Nodes. |
+| `webfixes3.py` | Small web fixes from the review: on a phone, Back and Forward around a page picked in the drawer; the connector sign-in switch leaves nothing unsaved. |
 | `chatcluster.py` | Cluster commands in chat: `/status`, `/task` usage, `/models` run with no model and stay as cards; the "Let chats use cluster tools" setting is on by default. |
 | `staleui.py` | A page left open across an update reloads itself when the controller reports another version, but not while something is being typed. |
 | `composer.py` | Message box shortcuts in the Chat box: lists continue and end, Tab / Shift+Tab, closing code fence, wrap selection, Ctrl+B / Ctrl+I, link paste, Up arrow recall. |

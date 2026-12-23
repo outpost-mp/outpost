@@ -123,6 +123,7 @@ func TestCLIRunWaitExitCodes(t *testing.T) {
 		{"questions", []string{"awaiting_answers"}, "", nil, cliNeedsYou, 0},
 		{"plan without approve", []string{"awaiting_approval"}, "", nil, cliNeedsYou, 0},
 		{"approve", []string{"awaiting_approval", "awaiting_approval", "done"}, "passed", []string{"--approve"}, cliOK, 1},
+		{"approve again after a new round", []string{"awaiting_approval", "running", "awaiting_approval", "done"}, "passed", []string{"--approve"}, cliOK, 2},
 		{"timeout", []string{"running"}, "", []string{"--timeout", "30ms"}, cliTimeout, 0},
 	}
 	for _, c := range cases {

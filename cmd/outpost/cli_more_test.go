@@ -463,6 +463,14 @@ func TestShellJoinQuotesForEachShell(t *testing.T) {
 	if got := shellJoin(shellPowerShell, []string{`C:\Program Files\x.exe`, "-v"}); got != `& 'C:\Program Files\x.exe' -v` {
 		t.Errorf("powershell call: %s", got)
 	}
+	// Words that PowerShell reads as something else are quoted for it, and only for it.
+	args = []string{"go", "a,b", "@x", "-Dk.v=1", "-run:x", "--tags=e2e", "./...", "a.b"}
+	if got := shellJoin(shellPowerShell, args); got != `go 'a,b' '@x' '-Dk.v=1' '-run:x' --tags=e2e ./... a.b` {
+		t.Errorf("powershell words: %s", got)
+	}
+	if got := shellJoin(shellSh, args); got != strings.Join(args, " ") {
+		t.Errorf("sh words: %s", got)
+	}
 }
 
 func TestCLITaskLogsFollowsPastTheEventWindow(t *testing.T) {

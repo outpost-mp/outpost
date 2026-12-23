@@ -404,12 +404,20 @@ func psList(s []string) string {
 // shellSafe matches an argument that needs no quoting in any of the node shells.
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
 
+// psSafe is the narrower set for PowerShell, where a comma makes a list, @ starts a splat or a here-string, % is an
+// alias at the start of a command, and -name.x and -name:x are split in two.
+var psSafe = regexp.MustCompile(`^(-{0,2}[A-Za-z0-9_/=+-]+|[A-Za-z0-9_/.][A-Za-z0-9_./:=+-]*)$`)
+
 // shellJoin quotes each argument that needs it for the node's shell and joins them into one command line.
 func shellJoin(shell string, args []string) string {
+	safe := shellSafe
+	if shell == shellPowerShell {
+		safe = psSafe
+	}
 	q := make([]string, len(args))
 	for i, a := range args {
 		switch {
-		case shellSafe.MatchString(a):
+		case safe.MatchString(a):
 			q[i] = a
 		case shell == shellPowerShell:
 			q[i] = "'" + strings.ReplaceAll(a, "'", "''") + "'"
@@ -420,7 +428,7 @@ func shellJoin(shell string, args []string) string {
 		}
 	}
 	line := strings.Join(q, " ")
-	if shell == shellPowerShell && !shellSafe.MatchString(args[0]) {
+	if shell == shellPowerShell && !safe.MatchString(args[0]) {
 		line = "& " + line // a quoted first word is a string to PowerShell unless it is called
 	}
 	return line

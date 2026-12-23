@@ -4,8 +4,9 @@ package main
 // (Streamable HTTP transport, JSON responses, no server-sent stream), so
 // Claude Code, Claude Desktop and other MCP clients can hand work to the
 // cluster: start a task, answer its questions, approve its plan, read its
-// files, ask a local model, see the cluster. Auth is an API token with full
-// access or the "mcp" scope (Settings → Security and tokens).
+// files, ask a local model, see the cluster. Auth is an admin's API token with
+// full access or the "mcp" scope (Settings → Security and tokens), or an
+// admin's signed-in browser session.
 //
 // Safety defaults: tasks started this way use local planners only unless
 // Settings allow paid planners (mcp_allow_paid), and plans wait for approval

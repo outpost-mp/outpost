@@ -509,23 +509,26 @@ func TestAPIResultTextPaging(t *testing.T) {
 	}
 }
 
-// From a public API, a redirect may not reach loopback, link-local or private addresses; link-local never.
+// From a public API, a redirect may not reach private addresses; link-local never; loopback only from an API that is
+// saved with a loopback address.
 func TestAPIRedirectInternalRefused(t *testing.T) {
 	c, _, _ := apiFixture(t)
 	a := &HTTPAPI{Name: "pub", BaseURL: "https://api.example.com", HeaderName: "Authorization"}
-	base, _ := url.Parse(a.BaseURL)
 	for _, tc := range []struct {
+		base     string
 		internal bool
 		addr     string
 		refused  bool
 	}{
-		{false, "127.0.0.1:9", true}, {false, "192.168.1.5:80", true}, {false, "169.254.169.254:80", true},
-		{true, "169.254.169.254:80", true}, {true, "127.0.0.1:1", false},
+		{a.BaseURL, false, "127.0.0.1:9", true}, {a.BaseURL, false, "192.168.1.5:80", true}, {a.BaseURL, false, "169.254.169.254:80", true},
+		{a.BaseURL, true, "169.254.169.254:80", true}, {a.BaseURL, true, "127.0.0.1:1", true},
+		{"http://127.0.0.1:9000", true, "127.0.0.1:1", false}, {"http://localhost:9000", true, "169.254.169.254:80", true},
 	} {
+		base, _ := url.Parse(tc.base)
 		cl, _ := c.apiClient(a, base, "x", true, tc.internal)
 		_, err := cl.Transport.(*http.Transport).DialContext(context.Background(), "tcp", tc.addr)
 		if got := errors.Is(err, errAPIRedirectAddr); got != tc.refused {
-			t.Errorf("internal=%v %s: %v", tc.internal, tc.addr, err)
+			t.Errorf("%s internal=%v %s: %v", tc.base, tc.internal, tc.addr, err)
 		}
 	}
 }

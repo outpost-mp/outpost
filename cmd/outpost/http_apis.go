@@ -438,6 +438,7 @@ func (c *Controller) apiClient(a *HTTPAPI, base *url.URL, header string, follow,
 	pinned := apiTLS(a, base.Hostname())
 	hops := &apiHops{}
 	baseHP := apiHostPort(base)
+	loopback := hostIsLoopbackName(base.Hostname()) // only an API on this machine may point back at this machine
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if strings.EqualFold(addr, baseHP) {
 			return c.apiDial(ctx, network, addr)
@@ -451,7 +452,7 @@ func (c *Controller) apiClient(a *HTTPAPI, base *url.URL, header string, follow,
 			}
 		}
 		for _, ip := range ips {
-			if ip.IsLoopback() && !internal || ipNever(ip) || blockedIP(ip) && !internal {
+			if ip.IsLoopback() && !loopback || ipNever(ip) || blockedIP(ip) && !internal {
 				return nil, errAPIRedirectAddr
 			}
 		}

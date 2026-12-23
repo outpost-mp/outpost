@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -68,7 +69,12 @@ func (c *Controller) connLoadLocked() {
 	}
 	c.conn.loaded = true
 	if b, err := os.ReadFile(c.connectorsPath()); err == nil {
-		_ = json.Unmarshal(b, &c.conn.items)
+		if err := json.Unmarshal(b, &c.conn.items); err != nil {
+			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
+			c.conn.items = nil
+			_ = writeFileAtomic(c.connectorsPath()+".bad", b, 0o600)
+			log.Printf("connectors: %s cannot be read (%v); a copy is kept as connectors.json.bad", c.connectorsPath(), explainErr(err))
+		}
 	}
 	for _, x := range c.conn.items {
 		if l := x.Local; l != nil && l.State == mcpInstalling {

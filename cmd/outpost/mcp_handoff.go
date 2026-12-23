@@ -32,7 +32,7 @@ func (c *Controller) chatIsAgent(id string) bool {
 	return ch.Agent
 }
 
-// mcpUser is the person an MCP call is from (authMCP admits admins only); the admin when the context has none.
+// mcpUser is the person an MCP call is from (authMCP admits admins only).
 // handleMCP refuses a call with no user, so the fallback here is never the admin: it owns nothing.
 func mcpUser(ctx context.Context) *User {
 	if u, ok := ctx.Value(userKey{}).(*User); ok && u != nil {

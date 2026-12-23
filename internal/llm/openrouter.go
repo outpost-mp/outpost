@@ -252,7 +252,7 @@ func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 	client := &http.Client{Timeout: 10 * time.Minute}
 	start := time.Now()
 	var lastErr error
-	for attempt := 0; attempt < 6; attempt++ {
+	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", openRouterBaseURL()+"/v1/chat/completions", bytes.NewReader(b))
 		hr.Header.Set("Authorization", "Bearer "+key)
@@ -334,10 +334,8 @@ func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			}
 			lastErr = ce
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(time.Duration(2<<attempt) * time.Second):
+		if err := waitRetry(ctx, attempt); err != nil {
+			return nil, err
 		}
 	}
 	return nil, lastErr

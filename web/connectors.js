@@ -17,7 +17,7 @@ function cnOAuthHTML(x) {
   if (!cnOAuthFits(x.url)) return '';
   const when = o.at ? new Date(o.at).toLocaleDateString() : '';
   const state = o.signed_in
-    ? `<p class="sub wrap">Signed in with OAuth at <b>${esc(o.host || '')}</b>${o.by ? ` by ${esc(o.by)}` : ''}${when ? `, ${esc(when)}` : ''}. The sign-in is stored encrypted and is sent only to this connector.</p>
+    ? `<p class="sub wrap">Signed in with OAuth at <b>${esc(o.host || '')}</b>${o.by ? ` by ${esc(o.by)}` : ''}${when ? `, ${esc(when)}` : ''}. The sign-in is stored encrypted and is sent only to this connector.</p>${o.need ? `<p class="sub wrap cn-bad">${esc(o.need)}</p>` : ''}
       <div class="btns u3"><button type="button" data-cn-act="oauth-out" data-id="${id}" data-name="${esc(x.name)}">Sign out</button></div>`
     : `${o.need ? `<p class="sub wrap cn-bad">${esc(o.need)} Sign in again.</p>` : ''}
       <div class="btns u3"><button type="button" data-cn-act="oauth-in" data-id="${id}" data-name="${esc(x.name)}">Sign in with OAuth</button></div>`;
@@ -84,6 +84,7 @@ if ($('cn-add')) {
     try {
       const st = await post('/api/settings', { connector_oauth: on });
       if (typeof settings !== 'undefined') settings = st;
+      Guard.settingsSaved(e.target); // only this box: other fields on the page may still be unsaved
       cnOAuthOn = !!st.connector_oauth; cnRender();
       toast(cnOAuthOn ? 'OAuth sign-in for connectors is on' : 'OAuth sign-in for connectors is off; saved sign-ins are not used', 4000);
     } catch (err) { toast(err.message, 5000); e.target.checked = cnOAuthOn; }

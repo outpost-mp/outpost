@@ -326,6 +326,7 @@ function opView(n, details) {
     return `<div class="note bad u17">${esc(lwhat)} failed${tries}: ${esc(lf.error)}</div>`;
   }
   if (o.state === 'failed') return age < 3600 ? `<div class="note bad u17">${esc(what)} failed: ${esc(o.error)}${o.hint === 'libs' && n.online ? ` <button class="small" data-act="install-tool" data-tool="${esc(o.target)}" data-libs="1" data-id="${n.id}">Install libraries with apt</button>` : ''}</div>` : '';
+  if (o.op === 'model.load' && o.state === 'ready' && o.detail) return `<div class="sub wrap u17">${esc(o.target)}: ${esc(o.detail)}</div>`;
   if (['done', 'ready'].includes(o.state)) return '';
   const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.state === 'loading' ? 100 : 0);
   const speed = details && o.bytes_total && ['model.push', 'model.fetch'].includes(o.op) && o.state === 'downloading' ? opRate(n.id, o) : '';

@@ -377,7 +377,7 @@ func newEvents(evs []TaskEvent, last *TaskEvent) ([]TaskEvent, *TaskEvent) {
 				start = i + 1
 				break
 			}
-			if !evs[i].Time.After(last.Time) {
+			if evs[i].Time.Before(last.Time) {
 				start = i + 1 // the printed event is gone from the window: the newer ones are new
 				break
 			}

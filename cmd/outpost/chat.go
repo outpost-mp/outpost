@@ -1021,10 +1021,13 @@ func droppedOutError(first, retry string, otherTried bool) string {
 	return first + ", and then: " + retry
 }
 
+// errWords are the *ErrInfo codes that are plain words; the others are recognised by their underscore.
+var errWords = map[string]bool{"busy": true, "cancelled": true, "exec": true, "internal": true, "lost": true, "oom": true, "timeout": true}
+
 // withoutErrCode drops the "lost: " style code an *ErrInfo puts in front of its message.
 func withoutErrCode(s string) string {
 	code, msg, ok := strings.Cut(s, ": ")
-	if !ok || code == "" || strings.Trim(code, "abcdefghijklmnopqrstuvwxyz_") != "" {
+	if !ok || !strings.Contains(code, "_") && !errWords[code] || strings.Trim(code, "abcdefghijklmnopqrstuvwxyz_") != "" {
 		return s
 	}
 	return msg
@@ -1174,7 +1177,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(msg.Think) == "" && len(msg.Runs) == 0 && len(msg.Reads) == 0 {
 		// Nothing to show: say so rather than save a blank answer the person cannot tell from a hang.
-		msg.Error = "the model gave an empty answer; try again, or use another model"
+		msg.Error = emptyAnswerError
 		return msg, ""
 	}
 	if askMem {

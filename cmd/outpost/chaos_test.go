@@ -101,6 +101,7 @@ func TestWithoutErrCode(t *testing.T) {
 		"lost: vm went offline":         "vm went offline",
 		"inference_unavailable: x: y":   "x: y",
 		"Error: something":              "Error: something",
+		"stream: a line is too long":    "stream: a line is too long",
 		"no node has a model ready":     "no node has a model ready",
 		"the node said: try again soon": "the node said: try again soon",
 	} {

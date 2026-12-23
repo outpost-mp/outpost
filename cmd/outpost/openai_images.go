@@ -22,8 +22,8 @@ import (
 var apiGenWait = 15 * time.Minute
 
 func (c *Controller) openAIImageRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /v1/images/generations", c.authImages(c.handleV1Images))
-	mux.HandleFunc("GET /v1/images/files/{id}/{index}", c.authImages(c.handleV1ImageFile))
+	mux.HandleFunc("POST /v1/images/generations", c.apiCORS(c.authImages(c.handleV1Images)))
+	mux.HandleFunc("GET /v1/images/files/{id}/{index}", c.apiCORS(c.authImages(c.handleV1ImageFile)))
 }
 
 // authImages accepts a browser session, or a token with full or "images" scope

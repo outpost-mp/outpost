@@ -1,6 +1,7 @@
 package main
 
-// Command line client: `outpost status` and `outpost task list|get|run`. It talks to a controller over HTTPS with an
+// Command line client: `outpost status`, `outpost task …`, `outpost models …` and the rest of
+// `outpost help`. It talks to a controller over HTTPS with an
 // API token (OUTPOST_TOKEN) and needs no new server routes. The controller's certificate is self-signed, so the client
 // pins it by SHA-256 fingerprint (flag, OUTPOST_FINGERPRINT, or trust on first use with --trust).
 
@@ -788,6 +789,9 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			// A worker stops until someone answers; the rest of the task goes on, but it cannot finish without it.
 			fmt.Fprintf(errOut, "  ? %s %s\na worker is waiting for an answer: outpost task answer %s \"ANSWER\" (or answer in the web UI)\n", q, strings.Join(opts, " / "), id)
 			return cliNeedsYou
+		}
+		if t.Status != "awaiting_approval" {
+			approved = false // a plan that comes back later (after an answer or a new round) is approved again
 		}
 		switch t.Status {
 		case "awaiting_approval":
