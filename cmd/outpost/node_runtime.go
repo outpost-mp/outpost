@@ -165,6 +165,14 @@ func extractTarGz(src, dest string) error {
 		if err != nil {
 			return err
 		}
+		// The names alone do not show where an earlier link in the archive leads.
+		at := p
+		if h.Typeflag == tar.TypeSymlink {
+			at = filepath.Dir(p) // the link itself is replaced, not followed
+		}
+		if !withinRootResolved(dest, at) {
+			return fmt.Errorf("archive entry %q leads outside its folder through a link, so the archive was not unpacked: hold another build under Settings → Updates", h.Name)
+		}
 		switch h.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(p, 0o755); err != nil {

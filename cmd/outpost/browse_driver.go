@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // The text browser: `outpost browse-driver` runs on an exec node as a helper job (ExecSpec.Self), starts
@@ -458,7 +459,7 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 	}
 	out.Title, out.URL, out.Text = clipText(s.Title, 300), clipText(s.URL, 2000), s.Text
 	if len(out.Text) > browseMaxText { // the node keeps only the last 64 KiB of output, so stay well under it
-		out.Text = out.Text[:browseMaxText] + "\n…(page text cut)"
+		out.Text = cutRunes(out.Text, browseMaxText) + browseCut
 	}
 	p.mu.Lock()
 	for _, l := range p.console {
@@ -468,7 +469,44 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 		out.FailedRequests = append(out.FailedRequests, clipText(l, 300))
 	}
 	p.mu.Unlock()
+	out.fit(browseMaxAnswer)
 	return out, nil
+}
+
+const (
+	browseCut       = "\n…(page text cut)"
+	browseMaxAnswer = 48 << 10 // the encoded answer: quotes, line breaks and control characters grow when they are encoded
+)
+
+// cutRunes is the first max bytes of s, less a character cut in half.
+func cutRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
+}
+
+// encode writes the answer as one line. Without HTML escaping: "<" as \u003c would make a page full of markup six
+// times longer.
+func (r *browseResult) encode() []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(r)
+	return b.Bytes()
+}
+
+// fit cuts the page text until the encoded answer is at most max bytes. The node keeps only the end of a command's
+// output (tailMax), and an answer without its start cannot be read.
+func (r *browseResult) fit(max int) {
+	text := strings.TrimSuffix(r.Text, browseCut)
+	for len(r.encode()) > max && text != "" {
+		text = cutRunes(text, len(text)*3/4)
+		r.Text = text + browseCut
+	}
 }
 
 func jsString(s string) string { b, _ := json.Marshal(s); return string(b) }
@@ -582,8 +620,9 @@ func runBrowseDriver(args []string) int {
 		onStop(func() { killProcGroup(app) })
 		defer func() { killProcGroup(app); _ = app.Wait() }()
 		up := false
+		hc := &http.Client{Timeout: 5 * time.Second} // an app that takes the connection and never answers counts as not up
 		for i := 0; i < 40 && !up; i++ {
-			if r, err := http.Get(*waitURL); err == nil {
+			if r, err := hc.Get(*waitURL); err == nil {
 				r.Body.Close()
 				up = true
 			} else {
@@ -633,10 +672,6 @@ func runBrowseDriver(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	// Without HTML escaping: "<" as \u003c would make a page full of markup six times longer and push
-	// the answer past what the node keeps of a command's output.
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(res)
+	_, _ = os.Stdout.Write(res.encode())
 	return 0
 }

@@ -491,12 +491,16 @@ func seccompProgram(arch uint32, deny []uint32) []sockFilter {
 		allow   = 0x7fff0000
 		killPrc = 0x80000000
 		eperm   = 0x00050000 | 1
+		jset    = 0x45       // BPF_JMP|BPF_JSET|BPF_K
+		x32Bit  = 0x40000000 // as in the network lock's program: an x32 call would slip past the numbers below
 	)
 	prog := []sockFilter{
 		{ldAbs, 0, 0, 4}, // arch
 		{jeq, 1, 0, arch},
 		{ret, 0, 0, killPrc},
 		{ldAbs, 0, 0, 0}, // syscall number
+		{jset, 0, 1, x32Bit},
+		{ret, 0, 0, eperm},
 	}
 	n := len(deny)
 	for i, nr := range deny {

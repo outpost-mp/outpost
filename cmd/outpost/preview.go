@@ -103,7 +103,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxRepoFileSize+4096)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*maxRepoFileSize+4096)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}

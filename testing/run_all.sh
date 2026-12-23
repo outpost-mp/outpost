@@ -32,7 +32,7 @@ fast() {
 	go vet -tags perf ./cmd/outpost # keeps the many-nodes perf test compiling
 	GOOS=windows go vet ./... # keeps the Windows code and the tests compiling for Windows
 	step "go test"
-	go test ./...
+	go test -timeout 15m ./... # the default of 10 minutes is close to what the controller package needs in CI
 	if [ "${GITHUB_ACTIONS:-}" = true ]; then # changes a kernel setting, so only on a throwaway machine
 		step "attack tests of the sealed space (testing/sealed.sh)"
 		sh testing/sealed.sh

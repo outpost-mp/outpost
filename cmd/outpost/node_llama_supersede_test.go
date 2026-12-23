@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -15,6 +16,9 @@ import (
 // runFakeLlamaServer is the test binary run under the name llama-server: it answers /health
 // on --port and writes its pid into $OUTPOST_FAKE_PIDS/<pid>.
 func runFakeLlamaServer(args []string) {
+	if slices.Contains(args, "--help") || slices.Contains(args, "--version") {
+		return // asked what it can do, not to serve: a server that never answers costs the asker its whole time limit
+	}
 	port := "0"
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--port" {

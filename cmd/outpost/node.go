@@ -45,6 +45,7 @@ type NodeConfig struct {
 }
 
 type Node struct {
+	toolMu        sync.Mutex                 // one toolchain or tool install at a time: they share folders and temporary names
 	tune          tuneState                  // a running "Tune this model" (node_tune.go)
 	specMu        sync.Mutex                 // guards speccheck.json and specHelp (node_speccheck.go)
 	specHelp      map[string]map[string]bool // llama-server path -> speculative types its --help lists
@@ -1141,6 +1142,9 @@ func withinRootResolved(root, p string) bool {
 		}
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrPermission) {
 			return false
+		}
+		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			return false // a link to something that is not there (yet): writing through it would create that, wherever it is
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {

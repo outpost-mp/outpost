@@ -123,15 +123,22 @@ const appShotScript = `chrome="$1"; url="$3"
 pid=$!
 i=0
 if command -v curl >/dev/null 2>&1; then
-  while [ $i -lt 40 ] && ! curl -sf -o /dev/null "$url"; do i=$((i+1)); sleep 1; done
+  while [ $i -lt 40 ] && ! curl -sf -m 5 --noproxy '*' -o /dev/null "$url"; do i=$((i+1)); sleep 1; done
 else
   sleep 8
+fi
+stop() { pkill -P $pid 2>/dev/null; kill $pid 2>/dev/null; } # its children first: they have another parent once it is gone
+if command -v curl >/dev/null 2>&1 && ! curl -sk -m 5 --noproxy '*' -o /dev/null "$url"; then # any answer counts here, an error page too
+  stop
+  echo "nothing answers at $url" >&2
+  tail -n 20 preview.log >&2
+  exit 97
 fi
 rc=0
 common="--headless --no-sandbox --disable-gpu --hide-scrollbars --no-first-run --disable-background-networking --force-device-scale-factor=1 --user-data-dir=.chrome-profile --virtual-time-budget=4000"
 "$chrome" $common "$4" --window-size=1280,900 --screenshot=shot-desktop.png "$url" || rc=$?
 "$chrome" $common "$4" --window-size=390,844 --screenshot=shot-phone.png "$url" || rc=$?
-kill $pid 2>/dev/null; pkill -P $pid 2>/dev/null
+stop
 tail -n 20 preview.log >&2
 exit $rc`
 
@@ -193,7 +200,9 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 				return nil, errors.New("previewing a running app needs a Linux or macOS node that runs commands, with Chromium (this one uses " + n + ")")
 			}
 			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL, shotProxyArg()}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
-			if err == nil && out.ExitCode != 0 {
+			if err == nil && out.ExitCode == 97 {
+				err = fmt.Errorf("the app did not start, so there is no screenshot: %s", firstLine(strings.TrimSpace(strings.ReplaceAll(out.StderrTail, "\n", " ")), 400))
+			} else if err == nil && out.ExitCode != 0 {
 				err = fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(strings.TrimSpace(out.StderrTail), 400))
 			}
 			if err != nil {
@@ -258,7 +267,11 @@ func (t *Task) saveShot(name string, data []byte) error {
 func previewTargets(t *Task, plan *Plan) []shotTarget {
 	repo := t.repoDir()
 	exists := func(p string) bool {
-		st, err := os.Stat(filepath.Join(repo, filepath.FromSlash(p)))
+		full, err := safeJoin(repo, p)
+		if err != nil || strings.HasPrefix(p, "-") { // the path goes on the browser's command line on the node
+			return false
+		}
+		st, err := os.Stat(full)
 		return err == nil && st.Mode().IsRegular()
 	}
 	if plan.Mockup {

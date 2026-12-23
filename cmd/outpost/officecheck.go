@@ -80,7 +80,7 @@ func officeFileProblem(name string, data []byte) string {
 					}
 				case len(stack) == 2 && t.Name.Local != "background":
 					return "a " + t.Name.Local + " element is outside the document body (text must be inside <w:body>, before its closing tag)"
-				case len(stack) == 3 && bodies == 0:
+				case len(stack) == 3 && bodies == 0 && stack[1] != "background": // a page background may hold a drawing
 					return "text comes before the document body"
 				}
 				return ""

@@ -280,7 +280,8 @@ func (n *Node) seedCache(dir string) {
 func (n *Node) cacheEnv(dir string, network bool) []string {
 	env := []string{
 		"GOCACHE=" + filepath.Join(dir, "go-build"),
-		"GOMODCACHE=" + filepath.Join(dir, "gomod"),
+		"GOPATH=" + filepath.Join(dir, "gopath"), "GOMODCACHE=" + filepath.Join(dir, "gomod"),
+		"XDG_CACHE_HOME=" + filepath.Join(dir, "xdg"), // not CARGO_HOME: ~/.cargo may hold the settings for a private registry
 		"npm_config_cache=" + filepath.Join(dir, "npm"),
 		"PIP_CACHE_DIR=" + filepath.Join(dir, "pip"),
 		"UV_CACHE_DIR=" + filepath.Join(dir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(dir, "uv-python"),

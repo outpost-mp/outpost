@@ -115,12 +115,13 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 	}
 	var gone []string
 	for _, f := range plan.Delete {
-		p, err := safeJoin(repo, f)
-		if err != nil {
-			return err
+		if p, err := safeJoinLexical(repo, f); err == nil {
+			if _, err := os.Stat(p); os.IsNotExist(err) { // a link to nothing too: safeJoin would refuse that one
+				continue
+			}
 		}
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			continue
+		if _, err := safeJoin(repo, f); err != nil {
+			return err
 		}
 		if err := t.removeFile(f); err != nil {
 			return fmt.Errorf("deleting %s: %w", f, err)
