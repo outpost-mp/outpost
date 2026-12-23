@@ -16,7 +16,7 @@ import (
 
 const plannerSystem = `You are the planner for Outpost, which splits a software task across several small local coding models that work in parallel and never talk to each other.
 
-Each worker sees only: the project summary, the list of all subtasks, its own instructions, the files of the subtasks it depends on, and the current content of any existing file it must change. Workers are small models, so the plan must leave them nothing to guess.
+Each worker sees only: the project summary, the list of all subtasks, its own instructions, the files of the subtasks it depends on, the current content of any existing file it must change, and as much of the rest of an existing project as fits. Workers are small models, so the plan must leave them nothing to guess.
 
 Rules, most important first:
 1. Every file belongs to exactly one subtask: a path appears in the "files" of one subtask only. If a file is big, still give all of it to one subtask (make the file smaller or split it into two files instead of sharing it). Use exact paths relative to the project root.

@@ -96,6 +96,10 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 	}
 	prompt := c.subtaskPromptWith(t, spec, budget-written.Len(), false)
 	prompt = strings.Replace(prompt, "Write these files:", "Files in this subtask:", 1)
+	t.mu.Lock()
+	plan := t.Plan
+	t.mu.Unlock()
+	prompt += restOfProject(t.repoDir(), plan, spec, budget-written.Len()-len(prompt))
 	user := prompt + "\nYour teammate wrote:\n" + written.String()
 	resp, err := c.nodeCall(ctx, t, reviewer, llmRequest{System: reviewSystem, User: user, MaxTokens: maxOut, Temperature: 0.1,
 		Label: fmt.Sprintf("%s · review %s", t.Title, spec.ID), Sub: spec.ID}, false)

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"maps"
 	"os"
 	"path"
@@ -354,7 +356,11 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 	cutWarned := map[string]bool{}
 	var lastErr error
 	for attempt := 1; attempt <= workerAttempts; attempt++ {
-		user := c.subtaskPromptWith(t, spec, budget-len(feedback), true) + feedback + answerSkeleton(ask)
+		user := c.subtaskPromptWith(t, spec, budget-len(feedback), true)
+		t.mu.Lock()
+		plan := t.Plan
+		t.mu.Unlock()
+		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user)) + feedback + answerSkeleton(ask)
 		if attempt == 1 && promptWasCut(user) {
 			c.warnContextCut(t, cutWarned, spec, node, ctxTokens)
 		}
@@ -407,6 +413,9 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 				t.logf("warn", "%s: that answer was cut off at %d tokens before %s was complete; giving it more room.", spec.ID, maxOut, strings.Join(missing, ", "))
 				feedback = "\n\nYour previous answer was too long and was cut off before these files were complete: " + strings.Join(missing, ", ") +
 					". Write only these files now, each one complete, and keep them compact."
+				if slices.ContainsFunc(missing, isTestFilePath) {
+					feedback += " Write far fewer tests: at most 6, one per thing the user asked for."
+				}
 				maxOut = min(maxOut*2, ctxTokens/2)
 				budget = (ctxTokens-maxOut)*3 - len(workerSystem) - 1500
 			}
@@ -490,8 +499,10 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 	fmt.Fprintf(&b, "\nYour subtask %s: %s\n%s\n\nWrite these files: %s\n", spec.ID, spec.Title, spec.Instructions, strings.Join(spec.Files, ", "))
 	if slices.ContainsFunc(spec.Files, isTestFilePath) {
 		// Shown code with a mistake in it, small models write a test that expects the mistake.
-		b.WriteString("In tests, take every expected value from what the user asked for, never from what the code does now. If the code is wrong, its test must fail.\n")
+		b.WriteString("In tests, take every expected value from what the user asked for, never from what the code does now. If the code is wrong, its test must fail. " +
+			"Write few and short tests: one for each thing the user asked for and one for each kind of mistake, at most 10 in a file. Where only the values differ, use one test with a table of cases.\n")
 	}
+	b.WriteString(goPackageNote(t.repoDir(), plan, spec.Files))
 	if note := t.steeringText(); note != "" {
 		b.WriteString(note)
 	}
@@ -554,6 +565,119 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 		}
 	}
 	return b.String()
+}
+
+// restOfProject shows a worker the project's files that are neither its own nor its dependencies', as far as room goes. The
+// planner sees all of them, but its instructions leave out details: a worker that was to add export.go to an expense tracker
+// made up the fields of the Expense type, and one that was to read orders.json made up a field name.
+func restOfProject(repo string, plan *Plan, spec PlanSubtask, room int) string {
+	room = min(room, restOfProjectMax)
+	shown, others := map[string]bool{}, map[string]bool{}
+	for _, f := range spec.Files {
+		shown[f] = true
+	}
+	for _, s := range plan.Subtasks {
+		for _, f := range s.Files {
+			if slices.Contains(spec.DependsOn, s.ID) {
+				shown[f] = true
+			}
+			others[f] = true
+		}
+	}
+	var files []repoFile
+	for _, f := range promptFiles(repo) {
+		if !shown[f.Path] && f.Bytes > 0 {
+			files = append(files, f)
+		}
+	}
+	ext := map[string]bool{}
+	for _, f := range spec.Files {
+		ext[path.Ext(f)] = true
+	}
+	// The likely most useful first, since room may end: the same language, then the rest, tests last; small before large.
+	rank := func(f repoFile) int {
+		switch {
+		case isTestFilePath(f.Path):
+			return 2
+		case ext[path.Ext(f.Path)]:
+			return 0
+		}
+		return 1
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if a, b := rank(files[i]), rank(files[j]); a != b {
+			return a < b
+		}
+		return files[i].Bytes < files[j].Bytes
+	})
+	var b strings.Builder
+	left := 0
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path)))
+		if err != nil || !textFile(data) {
+			continue
+		}
+		text, note := strings.TrimRight(string(data), "\n")+"\n", ""
+		if len(text) > room/2 || b.Len()+len(text) > room {
+			text, note = declsText(repo, f.Path), " (shortened)"
+		}
+		if others[f.Path] {
+			note += " (another subtask changes this file)"
+		}
+		if text == "" || b.Len()+len(text)+len(f.Path)+80 > room {
+			left++
+			continue
+		}
+		fmt.Fprintf(&b, "=== %s%s ===\n%s", f.Path, note, text)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "(%s not shown)\n", countOf(left, "more file"))
+	}
+	return "\nThe rest of the project as it is now, for the names, types and data formats your files must fit. Do not output these files:\n" + b.String()
+}
+
+// restOfProjectMax limits restOfProject to about 3,000 tokens: a slow node reads those in one to two minutes.
+const restOfProjectMax = 9000
+
+// goPackageNote names the package of the Go files a worker writes: the one of the files already in that folder, or main when
+// the plan has a main.go there. Workers that do not see each other's files put "package roman" beside "package main".
+func goPackageNote(repo string, plan *Plan, files []string) string {
+	var out strings.Builder
+	done := map[string]bool{}
+	for _, f := range files {
+		dir := path.Dir(f)
+		if path.Ext(f) != ".go" || done[dir] {
+			continue
+		}
+		done[dir] = true
+		pkg := ""
+		for _, s := range plan.Subtasks {
+			if slices.Contains(s.Files, path.Join(dir, "main.go")) {
+				pkg = "main"
+			}
+		}
+		if pkg == "" {
+			names, _ := filepath.Glob(filepath.Join(repo, filepath.FromSlash(dir), "*.go"))
+			for _, n := range names {
+				if a, err := parser.ParseFile(token.NewFileSet(), n, nil, parser.PackageClauseOnly); err == nil && !strings.HasSuffix(n, "_test.go") {
+					pkg = a.Name.Name
+					break
+				}
+			}
+		}
+		if pkg == "" {
+			continue
+		}
+		where := "the project's top folder"
+		if dir != "." {
+			where = dir + "/"
+		}
+		fmt.Fprintf(&out, "All Go files directly in %s belong to one package: start them with `package %s`, and do not import that package from there.\n", where, pkg)
+	}
+	return out.String()
 }
 
 func writeRepoFile(repo, rel, content string) error {
