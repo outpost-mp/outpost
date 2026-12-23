@@ -437,7 +437,7 @@ func (c *Controller) saveModelLocked(m *ModelRec) {
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_ = writeFileAtomic(filepath.Join(dir, "model.json"), b, 0o644)
+	_ = keepFile("model "+m.Name, filepath.Join(dir, "model.json"), b, 0o644, keepInFolder)
 }
 
 var splitPartRe = regexp.MustCompile(`-\d{5}-of-\d{5}$`)
@@ -746,8 +746,15 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			have += min(st.Size(), sizes[i])
 		}
 	}
-	if free := diskFree(dir); free > 0 && uint64(total-have) > free {
-		fail(fmt.Errorf("not enough disk space on the controller: need %s, have %s", humanBytes(total-have), humanBytes(int64(free))))
+	others := int64(0)
+	if !toShare && total > have {
+		others = c.downloadsLeft(m)
+	}
+	if err := roomFor(dir, total-have+others); err != nil {
+		if others > 0 {
+			err = fmt.Errorf("%w. %s of that is for downloads that are still running", err, humanBytes(others))
+		}
+		fail(fmt.Errorf("the controller: %w", err))
 		return
 	}
 	c.setModelProgress(m, 0, total)
@@ -789,6 +796,23 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.mu.Unlock()
 	log.Printf("model %s downloaded (%s)", m.Name, humanBytes(total))
 	c.fillModelShape(m)
+}
+
+// downloadsLeft is what the other downloads into the controller's own model store have still to write.
+func (c *Controller) downloadsLeft(but *ModelRec) int64 {
+	total := map[string]int64{} // by folder
+	c.mu.Lock()
+	for _, m := range c.models {
+		if m != but && m.Status == "downloading" && m.Storage != "direct" && m.Share == "" {
+			total[filepath.Join(c.modelsStoreDir(), m.Name)] = m.BytesTotal
+		}
+	}
+	c.mu.Unlock()
+	var n int64
+	for dir, all := range total { // from the disk: a download that resumes counts from 0 again while it checks what it has
+		n += max(0, all-dirBytes(dir))
+	}
+	return n
 }
 
 func hfURLAt(base, repo, file string) string {
@@ -922,12 +946,16 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	defer f.Close()
 	buf := make([]byte, 1<<20)
 	last := time.Now()
+	room := watchRoom(part)
 	for {
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
 			stall.Reset(downloadStallTimeout)
 			if limit > 0 && *have+int64(k) > limit {
 				return false, true, fmt.Errorf("%s sent more than the %s it announced for this file; stopped", sourceName(ctx), humanBytes(limit))
+			}
+			if err := room.check(); err != nil {
+				return false, true, err
 			}
 			if _, werr := f.Write(buf[:k]); werr != nil {
 				return false, true, werr
@@ -971,6 +999,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		run = m.running
 		// Move the folder aside before the lock is released. Deleting it later by its own name could
 		// delete the files of a model added again under that name in the meantime.
+		forgetUnsaved(dir)
 		trash = dir + modelTrashMark + randHex(4)
 		if err := os.Rename(dir, trash); err != nil {
 			trash = "" // no folder, or (Windows) a download still has a file in it open

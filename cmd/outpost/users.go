@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,17 +88,12 @@ func (c *Controller) loadUsers() error {
 
 func (c *Controller) saveUsersLocked() {
 	b, _ := json.MarshalIndent(c.users, "", " ")
-	for range 2 { // the second time the previous copy becomes the same: a removed account or an old password must not come back with it
-		if err := writeFileAtomicBackup(c.usersPath(), b, 0o600); err != nil {
-			log.Printf("saving the accounts failed (the last saved copy is kept): %v", explainErr(err))
-			break
-		}
-	}
+	_ = keepFile("the accounts", c.usersPath(), b, 0o600, keepNoOld) // a removed account or an old password must not come back with the previous copy
 	// Keep admin.json in step with the primary admin so rolling back to 0.x still signs in.
 	if u := c.userByIDLocked(adminID); u != nil && u.Pw.Hash != "" {
 		c.admin = u.Pw
 		ab, _ := json.Marshal(u.Pw)
-		_ = writeFileAtomic(c.adminPath(), ab, 0o600)
+		_ = keepFile(filepath.Base(c.adminPath()), c.adminPath(), ab, 0o600, keepPlain)
 	}
 }
 
@@ -337,6 +331,10 @@ func (c *Controller) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "role must be admin or user"})
 		return
 	}
+	if err := c.canSave("a new account"); err != nil {
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
+		return
+	}
 	tok, hash := newInvite()
 	c.mu.Lock()
 	if c.userByNameLocked(req.Name) != nil {
@@ -414,6 +412,10 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 
 // handleUserInvite makes a fresh one-time link: for someone who forgot their password, or whose first link expired.
 func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
+	if err := c.canSave("a new link"); err != nil {
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
+		return
+	}
 	tok, hash := newInvite()
 	c.mu.Lock()
 	u := c.userByIDLocked(r.PathValue("id"))
@@ -549,17 +551,57 @@ func (c *Controller) auditAs(id, name, ip, action, detail string) {
 	if st, err := os.Stat(p); err == nil && st.Size() > auditMax {
 		_ = os.Rename(p, p+".1")
 	}
+	c.writeAuditLocked(p) // what waited goes first, which also makes room for this one
+	line := append(b, '\n')
+	if len(c.auditHeld)+len(line) > auditHeldMax {
+		c.auditDropped++
+		return
+	}
+	c.auditHeld = append(c.auditHeld, line...)
+	c.writeAuditLocked(p)
+}
+
+// auditHeldMax bounds the entries that wait in memory while the disk takes nothing; later ones are dropped and counted.
+const auditHeldMax = 1 << 20
+
+// writeAuditLocked appends the waiting entries, all or none: half a line would swallow the next entry. c.auditMu is held.
+func (c *Controller) writeAuditLocked(p string) {
+	if len(c.auditHeld) == 0 {
+		return
+	}
 	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	_, _ = f.Write(append(b, '\n'))
+	st, err := f.Stat()
+	if err != nil {
+		return
+	}
+	if c.auditDropped > 0 {
+		b, _ := json.Marshal(auditEntry{T: time.Now(), Action: "audit.dropped", Detail: fmt.Sprintf("entries not kept because the disk was full: %d", c.auditDropped)})
+		c.auditHeld, c.auditDropped = append(c.auditHeld, append(b, '\n')...), 0
+	}
+	if n, err := f.Write(c.auditHeld); err != nil {
+		if n > 0 && f.Truncate(st.Size()) != nil {
+			c.auditHeld = c.auditHeld[n:] // Windows does not shorten a file opened for appending: go on after what was written
+		}
+		return
+	}
+	c.auditHeld = nil
+}
+
+// flushAudit writes entries that a full disk held back.
+func (c *Controller) flushAudit() {
+	c.auditMu.Lock()
+	defer c.auditMu.Unlock()
+	c.writeAuditLocked(filepath.Join(c.dataDir, "audit.log"))
 }
 
 func (c *Controller) handleAudit(w http.ResponseWriter, r *http.Request) {
 	c.auditMu.Lock()
 	b, _ := os.ReadFile(filepath.Join(c.dataDir, "audit.log"))
+	b = append(b, c.auditHeld...)
 	c.auditMu.Unlock()
 	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
 	out := []auditEntry{}

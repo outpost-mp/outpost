@@ -25,17 +25,14 @@ import (
 func (n *Node) autoloadPath() string { return filepath.Join(n.llamaDir(), "autoload.json") }
 
 func (n *Node) saveAutoload(ml *ModelLoad) {
-	if ml == nil {
-		os.Remove(n.autoloadPath())
-		return
-	}
-	if len(ml.RPCPeers) > 0 { // a TLS pool's tokens stay off the disk; the controller restarts pooled models itself
+	if ml == nil || len(ml.RPCPeers) > 0 { // a TLS pool's tokens stay off the disk; the controller restarts pooled models itself
+		forgetUnsaved(n.autoloadPath()) // or the model that was unloaded comes back once there is room
 		os.Remove(n.autoloadPath())
 		return
 	}
 	_ = os.MkdirAll(n.llamaDir(), 0o755)
 	b, _ := json.Marshal(ml)
-	_ = writeFileAtomic(n.autoloadPath(), b, 0o644)
+	_ = keepFile("the model to reload", n.autoloadPath(), b, 0o644, keepPlain)
 }
 
 // savedAutoload is the load saved for the next restart, or nil.

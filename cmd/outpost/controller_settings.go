@@ -133,6 +133,7 @@ func (c *Controller) loadSettings() {
 		c.settings.KeepCalls = 0
 	}
 	c.setShares(c.settings.ModelShares)
+	c.settingsSaved, _ = json.MarshalIndent(c.settings, "", "  ")
 }
 
 // migrateModelCopies runs once, after the models are loaded. Before "free the controller's copy" existed, a model
@@ -153,15 +154,36 @@ func (c *Controller) migrateModelCopies() {
 		}
 	}
 	c.settings.ModelCopiesAsked = true
-	if err := c.saveSettingsLocked(); err != nil {
-		log.Printf("settings: %v", explainErr(err))
-	}
+	c.saveSettingsKeptLocked()
 }
 
-// saveSettingsLocked must be called with c.mu held.
+// saveSettingsLocked saves the settings, or puts back the ones that were saved last and returns the error, so that a
+// change that was reported as failed is not in effect until the next restart. c.mu must be held.
 func (c *Controller) saveSettingsLocked() error {
 	b, _ := json.MarshalIndent(c.settings, "", "  ")
-	return writeFileAtomicBackup(c.settingsPath(), b, 0o600)
+	err := writeFileAtomicBackup(c.settingsPath(), b, 0o600)
+	if err == nil {
+		c.settingsSaved = b
+		return nil
+	}
+	if c.settingsSaved != nil {
+		old := defaultSettings()
+		if json.Unmarshal(c.settingsSaved, &old) == nil {
+			old.TrustedProxies = setTrustedProxies(old.TrustedProxies)
+			c.settings = old
+			netguard.SetOn(old.LocalOnly)
+			c.healthLog().setThresholds(healthAmberOf(old), healthRedOf(old))
+		}
+	}
+	return errors.New(explainErr(err))
+}
+
+// saveSettingsKeptLocked is for changes the controller makes itself, with nobody to tell that they failed: the change
+// stays in effect and is saved as soon as the disk takes it. c.mu must be held.
+func (c *Controller) saveSettingsKeptLocked() {
+	b, _ := json.MarshalIndent(c.settings, "", "  ")
+	_ = keepFile("the settings", c.settingsPath(), b, 0o600, keepBackup)
+	c.settingsSaved = b
 }
 
 // secretKeyMu makes the first creation of secret.key happen once: two first saves at the same moment
@@ -632,6 +654,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			c.settings.ClaudeModel = *req.ClaudeModel
 		}
 	}
+	var then []func() // what follows from the change, once it is saved and the lock is let go
 	localOnlyChanged := false
 	if req.LocalOnly != nil && *req.LocalOnly != c.settings.LocalOnly {
 		c.settings.LocalOnly = *req.LocalOnly
@@ -731,7 +754,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.MCPPrograms != nil && *req.MCPPrograms != c.settings.MCPPrograms {
 		c.settings.MCPPrograms = *req.MCPPrograms
 		localOnlyChanged = true // pushed to the nodes the same way
-		go c.mcpSwitched(*req.MCPPrograms)
+		then = append(then, func() { go c.mcpSwitched(*req.MCPPrograms) })
 	}
 	if req.GitHubRepo != nil || req.UpdateHostKind != nil {
 		old := c.updSourceLocked()
@@ -784,15 +807,15 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		c.settings.KVCache = normKVMode(*req.KVCache)
 		// Every chat starts again with a new key, and the nodes delete what they hold:
 		// a cache made under one rule is not kept under another.
-		go c.kvForgetAll()
+		then = append(then, func() { go c.kvForgetAll() })
 	}
 	if req.KeepCalls != nil && *req.KeepCalls != c.settings.KeepCalls {
 		was := c.settings.KeepCalls
 		c.settings.KeepCalls = *req.KeepCalls
 		if *req.KeepCalls == 0 {
-			defer c.clearCaptures() // after the settings lock is let go
+			then = append(then, c.clearCaptures)
 		}
-		defer c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, *req.KeepCalls))
+		then = append(then, func() { c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, *req.KeepCalls)) })
 	}
 	if req.IdleUnload != nil {
 		c.settings.IdleUnload = strings.TrimSpace(*req.IdleUnload)
@@ -810,10 +833,15 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	err := c.saveSettingsLocked()
 	c.mu.Unlock()
+	if err == nil {
+		for _, f := range then {
+			f()
+		}
+	}
 	if req.Notify != nil && req.Notify.Heartbeat != nil {
 		c.wakeHeartbeat()
 	}
-	if poolingOff {
+	if poolingOff && err == nil {
 		c.disablePooling()
 	}
 	if localChange && err == nil {

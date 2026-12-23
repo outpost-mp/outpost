@@ -38,6 +38,10 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 		fail("%v", err)
 		return
 	}
+	if err := roomFor(n.llamaDir(), 2*ri.Bytes); err != nil { // the archive and, at least, as much again unpacked
+		fail("%v", err)
+		return
+	}
 	archive := filepath.Join(n.llamaDir(), ri.Archive)
 	n.opStatus(op, ri.Variant, "downloading", 0, ri.Bytes, "")
 	err := n.fetchFile("/v1/runtime/"+ri.Variant, archive, ri.SHA256, ri.Bytes, func(d int64) {
@@ -82,6 +86,11 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 			msg += fmt.Sprintf(" (tried llama.cpp %s, %s)", ri.Build, ri.Archive)
 		}
 		fail("%s", msg)
+		return
+	}
+	if err := probeSave(n.llamaDir()); err != nil { // the switch could not be recorded: leave the node as it was
+		os.RemoveAll(dest)
+		fail("%v", err)
 		return
 	}
 	// The new build works: only now stop the old server (the controller loads the model

@@ -744,7 +744,7 @@ func (c *Controller) setSkillOff(uid, id string, off bool) {
 		return
 	}
 	c.settings.SkillsOff = edit(c.settings.SkillsOff)
-	c.saveSettingsLocked()
+	c.saveSettingsKeptLocked()
 }
 
 func (c *Controller) skillsOn() bool {

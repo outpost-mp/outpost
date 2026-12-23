@@ -382,7 +382,13 @@ tasks with Resume, as before).
 
 **Controller disk.** *Settings → Storage and backup → Storage* shows what uses the controller's disk (tasks,
 models, releases, llama.cpp builds, projects) and how much is free. Below 10% or 5 GB free, a red line at
-the top of every page says so and a *disk low* notification is sent once (it clears above 15%). If the controller cannot save its data at all (two saves in a row fail, for example on a full or read-only disk), the same line says so with the error and the free space; it clears after the next good save. Optionally,
+the top of every page says so and a *disk low* notification is sent once (it clears above 15%). If the controller cannot save its data at all (a full or read-only disk), the same line says so with the error and the free space, and the *disk low* notification is sent.
+
+**When the controller's disk is full** it keeps running, and it still starts. What you can do again later is refused with the reason: a changed setting, a new account, invite, password or API token, a new task, an upload, a download (a setting that was refused stays as it was). What would be lost is kept in memory instead and written as soon as there is room, tried every 5 seconds: chats, tasks that are running, model records, spending, switched-off accounts and the audit log. So **free space before you restart the controller**: what waits in memory is lost with it (the log lists the files). A chat message with an attachment is refused, and a task that hits the full disk pauses or fails with that reason instead of paying a cloud model to try again; press *Resume* once there is room. The red line goes away by itself.
+
+**Room that is always left.** Downloads, uploads, model copies and llama.cpp builds, on the controller and on nodes, stop or are refused before the last 2% of the disk (at most 512 MB) is used, so that a big file cannot fill the disk completely. Outpost's own updates, which are small, only need their size and 16 MB. A model download that was stopped this way goes on from where it was when you start it again.
+
+Optionally,
 **Clean up tasks that finished more than N days ago** removes, once a day, their per-round copies (those
 rounds can then no longer be undone), screenshots and the cached result zip (rebuilt when you download it),
 and, if ticked, their build outputs. Conversations, the task's files and attachments always stay, and the

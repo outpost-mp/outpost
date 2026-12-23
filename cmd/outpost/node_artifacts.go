@@ -35,11 +35,11 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 			if blobs += f.Bytes; blobs > maxJobFiles {
 				return errf("too_large", false, "the input files are larger than %d bytes together: remove big files from the project or task", int64(maxJobFiles))
 			}
-			if free := diskFree(dir); free > 0 && uint64(f.Bytes) > free {
+			if free := diskLeft(dir); free > 0 && uint64(f.Bytes) > free {
 				return errf("disk_full", true, "not enough disk space for %s", f.Path)
 			}
 			u := "/v1/jobs/" + url.PathEscape(jobID) + "/inputs?path=" + url.QueryEscape(f.Path)
-			if err := n.fetchFile(u, p, f.SHA256, f.Bytes, nil); err != nil {
+			if err := n.fetchFileWatched(u, p, f.SHA256, f.Bytes, nil, nil); err != nil {
 				return errf("fetch_failed", true, "file %s: %v", f.Path, err)
 			}
 			continue

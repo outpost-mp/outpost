@@ -54,9 +54,17 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	log.Printf("updating %s -> %s", Version, u.Version)
 	status("downloading", "")
 	tmp := n.updateDownload(u.SHA256)
-	err := n.fetchFile("/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
+	need := 2 * u.Bytes // the download, and the copy that is installed from it
+	if st, err := os.Stat(tmp + ".part"); err == nil {
+		need -= min(st.Size(), u.Bytes)
+	}
+	if err := roomForUpdate(n.agentDir(), need); err != nil {
+		fail("%v", err)
+		return
+	}
+	err := n.fetchFileWatched("/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
 		_ = n.send("node.update_status", UpdateStatus{Version: u.Version, State: "downloading", BytesDone: d, BytesTotal: u.Bytes})
-	})
+	}, nil)
 	if err != nil {
 		os.Remove(tmp)
 		fail("download: %v", err)
@@ -116,12 +124,16 @@ func (n *Node) applyRollback(version string) {
 		status("failed", "jobs are running or an update is in progress; try again when the node is idle")
 		return
 	}
-	target, err := prepareRollback(n.agentDir(), version)
+	var target agentCopy
+	err := probeSave(n.agentDir()) // before the newer versions are moved out of the way
+	if err == nil {
+		target, err = prepareRollback(n.agentDir(), version)
+	}
 	if err != nil {
 		n.mu.Lock()
 		n.updating = false
 		n.mu.Unlock()
-		status("failed", err.Error())
+		status("failed", explainErr(err))
 		return
 	}
 	log.Printf("rolling back %s -> %s", Version, version)

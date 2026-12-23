@@ -187,6 +187,7 @@ func (c *Controller) stashCreate(owner, name, desc, projectID string) (*Stash, e
 	err := s.saveLocked()
 	s.mu.Unlock()
 	if err != nil {
+		os.RemoveAll(s.dir)
 		return nil, err
 	}
 	m[s.ID] = s

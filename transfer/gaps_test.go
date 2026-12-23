@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -311,5 +312,26 @@ func TestMeasureLinkSaysWhenItCannot(t *testing.T) {
 	p.l.Close()
 	if _, err := MeasureLink(t.Context(), p.Addr, p.Fingerprint, "tok", 1<<20); err == nil {
 		t.Error("a node that does not answer was measured")
+	}
+}
+
+// A full disk here is said at once, and is not taken for a peer that cannot deliver.
+func TestFetchSaysThatThisDiskFailed(t *testing.T) {
+	src, _, sum := makeFile(t, 2*testChunk)
+	peer := newPeer(t, "a", src, "tok")
+	p := filepath.Join(t.TempDir(), "ro")
+	if err := os.WriteFile(p, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p) // opened for reading: every write fails
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st := &fetchState{req: req(p, 2*testChunk, sum, peer.Peer), chunk: testChunk, n: 2, f: f, attempts: map[int]int{}, done: map[int]bool{}, by: map[int]string{}, bad: map[string]bool{}, suspect: map[string]bool{}}
+	err = st.getChunk(t.Context(), &http.Client{Transport: &http.Transport{TLSClientConfig: PinTLS(peer.Fingerprint)}}, peer.Peer, 0)
+	var de diskError
+	if !errors.As(err, &de) {
+		t.Fatalf("got %v", err)
 	}
 }

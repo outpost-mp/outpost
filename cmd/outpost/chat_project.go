@@ -246,6 +246,7 @@ func (c *Controller) removeChat(id string) bool {
 		ch.cancel()
 	}
 	ch.mu.Unlock()
+	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))

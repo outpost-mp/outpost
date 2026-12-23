@@ -170,6 +170,10 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	if err := c.canSave("a new password"); err != nil {
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
+		return
+	}
 	if err := c.setUserPassword(me.Name, req.New); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

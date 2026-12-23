@@ -557,7 +557,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	wasLocal := rec.Local
 	if wasLocal {
 		c.settings.LocalNode = false
-		_ = c.saveSettingsLocked()
+		c.saveSettingsKeptLocked()
 	}
 	nc := c.conns[id]
 	delete(c.nodes, id)

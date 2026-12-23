@@ -12,14 +12,14 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 const (
@@ -246,18 +246,9 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, explainErr(err))
 		return
 	}
-	err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
-	if errors.Is(err, fs.ErrNotExist) && t.dir != "" {
-		// The task's own folder is missing (a project task made before #665 never got one; the lab logged
-		// ".task.json.tmp-N: no such file" for such tasks). A deleted task never gets here (t.deleted, under t.mu,
-		// which the delete takes before it removes the folder), so making the folder again is safe.
-		if mkErr := os.MkdirAll(t.dir, 0o755); mkErr == nil {
-			err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
-		}
-	}
-	if err != nil {
-		log.Printf("task %s could not be saved: %v", t.ID, explainErr(err))
-	}
+	// Its own folder is made again when it is missing (a project task made before #665 never got one). A deleted task
+	// never gets here (t.deleted, under t.mu, which the delete takes before it removes the folder), so that is safe.
+	_ = keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, store.Kept{Backup: true, Folder: true})
 }
 
 // retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so
@@ -275,6 +266,9 @@ func (t *Task) retire() {
 	}
 	done := t.done
 	t.mu.Unlock()
+	if t.dir != "" {
+		forgetUnsaved(t.dir)
+	}
 	if done != nil {
 		select {
 		case <-done:

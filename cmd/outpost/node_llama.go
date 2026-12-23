@@ -91,6 +91,11 @@ func (n *Node) controllerClient(timeout time.Duration) *http.Client {
 // fetchFile downloads path from the controller into dst, resuming a partial
 // dst+".part" and verifying size and SHA-256. progress is called periodically.
 func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64)) error {
+	return n.fetchFileWatched(urlPath, dst, wantSHA, wantBytes, progress, watchRoom(dst))
+}
+
+// fetchFileWatched is fetchFile with a choice of room: nil for a job's inputs and for Outpost's own updates, which may use what is kept free for them.
+func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch) error {
 	part := dst + ".part"
 	h := sha256.New()
 	var have int64
@@ -166,6 +171,10 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
 			stall.Reset(downloadStallTimeout)
+			if err := room.check(); err != nil {
+				f.Close()
+				return err
+			}
 			if _, werr := f.Write(buf[:k]); werr != nil {
 				f.Close()
 				return werr

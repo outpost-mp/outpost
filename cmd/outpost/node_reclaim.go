@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// modelsDiskFree is the free space on the models disk; tests replace it.
-var modelsDiskFree = diskFree
+// modelsDiskFree is the free space on the models disk, 0 when it is unknown; tests replace it.
+var modelsDiskFree = diskLeft
 
 // reclaimHeadroomMin is the least spare room left after a cleanup.
 var reclaimHeadroomMin int64 = 1 << 30
@@ -155,9 +155,14 @@ func (n *Node) makeRoom(need int64, target string, rp *Reclaim) error {
 		return f - pending
 	}
 	free := freeNow()
-	if free == 0 || need <= 0 || uint64(need) <= free {
-		return nil // fits, or the free space is unknown
+	if free == 0 || need <= 0 {
+		return nil // nothing to copy, or the free space is unknown
 	}
+	keep := int64(diskKeep(n.modelsDir())) // the node's jobs need some room too
+	if uint64(need+keep) <= free {
+		return nil
+	}
+	need += keep
 	short := diskShort(need, free)
 	// Stored models that can be restored go first (when Settings allows it), then
 	// chat caches (node_kvcache.go), least recently used first: a cache is only

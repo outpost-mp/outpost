@@ -331,7 +331,7 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	if free := diskFree(root); free > 0 && free < vllmMinDisk {
+	if free := diskLeft(root); free > 0 && free < vllmMinDisk {
 		return fmt.Errorf("not enough disk space: vLLM needs about %s free while it installs, this node has %s", humanBytes(vllmMinDisk), humanBytes(int64(free)))
 	}
 	uv, _ := findTool(toolSpecFor("uv"), n.managedToolDirs())

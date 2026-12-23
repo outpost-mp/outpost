@@ -178,17 +178,13 @@ func (c *Controller) loadGens() {
 func (c *Controller) saveGenSettingsLocked() {
 	_ = os.MkdirAll(c.genDir(), 0o755)
 	b, _ := json.MarshalIndent(c.gens.settings, "", "  ")
-	_ = writeFileAtomic(filepath.Join(c.genDir(), "settings.json"), b, 0o600)
+	_ = keepFile("the picture settings", filepath.Join(c.genDir(), "settings.json"), b, 0o600, keepPlain)
 }
 
 func (c *Controller) saveGen(rec *GenRec) {
 	c.gens.saveMu.Lock()
 	defer c.gens.saveMu.Unlock()
 	dir := filepath.Join(c.genDir(), rec.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("image request %s failed: %v", rec.ID, explainErr(err))
-		return
-	}
 	c.gens.mu.Lock()
 	if c.gens.recs[rec.ID] != rec { // deleted while a picture was still finishing
 		c.gens.mu.Unlock()
@@ -197,7 +193,7 @@ func (c *Controller) saveGen(rec *GenRec) {
 	}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	c.gens.mu.Unlock()
-	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o644)
+	_ = keepFile("image request "+rec.ID, filepath.Join(dir, "meta.json"), b, 0o644, keepInFolder)
 }
 
 func genFile(dir string, index int) string { return filepath.Join(dir, strconv.Itoa(index)+".png") }
@@ -908,6 +904,9 @@ func (c *Controller) deleteGen(id string) {
 	c.gens.mu.Lock()
 	delete(c.gens.recs, id)
 	c.gens.mu.Unlock()
+	c.gens.saveMu.Lock() // a save under way ends first
+	forgetUnsaved(filepath.Join(c.genDir(), id))
+	c.gens.saveMu.Unlock()
 	os.RemoveAll(filepath.Join(c.genDir(), id))
 }
 

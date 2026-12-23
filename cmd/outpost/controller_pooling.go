@@ -42,7 +42,7 @@ func (c *Controller) migratePooling() {
 	if on {
 		log.Printf("pooling: a pool is configured, so memory pooling stays enabled; review it under Settings")
 	}
-	_ = c.saveSettingsLocked()
+	c.saveSettingsKeptLocked()
 }
 
 // disablePooling tears down every pool: configured pools are dropped, the main
