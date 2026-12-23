@@ -122,8 +122,10 @@ func Install() {
 		return
 	}
 	t := base.Clone()
-	d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	d := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	t.TLSHandshakeTimeout = handshakeTimeout
 	t.DialContext = DialContext(d.DialContext)
+	t.OnProxyConnectResponse = proxyAnswer
 	proxy := t.Proxy
 	t.Proxy = func(r *http.Request) (*url.URL, error) {
 		if On() || proxy == nil {

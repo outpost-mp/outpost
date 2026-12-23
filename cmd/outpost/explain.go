@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -47,6 +48,59 @@ var sysAdvice = []struct {
 var explainReserved = []string{"timed out", "timeout", "401", "403", "certificate", "offline", "download:", "extract:", "too long", "at most",
 	"password", "encrypt", "llama-server", "planner", "api key", "no such ", "no ready node", "already in the library", "inference lost", "gone"}
 
+// outsideNames are the services on the internet that Outpost itself calls, by host name.
+var outsideNames = map[string]string{
+	"huggingface.co": "Hugging Face", "api.github.com": "GitHub", "github.com": "GitHub", "pypi.org": "PyPI",
+	"go.dev": "go.dev", "nodejs.org": "nodejs.org", "api.anthropic.com": "The Claude API", "openrouter.ai": "OpenRouter",
+	"googlechromelabs.github.io": "Chrome for Testing", "files.openscad.org": "openscad.org", "ntfy.sh": "ntfy.sh",
+}
+
+// outsideDown finds a request to one of them that got no answer, as Go words it: Get "https://host/path": cause.
+var outsideDown = regexp.MustCompile(`(?:Get|Head|Post) "https://([a-z0-9.-]+)[^"\s]*": (` +
+	`(?:proxyconnect tcp: )?dial tcp[^()";]*?(?:no such host|server misbehaving|name resolution|i/o timeout|connection refused|actively refused it|` +
+	`no route to host|network is unreachable|unreachable network|unreachable host|connection timed out|failed to respond)(?: and means that[^.]*)?\.?` +
+	`|context deadline exceeded|net/http: TLS handshake timeout)(?: \(Client\.Timeout[^)]*\))?`)
+
+const outsideAdvice = "The internet connection of the machine that asked seems to be down. Try again when it is back; what is on your own machines keeps working."
+
+// plainOutside rewrites such a request for a person: advice about a name's spelling or a program that should be running
+// there would send them the wrong way when their internet is down.
+func plainOutside(msg string) string {
+	if !strings.Contains(msg, ` "https://`) {
+		return msg
+	}
+	hit := false
+	out := outsideDown.ReplaceAllStringFunc(msg, func(s string) string {
+		m := outsideDown.FindStringSubmatch(s)
+		name := outsideNames[m[1]]
+		if name == "" {
+			return s
+		}
+		hit = true
+		why := "there was no answer"
+		switch l := strings.ToLower(m[2]); {
+		case strings.Contains(l, "lookup "):
+			why = "its name could not be looked up"
+		case strings.Contains(l, "refused"):
+			why = "the connection was turned down"
+		case strings.Contains(l, "unreachable"), strings.Contains(l, "no route"):
+			why = "there is no route to it"
+		}
+		return "\x00" + name + " could not be reached (" + why + ")"
+	})
+	if !hit {
+		return msg
+	}
+	for _, name := range outsideNames { // "Hugging Face: Hugging Face could not be reached"
+		out = strings.ReplaceAll(out, name+": \x00"+name, name)
+	}
+	out = strings.ReplaceAll(out, "\x00", "")
+	if strings.Contains(out, outsideAdvice) {
+		return out
+	}
+	return sentence(out) + " " + outsideAdvice
+}
+
 // sysAdviceFor is the advice for a system cause named in msg, or "".
 func sysAdviceFor(msg string) string {
 	l := strings.ToLower(msg)
@@ -63,6 +117,7 @@ func sysAdviceFor(msg string) string {
 // advised is msg with the advice for a system cause it names at the end. A message without one, or that already has
 // it, comes back as it is.
 func advised(msg string) string {
+	msg = plainOutside(msg)
 	adv := sysAdviceFor(msg)
 	if adv == "" || strings.Contains(msg, adv) {
 		return msg

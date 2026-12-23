@@ -8,11 +8,15 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Built-in web search for local models. The controller runs the search itself, inside the binary:
@@ -52,7 +56,18 @@ var searchState struct {
 	sync.Mutex
 	last         time.Time // start of the latest booked DuckDuckGo request
 	blockedUntil time.Time
+	noNetUntil   time.Time // no engine could be reached a moment ago: say so at once until then
+	noNetWith    string    // the engines that was found with; other settings ask again
 }
+
+const (
+	noNetFor        = 30 * time.Second // how long that is remembered; a chat often searches several times in a row
+	noNetEngineWait = 5 * time.Second  // for connecting to the next engine, once one could not be reached
+)
+
+var errNotConnected = errors.New("no connection came up")
+
+var errNoSearchNet = errors.New("none of the search services could be reached, so the controller's internet connection seems to be down: try again when it is back")
 
 func (c *Controller) braveKey() string {
 	c.mu.Lock()
@@ -73,8 +88,40 @@ func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResul
 	if query == "" {
 		return nil, "", errors.New("empty search query")
 	}
+	engines := c.searxngURL() + " " + ddgURL + " " + mojeekURL + " " + strconv.FormatBool(c.braveKey() != "")
+	searchState.Lock()
+	noNet := searchState.noNetWith == engines && time.Now().Before(searchState.noNetUntil)
+	searchState.Unlock()
+	if noNet {
+		return nil, "", errNoSearchNet
+	}
 	var fails []string
-	note := func(name string, err error) { fails = append(fails, name+": "+err.Error()) }
+	down, skipped := 0, 0 // engines that could not be reached at all, and not asked
+	note := func(name string, err error) {
+		fails = append(fails, name+": "+err.Error())
+		if netguard.NeverSent(err) || errors.Is(err, errNotConnected) { // not: a slow answer
+			down++
+		}
+	}
+	// ask runs one engine; after a public one that could not be reached the next has less time to connect.
+	outside := false
+	ask := func(search func(ctx context.Context) ([]searchResult, error)) ([]searchResult, error) {
+		if !outside {
+			before := time.Now()
+			res, err := search(ctx)
+			outside = netguard.NeverSent(err) && time.Since(before) > time.Second
+			return res, err
+		}
+		ectx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		timer := time.AfterFunc(noNetEngineWait, func() { cancel(errNotConnected) })
+		defer timer.Stop()
+		res, err := search(httptrace.WithClientTrace(ectx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { timer.Stop() }}))
+		if err != nil && context.Cause(ectx) == errNotConnected {
+			err = errNotConnected
+		}
+		return res, err
+	}
 	if sx := c.searxngURL(); sx != "" {
 		res, err := searxSearch(ctx, sx, query)
 		if err == nil {
@@ -90,8 +137,9 @@ func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResul
 	searchState.Unlock()
 	if skip {
 		fails = append(fails, "DuckDuckGo: skipped, it blocked us a moment ago")
+		skipped = 1
 	} else {
-		res, err := ddgSearch(ctx, query)
+		res, err := ask(func(ctx context.Context) ([]searchResult, error) { return ddgSearch(ctx, query) })
 		if err == nil {
 			return res, "DuckDuckGo", nil
 		}
@@ -100,7 +148,7 @@ func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResul
 			return nil, "", ctx.Err()
 		}
 	}
-	res, err := mojeekSearch(ctx, query)
+	res, err := ask(func(ctx context.Context) ([]searchResult, error) { return mojeekSearch(ctx, query) })
 	if err == nil && len(res) > 0 {
 		return res, "Mojeek", nil
 	}
@@ -112,11 +160,17 @@ func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResul
 		return nil, "", ctx.Err()
 	}
 	if brave := c.braveKey(); brave != "" {
-		res, err := braveSearch(ctx, brave, query)
+		res, err := ask(func(ctx context.Context) ([]searchResult, error) { return braveSearch(ctx, brave, query) })
 		if err == nil {
 			return res, "Brave", nil
 		}
 		note("Brave", err)
+	}
+	if down > 0 && down+skipped == len(fails) {
+		searchState.Lock()
+		searchState.noNetUntil, searchState.noNetWith = time.Now().Add(noNetFor), engines
+		searchState.Unlock()
+		return nil, "", errNoSearchNet
 	}
 	return nil, "", errors.New("web search failed (" + strings.Join(fails, "; ") + ")." + searchHint)
 }

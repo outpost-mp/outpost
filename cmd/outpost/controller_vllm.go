@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 const modelFormatHF = "hf"
@@ -246,6 +248,8 @@ type vllmUpdates struct {
 	checked time.Time
 	busy    bool
 	err     string
+
+	unreached bool // the last look never got to PyPI: looked up again sooner
 }
 
 const vllmCheckEvery = 12 * time.Hour
@@ -310,7 +314,11 @@ func (c *Controller) checkVLLM(ctx context.Context) (string, error) {
 func (c *Controller) refreshVLLM(force bool) {
 	u := &c.vllmUp
 	u.mu.Lock()
-	if u.busy || (!force && time.Since(u.checked) < vllmCheckEvery) {
+	every := vllmCheckEvery
+	if u.unreached {
+		every = ghUnreachedWait
+	}
+	if u.busy || (!force && time.Since(u.checked) < every) {
 		u.mu.Unlock()
 		return
 	}
@@ -320,7 +328,7 @@ func (c *Controller) refreshVLLM(force bool) {
 	defer cancel()
 	v, err := c.checkVLLM(ctx)
 	u.mu.Lock()
-	u.busy, u.checked, u.err = false, time.Now(), ""
+	u.busy, u.checked, u.err, u.unreached = false, time.Now(), "", netguard.Unreachable(err)
 	if err != nil {
 		u.err = err.Error()
 	} else {

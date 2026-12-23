@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Catalog models are not on the controller, so their GGUF headers (KV cache
@@ -50,6 +52,9 @@ func (c *Controller) fetchCatalogShapes() int {
 		if err != nil {
 			log.Printf("catalog model %s: could not read its GGUF header: %v", e.ID, explainErr(err))
 			missing++
+			if netguard.Unreachable(err) {
+				return missing // the others are on the same server: no waiting, and no log line, for each of them
+			}
 			continue
 		}
 		c.mu.Lock()

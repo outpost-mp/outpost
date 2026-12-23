@@ -427,9 +427,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	build := ""
 	if len(pool) > 0 {
 		var err error
-		if build, err = c.poolBuild(ctx, append([]string{id}, pool...)); err != nil {
+		members := append([]string{id}, pool...)
+		if build, err = c.poolBuild(ctx, members); err != nil {
 			return err
 		}
+		build = c.poolBuildHere(ctx, members, build)
 	}
 	c.setFreshBuild(id, nil)
 	rtCtx := ctx

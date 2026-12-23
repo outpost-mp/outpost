@@ -248,7 +248,9 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 	c.ghState.Busy = "checking"
 	c.mu.Unlock()
 	latest, fetched, err := c.checkGitHubRun(ctx)
-	c.fetchAddNodeCopies(ctx)
+	if !netguard.Unreachable(err) {
+		c.fetchAddNodeCopies(ctx)
+	}
 	c.setGH(func(s *ghUpdateState) {
 		s.Busy, s.Checked, s.Latest = "", time.Now(), latest
 		s.Fetched = fetched
@@ -258,10 +260,23 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 		}
 	})
 	if err != nil {
-		log.Printf("the check for a new release failed; it runs again at the next interval: %v", explainErr(err))
+		when := "at the next interval"
+		if netguard.Unreachable(err) {
+			when = fmt.Sprintf("in %d minutes", int(ghUnreachedWait.Minutes()))
+		}
+		log.Printf("the check for a new release failed; it runs again %s: %v", when, explainErr(err))
 	}
 	return latest, err
 }
+
+// fetchFailed is what went wrong with the downloads of one check; down is one that lost the connection, or nil.
+type fetchFailed struct {
+	msg  string
+	down error
+}
+
+func (e *fetchFailed) Error() string { return e.msg }
+func (e *fetchFailed) Unwrap() error { return e.down }
 
 func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
@@ -336,6 +351,7 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 		return latest, nil, nil
 	}
 	var errs []string
+	var down error // a download that lost the connection, so the next check comes soon
 	for _, p := range want {
 		name := releaseFileName(p)
 		a, ok := assets[name]
@@ -346,13 +362,16 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 		}
 		c.setGH(func(s *ghUpdateState) { s.Busy = "downloading " + p })
 		if err := c.fetchReleaseAsset(ctx, src, a, wantSum, latest, token); err != nil {
+			if netguard.Unreachable(err) && ctx.Err() == nil { // not: a slow line that used up this check's time
+				down = err
+			}
 			errs = append(errs, name+": "+err.Error())
 			continue
 		}
 		fetched = append(fetched, p)
 	}
 	if len(errs) > 0 {
-		err = errors.New(strings.Join(errs, "; "))
+		err = &fetchFailed{strings.Join(errs, "; "), down}
 	}
 	return latest, fetched, err
 }
@@ -451,17 +470,32 @@ func (c *Controller) ghIntervalLocked() time.Duration {
 	return time.Duration(h) * time.Hour
 }
 
+// ghUnreachedWait is the time to the next periodic check after one that could not reach the server, so updates come
+// back soon after the internet does and not hours later.
+const ghUnreachedWait = 15 * time.Minute
+
+func ghCheckDue(since, every time.Duration, unreached bool) bool {
+	if unreached {
+		every = min(every, ghUnreachedWait)
+	}
+	return since >= every
+}
+
 func (c *Controller) ghLoop() {
 	time.Sleep(ghFirstCheck)
 	var last time.Time
+	unreached := false
 	for {
-		if time.Since(last) >= c.ghInterval() {
-			last = time.Now()
+		if ghCheckDue(time.Since(last), c.ghInterval(), unreached) {
+			unreached = false
 			if check, auto := c.ghEnabled(); check {
-				if _, err := c.checkGitHub(context.Background()); err == nil && auto && c.ghBranch() == "" {
+				_, err := c.checkGitHub(context.Background())
+				unreached = netguard.Unreachable(err)
+				if err == nil && auto && c.ghBranch() == "" {
 					c.autoInstall()
 				}
 			}
+			last = time.Now()
 		}
 		time.Sleep(time.Minute)
 	}

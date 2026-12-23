@@ -19,6 +19,7 @@ Find what you see, then follow the link.
 | A node drops out again and again, or its model server keeps crashing | [A node keeps dropping out](#a-node-keeps-dropping-out-or-misbehaves) |
 | Certificate warnings, "fingerprint mismatch", a tool that rejects the certificate | [Certificates](#certificates-tls) |
 | A model will not download or load, or is slow | [Models do not download](#models-do-not-download), [Models do not load](#models-do-not-load) |
+| Your internet connection is down | [The internet is down](#the-internet-is-down) |
 | An update fails, waits or was rolled back | [Updates and rollback](#updates-and-rollback) |
 | A test or command is blocked, or does not run at all | [Commands and the sandbox](#commands-and-the-sandbox) |
 | Chat or a task says no node is ready | [Chat and tasks](#chat-and-tasks) |
@@ -229,6 +230,27 @@ internet access to it.
 - **A mirror or proxy:** Settings → Models → *Advanced: where models are downloaded from*.
 - **No internet anywhere:** download the `.gguf` file elsewhere and use **Add a model → Upload** on the Models page, or
   a model folder on a NAS ([install.md](install.md#model-folders-on-the-network)).
+
+## The internet is down
+
+A cluster that is set up keeps working on your own network. You can start the controller and nodes, join a node with a
+join code, load and unload models that are on a node or on the controller, copy them between machines, chat, search
+Artifacts, run tasks on local models and make backups.
+
+- **The first model load can take about 10 seconds longer** (up to 30 with some connection faults), once every few
+  minutes, because Outpost looks for a newer llama.cpp first. A node then stays on the build it runs.
+- **What needs the internet says so.** The message names the service, such as "Hugging Face could not be reached (its name
+  could not be looked up)". That covers new models, web search, the update check, Claude and OpenRouter.
+- **What comes back by itself:** a model whose look-up or download to the controller failed for want of a connection starts
+  again, usually within a minute, or within 30 minutes when it has failed several times; the update check runs again
+  within 15 minutes; notifications to ntfy or a webhook are sent late, marked with their time (the last 50, up to a day
+  old, and not after a controller restart).
+- **What you start again yourself:** installing a tool, a model load whose files the node itself had to
+  download, a build or test that fetches packages, and a web search.
+- **Only one service is named, and everything else works?** Then that service is down, or a firewall or DNS filter blocks
+  it. Test it on the controller: `curl -I https://huggingface.co`.
+
+To keep the cluster off the internet on purpose, use **Local-only mode** (Settings → Security and tokens).
 
 ## Models do not load
 

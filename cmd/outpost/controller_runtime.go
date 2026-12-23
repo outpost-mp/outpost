@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // runtimeAssets maps an Outpost variant to the llama.cpp release asset suffix.
@@ -157,6 +159,9 @@ type runtimeCache struct {
 	checked  time.Time
 	repo     string // the repository releases was fetched from
 	releases []ghRelease
+	fetching sync.Mutex // held while the list is fetched, before mu: mu is never held during a request
+	failed   time.Time  // when the last fetch could not reach GitHub, and why (relRetryWait)
+	failErr  error
 	locks    map[string]*sync.Mutex
 	ceiling  map[string]string       // node|variant -> newest build known to run on that node (older glibc)
 	cudaBad  map[string]time.Time    // node -> when a CUDA install last failed there
@@ -238,14 +243,32 @@ func (c *Controller) ghAPIBase() string {
 	return "https://api.github.com"
 }
 
-// latestReleases lists recent llama.cpp releases (cached for an hour, per repository).
+// relRetryWait is how long a failed look-up of the llama.cpp releases is remembered. Every model load looks the list up,
+// also when the node has the model and llama.cpp: without this each of them waited for a connection that hangs.
+const relRetryWait = 3 * time.Minute
+
+// latestReleases lists recent llama.cpp releases (cached for an hour, per repository). While GitHub cannot be reached
+// it answers with the last error at once for relRetryWait; force asks again.
 func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghRelease, error) {
 	repo := c.llamaRepo()
 	rc := c.rtCache
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	if !force && rc.releases != nil && rc.repo == repo && time.Since(rc.checked) < time.Hour {
-		return rc.releases, nil
+	known := func() ([]ghRelease, error, bool) {
+		rc.mu.Lock()
+		defer rc.mu.Unlock()
+		if rc.releases != nil && rc.repo == repo && time.Since(rc.checked) < time.Hour {
+			return rc.releases, nil, true
+		}
+		if rc.failErr != nil && time.Since(rc.failed) < relRetryWait {
+			return nil, rc.failErr, true
+		}
+		return nil, nil, false
+	}
+	rc.fetching.Lock()
+	defer rc.fetching.Unlock()
+	if !force {
+		if rels, err, ok := known(); ok {
+			return rels, err
+		}
 	}
 	base := c.ghAPIBase()
 	// The compatible-builds list does not depend on the upstream one, so fetch both at once.
@@ -257,7 +280,13 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 	}()
 	rels, err := fetchGHReleases(ctx, base+"/repos/"+repo+"/releases?per_page=20")
 	<-done
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.failed, rc.failErr = time.Time{}, nil
 	if err != nil {
+		if netguard.Unreachable(err) && ctx.Err() == nil {
+			rc.failed, rc.failErr = time.Now(), err
+		}
 		return nil, err
 	}
 	rels = mergeCompat(rels, compat)
@@ -569,6 +598,10 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	log.Printf("downloading llama.cpp %s for %s (%s)", build, variant, humanBytes(size))
 	sum, err := downloadResumable(ctx, &http.Client{}, url, "", filepath.Join(dir, name), size, func(int64) {})
 	if err != nil {
+		if have != nil && netguard.Unreachable(err) && ctx.Err() == nil {
+			log.Printf("llama.cpp %s could not be downloaded (%v); using %s", build, explainErr(err), have.Build)
+			return have, nil
+		}
 		return nil, fmt.Errorf("download %s: %w", name, err)
 	}
 	if err := verifyDownload(filepath.Join(dir, name), name, sum, assetDigest(rels, name)); err != nil {

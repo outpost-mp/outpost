@@ -26,6 +26,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 type CatalogEntry struct {
@@ -324,16 +326,21 @@ type ModelRec struct {
 	// rollback, a service stop): the download continues by itself once the controller is back. A download cut
 	// off by a crash has no mark and waits for Resume, as before.
 	ResumeOnStart bool `json:"resume_on_start,omitempty"`
-	cancel        context.CancelFunc
-	stale         []string          // files the next download deletes first: they belong to the failed record this one replaced (staleFiles)
-	gen           int               // bumped by every start, so a cancelled run cannot change the record of a newer one
-	running       chan struct{}     // closed when the latest run's goroutine has exited
-	uploading     bool              // a chunk is being written (model_upload.go)
-	lastChunk     time.Time         // when the last upload chunk arrived (restart_hold.go)
-	checkTried    time.Time         // when this run of the controller last started its file check (model_check.go)
-	readyAt       time.Time         // when this run of the controller made it ready; a network folder scan that began earlier is not held against it (model_share.go)
-	hashers       map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
-	Hashing       bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
+	// WaitNet is set on a failed download or look-up that could not reach its server: it starts again by itself once
+	// the server answers (net_retry.go).
+	WaitNet    bool      `json:"wait_net,omitempty"`
+	netTries   int       // starts by netRetryLoop since a person last asked, or since it last got through
+	netNext    time.Time // not started again before this
+	cancel     context.CancelFunc
+	stale      []string          // files the next download deletes first: they belong to the failed record this one replaced (staleFiles)
+	gen        int               // bumped by every start, so a cancelled run cannot change the record of a newer one
+	running    chan struct{}     // closed when the latest run's goroutine has exited
+	uploading  bool              // a chunk is being written (model_upload.go)
+	lastChunk  time.Time         // when the last upload chunk arrived (restart_hold.go)
+	checkTried time.Time         // when this run of the controller last started its file check (model_check.go)
+	readyAt    time.Time         // when this run of the controller made it ready; a network folder scan that began earlier is not held against it (model_share.go)
+	hashers    map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
+	Hashing    bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
 
 // hasVision reports whether the model comes with a vision projector file.
@@ -386,7 +393,9 @@ func (c *Controller) loadModels() {
 			defer func() { go c.resumeAfterRestart(mp) }() // after resumeDelay, and not in safe mode
 		} else if m.Status == "downloading" && m.Storage != "direct" {
 			m.Status, m.Error = "paused", "stopped by a controller restart; click Resume to continue"
-		} else if m.Status == "downloading" || m.Status == "resolving" {
+		} else if m.Status == "resolving" { // only sizes and checksums were being looked up
+			m.Status, m.Error, m.WaitNet = "failed", "interrupted by a controller restart. "+waitNetNote, true
+		} else if m.Status == "downloading" {
 			m.Status, m.Error = "failed", "interrupted by a controller restart; click Retry to resume"
 		}
 		if m.Storage != "direct" && m.Share == "" && m.Status == "ready" && len(m.Files) > 0 && !modelFilesPresent(filepath.Join(c.modelsStoreDir(), e.Name()), m.Files) {
@@ -610,20 +619,28 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	repo, hfFiles := m.Repo, append([]string{}, m.HFFiles...)
 	c.mu.Unlock()
 	fail := func(err error) {
+		wait := ctx.Err() == nil && c.worthWaiting(err, urlSrc)
 		c.mu.Lock()
 		if !c.modelCurrent(m, gen) || m.Status == "paused" {
 			c.mu.Unlock() // paused or replaced: the partial files stay, nothing is reported
 			return
 		}
 		m.Status, m.Error = "failed", explainErr(err)
+		again := m.netTries > 0 // a retry of our own (net_retry.go): the failure was reported already
 		if ctx.Err() != nil {
 			m.Error = "cancelled"
+		} else if wait {
+			m.waitNet()
 		}
 		c.saveModelLocked(m)
 		c.mu.Unlock()
 		log.Printf("model %s download failed: %v", m.Name, explainErr(err))
-		if ctx.Err() == nil {
-			go c.deliverNotification("model_failed", "Model download failed", fmt.Sprintf("%s could not be downloaded to the controller: %v. Retry on the Models page.", m.Name, err), "")
+		if ctx.Err() == nil && !(again && wait) {
+			why := sentence(explainErr(err)) + " Retry on the Models page."
+			if wait {
+				why = waitNetText(explainErr(err))
+			}
+			go c.deliverNotification("model_failed", "Model download failed", fmt.Sprintf("%s could not be downloaded to the controller: %s", m.Name, why), "")
 		}
 	}
 	if dir == "" {
@@ -684,11 +701,13 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			total += p.Bytes
 			continue
 		}
-		req, _ := http.NewRequestWithContext(ctx, "HEAD", srcURL(i), nil)
+		hctx, cancel := context.WithTimeout(ctx, time.Minute) // a server that takes the connection and never answers
+		req, _ := http.NewRequestWithContext(hctx, "HEAD", srcURL(i), nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		resp, err := client.Do(req)
+		cancel()
 		if err != nil {
 			fail(fmt.Errorf("%s: %w", srcName(base), err))
 			return
@@ -765,7 +784,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		c.mu.Unlock()
 		return
 	}
-	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal, m.readyAt = files, "ready", "", total, total, time.Now()
+	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal, m.readyAt, m.netTries = files, "ready", "", total, total, time.Now(), 0
 	c.saveModelLocked(m)
 	c.mu.Unlock()
 	log.Printf("model %s downloaded (%s)", m.Name, humanBytes(total))
@@ -827,6 +846,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		// Asking for the rest would get "416 Range Not Satisfiable".
 		return finish()
 	}
+	arrived := have > 0
 	for attempt := 0; ; attempt++ {
 		before := have
 		done, fatal, err := downloadAttempt(ctx, client, u, token, part, h, &have, size, progress)
@@ -840,10 +860,10 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 			return "", ctx.Err()
 		}
 		if have > before {
-			attempt = 0
+			attempt, arrived = 0, true
 		}
-		if attempt >= 5 {
-			return "", err
+		if attempt >= 5 || (!arrived && attempt >= 2 && netguard.Unreachable(err)) {
+			return "", err // nothing ever came: the server is not reachable, so say so soon
 		}
 		log.Printf("download %s: %v; retrying", path.Base(dst), explainErr(err))
 		select {
@@ -1015,6 +1035,7 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Add a model, Upload)"})
 		return
 	}
+	m.netTries = 0 // asked for by hand
 	c.startModelWorkLocked(m)
 	c.mu.Unlock()
 	writeJSON(w, 200, map[string]bool{"ok": true})
