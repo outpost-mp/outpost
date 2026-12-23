@@ -249,6 +249,11 @@ switches that node to Outpost's compatible llama.cpp build (CPU only) by itself.
 the node, which only suggests models expected to reach your target speed (8 tokens a second by default), or see
 [Models](models.md) for context size and the other ways to make a model fit.
 
+**The first answer after a load takes long, later ones are quick.** The node reads Outpost's own instructions once and
+then keeps them in memory until the model unloads. On a node without a GPU that first read can take from half a minute
+to a few minutes. A longer idle unload time (Settings → Nodes) makes it happen less often, and web search, Run code,
+connectors and past-chat lookups each add to what is read.
+
 **The load fails with a llama.cpp message about an unknown model architecture.** That model family needs a newer
 llama.cpp than the node has. **Update llama.cpp** in the update bar's **Details** on the Nodes page moves nodes to the
 newest build.

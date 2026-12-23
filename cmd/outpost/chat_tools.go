@@ -302,6 +302,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	for _, t := range tools {
 		known[t.Name] = true
 	}
+	for _, t := range ts.cluster.heldTools() { // chat_slow.go: a model may call one it knows of without asking for more_tools first
+		known[t.Name] = true
+		callable = append(callable, t)
+	}
 	if ts.cluster != nil && ts.cluster.conn != nil {
 		for _, t := range ts.cluster.conn.hidden { // listed by all_tools; they run the same checks as the offered ones
 			known[t.Name] = true
@@ -378,6 +382,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		final := round >= rounds || chatChars(msgs) > budget
 		if ts.cluster != nil {
 			defs = append(defs, toolDefs(ts.cluster.conn.takeExpanded())...) // all_tools was called last round
+			if more := ts.cluster.takeOpened(); len(more) > 0 {              // more_tools was called last round
+				defs = append(defs, toolDefs(more)...)
+				tools = append(tools, more...)
+			}
 			// a skill loaded last round allows make_image or make_3d_model
 			for _, t := range ts.cluster.skills.takeExpanded() {
 				known[t.Name] = true

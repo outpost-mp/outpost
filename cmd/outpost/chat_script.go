@@ -75,7 +75,7 @@ func scriptOffered(ts chatToolset, tools []agentTool, ctxTok int) bool {
 		return false
 	}
 	ct := ts.cluster
-	if ts.project == nil && !(ct != nil && (ct.conn != nil || ct.apiOffered() || ct.sshOffered())) {
+	if ts.project == nil && !(ct != nil && (ct.conn != nil || !ct.held && (ct.apiOffered() || ct.sshOffered()))) {
 		return false
 	}
 	n := 0
@@ -89,7 +89,9 @@ func scriptOffered(ts chatToolset, tools []agentTool, ctxTok int) bool {
 
 // scriptable: tools a script may call. run_code starts a program on a node, which is a different thing
 // with its own rules, and a script calling a script would only hide calls from the limits.
-func scriptable(name string) bool { return name != toolScript && name != "run_code" }
+func scriptable(name string) bool {
+	return name != toolScript && name != "run_code" && name != toolMoreTools
+}
 
 // scriptRun is the state scripts share within one answer.
 type scriptRun struct {
@@ -209,7 +211,7 @@ func scriptReserves(name string) bool {
 	}
 	switch name {
 	case toolScript, "run_code", "call", "web_search", "read_page", actLoadModel, actUnload, actStartTask, toolSSHRun, toolAPIRequest,
-		toolMakeImage, toolMake3D, toolUseSkill, toolReadSkillFile, toolSaveSkill, toolSearchChats, toolReadChat, toolReadMemory, connAllTools, "read_thread":
+		toolMakeImage, toolMake3D, toolUseSkill, toolReadSkillFile, toolSaveSkill, toolSearchChats, toolReadChat, toolReadMemory, connAllTools, toolMoreTools, "read_thread":
 		return true
 	}
 	return false

@@ -1271,6 +1271,18 @@ const errModelStopped = "the model server stopped in the middle of the answer"
 // the cache and reads a dozen new tokens gives a speed that says nothing about the node.
 const minPromptForSpeed = 64
 
+// minGenForSpeed is the fewest written tokens whose speed is kept. A word or two says nothing about the node.
+const minGenForSpeed = 8
+
+// genSpeed is the writing speed in tokens a second, 0 when too little was written to tell. n counts every token
+// (thinking, answer and tool calls) and secs runs from the first of them, so n tokens span n-1 steps.
+func genSpeed(n int, secs float64) float64 {
+	if n < minGenForSpeed || secs <= 0 {
+		return 0
+	}
+	return math.Round(10*float64(n-1)/secs) / 10
+}
+
 // chatStreamOpts is what readChatStream needs to know about the request it reads the answer of.
 type chatStreamOpts struct {
 	model       string
@@ -1295,9 +1307,10 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	cacheSource := "not reported"
 	var text strings.Builder
 	var calls []WireToolCall
-	var firstTok, firstAny time.Time // first answer text; first token of any kind (the wait the person sees)
-	reasonN, thinkCut := 0, false    // thinking chunks seen (about one token each); budget spent
-	var think strings.Builder        // the thinking text, kept with the answer (capped)
+	var firstAny time.Time        // first token of any kind (the wait the person sees)
+	genN, genMS := 0, 0.0         // llama-server's own count and time of what it wrote
+	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
+	var think strings.Builder     // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
 	done := false // the server said [DONE]
 	sc := bufio.NewScanner(body)
@@ -1348,6 +1361,8 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				CacheN    int     `json:"cache_n"`
 				PromptN   int     `json:"prompt_n"`
 				PromptTPS float64 `json:"prompt_per_second"`
+				GenN      int     `json:"predicted_n"`
+				GenMS     float64 `json:"predicted_ms"`
 			} `json:"timings"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
@@ -1393,9 +1408,6 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				}
 			}
 			if c.Delta.Content != nil && *c.Delta.Content != "" {
-				if firstTok.IsZero() {
-					firstTok = time.Now()
-				}
 				text.WriteString(*c.Delta.Content)
 				emit(false, *c.Delta.Content)
 			}
@@ -1423,6 +1435,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 		if t := chunk.Timings; t != nil && t.PromptN >= minPromptForSpeed && t.PromptTPS > 0 {
 			out.PromptTPS = math.Round(t.PromptTPS*10) / 10
+		}
+		if t := chunk.Timings; t != nil && t.GenN > 0 {
+			genN, genMS = t.GenN, t.GenMS
 		}
 		if t := chunk.Timings; t != nil && t.CacheN > 0 {
 			out.CachedTokens, cacheSource = t.CacheN, "timings"
@@ -1476,12 +1491,11 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	if !firstAny.IsZero() && !o.start.IsZero() {
 		out.FirstTokenMS = max(1, int(firstAny.Sub(o.start).Milliseconds()))
 	}
-	if !firstTok.IsZero() && out.OutputTokens > 1 {
-		if d := time.Since(firstTok).Seconds(); d > 0 {
-			out.TokensPerSec = float64(int(10*float64(out.OutputTokens-1)/d)) / 10
-		}
-	} else if d := time.Since(o.start).Seconds(); d > 0 && out.OutputTokens > 0 {
-		out.TokensPerSec = float64(int(10*float64(out.OutputTokens)/d)) / 10
+	switch {
+	case genN > 0:
+		out.TokensPerSec = genSpeed(genN, genMS/1000)
+	case !firstAny.IsZero():
+		out.TokensPerSec = genSpeed(out.OutputTokens, time.Since(firstAny).Seconds())
 	}
 	return out, nil
 }

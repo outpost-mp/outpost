@@ -135,7 +135,10 @@ func withAutoContinue(infer inferFn, ctxTok, maxOut int, note *string) inferFn {
 			joined.OutputTokens += more.OutputTokens
 			joined.Reasoning = strings.TrimSpace(joined.Reasoning + "\n\n" + more.Reasoning)
 			joined.ThinkSecs += more.ThinkSecs
-			joined.TokensPerSec, joined.Model = more.TokensPerSec, more.Model
+			joined.Model = more.Model
+			if more.TokensPerSec > 0 { // a last piece of a few words has none
+				joined.TokensPerSec = more.TokensPerSec
+			}
 			out = &joined
 			rounds++
 		}

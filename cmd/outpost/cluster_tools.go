@@ -71,6 +71,8 @@ type clusterTools struct {
 	skills    *skillTools     // skills_chat.go; nil when skills are off
 	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
 	ssh       bool            // ssh_chat.go, http_apis_chat.go: this answer may run commands on saved SSH servers and call saved web APIs (an admin's own plain chat)
+	held      bool            // chat_slow.go: the cluster tools are held back behind more_tools
+	opened    []agentTool     // what more_tools brought, until the next request takes it
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
@@ -203,8 +205,13 @@ func (ct *clusterTools) names() []string {
 
 func (ct *clusterTools) tools() []agentTool {
 	var out []agentTool
-	for _, n := range ct.names() {
-		out = append(out, clusterToolDefs[n])
+	if !ct.held {
+		for _, n := range ct.names() {
+			out = append(out, clusterToolDefs[n])
+		}
+	}
+	if ct.holding() {
+		out = append(out, ct.moreToolsDef())
 	}
 	if ct.conn != nil {
 		out = append(out, ct.conn.defs...)
@@ -214,14 +221,17 @@ func (ct *clusterTools) tools() []agentTool {
 }
 
 func (ct *clusterTools) has(name string) bool {
-	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name) || ct.recall.has(name)
+	return name == toolMoreTools || slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name) || ct.recall.has(name)
 }
+
+// clusterText is the part of system about the cluster tools themselves.
+func (ct *clusterTools) clusterText() string { return clusterSystem + ct.sshSystem() + ct.apiSystem() }
 
 // system is the text added to the system message for these tools.
 func (ct *clusterTools) system() string {
 	s := ""
-	if !ct.noCluster {
-		s = clusterSystem + ct.sshSystem() + ct.apiSystem()
+	if !ct.noCluster && !ct.held {
+		s = ct.clusterText()
 	}
 	s += ct.recall.system()
 	s += ct.skills.system()
@@ -265,6 +275,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if ct.skills.has(call.Name) {
 		return clipTool(ct.skills.run(ctx, ct, call.Name, args), capChars, "ask for something narrower")
+	}
+	if call.Name == toolMoreTools {
+		return ct.openMore() // Outpost's own text, which must arrive whole
 	}
 	if call.Name == connAllTools {
 		ct.note("Listed all connector tools")
