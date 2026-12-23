@@ -1,0 +1,244 @@
+lang: go
+kind: change
+level: normal
+needs: go
+=== prompt
+Add a CSV export to this expense tracker: `go run . export` writes all expenses to standard output as CSV with the header date,category,amount,note, and `go run . export --month 2026-02` only those of that month. Amounts have two decimals. Expenses are sorted by date, and those of the same day keep the order in the file. A month that is not in the form YYYY-MM prints an error to stderr and exits with code 1. Put the export in its own file with its own tests, and mention it in the README.
+=== seed go.mod
+module expenses
+
+go 1.21
+=== seed store.go
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+// Expense is one entry. Cents avoids rounding trouble.
+type Expense struct {
+	Date     string `json:"date"` // YYYY-MM-DD
+	Category string `json:"category"`
+	Cents    int64  `json:"cents"`
+	Note     string `json:"note,omitempty"`
+}
+
+func loadExpenses(path string) ([]Expense, error) {
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Expense
+	return out, json.Unmarshal(b, &out)
+}
+=== seed main.go
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+const usage = "usage: expenses total"
+
+func dataFile() string {
+	if p := os.Getenv("EXPENSES_FILE"); p != "" {
+		return p
+	}
+	return "expenses.json"
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf(usage)
+	}
+	list, err := loadExpenses(dataFile())
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "total":
+		fmt.Println(formatCents(total(list)))
+		return nil
+	}
+	return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+}
+
+func total(list []Expense) (sum int64) {
+	for _, e := range list {
+		sum += e.Cents
+	}
+	return sum
+}
+
+func formatCents(c int64) string {
+	sign := ""
+	if c < 0 {
+		sign, c = "-", -c
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, c/100, c%100)
+}
+=== seed main_test.go
+package main
+
+import "testing"
+
+func TestFormatCents(t *testing.T) {
+	for c, w := range map[int64]string{0: "0.00", 5: "0.05", 1234: "12.34", -50: "-0.50"} {
+		if g := formatCents(c); g != w {
+			t.Errorf("%d: %s, want %s", c, g, w)
+		}
+	}
+}
+=== seed README.md
+# Expenses
+
+`go run . total` prints the total of `expenses.json` (or the file in EXPENSES_FILE).
+=== solution export.go
+package main
+
+import (
+	"encoding/csv"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+)
+
+func exportCSV(w io.Writer, list []Expense, month string) error {
+	if month != "" {
+		if _, err := time.Parse("2006-01", month); err != nil || len(month) != 7 {
+			return fmt.Errorf("bad month %q: use YYYY-MM", month)
+		}
+	}
+	list = append([]Expense(nil), list...)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Date < list[j].Date })
+	c := csv.NewWriter(w)
+	_ = c.Write([]string{"date", "category", "amount", "note"})
+	for _, e := range list {
+		if month == "" || strings.HasPrefix(e.Date, month+"-") {
+			_ = c.Write([]string{e.Date, e.Category, formatCents(e.Cents), e.Note})
+		}
+	}
+	c.Flush()
+	return c.Error()
+}
+=== solution export_test.go
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestExport(t *testing.T) {
+	var b strings.Builder
+	if err := exportCSV(&b, []Expense{{Date: "2026-01-01", Category: "x", Cents: 5}}, ""); err != nil || !strings.Contains(b.String(), "2026-01-01,x,0.05,") {
+		t.Fatal(b.String(), err)
+	}
+}
+=== solution main.go
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+)
+
+const usage = "usage: expenses total | export [--month YYYY-MM]"
+
+func dataFile() string {
+	if p := os.Getenv("EXPENSES_FILE"); p != "" {
+		return p
+	}
+	return "expenses.json"
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	list, err := loadExpenses(dataFile())
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "total":
+		fmt.Println(formatCents(total(list)))
+		return nil
+	case "export":
+		f := flag.NewFlagSet("export", flag.ContinueOnError)
+		month := f.String("month", "", "only this month")
+		if err := f.Parse(args[1:]); err != nil {
+			return err
+		}
+		return exportCSV(os.Stdout, list, *month)
+	}
+	return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+}
+
+func total(list []Expense) (sum int64) {
+	for _, e := range list {
+		sum += e.Cents
+	}
+	return sum
+}
+
+func formatCents(c int64) string {
+	sign := ""
+	if c < 0 {
+		sign, c = "-", -c
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, c/100, c%100)
+}
+=== solution README.md
+`go run . total` prints the total. `go run . export --month 2026-02` writes CSV.
+=== check
+D = [{"date": "2026-02-03", "category": "food", "cents": 1250, "note": "lunch, with Sam"}, {"date": "2026-01-31", "category": "rent", "cents": 90000}, {"date": "2026-02-03", "category": "bus", "cents": 5, "note": 'the "7"'}]
+def ex(*a, **kw):
+    write("g.json", json.dumps(D))
+    return gorun(*a, env={"EXPENSES_FILE": "g.json"}, **kw)
+@case("export everything, sorted")
+def _():
+    out = ex("export").replace("\r", "")
+    assert out == 'date,category,amount,note\n2026-01-31,rent,900.00,\n2026-02-03,food,12.50,"lunch, with Sam"\n2026-02-03,bus,0.05,"the ""7"""\n', out
+@case("one month")
+def _():
+    assert ex("export", "--month", "2026-01").replace("\r", "").splitlines()[1:] == ["2026-01-31,rent,900.00,"]
+    assert ex("export", "--month", "2025-12").strip() == "date,category,amount,note"
+@case("bad months")
+def _():
+    for m in ("2026", "2026-13", "feb", "2026-1"):
+        code, out, err = ex("export", "--month", m, ok=False)
+        assert code == 1 and err.strip(), (m, code, out)
+@case("total still works")
+def _(): assert ex("total").strip() == "912.55"
+@case("own file, own tests, all pass")
+def _():
+    new = [f for f in files() if f.endswith(".go") and f not in ("main.go", "store.go", "main_test.go")]
+    assert any(not f.endswith("_test.go") for f in new) and any(f.endswith("_test.go") for f in new), new
+    assert "TestFormatCents" in "".join(read(f) for f in files() if f.endswith("_test.go")), "the old test is gone"
+    run("go", "test", "./...", timeout=180, env={"GOTOOLCHAIN": "local"})
+@case("README mentions it")
+def _(): assert "export" in read("README.md") and "total" in read("README.md")

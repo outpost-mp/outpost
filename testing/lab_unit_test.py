@@ -2,7 +2,9 @@
 
     python3 testing/lab_unit_test.py
 """
+import contextlib
 import http.server
+import io
 import json
 import os
 import shutil
@@ -15,14 +17,20 @@ import types
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "task_grade"))
 import bench_history
+import grade_tasks
 import lab_bench
 import lab_install
 import lab_pool
 import lab_soak
 import lab_update
+import runner
+import selftest
+import tasks as taskset
 from lab_checks import live_util
 from lab_tls import PinnedContext
 
@@ -372,6 +380,40 @@ class SoakJudging(unittest.TestCase):
             with open(p, "w") as f:
                 f.write('{"at": 1}\n{"at": 2, "cou')
             self.assertEqual(lab_soak.load_state(p), [{"at": 1}])
+
+
+class TaskGrades(unittest.TestCase):
+    REC = {"task": "a", "kind": "new", "lang": "go", "level": "easy", "status": "done", "tests": "passed", "subtasks": 2, "passed": 3, "cases": 4, "minutes": 5.0}
+
+    def test_every_check_passes_on_its_right_answer_and_fails_on_the_start(self):
+        self.assertGreaterEqual(len(taskset.load()), 30)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = selftest.main([])
+        self.assertEqual(code, 0, out.getvalue())
+
+    def test_verdict(self):
+        for change, want in (({"passed": 4}, "right"), ({}, "wrong, own tests pass"), ({"tests": "failing"}, "wrong, own tests fail"), ({"tests": ""}, "wrong, not tested"),
+                             ({"status": "failed"}, "not finished"), ({"status": "failed", "subtasks": 0}, "no plan"), ({"status": "timed out"}, "too slow")):
+            self.assertEqual(runner.verdict({**self.REC, **change}), want)
+
+    def test_a_lost_run_keeps_the_earlier_score_and_leaves_the_summary(self):
+        lost = {"task": "a", "class": "not scored", "why": "gone"}
+        good = {**self.REC, "class": "right", "passed": 4}
+        self.assertEqual(grade_tasks.latest([good, lost])["a"], good)
+        s = "\n".join(runner.summary([good, {**lost, "task": "b"}]))
+        self.assertIn("1 of 1 tasks right (100%)", s)
+        self.assertIn("not scored: b (gone)", s)
+
+    def test_seconds_reads_go_times(self):
+        self.assertEqual(runner.seconds("2026-01-02T03:04:05.123456789Z", "2026-01-02T03:05:06Z"), 61)
+        self.assertIsNone(runner.seconds("", "2026-01-02T03:05:06Z"))
+
+    def test_starting_files_are_sent_as_one_zip(self):
+        body, ctype = runner.multipart({"prompt": "x"}, taskset.zip_files({"a/b.txt": "hi"}))
+        self.assertIn(b'name="payload"\r\n\r\n{"prompt": "x"}', body)
+        self.assertTrue(body.rstrip().endswith(ctype.split("boundary=")[1].encode() + b"--"))
+        z = body[body.index(b"PK\x03\x04"):]
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(z)).read("a/b.txt"), b"hi")
 
 
 if __name__ == "__main__":

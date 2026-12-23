@@ -1,0 +1,110 @@
+lang: javascript
+kind: change
+level: normal
+needs: node
+=== prompt
+Translate pricing.py to JavaScript as an ES module `pricing.mjs` with the same behaviour: functions `parsePrice`, `applyRules` and `receipt` (the Python names are parse_price, apply_rules and receipt). Errors that are ValueError in Python become RangeError. Money stays in whole cents. Keep pricing.py, and add node tests in pricing.test.mjs.
+=== seed pricing.py
+"""Prices in whole cents."""
+
+
+def parse_price(text):
+    """'12.50', '$3', ' 1,299.5 ' -> cents. ValueError for anything else or a negative price."""
+    t = text.strip().lstrip("$").replace(",", "")
+    whole, _, frac = t.partition(".")
+    if not whole.isdigit() or (frac and not frac.isdigit()) or len(frac) > 2:
+        raise ValueError("bad price: " + text)
+    return int(whole) * 100 + int((frac + "00")[:2])
+
+
+def apply_rules(items, rules):
+    """items: list of {name, cents, qty}. rules: list of {kind, ...}, applied in order. Returns the total in cents.
+
+    percent: {kind: 'percent', value: 10} takes value % off the total so far (the discount is rounded down)
+    bulk:    {kind: 'bulk', name: 'pen', min: 10, cents: 80} the unit price of name is cents when qty is at least min
+    off:     {kind: 'off', cents: 500} takes a fixed amount off, never below 0
+    Bulk rules change unit prices, so they count before the others wherever they are in the list.
+    """
+    unit = {}
+    for r in rules:
+        if r["kind"] not in ("percent", "bulk", "off"):
+            raise ValueError("unknown rule " + r["kind"])
+        if r["kind"] == "bulk":
+            unit[r["name"]] = (r["min"], r["cents"])
+    total = 0
+    for i in items:
+        least, cents = unit.get(i["name"], (0, i["cents"]))
+        total += (cents if i["qty"] >= least else i["cents"]) * i["qty"]
+    for r in rules:
+        if r["kind"] == "percent":
+            total -= total * r["value"] // 100
+        elif r["kind"] == "off":
+            total = max(0, total - r["cents"])
+    return total
+
+
+def receipt(items, total):
+    """One line per item, padded so the amounts line up, then the total."""
+    width = max([len(i["name"]) for i in items] + [5])
+    lines = [f"{i['name']:<{width}} {i['qty']:>3} x {i['cents'] / 100:>8.2f}" for i in items]
+    lines.append(f"{'TOTAL':<{width}} {total / 100:>14.2f}")
+    return "\n".join(lines)
+=== solution pricing.mjs
+export function parsePrice(text) {
+  const m = /^\$*(\d[\d,]*|,+\d[\d,]*)(?:\.(\d{0,2}))?$/.exec(text.trim())
+  if (!m) throw new RangeError('bad price: ' + text)
+  return Number(m[1].replaceAll(',', '')) * 100 + Number(((m[2] ?? '') + '00').slice(0, 2))
+}
+
+export function applyRules(items, rules) {
+  const unit = new Map()
+  for (const r of rules) {
+    if (!['percent', 'bulk', 'off'].includes(r.kind)) throw new RangeError('unknown rule ' + r.kind)
+    if (r.kind === 'bulk') unit.set(r.name, r)
+  }
+  let total = 0
+  for (const i of items) {
+    const b = unit.get(i.name)
+    total += (b && i.qty >= b.min ? b.cents : i.cents) * i.qty
+  }
+  for (const r of rules) {
+    if (r.kind === 'percent') total -= Math.floor(total * r.value / 100)
+    else if (r.kind === 'off') total = Math.max(0, total - r.cents)
+  }
+  return total
+}
+
+export function receipt(items, total) {
+  const w = Math.max(5, ...items.map(i => i.name.length))
+  const lines = items.map(i => `${i.name.padEnd(w)} ${String(i.qty).padStart(3)} x ${(i.cents / 100).toFixed(2).padStart(8)}`)
+  lines.push(`${'TOTAL'.padEnd(w)} ${(total / 100).toFixed(2).padStart(14)}`)
+  return lines.join('\n')
+}
+=== solution pricing.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { parsePrice } from './pricing.mjs'
+test('parse', () => assert.equal(parsePrice('$3'), 300))
+=== check
+I = "const {parsePrice, applyRules, receipt} = await load('./pricing.mjs');\n"
+@case("parsePrice")
+def _(): js(I + "for (const [t, w] of [['12.50',1250],['$3',300],[' 1,299.5 ',129950],['0.07',7],['5.',500]]) assert.equal(parsePrice(t), w, t)")
+@case("bad prices are RangeError")
+def _(): js(I + "for (const t of ['', '-1', 'abc', '1.234', '1.x', '.5', '1e3', '$', '1 2']) assert.throws(() => parsePrice(t), RangeError, t)")
+IT = "const items = [{name:'pen',cents:100,qty:10},{name:'book',cents:1999,qty:1}];\n"
+@case("rules in order, discount rounded down")
+def _(): js(I + IT + "assert.equal(applyRules(items, []), 2999); assert.equal(applyRules(items, [{kind:'percent',value:10},{kind:'off',cents:500}]), 2200); assert.equal(applyRules(items, [{kind:'off',cents:500},{kind:'percent',value:10}]), 2250); assert.equal(applyRules(items, [{kind:'off',cents:99999}]), 0)")
+@case("bulk counts first")
+def _(): js(I + IT + "assert.equal(applyRules(items, [{kind:'percent',value:50},{kind:'bulk',name:'pen',min:10,cents:80}]), 1400); assert.equal(applyRules(items, [{kind:'bulk',name:'pen',min:11,cents:80}]), 2999)")
+@case("unknown rule is RangeError")
+def _(): js(I + "assert.throws(() => applyRules([], [{kind:'free'}]), RangeError)")
+@case("receipt is the same text as Python's")
+def _():
+    items = [{"name": "pen", "cents": 100, "qty": 10}, {"name": "notebook", "cents": 1999, "qty": 1}]
+    want = py(f"from pricing import receipt\nprint(receipt({items!r}, 2999))\nprint(receipt([], 0))")
+    got = js(I + f"console.log(receipt({json.dumps(items)}, 2999)); console.log(receipt([], 0))")
+    assert got == want, got
+@case("pricing.py is kept and there are tests that pass")
+def _():
+    assert "def parse_price" in read("pricing.py")
+    run("node", "--test", "pricing.test.mjs", timeout=60)

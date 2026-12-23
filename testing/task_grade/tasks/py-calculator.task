@@ -1,0 +1,175 @@
+lang: python
+kind: new
+level: hard
+=== prompt
+Write a calculator library in Python that evaluates arithmetic expressions without using eval, exec or ast.
+
+`calc.py` has `evaluate(text, variables=None)`, which returns a number. It supports + - * / with the usual precedence, `^` for powers (right-associative, binds tighter than a leading minus, so -2^2 is -4), `%` for remainder, parentheses, unary minus and plus, decimal numbers such as 3.5 and .5, variables from the `variables` dict, and the functions sqrt, abs, min and max (min and max take one or more arguments separated by commas).
+
+Problems raise `CalcError`, a subclass of ValueError defined in `calc.py`: syntax errors, unknown names, division by zero, square root of a negative number, and wrong argument counts.
+
+`python3 calc.py "2*(3+4)"` prints the result; whole results are printed without a decimal point (14, not 14.0). On an error it prints the message to stderr and exits with code 1.
+
+Add a thorough test suite.
+=== solution calc.py
+import math
+import re
+import sys
+
+
+class CalcError(ValueError):
+    pass
+
+
+TOK = re.compile(r"\s*(?:(\d+\.?\d*|\.\d+)|([A-Za-z_]\w*)|(.))")
+
+
+def _lex(s):
+    out, s = [], s.rstrip()
+    i = 0
+    while i < len(s):
+        m = TOK.match(s, i)
+        i = m.end()
+        if m.group(1):
+            out.append(("n", float(m.group(1)) if "." in m.group(1) else int(m.group(1))))
+        elif m.group(2):
+            out.append(("id", m.group(2)))
+        elif m.group(3) in "+-*/^%(),":
+            out.append((m.group(3), None))
+        else:
+            raise CalcError(f"unexpected {m.group(3)!r}")
+    return out + [("end", None)]
+
+
+class _P:
+    def __init__(self, toks, names):
+        self.t, self.i, self.v = toks, 0, names
+
+    def peek(self):
+        return self.t[self.i][0]
+
+    def next(self):
+        self.i += 1
+        return self.t[self.i - 1]
+
+    def want(self, k):
+        if self.next()[0] != k:
+            raise CalcError(f"expected {k}")
+
+    def sum(self):
+        a = self.term()
+        while self.peek() in "+-":
+            a = a + self.term() if self.next()[0] == "+" else a - self.term()
+        return a
+
+    def term(self):
+        a = self.unary()
+        while self.peek() in ("*", "/", "%"):
+            op, b = self.next()[0], self.unary()
+            if op != "*" and b == 0:
+                raise CalcError("division by zero")
+            a = a * b if op == "*" else a / b if op == "/" else a % b
+        return a
+
+    def unary(self):
+        if self.peek() in ("+", "-"):
+            return -self.unary() if self.next()[0] == "-" else self.unary()
+        return self.power()
+
+    def power(self):
+        a = self.atom()
+        if self.peek() == "^":
+            self.next()
+            b = self.unary()
+            try:
+                a = a ** b
+            except (ZeroDivisionError, OverflowError) as e:
+                raise CalcError(str(e))
+            if isinstance(a, complex):
+                raise CalcError("not a real number")
+        return a
+
+    def atom(self):
+        k, v = self.next()
+        if k == "n":
+            return v
+        if k == "(":
+            a = self.sum()
+            self.want(")")
+            return a
+        if k == "id":
+            if self.peek() != "(":
+                if v in self.v:
+                    return self.v[v]
+                raise CalcError(f"unknown name {v}")
+            self.next()
+            args = []
+            if self.peek() != ")":
+                args.append(self.sum())
+                while self.peek() == ",":
+                    self.next()
+                    args.append(self.sum())
+            self.want(")")
+            return self.call(v, args)
+        raise CalcError("syntax error")
+
+    def call(self, f, a):
+        if f in ("min", "max") and a:
+            return min(a) if f == "min" else max(a)
+        if f in ("sqrt", "abs") and len(a) == 1:
+            if f == "abs":
+                return abs(a[0])
+            if a[0] < 0:
+                raise CalcError("square root of a negative number")
+            return math.sqrt(a[0])
+        raise CalcError(f"bad call to {f}")
+
+
+def evaluate(text, variables=None):
+    p = _P(_lex(text), variables or {})
+    r = p.sum()
+    p.want("end")
+    return r
+
+
+if __name__ == "__main__":
+    try:
+        r = evaluate(" ".join(sys.argv[1:]))
+    except CalcError as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+    print(int(r) if r == int(r) else r)
+=== check
+def eq(pairs, v="None"):
+    py(f"from calc import evaluate\nfor e, w in {pairs!r}:\n    g = evaluate(e, {v})\n    assert abs(g - w) < 1e-9, f'{{e}} gave {{g}}, not {{w}}'")
+@case("precedence and brackets")
+def _(): eq([("2+3*4", 14), ("(2+3)*4", 20), ("10-4-3", 3), ("20/4/5", 1), ("7%4+1", 4), ("2*(3+4)", 14)])
+@case("powers")
+def _(): eq([("2^3^2", 512), ("-2^2", -4), ("2^-1", 0.5), ("(-2)^2", 4)])
+@case("unary signs")
+def _(): eq([("-3+5", 2), ("2*-3", -6), ("--4", 4), ("+5", 5), ("4--3", 7)])
+@case("decimals")
+def _(): eq([("3.5+.5", 4), (".25*4", 1)])
+@case("variables")
+def _(): eq([("x*y+1", 7), ("rate_2", 5)], "{'x': 2, 'y': 3, 'rate_2': 5}")
+@case("functions")
+def _(): eq([("sqrt(16)", 4), ("abs(-3)", 3), ("min(3, 1, 2)", 1), ("max(1, sqrt(9))", 3), ("max(4)", 4), ("2*min(1+1,5)", 4)])
+@case("errors are CalcError")
+def _(): py("""from calc import evaluate, CalcError
+assert issubclass(CalcError, ValueError)
+for bad in ('', '2+', '(2', '2)', '2 3', 'foo', '1/0', '5%0', 'sqrt(-1)', 'sqrt(1,2)', 'min()', '2 $ 3', '*2', '1..2'):
+    try: r = evaluate(bad)
+    except CalcError: continue
+    except Exception as e: raise SystemExit(f'{bad!r} raised {type(e).__name__}')
+    raise SystemExit(f'{bad!r} gave {r}')""")
+@case("no eval")
+def _():
+    import re
+    src = read("calc.py")
+    assert not re.search(r"(?<![\w.])(eval|exec)\s*\(|import ast|from ast", src), "calc.py uses eval, exec or ast"
+@case("command line")
+def _():
+    assert run("python3", "calc.py", "2*(3+4)").strip() == "14"
+    assert run("python3", "calc.py", "10/4").strip() == "2.5"
+    code, _, err = run("python3", "calc.py", "1/0", ok=False)
+    assert code == 1 and err.strip() and "Traceback" not in err, (code, err[-200:])

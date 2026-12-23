@@ -1,0 +1,73 @@
+lang: javascript
+kind: new
+level: hard
+needs: node
+=== prompt
+Write a CSV library for Node.js without dependencies (ES modules).
+
+`csv.js` exports
+- `parse(text, {header = false, delimiter = ','} = {})`: returns an array of rows (arrays of strings), or of objects keyed by the first row when `header` is true. Handle quoted fields with commas, line breaks and doubled quotes ("" is one quote), both \n and \r\n line ends, a UTF-8 byte order mark at the start, and a last line with or without a line break. Empty lines are skipped. A quoted field that is never closed throws an Error that names the line where it began.
+- `stringify(rows, {delimiter = ','} = {})`: takes arrays, or objects (then the first line is the header, from the keys of the first object), quotes only the fields that need it, writes null and undefined as empty, and ends every line with \n.
+
+`cli.js`: `node cli.js file.csv` prints the file as a JSON array of objects.
+
+Include tests with node:test and a package.json.
+=== solution package.json
+{"name": "csv", "type": "module", "scripts": {"test": "node --test"}}
+=== solution csv.js
+export function parse(text, { header = false, delimiter = ',' } = {}) {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+  const rows = []
+  let row = [], f = '', quoted = false, inQ = false, line = 1, began = 0
+  const endField = () => { row.push(f); f = ''; quoted = false }
+  const endRow = () => { const blank = row.length === 0 && f === '' && !quoted; if (!blank) { endField(); rows.push(row) } row = [] }
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '\n') line++
+    if (inQ) {
+      if (c === '"' && text[i + 1] === '"') { f += '"'; i++ } else if (c === '"') inQ = false
+      else f += c
+    } else if (c === '"' && f === '') { inQ = quoted = true; began = line } else if (c === delimiter) endField()
+    else if (c === '\n') endRow()
+    else if (c === '\r' && text[i + 1] === '\n') continue
+    else f += c
+  }
+  if (inQ) throw new Error(`unclosed quote on line ${began}`)
+  endRow()
+  if (!header) return rows
+  const [h = [], ...rest] = rows
+  return rest.map(r => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ''])))
+}
+
+export function stringify(rows, { delimiter = ',' } = {}) {
+  if (!rows.length) return ''
+  if (!Array.isArray(rows[0])) { const h = Object.keys(rows[0]); rows = [h, ...rows.map(o => h.map(k => o[k]))] }
+  const q = v => { const s = v == null ? '' : String(v); return s.includes(delimiter) || /["\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s }
+  return rows.map(r => r.map(q).join(delimiter) + '\n').join('')
+}
+=== solution cli.js
+import { readFileSync } from 'node:fs'
+import { parse } from './csv.js'
+console.log(JSON.stringify(parse(readFileSync(process.argv[2], 'utf8'), { header: true }), null, 2))
+=== check
+I = "const {parse, stringify} = await load('./csv.js');\nconst eq = assert.deepEqual;\n"
+@case("simple rows")
+def _(): js(I + r"eq(parse('a,b\n1,2\n'), [['a','b'],['1','2']]); eq(parse('a,b\r\n1,2'), [['a','b'],['1','2']])")
+@case("quotes, commas, line breaks")
+def _(): js(I + r'''eq(parse('"a, b","say ""hi""","two\nlines"\nx,y,z'), [['a, b','say "hi"','two\nlines'],['x','y','z']])''')
+@case("empty fields and lines")
+def _(): js(I + r'''eq(parse('a,,\n\n,b,""\n'), [['a','',''],['','b','']])''')
+@case("header, byte order mark, delimiter")
+def _(): js(I + r"eq(parse('\ufeffid;n\n1;x\n', {header: true, delimiter: ';'}).map(o => ({...o})), [{id:'1', n:'x'}])")
+@case("unclosed quote names the line")
+def _(): js(I + r'''assert.throws(() => parse('a,b\nc,d\n"e,f\ng'), e => e instanceof Error && /3/.test(e.message))''')
+@case("stringify arrays")
+def _(): js(I + r'''assert.equal(stringify([['a','b,c'],['say "x"',null],['l\nm',undefined],[1,true]]), 'a,"b,c"\n"say ""x""",\n"l\nm",\n1,true\n')''')
+@case("stringify objects")
+def _(): js(I + r"assert.equal(stringify([{a:1,b:2},{b:4,a:3}]), 'a,b\n1,2\n3,4\n')")
+@case("round trip")
+def _(): js(I + r'''const r = [['x','"',',','\n'],['','a"b','\r\n','é']]; eq(parse(stringify(r)), r)''')
+@case("command line")
+def _():
+    write("t.csv", 'id,name\n1,"A, B"\n')
+    assert json.loads(run("node", "cli.js", "t.csv")) == [{"id": "1", "name": "A, B"}]

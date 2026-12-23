@@ -1,0 +1,164 @@
+lang: python
+kind: fix
+level: normal
+=== prompt
+Customers report wrong totals in this shopping cart. Find and fix the bugs:
+
+1. A "10% off" code applied twice takes 20% off; a code must only count once.
+2. Removing one of three identical items removes all three.
+3. Shipping should be free from exactly 50.00 upward, but an order of exactly 50.00 still pays shipping.
+4. The total is sometimes off by a cent, for example 3 items at 0.10 with the 10% code should be 0.27 plus shipping.
+
+Keep the public functions and their arguments as they are, and add tests for each bug.
+=== seed cart.py
+"""A shopping cart. Money is in units of currency, as floats; results are rounded to cents."""
+
+SHIPPING = 4.99
+FREE_SHIPPING_FROM = 50.00
+CODES = {"SAVE10": 0.10, "SAVE25": 0.25}
+
+
+class Cart:
+    def __init__(self):
+        self.items = {}  # name -> [price, quantity]
+        self.codes = []
+
+    def add(self, name, price, quantity=1):
+        if name in self.items:
+            self.items[name][1] += quantity
+        else:
+            self.items[name] = [price, quantity]
+
+    def remove(self, name, quantity=1):
+        if name not in self.items:
+            raise KeyError(name)
+        del self.items[name]
+
+    def apply_code(self, code):
+        """Adds a discount code. Different codes add up."""
+        if code not in CODES:
+            raise ValueError("unknown code " + code)
+        self.codes.append(code)
+
+    def subtotal(self):
+        return sum(p * q for p, q in self.items.values())
+
+    def discount(self):
+        return self.subtotal() * sum(CODES[c] for c in self.codes)
+
+    def shipping(self):
+        """Free from FREE_SHIPPING_FROM after discount; an empty cart ships nothing."""
+        if not self.items:
+            return 0.0
+        return 0.0 if self.subtotal() - self.discount() > FREE_SHIPPING_FROM else SHIPPING
+
+    def total(self):
+        return int((self.subtotal() - self.discount() + self.shipping()) * 100) / 100
+=== seed test_cart.py
+import unittest
+
+from cart import Cart
+
+
+class CartTest(unittest.TestCase):
+    def test_simple(self):
+        c = Cart()
+        c.add("book", 60.0)
+        self.assertEqual(c.total(), 60.0)
+
+    def test_unknown_code(self):
+        with self.assertRaises(ValueError):
+            Cart().apply_code("NOPE")
+
+
+if __name__ == "__main__":
+    unittest.main()
+=== seed README.md
+# Cart
+
+A small shopping cart. Tests: `python3 -m unittest`.
+=== solution cart.py
+SHIPPING = 4.99
+FREE_SHIPPING_FROM = 50.00
+CODES = {"SAVE10": 0.10, "SAVE25": 0.25}
+
+
+class Cart:
+    def __init__(self):
+        self.items = {}
+        self.codes = []
+
+    def add(self, name, price, quantity=1):
+        if name in self.items:
+            self.items[name][1] += quantity
+        else:
+            self.items[name] = [price, quantity]
+
+    def remove(self, name, quantity=1):
+        if name not in self.items:
+            raise KeyError(name)
+        self.items[name][1] -= quantity
+        if self.items[name][1] <= 0:
+            del self.items[name]
+
+    def apply_code(self, code):
+        if code not in CODES:
+            raise ValueError("unknown code " + code)
+        if code not in self.codes:
+            self.codes.append(code)
+
+    def subtotal(self):
+        return round(sum(p * q for p, q in self.items.values()), 2)
+
+    def discount(self):
+        return round(self.subtotal() * sum(CODES[c] for c in self.codes), 2)
+
+    def shipping(self):
+        if not self.items:
+            return 0.0
+        return 0.0 if round(self.subtotal() - self.discount(), 2) >= FREE_SHIPPING_FROM else SHIPPING
+
+    def total(self):
+        return round(self.subtotal() - self.discount() + self.shipping(), 2)
+=== solution test_cart.py
+import unittest
+
+from cart import Cart
+
+
+class CartTest(unittest.TestCase):
+    def test_code_once(self):
+        c = Cart()
+        c.add("a", 100.0)
+        c.apply_code("SAVE10")
+        c.apply_code("SAVE10")
+        self.assertEqual(c.total(), 90.0)
+
+    def test_remove_one(self):
+        c = Cart()
+        c.add("a", 1.0, 3)
+        c.remove("a")
+        self.assertEqual(c.items["a"][1], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+=== check
+I = "from cart import Cart\nc = Cart()\ndef eq(g, w): assert abs(g - w) < 1e-9, f'{g} instead of {w}'\n"
+@case("a code counts once")
+def _(): py(I + "c.add('a', 100.0); c.apply_code('SAVE10'); c.apply_code('SAVE10'); eq(c.total(), 90)")
+@case("different codes still add up")
+def _(): py(I + "c.add('a', 100.0); c.apply_code('SAVE10'); c.apply_code('SAVE25'); eq(c.total(), 65)")
+@case("remove takes one")
+def _(): py(I + "c.add('a', 20.0, 3); c.remove('a'); eq(c.subtotal(), 40); c.remove('a', 2); eq(c.total(), 0)")
+@case("removing an unknown item still fails")
+def _(): py(I + "try: c.remove('x')\nexcept KeyError: pass\nelse: raise SystemExit('no KeyError')")
+@case("free shipping from exactly 50")
+def _(): py(I + "c.add('a', 50.0); eq(c.total(), 50)\nd = Cart(); d.add('a', 49.99); eq(d.total(), 54.98)")
+@case("cents")
+def _(): py(I + "c.add('a', 0.10, 3); c.apply_code('SAVE10'); eq(c.total(), 5.26)\nd = Cart(); d.add('a', 19.99, 3); eq(d.total(), 59.97)\ne = Cart(); e.add('a', 1.15); eq(e.total(), 6.14)")
+@case("tests were added and pass")
+def _():
+    tests = [f for f in files() if f.rsplit("/", 1)[-1].startswith("test") and f.endswith(".py")]
+    assert sum(read(f).count("def test") for f in tests) >= 4 or "test_code_once" in read("test_cart.py"), "fewer than 4 tests"
+    for f in tests: run("python3", "-m", "unittest", f[:-3].replace("/", "."))

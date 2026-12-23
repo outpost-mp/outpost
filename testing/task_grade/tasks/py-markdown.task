@@ -1,0 +1,127 @@
+lang: python
+kind: new
+level: hard
+=== prompt
+Write a tiny Markdown to HTML converter in Python, standard library only: `md.py` with a function `to_html(text)`, and `python3 md.py FILE` which prints the HTML.
+
+Support:
+- `#` to `######` headings
+- paragraphs (lines next to each other belong to one paragraph and are joined with a newline or a space)
+- `- ` bullet lists and `1. ` numbered lists (no nesting)
+- **bold**, *italic*, `code` and [text](url) links inside headings, paragraphs and list items
+- fenced code blocks with three backticks, as `<pre><code>...</code></pre>`, where nothing inside is formatted
+
+All text is HTML-escaped (`<`, `>` and `&`), including inside code. Nothing between backticks is formatted. A link whose address starts with `javascript:` must not become a link.
+
+Example: `# Hi *you*` becomes `<h1>Hi <em>you</em></h1>`, bold uses `<strong>`, lists use `<ul>`/`<ol>` with `<li>`.
+
+Write tests too.
+=== solution md.py
+import html
+import re
+import sys
+
+
+def _inline(s):
+    out = []
+    for i, part in enumerate(re.split(r"`([^`]+)`", s)):
+        e = html.escape(part, quote=True).replace("&#x27;", "'")
+        if i % 2:
+            out.append(f"<code>{e}</code>")
+            continue
+
+        def link(m):
+            if re.match(r"\s*javascript:", m.group(2), re.I):
+                return m.group(1)
+            return f'<a href="{m.group(2)}">{m.group(1)}</a>'
+        e = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link, e)
+        e = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", e)
+        out.append(re.sub(r"\*(.+?)\*", r"<em>\1</em>", e))
+    return "".join(out)
+
+
+def to_html(text):
+    out, para, items, kind = [], [], [], None
+
+    def flush():
+        nonlocal kind
+        if para:
+            out.append("<p>" + _inline("\n".join(para)) + "</p>")
+            para.clear()
+        if items:
+            out.append(f"<{kind}>" + "".join(f"<li>{_inline(i)}</li>" for i in items) + f"</{kind}>")
+            items.clear()
+        kind = None
+    lines, i = text.splitlines(), 0
+    while i < len(lines):
+        s = lines[i]
+        i += 1
+        if s.startswith("```"):
+            flush()
+            code = []
+            while i < len(lines) and not lines[i].startswith("```"):
+                code.append(lines[i])
+                i += 1
+            i += 1
+            out.append("<pre><code>" + html.escape("\n".join(code), quote=False) + "</code></pre>")
+            continue
+        h, b, n = re.match(r"(#{1,6})\s+(.*)", s), re.match(r"-\s+(.*)", s), re.match(r"\d+\.\s+(.*)", s)
+        if not s.strip():
+            flush()
+        elif h:
+            flush()
+            out.append(f"<h{len(h[1])}>{_inline(h[2].strip())}</h{len(h[1])}>")
+        elif b or n:
+            k = "ul" if b else "ol"
+            if kind != k:
+                flush()
+            kind = k
+            items.append((b or n)[1])
+        else:
+            if kind:
+                flush()
+            para.append(s)
+    flush()
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1], encoding="utf-8") as f:
+        print(to_html(f.read()))
+=== check
+def h(s):
+    write("in.md", s)
+    import re
+    out = run("python3", "md.py", "in.md")
+    return re.sub(r">[ \t]*\n\s*<", "><", out).strip()
+def eq(s, w):
+    g = h(s)
+    assert g == w, f"{s!r} gave {g!r}"
+@case("headings")
+def _(): eq("# Hi *you*", "<h1>Hi <em>you</em></h1>"); eq("### Three", "<h3>Three</h3>"); eq("###### Six", "<h6>Six</h6>")
+@case("paragraphs")
+def _():
+    g = h("one\ntwo\n\nthree").replace("one\ntwo", "one two")
+    assert g == "<p>one two</p><p>three</p>", g
+@case("bold, italic, code")
+def _(): eq("a **b** *c* `d`", "<p>a <strong>b</strong> <em>c</em> <code>d</code></p>")
+@case("lists")
+def _(): eq("- a\n- **b**", "<ul><li>a</li><li><strong>b</strong></li></ul>"); eq("1. x\n2. y", "<ol><li>x</li><li>y</li></ol>")
+@case("list then paragraph")
+def _(): eq("- a\n\ntext", "<ul><li>a</li></ul><p>text</p>")
+@case("links")
+def _(): eq("[site](https://example.com/a)", '<p><a href="https://example.com/a">site</a></p>')
+@case("escaping")
+def _():
+    g = h("a < b & c <script>x</script>")
+    assert "<script>" not in g and "a &lt; b &amp; c" in g, g
+@case("nothing is formatted between backticks")
+def _(): eq("`**x** <b>`", "<p><code>**x** &lt;b&gt;</code></p>")
+@case("fenced code")
+def _():
+    g = h("```\nif a < b:\n    # *no*\n```\nafter")
+    assert "<pre><code>if a &lt; b:\n    # *no*" in g and g.endswith("</code></pre><p>after</p>") and "<em>" not in g and "<h1>" not in g, g
+@case("no javascript links")
+def _():
+    g = h("[x](javascript:alert(1)) and [y](JavaScript:alert(2))")
+    assert "href=\"javascript" not in g.lower() and "href='javascript" not in g.lower(), g

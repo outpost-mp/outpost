@@ -1,0 +1,101 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+Write a Python package `settings` that loads an app's configuration from several places, standard library only.
+
+`from settings import load, ConfigError`
+
+`load(defaults, path=None, env=None, prefix="APP_")` returns a new nested dict:
+1. it starts with `defaults` (a nested dict, which must not be changed);
+2. if `path` is given, that file is merged on top: `.json` or `.toml` by its extension. Nested tables are merged key by key, other values (lists too) replace the old value. A missing or broken file, or another extension, raises `ConfigError` with the path in the message;
+3. then variables from the dict `env` (default `os.environ`) that start with the prefix are applied. `APP_SERVER__PORT=9000` sets `["server"]["port"]`: names are lower-cased and a double underscore goes one level down. The text is converted to the type of the value it replaces: int, float, bool (true/false/1/0/yes/no, any case) or a list (split at commas, spaces trimmed); otherwise it stays text. Text that cannot be converted raises `ConfigError` naming the variable. Variables for keys that do not exist yet are added as text.
+
+Include tests.
+=== solution settings/__init__.py
+import copy
+import json
+import os
+import tomllib
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _merge(a, b):
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            _merge(a[k], v)
+        else:
+            a[k] = v
+
+
+def _convert(name, text, old):
+    try:
+        if isinstance(old, bool):
+            return {"true": True, "1": True, "yes": True, "false": False, "0": False, "no": False}[text.strip().lower()]
+        if isinstance(old, (int, float)):
+            return type(old)(text)
+    except (KeyError, ValueError):
+        raise ConfigError(f"{name}: cannot read {text!r} as {type(old).__name__}") from None
+    if isinstance(old, list):
+        return [p.strip() for p in text.split(",")] if text.strip() else []
+    return text
+
+
+def load(defaults, path=None, env=None, prefix="APP_"):
+    out = copy.deepcopy(defaults)
+    if path is not None:
+        p = str(path)
+        try:
+            with open(p, "rb") as f:
+                if p.endswith(".json"):
+                    got = json.load(f)
+                elif p.endswith(".toml"):
+                    got = tomllib.load(f)
+                else:
+                    raise ConfigError(f"{p}: unknown kind of file")
+        except (OSError, ValueError) as e:
+            raise ConfigError(f"{p}: {e}") from None
+        if not isinstance(got, dict):
+            raise ConfigError(f"{p}: not an object")
+        _merge(out, got)
+    for name, text in (os.environ if env is None else env).items():
+        if not name.startswith(prefix):
+            continue
+        keys, d = name[len(prefix):].lower().split("__"), out
+        for k in keys[:-1]:
+            if not isinstance(d.get(k), dict):
+                d[k] = {}
+            d = d[k]
+        d[keys[-1]] = _convert(name, text, d.get(keys[-1]))
+    return out
+=== check
+I = "from settings import load, ConfigError\nD = {'debug': False, 'name': 'x', 'server': {'port': 80, 'hosts': ['a'], 'wait': 1.5}}\nimport copy; D0 = copy.deepcopy(D)\ndef bad(word, *a, **k):\n    try: r = load(*a, **k)\n    except ConfigError as e:\n        assert word in str(e), str(e)\n        return\n    raise SystemExit(f'no ConfigError, got {r}')\n"
+@case("defaults only, not changed")
+def _(): py(I + "r = load(D, env={})\nassert r == D\nr['server']['port'] = 1\nassert D == D0, 'defaults were changed'")
+@case("json merge")
+def _():
+    write("c.json", '{"server": {"port": 81, "hosts": ["b", "c"]}, "new": 1}')
+    py(I + "r = load(D, 'c.json', env={})\nassert r == {'debug': False, 'name': 'x', 'new': 1, 'server': {'port': 81, 'hosts': ['b', 'c'], 'wait': 1.5}}, r\nassert D == D0, 'defaults were changed'")
+@case("toml")
+def _():
+    write("c.toml", 'name = "t"\n[server]\nport = 82\n')
+    py(I + "r = load(D, 'c.toml', env={})\nassert r['name'] == 't' and r['server'] == {'port': 82, 'hosts': ['a'], 'wait': 1.5}, r")
+@case("bad files")
+def _():
+    write("b.json", "{nope"); write("c.yaml", "a: 1")
+    py(I + "for p in ('gone.json', 'b.json', 'c.yaml'): bad(p, D, p, env={})")
+@case("environment types")
+def _(): py(I + "r = load(D, env={'APP_SERVER__PORT': '9000', 'APP_DEBUG': 'YES', 'APP_SERVER__HOSTS': 'p, q', 'APP_SERVER__WAIT': '2', 'APP_NAME': '5', 'OTHER_NAME': 'no'})\nassert r == {'debug': True, 'name': '5', 'server': {'port': 9000, 'hosts': ['p', 'q'], 'wait': 2.0}}, r")
+@case("environment false")
+def _(): py(I + "r = load({'a': True}, env={'APP_A': '0'})\nassert r == {'a': False} and r['a'] is False, r")
+@case("environment beats the file")
+def _():
+    write("c.json", '{"server": {"port": 81}}')
+    py(I + "assert load(D, 'c.json', env={'APP_SERVER__PORT': '82'})['server']['port'] == 82")
+@case("environment errors name the variable")
+def _(): py(I + "bad('APP_SERVER__PORT', D, env={'APP_SERVER__PORT': 'abc'}); bad('APP_DEBUG', D, env={'APP_DEBUG': 'maybe'})")
+@case("new keys and another prefix")
+def _(): py(I + "r = load({}, env={'ZZ_A__B': 'v'}, prefix='ZZ_')\nassert r == {'a': {'b': 'v'}}, r")

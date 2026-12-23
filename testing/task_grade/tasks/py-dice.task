@@ -1,0 +1,120 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+Build a D&D dice roller in Python (standard library only) as a package called `dice`.
+
+- `dice/parser.py`: `parse(expr)` turns text like "2d6+3", "d20", "4d6-1" or "1d8+2d4+2" into a list of terms. A dice term is the tuple `("dice", sign, count, sides)` and a number is `("num", sign, value)`, where sign is 1 or -1. Spaces are ignored and letters may be upper case. A missing count means 1. Raise `ValueError` for anything else, including an empty string, zero dice or zero sides.
+- `dice/roller.py`: `roll(expr, rng=None)` returns a dict with `"total"` (int) and `"rolls"` (a flat list of every die rolled, in order). `rng` is an object with a `randint(a, b)` method; use the `random` module when it is None.
+- `dice/stats.py`: `minimum(expr)`, `maximum(expr)` and `average(expr)` return the lowest and highest possible total and the exact mean (a float).
+- `python3 -m dice "2d6+3"` prints the rolls and the total, with the last line `Total: N`. A bad expression prints an error to stderr and exits with code 2.
+
+Include unit tests that do not depend on luck.
+=== solution dice/__init__.py
+=== solution dice/parser.py
+import re
+
+
+def parse(expr):
+    s = re.sub(r"\s+", "", expr).lower()
+    if not s:
+        raise ValueError("empty expression")
+    out, i = [], 0
+    pat = re.compile(r"([+-]?)(?:(\d*)d(\d+)|(\d+))")
+    while i < len(s):
+        m = pat.match(s, i)
+        if not m or (i > 0 and not m.group(1)):
+            raise ValueError(f"cannot read {expr!r}")
+        sign = -1 if m.group(1) == "-" else 1
+        if m.group(3):
+            n, sides = int(m.group(2) or 1), int(m.group(3))
+            if n < 1 or sides < 1:
+                raise ValueError("zero dice or sides")
+            out.append(("dice", sign, n, sides))
+        else:
+            out.append(("num", sign, int(m.group(4))))
+        i = m.end()
+    return out
+=== solution dice/roller.py
+import random
+
+from .parser import parse
+
+
+def roll(expr, rng=None):
+    rng = rng or random
+    total, rolls = 0, []
+    for t in parse(expr):
+        if t[0] == "num":
+            total += t[1] * t[2]
+            continue
+        got = [rng.randint(1, t[3]) for _ in range(t[2])]
+        rolls += got
+        total += t[1] * sum(got)
+    return {"total": total, "rolls": rolls}
+=== solution dice/stats.py
+from .parser import parse
+
+
+def _bounds(expr):
+    lo = hi = 0
+    for t in parse(expr):
+        a, b = (t[2], t[2]) if t[0] == "num" else (t[2], t[2] * t[3])
+        lo, hi = (lo + a, hi + b) if t[1] > 0 else (lo - b, hi - a)
+    return lo, hi
+
+
+def minimum(expr):
+    return _bounds(expr)[0]
+
+
+def maximum(expr):
+    return _bounds(expr)[1]
+
+
+def average(expr):
+    return sum(_bounds(expr)) / 2
+=== solution dice/__main__.py
+import sys
+
+from .roller import roll
+
+try:
+    r = roll(" ".join(sys.argv[1:]))
+except ValueError as e:
+    print(e, file=sys.stderr)
+    sys.exit(2)
+print("Rolls:", r["rolls"])
+print(f"Total: {r['total']}")
+=== check
+@case("parse simple")
+def _(): py("from dice.parser import parse\nr = [tuple(t) for t in parse('2d6+3')]\nassert r == [('dice', 1, 2, 6), ('num', 1, 3)], r")
+@case("parse without count, upper case, spaces")
+def _(): py("from dice.parser import parse\nr = [tuple(t) for t in parse(' D20 - 1 ')]\nassert r == [('dice', 1, 1, 20), ('num', -1, 1)], r")
+@case("parse several dice")
+def _(): py("from dice.parser import parse\nr = [tuple(t) for t in parse('1d8+2d4+2')]\nassert r == [('dice', 1, 1, 8), ('dice', 1, 2, 4), ('num', 1, 2)], r")
+@case("bad expressions raise ValueError")
+def _(): py("""from dice.parser import parse
+for bad in ('', 'hello', '2d', '0d6', '2d0', '2d6+', '2x6'):
+    try: r = parse(bad)
+    except ValueError: continue
+    raise SystemExit(f'{bad!r} gave {r}')""")
+FAKE = "class R:\n    def __init__(s, *v): s.v = list(v)\n    def randint(s, a, b): return s.v.pop(0)\n"
+@case("roll with a fixed rng")
+def _(): py(FAKE + "from dice.roller import roll\nr = roll('2d6-1d4+3', R(5, 6, 2))\nassert r['total'] == 12 and list(r['rolls']) == [5, 6, 2], r")
+@case("roll stays in range")
+def _(): py("from dice.roller import roll\nfor _ in range(500):\n    r = roll('3d6+2')\n    assert 5 <= r['total'] <= 20 and len(r['rolls']) == 3, r")
+@case("minimum and maximum")
+def _(): py("from dice.stats import minimum as a, maximum as b\nassert (a('2d6+3'), b('2d6+3')) == (5, 15)")
+@case("minimum and maximum with a minus")
+def _(): py("from dice.stats import minimum as a, maximum as b\nassert (a('1d8-1d4'), b('1d8-1d4')) == (-3, 7), (a('1d8-1d4'), b('1d8-1d4'))")
+@case("average")
+def _(): py("from dice.stats import average as a\nassert abs(a('2d6+3') - 10) < 1e-9 and abs(a('d20') - 10.5) < 1e-9")
+@case("command line")
+def _():
+    last = run("python3", "-m", "dice", "2d1+3").strip().splitlines()[-1]
+    assert last == "Total: 5", last
+@case("command line error")
+def _():
+    code, _, err = run("python3", "-m", "dice", "banana", ok=False)
+    assert code == 2 and err.strip() and "Traceback" not in err, (code, err[-200:])

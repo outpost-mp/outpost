@@ -1,0 +1,81 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+Make a Python library for finding free meeting times, `freetime.py`, using only the standard library.
+
+Times are strings "HH:MM" (24-hour); "24:00" means the end of the day. A busy slot is a tuple of start and end.
+
+- `to_minutes("09:30")` returns 570. Anything that is not a valid time raises ValueError.
+- `merge(slots)` returns the busy slots merged and sorted: slots that overlap or touch become one. A slot that ends before or when it starts raises ValueError.
+- `free(slots, day=("09:00", "17:00"), minimum=1)` returns the gaps inside the working day of at least `minimum` minutes, as tuples of "HH:MM" strings.
+- `common(calendars, day=("09:00", "17:00"), minimum=30)` takes a list of people's busy-slot lists and returns the gaps when everybody is free.
+
+Include tests for the edge cases.
+=== solution freetime.py
+import re
+
+
+def to_minutes(t):
+    m = re.fullmatch(r"(\d\d):(\d\d)", t) if isinstance(t, str) else None
+    if not m or int(m[2]) > 59 or int(m[1]) * 60 + int(m[2]) > 1440:
+        raise ValueError(f"bad time {t!r}")
+    return int(m[1]) * 60 + int(m[2])
+
+
+def _s(n):
+    return f"{n // 60:02d}:{n % 60:02d}"
+
+
+def _merge(slots):
+    out = []
+    for a, b in sorted((to_minutes(a), to_minutes(b)) for a, b in slots):
+        if b <= a:
+            raise ValueError("a slot must end after it starts")
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def merge(slots):
+    return [(_s(a), _s(b)) for a, b in _merge(slots)]
+
+
+def free(slots, day=("09:00", "17:00"), minimum=1):
+    at, end = to_minutes(day[0]), to_minutes(day[1])
+    out = []
+    for a, b in _merge(slots) + [[end, end]]:
+        a = min(a, end)
+        if a > at and a - at >= minimum:
+            out.append((_s(at), _s(a)))
+        at = max(at, b)
+    return out
+
+
+def common(calendars, day=("09:00", "17:00"), minimum=30):
+    return free([s for c in calendars for s in c], day, minimum)
+=== check
+I = "from freetime import *\nfrom freetime import to_minutes, merge, free, common\nT = lambda r: [tuple(x) for x in r]\n"
+def eq(e, w): py(I + f"r = {e}\nassert r == {w!r}, r")
+@case("to_minutes")
+def _(): eq("[to_minutes(x) for x in ('09:30', '00:00', '24:00')]", [570, 0, 1440])
+@case("bad times")
+def _(): py(I + "for b in ('25:00', '12:60', '24:01', 'x', '', '1230'):\n    try: r = to_minutes(b)\n    except ValueError: continue\n    raise SystemExit(f'{b!r} gave {r}')")
+@case("merge")
+def _(): eq("T(merge([('13:00', '14:00'), ('09:00', '10:00'), ('10:00', '10:30'), ('13:30', '15:00'), ('09:15', '09:20')]))", [("09:00", "10:30"), ("13:00", "15:00")])
+@case("merge refuses a backwards slot")
+def _(): py(I + "for s in (('10:00', '09:00'), ('10:00', '10:00')):\n    try: r = merge([s])\n    except ValueError: continue\n    raise SystemExit(f'{s} gave {r}')")
+@case("free")
+def _(): eq("T(free([('10:00', '11:00'), ('12:00', '12:30')]))", [("09:00", "10:00"), ("11:00", "12:00"), ("12:30", "17:00")])
+@case("busy outside the working day")
+def _(): eq("T(free([('07:00', '09:30'), ('16:00', '20:00'), ('21:00', '22:00')]))", [("09:30", "16:00")])
+@case("nothing busy, all busy")
+def _(): eq("[T(free([])), T(free([('08:00', '18:00')]))]", [[("09:00", "17:00")], []])
+@case("minimum")
+def _(): eq("T(free([('09:20', '10:00'), ('10:30', '17:00')], minimum=30))", [("10:00", "10:30")])
+@case("common")
+def _(): eq("T(common([[('09:00', '12:00')], [('11:00', '13:00'), ('13:20', '15:00')], []]))", [("15:00", "17:00")])
+@case("a day until midnight")
+def _(): eq("T(free([('20:00', '23:00')], day=('18:00', '24:00')))", [("18:00", "20:00"), ("23:00", "24:00")])

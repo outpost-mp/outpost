@@ -1,0 +1,66 @@
+lang: python
+kind: new
+level: normal
+needs: uv
+=== prompt
+Write a Python tool that turns YAML files into JSON and back, using the PyYAML package.
+
+`convert.py` with `yaml_to_json(text)` and `json_to_yaml(text)`, which take and return text. JSON is indented by 2 spaces and keeps the key order; so does the YAML. Non-English letters stay readable in both. Unsafe YAML (tags that build Python objects) is refused with a ValueError, and so is text that cannot be parsed.
+
+`python3 convert.py in.yaml out.json` and `python3 convert.py in.json out.yaml` pick the direction from the extensions (.yaml, .yml, .json); any other pair prints an error and exits with code 2.
+
+Put the dependency in requirements.txt. Add pytest tests.
+=== solution requirements.txt
+PyYAML
+pytest
+=== solution convert.py
+import json
+import sys
+
+import yaml
+
+
+def yaml_to_json(text):
+    try:
+        return json.dumps(yaml.safe_load(text), indent=2, ensure_ascii=False)
+    except (yaml.YAMLError, TypeError) as e:
+        raise ValueError(str(e)) from None
+
+
+def json_to_yaml(text):
+    return yaml.safe_dump(json.loads(text), sort_keys=False, allow_unicode=True)
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    kinds = [x.rsplit(".", 1)[-1].replace("yml", "yaml") for x in a]
+    fn = {("yaml", "json"): yaml_to_json, ("json", "yaml"): json_to_yaml}.get(tuple(kinds))
+    if not fn:
+        print("usage: convert.py in.yaml out.json (or the other way)", file=sys.stderr)
+        sys.exit(2)
+    with open(a[0], encoding="utf-8") as f:
+        out = fn(f.read())
+    with open(a[1], "w", encoding="utf-8") as f:
+        f.write(out)
+=== check
+def v(code):
+    if not exists(".venv/bin/python"):
+        run("sh", "-c", "uv venv -q .venv && uv pip install -q --python .venv/bin/python -r requirements.txt pyyaml", timeout=180)
+    write("_c.py", code)
+    return run(".venv/bin/python", "_c.py")
+@case("requirements.txt names PyYAML")
+def _(): assert "pyyaml" in read("requirements.txt").lower()
+@case("yaml to json")
+def _(): v("import json\nfrom convert import yaml_to_json as f\nr = f('b: 1\\na: [x, é]\\n')\nassert json.loads(r) == {'b': 1, 'a': ['x', 'é']} and r.index('\"b\"') < r.index('\"a\"') and 'é' in r and '\\n  \"b\": 1' in r, r")
+@case("json to yaml")
+def _(): v("import yaml\nfrom convert import json_to_yaml as f\nr = f('{\"b\": 1, \"a\": [\"é\"]}')\nassert yaml.safe_load(r) == {'b': 1, 'a': ['é']} and r.index('b:') < r.index('a:') and 'é' in r, r")
+@case("bad input is ValueError")
+def _(): v("from convert import yaml_to_json as f, json_to_yaml as g\nfor fn, t in ((f, 'a: [1'), (f, '!!python/object/apply:os.system [\"true\"]'), (g, '{nope')):\n    try: r = fn(t)\n    except ValueError: continue\n    raise SystemExit(f'{t!r} gave {r!r}')")
+@case("command line")
+def _():
+    v("import convert")
+    write("i.yml", "a: 1\n")
+    run(".venv/bin/python", "convert.py", "i.yml", "o.json")
+    assert json.loads(read("o.json")) == {"a": 1}
+    code, _, err = run(".venv/bin/python", "convert.py", "i.yml", "o.txt", ok=False)
+    assert code == 2 and "Traceback" not in err, (code, err[-200:])

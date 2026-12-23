@@ -1,0 +1,163 @@
+lang: go
+kind: fix
+level: normal
+needs: go
+=== prompt
+This Go word index crashes now and then with "concurrent map writes", and Search returns wrong results: it should be case-insensitive and return each document once, sorted by how often the word occurs (most first), then by document name. Please fix both, keep the exported API, and add tests.
+=== seed go.mod
+module index
+
+go 1.21
+=== seed index.go
+// Package index is a small in-memory word index.
+package index
+
+import (
+	"strings"
+	"sync"
+)
+
+// Index maps words to the documents they occur in.
+type Index struct {
+	words map[string][]string
+}
+
+// New makes an empty index.
+func New() *Index { return &Index{words: map[string][]string{}} }
+
+// Add indexes one document's text under its name.
+func (x *Index) Add(doc, text string) {
+	for _, w := range strings.Fields(text) {
+		w = strings.Trim(w, ".,;:!?")
+		x.words[w] = append(x.words[w], doc)
+	}
+}
+
+// AddAll indexes many documents at once, in parallel.
+func (x *Index) AddAll(docs map[string]string) {
+	var wg sync.WaitGroup
+	for name, text := range docs {
+		wg.Add(1)
+		go func(name, text string) {
+			defer wg.Done()
+			x.Add(name, text)
+		}(name, text)
+	}
+	wg.Wait()
+}
+
+// Search returns the names of the documents that contain word.
+func (x *Index) Search(word string) []string {
+	return x.words[word]
+}
+=== seed index_test.go
+package index
+
+import "testing"
+
+func TestSearchFindsADocument(t *testing.T) {
+	x := New()
+	x.Add("a", "one two.")
+	if got := x.Search("two"); len(got) != 1 || got[0] != "a" {
+		t.Fatal(got)
+	}
+}
+=== solution index.go
+// Package index is a small in-memory word index.
+package index
+
+import (
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Index maps words to the documents they occur in.
+type Index struct {
+	mu    sync.RWMutex
+	words map[string]map[string]int
+}
+
+// New makes an empty index.
+func New() *Index { return &Index{words: map[string]map[string]int{}} }
+
+func norm(w string) string { return strings.ToLower(strings.Trim(w, ".,;:!?")) }
+
+// Add indexes one document's text under its name.
+func (x *Index) Add(doc, text string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, w := range strings.Fields(text) {
+		w = norm(w)
+		if x.words[w] == nil {
+			x.words[w] = map[string]int{}
+		}
+		x.words[w][doc]++
+	}
+}
+
+// AddAll indexes many documents at once, in parallel.
+func (x *Index) AddAll(docs map[string]string) {
+	var wg sync.WaitGroup
+	for name, text := range docs {
+		wg.Add(1)
+		go func(name, text string) {
+			defer wg.Done()
+			x.Add(name, text)
+		}(name, text)
+	}
+	wg.Wait()
+}
+
+// Search returns the names of the documents that contain word.
+func (x *Index) Search(word string) []string {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	n := x.words[norm(word)]
+	var out []string
+	for d := range n {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if n[out[i]] != n[out[j]] {
+			return n[out[i]] > n[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+=== solution index_test.go
+package index
+
+import "testing"
+
+func TestSearchFindsADocument(t *testing.T) {
+	x := New()
+	x.Add("a", "one two.")
+	if got := x.Search("two"); len(got) != 1 || got[0] != "a" {
+		t.Fatal(got)
+	}
+}
+
+func TestCase(t *testing.T) {
+	x := New()
+	x.Add("a", "One one")
+	if got := x.Search("ONE"); len(got) != 1 {
+		t.Fatal(got)
+	}
+}
+=== check
+def T(body, imp='"reflect"\n\t"testing"'): gotest(f"package index\n\nimport (\n\t{imp}\n)\n\nfunc TestGrade(t *testing.T) {{\n{body}\n}}\n")
+@case("each document once, most frequent first, then by name")
+def _(): T('x := New(); x.Add("c", "go go"); x.Add("b", "go"); x.Add("a", "go!"); x.Add("d", "Go go, GO"); if g := x.Search("go"); !reflect.DeepEqual(g, []string{"d", "c", "a", "b"}) { t.Fatal(g) }')
+@case("case-insensitive both ways")
+def _(): T('x := New(); x.Add("a", "Hello world"); if g := x.Search("HELLO"); !reflect.DeepEqual(g, []string{"a"}) { t.Fatal(g) }')
+@case("nothing found")
+def _(): T('x := New(); x.Add("a", "b"); if g := x.Search("zz"); len(g) != 0 { t.Fatal(g) }', '"testing"')
+@case("many at once, with searches")
+def _(): T('for r := 0; r < 20; r++ { x := New(); d := map[string]string{}; for i := 0; i < 200; i++ { d[fmt.Sprint("d", i)] = "alpha beta gamma " + fmt.Sprint(i) }; done := make(chan bool); go func() { for i := 0; i < 500; i++ { x.Search("alpha") }; done <- true }(); x.AddAll(d); <-done; if g := x.Search("beta"); len(g) != 200 { t.Fatal(len(g)) } }', '"fmt"\n\t"testing"')
+@case("its own tests pass and there are more of them")
+def _():
+    tests = [f for f in files() if f.endswith("_test.go")]
+    assert sum(read(f).count("func Test") for f in tests) >= 2, "no test was added"
+    run("go", "test", "./...", timeout=180, env={"GOTOOLCHAIN": "local"})

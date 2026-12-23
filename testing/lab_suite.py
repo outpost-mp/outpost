@@ -16,6 +16,9 @@ Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
            Run only these with OUTPOST_LAB_ROWS=lab-live-feature-runs.
   prompts  scores the built-in prompts on every loaded chat model against testing/prompts/baseline.json (testing/prompt_eval.py);
            read-only, 30 to 60 minutes per model. Hand-started only: OUTPOST_LAB_TIERS=prompts OUTPOST_LAB_ROWS=prompt-quality-checks.
+  tasks    grades about 30 project tasks on the loaded models with hidden checks (testing/task_grade); makes tasks in the test
+           account and deletes them; several hours, in parts. Hand-started only: OUTPOST_LAB_TIERS=tasks
+           OUTPOST_LAB_ROWS=project-task-grades (more variables: testing/lab_checks/tasks.py).
 Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
 markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
 """
@@ -111,8 +114,8 @@ def run(lab, state):
     if bad:
         lab.fail(f"unknown OUTPOST_LAB_TIERS: {', '.join(sorted(bad))} (known: {', '.join(TIERS)})")
         return
-    if tiers & {"write", "cluster", "live", "prompts"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        lab.fail("tiers write, cluster, live and prompts change the cluster or hold its models for long, and never run on a schedule")
+    if tiers & {"write", "cluster", "live", "prompts", "tasks"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        lab.fail("tiers write, cluster, live, prompts and tasks change the cluster or hold its models for long, and never run on a schedule")
         return
     only = {r.strip() for r in os.environ.get("OUTPOST_LAB_ROWS", "").split(",") if r.strip()}
     rows = json.load(open(MANIFEST))["rows"]
@@ -129,7 +132,7 @@ def run(lab, state):
                 needed.append(cid)
     lab.say("info", f"features stage: {len(needed)} checks, tiers {', '.join(sorted(tiers))}, run {x.name}")
     try:
-        if tiers & {"write", "cluster", "live"}:
+        if tiers & {"write", "cluster", "live", "tasks"}:
             _sweep(x)
         # user checks first: sharing needs the test user
         needed.sort(key=lambda c: (c != "admin.user-lifecycle",))

@@ -1,0 +1,119 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+Write a to-do list for the terminal in Python, `todo.py`, no third-party packages.
+
+Commands:
+- `python3 todo.py add "Buy milk" --due 2026-03-01` adds an item (`--due` is optional) and prints `Added 1` (its number). Numbers start at 1, go up by one and are never reused, even after a delete.
+- `python3 todo.py list` prints open items, one per line: `1 [ ] Buy milk (due 2026-03-01)`, without the bracketed part when there is no due date. Items with a due date come first, earliest first, then the others in the order they were added. `list --all` also shows finished ones, as `1 [x] Buy milk`.
+- `python3 todo.py done 1` marks an item finished and `python3 todo.py delete 1` removes it. An unknown number prints an error to stderr and exits with code 1.
+- A due date that is not a real date is refused with exit code 1 (or 2) and nothing is added.
+
+Items are kept in a JSON file: the path in the TODO_FILE environment variable, or `todo.json` in the current folder. The file is written safely, so a crash halfway never leaves a broken file.
+
+Include tests that use a temporary file.
+=== solution todo.py
+import argparse
+import datetime
+import json
+import os
+import sys
+
+
+def path():
+    return os.environ.get("TODO_FILE") or "todo.json"
+
+
+def load():
+    try:
+        with open(path()) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {"next": 1, "items": []}
+
+
+def save(d):
+    tmp = path() + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(d, f)
+    os.replace(tmp, path())
+
+
+def line(i):
+    due = f" (due {i['due']})" if i.get("due") else ""
+    return f"{i['id']} [{'x' if i['done'] else ' '}] {i['text']}{due}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("add")
+    p.add_argument("text")
+    p.add_argument("--due", type=lambda s: datetime.date.fromisoformat(s).isoformat())
+    sub.add_parser("list").add_argument("--all", action="store_true")
+    for c in ("done", "delete"):
+        sub.add_parser(c).add_argument("id", type=int)
+    a = ap.parse_args()
+    d = load()
+    if a.cmd == "add":
+        d["items"].append({"id": d["next"], "text": a.text, "due": a.due, "done": False})
+        print("Added", d["next"])
+        d["next"] += 1
+    elif a.cmd == "list":
+        for i in sorted(d["items"], key=lambda i: (i["due"] or "9999-99-99", i["id"])):
+            if a.all or not i["done"]:
+                print(line(i))
+        return 0
+    else:
+        hit = [i for i in d["items"] if i["id"] == a.id]
+        if not hit:
+            print(f"no item {a.id}", file=sys.stderr)
+            return 1
+        if a.cmd == "done":
+            hit[0]["done"] = True
+        else:
+            d["items"].remove(hit[0])
+    save(d)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== check
+def t(*a, **kw): return run("python3", "todo.py", *a, env={"TODO_FILE": path("x.json")}, **kw)
+@case("add and list")
+def _():
+    assert t("add", "Buy milk", "--due", "2026-03-01").strip() == "Added 1"
+    assert t("add", "Call Sam").strip() == "Added 2"
+    out = t("list").rstrip().splitlines()
+    assert out == ["1 [ ] Buy milk (due 2026-03-01)", "2 [ ] Call Sam"], out
+@case("order by due date")
+def _():
+    for a in (["None"], ["Late", "--due", "2026-05-01"], ["Soon", "--due", "2026-02-01"], ["Other"]): t("add", *a)
+    out = [l.split("] ")[1].split(" (")[0] for l in t("list").rstrip().splitlines()]
+    assert out == ["Soon", "Late", "None", "Other"], out
+@case("done hides, --all shows")
+def _():
+    t("add", "A"); t("add", "B"); t("done", "1")
+    assert t("list").strip() == "2 [ ] B", t("list")
+    assert "1 [x] A" in t("list", "--all")
+@case("numbers are never reused")
+def _():
+    t("add", "A"); t("add", "B"); t("delete", "2")
+    assert t("add", "C").strip() == "Added 3"
+@case("unknown number")
+def _():
+    t("add", "A")
+    for c in ("done", "delete"):
+        code, _, err = t(c, "9", ok=False)
+        assert code == 1 and err.strip() and "Traceback" not in err, (c, code, err[-200:])
+@case("bad due date")
+def _():
+    code, _, err = t("add", "A", "--due", "2026-02-31", ok=False)
+    assert code in (1, 2) and "Traceback" not in err, (code, err[-200:])
+    assert "A" not in t("list")
+@case("default file")
+def _():
+    run("python3", "todo.py", "add", "A", env={"TODO_FILE": ""})
+    assert exists("todo.json"), files()

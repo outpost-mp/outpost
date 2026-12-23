@@ -85,6 +85,14 @@ for example `lab-live-feature-runs` for only the live checks. Add the optional s
 sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
 skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
 
+## Project task grades
+Tier `tasks` runs 32 realistic project tasks on the models already loaded and grades the results with hidden checks
+(`testing/task_grade/README.md`). Start it by hand on an idle cluster: stages `features`, tiers `tasks`, rows `project-task-grades`. It
+makes tasks, runs their commands on nodes that allow it and deletes them again. A whole set takes 3 to 8 hours, so it stops before the
+runner's limit and prints the tasks that are left: paste them into `grade_tasks` for the next part. `grade_planner` is the name of
+the node that plans (empty: Outpost chooses). The grades are printed at the end of the log, one line per task: keep them in a file for
+`python3 testing/grade_tasks.py report`.
+
 ## Speed benchmark
 Stage `benchmark` times model loads and answers on your nodes and fails when one got slower than in the committed history.
 It loads and unloads models, so start it by hand on an idle cluster; `docs/BENCHMARK.md` has the inputs, how to save a

@@ -1,0 +1,102 @@
+lang: python
+kind: change
+level: hard
+=== prompt
+In `data/` there are three files exported from different systems: `customers.csv`, `orders.json` and `payments.txt`. Look at them first; they are not all clean.
+
+Write `reconcile.py`, which reads them (`python3 reconcile.py data`) and prints a JSON object:
+- `owed`: an object from customer id to what they still owe in cents (order totals minus payments), only customers who owe more than 0
+- `overpaid`: the same for customers who paid too much, as positive numbers
+- `unknown_payments`: the references of payments that match no order, in file order
+- `unknown_customers`: the ids of customers that have orders but are not in customers.csv, sorted
+
+Cancelled orders count as 0, and money paid for them counts as paid. Tests with small made-up data please.
+=== seed data/customers.csv
+id;name;email
+C001;Ann Lee;ann@example.com
+C002;"Bo; the baker";bo@example.com
+c003;Cy Young;
+C004 ;Di Moss;di@example.com
+=== seed data/orders.json
+{"exported": "2026-02-01", "orders": [
+  {"no": "A-1", "customer": "C001", "lines": [{"sku": "x", "qty": 2, "price": "10.00"}, {"sku": "y", "qty": 1, "price": "0.99"}], "status": "shipped"},
+  {"no": "A-2", "customer": "C002", "lines": [{"sku": "x", "qty": 1, "price": "10.00"}], "status": "cancelled"},
+  {"no": "A-3", "customer": "C003", "lines": [{"sku": "z", "qty": 3, "price": "19.99"}], "status": "shipped"},
+  {"no": "A-4", "customer": "C004", "lines": [{"sku": "x", "qty": 1, "price": "10.00"}], "status": "open"},
+  {"no": "A-5", "customer": "C009", "lines": [{"sku": "x", "qty": 1, "price": "10.00"}], "status": "Shipped"},
+  {"no": "A-6", "customer": "C001", "lines": [], "status": "open"}
+]}
+=== seed data/payments.txt
+# reference | date | amount
+A-1 | 2026-01-10 | 10.00
+A-1 | 2026-01-20 | 5.50
+a-3 | 2026-01-21 | 59.97
+
+A-2 | 2026-01-22 | 10.00
+B-7 | 2026-01-23 | 3.00
+A-4 | 2026-01-24 | 1,010.00
+=== solution reconcile.py
+import csv
+import json
+import os
+import sys
+from decimal import Decimal
+
+
+def cents(s):
+    return int(Decimal(str(s).replace(",", "").strip()) * 100)
+
+
+def key(s):
+    return s.strip().upper()
+
+
+def reconcile(folder):
+    with open(os.path.join(folder, "customers.csv"), encoding="utf-8", newline="") as f:
+        known = {key(r["id"]) for r in csv.DictReader(f, delimiter=";")}
+    with open(os.path.join(folder, "orders.json"), encoding="utf-8") as f:
+        orders = json.load(f)["orders"]
+    bal, who, unknown = {}, {}, []
+    for o in orders:
+        c = key(o["customer"])
+        who[key(o["no"])] = c
+        total = 0 if o["status"].lower() == "cancelled" else sum(int(x["qty"]) * cents(x["price"]) for x in o["lines"])
+        bal[c] = bal.get(c, 0) + total
+    with open(os.path.join(folder, "payments.txt"), encoding="utf-8") as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                ref, _, amount = (p.strip() for p in line.split("|"))
+                if key(ref) in who:
+                    bal[who[key(ref)]] -= cents(amount)
+                else:
+                    unknown.append(ref)
+    return {"owed": {c: b for c, b in bal.items() if b > 0}, "overpaid": {c: -b for c, b in bal.items() if b < 0},
+            "unknown_payments": unknown, "unknown_customers": sorted(c for c in bal if c not in known)}
+
+
+if __name__ == "__main__":
+    print(json.dumps(reconcile(sys.argv[1]), indent=2))
+=== check
+def rec(d="data"): return json.loads(run("python3", "reconcile.py", d))
+@case("owed")
+def _():
+    r = rec()
+    assert r["owed"] == {"C001": 549, "C009": 1000}, r["owed"]
+@case("overpaid")
+def _():
+    r = rec()
+    assert r["overpaid"] == {"C002": 1000, "C004": 100000}, r["overpaid"]
+@case("unknown payments and customers")
+def _():
+    r = rec()
+    assert r["unknown_payments"] == ["B-7"] and r["unknown_customers"] == ["C009"], r
+@case("other data")
+def _():
+    write("d2/customers.csv", "id;name;email\nK1;A;\nK2;B;\n")
+    write("d2/orders.json", json.dumps({"orders": [{"no": "Q1", "customer": "K1", "lines": [{"sku": "s", "qty": 3, "price": "0.29"}], "status": "open"}, {"no": "Q2", "customer": "K2", "lines": [{"sku": "s", "qty": 1, "price": "1.15"}], "status": "CANCELLED"}]}))
+    write("d2/payments.txt", "# reference | date | amount\nZ9 | 2026-01-01 | 1.00\nQ1 | 2026-01-01 | 0.29\nZ8 | 2026-01-01 | 1.00\n")
+    r = rec("d2")
+    assert r == {"owed": {"K1": 58}, "overpaid": {}, "unknown_payments": ["Z9", "Z8"], "unknown_customers": []}, r
+@case("the data files are untouched")
+def _():
+    assert "A-4 | 2026-01-24 | 1,010.00" in read("data/payments.txt") and '"Shipped"' in read("data/orders.json") and "C004 ;Di" in read("data/customers.csv")

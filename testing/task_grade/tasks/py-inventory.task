@@ -1,0 +1,103 @@
+lang: python
+kind: new
+level: normal
+=== prompt
+I need a Python module to track stock for a small shop, stored in SQLite (standard library only).
+
+In `inventory.py`, class `Inventory(path)` with:
+- `add_item(sku, name, price_cents, stock=0)`; a duplicate sku raises `ValueError`
+- `get(sku)` returns a dict with sku, name, price_cents and stock; an unknown sku raises `KeyError`
+- `receive(sku, qty)` adds stock
+- `sell(items)` takes a dict of sku to quantity and takes them all from stock as one sale: if any item is unknown (`KeyError`) or short (class `OutOfStock`, a subclass of `Exception`), nothing changes at all. It returns the total price in cents.
+- `low_stock(limit)` returns the skus with stock at or below the limit, sorted
+- `history(sku)` returns the list of stock changes for the sku in order, as integers (+5, -2). An opening stock above 0 counts as the first change.
+
+A quantity that is not a positive whole number raises `ValueError`. The data must still be there when the file is opened again.
+
+Please include tests.
+=== solution inventory.py
+import sqlite3
+
+
+class OutOfStock(Exception):
+    pass
+
+
+def _qty(q):
+    if isinstance(q, bool) or not isinstance(q, int) or q <= 0:
+        raise ValueError("quantity must be a positive whole number")
+    return q
+
+
+class Inventory:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.executescript("""create table if not exists items(sku text primary key, name text, price_cents int, stock int);
+            create table if not exists moves(id integer primary key, sku text, n int);""")
+
+    def _move(self, sku, n):
+        self.db.execute("update items set stock = stock + ? where sku = ?", (n, sku))
+        self.db.execute("insert into moves(sku, n) values(?, ?)", (sku, n))
+
+    def add_item(self, sku, name, price_cents, stock=0):
+        try:
+            with self.db:
+                self.db.execute("insert into items values(?, ?, ?, 0)", (sku, name, price_cents))
+                if stock:
+                    self._move(sku, _qty(stock))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"{sku} exists") from None
+
+    def get(self, sku):
+        r = self.db.execute("select sku, name, price_cents, stock from items where sku = ?", (sku,)).fetchone()
+        if not r:
+            raise KeyError(sku)
+        return dict(zip(("sku", "name", "price_cents", "stock"), r))
+
+    def receive(self, sku, qty):
+        _qty(qty)
+        self.get(sku)
+        with self.db:
+            self._move(sku, qty)
+
+    def sell(self, items):
+        total = 0
+        for sku, q in items.items():
+            it = self.get(sku)
+            if it["stock"] < _qty(q):
+                raise OutOfStock(sku)
+            total += q * it["price_cents"]
+        with self.db:
+            for sku, q in items.items():
+                self._move(sku, -q)
+        return total
+
+    def low_stock(self, limit):
+        return [r[0] for r in self.db.execute("select sku from items where stock <= ? order by sku", (limit,))]
+
+    def history(self, sku):
+        self.get(sku)
+        return [r[0] for r in self.db.execute("select n from moves where sku = ? order by id", (sku,))]
+=== check
+P = "from inventory import Inventory, OutOfStock\nv = Inventory('g.db')\nv.add_item('a', 'Apple', 50, 10)\nv.add_item('b', 'Book', 1200, 1)\nv.add_item('c', 'Cup', 700)\n"
+R = "def raises(kind, fn, *a):\n    try: r = fn(*a)\n    except kind: return\n    raise SystemExit(f'{fn.__name__}{a} did not raise {kind.__name__}, it returned {r!r}')\n"
+@case("get")
+def _(): py(P + "r = dict(v.get('a'))\nassert r == {'sku': 'a', 'name': 'Apple', 'price_cents': 50, 'stock': 10}, r")
+@case("sell takes stock and returns the total")
+def _(): py(P + "assert v.sell({'a': 3, 'b': 1}) == 1350\nassert v.get('a')['stock'] == 7 and v.get('b')['stock'] == 0")
+@case("a short sale changes nothing")
+def _(): py(P + R + "raises(OutOfStock, v.sell, {'a': 3, 'b': 2})\nassert v.get('a')['stock'] == 10 and list(v.history('a')) == [10], v.history('a')")
+@case("an unknown item changes nothing")
+def _(): py(P + R + "raises(KeyError, v.sell, {'a': 3, 'zz': 1})\nassert v.get('a')['stock'] == 10")
+@case("bad quantities")
+def _(): py(P + R + "for q in (0, -1, 1.5):\n    raises(ValueError, v.receive, 'a', q); raises(ValueError, v.sell, {'a': q})\nassert v.get('a')['stock'] == 10")
+@case("duplicates and unknown")
+def _(): py(P + R + "raises(ValueError, v.add_item, 'a', 'X', 1)\nraises(KeyError, v.get, 'zz'); raises(KeyError, v.receive, 'zz', 1)\nassert v.get('a')['name'] == 'Apple'")
+@case("low stock")
+def _(): py(P + "assert list(v.low_stock(1)) == ['b', 'c'], v.low_stock(1)")
+@case("history")
+def _(): py(P + "v.receive('a', 5); v.sell({'a': 2})\nassert list(v.history('a')) == [10, 5, -2], v.history('a')\nassert list(v.history('c')) == [], v.history('c')")
+@case("kept on disk")
+def _():
+    py(P + "v.receive('c', 4)")
+    py("from inventory import Inventory\nv = Inventory('g.db')\nassert v.get('c')['stock'] == 4 and list(v.history('c')) == [4]")

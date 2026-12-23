@@ -1,0 +1,114 @@
+lang: python
+kind: followup
+level: normal
+=== prompt
+Write a Python module `worklog.py` that records working time in a text file, standard library only.
+
+- `start(path, project, now)` and `stop(path, now)` append to the file; `now` is a datetime. Starting while something is running stops that first. Stopping when nothing is running raises RuntimeError.
+- `totals(path)` returns a dict of project to minutes worked (whole minutes, rounded down for each stretch; a stretch that is still running does not count).
+
+Include tests.
+=== followup
+Now add a command line: `python3 worklog.py start PROJECT`, `python3 worklog.py stop` and `python3 worklog.py report`. Report prints a line per project like `outpost 2h 05m`, longest first, and the file is worklog.txt in the current folder or the one in the WORKLOG environment variable. Stopping when nothing is running prints a message to stderr and exits with code 1.
+=== followup
+totals should also take optional `since` and `until` dates (datetime.date, both included): only stretches that started in that range count. And give report a `--today` option.
+=== solution worklog.py
+import argparse
+import os
+import sys
+from datetime import date, datetime
+
+
+def _read(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [line.rstrip("\n").split("\t") for line in f if line.strip()]
+
+
+def _append(path, *cols):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\t".join(cols) + "\n")
+
+
+def _running(path):
+    rows = _read(path)
+    return bool(rows) and rows[-1][0] == "start"
+
+
+def start(path, project, now):
+    if _running(path):
+        stop(path, now)
+    _append(path, "start", now.isoformat(), project)
+
+
+def stop(path, now):
+    if not _running(path):
+        raise RuntimeError("nothing is running")
+    _append(path, "stop", now.isoformat())
+
+
+def totals(path, since=None, until=None):
+    out, began = {}, None
+    for r in _read(path):
+        at = datetime.fromisoformat(r[1])
+        if r[0] == "start":
+            began = (at, r[2])
+            continue
+        day = began[0].date()
+        if (since is None or day >= since) and (until is None or day <= until):
+            out[began[1]] = out.get(began[1], 0) + int((at - began[0]).total_seconds() // 60)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("start").add_argument("project")
+    sub.add_parser("stop")
+    sub.add_parser("report").add_argument("--today", action="store_true")
+    a = ap.parse_args()
+    path = os.environ.get("WORKLOG") or "worklog.txt"
+    if a.cmd == "start":
+        start(path, a.project, datetime.now())
+    elif a.cmd == "stop":
+        try:
+            stop(path, datetime.now())
+        except RuntimeError as e:
+            print(e, file=sys.stderr)
+            return 1
+    else:
+        day = date.today() if a.today else None
+        for p, m in sorted(totals(path, day, day).items(), key=lambda x: (-x[1], x[0])):
+            print(f"{p} {m // 60}h {m % 60:02d}m")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+=== check
+I = "from worklog import start, stop, totals\nfrom datetime import datetime as D, date, timedelta\nimport datetime\nat = lambda d, h, m, s=0: D(2026, 3, d, h, m, s)\n"
+@case("totals")
+def _(): py(I + "start('l', 'a', at(1, 9, 0)); stop('l', at(1, 10, 5)); start('l', 'b', at(1, 11, 0)); stop('l', at(1, 11, 10, 59)); start('l', 'a', at(2, 9, 0)); stop('l', at(2, 9, 1))\nassert totals('l') == {'a': 66, 'b': 10}, totals('l')")
+@case("starting stops the last one")
+def _(): py(I + "start('l', 'a', at(1, 9, 0)); start('l', 'b', at(1, 9, 30)); stop('l', at(1, 10, 0)); start('l', 'c', at(1, 12, 0))\nt = {k: v for k, v in totals('l').items() if v}\nassert t == {'a': 30, 'b': 30}, t")
+@case("stopping twice")
+def _(): py(I + "start('l', 'a', at(1, 9, 0)); stop('l', at(1, 9, 30))\ntry: stop('l', at(1, 10, 0))\nexcept RuntimeError: pass\nelse: raise SystemExit('no RuntimeError')\nassert totals('l') == {'a': 30}")
+@case("project names with spaces")
+def _(): py(I + "start('l', 'my big project', at(1, 9, 0)); stop('l', at(1, 9, 30))\nassert totals('l') == {'my big project': 30}, totals('l')")
+@case("since and until")
+def _(): py(I + "for d in (1, 2, 3): start('l', f'd{d}', at(d, 9, 0)); stop('l', at(d, 9, 10))\nn = lambda *a, **k: sorted(x for x, v in totals('l', *a, **k).items() if v)\nassert n(since=date(2026, 3, 2)) == ['d2', 'd3'] and n(until=date(2026, 3, 2)) == ['d1', 'd2'] and n(since=date(2026, 3, 2), until=date(2026, 3, 2)) == ['d2'], n(since=date(2026, 3, 2))")
+@case("a stretch over midnight belongs to its start")
+def _(): py(I + "start('l', 'a', at(1, 23, 50)); stop('l', at(2, 0, 20))\nassert totals('l', since=date(2026, 3, 1), until=date(2026, 3, 1)) == {'a': 30}\nassert not any(totals('l', since=date(2026, 3, 2)).values())")
+def wl(*a, **kw): return run("python3", "worklog.py", *a, env={"WORKLOG": "g.txt"}, **kw)
+@case("command line")
+def _():
+    wl("start", "x"); wl("stop")
+    assert wl("report").strip() in ("x 0h 00m", ""), wl("report")
+    code, _, err = wl("stop", ok=False)
+    assert code == 1 and err.strip() and "Traceback" not in err, (code, err[-200:])
+@case("report, longest first, and --today")
+def _():
+    py("from worklog import start, stop\nfrom datetime import datetime as D, timedelta as T\nn = D.now().replace(hour=0, minute=0, second=0, microsecond=0)\nfor p, d, m in (('old', 3, 125), ('new', 0, 7), ('newer', 0, 61)):\n    b = n - T(days=d) + T(minutes=70 if p == 'newer' else 0)\n    start('g.txt', p, b); stop('g.txt', b + T(minutes=m))")
+    assert wl("report").strip().splitlines() == ["old 2h 05m", "newer 1h 01m", "new 0h 07m"], wl("report")
+    assert wl("report", "--today").strip().splitlines() == ["newer 1h 01m", "new 0h 07m"], wl("report", "--today")

@@ -1,0 +1,51 @@
+lang: python
+kind: vague
+level: normal
+=== prompt
+make me a pomodoro timer for the terminal in python. 25 min work, 5 min break, should be able to change those. pls call it pomodoro.py
+=== solution pomodoro.py
+import argparse
+import time
+
+ap = argparse.ArgumentParser(description="Pomodoro timer")
+ap.add_argument("--work", type=float, default=25, help="minutes of work")
+ap.add_argument("--break", dest="rest", type=float, default=5, help="minutes of break")
+ap.add_argument("--rounds", type=int, default=4)
+
+
+def main():
+    a = ap.parse_args()
+    for _ in range(a.rounds):
+        for name, m in (("Work", a.work), ("Break", a.rest)):
+            for s in range(int(m * 60), 0, -1):
+                print(f"\r{name} {s // 60:02d}:{s % 60:02d}", end="", flush=True)
+                time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()
+=== solution README.md
+Run `python3 pomodoro.py --work 25 --break 5`.
+=== check
+@case("pomodoro.py exists and compiles")
+def _(): compile(read("pomodoro.py"), "pomodoro.py", "exec")
+@case("--help explains the options")
+def _():
+    out = run("python3", "pomodoro.py", "--help").lower()
+    assert "work" in out and "break" in out, out[-300:]
+@case("importing it does not start the timer")
+def _(): py("import pomodoro", timeout=10)
+@case("25 and 5 minutes are the defaults")
+def _():
+    import re
+    src = "\n".join(read(f) for f in files() if f.endswith(".py") and "test" not in f.lower())
+    assert re.search(r"\b(25|1500)\b", src) and re.search(r"\b(5|300)\b", src)
+@case("starts and counts")
+def _():
+    try:
+        r = subprocess.run(["python3", "pomodoro.py"], cwd=path(""), capture_output=True, timeout=4, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONUNBUFFERED": "1", "TERM": "xterm"})
+        assert False, f"it ended at once with code {r.returncode}: {(r.stderr or r.stdout)[-200:]!r}"
+    except subprocess.TimeoutExpired as e:
+        assert e.stdout, "it ran but showed nothing for 4 seconds"
+@case("a README says how to run it")
+def _(): assert "pomodoro.py" in read("README.md")
