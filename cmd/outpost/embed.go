@@ -202,6 +202,9 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 			if len(t) > embedMaxChars {
 				return nil, fmt.Errorf("text %d is too long (%d characters, at most %d)", j, len(t), embedMaxChars)
 			}
+			if role != "" { // Outpost's own search: part of a passage is found, a refused one is not
+				t = clipForEmbed(t)
+			}
 			batch = append(batch, pre+t)
 			chars += len(t)
 			j++
@@ -219,6 +222,26 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 	}
 	c.useStore().note(id, m.Name, time.Now()) // "Last used" on the Models page (model_use.go)
 	return res, nil
+}
+
+// clipForEmbed cuts a text that would not fit the embedding server's window. Passages are measured in characters,
+// about four to a token in English and about one in Chinese or Japanese; the numbers here are on the safe side.
+func clipForEmbed(s string) string {
+	left := float64(embedCtx) * 0.93 // room for the prefix
+	for i, r := range s {
+		switch {
+		case r < 0x80:
+			left -= 0.4
+		case r < 0x900: // Latin with accents, Greek, Cyrillic, Hebrew, Arabic
+			left -= 0.7
+		default:
+			left -= 1.1
+		}
+		if left < 0 {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 func (c *Controller) runEmbedJob(ctx context.Context, nodeID, model string, texts []string) (*EmbedOutput, error) {

@@ -309,7 +309,8 @@ func TestArchiveSaysWhatIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	read, over, bad := strings.Count(text, "[file d"), strings.Count(text, "(only 10 documents are read from one zip)"), strings.Count(text, "bad.docx (not a valid Word (.docx) file)")
-	if read+over+bad != len(files) || read+bad != maxZipDocs && over+bad != 3 {
+	// The first one over the limit is named with the reason, the rest are counted.
+	if read+bad != maxZipDocs || over != 1 || !strings.Contains(text, "; and 2 more documents") {
 		t.Errorf("%d read, %d over the limit, %d damaged of %d:\n%s", read, over, bad, len(files), text)
 	}
 

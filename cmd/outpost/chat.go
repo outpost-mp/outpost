@@ -646,6 +646,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ch.PendingAlts, ch.PendingVer = alts, ver
 	ch.saveLocked()
 	skillID, owner := lastUserSkill(ch.Messages), ch.Owner
+	ownersTurn := ch.sentByOwnerLocked()                              // now: a later click in the chat must not change whose turn this is
 	bg := &bgReq{uid: ownerID(ch.Owner), project: ch.ProjectID != ""} // skills_background.go: what the background skills look at
 	users := 0
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
@@ -690,6 +691,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	ctx = context.WithValue(ctx, ownersTurnKey{}, ownersTurn)
+	if skillID != "" && !cloud && c.skillsOn() { // a cloud planner is not given the text (chat_project.go)
+		if s := c.skillFor(ownerID(owner), skillID); s != nil && s.current().Outside {
+			outFlag.set() // its text is in the system message, also where the answer has no chat tools to mark it
+		}
+	}
 	if proj != nil && pref != chatResearch && len(alts) == 0 {
 		// decide.go: runs beside the answer; projectBlocks takes the pick. Not for Regenerate: the message
 		// was already routed once, and a second pass would send it to the thread again.
@@ -915,6 +922,9 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 				msg.Error = droppedOutError(firstErr, msg.Error, len(skip) > 0)
 				return msg
 			}
+			if msg.Error != "" { // stopped: nothing was answered, so nothing was answered again
+				return msg
+			}
 			var notes []string
 			for _, name := range dropped {
 				if restarted[name] && name == msg.Node {
@@ -1094,7 +1104,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			ct.conn = c.newConnectorTools(chatID, ct.user, lastUserText(hist)) // outside MCP servers: only for a node's model, never a cloud one
 			ct.skills = c.newSkillTools(ct.uid, lastUserText(hist))            // skills_chat.go
 			ct.skills.picked(ct, c.chatPickedSkill(chatID))
-			if c.chatSentByOwner(chatID) {
+			if c.ownersTurn(ctx, chatID) {
 				ct.recall = c.newRecallTools(ct.uid, chatID) // recall.go: only when the person turned it on, and only for their own turn
 				ct.ssh = ct.admin && pj == nil               // ssh_chat.go: an admin's own turn in a plain chat
 			}
@@ -1175,6 +1185,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 		}
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+			ctx = withoutCapture(ctx)
 			// Carry on from the prompt the node just read, so it reads nothing
 			// again and the chat keeps its slot and its cache. Not when that prompt
 			// came with tool definitions: the model's template writes those near

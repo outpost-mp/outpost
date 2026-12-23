@@ -115,8 +115,11 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 	fail := func(err error, stage string) ChatMsg {
 		st.update(func(r *ResearchRun) { r.Stage = stage })
 		msg := ChatMsg{Role: "assistant", Research: st.snapshot()}
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if ctx.Err() != nil {
 			msg.Research.Stage, msg.Error = "stopped", "stopped"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				msg.Error = fmt.Sprintf("the research took longer than %d minutes, so it was stopped: ask a narrower question", int(researchTimeout.Minutes()))
+			}
 			for i := range msg.Research.Lanes {
 				if l := &msg.Research.Lanes[i]; l.Status == "waiting" || l.Status == "working" {
 					l.Status = "stopped"

@@ -315,20 +315,27 @@ func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state, owner string
 	if len(rows) > maxThreadListed {
 		rows = rows[:maxThreadListed]
 	}
-	keys = map[string]*Chat{}
-	for i, r := range rows {
-		k := fmt.Sprintf("thread_%d", i+1)
-		d := clip(r.title, 120) + " [" + r.state + "]"
-		if r.last != "" {
-			d += ": " + clip(oneLine(r.last), routeThreadChars)
-		}
-		options, keys[k] = append(options, DecideOption{Key: k, Text: d}), r.ch
-	}
-	options = append(options, routeFixedOptions...)
 	if news != "" {
 		state = "Latest news in the project: " + clip(oneLine(news), routeNewsChars) + "\n"
 	}
 	state += "Owner's message in the project chat: " + clipRunes(strings.TrimSpace(text), routeStateChars)
+	// The node counts bytes, and these limits count characters, of up to three or four bytes each: when the whole is
+	// too long, the threads' latest answers give way.
+	for lim := routeThreadChars; ; lim /= 2 {
+		options, keys = nil, map[string]*Chat{}
+		for i, r := range rows {
+			k := fmt.Sprintf("thread_%d", i+1)
+			d := clip(r.title, 120) + " [" + r.state + "]"
+			if r.last != "" && lim > 0 {
+				d += ": " + clip(oneLine(r.last), lim)
+			}
+			options, keys[k] = append(options, DecideOption{Key: k, Text: d}), r.ch
+		}
+		options = append(options, routeFixedOptions...)
+		if lim == 0 || checkDecideSpec(DecideSpec{Model: "m", State: state, Instructions: routeQuestion, Options: options}) == "" {
+			break
+		}
+	}
 	return state, text, options, keys, true
 }
 

@@ -216,12 +216,18 @@ func (c *Controller) stashDetach(id, projectName string) {
 
 // saveLocked writes stash.json (s.mu held).
 func (s *Stash) saveLocked() error {
+	if s.gone { // deleted: a write now could bring its folder back
+		return nil
+	}
 	b, _ := json.MarshalIndent(s, "", "  ")
 	return writeFileAtomic(filepath.Join(s.dir, "stash.json"), b, 0o600)
 }
 
 // saveIndexLocked writes the passages and their vectors (s.mu held).
 func (s *Stash) saveIndexLocked() error {
+	if s.gone {
+		return nil
+	}
 	ix := s.idx
 	if ix == nil {
 		ix = &stashIndex{}
@@ -257,6 +263,16 @@ func (s *Stash) vectorsOK() bool {
 	return ix != nil && (len(ix.ps) == 0 || (ix.dim > 0 && len(ix.vecs) == ix.dim*len(ix.ps)))
 }
 
+func (s *Stash) hasPassages() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.passageCount() > 0
+}
+
+// passageCount is the number of indexed passages (s.mu held).
 func (s *Stash) passageCount() int {
 	if s.idx == nil {
 		return 0
@@ -427,7 +443,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	if r.Kind == "text" {
 		text = strings.TrimSpace(strings.ToValidUTF8(string(data), ""))
 		if len(text) > maxDocText {
-			text = text[:maxDocText]
+			text = strings.ToValidUTF8(text[:maxDocText], "") // not half a character
 			warning = "The file is longer than the text kept (400,000 characters); the rest was left out."
 		}
 	} else {

@@ -147,20 +147,23 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.appendCommand(r, ch, req.Text) {
-		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer or another command is still running: wait for it, or press Stop first"})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// appendCommand runs the command and adds it and its result to the chat. /load may wait up to two minutes for
-// its card, so it runs in the background with the chat marked busy (Stop cancels it, other messages queue).
+// appendCommand runs the command and adds it and its result to the chat, with the chat marked busy meanwhile (Stop
+// cancels it, other messages queue). /load may wait up to two minutes for its card, so it runs in the background.
 // It returns false, doing nothing, when the chat is busy: the check and the mark are one step.
 func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool {
 	text = strings.TrimSpace(text)
 	word := strings.Fields(text)[0]
-	add := func(msgs ...ChatMsg) {
+	add := func(done bool, msgs ...ChatMsg) {
 		ch.mu.Lock()
+		if done { // in one step with the result, so nothing gets in between
+			ch.Busy, ch.cancel, ch.Reading = "", nil, nil
+		}
 		ch.Messages = append(ch.Messages, msgs...)
 		ch.Updated = time.Now()
 		ch.saveLocked()
@@ -174,16 +177,24 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		return false
 	}
 	if !strings.EqualFold(word, "/load") {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		ch.Busy, ch.cancel = "answering", cancel
 		ch.mu.Unlock()
-		res := c.runCommand(r, ch, text)
-		// What /ssh printed came from another machine: it stays in the history, so the mark stays with it.
-		add(user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+		taskLive.changed("chat_" + ch.ID)
+		res := "The command failed; see the controller log."
+		// Deferred: a command that panics must not leave the chat busy for good. What /ssh printed came from another
+		// machine: it stays in the history, so the mark stays with it.
+		defer func() {
+			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+		}()
+		res = c.runCommand(r.WithContext(ctx), ch, text)
 		return true
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ch.Busy, ch.cancel = "answering", cancel
 	ch.mu.Unlock()
-	add(user)
+	add(false, user)
 	br := r.Clone(ctx) // the request ends before the card is answered
 	go func() {
 		defer cancel()
@@ -192,10 +203,7 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 			if p := recover(); p != nil {
 				log.Printf("/load panicked: %v", p)
 			}
-			ch.mu.Lock()
-			ch.Busy, ch.cancel = "", nil
-			ch.mu.Unlock()
-			add(ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
+			add(true, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
 		}()
 		res = c.runCommand(br, ch, text)
 		switch {

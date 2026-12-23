@@ -113,7 +113,19 @@ func (c *Controller) chatSentByOwner(id string) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	return ch.sender == "" || owns(ch.sender, ch.Owner)
+	return ch.sentByOwnerLocked()
+}
+
+func (ch *Chat) sentByOwnerLocked() bool { return ch.sender == "" || owns(ch.sender, ch.Owner) }
+
+// ownersTurnKey carries whose turn an answer is, as it was when the message was accepted.
+type ownersTurnKey struct{}
+
+func (c *Controller) ownersTurn(ctx context.Context, chatID string) bool {
+	if v, ok := ctx.Value(ownersTurnKey{}).(bool); ok {
+		return v
+	}
+	return c.chatSentByOwner(chatID)
 }
 
 // newRecallTools is nil when the person has not turned recall on.

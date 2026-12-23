@@ -595,6 +595,7 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 	unpacked, textFiles, docs, n := 0, 0, 0, 0
 	textBudget := maxDocText - 8192 // room left for the "Not read" line, so the final cut does not take it
 	var skipped []string
+	moreDocs := 0 // documents past the limit after the first: counted, or their names would push out the text
 	full := false
 	walk(func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool {
 		n++
@@ -631,7 +632,12 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 			}
 			fmt.Fprintf(&b, "\n[file %s]\n%s\n", name, strings.TrimSpace(text))
 		default:
-			if docs >= maxZipDocs {
+			if docs > maxZipDocs {
+				moreDocs++
+				return true
+			}
+			if docs == maxZipDocs {
+				docs++
 				skipped = append(skipped, name+fmt.Sprintf(" (only %d documents are read from one %s)", maxZipDocs, what))
 				return true
 			}
@@ -655,6 +661,9 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 		fmt.Fprintf(&list, "…(and %d more files)\n", n-maxZipListed)
 	}
 	out := "[contents]\n" + list.String() + b.String()
+	if moreDocs > 0 {
+		skipped = append(skipped, fmt.Sprintf("and %d more documents", moreDocs))
+	}
 	if len(skipped) > 0 {
 		out += "\nNot read: " + strings.Join(skipped, "; ") + "\n"
 	}
