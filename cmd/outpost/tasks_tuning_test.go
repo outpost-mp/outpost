@@ -383,3 +383,22 @@ func TestChangedTests(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestRenamedFileIsNotDeleted(t *testing.T) {
+	now := time.Now()
+	tk := agentTask(t, map[string]string{"old.py": "A = 1\n", "gone.py": "B = 2\n"})
+	tk.Approved = &now
+	tk.Plan.Rename, tk.Plan.Delete = []PlanRename{{From: "old.py", To: "new.py"}}, []string{"gone.py"}
+	if err := (&Controller{}).applyFileOps(tk, tk.Plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := tk.deletedFiles(); !slices.Equal(got, []string{"gone.py"}) {
+		t.Errorf("deleted: %v", got)
+	}
+	if err := tk.removeFile("new.py"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tk.deletedFiles(); !slices.Equal(got, []string{"gone.py", "old.py"}) {
+		t.Errorf("with the new name gone too: %v", got)
+	}
+}

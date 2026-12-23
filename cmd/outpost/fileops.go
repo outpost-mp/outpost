@@ -175,17 +175,30 @@ func (t *Task) removeFile(rel string) error {
 	return nil
 }
 
-// deletedFiles are the files that this round deleted or renamed away and nobody wrote again since.
+// deletedFiles are the files that this round deleted and nobody wrote again since. A renamed file is not
+// one of them while its new name is there: what it had can be read under that name.
 func (t *Task) deletedFiles() []string {
 	t.mu.Lock()
 	n := max(t.Round, 1)
+	var renames []PlanRename
+	if t.Plan != nil {
+		renames = slices.Clone(t.Plan.Rename)
+	}
 	t.mu.Unlock()
+	moved := map[string]bool{}
+	for _, r := range renames {
+		if p, err := safeJoinLexical(t.repoDir(), r.To); err == nil {
+			if _, err := os.Lstat(p); err == nil {
+				moved[shortRel(r.From)] = true
+			}
+		}
+	}
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	var out []string
 	for f, what := range readManifest(t.roundDir(n)).Files {
 		p, err := safeJoinLexical(t.repoDir(), f)
-		if err != nil || what != "deleted" {
+		if err != nil || what != "deleted" || moved[f] {
 			continue
 		}
 		if _, err := os.Lstat(p); os.IsNotExist(err) {
