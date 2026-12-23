@@ -109,9 +109,10 @@ function cadResult() {
   const empty = $('cad-empty');
   if (cadViewer && m.tris && cadShown !== key) {
     cadShown = key;
+    const v = cadViewer, still = () => v === cadViewer && cadShown === key; // not when another model was picked meanwhile
     send(`/api/cad/${m.id}/model.stl?v=${m.version}`).then((r) => { if (!r.ok) throw new Error(httpFail(r.status)); return r.arrayBuffer(); })
-      .then((b) => { cadViewer.load(b); empty.classList.add('hidden'); })
-      .catch((e) => { empty.textContent = 'Could not load the STL: ' + e.message; empty.classList.remove('hidden'); });
+      .then((b) => { if (!still()) return; v.load(b); empty.classList.add('hidden'); })
+      .catch((e) => { if (!still()) return; cadShown = ''; empty.textContent = 'Could not load the STL: ' + e.message; empty.classList.remove('hidden'); });
   } else if (cadViewer && !m.tris) {
     empty.textContent = cadBusy(m) ? 'Rendering…' : m.status === 'failed' ? 'Nothing rendered. ' + (m.error || '') : 'Nothing rendered yet.';
     empty.classList.remove('hidden');

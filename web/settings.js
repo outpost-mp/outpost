@@ -85,6 +85,7 @@ async function loadSettings() {
   settings = got;
   const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
+  if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
     return;
@@ -260,7 +261,7 @@ async function loadSecurity() {
 }
 $('sessions-list').onclick = async (e) => { const id = e.target.dataset.sess; if (id) { await api('/api/sessions/' + id, { method: 'DELETE' }).catch((x) => toast(x.message)); loadSecurity(); } };
 $('tokens-list').onclick = async (e) => { const id = e.target.dataset.tok; if (id && await askConfirm('Revoke this token? Scripts using it stop working.')) { await api('/api/apitokens/' + id, { method: 'DELETE' }).catch((x) => toast(x.message)); loadSecurity(); } };
-$('sess-all').onclick = async () => { if (await askConfirm('Sign out every browser, including this one?')) { await post('/api/sessions/logout-all'); location.reload(); } };
+$('sess-all').onclick = async () => { if (await askConfirm('Sign out every browser, including this one?')) { try { await post('/api/sessions/logout-all'); location.reload(); } catch (e) { toast(e.message); } } };
 // "May approve held plans" is offered for a full-access token only, and is off each time it appears.
 function tokHeldShow() { const pick = document.querySelector('input[name=tok-scope]:checked'); const full = !!pick && pick.value === 'full'; $('tok-held-row').classList.toggle('hidden', !full); if (!full) $('tok-held').checked = false; }
 document.querySelectorAll('input[name=tok-scope]').forEach((el) => { el.onchange = tokHeldShow; });
@@ -306,6 +307,7 @@ async function saveSettings(body, msg) {
     toast(e.message);
     // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
     // read the saved settings back. The save bar reloads by itself after its own saves; fields still waiting in it keep what was typed.
+    $('ct-body')._h = null; // this list is drawn only when it changed
     if (!SaveBar.saving()) loadSettings();
     return false;
   }
@@ -442,6 +444,7 @@ $('cfg-file').onchange = async () => {
     if (!await askConfirm('Replace the settings, saved tasks and node labels in this file on this controller? Keys and passwords stay as they are.')) return;
     const r = await post('/api/config/import', body);
     toast(`Imported ${r.settings} settings, ${r.templates} saved tasks, ${r.labels} node labels`);
+    SaveBar.reset(); Guard.settingsReset(); loadSettings(); refresh(); // the form must not save the old values back
   } catch (e) { toast(e.message); }
 };
 
@@ -747,23 +750,24 @@ $('set-mount-go').onclick = async () => {
   const exe = shareExe ? shq(shareExe) : 'outpost';
   const cmd = `sudo ${exe} share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
   const mp = shareMountBase + '/' + name;
-  await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run');
+  if (!await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run')) return;
   setHTML('set-mount-out', `<p class="hint">Run this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
     <div class="btns"><code class="mono" id="set-mount-cmd">${esc(cmd)}</code><button class="small" id="set-mount-copy">Copy</button></div>
     <p class="hint">To undo: <code>${esc(`sudo ${exe} share unmount ${shq(name)}`)}</code>, then Remove the folder above.</p>`);
   $('set-mount-copy').onclick = () => { navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Select the command and copy it')); };
 };
 async function shareCall(path, method, body, msg) {
-  try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); } catch (e) {
+  try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); return true; } catch (e) {
     toast(e.message);
     $('set-shares')._h = undefined; // draw the table again even if unchanged, so a refused tick is undone on screen
     loadShares();
+    return false;
   }
 }
 $('set-share-add').onclick = async () => {
   const path = $('set-share-path').value.trim();
   if (!path) return toast('Enter the folder\'s path on the controller');
-  await shareCall('/api/model-shares', 'POST', { path, name: $('set-share-name').value.trim() }, 'Folder added; reading it now');
+  if (!await shareCall('/api/model-shares', 'POST', { path, name: $('set-share-name').value.trim() }, 'Folder added; reading it now')) return;
   $('set-share-path').value = ''; $('set-share-name').value = '';
   setTimeout(loadShares, 3000);
 };
@@ -800,7 +804,7 @@ async function loadBgSkills() {
 }
 async function bgSave(name, body, msg) {
   try { await post('/api/background-skills/' + encodeURIComponent(name), body); toast(msg); loadBgSkills(); return true; }
-  catch (e) { toast('Save failed: ' + e.message); loadBgSkills(); return false; }
+  catch (e) { toast('Save failed: ' + e.message); $('bgs-list')._h = null; loadBgSkills(); return false; } // drawn again even if unchanged, so a refused tick is undone
 }
 function bgChars() { const n = $('bgs-text').value.length, s = bgSkills.find((x) => x.name === bgEditing), mx = (s && s.max) || 6000; $('bgs-chars').textContent = `${n.toLocaleString()} of ${mx.toLocaleString()} characters · about ${Math.round(n / 4).toLocaleString()} tokens when it loads`; }
 $('bgs-text').addEventListener('input', bgChars);
@@ -840,7 +844,7 @@ $('set-calls-save').onclick = async () => {
 };
 async function loadCalls() {
   const box = $('set-calls-list');
-  if (!settings || !(settings.keep_calls > 0)) { box.innerHTML = ''; $('set-calls-count').textContent = ''; return; }
+  if (!settings || !(settings.keep_calls > 0)) { setHTML(box, ''); $('set-calls-count').textContent = ''; return; }
   let r; try { r = await api('/api/calls'); } catch (e) { return; }
   $('set-calls-count').textContent = `${r.calls.length} kept`;
   setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>

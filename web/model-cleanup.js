@@ -11,6 +11,7 @@ async function openCleanAll() {
 }
 async function loadCleanAll() {
   const days = $('clean-all-days').value, seq = ++cleanAllSeq;
+  $('clean-all-go').disabled = true; setHTML('clean-all-list', '<p class="muted">Looking…</p>'); // the old list is for another age
   let data;
   try { data = await api(`/api/model-cleanup?days=${days}`); }
   catch (e) {

@@ -11,17 +11,18 @@ function shPill(v) {
 }
 const shModelLabel = (m) => String(m || '').replace(/-q\d.*$/, '').replace(/-/g, ' ');
 
+let shSeq = 0; // the newest load; the answer of an older one is dropped (the address may have changed since)
 async function shLoad(force) {
-  if (shBusyLoad) return;
+  if (shBusyLoad && !force) return;
   shBusyLoad = true;
+  const seq = ++shSeq, arg = pageArg;
   try {
-    if (pageArg) {
-      shDetail = await api('/api/stash/' + encodeURIComponent(pageArg));
-    } else {
-      shList = await api('/api/stash');
-    }
+    const d = await api(arg ? '/api/stash/' + encodeURIComponent(arg) : '/api/stash');
+    if (seq !== shSeq) return;
+    if (arg) shDetail = d; else shList = d;
     shAt = Date.now();
   } catch (e) {
+    if (seq !== shSeq) return;
     if (pageArg && /no such stash/.test(e.message)) { location.hash = '#/stash'; }
     else if (!shList && !shDetail) setHTML('sh-root', `<div class="error-msg">${esc(e.message)}</div>`);
     shBusyLoad = false;
@@ -137,10 +138,9 @@ function shTerms(q) {
 }
 function shMark(text, q) {
   const terms = shTerms(q);
-  const safe = esc(text);
-  if (!terms.length) return safe;
-  const re = new RegExp('(' + terms.map((t) => esc(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'giu');
-  return safe.replace(re, '<mark>$1</mark>');
+  if (!terms.length) return esc(text);
+  const re = new RegExp('(' + terms.join('|') + ')', 'giu'); // terms are letters and digits only
+  return String(text ?? '').split(re).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
 }
 function shRenderHits() {
   if (!shHits) { setHTML('sh-d-hits', '<p class="sub">Results show up here.</p>'); return; }
@@ -157,7 +157,7 @@ async function shUpload(files, id = pageArg) {
     shRender();
     try {
       const r = await send(`/api/stash/${encodeURIComponent(id)}/resources?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f });
-      if (r.status === 401) { showLogin(); break; }
+      if (r.status === 401) { showLogin(); failed += files.length - i + 1; break; }
       if (!r.ok) { let b = null; try { b = await r.json(); } catch (e) {} failed++; toast(`${f.name}: ${failText(r, b)}`, 5000); }
     } catch (e) { failed++; toast(`${f.name}: ${e.message}`, 5000); }
   }
@@ -165,6 +165,7 @@ async function shUpload(files, id = pageArg) {
   if (files.length - failed > 0) toast(`Added ${files.length - failed} file${files.length - failed === 1 ? '' : 's'}. Indexing starts now.`);
   shAt = 0;
   await shLoad(true);
+  return files.length - failed;
 }
 
 function shWire() {
@@ -249,8 +250,7 @@ document.addEventListener('click', async (e) => {
       const name = $('sh-paste-name').value.trim() || 'Pasted text', text = $('sh-paste-text').value;
       if (!text.trim()) { toast('Paste some text first.'); return; }
       const f = new File([text], /\.(txt|md)$/i.test(name) ? name : name + '.txt', { type: 'text/plain' });
-      $('sh-paste-text').value = ''; $('sh-paste-name').value = ''; $('sh-paste').open = false;
-      await shUpload([f]);
+      if (await shUpload([f]) && $('sh-paste-text')) { $('sh-paste-text').value = ''; $('sh-paste-name').value = ''; $('sh-paste').open = false; } // refused: the text stays
     }
   } catch (err) { toast(err.message, 5000); }
 });

@@ -45,12 +45,16 @@ function updGroups(nodes) {
   // offline last, platforms by size
   return [...g.entries()].sort((a, b) => (a[0] === 'offline') - (b[0] === 'offline') || b[1].length - a[1].length || a[0].localeCompare(b[0]));
 }
+const updFailShown = new Set();
 function updGroupRows(nodes) {
   const groups = updGroups(nodes);
   if (!updSeeded && groups.length) { updOpen.add(groups[0][0]); updSeeded = true; }
   const out = [];
   for (const [key, list] of groups) {
-    const busy = list.some((n) => n.update && (UPD_BUSY.includes(n.update.state) || n.update.state === 'failed'));
+    const busy = list.some((n) => n.update && UPD_BUSY.includes(n.update.state));
+    const failed = list.some((n) => n.update && n.update.state === 'failed');
+    if (failed && !updFailShown.has(key)) updOpen.add(key); // opened once for a failure; a click still closes it
+    if (failed) updFailShown.add(key); else updFailShown.delete(key);
     const open = updOpen.has(key) || busy;
     const vers = [...new Set(list.map((n) => (n.hello || {}).agent_version).filter(Boolean))];
     const avail = [...new Set(list.map((n) => n.update_to).filter(Boolean))];

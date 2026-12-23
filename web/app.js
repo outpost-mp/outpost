@@ -111,7 +111,7 @@ function selectionIn(el) {
 const selWaiting = new Set();
 document.addEventListener('selectionchange', () => {
   if (!selWaiting.size) return;
-  for (const el of [...selWaiting]) if (!selectionIn(el)) { selWaiting.delete(el); if (el._pend !== undefined && el._h !== el._pend) { el.innerHTML = el._pend; el._h = el._pend; } el._pend = undefined; }
+  for (const el of [...selWaiting]) if (!selectionIn(el)) { selWaiting.delete(el); if (el._pend !== undefined && el._h !== el._pend) { swapHTML(el, el._pend); el._h = el._pend; } el._pend = undefined; }
 });
 // The Enter that picks a word while typing Japanese, Chinese or Korean must not send. Safari ends the composition
 // before that key arrives, and only the old key code 229 still tells.
@@ -565,15 +565,24 @@ async function refresh() {
   renderAll();
   refreshGroups();
 }
-let modelsAt = 0, pushSeq = 0;
+let modelsAt = 0, pushSeq = 0, tasksPushSeq = 0, sidePushSeq = 0; // the edit counts (tasksSeq, sideSeq) at the last pushed list
 // applyPushed takes one pushed payload: state, plus each list that changed.
 // The model list is not pushed; on the pages that show it, it is fetched at most every 5 s.
 async function applyPushed(d) {
-  const seq = tasksSeq, mine = ++pushSeq;
+  const mine = ++pushSeq;
   // A list (tasks, projects, groups, chats) is left out when it has not changed since the last payload.
-  state = d.state; if ('tasks' in d && seq === tasksSeq) tasks = d.tasks; if ('projects' in d) setProjects(d.projects);
-  if ('groups' in d) { groups = d.groups; groupsPushed = true; }
-  if ('chats' in d) sideChats = d.chats;
+  state = d.state; if ('projects' in d) setProjects(d.projects);
+  // The first list after an edit made here may have been put together before it, and would undo it on screen for a
+  // moment: that one is read again instead.
+  if ('tasks' in d) {
+    if (tasksPushSeq === tasksSeq) tasks = d.tasks;
+    else { const seq = tasksPushSeq = tasksSeq; api('/api/tasks').then((t) => { if (seq === tasksSeq) { tasks = t; renderAll(); } }).catch(() => { tasksPushSeq = -1; }); }
+  }
+  if ('groups' in d || 'chats' in d) {
+    if ('groups' in d) groupsPushed = true;
+    if (sidePushSeq === sideSeq) { if ('groups' in d) groups = d.groups; if ('chats' in d) sideChats = d.chats; }
+    else { sidePushSeq = sideSeq; refreshGroups(true); }
+  }
   if ('notify_last' in d) notifyPushed = d.notify_last;
   failures = 0; $('offline-banner').classList.add('hidden');
   if ((['nodes', 'models'].includes(page) || !models) && Date.now() - modelsAt > 5000) {
@@ -841,6 +850,7 @@ async function deleteTask(id) {
     tasksSeq++; tasks = tasks.filter((t) => t.id !== id); renderSideTasks();
     if (page === 'task' && pageArg === id) location.hash = '#/chat';
     else if (paneTask === id && page === 'project') location.hash = '#/projects/' + pageArg;
+    else if (paneTask === id && page === 'chat') location.hash = '#/chat/' + pageArg;
     toast('Task deleted'); refresh();
   } catch (e) { toast('Delete failed: ' + e.message); }
 }

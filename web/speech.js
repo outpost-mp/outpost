@@ -137,7 +137,7 @@ async function speechMicToggle() {
     const blob = new Blob(speechMic.chunks, { type: rec.mimeType || 'audio/webm' });
     speechMic.chunks = []; speechMic.st = 'work'; speechMicPaint();
     try {
-      const texts = await speechTranscribe(await speechDecode(blob));
+      const texts = blob.size ? await speechTranscribe(await speechDecode(blob)) : []; // stopped at once: nothing was recorded
       const text = (texts || []).join(' ').trim();
       if (text) speechInsert(text); else toast('No speech was heard.', 3500);
     } catch (e) { toast(e.message, 6000); }

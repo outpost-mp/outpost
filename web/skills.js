@@ -43,7 +43,7 @@ async function skLoadList() {
 async function skLoadDetail() {
   try {
     skState.detail = await api('/api/skills/' + encodeURIComponent(skState.sel) + (skState.ver ? '?v=' + skState.ver : ''));
-    if (!skState.detail.files[skState.file]) skState.file = 'SKILL.md';
+    if (skState.detail.files[skState.file] === undefined) skState.file = 'SKILL.md';
   } catch (e) {
     skState.detail = null;
     if (/no such skill/.test(e.message)) { skState.sel = null; history.replaceState(null, '', '#/skills'); } else toast(e.message);
@@ -222,7 +222,7 @@ async function skUpload(file) {
 
 $('sk-root').addEventListener('click', (e) => {
   const a = e.target.closest('[data-sk-act]');
-  if (a) { e.preventDefault(); a.closest('details.menu')?.removeAttribute('open'); if (a.dataset.skAct === 'back') { skState.newDraft = false; skState.sel = null; skState.detail = null; history.replaceState(null, '', '#/skills'); skRender(); return; } skAct(a.dataset.skAct); return; }
+  if (a) { e.preventDefault(); a.closest('details.menu')?.removeAttribute('open'); if (a.dataset.skAct === 'back') { skDropOK().then((ok) => { if (!ok) return; skDropEdit(); skState.sel = null; skState.detail = null; history.replaceState(null, '', '#/skills'); skRender(); }); return; } skAct(a.dataset.skAct); return; }
   const n = e.target.closest('[data-sk-new]');
   if (n) {
     n.closest('details.menu')?.removeAttribute('open');

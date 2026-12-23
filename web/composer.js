@@ -40,7 +40,8 @@ function composerEdit(e) {
     const m = COMPOSER_LIST.exec(line);
     if (!m || composerInFence(text, ls)) return false;
     e.preventDefault();
-    if (!m[5].trim()) composerReplace(ta, ls, a, '', ls);
+    const le = text.indexOf('\n', a);
+    if (!m[5].trim() && !text.slice(a, le < 0 ? undefined : le).trim()) composerReplace(ta, ls, a, '', ls);
     else { const ins = '\n' + m[1] + (m[2] ? m[2] : (+m[3] + 1) + m[4]) + ' '; composerReplace(ta, a, a, ins, a + ins.length); }
     return true;
   }

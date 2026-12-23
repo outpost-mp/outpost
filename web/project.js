@@ -97,6 +97,7 @@ async function pjFetch(force) {
     if (pageArg === id) { pjData = d; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); }
   } catch (e) { if (pageArg === id) { pjData = null; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); } }
   pjFetching = false;
+  if (page === 'project' && pageArg && pageArg !== id) { pjFetch(true); return; } // another project was opened meanwhile
   pjConvsFetch();
 }
 let pjRouteFor = ''; // the project the page was last routed to; '' after leaving the page
@@ -144,6 +145,7 @@ async function pjConvsFetch() {
     if (page === 'project' && pageArg === id) { pjConvs = list; pjConvsFor = id; pjConvSync(); renderProjectPage(); }
   } catch (e) { /* offline: the list stays as it was */ }
   pjConvsFetching = false;
+  if (page === 'project' && pageArg && pageArg !== id) pjConvsFetch();
 }
 // Show the selected conversation: the one in the address, else the one used last in this visit, else the most recent.
 function pjConvSync() {
@@ -242,12 +244,14 @@ async function pjStartTask(text) {
   try {
     const body = taskBody(text);
     if (chatCur) {
-      const r0 = await taskPost(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, body);
+      const id = chatCur.id;
+      const r0 = await taskPost(`/api/chats/${encodeURIComponent(id)}/task`, body);
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
-      await chatLoad(chatCur.id);
-      if (!chatProject && r0.task && matchMedia('(min-width: 900px)').matches) location.hash = `#/chat/${chatCur.id}/tasks/${r0.task}`; // show the plan beside the chat
+      if (!chatShows(id)) return; // another chat is open now
+      await chatLoad(id);
+      if (chatShows(id) && !chatProject && r0.task && matchMedia('(min-width: 900px)').matches) location.hash = `#/chat/${id}/tasks/${r0.task}`; // show the plan beside the chat
     } else {
       const r = await taskPost('/api/chats/task', body);
       toast('Task started');
@@ -403,7 +407,7 @@ function pjReads(list) {
   return `<div class="pj-reads">${list.map((r) => {
     const pc = /^(.*) \[chat:([\w-]+)(?::([\w-]+))?\]$/.exec(r); // a past chat a chat looked up (recall.go): opens it, in its project if it has one
     if (pc) return `<a href="${pc[3] ? `#/projects/${esc(pc[3])}/chats/${esc(pc[2])}` : `#/chat/${esc(pc[2])}`}" class="pj-read" title="Open this chat">${esc(pc[1])}</a>`;
-    const x = /^Read (\S+)(?: (\d+))?/.exec(r);
+    const x = chatProject && !/ from skill /.test(r) && /^Read (\S+)(?: (\d+))?/.exec(r); // a project file; a skill's file has no page to open
     return x ? `<a href="#" class="pj-read" data-act="proj-file" data-path="${esc(x[1])}"${x[2] ? ` data-line="${esc(x[2])}"` : ''}>${esc(r)}</a>` : `<span class="pj-read">${esc(r)}</span>`;
   }).join('')}</div>`;
 }
@@ -723,10 +727,10 @@ const PJ_FILE_ICON = '<svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true">
 const PJ_DIR_ICON = '<svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h4l1.5 1.5h7.5v8h-13z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>';
 // pjTree turns the flat file list into rows: folders (folded unless opened) then files.
 function pjTree(files) {
-  const root = { dirs: {}, files: [] };
+  const dir = () => ({ dirs: Object.create(null), files: [] }), root = dir(); // no prototype: a folder may be called constructor
   files.forEach((f) => {
     const parts = f.path.split('/'); let n = root;
-    parts.slice(0, -1).forEach((d) => { n = n.dirs[d] = n.dirs[d] || { dirs: {}, files: [] }; });
+    parts.slice(0, -1).forEach((d) => { n = n.dirs[d] = n.dirs[d] || dir(); });
     n.files.push(f);
   });
   const count = (n) => n.files.length + Object.values(n.dirs).reduce((a, d) => a + count(d), 0);
@@ -986,7 +990,7 @@ async function projectAction(act, el) {
       await post(`/api/projects/${id}/git`, { git_url: url, git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked });
     } catch (x) { el.disabled = false; toast(x.message, 6000); return; }
     toast('Connected to the repository', 4000); closeModal('modal-pj-settings');
-    projects = await api('/api/projects'); refresh();
+    setProjects(await api('/api/projects')); refresh();
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
     if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
@@ -994,7 +998,7 @@ async function projectAction(act, el) {
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
     if (pjIsOwner(projectById(id) || {})) body.name = name;
     await post(`/api/projects/${id}`, body);
-    const pj = projectById(id); if (pj) { pj.instructions = body.instructions; if (body.name) pj.name = body.name; }
+    const pj = projectById(id); if (pj) { Object.assign(pj, body); }
     toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     await post(`/api/projects/${id}/suggestions/${encodeURIComponent(el.dataset.sid)}/${el.dataset.do}`, {});
@@ -1002,7 +1006,7 @@ async function projectAction(act, el) {
     // Show the new instructions in the open Settings dialog; a name typed there is kept.
     if (!$('modal-pj-settings').classList.contains('hidden')) {
       const name = $('pj-edit-name').value;
-      projects = await api('/api/projects');
+      setProjects(await api('/api/projects'));
       openPjSettings(id); $('pj-edit-name').value = name;
     }
     refresh();
