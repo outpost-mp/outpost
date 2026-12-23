@@ -24,6 +24,12 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/node.go":             "node to controller link, pinned to the controller; strict sandbox network off via localOnlyNet",
 	"cmd/outpost/node_engine.go":      "a model server the node's owner attached, this machine unless --allow-remote: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/node_llama.go":       "talks to the node's own llama-server (127.0.0.1)",
+	"cmd/outpost/node_mcp.go":         "package downloads for connector programs run in a sealed space whose only way out is internal/gate, refused in local-only mode",
+	"cmd/outpost/node_pylibs.go":      "uv download of the Excel and Word packages: refused in local-only mode (netguard.On)",
+	"cmd/outpost/node_vllm.go":        "uv install of vLLM: refused in local-only mode (netguard.On); vllm serve runs with the quiet environment",
+	"cmd/outpost/diagnostics.go":      "asks git and ssh for their version only",
+	"cmd/outpost/toolchain.go":        "asks the installed tools for their version only",
+	"cmd/outpost/share_mount.go":      "`outpost share mount`, run by hand with sudo: installs the mount helper and mounts a server the person names (own network)",
 	"cmd/outpost/node_rpc.go":         "memory pooling between nodes on the local network",
 	"cmd/outpost/node_toolinstall.go": "apt-get download: refused in local-only mode",
 	"cmd/outpost/projects_git.go":     "git remote: host checked with netguard.CheckHost",
@@ -37,9 +43,16 @@ var outboundReviewed = map[string]string{
 	"transfer/transfer.go":            "peer-to-peer model transfer, pinned peers on the local network",
 }
 
+// netPrograms are programs that reach the network when they are started.
+const netPrograms = `git|apt-get|apt|dnf|curl|wget|pip|pip3|uv|npm|npx|go|winget|brew|ssh|scp|rsync|docker`
+
 func TestOutboundClientsReviewed(t *testing.T) {
 	root := filepath.Join("..", "..")
-	re := regexp.MustCompile(`http\.Transport\{|net\.Dialer\{|net\.Dial[A-Za-z]*\(|tls\.Dial[A-Za-z]*\(|websocket\.Dial\(|exec\.Command(Context)?\([^,]*, *"(git|apt-get|apt|curl|wget|pip|pip3|npm|go|winget|brew)"`)
+	re := regexp.MustCompile(`http\.Transport\{|new\(http\.Transport\)|\*http\.Transport\)\.Clone\(\)|net\.Dialer\b|ssh\.(Dial|NewClientConn)\(|net\.Dial[A-Za-z]*\(|tls\.Dial[A-Za-z]*\(|websocket\.Dial\(|exec\.(Command\(|CommandContext\([^,]*,)\s*"(` + netPrograms + `)"`)
+	// A program held in a variable, in a file that names one of the network programs. The second pattern alone would
+	// match lists of tool names, the first one every program start.
+	varStart := regexp.MustCompile(`exec\.(Command\(|CommandContext\([^,]*,)\s*[a-zA-Z]`)
+	named := regexp.MustCompile(`"(` + netPrograms + `)"`)
 	found := map[string]bool{}
 	for _, dir := range []string{"cmd", "internal", "transfer"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
@@ -51,7 +64,7 @@ func TestOutboundClientsReviewed(t *testing.T) {
 			if strings.HasPrefix(rel, "internal/netguard/") {
 				return nil
 			}
-			if b, _ := os.ReadFile(p); re.Match(b) {
+			if b, _ := os.ReadFile(p); re.Match(b) || varStart.Match(b) && named.Match(b) {
 				found[rel] = true
 			}
 			return nil

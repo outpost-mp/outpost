@@ -1,5 +1,5 @@
 # Per-person defaults: Settings → Mine → Defaults saves the person's own planner and instructions, empty goes back to
-# the cluster's value, and a new chat starts with the person's instructions. Screenshots: $OUTPOST_E2E_DIR/userprefs/.
+# the cluster's value. Screenshots: $OUTPOST_E2E_DIR/userprefs/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise

@@ -341,7 +341,7 @@ def reinstall(lab, root, exe, excluded, remote, old, before, name, fresh_id, tim
 
 def main():
     import lab_smoke as lab
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    if os.environ.get("GITHUB_EVENT_NAME", "") not in ("", "workflow_dispatch"):
         print("the install stage changes this machine and never runs on a schedule", file=sys.stderr)
         return 2
     lab.pin_certificate()

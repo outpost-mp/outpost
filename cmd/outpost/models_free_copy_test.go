@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestFreeControllerCopy(t *testing.T) {
@@ -34,10 +33,10 @@ func TestFreeControllerCopy(t *testing.T) {
 	if c.models["m1"].Storage != "direct" {
 		t.Fatalf("copy was not freed: %s", c.models["m1"].Storage)
 	}
-	time.Sleep(1500 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(dir, "a.gguf")); err == nil {
-		t.Fatal("the stored file should be gone")
-	}
+	waitUntil(t, "the stored file to go", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "a.gguf"))
+		return err != nil
+	})
 }
 
 func TestFreeControllerCopyWaitsForQueuedSends(t *testing.T) {

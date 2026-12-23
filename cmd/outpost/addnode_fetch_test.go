@@ -19,6 +19,10 @@ func TestFetchForAddNode(t *testing.T) {
 		return &Controller{dataDir: t.TempDir(), releases: map[string]*Release{}, nodes: map[string]*NodeRec{}, ghRunning: true}
 	}
 
+	oldPoll := ghBusyPoll
+	ghBusyPoll = time.Millisecond
+	defer func() { ghBusyPoll = oldPoll }()
+
 	c := newC()
 	if got := len(c.neededPlatformsLocked()); got != 1 {
 		t.Fatalf("before Add node a fresh controller wants %d platforms, want 1", got)
@@ -31,7 +35,10 @@ func TestFetchForAddNode(t *testing.T) {
 	if !wantAll || n != len(allPlatforms) {
 		t.Fatalf("after Add node: wantAll=%v platforms=%d, want all %d", wantAll, n, len(allPlatforms))
 	}
-	if first := c.neededPlatformsLocked()[0]; first != thisPlatform() {
+	c.mu.Lock()
+	first := c.neededPlatformsLocked()[0]
+	c.mu.Unlock()
+	if first != thisPlatform() {
 		t.Fatalf("this platform should come first, got %s", first)
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -44,8 +51,11 @@ func TestFetchForAddNode(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if c.releases[thisPlatform()] == nil {
-		t.Fatalf("the update check did not store this platform's release (error %q)", c.ghState.Error)
+	c.mu.Lock()
+	rel, ghErr := c.releases[thisPlatform()], c.ghState.Error
+	c.mu.Unlock()
+	if rel == nil {
+		t.Fatalf("the update check did not store this platform's release (error %q)", ghErr)
 	}
 
 	idle := newC() // a controller whose update loop never started (every unit test) must not reach out
@@ -65,9 +75,17 @@ func TestFetchForAddNode(t *testing.T) {
 	busy := newC() // a check is running: remember to fetch everything, and do it once that check ends
 	busy.ghState.Busy = "checking"
 	busy.fetchForAddNode()
-	if !busy.ghWantAll {
+	busy.mu.Lock()
+	wantAll = busy.ghWantAll
+	busy.mu.Unlock()
+	if !wantAll {
 		t.Fatal("did not ask for every platform while a check was running")
 	}
+	waitUntil(t, "the queued check to give up", func() bool { // it must not outlive the test
+		busy.mu.Lock()
+		defer busy.mu.Unlock()
+		return !busy.ghAllQueued
+	})
 
 	failed := newC() // a check that failed a moment ago is not repeated by every click
 	failed.ghState.Error, failed.ghState.Checked = "boom", time.Now()

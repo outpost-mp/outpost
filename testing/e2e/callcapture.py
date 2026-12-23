@@ -53,7 +53,7 @@ async def main():
             if first:
                 await pg.evaluate(POST, ["/api/settings", {"keep_calls": 0}])
                 await pg.reload(); await pg.wait_for_timeout(1000)
-                check((await pg.evaluate(GET, "/api/settings"))["keep_calls"] == 0, "off by default")
+                check((await pg.evaluate(GET, "/api/settings"))["keep_calls"] == 0, "a saved 0 stays off after a reload")
             await pg.evaluate("document.querySelector('#set-nav a[data-sec=chat]').click()")
             await pg.focus("#set-calls"); await pg.select_option("#set-calls", "10")
             await pg.click(".sb-bar [data-sb=save]")

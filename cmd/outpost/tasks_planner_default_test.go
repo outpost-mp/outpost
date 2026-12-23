@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Without a Claude key the stock default planner must not fail the first task: it behaves as Auto.
 func TestCreateTaskDefaultPlannerWithoutKey(t *testing.T) {
@@ -12,8 +15,8 @@ func TestCreateTaskDefaultPlannerWithoutKey(t *testing.T) {
 	if err == nil {
 		t.Skip("a ready node exists in this test setup")
 	}
-	if got := err.Error(); got == "no node is online with a model loaded. Add a node on the Nodes page, or pick a node as the planner (a Claude API key in Settings also works)" {
-		t.Fatalf("stock default still demands a Claude key: %v", err)
+	if !strings.Contains(err.Error(), "Auto (local + API) found nothing usable") {
+		t.Fatalf("the stock default did not behave as Auto: %v", err)
 	}
 }
 

@@ -242,6 +242,14 @@ func TestAPIRoutesAreAdminOnly(t *testing.T) {
 			}
 		}
 	}
+	// The same gate lets the admin's own session in: it does not simply refuse everyone.
+	r := httptest.NewRequest("GET", "/api/http-apis", nil)
+	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "adm"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != 200 {
+		t.Errorf("the admin's session is refused: %d", rec.Code)
+	}
 	if c.apiByID(id) == nil || len(c.apiChatList()) != 1 {
 		t.Fatal("a refused call changed the saved APIs")
 	}

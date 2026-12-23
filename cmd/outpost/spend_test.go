@@ -61,7 +61,7 @@ func TestSpendLedgerView(t *testing.T) {
 }
 
 func TestSpendSeedsFromTasks(t *testing.T) {
-	created := time.Now().Add(-time.Hour)
+	created := time.Now() // an hour ago would be last month in the first hour of a month
 	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{
 		"x": {ID: "x", Title: "Weather", Planner: "claude", ClaudeModel: "claude-sonnet-5-5", CostUSD: 0.9, ClaudeCalls: 4, Created: created},
 		"y": {ID: "y", Prompt: "a local one", Planner: "node:n1", Created: created},

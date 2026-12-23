@@ -83,8 +83,13 @@ func TestProjectArtifactUploads(t *testing.T) {
 	if w := upload("", map[string]string{"site": "a file over a folder"}); w.Code == 200 {
 		t.Fatal("a file replaced a folder")
 	}
-	if _, err := os.Stat(filepath.Join(p.artifactsDir(), "..", "repo", "x")); err == nil {
-		t.Fatal("upload left its folder")
+	// Names that point outside are cleaned or refused; either way nothing lands beside the folder.
+	upload("../repo", map[string]string{"x": "y"})
+	upload("", map[string]string{"../../repo/x": "y"})
+	for _, bad := range []string{filepath.Join(p.dir, "repo", "x"), filepath.Join(filepath.Dir(p.dir), "repo", "x"), filepath.Join(p.repoDir(), "x")} {
+		if _, err := os.Stat(bad); err == nil {
+			t.Fatalf("upload left its folder: %s", bad)
+		}
 	}
 
 	var list struct {
@@ -96,7 +101,7 @@ func TestProjectArtifactUploads(t *testing.T) {
 	for _, f := range list.Files {
 		paths = append(paths, f.Path)
 	}
-	if got := strings.Join(paths, ","); got != "notes.csv,site/img/a.png,site/index.html,site/more.txt" {
+	if got := strings.Join(paths, ","); got != "notes.csv,repo/x,site/img/a.png,site/index.html,site/more.txt" {
 		t.Fatalf("list: %s", got)
 	}
 
@@ -109,7 +114,7 @@ func TestProjectArtifactUploads(t *testing.T) {
 	if w := do("GET", base+"/file?path=notes.csv&download=1", nil, ""); !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment") {
 		t.Errorf("download: %q", w.Header().Get("Content-Disposition"))
 	}
-	if w := do("GET", base+"/file?path=notes.csv&text=1", nil, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "1") {
+	if w := do("GET", base+"/file?path=notes.csv&text=1", nil, ""); w.Code != 200 || !strings.Contains(w.Body.String(), "1\t2") {
 		t.Errorf("document text: %d %q", w.Code, w.Body.String())
 	}
 	if w := do("GET", base+"/file?path=../project.json&view=1", nil, ""); w.Code == 200 {

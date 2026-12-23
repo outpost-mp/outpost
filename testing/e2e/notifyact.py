@@ -32,7 +32,7 @@ async def main():
         await pg.evaluate(f"post('/api/settings', {{notify: {{ntfy_url: 'http://127.0.0.1:{srv.server_port}/e2e-topic', public_url: '{U}'}}}})")
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
         box = pg.locator("#nf-actions")
-        assert not await box.is_checked(), "the option must be off by default"
+        assert not await box.is_checked(), "the box shows the saved setting (off)"
         await box.evaluate("b => { b.checked = true; }")
         await pg.evaluate("document.getElementById('nf-save').click()"); await pg.wait_for_timeout(1000)
         assert (await pg.evaluate("api('/api/settings')"))["notify_actions"] is True
@@ -53,6 +53,7 @@ async def main():
         ph.on("pageerror", lambda e: errors.append(str(e)))
         ask = await button("Answer")
         assert ask.startswith(U + "/act/ota_"), ask
+        assert {m.get("topic") for m in posts} == {"e2e-topic"}, f"published to the saved topic: {posts}"
         await ph.goto(ask)
         txt = await ph.inner_text("body")
         assert "The planner has questions" in txt and "Which language should it use?" in txt, txt

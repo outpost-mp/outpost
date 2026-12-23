@@ -156,7 +156,7 @@ func TestDocsEnvVarsExist(t *testing.T) {
 				continue
 			}
 			seen[v] = true
-			if !strings.Contains(r.code, v) {
+			if !regexp.MustCompile(`\b` + v + `\b`).MatchString(r.code) {
 				t.Errorf("%s mentions %s, which no code or script reads", doc, v)
 			}
 		}
@@ -280,21 +280,45 @@ func TestE2EScriptsAreRun(t *testing.T) {
 	}
 }
 
+// usageCommands takes the commands for people out of the usage text in main.go: the word after
+// "outpost" on each line, and the client commands listed with bars between them.
+func usageCommands(t *testing.T, r *repoFiles) []string {
+	t.Helper()
+	src := r.read(t, "cmd/outpost/main.go")
+	_, src, ok := strings.Cut(src, "\nfunc usage() {")
+	text, _, ok2 := strings.Cut(src, "\n}\n")
+	if !ok || !ok2 {
+		t.Fatal("usage() not found in main.go")
+	}
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s+outpost ((?:[a-z-]+ \| )*[a-z-]+)`).FindAllStringSubmatch(text, -1) {
+		for _, c := range strings.Split(m[1], " | ") {
+			seen[c] = true
+		}
+	}
+	var out []string
+	for c := range seen {
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Every command that usage() lists is in the user docs.
 func TestTopLevelCommandsAreDocumented(t *testing.T) {
 	r := loadRepoFiles(t)
-	usageText := r.read(t, "cmd/outpost/main.go")
-	// every command that usage() lists for people (not the internal ones) is in the user docs
+	cmds := usageCommands(t, r)
+	if all := " " + strings.Join(cmds, " ") + " "; len(cmds) < 20 || !strings.Contains(all, " launch ") || !strings.Contains(all, " doctor ") {
+		t.Fatalf("the usage text is not read as expected: %v", cmds)
+	}
 	var docs strings.Builder
 	for _, d := range r.docs {
 		if strings.HasPrefix(d, "docs/") || d == "README.md" {
 			docs.WriteString(r.read(t, d))
 		}
 	}
-	for _, c := range []string{"install", "uninstall", "reset-password", "repin", "licenses", "hwinfo", "doctor", "status", "tray"} {
-		if !strings.Contains(usageText, "outpost "+c) && !strings.Contains(usageText, c) {
-			t.Errorf("main.go no longer mentions the %q command; update this list", c)
-		}
-		if !strings.Contains(docs.String(), "outpost "+c) && !strings.Contains(docs.String(), "outpost.exe "+c) && c != "tray" && c != "licenses" {
+	for _, c := range cmds {
+		if !regexp.MustCompile(`outpost(\.exe|-linux-amd64)? ` + c + `\b`).MatchString(docs.String()) {
 			t.Errorf("no page under docs/ documents `outpost %s`", c)
 		}
 	}

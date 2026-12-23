@@ -32,14 +32,14 @@ func TestPickPeers(t *testing.T) {
 		peerBad:   map[string]time.Time{"bad": time.Now().Add(time.Hour)},
 	}
 	for _, id := range []string{"self", "idle", "busy", "nomodel", "bad", "nopeer"} {
-		c.conns[id] = &nodeConn{addr: "10.0.0.5:5555"}
+		c.conns[id] = &nodeConn{addr: "192.0.2.5:5555"}
 	}
 	c.pipelines["busy"] = &pipeline{}
 	got := c.pickPeers("self", "m")
 	if len(got) != 2 || got[0].Name != "idle" || got[1].Name != "busy" {
 		t.Fatalf("peers: %+v", got)
 	}
-	if got[0].Addr != "10.0.0.5:8444" {
+	if got[0].Addr != "192.0.2.5:8444" {
 		t.Fatalf("addr %s", got[0].Addr)
 	}
 	c.peerBad["bad"] = time.Now().Add(-time.Second) // skip period over

@@ -1,5 +1,5 @@
 # Message box shortcuts (web/composer.js): list continuation, Tab indent, closing code fences, wrapping a selection,
-# Ctrl+B / Ctrl+I, pasting a link over selected text, Up arrow recall. Checked in the Chat box and the new-task box.
+# Ctrl+B / Ctrl+I, pasting a link over selected text, Up arrow recall. Checked in the Chat box.
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise

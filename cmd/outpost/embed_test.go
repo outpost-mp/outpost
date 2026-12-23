@@ -27,7 +27,7 @@ func fakeEmbedNode(t *testing.T, c *Controller, id string, batches *[][]string, 
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())

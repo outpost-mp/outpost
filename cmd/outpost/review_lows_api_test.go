@@ -24,7 +24,7 @@ func TestCancelledPictureStaysCancelledAndRetries(t *testing.T) {
 	sent := func() int { mu.Lock(); defer mu.Unlock(); return len(specs) }
 	inPrep, goOn := make(chan struct{}, 4), make(chan struct{})
 	c.gens.prepStub = func(context.Context, string, *ImageModelDef) error { inPrep <- struct{}{}; <-goOn; return nil } // slow to notice a cancel
-	go c.genLoop()
+	runGenLoop(t, c)
 	run := func() *GenRec {
 		rec, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "x", Count: 1}, "web")
 		if err != nil {

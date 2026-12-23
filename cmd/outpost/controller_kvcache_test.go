@@ -59,8 +59,9 @@ func TestKVContinues(t *testing.T) {
 	}
 }
 
-// kvController has one node that offers chat caches; drops sent to it are collected.
-func kvController(t *testing.T) (*Controller, func() []KVDrop) {
+// kvController has one node that offers chat caches; drops sent to it are collected. drops(n) waits until n
+// have arrived, and a moment longer for any that should not be there.
+func kvController(t *testing.T) (*Controller, func(want ...int) []KVDrop) {
 	t.Helper()
 	c := chatController(t)
 	c.nodes["n"].Hello = &Hello{Features: []string{kvFeatureName}}
@@ -75,7 +76,7 @@ func kvController(t *testing.T) (*Controller, func() []KVDrop) {
 		c.mu.Lock()
 		c.conns["n"] = &nodeConn{conn: conn}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,7 +111,15 @@ func kvController(t *testing.T) (*Controller, func() []KVDrop) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return c, func() []KVDrop {
+	return c, func(want ...int) []KVDrop {
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			mu.Lock()
+			n := len(drops)
+			mu.Unlock()
+			if len(want) == 0 || n >= want[0] {
+				break
+			}
+		}
 		time.Sleep(50 * time.Millisecond)
 		mu.Lock()
 		defer mu.Unlock()
@@ -144,7 +153,7 @@ func TestKVSearchResultsKeepTheCache(t *testing.T) {
 	if s2.KV == nil || s2.KV.ID != s1.KV.ID {
 		t.Fatal("search results added to a message ended the chat's cache")
 	}
-	if d := drops(); len(d) != 0 {
+	if d := drops(0); len(d) != 0 {
 		t.Fatalf("drops without a reason: %+v", d)
 	}
 	// A memory question that does not continue the chat runs without a cache and drops nothing.
@@ -154,14 +163,14 @@ func TestKVSearchResultsKeepTheCache(t *testing.T) {
 	if got := c.withChatKVSide("c2", "n", InferenceSpec{Messages: []ChatMessage{sys, memq}}); got.KV != nil {
 		t.Error("a side request made a cache for a chat that has none")
 	}
-	if s := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, u2}}); s.KV == nil || s.KV.ID != s1.KV.ID || len(drops()) != 0 {
+	if s := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, u2}}); s.KV == nil || s.KV.ID != s1.KV.ID || len(drops(0)) != 0 {
 		t.Fatal("a side request ended the chat's cache")
 	}
 	// The person edits the question that had results: that ends it.
 	edited := ChatMessage{Role: "user", Content: "and then?"}
 	edited.addOwn("\n\n---\nWeb search results: d")
 	s3 := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, edited}})
-	if s3.KV == nil || s3.KV.ID == s1.KV.ID || len(drops()) != 1 {
+	if s3.KV == nil || s3.KV.ID == s1.KV.ID || len(drops(1)) != 1 {
 		t.Fatal("an edited question kept its cache")
 	}
 	// Marks: the person's part alone decides, in place.
@@ -214,7 +223,7 @@ func TestChatKVKeysAndRotation(t *testing.T) {
 	if o.KV == nil || o.KV.ID == s1.KV.ID || bytes.Equal(o.KV.Key, s1.KV.Key) {
 		t.Fatal("two chats share a cache id or key")
 	}
-	if d := drops(); len(d) != 0 {
+	if d := drops(0); len(d) != 0 {
 		t.Fatalf("drops without a reason: %+v", d)
 	}
 	// The person edits the message with the password out: new id and key, and the nodes delete the old file.
@@ -223,7 +232,7 @@ func TestChatKVKeysAndRotation(t *testing.T) {
 	if s3.KV == nil || s3.KV.ID == s1.KV.ID || bytes.Equal(s3.KV.Key, s1.KV.Key) {
 		t.Fatal("an edited chat kept its old cache")
 	}
-	if d := drops(); len(d) != 1 || len(d[0].IDs) != 1 || d[0].IDs[0] != s1.KV.ID {
+	if d := drops(1); len(d) != 1 || len(d[0].IDs) != 1 || d[0].IDs[0] != s1.KV.ID {
 		t.Fatalf("the old cache was not dropped: %+v", d)
 	}
 	// Nothing for: a node without the feature, a chat that does not exist, a request with an image.
@@ -269,7 +278,10 @@ func TestChatKVKeysAndRotation(t *testing.T) {
 	if raw, _ := os.ReadFile(c.kvKeysPath()); bytes.Contains(raw, []byte(s3.KV.ID)) {
 		t.Fatal("a deleted chat's key is still in the keys file")
 	}
-	d := drops()
+	d := drops(2)
+	if len(d) == 0 {
+		t.Fatal("the deleted chat's cache was not dropped")
+	}
 	if last := d[len(d)-1]; len(last.IDs) != 1 || last.IDs[0] != s3.KV.ID {
 		t.Fatalf("the deleted chat's cache was not dropped: %+v", d)
 	}
@@ -307,7 +319,7 @@ func TestChatKVSetting(t *testing.T) {
 	if rec := save(`{"kv_cache":"off"}`); rec.Code != 200 {
 		t.Fatalf("off: %d %s", rec.Code, rec.Body)
 	}
-	d := drops()
+	d := drops(1)
 	if len(d) == 0 || !d[len(d)-1].All {
 		t.Fatalf("no drop-all after the setting changed: %+v", d)
 	}
@@ -339,6 +351,9 @@ func TestChatKVEndToEnd(t *testing.T) {
 	m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats", strings.NewReader(`{"text":"hello there"}`)))
 	var created struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &created)
+	if c.getChat(created.ID) == nil {
+		t.Fatalf("the chat was not made: %d %s", rec.Code, rec.Body)
+	}
 	for i := 0; i < 300; i++ {
 		ch := c.getChat(created.ID)
 		ch.mu.Lock()

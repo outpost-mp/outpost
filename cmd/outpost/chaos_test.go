@@ -21,10 +21,10 @@ import (
 func TestChatOnlyNodeDropsOut(t *testing.T) {
 	c := chatController(t)
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
-	silentNode(t, c, "n")
+	gotJob := silentNode(t, c, "n")
 	c.chats["c1"] = &Chat{ID: "c1"}
 	go func() {
-		time.Sleep(200 * time.Millisecond)
+		<-gotJob
 		c.mu.Lock()
 		delete(c.conns, "n")
 		c.mu.Unlock()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,7 +50,7 @@ func twoNodeChat(t *testing.T) *Controller {
 
 func TestChatAffinity(t *testing.T) {
 	old := chatAffinityWait
-	chatAffinityWait = 300 * time.Millisecond
+	chatAffinityWait = 2 * time.Second // far from "no wait at all", so a stalled box cannot confuse the two
 	defer func() { chatAffinityWait = old }()
 	c := twoNodeChat(t)
 	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
@@ -73,7 +74,7 @@ func TestChatAffinity(t *testing.T) {
 	// It is busy and stays busy: after the short wait, any node will do.
 	start := time.Now()
 	id2, err := c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
-	if err != nil || id2 != "n" || time.Since(start) < 250*time.Millisecond {
+	if err != nil || id2 != "n" || time.Since(start) < 1500*time.Millisecond {
 		t.Fatalf("busy preferred node: %q %v after %s", id2, err, time.Since(start))
 	}
 	c.releaseNode(id2)
@@ -84,7 +85,7 @@ func TestChatAffinity(t *testing.T) {
 	c.tryReserve("n2")
 	start = time.Now()
 	id, err = c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
-	if err != nil || id != "n" || time.Since(start) > 200*time.Millisecond {
+	if err != nil || id != "n" || time.Since(start) > time.Second {
 		t.Fatalf("short chat waited: %q %v after %s", id, err, time.Since(start))
 	}
 	c.releaseNode(id)
@@ -115,8 +116,9 @@ func TestChatAffinity(t *testing.T) {
 	c.releaseNode(id)
 }
 
-// silentNode accepts the controller's connection and never answers a job.
-func silentNode(t *testing.T, c *Controller, id string) {
+// silentNode accepts the controller's connection and never answers a job. The channel closes when it got one.
+func silentNode(t *testing.T, c *Controller, id string) <-chan struct{} {
+	gotJob := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -125,7 +127,7 @@ func silentNode(t *testing.T, c *Controller, id string) {
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -135,9 +137,15 @@ func silentNode(t *testing.T, c *Controller, id string) {
 		t.Fatal(err)
 	}
 	go func() {
+		var once sync.Once
 		for {
-			if _, _, err := ws.Read(ctx); err != nil {
+			_, b, err := ws.Read(ctx)
+			if err != nil {
 				return
+			}
+			var env Envelope
+			if json.Unmarshal(b, &env) == nil && env.Type == "job.dispatch" {
+				once.Do(func() { close(gotJob) })
 			}
 		}
 	}()
@@ -146,11 +154,12 @@ func silentNode(t *testing.T, c *Controller, id string) {
 		_, ok := c.conns[id]
 		c.mu.Unlock()
 		if ok {
-			return
+			return gotJob
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("node did not connect")
+	return nil
 }
 
 // A node that drops out mid-answer must not kill the chat: another node answers
@@ -160,11 +169,11 @@ func TestChatNodeDropsMidReply(t *testing.T) {
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond} // set before any chat runs
 	var specs []InferenceSpec
 	var mu sync.Mutex
-	silentNode(t, c, "n")
+	gotJob := silentNode(t, c, "n")
 	fakeInferNode(t, c, "n2", &specs, &mu)
 	c.chats["c1"] = &Chat{ID: "c1"}
 	go func() { // the first node's connection drops while it works
-		time.Sleep(200 * time.Millisecond)
+		<-gotJob
 		c.mu.Lock()
 		delete(c.conns, "n")
 		c.mu.Unlock()

@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,32 +125,108 @@ func TestDisabledAccountSchedulesDoNotRun(t *testing.T) {
 // Every read of a request body must have a size cap: without one a single
 // request (even from someone not signed in) can fill the controller's memory.
 func TestRequestBodiesAreCapped(t *testing.T) {
-	files, _ := filepath.Glob("*.go")
+	var files []string
+	for _, dir := range []string{".", "../../transfer", "../../internal/*"} {
+		fs, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+		files = append(files, fs...)
+	}
+	fset := token.NewFileSet()
+	seen := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		b, err := os.ReadFile(f)
+		file, err := parser.ParseFile(fset, f, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if !strings.Contains(line, "r.Body") || strings.Contains(line, "MaxBytesReader") || strings.Contains(line, "LimitReader") ||
-				strings.Contains(line, "r.Body.Close") || strings.Contains(line, "r.Body != nil") || strings.Contains(strings.TrimSpace(line), "//") && strings.HasPrefix(strings.TrimSpace(line), "//") {
-				continue
+		ast.Inspect(file, func(n ast.Node) bool {
+			var ft *ast.FuncType
+			var body *ast.BlockStmt
+			switch x := n.(type) {
+			case *ast.FuncDecl:
+				ft, body = x.Type, x.Body
+			case *ast.FuncLit:
+				ft, body = x.Type, x.Body
 			}
-			// resp.Body, hr.Body and the like are answers from other servers, not requests.
-			if idx := strings.Index(line, "r.Body"); idx > 0 && (line[idx-1] >= 'a' && line[idx-1] <= 'z' || line[idx-1] >= 'A' && line[idx-1] <= 'Z' || line[idx-1] == '_') {
-				continue
+			if body == nil {
+				return true
 			}
-			t.Errorf("%s:%d reads r.Body without http.MaxBytesReader or io.LimitReader", f, i+1)
-		}
+			for _, p := range ft.Params.List {
+				if star, ok := p.Type.(*ast.StarExpr); ok {
+					if sel, ok := star.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "Request" && len(p.Names) == 1 {
+						if x, ok := sel.X.(*ast.Ident); ok && x.Name == "http" {
+							seen++
+							for _, bad := range uncappedBodyReads(body, p.Names[0].Name) {
+								t.Errorf("%s: %s reads a request body without http.MaxBytesReader or io.LimitReader", fset.Position(bad.Pos()), p.Names[0].Name)
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
 	}
+	if seen < 200 {
+		t.Fatalf("saw only %d handlers; the test no longer reads them", seen)
+	}
+}
+
+// bodyParsers read the whole body themselves. ParseForm is not here: Go caps a form body at 10 MB.
+var bodyParsers = map[string]bool{"MultipartReader": true, "ParseMultipartForm": true, "FormFile": true}
+
+// uncappedBodyReads lists the places in body that read req.Body, or call a method that does, before the function has
+// put a cap on it.
+func uncappedBodyReads(body *ast.BlockStmt, req string) []ast.Node {
+	isBody := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Body" {
+			return false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && id.Name == req
+	}
+	var bad []ast.Node
+	capped := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if len(x.Lhs) == 1 && isBody(x.Lhs[0]) {
+				if call, ok := x.Rhs[0].(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "MaxBytesReader" {
+						capped = true
+						return false
+					}
+				}
+			}
+		case *ast.BinaryExpr: // r.Body != nil
+			if isBody(x.X) {
+				return false
+			}
+		case *ast.CallExpr:
+			sel, ok := x.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if sel.Sel.Name == "MaxBytesReader" || sel.Sel.Name == "LimitReader" || sel.Sel.Name == "Close" && isBody(sel.X) {
+				return false
+			}
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == req && bodyParsers[sel.Sel.Name] && !capped {
+				bad = append(bad, x)
+			}
+		case *ast.SelectorExpr:
+			if isBody(x) && !capped {
+				bad = append(bad, x)
+			}
+		}
+		return true
+	})
+	return bad
 }
 
 func TestFreezeWatchdogRestartsAStuckController(t *testing.T) {
 	oldEvery, oldLimit := watchdogEvery, watchdogLimit
-	watchdogEvery, watchdogLimit = 10*time.Millisecond, 100*time.Millisecond
+	watchdogEvery, watchdogLimit = 10*time.Millisecond, 2*time.Second // a stall of the whole box must not look like a stuck lock
 	defer func() { watchdogEvery, watchdogLimit = oldEvery, oldLimit }()
 
 	// A healthy, busy lock is not a freeze.
@@ -181,7 +260,7 @@ func TestFreezeWatchdogRestartsAStuckController(t *testing.T) {
 		if code == 0 {
 			t.Fatal("exit code 0 would not make the service manager restart it")
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(20 * time.Second):
 		t.Fatal("the watchdog did not fire on a stuck lock")
 	}
 	files, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt"))

@@ -116,12 +116,12 @@ func TestParseProgress(t *testing.T) {
 		t.Fatal("snapshot")
 	}
 	h.jobOutput(JobOutput{JobID: "job1", Stream: "progress", Data: "250 1000 0 500\n"})
-	ev := <-ch
+	ev := waitChan(t, ch, "the progress event")
 	if ev.T != "progress" || ev.Read != 250 || ev.Total != 1000 || ev.Left != 1 {
 		t.Fatalf("event %+v", ev)
 	}
 	h.jobOutput(JobOutput{JobID: "job1", Stream: "tokens", Data: "hi", Tokens: 1})
-	if ev := <-ch; ev.T != "delta" || ev.Text != "hi" {
+	if ev := waitChan(t, ch, "the text"); ev.T != "delta" || ev.Text != "hi" {
 		t.Fatalf("delta %+v", ev)
 	}
 }

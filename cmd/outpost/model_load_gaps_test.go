@@ -39,7 +39,7 @@ func playNode(t *testing.T, c *Controller, id string) *loadNode {
 			return
 		}
 		conns <- conn
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())

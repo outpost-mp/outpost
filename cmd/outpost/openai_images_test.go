@@ -17,7 +17,7 @@ func TestV1Images(t *testing.T) {
 	var specs []GenSpec
 	var mu sync.Mutex
 	fakeGenNode(t, c, "n", png, &specs, &mu, func(GenSpec) *ErrInfo { return nil })
-	go c.genLoop()
+	runGenLoop(t, c)
 	c.mu.Lock()
 	for name, scope := range map[string]string{"full": "", "chat": "chat", "pics": "images"} {
 		c.apiTokens = append(c.apiTokens, apiToken{ID: name, Name: name, Hash: hashAPIToken("tok-" + name), Created: time.Now(), Scope: scope})

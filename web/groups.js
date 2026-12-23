@@ -327,7 +327,7 @@ function openGroupMenu(id, x, y, from) {
   const i = groups.indexOf(g);
   const m = $('group-ctx');
   m.innerHTML = [item('rename', 'Rename…<span class="kbd">F2</span>'),
-    `<div class="swatches" role="group" aria-label="Colour">${GROUP_COLORS.map((c) => `<button role="menuitemradio" tabindex="-1" class="sw gc-${c}${g.color === c ? ' on' : ''}" data-gcolor="${c}" aria-checked="${g.color === c}" aria-label="${c}"><i></i></button>`).join('')}</div>`,
+    `<div class="swatches" role="group" aria-label="Color">${GROUP_COLORS.map((c) => `<button role="menuitemradio" tabindex="-1" class="sw gc-${c}${g.color === c ? ' on' : ''}" data-gcolor="${c}" aria-checked="${g.color === c}" aria-label="${c}"><i></i></button>`).join('')}</div>`,
     i > 0 ? item('up', 'Move up') : '', i < groups.length - 1 ? item('down', 'Move down') : '', '<hr>',
     item('delete', 'Delete group…<span class="kbd">Del</span>', 'class="danger"')].join('');
   m.setAttribute('aria-label', `Actions for ${g.name}`);

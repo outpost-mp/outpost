@@ -12,6 +12,15 @@ def fake(path, n):
     with open(path, "wb") as f:
         f.write(b"GGUF" + os.urandom(n - 4))
 
+async def ready(pg, name):  # this model, not some other one in the list
+    st = None
+    for _ in range(60):
+        r = await pg.evaluate("fetch('/api/models').then(r => r.json())")
+        st = next((m["status"] for m in (r.get("models") if isinstance(r, dict) else r) if m["name"] == name), None)
+        if st in ("ready", "failed"): break
+        await pg.wait_for_timeout(500)
+    assert st == "ready", f"{name} is {st}"
+
 async def main():
     tmp = tempfile.mkdtemp()
     fake(tmp + "/uploaded-test.gguf", 3 << 20)
@@ -44,7 +53,7 @@ async def main():
             await pg.click("#up-start")
             await pg.wait_for_selector("#up-status >> text=Uploaded uploaded-test", timeout=60000)
             await pg.wait_for_selector("#models-list >> text=Uploaded", timeout=20000)
-            assert "ready" in (await pg.inner_text("#models-list")).lower(), "uploaded model is ready"
+            await ready(pg, "uploaded-test")
             await pg.locator("#up-status").scroll_into_view_if_needed()
             await pg.screenshot(path=S + "upload-light.png")
             # A file that is not a GGUF is refused by the controller after upload
@@ -61,10 +70,7 @@ async def main():
             await pg.wait_for_selector("#url-go"); await pg.screenshot(path=S + "url-light.png")
             await pg.click("#url-go")
             await pg.wait_for_selector("#models-list >> text=From URL", timeout=20000)
-            for _ in range(60):
-                t = await pg.inner_text("#models-list")
-                if t.count("ready") >= 2 or "failed" in t.lower(): break
-                await pg.wait_for_timeout(500)
+            await ready(pg, "from-url-test")
             assert "failed" not in (await pg.inner_text("#models-list")).lower(), await pg.inner_text("#models-list")
             await pg.screenshot(path=S + "library-light.png")
             # A GGUF copied into the controller's models folder by hand is found and can be added (pinned)

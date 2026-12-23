@@ -66,21 +66,26 @@ func TestStateStreamPushesChanges(t *testing.T) {
 		t.Fatalf("notification not announced: %.300s", third)
 	}
 	// Nothing changes: nothing more is sent for a while (only pings every 20 s).
-	got := make(chan string, 1)
-	go func() {
-		if sc.Scan() {
-			got <- sc.Text()
+	got := make(chan string, 16)
+	go func() { // ends with the request
+		for sc.Scan() {
+			select {
+			case got <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
-	select {
-	case l := <-got:
-		if l != "" && l != "event: state" {
-			t.Fatalf("unexpected line while idle: %.100q", l)
+	for idle := time.After(200 * time.Millisecond); ; {
+		select {
+		case l := <-got:
+			if l != "" { // the empty line that ends the event before
+				t.Fatalf("something was sent while nothing changed: %.100q", l)
+			}
+			continue
+		case <-idle:
 		}
-		if l == "event: state" {
-			t.Fatal("unchanged state was sent again")
-		}
-	case <-time.After(200 * time.Millisecond):
+		break
 	}
 }
 

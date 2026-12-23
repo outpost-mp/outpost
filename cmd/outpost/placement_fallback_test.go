@@ -76,8 +76,9 @@ func TestChatSwitchFallsBackWhenLoadFails(t *testing.T) {
 		}
 		return nil
 	}
+	oldOther, oldDL := chatAskOther, chatAskDownload
 	chatAskOther, chatAskDownload = time.Minute, time.Minute // a prompt would hang the test
-	defer func() { chatAskOther, chatAskDownload = 30*time.Second, 10*time.Second }()
+	defer func() { chatAskOther, chatAskDownload = oldOther, oldDL }()
 	hist := []ChatMessage{{Role: "system"}, {Role: "user", Content: "fix the bug in main.go"}}
 	done := make(chan struct{})
 	var note string

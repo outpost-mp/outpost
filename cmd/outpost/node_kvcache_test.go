@@ -359,8 +359,8 @@ func TestKVDropDuringSave(t *testing.T) {
 	f.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		turn(t, n, f, kvRef(0xb2), "b", 5000) // pushes a out: the save starts and waits
-		close(done)
 	}()
 	for i := 0; i < 200 && !strings.Contains(f.called(), "save"); i++ {
 		time.Sleep(5 * time.Millisecond)
@@ -722,7 +722,6 @@ func TestKVChildUsesInheritedRAMFiles(t *testing.T) {
 // cache must not be written into it (two chats' data in one file).
 func TestKVUnfinishedSaveRetiresTheSlotFile(t *testing.T) {
 	old := kvCallTimeout
-	kvCallTimeout = 150 * time.Millisecond
 	defer func() { kvCallTimeout = old }()
 	n, f := kvNode(t, 1)
 	a, b := kvRef(0xa1), kvRef(0xb2)
@@ -732,7 +731,9 @@ func TestKVUnfinishedSaveRetiresTheSlotFile(t *testing.T) {
 	f.mu.Lock()
 	f.gate = gate
 	f.mu.Unlock()
-	turn(t, n, f, a, "", 5000) // b's save hangs past the timeout; a must not be loaded into the same RAM file
+	kvCallTimeout = 150 * time.Millisecond // only for the call that hangs: the ordinary saves may be slow
+	turn(t, n, f, a, "", 5000)             // b's save hangs past the timeout; a must not be loaded into the same RAM file
+	kvCallTimeout = old
 	close(gate)
 	f.mu.Lock()
 	f.gate = nil

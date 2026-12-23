@@ -2,21 +2,20 @@ package main
 
 import (
 	"bufio"
-	"bytes"
-	"log"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestRequestLogLine(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	defer log.SetOutput(os.Stderr)
+	var got []string // request lines only: another test's goroutine may log at any moment
+	old := requestLogf
+	requestLogf = func(format string, a ...any) { got = append(got, fmt.Sprintf(format, a...)) }
+	defer func() { requestLogf = old }()
 	h := logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/missing":
@@ -29,9 +28,9 @@ func TestRequestLogLine(t *testing.T) {
 		}
 	}))
 	call := func(method, path string) string {
-		buf.Reset()
+		got = nil
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
-		return buf.String()
+		return strings.Join(got, "\n")
 	}
 	if got := call("GET", "/api/missing"); !strings.Contains(got, "GET /api/missing 404 ") || !strings.Contains(got, "ms from ") {
 		t.Errorf("a failed read must be logged with its status: %q", got)
@@ -75,8 +74,6 @@ func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Nodes connect by WebSocket through the logging handler, and answers stream
 // through it, so the wrapper must pass Hijack and Flush on.
 func TestRequestLogKeepsHijackAndFlush(t *testing.T) {
-	log.SetOutput(&bytes.Buffer{})
-	defer log.SetOutput(os.Stderr)
 	rec := &hijackRecorder{ResponseRecorder: httptest.NewRecorder()}
 	h := logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := w.(http.Flusher); !ok {

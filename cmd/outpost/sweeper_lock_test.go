@@ -22,7 +22,7 @@ func TestSweepDoesNotHoldLockWhileClosingDeadNode(t *testing.T) {
 			return
 		}
 		accepted <- conn
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	defer srv.Close()
 	// The "node" connects and then never reads, so it never answers a close frame.

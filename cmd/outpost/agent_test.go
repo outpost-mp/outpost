@@ -98,7 +98,11 @@ func TestAgentToolsReadSearchWrite(t *testing.T) {
 			if w, ok := want[m.CallID]; ok && !strings.Contains(m.Text, w) {
 				t.Errorf("result %s = %q, want it to contain %q", m.CallID, m.Text, w)
 			}
+			delete(want, m.CallID)
 		}
+	}
+	if len(want) != 0 {
+		t.Errorf("calls without any result: %v", want)
 	}
 	if len(*seen) != 3 || len((*seen)[0].Tools) != 6 {
 		t.Fatalf("requests %d", len(*seen))

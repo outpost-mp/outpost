@@ -15,7 +15,7 @@ func routePatterns(t *testing.T) []string {
 	t.Helper()
 	files, _ := filepath.Glob("*.go")
 	re := regexp.MustCompile(`"((?:GET|POST|DELETE|PUT|PATCH) /api/[^"]*)"`)
-	seen := map[string]bool{}
+	seen := map[string]bool{"GET " + oauthCallbackPath: true} // registered with a built string, which the pattern below cannot see
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -130,6 +130,11 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	c.groups = []Group{{ID: "gA", Name: "A group"}, {ID: "gB", Owner: "uB", Name: "B group"}}
 	c.users = append(c.users, &User{ID: "uB", Name: "Bea", Role: roleUser, Created: c.users[0].Created, Pw: adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}})
 	c.mem().list = []Memory{{ID: "mA", Text: "A fact"}, {ID: "mB", Owner: "uB", Text: "B fact"}}
+	c.stashAll()["st_a"], c.stashAll()["st_b"] = &Stash{ID: "st_a", Name: "A stash"}, &Stash{ID: "st_b", Owner: "uB", Name: "B stash"}
+	c.loadGens()
+	c.gens.recs["iA"], c.gens.recs["iB"] = &GenRec{ID: "iA"}, &GenRec{ID: "iB", Owner: "uB"}
+	c.loadCad()
+	c.cad.recs["dA"], c.cad.recs["dB"] = &CadRec{ID: "dA"}, &CadRec{ID: "dB", Owner: "uB"}
 	c.sessions[sessionKey("sessB")] = farFuture()
 	c.sessMeta[sessionKey("sessB")] = sessionMeta{User: "uB"}
 	mux := c.controllerRoutes()
@@ -137,7 +142,7 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	call := func(method, path string) int {
 		r := newReq(method, path)
 		if _, pat := mux.Handler(r); !strings.Contains(pat, " /api/") {
-			return 404 // not a route at all
+			return 0 // not a route at all
 		}
 		r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "sessB"})
 		w := newRec()
@@ -147,17 +152,26 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	// Someone else's item by id: 404 whatever the method.
 	for _, p := range []string{"/api/tasks/tA", "/api/tasks/tA/events", "/api/tasks/tA/file", "/api/tasks/tA/download", "/api/chats/cA",
 		"/api/chats/cA/events", "/api/projects/pA", "/api/projects/pA/overview", "/api/projects/pA/artifacts", "/api/templates/xA/status", "/api/groups/gA",
-		"/api/memory/mA"} {
+		"/api/memory/mA", "/api/stash/st_a", "/api/images/iA", "/api/cad/dA"} {
+		known := false
 		for _, m := range []string{"GET", "POST", "DELETE"} {
-			if code := call(m, p); code != 404 && code != 405 {
+			code := call(m, p)
+			if code == 0 {
+				continue // this path has no such method
+			}
+			known = true
+			if code != 404 && code != 405 {
 				t.Errorf("%s %s by another user: %d, want 404", m, p, code)
 			}
 		}
+		if !known {
+			t.Errorf("%s is no route at all; fix this list", p)
+		}
 	}
-	// Their own item gets past the gate (the handler may answer anything but the gate's 404/403).
-	for _, p := range []string{"/api/tasks/tB", "/api/chats/cB", "/api/projects/pB"} {
-		if code := call("GET", p); code == 403 {
-			t.Errorf("GET %s by its owner: %d", p, code)
+	// Their own item gets past the gate, which answers 404 for someone else's.
+	for _, p := range []string{"/api/tasks/tB", "/api/chats/cB", "/api/projects/pB/overview", "/api/stash/st_b", "/api/images/iB", "/api/cad/dB"} {
+		if code := call("GET", p); code != 200 {
+			t.Errorf("GET %s by its owner: %d, want 200", p, code)
 		}
 	}
 	// Cluster controls are closed.

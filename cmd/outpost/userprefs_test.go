@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,9 +47,9 @@ func TestPrefsFallBackToCluster(t *testing.T) {
 
 func TestPrefsAreOwnAndPrivate(t *testing.T) {
 	c := prefsController(t)
-	if w := postPrefs(t, c, "uA", `{"chat_instructions":"Ann chat","task_instructions":"Ann task","default_planner":"auto_api"}`); w.Code != 403 {
-		// Ann may not pay: a cloud-capable default is refused (auto_api can spend)
-		t.Logf("auto_api for a non-paid user: %d", w.Code)
+	if w := postPrefs(t, c, "uA", `{"chat_instructions":"Ann chat","task_instructions":"Ann task","default_planner":"auto_api"}`); w.Code != 200 {
+		// Ann may not pay, but "auto_api" may stand in the settings: a task of theirs then runs on nodes only (tasks_http.go).
+		t.Fatalf("auto_api for a non-paid user: %d", w.Code)
 	}
 	if w := postPrefs(t, c, "uA", `{"chat_instructions":"Ann chat","task_instructions":"Ann task","default_planner":"auto"}`); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -68,13 +70,9 @@ func TestPrefsAreOwnAndPrivate(t *testing.T) {
 		t.Fatalf("%q %q", chat, task)
 	}
 	// persisted in users.json
-	c2 := &Controller{dataDir: c.dataDir}
-	c2.mu.Lock()
-	b := c.users
-	c2.mu.Unlock()
-	raw, _ := json.Marshal(b)
-	if !strings.Contains(string(raw), "Ann task") {
-		t.Fatal("not in the user record")
+	raw, err := os.ReadFile(filepath.Join(c.dataDir, "users.json"))
+	if err != nil || !strings.Contains(string(raw), "Ann task") {
+		t.Fatalf("not saved with the account: %v", err)
 	}
 }
 

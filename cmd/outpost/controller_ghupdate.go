@@ -197,7 +197,7 @@ func (c *Controller) fetchForAddNode() {
 		defer func() { c.mu.Lock(); c.ghAllQueued = false; c.mu.Unlock() }()
 		// A check that is already running only fetches the platforms in use: wait for it, then run ours.
 		for i := 0; busy && i < 600; i++ {
-			time.Sleep(time.Second)
+			time.Sleep(ghBusyPoll)
 			c.mu.Lock()
 			busy = c.ghState.Busy != ""
 			c.mu.Unlock()
@@ -205,6 +205,9 @@ func (c *Controller) fetchForAddNode() {
 		_, _ = c.checkGitHub(context.Background())
 	}()
 }
+
+// ghBusyPoll is how often fetchForAddNode looks whether the running check has ended. Tests shorten it.
+var ghBusyPoll = time.Second
 
 // neededPlatformsLocked lists the platforms worth downloading: this controller's and every known node's.
 func (c *Controller) neededPlatformsLocked() []string {

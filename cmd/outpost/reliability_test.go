@@ -71,7 +71,12 @@ func TestLogLinesSaveOnceAfterDelay(t *testing.T) {
 	if !strings.Contains(string(b), `"three"`) || !strings.Contains(string(b), `"done"`) {
 		t.Fatalf("setStatus did not save: %s", b)
 	}
-	time.Sleep(saveDelay + 100*time.Millisecond) // the timer was cancelled; nothing else happens
+	// The delayed save was cancelled: nothing writes the file again.
+	_ = os.Remove(p)
+	time.Sleep(saveDelay + 100*time.Millisecond)
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("the delayed save still ran after the state was saved")
+	}
 }
 
 func TestRotatingFile(t *testing.T) {

@@ -10,9 +10,12 @@ os.makedirs(S, exist_ok=True)
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
+seen_auth = set()  # every Authorization header the stub was sent
+
 class Stub(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
+        seen_auth.add(self.headers.get("Authorization"))
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         m = req.get("method")
         def reply(result):
@@ -46,6 +49,7 @@ async def main():
             await pg.click("#cn-add"); await pg.wait_for_selector(".cn-row")
             await pg.locator(".cn-row summary").click(); await pg.wait_for_timeout(300)
             assert await pg.locator(".cn-tool").count() == 2, "two tools listed"
+            assert seen_auth == {"Bearer x"}, f"every call carries the saved header: {seen_auth}"
             assert "Bearer x" not in await pg.content(), "the header value is never shown"
             await pg.select_option("select[data-tool=get_temperature]", "always"); await pg.wait_for_timeout(500)
             pol = await pg.evaluate("fetch('/api/connectors').then(r=>r.json())")

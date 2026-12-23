@@ -1,5 +1,5 @@
-# Cluster tools in chat (cluster_tools.go, chat_commands.go): typed /status, /models, /tasks and /unload run with no model
-# and keep their result as a card; an unknown subcommand shows usage; the setting and the "Always allowed" row exist.
+# Cluster tools in chat (cluster_tools.go, chat_commands.go): typed /status and /models run with no model and keep
+# their result as a card; an unknown subcommand shows usage; the setting exists.
 # Shots in run/shots/chatcluster/.
 import asyncio, os
 from playwright.async_api import async_playwright

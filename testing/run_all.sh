@@ -129,9 +129,11 @@ e2e() {
 		scripts="$kept"
 	fi
 	failed=""
+	limit=""
+	if command -v timeout >/dev/null 2>&1; then limit="timeout -k 30 2700"; fi # a script that hangs must not hold the run (soak.py is the longest)
 	for s in $scripts; do
 		step "e2e: $s"
-		if ! python3 "testing/e2e/$s"; then
+		if ! $limit python3 "testing/e2e/$s"; then
 			failed="$failed $s"
 			echo "FAILED: $s" >&2
 			# keep the controller and node logs next to each failure for the artifact upload

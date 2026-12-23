@@ -114,7 +114,7 @@ def run(lab, state):
     if bad:
         lab.fail(f"unknown OUTPOST_LAB_TIERS: {', '.join(sorted(bad))} (known: {', '.join(TIERS)})")
         return
-    if tiers & {"write", "cluster", "live", "prompts", "tasks"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    if tiers & {"write", "cluster", "live", "prompts", "tasks"} and os.environ.get("GITHUB_EVENT_NAME", "") not in ("", "workflow_dispatch"):
         lab.fail("tiers write, cluster, live, prompts and tasks change the cluster or hold its models for long, and never run on a schedule")
         return
     only = {r.strip() for r in os.environ.get("OUTPOST_LAB_ROWS", "").split(",") if r.strip()}
