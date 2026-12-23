@@ -128,7 +128,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		t.mu.Unlock()
 		scores := c.scoreNodesLang(workers, lang)
 		placed := 0
-		heldBack := false // a subtask left a free node alone to wait for a stronger one
+		var held []func(node string) bool // for each subtask that left a free node alone to wait for a better one: would it take this one?
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
 		for _, id := range ready {
@@ -152,19 +152,31 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if len(free) == 0 {
 				break
 			}
-			if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
-				if free = c.roomyNodes(t, specs[id], free, scores, time.Since(readySince[id])); len(free) == 0 {
-					heldBack = true
-					if !weakLogged[id] && time.Since(readySince[id]) > 15*time.Second {
-						weakLogged[id] = true
-						t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
-					}
-					continue
-				}
-			}
+			since := time.Since(readySince[id])
 			diff := normDifficulty(specs[id].Difficulty)
 			if prefer == "strongest" {
 				diff = "hard"
+			}
+			roomy := func(ns []nodeScore) []nodeScore {
+				if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
+					return c.roomyNodes(t, specs[id], ns, scores, since)
+				}
+				return ns
+			}
+			wouldTake := func(node string) bool {
+				one := roomy([]nodeScore{scoreOf(scores, node)})
+				if len(one) > 0 && prefer != "" && prefer != "strongest" {
+					return node == prefer
+				}
+				return len(one) > 0 && chooseNodeSteered(diff, one, scores, since, prefer == "") != ""
+			}
+			if free = roomy(free); len(free) == 0 {
+				held = append(held, wouldTake)
+				if !weakLogged[id] && since > 15*time.Second {
+					weakLogged[id] = true
+					t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
+				}
+				continue
 			}
 			node, plain := chooseNodeWhy(diff, free, scores, time.Since(readySince[id]))
 			note := ""
@@ -176,8 +188,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if prefer != "" && prefer != "strongest" {
 				node = c.preferredNode(t, state[id], free, time.Since(readySince[id]))
 			}
-			if node == "" && len(free) > 0 {
-				heldBack = true
+			if node == "" {
+				held = append(held, wouldTake)
 			}
 			if node == "" && (prefer == "" || prefer == "strongest") && !weakLogged[id] && muchWeaker(free, scores) && time.Since(readySince[id]) > 15*time.Second {
 				weakLogged[id] = true
@@ -260,7 +272,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				c.launchExtras(ctx, t, grp, newSpecs[i], got)
 				free = c.freeScores(scores, "")
 			}
-		} else if len(free) == 0 || heldBack {
+		} else if len(free) == 0 || len(held) > 0 {
 			groupsMu.Lock()
 			gs := make([]*bonGroup, 0, len(groups))
 			ids := make([]string, 0, len(groups))
@@ -269,14 +281,21 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			}
 			groupsMu.Unlock()
 			need := unplaced
+			var on func(node string) bool
+			if len(free) > 0 { // only a copy on a node that a held back subtask would take is in the way
+				need = len(held)
+				on = func(node string) bool {
+					return slices.ContainsFunc(held, func(takes func(string) bool) bool { return takes(node) })
+				}
+			}
 			for i, g := range gs {
 				if need <= 0 {
 					break
 				}
-				need -= c.cancelExtras(t, g, ids[i], need)
+				need -= c.cancelExtras(t, g, ids[i], need, on)
 			}
 		}
-		if !heldBack {
+		if len(held) == 0 {
 			woke = nil // only a subtask waiting for one certain node has to be quick
 		}
 		select {

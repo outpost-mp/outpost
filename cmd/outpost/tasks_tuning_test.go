@@ -144,7 +144,7 @@ func TestGoPackageClash(t *testing.T) {
 
 func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	r := newBonRig(t, map[string]string{"big": "big-32b", "tiny": "mid-14b"})
-	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 16384}, &ModelLoad{Ctx: 4096}
+	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 4096}
 	os.MkdirAll(r.task.repoDir(), 0o755)
 	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "dice.py"), []byte(strings.Repeat("x = 1\n", 1000)), 0o644); err != nil {
 		t.Fatal(err)
@@ -169,6 +169,14 @@ func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	}
 	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}}, tiny, all, 0); len(got) != 1 {
 		t.Error("a new file needs no room for old text")
+	}
+	// In a large project the worker sees only the declarations of what it builds on.
+	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "large.py"), []byte("def roll():\n"+strings.Repeat("    x = 1\n", 8000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.task.Plan.Subtasks = append(r.task.Plan.Subtasks, PlanSubtask{ID: "l", Files: []string{"large.py"}})
+	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}, DependsOn: []string{"l"}}, tiny, all, 0); len(got) != 1 {
+		t.Error("declarations of a large file fit anywhere")
 	}
 }
 
@@ -196,4 +204,40 @@ func TestWeakModelHandsOver(t *testing.T) {
 	if got := r.written(t); got != "roll = 4\n" {
 		t.Errorf("wrote %q", got)
 	}
+}
+
+// A mockup plan may only have its mockup files, so nothing is added to it: it would be refused for a file it never listed.
+func TestMockupPlanGetsNoExtraFiles(t *testing.T) {
+	r := newBonRig(t, map[string]string{"n1": "big-32b"})
+	tk := r.task
+	tk.Planner, tk.Status, tk.Round, tk.Plan, tk.Subtasks, tk.Mockup = "node:n1", "planning", 1, nil, nil, true
+	tk.Messages = []TaskMessage{{ID: "m1", Round: 1, Role: "user", Kind: "text", Text: "show me a sticky header"}}
+	r.c.tasks = map[string]*Task{tk.ID: tk}
+	os.MkdirAll(tk.repoDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(tk.repoDir(), "index.html"), []byte("<h1>x</h1>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		return &InferenceOutput{Text: `{"title":"Header","summary":"s","language":"html","subtasks":[
+			{"id":"t1","title":"a","files":["mockups/a.html"],"instructions":"Change the header in index.html to a sticky bar."},
+			{"id":"t2","title":"b","files":["mockups/b.html"],"instructions":"Change the header in index.html to a side bar."}]}`}, nil
+	}
+	r.c.startTask(tk, r.c.planTask)
+	t.Cleanup(func() { stopTaskAndWait(tk) })
+	for range 300 {
+		tk.mu.Lock()
+		status, plan := tk.Status, tk.Plan
+		tk.mu.Unlock()
+		if status == "awaiting_approval" {
+			if got := plan.Subtasks[0].Files; len(got) != 1 {
+				t.Errorf("files %v", got)
+			}
+			return
+		}
+		if status == "failed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the plan was not accepted: %s", r.logs())
 }

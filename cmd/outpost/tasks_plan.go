@@ -193,11 +193,13 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		dropWrapUps(p)
 		mergeSharedFiles(p)
 		foldInvestigations(p)
-		for _, s := range addForgottenFiles(p, t.repoDir()) {
-			t.logf("info", "The plan's instructions change a file no subtask had: %s.", s)
-		}
-		if id := addGoMod(p, t.repoDir()); id != "" {
-			t.logf("info", "The plan had Go files but no go.mod; %s writes it too.", id)
+		if !mockup { // a mockup plan may only have its mockup files
+			for _, s := range addForgottenFiles(p, t.repoDir()) {
+				t.logf("info", "The plan's instructions change a file no subtask had: %s.", s)
+			}
+			if id := addGoMod(p, t.repoDir()); id != "" {
+				t.logf("info", "The plan had Go files but no go.mod; %s writes it too.", id)
+			}
 		}
 		if gone := repairDeps(p); len(gone) > 0 {
 			t.logf("info", "Took impossible waits out of the plan: %s.", strings.Join(gone, ", "))
