@@ -69,12 +69,16 @@
    "worker": "4bac3e7c9825",
    "memory": "ca94b81ba891",
    "review": "e20aa5f5cb31",
-   "fixer": "639572725275"
+   "fixer": "639572725275",
+   "planner": "d4ea3f747b53"
   },
   "_saved": "2026-12-22",
   "edit_first_call_valid": 100,
   "edit_output_tokens": 276,
   "memory_right": 90,
+  "planner_asked_instead": 0,
+  "planner_median_seconds": 193,
+  "planner_valid_first_try": 80,
   "review_right": 83,
   "tools_first_tool_right": 100,
   "worker_files_valid": 100
@@ -92,12 +96,16 @@
    "review": "e20aa5f5cb31",
    "worker": "4bac3e7c9825",
    "memory": "ca94b81ba891",
-   "fixer": "639572725275"
+   "fixer": "639572725275",
+   "planner": "d4ea3f747b53"
   },
   "_saved": "2026-12-22",
   "edit_first_call_valid": 40,
   "edit_output_tokens": 283,
   "memory_right": 90,
+  "planner_asked_instead": 0,
+  "planner_median_seconds": 126,
+  "planner_valid_first_try": 100,
   "review_right": 100,
   "tools_first_tool_right": 93,
   "worker_files_valid": 100

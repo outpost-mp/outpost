@@ -1,6 +1,6 @@
 ---
 title: Prompt quality checks on real models
-status: Built; all six checks scored on the lab cluster (2026-12-22), thinking models scored again after their fix, planner still to do on two of them
+status: Built; all six checks scored on the lab cluster (2026-12-22), thinking models scored again after their fix
 size: M
 release: 1.0
 checks: prompts.tools, prompts.memory, prompts.review, prompts.worker, prompts.edit, prompts.planner
@@ -18,6 +18,6 @@ A repeatable test set that scores the built-in prompts on the models the cluster
 
 **Second run (the other four checks, same day).** Memory / review / worker / first change valid: qwen3-coder-30b 90 / 83 / 100 / 100%, qwen2.5-coder-0.5b 20 / 0 / 0 / 0%. The worker check gave 100% on qwen3.5-4b and qwen3.6-35b, and review 100% on qwen3.6-35b. The thinking models' other scores are not saved: they ran out of room while thinking, timed out, or read the file again before the edit, which the fixer check now allows. The retry of a lost call worked on a real dropped node.
 
-**Third run (thinking models with the fixes, same day).** Memory / review / worker / first change valid: qwen3.5-2b 100 / 33 / 83 / 60%, qwen3.5-4b 90 / 83 / 100 / 100%, qwen3.6-35b 90 / 100 / 100 / 40% (its three misses started with `write_file` instead of `edit_file`). No call was lost. Planner: qwen3.5-2b 35% valid first try. qwen3.5-4b has no planner score: on a node writing under 5 tokens a second, a long plan (up to 8,000 tokens) does not fit in the 15 minutes one answer may take, so its planner score depends on the node as well as the prompt.
+**Third run (thinking models with the fixes, same day).** Memory / review / worker / first change valid: qwen3.5-2b 100 / 33 / 83 / 60%, qwen3.5-4b 90 / 83 / 100 / 100%, qwen3.6-35b 90 / 100 / 100 / 40% (its three misses started with `write_file` instead of `edit_file`). No call was lost. Planner: qwen3.5-2b 35% valid first try, and in later runs the same day qwen3.6-35b 100% (median 126 s) and qwen3.5-4b 80% (193 s). The 4B ran on a node writing under 5 tokens a second, where a long plan (up to 8,000 tokens) does not fit in the 15 minutes one answer may take; one of its four misses was that limit, so its score depends on the node as well as the prompt.
 
-**Untested:** the planner on qwen3.6-35b and, to the end, on qwen3.5-4b. The app's own thinking limit for task calls (`nodeCall`) has unit tests only; the lab runs measure the prompts through `/v1`. Whether llama.cpp gives identical answers for the same seed across a node restart is assumed, not checked.
+**Untested:** the app's own thinking limit for task calls (`nodeCall`) has unit tests only; the lab runs measure the prompts through `/v1`. Whether llama.cpp gives identical answers for the same seed across a node restart is assumed, not checked.
