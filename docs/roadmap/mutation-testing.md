@@ -23,7 +23,7 @@ One bug was found and fixed: the time a share link was last opened was written t
 
 ## Second round
 
-The second round (also December 2026) went through what the first one left: document readers, model tuning and the start-up of llama.cpp and vLLM, the command line client, saving and restoring chat caches on a node, SSH servers, and how the controller loads a model on a node.
+The second round (also December 2026) went through what the first one left: document readers, model tuning and the start-up of llama.cpp and vLLM, the command line client, saving and restoring chat caches on a node, SSH servers, and how the controller loads a model on a node. About 6,850 breaks were tried in documents, the command line client, chat caches, SSH and loading: 48% were noticed before and 65% after. Among them, loading a model went from 41% to 78%, SSH commands from a chat from 48% to 81%, and the command line client from 41% to 66%. In llama.cpp and vLLM start-up, breaks often hang until their time limit, so only a part was tried before the tests were written; the controller's side of tuning went from 15% to 82% and of vLLM from 37% to 67%.
 
 - **Loading a model** (`model_load_gaps_test.go`): what is told to which node and in which order, copies and downloads that fail, refusals that must leave the running model alone.
 - **Chat caches on a node** (`chat_cache_gaps_test.go`): when a cache is saved, restored, refused and deleted, damaged or foreign files, the disk limit.
@@ -41,6 +41,6 @@ Bugs found and fixed:
 - When the controller's certificate had changed, the command line client advised `outpost repin`, which is for nodes, and `--trust`, which does not help there. It now says what to do.
 - Unpacking files with the command line client ignored an error on closing a file (a full disk or a lost network drive can show up only there).
 
-Known and not fixed: text from PDF files (`docextract_pdf.go`) joins the last word of a line to the first of the next in files from many programs, joins table cells, and reads pages printed by Chrome from the bottom up; an empty cell in a Word 97-2003 table ends the row early.
+Text from PDF files was the largest thing the tests showed; it has its own item, `pdf-text.md`. Known and not fixed: an empty cell in a Word 97-2003 table ends the row early.
 
 Not covered: what is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.

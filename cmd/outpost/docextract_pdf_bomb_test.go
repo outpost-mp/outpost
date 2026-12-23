@@ -11,15 +11,18 @@ import (
 )
 
 // bombPDF is a one-page PDF whose compressed content stream draws the same short text ops times.
-func bombPDF(ops int) []byte {
+func bombPDF(ops int) []byte { return repeatPDF("", "(AAAAAAAAAA) Tj 0 -1 Td ", "", ops) }
+
+// repeatPDF is a one-page PDF whose compressed content stream has one piece ops times.
+func repeatPDF(before, piece, after string, ops int) []byte {
 	var z bytes.Buffer
 	zw := zlib.NewWriter(&z)
-	zw.Write([]byte("BT /F1 12 Tf 72 720 Td "))
-	op := bytes.Repeat([]byte("(AAAAAAAAAA) Tj 0 -1 Td "), 1000)
+	zw.Write([]byte("BT /F1 12 Tf 72 720 Td " + before))
+	op := bytes.Repeat([]byte(piece), 1000)
 	for i := 0; i < ops/1000; i++ {
 		zw.Write(op)
 	}
-	zw.Write([]byte("ET"))
+	zw.Write([]byte(after + "ET"))
 	zw.Close()
 	var b bytes.Buffer
 	var offs []int
@@ -43,12 +46,13 @@ func bombPDF(ops int) []byte {
 }
 
 // KN-13: a 0.5 MB PDF whose one page unpacks to eight million text operators made the child process use
-// several GB and hand back 80 MB of text. The child now stops itself at pdfChildMaxMem.
+// several GB and hand back 80 MB of text. The child stops itself at pdfChildMaxMem. (Reading ends early when there is
+// enough text, so the bomb here is one operator with six million operands, which has to be read whole.)
 func TestPDFStreamBombIsStopped(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("takes several seconds of CPU; under the race detector the child is several times slower and uses memory the limit cannot see")
 	}
-	data := bombPDF(8_000_000)
+	data := repeatPDF("[", "<</A 1>> ", "] TJ ", 6_000_000)
 	var err error
 	start := time.Now()
 	mb := allocMB(func() { _, _, err = extractDocument("bomb.pdf", data) })
@@ -65,9 +69,9 @@ func TestPDFStreamBombIsStopped(t *testing.T) {
 	t.Logf("%d KB PDF stopped after %s: %v", len(data)>>10, time.Since(start).Round(time.Millisecond), err)
 }
 
-// A page with far more text than is kept comes back cut, not whole.
+// A page with far more text than is kept comes back cut, not whole, and the rest of it is not read.
 func TestPDFLongPageIsCut(t *testing.T) {
-	text, info, err := extractDocument("long.pdf", bombPDF(200_000))
+	text, info, err := extractDocument("long.pdf", bombPDF(8_000_000))
 	if err != nil {
 		t.Fatal(err)
 	}

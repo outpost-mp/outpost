@@ -240,23 +240,8 @@ func pdfText(data []byte) (string, int, error) {
 			continue
 		}
 		fmt.Fprintf(&b, "\n[page %d]\n", i)
-		rows, err := p.GetTextByRow()
-		if err != nil {
-			continue
-		}
-		for _, row := range rows {
-			var line strings.Builder
-			lastX := -1.0
-			for _, w := range row.Content {
-				if lastX >= 0 && w.X-lastX > w.FontSize*0.15 && !strings.HasPrefix(w.S, " ") && !strings.HasSuffix(line.String(), " ") {
-					line.WriteByte(' ')
-				}
-				line.WriteString(w.S)
-				lastX = w.X + w.W
-			}
-			if s := strings.TrimSpace(line.String()); s != "" {
-				b.WriteString(s + "\n")
-			}
+		if text := pdfPageText(p, maxDocText); text != "" {
+			b.WriteString(text + "\n")
 		}
 	}
 	if n > maxDocPages {

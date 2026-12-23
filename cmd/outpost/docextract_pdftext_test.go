@@ -1,0 +1,103 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// pdfWith is a one-page PDF with the given content stream, resources and further objects (numbered from 5).
+func pdfWith(content, resources string, more ...string) []byte {
+	var b strings.Builder
+	var offs []int
+	obj := func(s string) {
+		offs = append(offs, b.Len())
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", len(offs), s)
+	}
+	b.WriteString("%PDF-1.4\n")
+	obj("<< /Type /Catalog /Pages 2 0 R >>")
+	obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << " + resources + " >> /Contents 4 0 R >>")
+	obj(pdfStream("", content))
+	for _, o := range more {
+		obj(o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
+	for _, o := range offs {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offs)+1, xref)
+	return []byte(b.String())
+}
+
+func pdfStream(dict, s string) string {
+	return fmt.Sprintf("<< %s /Length %d >>\nstream\n%s\nendstream", dict, len(s), s)
+}
+
+// Words, lines and table cells come out apart and in the order the page draws them, whichever way a program places them.
+func TestPDFTextPlacement(t *testing.T) {
+	const helv = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> " +
+		"/C << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> " +
+		"/W << /Type /Font /Subtype /TrueType /BaseFont /Wide /Encoding /WinAnsiEncoding /FirstChar 97 /LastChar 98 /Widths [2000 100] >> " +
+		"/T << /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 97 /LastChar 98 /Widths [200 10] /Encoding /WinAnsiEncoding >> " +
+		"/U << /Type /Font /Subtype /Type0 /Encoding /Identity-H /BaseFont /Uni /ToUnicode 5 0 R /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /DW 500 /W [1 [2000] 2 3 100] >>] >> " +
+		"/G << /Type /Font /Subtype /Type1 /BaseFont /Made /ToUnicode 8 0 R /FirstChar 1 /LastChar 1 /Widths [600] /Encoding << /Type /Encoding /Differences [0 /g0 /g1 /g2 /g3 /g4 65 /A /B] >> >> >>"
+	cmap := pdfStream("", "begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <0004> <0061> endbfrange endcmap")
+	made := pdfStream("", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange "+
+		"2 beginbfchar <01> <0048> <02><00660069> endbfchar 2 beginbfrange <03> <04> [<0074> <D83DDE00>] <05> <06> <0078> endbfrange endcmap end end")
+	form := func(res, s string) string {
+		return pdfStream("/Type /XObject /Subtype /Form /Matrix [1 0 0 1 0 -100] "+res, s)
+	}
+	for name, c := range map[string]struct{ content, want string }{
+		"lines by Td":              {"BT /F1 12 Tf 72 700 Td (region) Tj 0 -14 Td (fell) Tj ET", "region\nfell"},
+		"lines by TD and T*":       {"BT /F1 12 Tf 72 700 Td (a) Tj 0 -14 TD (b) Tj T* (c) Tj ET", "a\nb\nc"},
+		"lines by TL and quotes":   {`BT /F1 12 Tf 14 TL 72 700 Td (a) Tj (b) ' 1 0 (c) " ET`, "a\nb\nc"},
+		"lines by Tm":              {"BT /F1 12 Tf 1 0 0 1 72 700 Tm (a) Tj 1 0 0 1 72 686 Tm (b) Tj ET", "a\nb"},
+		"upside down axis":         {"q 1 0 0 -1 0 792 cm BT /F1 12 Tf 1 0 0 -1 72 100 Tm (first) Tj 1 0 0 -1 72 114 Tm (second) Tj ET Q", "first\nsecond"},
+		"table cells":              {"BT /F1 12 Tf 72 700 Td (Hinge) Tj 100 0 Td (37) Tj -100 -14 Td (Bolt) Tj 100 0 Td (1200) Tj ET", "Hinge\t37\nBolt\t1200"},
+		"cells as own objects":     {"BT /F1 12 Tf 72 700 Td (Hinge) Tj ET BT /F1 12 Tf 172 700 Td (37) Tj ET", "Hinge\t37"},
+		"word gaps in TJ":          {"BT /F1 12 Tf 72 700 Td [(Hel) 20 (lo) -300 (wor) -50 (ld)] TJ ET", "Hello world"},
+		"runs that touch":          {"BT /F1 12 Tf 72 700 Td (Hel) Tj /F1 12 Tf (lo) Tj ET", "Hello"},
+		"a gap and a space":        {"BT /F1 12 Tf 72 700 Td (one ) Tj 28 0 Td (two) Tj 25 0 Td ( three) Tj ET", "one two three"},
+		"placed word by word":      {"BT /F1 10 Tf 72 700 Td (The) Tj 19.5 0 Td (cost) Tj 22 0 Td (fell) Tj ET", "The cost fell"},
+		"split inside a word":      {"BT /F1 10 Tf 72 700 Td (illi) Tj 8.9 0 Td (cit) Tj ET", "illicit"},
+		"Courier":                  {"BT /C 10 Tf 72 700 Td (illi) Tj 24 0 Td (cit) Tj 24 0 Td (x) Tj ET", "illicit x"},
+		"a raised number":          {"BT /F1 12 Tf 72 700 Td (x) Tj /F1 7 Tf 4 Ts (2) Tj 0 Ts /F1 12 Tf (+1) Tj ET", "x2+1"},
+		"letter spacing":           {"BT /F1 12 Tf 6 Tc 72 700 Td (ab) Tj 25.3 0 Td (cd) Tj ET", "abcd"},
+		"word spacing":             {"BT /F1 12 Tf 20 Tw 72 700 Td (a b) Tj 36.7 0 Td (c) Tj ET", "a bc"},
+		"narrow type":              {"BT /F1 12 Tf 50 Tz 72 700 Td (aaaa) Tj 13.4 0 Td (b) Tj 6 0 Td (c) Tj ET", "aaaab c"},
+		"the font's own widths":    {"BT /W 10 Tf 72 700 Td (a) Tj 20 0 Td (b) Tj 4 0 Td (b) Tj ET", "ab b"},
+		"a drawn font":             {"BT /T 10 Tf 72 700 Td (a) Tj 20 0 Td (b) Tj 4 0 Td (b) Tj ET", "ab b"},
+		"two-byte codes":           {"BT /U 10 Tf 72 700 Td <0001> Tj 20 0 Td <00020003> Tj 2 0 Td <0004> Tj 8 0 Td <0001> Tj ET", "abcd a"},
+		"made-up glyph names":      {"BT /G 10 Tf 72 700 Td <0102030405064142> Tj ET", "Hfit😀xyAB"},
+		"text given beside it":     {"BT /F1 10 Tf 72 700 Td (2026) Tj /Span << /ActualText (-) >> BDC (??) Tj (?) Tj EMC (11) Tj /P << /MCID 1 >> BDC /X BMC (!) Tj EMC EMC EMC (x) Tj ET", "2026-11!x"},
+		"turned text":              {"BT /F1 12 Tf 72 700 Td (up) Tj 0 1 -1 0 85 700 Tm (side) Tj ET", "up\nside"},
+		"large by the matrix":      {"BT /F1 1 Tf 12 0 0 12 72 700 Tm (a) Tj 0 -1.2 Td (b) Tj ET", "a\nb"},
+		"font restored by Q":       {"BT /F1 12 Tf ET q BT /U 12 Tf ET Q BT 72 700 Td (ab) Tj ET", "ab"},
+		"a form":                   {"BT /F1 12 Tf 72 700 Td (page) Tj ET /X1 Do BT /F1 12 Tf 72 500 Td (end) Tj ET", "page\nform\nend"},
+		"a form that draws itself": {"/X2 Do BT /F1 12 Tf 72 700 Td (end) Tj ET", strings.Repeat("again\n", pdfMaxFormDepth) + "end"},
+		"missing operands":         {"BT /F1 12 Tf 72 700 Td (a) Tj Td Tm Tf Tj TJ Tc Do ET Q Q BT /F1 12 Tf 72 600 Td (b) Tj ET", "a\nb"},
+		"an unknown font":          {"BT /Nope 12 Tf 72 700 Td (still) Tj ET", "still"},
+	} {
+		data := pdfWith(c.content, helv+" /XObject << /X1 6 0 R /X2 7 0 R >>", cmap, form("", "BT /F1 12 Tf 72 700 Td (form) Tj ET"),
+			form("/Resources << /XObject << /X2 7 0 R >> "+helv+" >>", "BT /F1 12 Tf 72 700 Td (again) Tj ET /X2 Do"), made)
+		text, pages, err := pdfText(data)
+		if want := "\n[page 1]\n" + c.want + "\n"; err != nil || pages != 1 || text != want {
+			t.Errorf("%s: %v\n got %q\nwant %q", name, err, text, want)
+		}
+	}
+}
+
+// A form that draws ten others, each of which draws ten more, must not keep the reader busy.
+func TestPDFFormsAreCounted(t *testing.T) {
+	var more []string
+	for i := range 6 {
+		more = append(more, pdfStream(fmt.Sprintf("/Subtype /Form /Resources << /XObject << /X %d 0 R >> >>", 6+i), strings.Repeat("/X Do ", 100)))
+	}
+	more = append(more, pdfStream("/Subtype /Form", "q Q"))
+	text, _, err := pdfText(pdfWith("/X Do BT /F1 12 Tf 72 700 Td (end) Tj ET", "/Font << /F1 << /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /X 5 0 R >>", more...))
+	if err != nil || !strings.Contains(text, "end") {
+		t.Fatalf("%v %q", err, text)
+	}
+}
