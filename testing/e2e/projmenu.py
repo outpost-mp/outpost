@@ -89,9 +89,15 @@ async def main():
         assert (await pg.evaluate("navigator.clipboard.readText()")).endswith("#/projects/" + pid)
 
         # the pinned row opens the project page, marked active; ⋯ in the page header and right-click on its title
+        async def slow(route):
+            await asyncio.sleep(2)
+            try: await route.continue_()
+            except Exception: pass  # let through by unroute below
+        await pg.route("**/api/state", slow)  # the mark must not wait for the controller's next answer
         await pin.locator(".side-pin-link").click()
         await pg.wait_for_selector("section[data-page=project]:not(.hidden)")
         assert "active" in (await pin.get_attribute("class"))
+        await pg.wait_for_timeout(2200); await pg.unroute("**/api/state", slow)
         # With room in the header the whole project name shows (it was cut to a few letters with the row empty).
         assert await pg.evaluate("() => { const e = document.getElementById('pj-name'); return e.scrollWidth <= e.clientWidth; }"), "project name cut short"
         await pg.click("#pj-name-btn")

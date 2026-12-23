@@ -460,6 +460,7 @@ function route() {
   if (typeof imgRoute === 'function') imgRoute(page);
   if (typeof cadRoute === 'function') cadRoute(page);
   renderSideTasks();
+  renderSidePins(); // the pinned project now open is marked at once, not after the next answer from the controller
   if (state) refresh();
 }
 Guard.stamp();

@@ -112,6 +112,12 @@ async def main():
         await pg.wait_for_selector(".pj-tline", timeout=30000)
         task = await pg.evaluate("fetch('/api/tasks').then((r) => r.json()).then((l) => (l.tasks || l)[0].id)")
 
+        # a pinned project with a task that waits for you: amber words in the sidebar, on the project's card and on its page
+        await pg.evaluate(POST, ["/api/projects/" + proj, {"pinned": True}])
+        wait = (await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a dice roller CLI in Python", "project": proj}]))["id"]
+        await pg.wait_for_function("(id) => fetch('/api/tasks/' + id).then((r) => r.json()).then((t) => ['awaiting_approval', 'awaiting_answers'].includes(t.status))", arg=wait, timeout=60000)
+        await pg.wait_for_selector("#side-pins .side-pin-n", timeout=15000)
+
         PAGES = ["#/chat", f"#/chat/{chat}", "#/projects", f"#/projects/{proj}", f"#/tasks/{task}/full", "#/nodes", "#/models",
                  "#/skills", "#/scheduled", "#/spending", "#/users", "#/stash", "#/cad", "#/image"]
 
