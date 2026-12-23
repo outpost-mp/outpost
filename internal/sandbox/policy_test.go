@@ -176,3 +176,16 @@ func TestToolBinsAndUVCacheInTaskCache(t *testing.T) {
 		}
 	}
 }
+
+// A tool the node found through its own PATH is found by a sandboxed command too, after the usual folders, but only
+// when the sandbox lets it be read anyway.
+func TestHostToolFoldersOnPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix paths; Windows does not use this PATH")
+	}
+	p := Build(Input{Mode: Basic, Dir: "/w", GoBin: "/t/go/bin", HostBins: []string{"/usr/local/go/bin", "/usr/bin", "/home/me/bin", "/usr/../home/me", "/opt/x:/home/me", "/opt/node/bin"}})
+	want := "PATH=/t/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/go/bin:/opt/node/bin"
+	if p.Env[0] != want {
+		t.Errorf("got  %s\nwant %s", p.Env[0], want)
+	}
+}
