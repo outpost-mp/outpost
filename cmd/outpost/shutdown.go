@@ -58,6 +58,7 @@ func (c *Controller) handleSignals(srv *http.Server, done chan<- struct{}) {
 	c.prepareRestart("received " + sig.String())
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
+	srv.RegisterOnShutdown(c.stateHub.closeAll)
 	_ = srv.Shutdown(ctx)
 	c.flushTasks() // anything saved again while requests drained
 	c.saveHist()

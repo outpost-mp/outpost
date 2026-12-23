@@ -82,7 +82,8 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 			}
 			rel, _ := filepath.Rel(dir, m)
 			rel = filepath.ToSlash(rel)
-			if info.Size() > inlineMax {
+			// Small files past the inline total go the same way as big ones, where the node can serve them.
+			if info.Size() > inlineMax || (inline+info.Size() > collectCap && n.peerInfo() != nil) {
 				if n.peerInfo() == nil {
 					return out, errf("collect_too_large", false, "%s is %d bytes and this node is not sharing files (peer server is off)", rel, info.Size())
 				}

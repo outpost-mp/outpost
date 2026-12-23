@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,9 +80,13 @@ func (c *Controller) useStore() *modelUseStore {
 // modelUseSaveEvery, from modelUseLoop.
 // noteModelUseLocked records a heartbeat's loaded model, and the draft model loaded beside it. c.mu held.
 func (c *Controller) noteModelUseLocked(node string, hb *Heartbeat) {
+	n := c.nodes[node]
+	if c.models[hb.LoadedModel] == nil && (n == nil || n.Hello == nil || !slices.ContainsFunc(n.Hello.Models, func(m ModelInfo) bool { return m.Name == hb.LoadedModel })) {
+		return // not a model of this cluster (an attached model server's, or a wrong report)
+	}
 	u := c.useStore()
 	u.note(node, hb.LoadedModel, hb.recv)
-	if n := c.nodes[node]; n != nil && n.LoadPrefs != nil && hb.LoadedModel != "" && n.LoadPrefs.Name == hb.LoadedModel {
+	if n != nil && n.LoadPrefs != nil && hb.LoadedModel != "" && n.LoadPrefs.Name == hb.LoadedModel {
 		u.note(node, n.LoadPrefs.Draft, hb.recv)
 	}
 }

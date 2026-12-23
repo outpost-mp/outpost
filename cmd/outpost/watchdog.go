@@ -91,20 +91,35 @@ func (c *Controller) freezeWatchdog(exit func(int)) {
 	}
 }
 
-// noteFreezeReports says in the log, and as a notification, that the last
-// restart was the watchdog's doing, so a freeze does not pass unnoticed.
-func (c *Controller) noteFreezeReports() {
+// freezeToTell is the newest freeze report the owner was not told about yet, or "". It counts as told from then on,
+// so an ordinary restart soon after a freeze does not say it again.
+func (c *Controller) freezeToTell() string {
 	files, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt"))
 	sort.Strings(files)
 	if len(files) == 0 {
-		return
+		return ""
 	}
 	newest := files[len(files)-1]
 	st, err := os.Stat(newest)
-	if err != nil || time.Since(st.ModTime()) > 10*time.Minute {
+	if err != nil || time.Since(st.ModTime()) > 24*time.Hour { // from before a long time off: no news any more
+		return ""
+	}
+	name, told := filepath.Base(newest), filepath.Join(c.dataDir, "last-freeze-told")
+	if b, _ := os.ReadFile(told); string(b) == name {
+		return ""
+	}
+	_ = os.WriteFile(told, []byte(name), 0o600)
+	return name
+}
+
+// noteFreezeReports says in the log, and as a notification, that the last
+// restart was the watchdog's doing, so a freeze does not pass unnoticed.
+func (c *Controller) noteFreezeReports() {
+	name := c.freezeToTell()
+	if name == "" {
 		return
 	}
-	msg := "The controller stopped answering and restarted itself. A report was saved as " + filepath.Base(newest) +
+	msg := "The controller stopped answering and restarted itself. A report was saved as " + name +
 		" in the data folder; Settings, Download diagnostics includes it."
 	log.Printf("watchdog: %s", msg)
 	time.Sleep(5 * time.Second) // let settings load and the listener start

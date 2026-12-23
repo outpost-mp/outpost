@@ -480,7 +480,11 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		v := strings.TrimSpace(*req.HFToken)
 		enc := ""
 		if v != "" {
-			enc, _ = c.encrypt(v)
+			var err error
+			if enc, err = c.encrypt(v); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		hfEnc = &enc
 	}
@@ -532,9 +536,30 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.Notify != nil && req.Notify.NtfyToken != nil {
 		enc := ""
 		if v := strings.TrimSpace(*req.Notify.NtfyToken); v != "" {
-			enc, _ = c.encrypt(v)
+			var err error
+			if enc, err = c.encrypt(v); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
 		}
 		ntfyEnc = &enc
+	}
+	// Checked before anything is changed: a refused request must leave every setting as it was.
+	var amber, red int
+	if req.HealthAmber != nil || req.HealthRed != nil {
+		c.mu.Lock()
+		amber, red = healthAmberOf(c.settings), healthRedOf(c.settings)
+		c.mu.Unlock()
+		if req.HealthAmber != nil {
+			amber = *req.HealthAmber
+		}
+		if req.HealthRed != nil {
+			red = *req.HealthRed
+		}
+		if amber < 1 || red <= amber || red > 1000 {
+			writeJSON(w, 400, map[string]string{"error": "red must be more points than amber, and amber at least 1"})
+			return
+		}
 	}
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
@@ -741,20 +766,8 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		c.settings.GitHubCheckHours = *req.GitHubCheckHours
 	}
 	if req.HealthAmber != nil || req.HealthRed != nil {
-		a, r := c.settings.HealthAmber, c.settings.HealthRed
-		if req.HealthAmber != nil {
-			a = *req.HealthAmber
-		}
-		if req.HealthRed != nil {
-			r = *req.HealthRed
-		}
-		if a < 1 || r <= a || r > 1000 {
-			c.mu.Unlock()
-			writeJSON(w, 400, map[string]string{"error": "red must be more points than amber, and amber at least 1"})
-			return
-		}
-		c.settings.HealthAmber, c.settings.HealthRed = a, r
-		c.healthLog().setThresholds(a, r)
+		c.settings.HealthAmber, c.settings.HealthRed = amber, red
+		c.healthLog().setThresholds(amber, red)
 	}
 	if req.LlamaBuild != nil {
 		c.settings.LlamaBuild = strings.TrimSpace(*req.LlamaBuild)

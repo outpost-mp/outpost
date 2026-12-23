@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -146,6 +147,9 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 		c.mu.Lock()
 		if st := c.opResultLocked(id, "model.push", m.Name); st != nil {
 			for _, bad := range st.BadPeers {
+				if !slices.Contains(names, bad) {
+					continue // the node may only judge the nodes it was told to copy from
+				}
 				if c.peerBad == nil {
 					c.peerBad = map[string]time.Time{}
 				}

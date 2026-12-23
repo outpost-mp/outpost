@@ -195,10 +195,12 @@ func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
 // handlers change under c.mu, and encoding it after the unlock was a data race (found by perf_nodes_test.go under
 // -race; a map changed while it was encoded can stop the controller).
 func (c *Controller) stateJSON(u *User) []byte {
+	// Read before c.mu is taken: a slow or hung data disk must not hold up everything that waits for c.mu.
+	disk := stateDisk{rollbackTo: previousVersion(c.agentDir()), warning: c.diskWarning()}
 	snaps := c.templateTaskSnaps() // task locks are never taken under c.mu, so the saved tasks' statuses are read first
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked(snaps)))
+	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked(snaps, disk)))
 	if err != nil {
 		log.Printf("encoding the cluster state failed: %v", explainErr(err))
 		return []byte("{}")
@@ -206,9 +208,15 @@ func (c *Controller) stateJSON(u *User) []byte {
 	return b
 }
 
+// stateDisk is the part of the state view that is read from the controller's disk.
+type stateDisk struct {
+	rollbackTo string // the version a rollback would go to
+	warning    string // the disk is low, or saving fails
+}
+
 // stateViewLocked builds the state view. It holds pointers to live records, so encode it before c.mu is released
-// (stateJSON). c.mu must be held. snaps is templateTaskSnaps, taken before c.mu.
-func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap) map[string]any {
+// (stateJSON). c.mu must be held. snaps is templateTaskSnaps, and disk what is read from the disk, both taken before c.mu.
+func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDisk) map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: c.runningLocked(id),
@@ -261,7 +269,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap) map[string]an
 	}
 	return map[string]any{
 		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
-		"controller_rollback_to": previousVersion(c.agentDir()),
+		"controller_rollback_to": disk.rollbackTo,
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
@@ -273,7 +281,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap) map[string]an
 		"pooling_enabled":       c.poolingOnLocked(),
 		"github_updates":        c.ghViewLocked(),
 		"recovered":             c.recoveredList(),
-		"disk_warning":          c.diskWarning(),
+		"disk_warning":          disk.warning,
 		"rollout":               c.rollout,
 		"update_everything":     c.everything,
 		"restart_hold":          c.restartHold,
@@ -541,7 +549,12 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
 	rec, ok := c.nodes[id]
-	wasLocal := ok && rec.Local
+	if !ok {
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
+		return
+	}
+	wasLocal := rec.Local
 	if wasLocal {
 		c.settings.LocalNode = false
 		_ = c.saveSettingsLocked()
@@ -563,16 +576,27 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	delete(c.why, id)
 	delete(c.decideRan, id)
 	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
+	// Its other records too. They cannot come back: its messages and its disconnect are ignored
+	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).
+	delete(c.updates, id)
+	delete(c.updateTold, id)
+	delete(c.hist, id)
+	delete(c.restarts, id)
+	delete(c.cooldown, id)
+	delete(c.clockSkew, id)
+	delete(c.nodeOps, id)
+	delete(c.tunes, id)
+	delete(c.warmed, id)
+	delete(c.woken, id)
+	delete(c.wakeTry, id)
+	delete(c.poolStale, id)
+	delete(c.peerBad, id)
 	c.nt.mu.Lock()
 	delete(c.nt.offlined, id)
 	c.nt.mu.Unlock()
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	c.forgetNodeEvents(id)
-	if !ok {
-		writeJSON(w, 404, map[string]string{"error": gone("node")})
-		return
-	}
 	if nc != nil {
 		_ = nc.send("node.remove", map[string]string{"reason": "removed in UI"})
 		time.AfterFunc(2*time.Second, func() { nc.conn.Close(websocket.StatusNormalClosure, "removed") })
