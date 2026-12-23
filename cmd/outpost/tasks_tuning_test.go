@@ -144,7 +144,7 @@ func TestGoPackageClash(t *testing.T) {
 
 func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	r := newBonRig(t, map[string]string{"big": "big-32b", "tiny": "mid-14b"})
-	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 16384}, &ModelLoad{Ctx: 4096}
+	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 4096}
 	os.MkdirAll(r.task.repoDir(), 0o755)
 	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "dice.py"), []byte(strings.Repeat("x = 1\n", 1000)), 0o644); err != nil {
 		t.Fatal(err)
@@ -169,6 +169,14 @@ func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	}
 	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}}, tiny, all, 0); len(got) != 1 {
 		t.Error("a new file needs no room for old text")
+	}
+	// In a large project the worker sees only the declarations of what it builds on.
+	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "large.py"), []byte("def roll():\n"+strings.Repeat("    x = 1\n", 8000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.task.Plan.Subtasks = append(r.task.Plan.Subtasks, PlanSubtask{ID: "l", Files: []string{"large.py"}})
+	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}, DependsOn: []string{"l"}}, tiny, all, 0); len(got) != 1 {
+		t.Error("declarations of a large file fit anywhere")
 	}
 }
 
