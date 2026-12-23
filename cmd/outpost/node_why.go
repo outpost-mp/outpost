@@ -170,6 +170,7 @@ func (c *Controller) awayLocked(id string, h *Hello, slept bool, now time.Time) 
 		w.booted = now.Add(-machineUp)
 	}
 	restarted := h.RunID != w.runID
+	known := w.runID != "" // the node named its last run, so a new name alone proves the restart
 	if restarted {
 		w.crashes = 0 // counted by the program; the machine's own counter goes on
 	}
@@ -189,7 +190,7 @@ func (c *Controller) awayLocked(id string, h *Hello, slept bool, now time.Time) 
 	case restarted && machineUp > 0 && machineUp < gone:
 		w.seen = false // the machine's counter started again too
 		return text + ": the machine restarted"
-	case restarted && up < gone: // an update from a version without run ids: only the time tells
+	case restarted && (known || up < gone): // an update from a version without run ids: only the time tells
 		return text + ": Outpost restarted there, the machine did not"
 	default:
 		return text + ": Outpost kept running there, so look at the network or a machine that froze or slept for a while"

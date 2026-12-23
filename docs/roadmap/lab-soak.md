@@ -11,4 +11,6 @@ It runs from `.gitea/workflows/lab-soak.yml` every 30 minutes while the Gitea va
 
 To see leaks at all, `GET /metrics` now reports goroutines, heap, memory held, open files and start time of the controller and of every node's Outpost process (`cmd/outpost/procstats.go`; nodes send theirs with the heartbeat, older nodes send none). Memory held and open files are Linux only.
 
+First night (2026-12-23): empty answers of a very small model (`empty-answer-guard.md`), and four clean restarts of the node in three minutes by Ubuntu's package upgrades (`docs/troubleshooting.md`). Between 06:00 and 08:00 UTC a restart between two slices is now a warning, not a failure.
+
 Not covered: Windows and macOS nodes, GPUs, big models, more than one node, a leak too slow to rise by a fifth in a day.

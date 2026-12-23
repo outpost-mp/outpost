@@ -334,6 +334,10 @@ class SoakJudging(unittest.TestCase):
         self.assertIn("run 9", lab_soak.others_waiting([job(7, "in_progress"), job(9, "queued")], "7"))
         self.assertEqual(lab_soak.others_waiting([job(9, "queued", "lab-windows")], "7"), "")
 
+    def test_upgrade_hours(self):
+        day = 1_800_000_000 // 86400 * 86400
+        self.assertEqual([h for h in range(24) if lab_soak.upgrade_hours(day + h * 3600 + 59)], [6, 7])
+
     def test_save_keeps_the_file_small(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "s.jsonl")
