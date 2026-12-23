@@ -171,6 +171,20 @@ type chunkReader struct {
 	last bool
 }
 
+// fileWriter remembers a failed write, so that it is not taken for a damaged backup.
+type fileWriter struct {
+	f   *os.File
+	err error
+}
+
+func (w *fileWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
 var ErrBadBackup = errors.New("wrong passphrase, or the backup is damaged or incomplete: type the passphrase again, then try another copy")
 
 func (c *chunkReader) Read(p []byte) (int, error) {
@@ -359,8 +373,14 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		_, err = io.Copy(f, tr)
-		f.Close()
+		out := &fileWriter{f: f}
+		_, err = io.Copy(out, tr)
+		if cerr := f.Close(); out.err == nil {
+			out.err = cerr
+		}
+		if out.err != nil {
+			return n, out.err // this machine's disk, not the backup
+		}
 		if err != nil {
 			return n, ErrBadBackup
 		}

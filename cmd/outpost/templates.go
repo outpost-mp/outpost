@@ -216,9 +216,7 @@ func (c *Controller) loadTemplates() {
 
 func (c *Controller) saveTemplatesLocked() {
 	b, _ := json.MarshalIndent(c.templates, "", "  ")
-	if err := writeFileAtomic(c.templatesPath(), b, 0o600); err != nil {
-		log.Printf("could not save the saved tasks; changes since the last save are lost at a restart: %v", explainErr(err))
-	}
+	_ = keepFile("the saved tasks", c.templatesPath(), b, 0o600, keepPlain)
 }
 
 func (c *Controller) templateLocked(id string) *Template {

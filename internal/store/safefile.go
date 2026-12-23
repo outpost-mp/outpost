@@ -10,6 +10,7 @@ package store
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,39 +20,64 @@ import (
 // WriteFileAtomic replaces path with b. The file gets mode (subject to umask
 // on creation, then set exactly with Chmod).
 func WriteFileAtomic(path string, b []byte, mode os.FileMode) error {
-	return noteSave(writeAtomic(path, b, mode, false))
+	return noteSave(path, writeInTurn(path, b, mode, false))
 }
 
 // WriteFileAtomicBackup is WriteFileAtomic that first keeps the current file as
 // path+".bak", so a file damaged later (by the disk, or a bug) can still be
 // recovered from the previous save. See loadJSONWithBackup.
 func WriteFileAtomicBackup(path string, b []byte, mode os.FileMode) error {
-	return noteSave(writeAtomic(path, b, mode, true))
+	return noteSave(path, writeInTurn(path, b, mode, true))
+}
+
+// writeInTurn writes one file. A good write replaces whatever unsaved.go still held for that path.
+func writeInTurn(path string, b []byte, mode os.FileMode, backup bool) error {
+	l := pathLock(path)
+	l.Lock()
+	defer l.Unlock()
+	err := namedError(path, writeAtomic(path, b, mode, backup))
+	if err == nil {
+		dropUnsaved(path)
+	}
+	return err
+}
+
+// namedError names the file itself instead of the temporary one beside it, which means nothing to a person.
+func namedError(path string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: pe.Op, Path: path, Err: pe.Err}
+	}
+	return err
 }
 
 var saveState struct {
 	mu    sync.Mutex
 	fails int
 	err   string
+	dir   string // where the last failed save was meant to go
 }
 
 // noteSave counts consecutive failed saves so the web UI can say that the
 // controller cannot save (disk full, read-only disk) instead of only logging it.
-func noteSave(err error) error {
+func noteSave(path string, err error) error {
 	saveState.mu.Lock()
 	defer saveState.mu.Unlock()
 	if err == nil {
 		saveState.fails, saveState.err = 0, ""
 	} else {
 		saveState.fails++
-		saveState.err = err.Error()
+		saveState.err, saveState.dir = err.Error(), filepath.Dir(path)
 	}
 	return err
 }
 
-// SaveFailing reports the last error once at least two saves in a row failed
-// (one failure can be a passing glitch); it is empty after any good save.
+// SaveFailing reports the last error while a file is still waiting to be saved (unsaved.go), or once at least two
+// saves in a row failed (one failure can be a passing glitch); otherwise it is empty.
 func SaveFailing() string {
+	if e := unsavedError(); e != "" {
+		return e
+	}
 	saveState.mu.Lock()
 	defer saveState.mu.Unlock()
 	if saveState.fails >= 2 {

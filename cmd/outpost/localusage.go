@@ -86,7 +86,7 @@ func (l *localUsage) saveLocked(now time.Time) {
 		}
 	}
 	b, _ := json.Marshal(l)
-	_ = writeFileAtomic(l.path, b, 0o600)
+	_ = keepFile("the local model usage", l.path, b, 0o600, keepPlain)
 }
 
 // flush writes the ledger (flushTasks calls it when the controller stops, restarts or updates).

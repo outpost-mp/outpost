@@ -84,15 +84,7 @@ func (c *Controller) kvLoadLocked() {
 
 func (c *Controller) kvSaveLocked() {
 	b, _ := json.Marshal(c.kvRecs)
-	tmp := c.kvKeysPath() + ".tmp"
-	_ = os.Remove(tmp) // never reuse a leftover with other permissions
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		log.Printf("chat cache keys could not be saved: %v", explainErr(err))
-		return
-	}
-	if err := os.Rename(tmp, c.kvKeysPath()); err != nil {
-		log.Printf("chat cache keys could not be saved: %v", explainErr(err))
-	}
+	_ = keepFile("the chat cache keys", c.kvKeysPath(), b, 0o600, keepPlain)
 }
 
 func newKVRec() *kvRec {

@@ -135,7 +135,7 @@ func (c *Controller) checkDisk() {
 	}
 	now := c.storage.low
 	c.storage.mu.Unlock()
-	if now && !was {
+	if now && !was && store.SaveFailing() == "" { // "cannot save" was told already
 		log.Printf("disk: only %s of %s free for the controller's data", humanBytes(int64(free)), humanBytes(int64(total)))
 		go c.deliverNotification("disk_low", "Controller disk low", "Only "+humanBytes(int64(free))+" of "+humanBytes(int64(total))+" is free on the controller. Tasks and model downloads may fail; see Settings → Storage and backup.", "")
 	}
@@ -275,7 +275,7 @@ func (c *Controller) diskWarning() string {
 	low := c.storage.low
 	c.storage.mu.Unlock()
 	if e := store.SaveFailing(); e != "" {
-		return "The controller cannot save its data (" + e + "). " + humanBytes(int64(diskFree(c.dataDir))) + " is free on its disk. Changes made now may be lost on restart."
+		return "The controller cannot save its data (" + e + "). " + humanBytes(int64(diskFree(c.dataDir))) + " is free on its disk. Free some space and do not restart it before then: what changed since is only in memory, and is saved on its own as soon as there is room."
 	}
 	if !low {
 		return ""

@@ -47,6 +47,7 @@ func (c *Controller) prepareRestart(why string) {
 	c.markDownloadsForResume() // downloads cut off here continue once the controller is back (restart_hold.go)
 	c.flushTasks()
 	c.stopLocalNode()
+	c.logUnsaved()
 }
 
 // handleSignals shuts srv down on SIGINT or SIGTERM. done is closed once
@@ -62,6 +63,7 @@ func (c *Controller) handleSignals(srv *http.Server, done chan<- struct{}) {
 	_ = srv.Shutdown(ctx)
 	c.flushTasks() // anything saved again while requests drained
 	c.saveHist()
+	c.retryUnsaved()
 	log.Printf("controller stopped")
 	close(done)
 }

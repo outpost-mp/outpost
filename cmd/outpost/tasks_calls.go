@@ -31,6 +31,9 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 		if !c.userMayPay(owner) {
 			return nil, errors.New("this task's owner does not have permission to use paid cloud models; switch it to a planner on your nodes, or ask an admin")
 		}
+		if err := c.canSave("what a paid model writes"); err != nil {
+			return nil, err // money spent on an answer that would be lost
+		}
 		var est float64
 		if planner == "openrouter" {
 			_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false) // for prices; cached for an hour

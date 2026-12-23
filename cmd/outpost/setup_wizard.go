@@ -1,7 +1,5 @@
 package main
 
-import "log"
-
 // The setup wizard (web/wizard.js) is shown once, to an admin, after the first password is chosen on a fresh
 // controller. It has no settings of its own: every step writes a setting that already exists. The only state
 // is whether it is still due, kept in Settings.SetupWizard so a restart in the middle keeps it due.
@@ -24,7 +22,5 @@ func (c *Controller) decideSetupWizard() {
 	if fresh {
 		c.settings.SetupWizard = wizardDue
 	}
-	if err := c.saveSettingsLocked(); err != nil {
-		log.Printf("settings: %v", explainErr(err))
-	}
+	c.saveSettingsKeptLocked()
 }

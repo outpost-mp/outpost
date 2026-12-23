@@ -40,6 +40,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `node.go`, `node_*.go`, `hw*.go` | The node: connection, jobs, command execution, llama-server and stable-diffusion supervision, model files, peer copies, storage, hardware detection |
 | `install*.go`, `service_windows.go`, `relaunch_*.go`, `tray*.go`, `update*.go` | Services (systemd, Windows service, macOS LaunchDaemon), tray icons, self-update and rollback |
 | `backup.go`, `internal/store` | Encrypted backups, safe file writes |
+| `unsaved.go`, `internal/store/unsaved.go`, `diskroom.go` | Full disks: saves kept in memory until the disk takes them (`keepFile`), refusing what can be done again later (`canSave`), room that is always left (`roomFor`, `watchRoom`) |
 | `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `cli_exec.go`, `cli_extra.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `projects`, `ask`, `exec`, `spending`, `updates`, `completion`), `outpost doctor`, diagnostics download |
 | `cad.go`, `imggen.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
 | `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |

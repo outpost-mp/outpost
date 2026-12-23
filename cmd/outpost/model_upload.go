@@ -172,11 +172,11 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	for _, h := range have {
 		got += h
 	}
-	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total-got)+uploadSpare > free {
+	if free := diskLeft(c.modelsStoreDir()); free > 0 && uint64(total-got)+uploadSpare > free {
 		if c.models[name] == nil {
 			os.RemoveAll(filepath.Join(c.modelsStoreDir(), name))
 		}
-		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("not enough disk space on the controller: need %s, have %s", humanBytes(total-got+uploadSpare), humanBytes(int64(free)))})
+		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("not enough disk space on the controller: need %s, have %s", humanBytes(total-got+uploadSpare), humanBytes(int64(diskFree(c.modelsStoreDir()))))})
 		return
 	}
 	m.BytesDone = got
@@ -253,6 +253,10 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 			have = st.Size()
 		}
 		writeJSON(w, 409, map[string]any{"error": "the controller has " + humanBytes(have) + " of this file, not " + humanBytes(offset), "have": have})
+		return
+	}
+	if err := roomFor(dir, max(r.ContentLength, 1)); err != nil { // the start checked the whole size; other things may have used the room since
+		writeJSON(w, 507, map[string]any{"error": "the upload stopped: " + err.Error() + ". Free some space on the controller, then choose the same file again to continue", "have": offset})
 		return
 	}
 	out, err := os.OpenFile(part, flags, 0o644)

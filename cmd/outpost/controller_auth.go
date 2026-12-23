@@ -489,6 +489,10 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "give the token a name (up to 60 characters)"})
 		return
 	}
+	if err := c.canSave("a new token"); err != nil {
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
+		return
+	}
 	secret := "opt_" + randHex(24)
 	c.mu.Lock()
 	// One person cannot use up everyone's room: 50 each, 500 in all.

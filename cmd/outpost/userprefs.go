@@ -73,7 +73,7 @@ func (c *Controller) setRunCodeDefault(uid string, on bool) {
 	}
 	if c.settings.RunCodeDefault != on {
 		c.settings.RunCodeDefault = on
-		c.saveSettingsLocked()
+		c.saveSettingsKeptLocked()
 	}
 }
 
@@ -92,7 +92,7 @@ func (c *Controller) setChatInstrDefault(uid, text string) {
 		return
 	}
 	c.settings.ChatInstructions = text
-	c.saveSettingsLocked()
+	c.saveSettingsKeptLocked()
 }
 
 // handlePrefs sets the caller's own defaults; an empty string goes back to the cluster's value.

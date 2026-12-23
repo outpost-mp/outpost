@@ -527,6 +527,11 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 					strikes = 0
 					continue
 				}
+				var de diskError
+				if errors.As(err, &de) { // this machine's disk, not the peer: asking again or elsewhere does not help
+					fail(de.error)
+					return
+				}
 				var be badData
 				if errors.As(err, &be) {
 					s.mu.Lock()
@@ -587,6 +592,23 @@ type badData struct{ msg string }
 
 func (b badData) Error() string { return b.msg }
 
+// diskError is a failed write of the copy on this machine.
+type diskError struct{ error }
+
+// localWriter remembers that it was the write that failed, not the read from the peer.
+type localWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (l *localWriter) Write(p []byte) (int, error) {
+	n, err := l.w.Write(p)
+	if err != nil {
+		l.err = err
+	}
+	return n, err
+}
+
 func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int) error {
 	off := int64(i) * s.chunk
 	length := min(s.chunk, s.req.Size-off)
@@ -609,12 +631,16 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 		return fmt.Errorf("%s returned %s", p.Name, resp.Status)
 	}
 	var h hash.Hash
-	var w io.Writer = io.NewOffsetWriter(s.f, off)
+	local := &localWriter{w: io.NewOffsetWriter(s.f, off)}
+	var w io.Writer = local
 	if s.hashes != nil {
 		h = sha256.New()
 		w = io.MultiWriter(w, h)
 	}
 	n, err := io.Copy(w, &stallReader{r: io.LimitReader(resp.Body, length), t: stall})
+	if local.err != nil {
+		return diskError{local.err}
+	}
 	if err != nil {
 		return err
 	}

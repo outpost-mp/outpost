@@ -123,7 +123,7 @@ func (l *spendLedger) saveLocked() error {
 		return nil
 	}
 	b, _ := json.Marshal(l)
-	return writeFileAtomicBackup(l.path, b, 0o600)
+	return keepFile("the spending record", l.path, b, 0o600, keepBackup)
 }
 
 // monthTotal is what the cloud planners cost in the month of now.

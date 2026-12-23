@@ -250,6 +250,7 @@ func runNode(args []string) error {
 	go n.workspaceJanitor()
 	go n.sweepCaches()
 	go n.storageLoop()
+	go n.unsavedLoop() // unsaved.go
 	go n.pauseTimer()
 	go n.autoload()
 	go n.verifyModelsBackground()

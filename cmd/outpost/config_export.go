@@ -349,6 +349,10 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	if fx.checkSource {
 		c.ghState = ghUpdateState{}
 	}
+	if err = c.saveSettingsLocked(); err != nil { // before the rest changes: a failed import changes nothing
+		c.mu.Unlock()
+		return
+	}
 	settings = len(e.Settings)
 	for _, pr := range prep {
 		t := pr.t
@@ -379,14 +383,9 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 			labels++
 		}
 	}
-	if err = c.saveSettingsLocked(); err == nil {
-		c.saveTemplatesLocked()
-		c.saveNodesLocked()
-	}
+	c.saveTemplatesLocked()
+	c.saveNodesLocked()
 	c.mu.Unlock()
-	if err != nil {
-		return
-	}
 	if fx.kvChanged {
 		go c.kvForgetAll()
 	}

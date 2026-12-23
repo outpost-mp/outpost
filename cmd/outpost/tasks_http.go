@@ -249,6 +249,9 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		t.repo = proj.repoDir()
 		t.Seeded = len(listRepo(t.repo)) > 0
 	}
+	if err := c.canSave("a new task"); err != nil {
+		return nil, 507, err
+	}
 	if err := t.makeDirs(); err != nil {
 		return nil, 500, err
 	}

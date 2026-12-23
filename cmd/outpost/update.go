@@ -225,7 +225,13 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 		return "", err
 	}
 	tmp := filepath.Join(agentDir, ".incoming"+exeSuffix(runtime.GOOS))
+	if st, err := os.Stat(src); err == nil {
+		if err := roomForUpdate(agentDir, st.Size()); err != nil {
+			return "", err
+		}
+	}
 	if err := copyFile(src, tmp, 0o755); err != nil {
+		os.Remove(tmp) // half a copy only takes the space that is missing
 		return "", err
 	}
 	if wantSHA != "" {

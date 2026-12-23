@@ -11,7 +11,6 @@ package main
 // a model's folder can be deleted, and a late write would bring it back.
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -72,15 +71,11 @@ func (a *asyncFiles) run(path string) {
 }
 
 func writePending(path string, p *pendingWrite) {
-	var err error
+	how := keepPlain
 	if p.backup {
-		err = writeFileAtomicBackup(path, p.b, p.mode)
-	} else {
-		err = writeFileAtomic(path, p.b, p.mode)
+		how = keepBackup
 	}
-	if err != nil {
-		log.Printf("saving %s failed (the last saved copy is kept): %v", filepath.Base(path), explainErr(err))
-	}
+	_ = keepFile(filepath.Base(path), path, p.b, p.mode, how)
 }
 
 // flushState writes every booked state save now and returns once it is on disk: the node list and node history
@@ -90,6 +85,7 @@ func (c *Controller) flushState() {
 	c.flushNodes()
 	c.flushNodeEvents()
 	c.files.flush()
+	c.retryUnsaved()
 }
 
 // flush returns once every write handed over so far is on disk (or failed).

@@ -142,13 +142,9 @@ func (c *Controller) saveCadLocked(rec *CadRec) {
 		return // deleted meanwhile
 	}
 	dir := filepath.Join(c.cadDir(), rec.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		log.Printf("3D model %s could not be made: %v", rec.ID, explainErr(err))
-		return
-	}
 	rec.Updated = time.Now()
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o600)
+	_ = keepFile("3D model "+rec.ID, filepath.Join(dir, "meta.json"), b, 0o600, keepInFolder)
 }
 
 func (c *Controller) cadUpdate(rec *CadRec, f func()) {
@@ -782,6 +778,7 @@ func (c *Controller) deleteCad(id string) {
 		cancel()
 	}
 	delete(c.cad.recs, id)
+	forgetUnsaved(filepath.Join(c.cadDir(), id))
 	c.cad.mu.Unlock()
 	os.RemoveAll(filepath.Join(c.cadDir(), id))
 }

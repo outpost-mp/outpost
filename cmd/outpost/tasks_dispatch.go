@@ -96,12 +96,18 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		t.mu.Unlock()
 		if pending == 0 && running == 0 {
 			if failed > 0 {
+				if c.failDiskFull(t) {
+					return
+				}
 				c.failTask(t, fmt.Errorf("%s could not be completed", countOf(failed, "subtask")))
 				return
 			}
 			break
 		}
 		if len(ready) == 0 && running == 0 {
+			if c.failDiskFull(t) {
+				return
+			}
 			c.failTask(t, errors.New("the remaining subtasks depend on subtasks that failed: open the failed ones to see why, then use Resume"))
 			return
 		}
@@ -334,9 +340,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				continue
 			}
 			if m.err != nil {
-				// Last resort: the planner writes the subtask itself.
-				t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
-				err := c.plannerWritesSubtask(ctx, t, specs[m.id])
+				// Last resort: the planner writes the subtask itself, unless its files could not be saved either.
+				err := c.canSave("the task's files")
+				if err == nil {
+					t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
+					err = c.plannerWritesSubtask(ctx, t, specs[m.id])
+				} else {
+					t.logf("error", "Subtask %s failed: %v", m.id, err)
+				}
 				if errors.Is(err, errCancelled) {
 					return
 				}

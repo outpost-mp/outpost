@@ -191,11 +191,7 @@ func (ch *Chat) saveLocked() {
 		return
 	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
-	if err := os.MkdirAll(ch.dir, 0o700); err == nil {
-		if err := writeFileAtomic(filepath.Join(ch.dir, ch.ID+".json"), b, 0o600); err != nil {
-			log.Printf("chat %s: save failed: %v", ch.ID, explainErr(err))
-		}
-	}
+	_ = keepFile("chat "+ch.ID, filepath.Join(ch.dir, ch.ID+".json"), b, 0o600, keepInFolder)
 }
 
 func (c *Controller) loadChats() {
@@ -432,6 +428,12 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	if len(imgs)+len(docs) > 0 {
+		if err := c.canSave("the attached file"); err != nil {
+			writeJSON(w, 507, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	req.ProjectID = normProjectID(req.ProjectID)
 	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
 		writeJSON(w, 404, map[string]string{"error": gone("project")})
@@ -515,6 +517,12 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
+	}
+	if len(imgs)+len(docs) > 0 {
+		if err := c.canSave("the attached file"); err != nil {
+			writeJSON(w, 507, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	ch.mu.Lock()
 	if req.Node != "" && ch.Busy == "" {

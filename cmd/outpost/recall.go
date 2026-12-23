@@ -82,7 +82,7 @@ func (c *Controller) setChatRecall(uid string, on bool) {
 	}
 	if c.settings.ChatRecall != on {
 		c.settings.ChatRecall = on
-		c.saveSettingsLocked()
+		c.saveSettingsKeptLocked()
 	}
 }
 

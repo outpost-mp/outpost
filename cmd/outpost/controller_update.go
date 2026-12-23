@@ -74,6 +74,10 @@ func (c *Controller) handleUploadRelease(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if err := roomForUpdate(c.releasesDir(), r.ContentLength); err != nil {
+		writeJSON(w, 507, map[string]string{"error": "the controller: " + err.Error()})
+		return
+	}
 	tmp, err := os.CreateTemp(c.releasesDir(), ".upload-*")
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -302,6 +306,7 @@ func (c *Controller) updateControllerHeld(rel *Release, why string) error {
 		return nil
 	}
 	if err := c.restartIntoRelease(rel, why); err != nil {
+		log.Printf("the controller update to %s failed: %v", rel.Version, explainErr(err))
 		c.endHold(h, "failed", "The controller update failed: "+err.Error())
 		return err
 	}
@@ -346,6 +351,10 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 	to := previousVersion(c.agentDir())
 	if to == "" {
 		writeJSON(w, 409, map[string]string{"error": "no older controller version is kept on this machine, so there is nothing to go back to"})
+		return
+	}
+	if err := c.canSave("which version to start"); err != nil { // before the newer versions are moved out of the way
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
 		return
 	}
 	target, err := prepareRollback(c.agentDir(), to)

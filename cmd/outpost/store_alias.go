@@ -12,4 +12,6 @@ var (
 	restoreStaged         = store.RestoreStagedChecked
 	backupItems           = store.BackupItems
 	verifyBackup          = store.VerifyBackup
+	probeSave             = store.ProbeSave
+	forgetUnsaved         = store.ForgetUnsaved
 )

@@ -54,6 +54,7 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 		delete(c.nodes, n.ID)
 		c.tokens[req.Secret] = exp // the code can be used again
 		delete(c.usedTok, tokenID(req.Secret))
+		c.saveNodesLocked() // the list that waits to be saved must not hold it either
 		c.mu.Unlock()
 		log.Printf("node %s could not join: %v", req.Hostname, err)
 		writeJSON(w, 500, ErrInfo{Code: "not_saved", Message: "the controller could not save the new node: " + err.Error() + ". Free some space on its disk and join again with the same code"})

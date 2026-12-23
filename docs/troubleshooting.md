@@ -263,6 +263,14 @@ as `vulkan-radeon`). `outpost doctor` shows whether the Vulkan loader is found.
 this message means even that was not enough. Free space on the node, pick a smaller model, or raise the node's
 storage limit if one is set (the node's details, **Storage**).
 
+**`the controller cannot save` at the top of the page, or `cannot be saved now: the disk is full`.** The controller's disk
+is full. Free space first and restart later: what could not be saved is kept in memory and is written within seconds of
+there being room, but a restart before that loses it. *Settings → Storage and backup → Storage* shows what can go. See
+[When the controller's disk is full](operations.md#where-things-live).
+
+**`stopped before the disk was full`.** A download or copy would have used the last 2% of that machine's disk
+(at most 512 MB). Free space and start it again; a model download goes on from where it stopped.
+
 **The load fails with `glibc too old`, or on a Jetson or Ubuntu 22.04 Arm machine.** Nothing to do: the controller
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
 24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.

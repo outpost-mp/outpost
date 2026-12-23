@@ -388,6 +388,9 @@ func (c *Controller) downloadReleaseAsset(ctx context.Context, src updSource, a 
 		return "", err
 	}
 	defer resp.Body.Close()
+	if err := roomForUpdate(c.releasesDir(), resp.ContentLength); err != nil {
+		return "", fmt.Errorf("the controller: %w", err)
+	}
 	tmp, err := os.CreateTemp(c.releasesDir(), ".github-*")
 	if err != nil {
 		return "", err
@@ -658,7 +661,7 @@ func (c *Controller) waitRolloutEnd() (state, text string) {
 func (c *Controller) holdAfterRollbackLocked(from string) {
 	if from != "" && compareVersions(from, c.settings.GitHubHoldVersion) > 0 {
 		c.settings.GitHubHoldVersion = from
-		_ = c.saveSettingsLocked()
+		c.saveSettingsKeptLocked()
 	}
 }
 
