@@ -88,7 +88,7 @@ class Runner:
         if self.label:
             req["node_label"] = self.label
         if t.seed:
-            data, ctype = multipart(req, taskset.zip_files(t.seed))
+            data, ctype = multipart(req, taskset.zip_files({"start/" + k: v for k, v in t.seed.items()}))  # Outpost takes off one shared top folder: ours, not the project's
             code, _, raw = self.user.raw("POST", "/api/tasks", data=data, ctype=ctype)
             res = json.loads(raw or b"null")
         else:
@@ -164,7 +164,7 @@ class Runner:
         rec = {"task": t.id, "kind": t.kind, "lang": t.lang, "level": t.level, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "controller": state.get("version"),
                "questions": 0, "fallback_plan": False}
         if not grading_node(ns, t.needs):
-            return {**rec, "class": "not scored", "why": "no node that allows commands has " + ", ".join(["python", *t.needs])}
+            return {**rec, "class": "not scored", "no_tool": True, "why": "no node that allows commands has " + ", ".join(["python", *t.needs])}
         t0, tid = time.time(), ""
         try:
             tid = self.create(t)
@@ -184,6 +184,8 @@ class Runner:
             rec["passed"], rec["cases"] = sum(1 for c in cases if c[1]), len(cases)
             rec["failed"] = [[c[0], c[2]] for c in cases if not c[1]]
             rec["class"] = verdict(rec)
+            if rec["class"] != "right":
+                rec["left"] = leftovers(d, z, t.seed)
         except Lost as e:
             rec.update({"class": "not scored", "why": str(e)[:300]})
         finally:
@@ -204,6 +206,19 @@ class Runner:
             for k, v in out.items():
                 z.writestr(k, v)
         return b.getvalue()
+
+
+def leftovers(d, z, seed, most=20000):
+    """What a wrong task was planned as and wrote, so the cause can be found after the task is deleted: at most `most` characters."""
+    out = {"plan": [[s["id"], s.get("files"), s.get("depends_on"), s.get("instructions", "")[:1500]] for s in (d.get("plan") or {}).get("subtasks") or []],
+           "test_output": (d.get("test_output") or "")[-1500:], "files": {}}
+    with zipfile.ZipFile(io.BytesIO(z)) as arc:
+        for i in arc.infolist():
+            text = arc.read(i).decode("utf-8", "replace") if i.file_size < most else ""
+            if text and text not in seed.values() and "\x00" not in text:
+                out["files"][i.filename] = text[:most]
+                most = max(0, most - len(text))
+    return out
 
 
 def facts(d, ns):

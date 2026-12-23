@@ -620,7 +620,9 @@ func (t *Task) hasPendingAsk() bool {
 
 // compact drops the oldest tool output once the conversation outgrows the
 // model's window, keeping the first prompt and the newest turns.
-// It reports whether it dropped any.
+// It reports whether it dropped any. Once over budget it makes room for several
+// turns: a local model has to read everything after a changed message again, minutes
+// on a slow node, so that must not happen on every turn.
 func compactMsgs(msgs []agentMsg, budget int) (dropped bool) {
 	total := func() int {
 		n := 0
@@ -632,7 +634,10 @@ func compactMsgs(msgs []agentMsg, budget int) (dropped bool) {
 		}
 		return n
 	}
-	for i := 1; i < len(msgs)-4 && total() > budget; i++ {
+	if total() <= budget {
+		return false
+	}
+	for i := 1; i < len(msgs)-4 && total() > budget*2/3; i++ {
 		if msgs[i].Role == "tool" && len(msgs[i].Text) > 80 {
 			msgs[i].Text = "(earlier output dropped to save room)"
 			dropped = true
