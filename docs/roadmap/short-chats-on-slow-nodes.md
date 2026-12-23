@@ -1,6 +1,6 @@
 ---
 title: Short chats on slow nodes
-status: Built (this PR); tried with a real model on a cloud machine, untested on the real cluster
+status: Built (PR 828); tried with a real model on a cloud machine, untested on the real cluster
 size: M
 manual: The lab has no check that times a first answer on a CPU-only node; compare a five-word chat on such a node before and after
 ---
@@ -14,4 +14,4 @@ Measured with Qwen3.5 4B (Q4_K_M) on a 4-core cloud machine reading about 22 tok
 
 When the model asks with `more_tools`, the longer start is read once more, so that one answer takes about as long as every first answer did before.
 
-Not built: reading the built-in prompt ahead of time after a model loads, which would remove the remaining wait for the first chat.
+**Decided against (2026-12-23): reading the built-in prompt ahead of time after a model loads.** It would save the first chat about half a minute, but only when a load happens with nobody waiting for it (an update, a restart, a load by hand) and a chat follows before the idle unload, one hour by default. The usual case is a model that unloaded for idleness and is loaded back when the person starts typing: the load alone (14 seconds on jetson01) takes about as long as typing a short message, so little time is left to read ahead in. Against that stands a new controller-to-node message, a background read that every request, unload, sleep and update has to be able to stop (llama-server only stops between batches, so it would have to be fed in small pieces), and a prompt that has to match the person's next chat exactly, or it is read for nothing. This was worked out from the code and the timings above, not tried. Worth another look if slow nodes are set to never unload.
