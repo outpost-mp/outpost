@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +67,65 @@ func TestWaitedNodeOpsAreMarkedBeforeSending(t *testing.T) {
 	}
 	if found < 8 {
 		t.Fatalf("found only %d senders; the pattern no longer matches the code", found)
+	}
+}
+
+// The same from the other side: every wait for an operation comes after a mark for that same operation in the same
+// function, whatever message starts it and however it is sent.
+func TestWaitedNodeOpsAreMarkedInTheSameFunction(t *testing.T) {
+	literal := func(e ast.Expr) string {
+		if l, ok := e.(*ast.BasicLit); ok && l.Kind == token.STRING {
+			s, _ := strconv.Unquote(l.Value)
+			return s
+		}
+		return ""
+	}
+	fset := token.NewFileSet()
+	files, _ := filepath.Glob("*.go")
+	waits := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || fd.Name.Name == "waitNodeOp" {
+				continue
+			}
+			marked := map[string]bool{} // ast.Inspect goes in source order, so a mark is seen before a later wait
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				switch sel.Sel.Name {
+				case "setNodeOp":
+					if st, ok := call.Args[1].(*ast.CompositeLit); ok {
+						for _, el := range st.Elts {
+							if kv, ok := el.(*ast.KeyValueExpr); ok && kv.Key.(*ast.Ident).Name == "Op" {
+								marked[literal(kv.Value)] = true
+							}
+						}
+					}
+				case "waitNodeOp", "waitNodeOpState":
+					waits++
+					if op := literal(call.Args[2]); (op == "" || !marked[op]) && fd.Name.Name != "finishNodeAdopt" { // its caller marks it
+						t.Errorf("%s: %s waits for %q without marking that operation as started first (setNodeOp)", fset.Position(call.Pos()), fd.Name.Name, op)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if waits < 12 {
+		t.Fatalf("found only %d waits; the test no longer matches the code", waits)
 	}
 }

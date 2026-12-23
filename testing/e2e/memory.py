@@ -42,7 +42,7 @@ async def main():
         await pg.fill(".mem-sug-input", "Prefers Go 1.26 and plain JavaScript, no frameworks.")
         await pg.click("[data-mem-keepedit]")
         await pg.wait_for_selector(".mem-sug", state="detached")
-        # A second answer offers nothing new, and the card stays gone after a reload.
+        # The card stays gone after a reload.
         await pg.reload(); await pg.wait_for_timeout(1500)
         assert await pg.locator(".mem-sug").count() == 0
         for scheme in ["light", "dark"]:

@@ -1,6 +1,5 @@
-# Usability batch 1: plan card shows one decision (Adjust… reveals the rest), project composer asks on Enter,
-# the New project dialog is name-only until "Start from a git repository", the result card has one primary
-# download, Add node shows one OS at a time, the Chats panel starts closed. Shots go to run/shots/usability1/.
+# Usability batch 1: project composer asks on Enter, the New project dialog is name-only until "Start from a git
+# repository", Add node shows one OS at a time. Shots go to run/shots/usability1/.
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise

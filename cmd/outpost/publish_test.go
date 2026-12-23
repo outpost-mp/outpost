@@ -48,7 +48,11 @@ func TestPublishArtifacts(t *testing.T) {
 	}
 	plat := thisPlatform()
 	ok := write("outpost-"+plat, good)
-	noInfo := write("outpost-linux-arm64", base)             // an ELF for the wrong CPU and no marker
+	other := "outpost-linux-arm64"
+	if other == "outpost-"+plat {
+		other = "outpost-linux-amd64"
+	}
+	noInfo := write(other, base)                             // an ELF for the wrong CPU and no marker
 	wrongPlat := write("outpost-darwin-arm64", good)         // ELF named for macOS
 	notBin := write("outpost-linux-amd64.txt", []byte("hi")) // ignored: not a binary name
 	tampered := write("outpost-linux-arm64.bak", good)       // ignored too

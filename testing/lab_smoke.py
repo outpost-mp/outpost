@@ -280,7 +280,7 @@ if __name__ == "__main__":
     if unknown:
         print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass, benchmark, attack)", file=sys.stderr)
         sys.exit(2)
-    if stages & {"update", "pool", "share", "chaos", "benchmark", "attack"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    if stages & {"update", "pool", "share", "chaos", "benchmark", "attack"} and os.environ.get("GITHUB_EVENT_NAME", "") not in ("", "workflow_dispatch"):
         print("stages update, pool, share, chaos, benchmark and attack change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
         sys.exit(2)
     pin_certificate()

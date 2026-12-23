@@ -312,6 +312,11 @@ func TestDecideOneRequest(t *testing.T) {
 }
 
 func TestTakeRouteDecision(t *testing.T) {
+	t.Cleanup(func() {
+		for _, id := range []string{"c1", "c2", "c3", "c4"} {
+			routeRuns.Delete(id)
+		}
+	})
 	c := &Controller{}
 	pk := &routePick{choice: routeNewThread, conf: 0.9}
 	done := make(chan struct{})

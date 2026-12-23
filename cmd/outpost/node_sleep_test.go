@@ -320,7 +320,7 @@ func TestGoToSleep(t *testing.T) {
 	setSleepSys(t, func(s *sleepSys) { s.suspend = suspend })
 	asked(n)
 	go n.goToSleep()
-	<-suspended
+	waitChan(t, suspended, "the machine to be suspended")
 	waited := make(chan struct{})
 	go func() { n.sleepWait(); close(waited) }()
 	select {

@@ -598,14 +598,16 @@ func (c *Controller) genKick() {
 	}
 }
 
-// genLoop hands queued pictures to free nodes and applies retention.
-func (c *Controller) genLoop() {
+// genLoop hands queued pictures to free nodes and applies retention. It ends when stop closes (tests); nil runs for good.
+func (c *Controller) genLoop(stop <-chan struct{}) {
 	t := time.NewTicker(3 * time.Second)
 	prune := time.NewTicker(time.Hour)
 	defer t.Stop()
 	defer prune.Stop()
 	for {
 		select {
+		case <-stop:
+			return
 		case <-t.C:
 		case <-c.gens.kick:
 		case <-prune.C:

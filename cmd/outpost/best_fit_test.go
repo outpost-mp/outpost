@@ -166,7 +166,10 @@ func TestBestFitTargetSpeed(t *testing.T) {
 	c.lastHB, c.catShapes = map[string]*Heartbeat{}, fakeCatalogShapes()
 	c.nodes["n"].TargetTPS = 2
 	opts, _ := c.loadOptionsTarget("n", 3, 11)
-	if len(opts) == 0 || opts[0].EstTPS < 11 {
+	if len(opts) == 0 {
+		t.Fatal("no options for the override")
+	}
+	if opts[0].EstTPS < 11 {
 		t.Errorf("override ignored: %+v", opts[0])
 	}
 }

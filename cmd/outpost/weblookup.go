@@ -87,6 +87,9 @@ func carriedIPv4(ip net.IP) net.IP {
 
 var errBlockedAddr = errors.New("address is internal and web lookups of internal addresses are off (Settings)")
 
+// webBlocked decides on the address a web lookup is about to connect to. Tests let one local server through.
+var webBlocked = func(ip net.IP, address string) bool { return blockedIP(ip) }
+
 // webClient builds an HTTP client whose dialer checks the resolved address at connect time, so a
 // DNS answer or redirect cannot sneak past a check made earlier.
 func webClient(allowPrivate bool) *http.Client {
@@ -97,7 +100,7 @@ func webClient(allowPrivate bool) *http.Client {
 			if err != nil {
 				return err
 			}
-			if ip := net.ParseIP(host); ip == nil || blockedIP(ip) {
+			if ip := net.ParseIP(host); ip == nil || webBlocked(ip, address) {
 				return errBlockedAddr
 			}
 			return nil

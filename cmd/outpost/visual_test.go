@@ -128,7 +128,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -156,7 +156,11 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 			}
 			var jd JobDispatch
 			json.Unmarshal(env.Body, &jd)
-			dir := t.TempDir()
+			dir, err := os.MkdirTemp("", "outpost-fake-exec-") // not t.TempDir: this is not the test's own goroutine
+			if err != nil {
+				t.Error(err)
+				return
+			}
 			for _, in := range jd.Inputs {
 				data, _ := base64.StdEncoding.DecodeString(in.InlineB64)
 				os.MkdirAll(filepath.Dir(filepath.Join(dir, in.Path)), 0o755)
@@ -168,14 +172,20 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 			cmd.Dir = dir
 			var errb strings.Builder
 			cmd.Stderr = &errb
-			cmd.Run()
+			code := -1
+			if err := cmd.Run(); cmd.ProcessState != nil {
+				code = cmd.ProcessState.ExitCode()
+			} else {
+				errb.WriteString(err.Error()) // it did not start
+			}
 			files := []FileEntry{}
 			for _, pat := range jd.Collect {
 				if data, err := os.ReadFile(filepath.Join(dir, pat)); err == nil {
 					files = append(files, inlineFile(pat, data))
 				}
 			}
-			out, _ := json.Marshal(ExecOutput{ExitCode: cmd.ProcessState.ExitCode(), StderrTail: errb.String()})
+			os.RemoveAll(dir)
+			out, _ := json.Marshal(ExecOutput{ExitCode: code, StderrTail: errb.String()})
 			res, _ := json.Marshal(JobResult{JobID: jd.JobID, Status: "succeeded", Output: out, Files: files})
 			c.handleNodeMessage(id, &Envelope{Type: "job.result", Body: res})
 		}

@@ -27,6 +27,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -72,16 +73,18 @@ type lockFunc struct {
 }
 
 type lockScan struct {
-	fset   *token.FileSet
-	funcs  map[string]*lockFunc // "Type.name"
-	edges  map[[2]string]string // held -> taken, with one place it happens
-	self   []string
-	fields map[string]string // "Type.field" -> the field's type, or the element type of a map, slice or pointer
-	hasMu  map[string]bool   // types with a field named mu
+	fset  *token.FileSet
+	funcs map[string]*lockFunc // "Type.name"
+	edges map[[2]string]string // held -> taken, with one place it happens
+	self  []string
+	// deferred is the locks the function being walked lets go of in a defer it has already passed.
+	deferred heldSet
+	fields   map[string]string // "Type.field" -> the field's type, or the element type of a map, slice or pointer
+	hasMu    map[string]bool   // types with a field named mu
 }
 
 func newLockScan() *lockScan {
-	return &lockScan{fset: token.NewFileSet(), funcs: map[string]*lockFunc{}, edges: map[[2]string]string{},
+	return &lockScan{fset: token.NewFileSet(), funcs: map[string]*lockFunc{}, edges: map[[2]string]string{}, deferred: heldSet{},
 		fields: map[string]string{}, hasMu: map[string]bool{}}
 }
 
@@ -170,6 +173,9 @@ func selPath(e ast.Expr) []string {
 
 func isMutexName(s string) bool { return s == "mu" || strings.HasSuffix(s, "Mu") }
 
+// pkgLocks stands for the package as the owner of its package-level locks (a key of varTypes).
+const pkgLocks = "package"
+
 // lockCall reports x.<...>.mu.Lock() style calls: the variable, the lock's field path and the method.
 func lockCall(call *ast.CallExpr) (root, field, op string, ok bool) {
 	sel, isSel := call.Fun.(*ast.SelectorExpr)
@@ -182,8 +188,11 @@ func lockCall(call *ast.CallExpr) (root, field, op string, ok bool) {
 		return
 	}
 	p := selPath(sel.X)
-	if len(p) < 2 || !isMutexName(p[len(p)-1]) {
+	if len(p) == 0 || !isMutexName(p[len(p)-1]) {
 		return
+	}
+	if len(p) == 1 { // a lock of the package itself, such as sleepSysMu
+		return pkgLocks, p[0], sel.Sel.Name, true
 	}
 	return p[0], strings.Join(p[1:], "."), sel.Sel.Name, true
 }
@@ -246,17 +255,27 @@ func (s *lockScan) add(n string, src []byte) error {
 		if fd.Recv != nil && len(fd.Recv.List) == 1 {
 			lf.recv = baseType(fd.Recv.List[0].Type)
 		}
-		s.funcs[lf.recv+"."+lf.name] = lf
+		key := lf.recv + "." + lf.name
+		if s.funcs[key] != nil { // once per platform (x_linux.go, x_windows.go): walk every one of them
+			key += " in " + n
+		}
+		s.funcs[key] = lf
 	}
 	return nil
 }
 
 // varTypes is what the function's own signature says about its variables.
 func varTypes(fd *ast.FuncDecl) map[string]string {
-	vt := map[string]string{}
-	add := func(fl *ast.FieldList) {
+	vt := map[string]string{pkgLocks: pkgLocks}
+	addFieldTypes(vt, fd.Recv, fd.Type.Params, fd.Type.Results)
+	return vt
+}
+
+// addFieldTypes records the types of named receivers, parameters and results.
+func addFieldTypes(vt map[string]string, lists ...*ast.FieldList) {
+	for _, fl := range lists {
 		if fl == nil {
-			return
+			continue
 		}
 		for _, f := range fl.List {
 			if bt := baseType(f.Type); bt != "" {
@@ -266,9 +285,6 @@ func varTypes(fd *ast.FuncDecl) map[string]string {
 			}
 		}
 	}
-	add(fd.Recv)
-	add(fd.Type.Params)
-	return vt
 }
 
 // learn records the type of variables where the source shows it: ch := c.getChat(id),
@@ -512,7 +528,28 @@ func (s *lockScan) stmt(lf *lockFunc, vt map[string]string, st ast.Stmt, held he
 	case *ast.LabeledStmt:
 		s.stmt(lf, vt, x.Stmt, held)
 	case *ast.DeferStmt:
-		// A deferred unlock keeps the lock held to the end; other deferred calls run later and are not followed.
+		// A deferred unlock keeps the lock held to the end. Deferred calls run in reverse order, so one that is
+		// deferred after the unlock still runs under the lock.
+		if root, field, op, ok := lockCall(x.Call); ok && vt[root] != "" {
+			if op == "Unlock" || op == "RUnlock" {
+				s.deferred[vt[root]+"."+field] = true
+			}
+			return
+		}
+		under := heldSet{}
+		for k := range held {
+			if s.deferred[k] {
+				under[k] = true
+			}
+		}
+		if fl, ok := x.Call.Fun.(*ast.FuncLit); ok {
+			saved := s.deferred
+			s.deferred = heldSet{}
+			s.walk(lf, maps.Clone(vt), fl.Body.List, under)
+			s.deferred = saved
+			return
+		}
+		s.exprs(lf, vt, under, x.Call)
 	case *ast.GoStmt:
 		// Runs on its own goroutine with nothing held; its literal is checked separately.
 	case *ast.AssignStmt:
@@ -613,11 +650,15 @@ func (s *lockScan) check() []string {
 		if g := s.guardOf(lf); g != "" {
 			held[g] = true // a "...Locked" method runs with its lock held
 		}
-		s.walk(lf, varTypes(lf.decl), lf.decl.Body.List, held)
+		s.deferred = heldSet{}
+		learned := varTypes(lf.decl)
+		s.walk(lf, learned, lf.decl.Body.List, held)
 		// Literals (goroutines, callbacks) run with nothing held by this rule; check their bodies too.
 		ast.Inspect(lf.decl.Body, func(n ast.Node) bool {
 			if fl, ok := n.(*ast.FuncLit); ok {
-				vt := varTypes(lf.decl)
+				vt := maps.Clone(learned) // what the function around it found out, and its own parameters
+				addFieldTypes(vt, fl.Type.Params, fl.Type.Results)
+				s.deferred = heldSet{}
 				s.walk(lf, vt, fl.Body.List, heldSet{})
 			}
 			return true
@@ -736,6 +777,34 @@ func (c *Controller) dispatch(t *Task) {
 	c.label()
 	t.mu.Unlock()
 }`, []string{"Controller.mu then Task.mu is not allowed", "two orders for Controller.mu and Task.mu"}},
+		{"a literal knows what the function around it found out, and its parameters", `package p
+func (c *Controller) label() { c.mu.Lock(); c.mu.Unlock() }
+func (c *Controller) run(id string) {
+	t := c.getTask(id)
+	go func() {
+		c.mu.Lock()
+		t.mu.Lock()
+		t.mu.Unlock()
+		c.mu.Unlock()
+	}()
+}`, []string{"Controller.mu then Task.mu is not allowed"}},
+		{"a call deferred after the unlock runs under the lock", `package p
+func (c *Controller) label() { c.mu.Lock(); c.mu.Unlock() }
+func (c *Controller) bad() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer c.label()
+}`, []string{"same lock twice"}},
+		{"a call deferred before the unlock runs after it", `package p
+func (c *Controller) label() { c.mu.Lock(); c.mu.Unlock() }
+func (c *Controller) good() {
+	defer c.label()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+}`, nil},
+		{"a package lock counts", `package p
+func (c *Controller) one() { sysMu.Lock(); c.mu.Lock(); c.mu.Unlock(); sysMu.Unlock() }
+func (c *Controller) two() { c.mu.Lock(); sysMu.Lock(); sysMu.Unlock(); c.mu.Unlock() }`, []string{"two orders for Controller.mu and package.sysMu"}},
 		{"chatMu under c.mu", `package p
 func (c *Controller) bad() {
 	c.mu.Lock()

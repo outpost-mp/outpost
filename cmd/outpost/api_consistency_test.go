@@ -15,14 +15,15 @@ import (
 // not a 200 that carries an error). Routes that stream, restart the controller, install an update or download from the
 // internet are skipped (an earlier run of this walk installed a real release).
 var apiConsistencySkip = map[string]bool{
-	"GET /api/state/events":         true, // streams forever
-	"POST /api/controller/update":   true, // would restart the controller
-	"POST /api/config/import":       true,
-	"POST /api/backup":              true,
-	"POST /api/tls":                 true,
-	"POST /api/password":            true,
-	"POST /api/logout":              true,
-	"POST /api/sessions/logout-all": true,
+	"GET /api/state/events":              true, // streams forever
+	"POST /api/controller/update":        true, // would restart the controller
+	"POST /api/config/import":            true,
+	"POST /api/backup":                   true,
+	"POST /api/tls":                      true,
+	"POST /api/password":                 true,
+	"POST /api/logout":                   true,
+	"POST /api/sessions/logout-all":      true,
+	"GET /api/connectors/oauth/callback": true, // a sign-in service sends the browser here: it answers a page
 }
 
 func TestAPIErrorsAreConsistent(t *testing.T) {
@@ -82,10 +83,13 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 			t.Errorf("%s answered %d to a broken request", pat, code)
 			continue
 		}
-		if code < 400 {
-			continue // some routes accept an empty or unknown body; only errors are checked here
-		}
 		var body map[string]any
+		if code < 400 { // some routes accept an empty or unknown body, but none may report an error as a success
+			if json.Unmarshal(w.Body.Bytes(), &body) == nil && body["error"] != nil && body["error"] != "" {
+				t.Errorf("%s answered %d with an error in it: %.80q", pat, code, w.Body.String())
+			}
+			continue
+		}
 		if json.Unmarshal(w.Body.Bytes(), &body) != nil || body["error"] == nil {
 			t.Errorf("%s answered %d with a non-JSON or error-less body: %.80q", pat, code, w.Body.String())
 		}

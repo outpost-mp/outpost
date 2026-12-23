@@ -69,6 +69,7 @@ func runWith(t *testing.T, args ...string) (int, string, string) {
 }
 
 func TestCLIStatusAndPin(t *testing.T) {
+	launchEnvClean(t)
 	srv, _ := cliStub(t, []string{"done"}, "")
 	defer srv.Close()
 	t.Setenv("OUTPOST_TOKEN", "tok")
@@ -93,11 +94,10 @@ func TestCLIStatusAndPin(t *testing.T) {
 }
 
 func TestCLITrustOnFirstUse(t *testing.T) {
+	launchEnvClean(t) // --trust writes the trust file: never the person's own
 	srv, _ := cliStub(t, []string{"done"}, "")
 	defer srv.Close()
 	t.Setenv("OUTPOST_TOKEN", "tok")
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("HOME", t.TempDir())
 	if code, _, e := runWith(t, "status", "--controller", srv.URL, "--trust"); code != 0 {
 		t.Fatalf("trust: %d %q", code, e)
 	}

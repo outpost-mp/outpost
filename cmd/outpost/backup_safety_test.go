@@ -15,18 +15,19 @@ func TestSaveStateBeforeUpdateCopiesSmallStateAndKeepsTwo(t *testing.T) {
 	c := chatController(t)
 	os.WriteFile(filepath.Join(c.dataDir, "settings.json"), []byte(`{"a":1}`), 0o600)
 	os.WriteFile(filepath.Join(c.dataDir, "users.json"), []byte(`[]`), 0o600)
-	for _, v := range []string{"1.3.18", "1.3.19", "1.3.20"} {
+	// 1.3.10 comes after 1.3.9 as a version but before it as text.
+	for _, v := range []string{"1.3.9", "1.3.10", "1.3.11"} {
 		if err := c.saveStateBeforeUpdate(v); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for v, want := range map[string]bool{"1.3.18": false, "1.3.19": true, "1.3.20": true} {
+	for v, want := range map[string]bool{"1.3.9": false, "1.3.10": true, "1.3.11": true} {
 		_, err := os.Stat(filepath.Join(c.agentDir(), "state-before-"+v, "settings.json"))
 		if (err == nil) != want {
 			t.Fatalf("state-before-%s present=%v, want %v", v, err == nil, want)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(c.agentDir(), "state-before-1.3.20", "users.json")); string(b) != "[]" {
+	if b, _ := os.ReadFile(filepath.Join(c.agentDir(), "state-before-1.3.11", "users.json")); string(b) != "[]" {
 		t.Fatal("users.json not copied")
 	}
 	// The copy must not be swallowed by a backup (agent/ is never backed up).

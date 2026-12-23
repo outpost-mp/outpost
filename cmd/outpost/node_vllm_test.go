@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -763,12 +764,20 @@ func TestLlamaLoadTakesTheGPUFromVLLMOnlyWhenItGoesAhead(t *testing.T) {
 	if n.vllm.modelName() != "folder-model" || n.savedAutoload() == nil {
 		t.Fatal("a llama.cpp load that failed early unloaded the vLLM model")
 	}
-	// The point in loadAt where a load goes ahead: the vLLM model and its saved reload go.
-	if _, ok := n.llama.stopIf(n.llama.begin()); !ok {
-		t.Fatal("stopIf")
+	// One that passes its checks goes ahead: the vLLM model and its saved reload go. The model here has only a
+	// vision file, so the load ends right after that point and no llama-server is needed.
+	rt, _ := json.Marshal(runtimeRecord{RuntimeInfo: RuntimeInfo{Variant: "test"}, ServerPath: os.Args[0]})
+	dir := filepath.Join(n.modelsDir(), "vision-only")
+	mf, _ := json.Marshal(modelManifest{Name: "vision-only", Files: []ModelFile{{Path: "mmproj.gguf", Bytes: 2}}})
+	for path, b := range map[string][]byte{filepath.Join(n.llamaDir(), "current.json"): rt,
+		filepath.Join(dir, "mmproj.gguf"): []byte("{}"), filepath.Join(dir, "manifest.json"): mf} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, b, 0o644)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if n.vllm.stop() {
-		n.saveAutoload(nil)
+	n.llama.load(ModelLoad{Name: "vision-only"})
+	if _, _, _, msg := n.llama.status(); !strings.Contains(msg, "no model file") {
+		t.Fatalf("the load did not get past its checks: %q", msg)
 	}
 	if n.vllm.active() || n.savedAutoload() != nil {
 		t.Error("vLLM still holds the node after a llama.cpp load went ahead")

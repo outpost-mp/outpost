@@ -324,10 +324,6 @@ func TestShareSlowScanDoesNotBlock(t *testing.T) {
 	if st := c.shareStatuses()[0]; st.State != "slow" {
 		t.Fatalf("state: %+v", st)
 	}
-	c.mu.Lock()
-	ok := c.mu.TryLock()
-	c.mu.Unlock()
-	_ = ok
 }
 
 var _ = http.MethodGet

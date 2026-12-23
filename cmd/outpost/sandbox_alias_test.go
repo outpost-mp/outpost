@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// catalogHidden is what the catalog itself says, before TestMain shows every model.
+var catalogHidden = map[string]bool{}
+
 // The test binary doubles as the sandbox child, the same way the real binary
 // does (main.go dispatches "sandbox-child"). Node exec tests that run with the
 // sandbox on re-execute this binary, so without this they would re-run the
@@ -57,6 +60,7 @@ func TestMain(m *testing.M) {
 	// The fit and placement tests use the small Qwen2.5-Coder models as stand-ins for "a coding model that
 	// fits a small node"; the catalog hides them from suggestions (hidden_models_test.go checks that).
 	for i := range modelCatalog {
+		catalogHidden[modelCatalog[i].ID] = modelCatalog[i].Hidden
 		modelCatalog[i].Hidden = false
 		// The speed and fit tests expect the 3B coder to be the smallest coding model;
 		// lowmem_test.go checks the 0.5B one on its own.

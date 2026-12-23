@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -83,13 +85,20 @@ func TestFetchPageText(t *testing.T) {
 func TestRedirectToInternalBlocked(t *testing.T) {
 	inner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
 	defer inner.Close()
+	var asked atomic.Bool
 	outer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(true)
 		http.Redirect(w, r, inner.URL, 302)
 	}))
 	defer outer.Close()
-	// Both are on loopback, so the first hop is already refused; the redirect check is the dialer's too.
-	if _, err := fetchPageText(context.Background(), outer.URL, false); err == nil {
-		t.Fatal("expected refusal")
+	// Both are on loopback, so the outer one is let through here: what is refused is the address after the redirect.
+	old := webBlocked
+	webBlocked = func(ip net.IP, address string) bool {
+		return address != outer.Listener.Addr().String() && old(ip, address)
+	}
+	defer func() { webBlocked = old }()
+	if _, err := fetchPageText(context.Background(), outer.URL, false); !errors.Is(err, errBlockedAddr) || !asked.Load() {
+		t.Fatalf("expected the redirect to be followed and refused: asked %v, %v", asked.Load(), err)
 	}
 }
 

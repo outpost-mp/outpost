@@ -129,6 +129,7 @@ func TestNodeStreamsInference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer conn.CloseNow()
 	n := &Node{conn: conn}
 	n.llama = newLlamaMgr(n)
 	n.llama.cmd, n.llama.ready, n.llama.port, n.llama.model = &exec.Cmd{}, true, port, "m"
@@ -145,7 +146,15 @@ func TestNodeStreamsInference(t *testing.T) {
 	if out.Text != "hello world" {
 		t.Fatalf("final text %q", out.Text)
 	}
-	time.Sleep(200 * time.Millisecond)
+	waitUntil(t, "the last piece of the stream", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		s := ""
+		for _, o := range outs {
+			s += o.Data
+		}
+		return len(s) >= len("hello world")
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	var text strings.Builder

@@ -237,7 +237,7 @@ func TestPauseAndResumeDownload(t *testing.T) {
 	c.models[m.Name] = m
 	c.startModelWorkLocked(m)
 	c.mu.Unlock()
-	<-held
+	waitChan(t, held, "the download to start")
 	part := filepath.Join(c.modelsStoreDir(), "slow", "a.gguf.part")
 	waitFor(t, func() bool { st, err := os.Stat(part); return err == nil && st.Size() > 0 })
 	if code, _ := do(t, c.handlePauseModel, "POST", "/", "slow", "", ""); code != 200 {
@@ -317,7 +317,7 @@ func TestNodeStopFetchKeepsPartial(t *testing.T) {
 		n.fetchModel(ModelFetch{Name: "s", Base: srv.URL, Files: []ModelFetchFile{f}})
 		close(done)
 	}()
-	<-started
+	waitChan(t, started, "the download to start")
 	waitFor(t, func() bool {
 		st, err := os.Stat(filepath.Join(n.modelsDir(), "s", "s.gguf.part"))
 		return err == nil && st.Size() > 0

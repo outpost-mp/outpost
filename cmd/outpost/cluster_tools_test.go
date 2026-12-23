@@ -102,7 +102,7 @@ func answerCard(t *testing.T, c *Controller, ch *Chat, action string) <-chan str
 				body, _ := json.Marshal(map[string]string{"action": action, "id": p.ID})
 				rec := httptest.NewRecorder()
 				m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats/"+ch.ID+"/prompt", strings.NewReader(string(body))))
-				done <- p.Title + "|" + p.What + "|" + http.StatusText(rec.Code)
+				done <- p.Title + "|" + p.What + "|" + p.Note + "|" + http.StatusText(rec.Code)
 				return
 			}
 			time.Sleep(10 * time.Millisecond)

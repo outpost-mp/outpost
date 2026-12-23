@@ -111,6 +111,8 @@ func TestOpenRouterImagesAndVisionFlag(t *testing.T) {
 	if err := cat.Refresh(context.Background(), "k", true); err != nil {
 		t.Fatal(err)
 	}
+	oldCat := llm.OpenRouterModels
+	t.Cleanup(func() { llm.OpenRouterModels = oldCat })
 	llm.OpenRouterModels = cat
 	if !cat.Get("v/eyes").Vision || cat.Get("v/blind").Vision {
 		t.Fatal("vision flag not parsed from input_modalities")

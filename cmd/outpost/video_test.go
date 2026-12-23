@@ -115,7 +115,7 @@ func TestVideoEndToEnd(t *testing.T) {
 	var specs []GenSpec
 	var mu sync.Mutex
 	fakeGenNode(t, c, "n", clip, &specs, &mu, func(GenSpec) *ErrInfo { return nil })
-	go c.genLoop()
+	runGenLoop(t, c)
 	m := genMux(c)
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()

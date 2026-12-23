@@ -1,6 +1,10 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,10 +18,10 @@ import (
 // fix the string (the table in docs/DESIGN.md says what to write instead); do not loosen the test.
 
 var bannedUI = []struct{ re, say string }{
-	{`licence`, "license"},
-	{`colour`, "color"},
-	{`\bgrey\b`, "gray"},
-	{`\be\.g\.`, "for example"},
+	{`(?i)licence`, "license"},
+	{`(?i)colour`, "color"},
+	{`(?i)\bgrey\b`, "gray"},
+	{`(?i)\be\.g\.`, "for example"},
 	{`(?i)saved chats?\b`, "saved task"},
 	{`Settings ›`, "Settings → Section"},
 	{`(?i)on its card|on a node.s card|on the node.s card`, "in its details"},
@@ -57,6 +61,36 @@ func TestWebUIBannedWords(t *testing.T) {
 		}
 	}
 }
+
+// Text the page shows that comes from the controller or a node: the same spelling, in every string of the Go code.
+func TestGoStringsUseUISpelling(t *testing.T) {
+	words := regexp.MustCompile(`(?i)licence|colour|\bgrey\b`)
+	files, _ := filepath.Glob("*.go")
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			l, ok := n.(*ast.BasicLit)
+			if !ok || l.Kind != token.STRING {
+				return true
+			}
+			// Prompts for a model are not UI text, and a lookup may need the other spelling.
+			if m := words.FindString(l.Value); m != "" && !goSpellingAllow[name] {
+				t.Errorf("%s has %q in a string: write license, color, gray (docs/DESIGN.md)", fset.Position(l.Pos()), m)
+			}
+			return true
+		})
+	}
+}
+
+// goSpellingAllow are files whose matches were looked at: text for a model, or words to recognize, not to show.
+var goSpellingAllow = map[string]bool{"visual.go": true}
 
 // Color emoji look different on every OS and ignore the theme: icons are SVG symbols (docs/DESIGN.md).
 // The reaction picker is the exception, because there the emoji is the content.
@@ -127,20 +161,52 @@ func TestThemeTokenContrast(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(b)
-	light := cssTokens(css[strings.Index(css, ":root {"):strings.Index(css, "/* Theme:")])
-	di := strings.Index(css, `:root[data-theme="dark"]`)
-	dark := cssTokens(css[di : di+900])
-	merged := map[string]string{}
-	for k, v := range light {
-		merged[k] = v
+	// block is the text of the first rule with this selector, up to its closing brace.
+	block := func(sel string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(css, sel+" {")
+		body, _, ok2 := strings.Cut(rest, "}")
+		if !ok || !ok2 {
+			t.Fatalf("style.css has no rule %s", sel)
+		}
+		return body
 	}
-	for k, v := range dark {
-		merged[k] = v
+	over := func(base map[string]string, blocks ...string) map[string]string {
+		m := maps.Clone(base)
+		for _, b := range blocks {
+			maps.Copy(m, cssTokens(b))
+		}
+		return m
 	}
-	for _, th := range []struct {
+	type theme struct {
 		name string
 		tok  map[string]string
-	}{{"light", light}, {"dark", merged}} {
+	}
+	light := cssTokens(css[strings.Index(css, ":root {"):strings.Index(css, "/* Theme:")])
+	darkRule := block(`:root[data-theme="dark"]`)
+	dark := over(light, darkRule)
+	themes := []theme{{"light", light}, {"dark", dark}}
+	// The same values stand twice, once for "dark" chosen in Settings and once for a dark system: they must not drift.
+	twin := func(name, chosen, system string) {
+		if a, b := cssTokens(chosen), cssTokens(system); len(a) == 0 || !maps.Equal(a, b) {
+			t.Errorf("%s: the dark colors chosen in Settings and those of a dark system differ:\n%v\n%v", name, a, b)
+		}
+	}
+	twin("default", darkRule, block(`:root:not([data-theme="light"])`))
+	accents := map[string]bool{}
+	for _, m := range regexp.MustCompile(`:root\[data-accent="([a-z]+)"\] \{`).FindAllStringSubmatch(css, -1) {
+		accents[m[1]] = true
+	}
+	if len(accents) < 5 {
+		t.Fatalf("found only the accents %v", accents)
+	}
+	for a := range accents {
+		sel := `:root[data-accent="` + a + `"]`
+		chosen := block(sel + `[data-theme="dark"]`)
+		twin(a, chosen, block(sel+`:not([data-theme="light"])`))
+		themes = append(themes, theme{a + " light", over(light, block(sel))}, theme{a + " dark", over(dark, chosen)})
+	}
+	for _, th := range themes {
 		for _, fg := range []string{"--ink", "--muted", "--accent", "--good", "--warn", "--bad"} {
 			for _, bg := range []string{"--panel", "--bg"} {
 				if th.tok[fg] == "" || th.tok[bg] == "" {

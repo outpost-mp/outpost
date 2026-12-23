@@ -289,6 +289,8 @@ func TestGGUFSamplerFromHeader(t *testing.T) {
 	g.u32("qwen2.embedding_length", 512)
 	g.u32("qwen2.attention.head_count", 8)
 	g.u32("qwen2.attention.head_count_kv", 2)
+	g.tensor("output.weight", 12, 256*1000)
+	g.tensor("blk.0.attn_q.weight", 12, 256*1000)
 	s, err := ReadShape(bytes.NewReader(g.bytes()))
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +298,7 @@ func TestGGUFSamplerFromHeader(t *testing.T) {
 	if !s.SamplerRead || s.Sampler == nil || *s.Sampler.Temp != 1.0 || *s.Sampler.TopK != 20 || *s.Sampler.TopP < 0.9499 || *s.Sampler.TopP > 0.9501 {
 		t.Fatalf("%+v", s.Sampler)
 	}
-	if s.NeedsHeaderRefresh() && s.ActiveFrac > 0 {
+	if s.NeedsHeaderRefresh() {
 		t.Fatal("a freshly read shape should not need a refresh")
 	}
 	old := &Shape{ActiveFrac: 1} // saved before the sampler was read

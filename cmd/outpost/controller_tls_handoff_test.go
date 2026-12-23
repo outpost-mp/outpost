@@ -324,11 +324,9 @@ func TestReconnectedNodeIsToldTheNewPin(t *testing.T) {
 	})
 }
 
-// Connected nodes are told after the switch and confirmed nodes need nothing more; a node that is
-// connected but silent stays listed.
+// Connected nodes are told after the switch and confirmed nodes need nothing more; a node that is offline stays listed.
 func TestSwapTellsConnectedNodesAfterSwitching(t *testing.T) {
 	quickRepin(t)
-	repinAckWait = 300 * time.Millisecond
 	c, _, _ := tlsTestController(t)
 	c.lastSeen = map[string]time.Time{}
 	c.nodes["n2"] = &NodeRec{ID: "n2"}

@@ -111,10 +111,10 @@ func TestChatSwitchAutoLoadsWithoutAsking(t *testing.T) {
 	c.chats = map[string]*Chat{"c1": {ID: "c1"}}
 	var got *chatLoadPlan
 	c.loadStub = func(ctx context.Context, p *chatLoadPlan) error { got = p; return nil }
-	old := chatAskOther
+	old, oldDL := chatAskOther, chatAskDownload
 	chatAskOther = time.Minute // a prompt would hang the test
 	chatAskDownload = time.Minute
-	defer func() { chatAskOther = old; chatAskDownload = 10 * time.Second }()
+	defer func() { chatAskOther, chatAskDownload = old, oldDL }()
 	hist := []ChatMessage{{Role: "system"}, {Role: "user", Content: "fix the bug in main.go"}}
 	done := make(chan struct{})
 	var note string

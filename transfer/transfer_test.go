@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,11 +84,30 @@ func TestTamperedPeerIsSkippedAndNamed(t *testing.T) {
 	good := newPeer(t, "good", src, "tok")
 	// the bad peer serves a corrupted copy, but publishes the hashes of what it serves
 	bad := append([]byte(nil), data...)
-	bad[testChunk+5] ^= 0xff
+	for i := range 4 {
+		bad[i*testChunk+5] ^= 0xff // every chunk, so whichever one it is asked for is wrong
+	}
 	badPath := filepath.Join(t.TempDir(), "bad.gguf")
 	os.WriteFile(badPath, bad, 0o644)
 	evil := newPeer(t, "evil", badPath, "tok")
-	// the chunk list comes from the first peer: use the honest one first
+	// The chunk list comes from the first peer: use the honest one first. After the list it waits until the bad peer
+	// was asked for a chunk, or it might deliver all of them alone.
+	evilAsked := make(chan struct{})
+	var once sync.Once
+	evil.srv.Resolve = func(id string) (string, bool) {
+		once.Do(func() { close(evilAsked) })
+		return badPath, id == "m/f.gguf"
+	}
+	var asks atomic.Int32
+	good.srv.Resolve = func(id string) (string, bool) {
+		if asks.Add(1) > 1 {
+			select {
+			case <-evilAsked:
+			case <-time.After(10 * time.Second):
+			}
+		}
+		return src, id == "m/f.gguf"
+	}
 	dest := filepath.Join(t.TempDir(), "out.gguf")
 	res, err := Fetch(context.Background(), req(dest, len(data), sum, good.Peer, evil.Peer))
 	if err != nil {
@@ -97,7 +117,9 @@ func TestTamperedPeerIsSkippedAndNamed(t *testing.T) {
 	if !bytes.Equal(got, data) {
 		t.Fatal("tampered data was accepted")
 	}
-	_ = res // evil is named only if it was asked for the corrupted chunk
+	if len(res.Bad) != 1 || res.Bad[0] != "evil" {
+		t.Fatalf("bad peers: %v, want evil", res.Bad)
+	}
 }
 
 func TestAllPeersTamperedFailsAndDeletes(t *testing.T) {

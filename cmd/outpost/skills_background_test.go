@@ -99,8 +99,10 @@ func TestBgForMessage(t *testing.T) {
 	// A small model gets one skill, cut short; a skill turned off adds nothing.
 	r.start(true, false, false)
 	small := c.bgForMessage(r, 64000)
-	if n := strings.Count(small, "\n\n"); len([]rune(small)) > bgSmallChars+len(bgHead)+10 || n == 0 {
+	if n := strings.Count(small, "\n\n"); len([]rune(small)) > bgSmallChars+len(bgHead)+10 {
 		t.Errorf("small model notes too long (%d)", len([]rune(small)))
+	} else if n == 0 {
+		t.Error("the small model got no notes")
 	}
 	heads := 0
 	for _, s := range bgSkills {
@@ -112,11 +114,9 @@ func TestBgForMessage(t *testing.T) {
 	if heads != 1 {
 		t.Errorf("small model should get exactly one skill, got %d:\n%s", heads, small)
 	}
-	off := false
 	if _, err := c.bgStore().set("files", "admin", nil, &[]bool{true}[0], false); err != nil {
 		t.Fatal(err)
 	}
-	_ = off
 	r2 := &bgReq{text: "read this file", docs: true}
 	if got := c.bgForMessage(r2, 64000); got != "" {
 		t.Errorf("a skill turned off was added: %q", got)
@@ -200,9 +200,7 @@ func TestHouseStyleNotes(t *testing.T) {
 	if strings.Contains(c.chatSystemPrompt("", adminID), "British") {
 		t.Fatal("one person's Style: note reached another person's chat")
 	}
-	off := false
 	c.bgStore().set(bgHouseStyle, "admin", nil, &[]bool{true}[0], false)
-	_ = off
 	p = c.chatSystemPrompt("", "u1")
 	if strings.Contains(p, "House style:") || !strings.Contains(p, "British") {
 		t.Fatalf("house style off: the default should go, the person's own notes stay:\n%s", p)

@@ -30,7 +30,7 @@ func recordingNode(t *testing.T, c *Controller, id string) func() []string {
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn, addr: "127.0.0.1:1"}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -53,15 +53,11 @@ func recordingNode(t *testing.T, c *Controller, id string) func() []string {
 			}
 		}
 	}()
-	for i := 0; i < 100; i++ { // wait for the server side to register the connection
+	waitUntil(t, "the node's connection", func() bool { // the real one, not a stand-in the test put there before
 		c.mu.Lock()
-		ok := c.conns[id] != nil
-		c.mu.Unlock()
-		if ok {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer c.mu.Unlock()
+		return c.conns[id] != nil && c.conns[id].conn != nil
+	})
 	return func() []string {
 		mu.Lock()
 		defer mu.Unlock()

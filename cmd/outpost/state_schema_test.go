@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func writeMark(t *testing.T, dir string, schema int, by string) {
 	t.Helper()
-	b := []byte(`{"schema":` + string(rune('0'+schema)) + `,"written_by":"` + by + `"}`)
+	b := []byte(`{"schema":` + strconv.Itoa(schema) + `,"written_by":"` + by + `"}`)
 	if err := os.WriteFile(filepath.Join(dir, stateSchemaFile), b, 0o600); err != nil {
 		t.Fatal(err)
 	}

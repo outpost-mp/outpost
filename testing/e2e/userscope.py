@@ -1,5 +1,5 @@
-# Two people on one controller: what the admin makes is invisible to a plain user and the other way round (projects, memory, groups,
-# searching), admin routes answer 403 for the user, the user's Settings shows only "Mine", Nodes and Models are read-only, and a user
+# Two people on one controller: what the admin makes is invisible to a plain user and the other way round (projects, memory, groups),
+# admin routes answer 403 for the user, the user's Settings shows only "Mine", Nodes is read-only, and a user
 # without the paid-models permission cannot start a Claude task. Screenshots: $OUTPOST_E2E_DIR/shots/userscope/ (light, dark, phone).
 import asyncio, os, json, ssl, time, urllib.request, urllib.error, http.cookiejar
 from playwright.async_api import async_playwright

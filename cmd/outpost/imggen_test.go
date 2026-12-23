@@ -272,7 +272,7 @@ func fakeGenNode(t *testing.T, c *Controller, id string, png []byte, specs *[]Ge
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn}
 		c.mu.Unlock()
-		<-r.Context().Done()
+		holdConn(conn)
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -350,6 +350,10 @@ func waitGen(t *testing.T, c *Controller, id string, want string) *GenRec {
 	for i := 0; i < 300; i++ {
 		c.gens.mu.Lock()
 		rec := c.gens.recs[id]
+		if rec == nil {
+			c.gens.mu.Unlock()
+			t.Fatalf("no generation %q", id)
+		}
 		st := rec.status()
 		c.gens.mu.Unlock()
 		if st == want {
@@ -392,7 +396,7 @@ func TestGenerationEndToEnd(t *testing.T) {
 	var specs []GenSpec
 	var mu sync.Mutex
 	fakeGenNode(t, c, "n", png, &specs, &mu, func(GenSpec) *ErrInfo { return nil })
-	go c.genLoop()
+	runGenLoop(t, c)
 	m := genMux(c)
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -469,7 +473,7 @@ func TestGenerationRetryAndFailure(t *testing.T) {
 		}
 		return nil
 	})
-	go c.genLoop()
+	runGenLoop(t, c)
 	rec, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "x", Count: 2}, "web")
 	if err != nil {
 		t.Fatal(err)

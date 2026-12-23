@@ -102,7 +102,6 @@ async def main():
         await other.locator(".side-task-more").click()
         await menu.wait_for(state="visible")
         await menu.locator("[data-ctx=duplicate]").click()
-        # (wait_for_function needs eval, which the CSP blocks; poll instead)
         for _ in range(20):
             if await pg.evaluate("document.getElementById('chat-text').value === 'Write a dice roller CLI.' && document.getElementById('chat-text').offsetParent !== null"):
                 break

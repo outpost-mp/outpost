@@ -353,7 +353,14 @@ func TestSSHPasswordTimeoutAndValidation(t *testing.T) {
 	}
 	// A command cut off because the request ended had started: the error and the audit line say so.
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(1500*time.Millisecond, cancel) // well after sign-in, so the command has started
+	defer cancel()
+	ran := len(srv.commands())
+	go func() { // once the server has the command: it has started
+		for end := time.Now().Add(20 * time.Second); len(srv.commands()) == ran && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		}
+		time.Sleep(50 * time.Millisecond) // its answer to the start request is on its way
+		cancel()
+	}()
 	_, err = c.sshRun(ctx, c.sshByID(id), "sleep", 30*time.Second)
 	if !errors.Is(err, errSSHStopped) || !strings.HasPrefix(sshFailOutcome(err), "started, then stopped") {
 		t.Fatalf("a started command stopped by its request: %v (%s)", err, sshFailOutcome(err))

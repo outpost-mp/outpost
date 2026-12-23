@@ -53,7 +53,7 @@ func fuzzAPIMux() (*http.ServeMux, error) {
 			c.mu.Lock()
 			c.conns["n"] = &nodeConn{conn: conn}
 			c.mu.Unlock()
-			<-r.Context().Done()
+			holdConn(conn)
 		}))
 		ws, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 		if err != nil {

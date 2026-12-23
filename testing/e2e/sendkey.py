@@ -1,5 +1,5 @@
-# The Chat send-key setting (Enter vs Ctrl+Enter) applies to every composer: Chat, the
-# project conversation and the task follow-up box. Counts the POSTs each Enter makes.
+# The Chat send-key setting (Enter vs Ctrl+Enter) applies to the Chat box and the
+# project conversation box. Counts the POSTs each Enter makes.
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise

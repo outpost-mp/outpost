@@ -405,7 +405,7 @@ func runController(args []string) error {
 	go c.placementLoop(context.Background())
 	go c.catalogShapeLoop()
 	go c.hoursLoop()
-	go c.genLoop()
+	go c.genLoop(nil)
 	go c.cadLoop()
 	go c.templateLoop()
 	go c.modelVerifyLoop()

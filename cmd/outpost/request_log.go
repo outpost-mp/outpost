@@ -80,6 +80,9 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // loggedPath is the path as logged: an invite link's token signs its person in until it is used, and this log is
+// requestLogf writes one request line. Tests replace it.
+var requestLogf = log.Printf
+
 // what people paste into bug reports.
 func loggedPath(path string) string {
 	if strings.HasPrefix(path, "/api/invite/") {
@@ -104,7 +107,7 @@ func logRequests(h http.Handler) http.Handler {
 				status = http.StatusOK // the handler wrote nothing
 			}
 			if !requestLogSkip(r.Method, status, took, debug) {
-				log.Printf("%s %s %d %dms from %s", r.Method, loggedPath(r.URL.Path), status, took.Milliseconds(), r.RemoteAddr)
+				requestLogf("%s %s %d %dms from %s", r.Method, loggedPath(r.URL.Path), status, took.Milliseconds(), r.RemoteAddr)
 			}
 		}()
 		h.ServeHTTP(sw, r)

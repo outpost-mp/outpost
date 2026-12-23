@@ -46,9 +46,12 @@ func TestPDFChildThatHangsIsStopped(t *testing.T) {
 func TestPDFSelfReferencingPageTreeEndsQuickly(t *testing.T) {
 	d := tinyPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [2 0 R] /Count 1 >>"})
 	start := time.Now()
-	text, _, _ := extractDocument("loop.pdf", d)
+	text, _, err := extractDocument("loop.pdf", d)
 	if strings.TrimSpace(text) != "" {
 		t.Fatalf("want no text, got %q", text)
+	}
+	if err != nil { // a reader that could not start or was stopped also gives no text
+		t.Fatalf("the parser did not get through it: %v", err)
 	}
 	if time.Since(start) > 15*time.Second {
 		t.Fatalf("took %s", time.Since(start))

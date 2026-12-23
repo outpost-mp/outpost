@@ -63,7 +63,9 @@ func TestRunCodeAutoOnlyOnConfinedNodes(t *testing.T) {
 	c.nodes["n"].Hello = &Hello{Shell: shellSh, OS: "windows"}
 	c.lastSeen["n"] = time.Now()
 	ch := &Chat{ID: "c1", RunCode: true, RunCodeAuto: true, dir: t.TempDir()}
-	if r := c.newCodeRunner(ch, nil); r == nil || len(r.langs()) != 0 {
+	if r := c.newCodeRunner(ch, nil); r == nil {
+		t.Fatal("no runner at all")
+	} else if len(r.langs()) != 0 {
 		t.Fatalf("default-on Run code offers an unconfined node: %v", r.langs())
 	}
 	ch.RunCodeAuto = false // the owner switched it on

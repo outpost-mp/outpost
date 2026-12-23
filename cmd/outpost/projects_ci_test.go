@@ -158,5 +158,5 @@ func TestCIFixCap(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("new round count = %d", n)
 	}
-	time.Sleep(200 * time.Millisecond) // let the started fix runs end
+	stopTaskAndWait(task) // the started fix runs still write into the test's folder
 }

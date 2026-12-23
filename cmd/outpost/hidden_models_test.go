@@ -21,6 +21,9 @@ func TestHiddenModelsAreNotSuggested(t *testing.T) {
 		if !found {
 			t.Fatalf("%s missing from the catalog", id)
 		}
+		if !catalogHidden[id] {
+			t.Errorf("%s is no longer marked Hidden in the catalog", id)
+		}
 	}
 	fits := map[string][]NodeFit{}
 	for _, e := range modelCatalog {

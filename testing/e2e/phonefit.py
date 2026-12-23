@@ -21,22 +21,23 @@ async def main():
             resp = await r.fetch(); st = await resp.json()
             await r.fulfill(response=resp, json=many(st, 14))
         await ctx.route("**/api/state/events*", lambda r: r.abort()); await ctx.route("**/api/state", route)
-        pg = await ctx.new_page()
+        pg = await ctx.new_page(); errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks")
         # node details: a simulated node with a GPU (manynodes gives every 4th node one)
         await pg.goto(U + "/#/nodes"); await pg.wait_for_timeout(1200)
         await pg.locator("section[data-page=nodes] b:visible").filter(has_text="-05").first.click(); await pg.wait_for_timeout(1000)
         pause = pg.locator("#node-drawer select[data-pause]")
-        if await pause.count():
-            label = pg.locator("#node-drawer .nset-row", has=pg.locator("select[data-pause]")).locator(".nset-l")
-            lb, sb = await label.bounding_box(), await pause.bounding_box()
-            assert lb["x"] + 30 < sb["x"], f"the Pause menu leaves its label readable: {lb} {sb}"
+        assert await pause.count() == 1, "node details have the Pause menu"
+        label = pg.locator("#node-drawer .nset-row", has=pg.locator("select[data-pause]")).locator(".nset-l")
+        lb, sb = await label.bounding_box(), await pause.bounding_box()
+        assert lb["x"] + 30 < sb["x"], f"the Pause menu leaves its label readable: {lb} {sb}"
         v = pg.locator("#node-drawer .metric .v").filter(has_text="GB").last
         vb = await v.bounding_box(); lh = await v.evaluate("e => parseFloat(getComputedStyle(e).lineHeight) || 16")
         assert vb["height"] < lh * 1.6, f"the GPU line stays on one line: {vb}"
         grow = pg.locator("#node-drawer .model-box .row .grow").first
-        if await grow.count():
-            assert (await grow.bounding_box())["width"] >= 100, "the model name keeps room next to its buttons"
+        assert await grow.count(), "node details list a model"
+        assert (await grow.bounding_box())["width"] >= 100, "the model name keeps room next to its buttons"
         await pg.keyboard.press("Escape")
         # every Settings section fits the phone's width (Models once ran 247 px past it)
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
@@ -77,5 +78,6 @@ async def main():
         finally:
             await pg.evaluate("([p]) => fetch(p, {method: 'DELETE', credentials: 'same-origin'})", [f"/api/projects/{pid}"])
         await b.close()
+        assert not errs, f"page errors: {errs}"
         print("phonefit: ok")
 asyncio.run(main())

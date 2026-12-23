@@ -34,6 +34,8 @@ func TestOpenRouterCall(t *testing.T) {
 	if err := cat.Refresh(ctx, "sk-or-test", true); err != nil {
 		t.Fatal(err)
 	}
+	oldCat := llm.OpenRouterModels
+	t.Cleanup(func() { llm.OpenRouterModels = oldCat })
 	llm.OpenRouterModels = cat
 	m := cat.Get("vendor/m1")
 	if m == nil || m.In != 2 || m.Out != 10 || m.Ctx != 32000 {

@@ -110,8 +110,17 @@ func TestEngineStartsUseQuietEnv(t *testing.T) {
 		_, other := otherStarts[f]
 		switch {
 		case engineStarts[f]:
-			if m := len(envRe.FindAllString(string(b), -1)); m < n-strings.Count(string(b), "func runStep(") {
-				t.Errorf("%s: %d program starts but only %d take a quiet environment", f, n, m)
+			lines := strings.Split(string(b), "\n")
+			for i, l := range lines {
+				if !strings.Contains(l, "exec.Command(") && !strings.Contains(l, "exec.CommandContext(") {
+					continue
+				}
+				if i > 0 && strings.Contains(strings.Join(lines[max(0, i-6):i], "\n"), "func runStep(") {
+					continue // its callers hand it the environment
+				}
+				if near := strings.Join(lines[i:min(len(lines), i+7)], "\n"); !envRe.MatchString(near) {
+					t.Errorf("%s:%d starts a program without a quiet environment in the lines after it", f, i+1)
+				}
 			}
 		case !other:
 			t.Errorf("%s starts a program: if it is a model program give it llamaEnv or vllmEnv and add it to engineStarts, otherwise add it to otherStarts", f)

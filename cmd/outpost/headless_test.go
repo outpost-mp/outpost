@@ -34,7 +34,18 @@ func headlessMux(t *testing.T) (*Controller, *http.ServeMux) {
 				cancel()
 			}
 		}
-		time.Sleep(300 * time.Millisecond)
+		for _, tk := range list {
+			tk.mu.Lock()
+			done := tk.done
+			tk.mu.Unlock()
+			if done != nil {
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Error("a cancelled task is still running")
+				}
+			}
+		}
 	})
 	c.apiTokens = []apiToken{
 		{ID: "r", Hash: hashAPIToken("run"), Scope: "run"},

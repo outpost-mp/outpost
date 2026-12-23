@@ -282,7 +282,7 @@ func TestConnectorOutsideTextAlwaysAsks(t *testing.T) {
 	if out := ct2.run(ctx, call, 2000); out != actionDeclined {
 		t.Fatalf("web taint: %q", out)
 	}
-	if got := <-card; !strings.Contains(got, "read outside text first") && !strings.Contains(got, "Use echo") {
+	if got := <-card; !strings.Contains(got, "read outside text first") {
 		t.Fatalf("card %q", got)
 	}
 	if s.calls != 2 {

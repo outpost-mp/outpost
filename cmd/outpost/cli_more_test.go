@@ -539,6 +539,9 @@ func TestWaitLoadedSeesFailedOpsAndReloads(t *testing.T) {
 	defer srv.Close()
 	c := &cliClient{base: srv.URL, token: "t", http: &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(fpOf(srv))}}}
 	var out, errOut strings.Builder
+	if resp, err := c.http.Get(srv.URL + "/warm-up"); err == nil { // the TLS handshake must not eat into the grace below
+		resp.Body.Close()
+	}
 	// Already ready before: the first poll alone does not count, the second shows the reload, the third is ready.
 	// The grace before "already ready" counts is 10 polls of time, so the poll must outlast a TLS handshake under -race.
 	if code := c.waitLoaded("n1", "m", "", true, time.Minute, 50*time.Millisecond, &out, &errOut); code != 0 || polls.Load() < 3 {

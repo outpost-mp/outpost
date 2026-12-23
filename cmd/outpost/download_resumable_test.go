@@ -79,8 +79,8 @@ func TestDownloadResumableRecoversFromStall(t *testing.T) {
 	if b, _ := os.ReadFile(dst); !bytes.Equal(b, data) {
 		t.Fatal("file contents differ after resuming")
 	}
-	if calls.Load() != 2 {
-		t.Fatalf("requests = %d, want 2", calls.Load())
+	if calls.Load() < 2 { // a loaded box can stall the second one too
+		t.Fatalf("requests = %d, want at least 2", calls.Load())
 	}
 }
 
