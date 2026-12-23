@@ -428,7 +428,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			return // only the node a job was sent to may report on it
 		}
 		switch res.Status {
-		case "succeeded", "failed", "cancelled", "timed_out":
+		case "succeeded", "failed", "cancelled", "timed_out", "lost":
 		default: // a job that has ended must not count as running for good
 			res.Status = "failed"
 		}
