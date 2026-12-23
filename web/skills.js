@@ -71,7 +71,7 @@ function skListHTML() {
 function skSafety(s, files) {
   const scripts = Object.keys(files || {}).some((p) => /\.(py|sh|js|ts|go|rb|ps1|bat)$/i.test(p));
   const parts = ['Adds instructions to a chat when it is used'];
-  if ((s.tools || []).includes('make_image')) parts.push('can start a picture (asks first)');
+  if ((s.tools || []).includes('make_image')) parts.push('can start an image (asks first)');
   if ((s.tools || []).includes('make_3d_model')) parts.push('can start a 3D model (asks first)');
   if (scripts) parts.push('includes scripts, which run only if a chat passes them to Run code');
   return parts.join('; ');

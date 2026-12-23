@@ -25,6 +25,7 @@ var bannedUI = []struct{ re, say string }{
 	{`(?i)saved chats?\b`, "saved task"},
 	{`Settings ›`, "Settings → Section"},
 	{`(?i)on its card|on a node.s card|on the node.s card`, "in its details"},
+	{`(?i)\bnode cards?\b`, "the node's details"},
 	{`(?i)\bturn on exec\b|\bwith exec\b|\bexec on\b`, "Allow commands"},
 	{`(?i)publish to updates`, "Publish release"},
 	{`(?i)\bsettings,? pictures\b`, "Settings → Images"},

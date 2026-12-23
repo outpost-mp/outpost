@@ -229,7 +229,7 @@ async function wizStoreLoad(id, name) {
     }
     await post(`/api/nodes/${id}/load`, { name });
     delete w.store[id];
-    toast('Setting up the model; progress shows on the node card');
+    toast('Setting up the model; progress shows in the node\'s details');
     refresh();
   } catch (e) { w.store[id] = { name, err: e.message }; toast(`${name}: ${e.message}`, 6000); }
 }

@@ -185,7 +185,7 @@ function clusterSummary(nodes) {
     ${cell(loaded, 'models loaded', [pooled && pooled + ' pooled', setting && setting + ' setting up'].filter(Boolean).join(' · '))}
     ${cell(`${jobs} / ${slots}`, 'jobs running')}
     ${cell(speed ? `${Math.round(speed).toLocaleString()} tok/s` : '—', 'cluster speed', 'sum of loaded models')}
-    ${cell(nG ? bytes(vTot - vUsed) : '—', nG ? `free VRAM on ${nG} GPU${nG > 1 ? 's' : ''}` : 'no GPUs', nG ? `of ${bytes(vTot)}` : '')}
+    ${cell(nG ? bytes(vTot - vUsed) : '—', nG ? `free VRAM · ${nG} GPU${nG > 1 ? 's' : ''}` : 'no GPUs', nG ? `of ${bytes(vTot)}` : '')}
     ${cell(att.length, 'need attention', att.map(([n, f]) => `${nodeName(n)}: ${attWhy(n, f)}`).join(' · '), att.length ? 'w' : '')}
   </div>`;
 }
@@ -1303,7 +1303,7 @@ $('load-go').onclick = async () => {
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
   if (loadIsVLLM()) for (const k of Object.keys(body)) if (!['name', 'ctx'].includes(k)) delete body[k]; // llama.cpp settings mean nothing to vLLM
-  try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
+  try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows in the node\'s details'); refresh(); }
   catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
 };
 
@@ -1465,7 +1465,7 @@ $('ball-go').onclick = async () => {
     const r = await post('/api/placement/best-all', { picks });
     closeModal('modal-best-all');
     const sk = (r.skipped || []).length;
-    toast(`Setting up ${r.started} node${r.started === 1 ? '' : 's'}; progress shows on each node card${sk ? `. ${sk} left alone because things changed` : ''}`, 6000);
+    toast(`Setting up ${r.started} node${r.started === 1 ? '' : 's'}; progress shows in each node's details${sk ? `. ${sk} left alone because things changed` : ''}`, 6000);
     refresh();
   } catch (e) { $('ball-err').textContent = e.message; $('ball-err').classList.remove('hidden'); $('ball-go').disabled = false; }
 };

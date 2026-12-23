@@ -21,7 +21,7 @@ async function loadOnNode(nodeId, name, addFirst) {
   try {
     if (addFirst) { toast('Adding to the library…'); await post('/api/models', { catalog_id: name, storage: 'direct' }).catch((e) => { if (!/already in the library/.test(e.message)) throw e; }); await waitModelReady(name); }
     await post(`/api/nodes/${nodeId}/load`, { name });
-    toast('Setting up the model; progress shows on the node card');
+    toast('Setting up the model; progress shows in the node\'s details');
   } catch (e) { toast(e.message, 6000); throw e; }
   refresh();
 }

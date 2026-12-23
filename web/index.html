@@ -634,7 +634,7 @@
         </div>
         </section>
         <section class="set-sec" id="set-sec">
-          <h2 class="set-sec-title">Security</h2>
+          <h2 class="set-sec-title">Security and tokens</h2>
         <div data-admin>
         <div class="section-head"><h2>Local-only mode</h2></div>
         <div class="card">
@@ -966,7 +966,7 @@
         <div class="section-head"><h2>Wake sleeping nodes</h2></div>
         <div class="card">
           <label class="toggle"><input type="checkbox" id="set-wake"> <span>Wake offline nodes with Wake-on-LAN when a task is waiting for a worker</span></label>
-          <p class="hint">Only nodes inside their working hours, with the task's label if it has one, and at most once every 10 minutes per node. A node card's <b>Wake</b> button sends the packet by hand. Wake-on-LAN must be turned on in the machine's firmware and network settings, and the controller must be on the same network (the packet is a broadcast and does not cross routers).</p>
+          <p class="hint">Only nodes inside their working hours, with the task's label if it has one, and at most once every 10 minutes per node. The <b>Wake</b> button in a node's details sends the packet by hand. Wake-on-LAN must be turned on in the machine's firmware and network settings, and the controller must be on the same network (the packet is a broadcast and does not cross routers).</p>
         </div>
         <div class="section-head"><h2>Free disk space</h2></div>
         <div class="card">
@@ -989,7 +989,7 @@
         </section>
         <section class="set-sec" data-admin id="set-pics">
           <h2 class="set-sec-title">Images</h2>
-        <div class="section-head"><h2>Images</h2></div>
+        <div class="section-head"><h2>Stored images</h2></div>
         <div class="card">
           <p class="hint">Images and clips made on the New image page are stored on this controller, never on the nodes. 3D models from the New 3D model page follow the same age limit. Old ones are deleted when they pass the age or the size limit below, whichever comes first. Pictures you mark Keep are never deleted automatically. Use <code>0</code> for no limit.</p>
           <div class="opts-grid">
@@ -997,7 +997,7 @@
             <label class="chip-input">at most <input id="set-img-gb" type="number" min="0" max="100000" aria-label="Gigabytes of images"> GB</label>
           </div>
           <label class="check"><input type="checkbox" id="set-img-pause"> Hold back new images and clips while a coding task is working</label>
-          <label class="check"><input type="checkbox" id="set-img-api"> Allow the image API (<code>POST /v1/images/generations</code>) for API tokens with full or picture access</label>
+          <label class="check"><input type="checkbox" id="set-img-api"> Allow the image API (<code>POST /v1/images/generations</code>) for API tokens with full or Chat and images access</label>
           <div class="hint" id="set-img-used"></div>
           <div class="modal-foot"><button class="primary" id="set-img-save">Save</button></div>
         </div>
@@ -1273,7 +1273,7 @@
         <label for="load-split">Split across GPUs</label><select id="load-split"><option value="">By layers (default)</option><option value="tensor">Across each layer (experimental)</option></select>
         <p class="hint" id="load-split-hint">Experimental in llama.cpp: it needs flash attention and the 16-bit context cache, only some models work, and it wants a fast link between the GPUs. If it does not start, the node loads by layers instead; its log says why. The Tune button compares both.</p>
       </div>
-      <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s on the node card; if it is not faster, load again without it.</p>
+      <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s in the node's details; if it is not faster, load again without it.</p>
     </details>
     <div id="load-tune-panel" class="note hidden"></div>
     <div class="error-msg hidden" role="alert" id="load-err"></div>
@@ -1317,7 +1317,7 @@
 <div id="modal-clean" class="overlay hidden">
   <div class="modal">
     <h3>Clean up models on <span id="clean-node"></span></h3>
-    <p class="hint">Deletes the ticked models from this node's disk. The model that is loaded or set to load again after a restart is always kept. Copies on the controller and on other nodes are not touched; a node that needs a model again downloads it.</p>
+    <p class="hint">Deletes the selected models from this node's disk. The model that is loaded or set to load again after a restart is always kept. Copies on the controller and on other nodes are not touched; a node that needs a model again downloads it.</p>
     <div id="clean-list"></div>
     <label class="toggle u21"><input type="checkbox" id="clean-partial"> Also delete interrupted downloads</label>
     <div class="error-msg hidden" role="alert" id="clean-err"></div>
@@ -1541,7 +1541,7 @@
     <label for="tpl-edit-when">Run it when this task</label>
     <select id="tpl-edit-when"><option value="passed">passed its tests</option><option value="always">ended, even if it failed</option></select>
     <p class="hint" id="tpl-edit-chain-hint">A chain stops after 10 steps, if a step would repeat, or if a command was skipped (not approved) in the step before.</p>
-    <p class="hint">The options (planner, project, peer review, fix rounds, node label) stay as saved. To change them, use <b>Edit first in New task</b> and save it again.</p>
+    <p class="hint">The options (planner, project, peer review, fix rounds, node label) stay as saved. To change them, use <b>Edit in a chat first</b> and save it again.</p>
     <div class="error-msg hidden" role="alert" id="tpl-edit-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="tpl-edit-go">Save</button></div>
   </div>
