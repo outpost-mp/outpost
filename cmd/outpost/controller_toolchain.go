@@ -275,11 +275,13 @@ func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec,
 		return nil, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", rec.Archive)
 	}
 	// Keep only the newest archive for each platform.
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		n := e.Name()
-		if n != rec.Archive && strings.HasSuffix(n, "."+goos+"-"+goarch+filepath.Ext(rec.Archive)) {
-			os.Remove(filepath.Join(dir, n))
+	if i := strings.Index(rec.Archive, "."+goos+"-"+goarch); i >= 0 {
+		suffix := rec.Archive[i:] // with the whole ending: ".tar.gz", not only ".gz"
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if n := e.Name(); n != rec.Archive && strings.HasSuffix(n, suffix) {
+				os.Remove(filepath.Join(dir, n))
+			}
 		}
 	}
 	return rec, nil

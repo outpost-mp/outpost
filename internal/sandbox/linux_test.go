@@ -314,14 +314,49 @@ func TestSandboxStrictCanStillCompile(t *testing.T) {
 
 func TestSeccompProgramShape(t *testing.T) {
 	p := seccompProgram(0xC000003E, []uint32{101, 165})
-	// arch load, arch check, kill, nr load, 2 compares, allow, errno
-	if len(p) != 8 {
+	// arch load, arch check, kill, nr load, x32 check, errno, 2 compares, allow, errno
+	if len(p) != 10 {
 		t.Fatalf("len %d", len(p))
 	}
 	// first compare jumps over the second compare and the allow to the errno return
-	if p[4].Jt != 2 || p[5].Jt != 1 {
-		t.Errorf("jump offsets: %d %d", p[4].Jt, p[5].Jt)
+	if p[6].Jt != 2 || p[7].Jt != 1 {
+		t.Errorf("jump offsets: %d %d", p[6].Jt, p[7].Jt)
 	}
+	for nr, refused := range map[uint32]bool{101: true, 165: true, 1: false, 0x40000000 | 101: true, 0x40000000 | 1: true} {
+		if got := runSeccomp(t, p, 0xC000003E, nr); (got == 0x00050001) != refused {
+			t.Errorf("syscall %#x: %#x, refused should be %v", nr, got, refused)
+		}
+	}
+}
+
+// runSeccomp runs the few instructions seccompProgram uses.
+func runSeccomp(t *testing.T, p []sockFilter, arch, nr uint32) uint32 {
+	t.Helper()
+	var acc uint32
+	for i := 0; i < len(p); i++ {
+		in := p[i]
+		hit := false
+		switch in.Code {
+		case 0x20:
+			acc = map[uint32]uint32{0: nr, 4: arch}[in.K]
+			continue
+		case 0x06:
+			return in.K
+		case 0x15:
+			hit = acc == in.K
+		case 0x45:
+			hit = acc&in.K != 0
+		default:
+			t.Fatalf("unknown instruction %#x", in.Code)
+		}
+		if hit {
+			i += int(in.Jt)
+		} else {
+			i += int(in.Jf)
+		}
+	}
+	t.Fatal("ran off the end")
+	return 0
 }
 
 // Commands keep the common device files but not the rest of /dev (T1-3).

@@ -336,6 +336,8 @@ func (n *Node) installToolchain(ti ToolInstall) {
 		n.installTool(ti)
 		return
 	}
+	n.toolMu.Lock()
+	defer n.toolMu.Unlock()
 	if !validName(ti.Version) || !validName(ti.Archive) || strings.ContainsAny(ti.Archive, `/\`) {
 		fail("bad toolchain request")
 		return

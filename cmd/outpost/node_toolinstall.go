@@ -283,6 +283,8 @@ func unpackTool(tool, archive, stage string) error {
 
 // installTool installs Chromium or OpenSCAD from an archive the controller serves.
 func (n *Node) installTool(ti ToolInstall) {
+	n.toolMu.Lock()
+	defer n.toolMu.Unlock()
 	const op = "toolchain"
 	name := installableTools[ti.Tool]
 	fail := func(hint, format string, a ...any) {
