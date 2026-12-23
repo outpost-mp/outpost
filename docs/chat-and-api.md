@@ -363,6 +363,8 @@ again (in a chat the first answer is kept as another version; in a project the a
 it started a task). **Not now** closes the card, and that conversation does not offer the same setting
 again. Nothing changes until you click. The model is told which features are off and marks the answer;
 plain phrases such as "I can't browse the internet" also count, for small models that skip the mark.
+Models of 3B or smaller are not told which features are off, because they tend to answer with nothing but the
+mark; for them the card appears only when the answer says in plain words that it cannot do something.
 Offered today:
 
 | Card | Changes | Where to change it back |

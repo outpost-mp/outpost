@@ -20,6 +20,7 @@ package main
 // a choice the card cannot make for the owner).
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -409,6 +410,20 @@ func (c *Controller) offerPrompt(s offerScope) string {
 	}
 	return "\n\nThese features are switched off here, and the owner can switch one on (most with a single click):\n" + strings.Join(lines, "\n") +
 		"\nIf you cannot do what the owner asked only because one of them is off, say so in one short sentence, give the best answer you can without it, and end your answer with a line like [[offer: " + first + "]] naming that feature. Use it only when the feature is really needed, at most once per answer."
+}
+
+// offersKey carries the offerPrompt text of an answer, so that it can be taken out again once the model is known.
+type offersKey struct{}
+
+// withoutOffers is the system prompt without the offerPrompt paragraph, for a small model. Such a model copies the
+// example marker instead of answering: with the paragraph a 0.5B model wrote the marker and nothing else 20 times out
+// of 150, to questions like "List five fruits", and never without it (2026-12-23, after the lab2 soak kept finding
+// empty answers). Its plain words ("I cannot search the web") still bring up a card (takeOffer).
+func withoutOffers(ctx context.Context, system string) string {
+	if o, _ := ctx.Value(offersKey{}).(string); o != "" {
+		return strings.Replace(system, o, "", 1)
+	}
+	return system
 }
 
 var offerMarkRe = regexp.MustCompile(`(?i)\[\[\s*offer\s*:\s*([a-z_]+)\s*\]\]`)
