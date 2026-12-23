@@ -4,7 +4,7 @@
 # Shots in $OUTPOST_E2E_DIR/shots/addnode/.
 import asyncio, json, os, re
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, grant_clipboard
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/addnode/"
 os.makedirs(S, exist_ok=True)
@@ -19,7 +19,8 @@ async def main():
     async with async_playwright() as p:
         b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None)
         for scheme, vp in [("light", {"width": 1280, "height": 900}), ("dark", {"width": 1280, "height": 900}), ("phone", {"width": 390, "height": 844})]:
-            ctx = await b.new_context(viewport=vp, ignore_https_errors=True, permissions=["clipboard-read", "clipboard-write"])
+            ctx = await b.new_context(viewport=vp, ignore_https_errors=True)
+            await grant_clipboard(ctx)
             await ctx.add_init_script("localStorage.setItem('outpost.theme','%s')" % ("light" if scheme == "phone" else scheme))
             await ctx.request.post(U + "/api/login", data=json.dumps({"password": pw}), headers={"content-type": "application/json"})
             pg = await ctx.new_page()

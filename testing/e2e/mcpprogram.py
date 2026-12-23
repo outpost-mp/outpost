@@ -54,7 +54,7 @@ async def shots(pg, name, sel):
     """Light and dark at desktop width, light at phone width; nothing may be wider than the page."""
     for tag, w, h, scheme in (("light", 1440, 900, "light"), ("dark", 1440, 900, "dark"), ("tablet", 900, 900, "light"), ("phone", 390, 844, "light")):
         await pg.emulate_media(color_scheme=scheme); await pg.set_viewport_size({"width": w, "height": h}); await pg.wait_for_timeout(350)
-        wide = await pg.evaluate("s=>{const c=document.querySelector(s),r=c.getBoundingClientRect();return (document.documentElement.scrollWidth-innerWidth>1?'the page ':'')+[...c.querySelectorAll('*')].filter(e=>e.getClientRects().length&&!e.closest('pre,.tw,textarea')&&e.getBoundingClientRect().right>r.right+2).slice(0,3).map(e=>e.outerHTML.slice(0,150)).join(' ; ')}", sel)
+        wide = await pg.evaluate("s=>{const c=document.querySelector(s),r=c.getBoundingClientRect();return (document.documentElement.scrollWidth-innerWidth>1?'the page ':'')+[...c.querySelectorAll('*')].filter(e=>e.getClientRects().length&&!e.closest('pre,.tw,textarea,details:not([open]) > :not(summary)')&&e.getBoundingClientRect().right>r.right+2).slice(0,3).map(e=>e.outerHTML.slice(0,150)).join(' ; ')}", sel)
         assert not wide, f"{name} {tag}: wider than its card: {wide}"
         await pg.locator(sel).first.scroll_into_view_if_needed()
         await pg.locator(sel).first.screenshot(path=f"{S}{name}-{tag}.png")
