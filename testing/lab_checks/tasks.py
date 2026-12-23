@@ -7,7 +7,8 @@ tasks, OUTPOST_LAB_TASK_PLANNER names the node that plans (default: Auto), OUTPO
 (default 3; they share the nodes, so minutes per task compare only between runs with the same number), and no task is started
 after OUTPOST_LAB_TASK_MINUTES (default 90, so the last ones end within a runner's usual 3 hours); what was left out is printed as the list for the next part. Every result is written
 to OUTPOST_LAB_TASK_GRADES (default task-grades.jsonl) as it comes in; read it with testing/grade_tasks.py report.
-The scores are figures to compare, not a pass mark: the check fails only when a task could not be scored.
+The scores are figures to compare, not a pass mark: the check fails only when a task could not be scored, and not when that is
+because no node has the tools it needs.
 """
 import json
 import os
@@ -61,5 +62,5 @@ def grade(x):
         x.lab.say("info", "out of time; for the next part: OUTPOST_LAB_TASKS=" + ",".join(left))
     if recs and all(q["class"] == "not scored" for q in recs):
         raise Skip("no task could be scored: " + recs[0]["why"])
-    lost = [f"{q['task']} ({q['why'][:80]})" for q in recs if q["class"] == "not scored"]
+    lost = [f"{q['task']} ({q['why'][:80]})" for q in recs if q["class"] == "not scored" and not q.get("no_tool")]
     assert not lost, "not scored: " + "; ".join(lost)

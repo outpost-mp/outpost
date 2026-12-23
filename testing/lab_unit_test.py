@@ -408,6 +408,14 @@ class TaskGrades(unittest.TestCase):
         self.assertEqual(runner.seconds("2026-01-02T03:04:05.123456789Z", "2026-01-02T03:05:06Z"), 61)
         self.assertIsNone(runner.seconds("", "2026-01-02T03:05:06Z"))
 
+    def test_a_project_in_one_folder_keeps_that_folder(self):
+        sent = []
+        user = types.SimpleNamespace(raw=lambda m, p, data=None, ctype="": sent.append(data) or (200, "", b'{"id": "t"}'), call=lambda *a: (200, None))
+        t = next(t for t in taskset.load() if len({k.split("/")[0] for k in t.seed}) == 1 and "/" in "".join(t.seed))
+        self.assertEqual(runner.Runner(user, user, print).create(t), "t")
+        z = zipfile.ZipFile(io.BytesIO(sent[0][sent[0].index(b"PK\x03\x04"):]))
+        self.assertEqual({n.split("/", 1)[1] for n in z.namelist()}, set(t.seed))
+
     def test_starting_files_are_sent_as_one_zip(self):
         body, ctype = runner.multipart({"prompt": "x"}, taskset.zip_files({"a/b.txt": "hi"}))
         self.assertIn(b'name="payload"\r\n\r\n{"prompt": "x"}', body)

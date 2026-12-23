@@ -20,6 +20,7 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *Every file written again because one was missing.* An answer without one file, or with a rightly empty `__init__.py` or `requirements.txt`, was thrown away whole and asked for again, up to three times. Finished files are now kept and only the missing ones asked for (`generateSubtask`).
 - *Half a file saved as done.* An answer that stopped at the length limit counted as complete. The file it was writing is now dropped (`Response.FileBlocks`), and asked for with twice the room. Reviews and fixes drop it too.
 - *Tests that expect the bug.* A worker shown code with a mistake wrote a test that asserts the mistake. Workers and reviewers now see the user's own words beside the planner's instructions, and test files are to take expected values from those.
+- *Minutes between two steps of a long fix round.* Over its window, an agent dropped one old tool result per step, and a local model then read everything after it again (5,800 tokens, about 5 minutes on a slow node). It now makes room for several steps at once (`compactMsgs`).
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
 **Untested:** Windows and macOS nodes as workers or for grading.

@@ -275,6 +275,24 @@ func TestCompactMsgs(t *testing.T) {
 	}
 }
 
+// A local model reads everything after a changed message again, so the turn after a compaction must fit as it is.
+func TestCompactMsgsLeavesRoom(t *testing.T) {
+	var msgs []agentMsg
+	add := func() {
+		msgs = append(msgs, agentMsg{Role: "assistant"}, agentMsg{Role: "tool", Text: strings.Repeat("x", 5000)})
+	}
+	msgs = append(msgs, agentMsg{Role: "user", Text: "task"})
+	for range 5 {
+		add()
+	}
+	if !compactMsgs(msgs, 16000) {
+		t.Fatal("nothing was dropped")
+	}
+	if add(); compactMsgs(msgs, 16000) {
+		t.Fatal("one turn later it dropped more")
+	}
+}
+
 func TestPlanInvestigateSubtask(t *testing.T) {
 	p := &Plan{Subtasks: []PlanSubtask{
 		{ID: "i1", Title: "find it", Kind: " Investigate ", Instructions: "dig"},
