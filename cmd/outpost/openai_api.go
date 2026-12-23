@@ -67,12 +67,15 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 	var data []map[string]any
 	now := time.Now().Unix()
-	// context_length is the largest context a node serves the model with ("auto": any model), so tools such as
-	// `outpost launch` can warn when it is too small for them. Other clients ignore the extra field.
+	// context_length is the largest context a node serves the model with, so tools such as `outpost launch` can
+	// warn when it is too small for them. For "auto" it is the smallest one loaded: any of those nodes may answer.
+	// Other clients ignore the extra field.
 	ctx := map[string]int{}
 	for _, m := range c.loadedModels() {
 		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
-		ctx["auto"] = max(ctx["auto"], m.Ctx)
+		if m.Ctx > 0 && (ctx["auto"] == 0 || m.Ctx < ctx["auto"]) {
+			ctx["auto"] = m.Ctx
+		}
 	}
 	// "loaded" says whether a node has the model ready now; a request naming one that is not loads it first.
 	for _, m := range c.apiModels() {

@@ -383,7 +383,7 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 	return ctx, 0
 }
 
-// launchCert writes the controller's pinned certificate (and any it handed over to) to the config folder and
+// launchCert writes the controller's pinned certificate to the config folder and
 // returns its path; "" when the certificate is not pinned (a certificate the system already trusts).
 func (c *cliClient) launchCert() (string, error) {
 	tr, _ := c.http.Transport.(*http.Transport)

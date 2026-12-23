@@ -194,7 +194,7 @@ func oauthStart(t *testing.T, mux *http.ServeMux, s *stubOAuth, id string) (*url
 	s.mu.Unlock()
 	var ck *http.Cookie
 	for _, k := range rec.Result().Cookies() {
-		if k.Name == oauthCookie {
+		if strings.HasPrefix(k.Name, oauthCookie+"_") {
 			ck = k
 		}
 	}
@@ -346,8 +346,8 @@ func TestConnOAuthReturnGuards(t *testing.T) {
 		t.Fatalf("wrong iss: %d", rec.Code)
 	}
 	// Another browser's cookie does not fit.
-	u, _ = oauthStart(t, mux, s, id)
-	if rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), &http.Cookie{Name: oauthCookie, Value: "guess"}); rec.Code != 400 {
+	u, ck = oauthStart(t, mux, s, id)
+	if rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), &http.Cookie{Name: ck.Name, Value: "guess"}); rec.Code != 400 {
 		t.Fatalf("wrong cookie: %d", rec.Code)
 	}
 	// Ten minutes later the state has run out.

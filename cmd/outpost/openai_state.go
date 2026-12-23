@@ -119,12 +119,13 @@ func v1WithHistory(saved, fresh []ChatMessage) []ChatMessage {
 		out = append(out, m)
 	}
 	if hasSystem { // new instructions first, as a system message belongs at the top
+		var sys []ChatMessage
 		for _, m := range fresh {
 			if m.Role == "system" {
-				out = append([]ChatMessage{m}, out...)
-				break
+				sys = append(sys, m)
 			}
 		}
+		out = append(sys, out...)
 		for _, m := range fresh {
 			if m.Role != "system" {
 				out = append(out, m)

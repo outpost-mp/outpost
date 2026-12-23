@@ -49,6 +49,8 @@ type GenItem struct {
 	Started  time.Time `json:"started,omitempty"`
 	jobID    string
 	cancel   context.CancelFunc
+	active   bool // runGenItem is still working on it, also for a moment after a cancel
+	again    bool // Retry was pressed in that moment: queue it once runGenItem has let go
 }
 
 // GenRec is one request: a prompt and its pictures.
@@ -655,6 +657,7 @@ func (c *Controller) dispatchGens() {
 			}
 			c.gens.busy[n.ID] = true
 			it.Status, it.Node, it.NodeName, it.Started = "preparing", n.ID, n.Name, time.Now()
+			it.active, it.again, it.jobID = true, false, ""
 			start = append(start, todo{rec, it, *n, def})
 			for i := range nodes {
 				if nodes[i].ID == n.ID {
@@ -670,12 +673,17 @@ func (c *Controller) dispatchGens() {
 	}
 }
 
+var errGenCancelled = errors.New("cancelled")
+
 // failGenItem ends a picture. A retryable failure goes back in the queue once.
 func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err error, retry bool) {
 	c.gens.mu.Lock()
 	delete(c.gens.busy, node)
-	it.cancel = nil
+	it.cancel, it.active = nil, false
 	if it.Status == "cancelled" {
+		if it.again {
+			it.requeue()
+		}
 		c.gens.mu.Unlock()
 		c.saveGen(rec)
 		c.genKick()
@@ -693,6 +701,11 @@ func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err erro
 	c.genKick()
 }
 
+// requeue puts an ended picture back in the queue from the start. The caller holds gens.mu.
+func (it *GenItem) requeue() {
+	it.Status, it.Error, it.Attempts, it.Node, it.NodeName, it.again = "queued", "", 0, "", "", false
+}
+
 func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *ImageModelDef) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
@@ -700,7 +713,12 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	it.cancel = cancel
 	it.Steps = rec.Steps
 	it.Step = 0
+	stopped := it.Status == "cancelled" // before there was anything to cancel
 	c.gens.mu.Unlock()
+	if stopped {
+		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
+		return
+	}
 
 	prep := c.ensureSDOnNode
 	if c.gens.prepStub != nil {
@@ -726,8 +744,14 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	b, _ := json.Marshal(spec)
 	job := &JobDispatch{Kind: "generate", TimeoutS: int((90 * time.Minute).Seconds()), Spec: b, JobID: newID("job")}
 	c.gens.mu.Lock()
-	it.jobID, it.Status = job.JobID, "running"
+	if stopped = it.Status == "cancelled"; !stopped {
+		it.jobID, it.Status = job.JobID, "running"
+	}
 	c.gens.mu.Unlock()
+	if stopped { // cancelled while the node was being prepared
+		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
+		return
+	}
 	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60))
 	if err != nil {
 		c.failGenItem(rec, it, gn.ID, err, true)
@@ -738,7 +762,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	case res = <-ch:
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)
-		c.failGenItem(rec, it, gn.ID, errors.New("cancelled"), false)
+		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
 		return
 	}
 	if res.Status != "succeeded" {
@@ -780,7 +804,14 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	}
 	os.RemoveAll(tmp)
 	c.gens.mu.Lock()
+	if it.Status == "cancelled" { // cancelled while its file was on the way: the cancel stands
+		c.gens.mu.Unlock()
+		os.Remove(final)
+		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
+		return
+	}
 	delete(c.gens.busy, gn.ID)
+	it.active = false
 	it.Status, it.Seconds, it.Bytes, it.Step, it.cancel, it.Ext = "done", out.Seconds, arts[0].Bytes, it.Steps, nil, ext
 	if out.ComputeBytes > 0 && rec.Kind == genImage {
 		if c.gens.settings.Observed == nil {
@@ -895,7 +926,6 @@ type GenRequest struct {
 	Frames   int     `json:"frames"` // video
 	FPS      int     `json:"fps"`    // video
 	Seed     *int64  `json:"seed"`
-	Node     string  `json:"node"` // optional: only this node
 }
 
 // newGen validates a request and queues its pictures.
@@ -992,6 +1022,7 @@ func (c *Controller) cancelGen(id string) bool {
 	var jobs []string
 	var cancels []context.CancelFunc
 	for _, it := range rec.Items {
+		it.again = false
 		switch it.Status {
 		case "queued":
 			it.Status = "cancelled"

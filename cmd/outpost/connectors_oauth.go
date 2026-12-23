@@ -26,11 +26,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -681,6 +683,9 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	id := r.PathValue("id")
+	c.conn.mu.Lock()
+	gen := c.conn.oauthGen[id] // before the connector is read: a change made from here on ends this sign-in
+	c.conn.mu.Unlock()
 	x := c.connByID(id)
 	if x == nil {
 		fail(404, gone("connector"))
@@ -701,7 +706,7 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 	}
 	reach := nw.freeze()
 	o := x.OAuth
-	p := &oauthPending{connID: id, connURL: x.URL, verifier: randToken(), redirect: redirect, plan: plan, reach: reach, expires: time.Now().Add(oauthPendingTTL)}
+	p := &oauthPending{connID: id, connURL: x.URL, verifier: randToken(), redirect: redirect, plan: plan, reach: reach, gen: gen, expires: time.Now().Add(oauthPendingTTL)}
 	me := c.me(r)
 	p.userID, p.userName = me.ID, me.Name
 	switch {
@@ -733,7 +738,6 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 	if c.conn.pending == nil {
 		c.conn.pending = map[string]*oauthPending{}
 	}
-	p.gen = c.conn.oauthGen[id]
 	now := time.Now()
 	for k, q := range c.conn.pending { // one sign-in per connector at a time; drop what ran out
 		if q.connID == id || now.After(q.expires) {
@@ -765,9 +769,15 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 		q.Set("scope", plan.scope)
 	}
 	au.RawQuery = q.Encode()
-	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Value: nonce, Path: oauthCallbackPath, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(oauthPendingTTL.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: oauthCookieName(state), Value: nonce, Path: oauthCallbackPath, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: int(oauthPendingTTL.Seconds())})
 	c.audit(r, "connector.oauth_start", x.Name+" at "+au.Host)
 	writeJSON(w, 200, map[string]string{"url": au.String(), "host": au.Host})
+}
+
+// oauthCookieName is the cookie of one sign-in, so two sign-ins in two tabs do not overwrite each other's.
+func oauthCookieName(state string) string {
+	sum := sha256.Sum256([]byte(state))
+	return oauthCookie + "_" + hex.EncodeToString(sum[:8])
 }
 
 func pkceChallenge(verifier string) string {
@@ -777,11 +787,14 @@ func pkceChallenge(verifier string) string {
 
 // oauthPage answers the browser on the way back. No script and no style (the page policy allows neither); on
 // success it moves on to Settings by itself. The move starts from this page, an Outpost page, so the browser
-// sends the sign-in cookie again, which it does not on the return from the other site.
-func oauthPage(w http.ResponseWriter, code int, ok bool, msg string) {
+// sends the sign-in cookie again, which it does not on the return from the other site. cookie is the one of the
+// sign-in that just ended ("" when none was found: other sign-ins under way keep theirs).
+func oauthPage(w http.ResponseWriter, cookie string, code int, ok bool, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	http.SetCookie(w, &http.Cookie{Name: oauthCookie, Value: "", Path: oauthCallbackPath, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	if cookie != "" {
+		http.SetCookie(w, &http.Cookie{Name: cookie, Value: "", Path: oauthCallbackPath, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	}
 	w.WriteHeader(code)
 	refresh, title := "", "Sign-in did not finish"
 	if ok {
@@ -796,7 +809,7 @@ func oauthPage(w http.ResponseWriter, code int, ok bool, msg string) {
 func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	const stale = "This sign-in link is not valid any more. Go back to Settings and press Sign in again."
 	if !c.connOAuthOn() {
-		oauthPage(w, 400, false, "OAuth sign-in for connectors is off.")
+		oauthPage(w, "", 400, false, "OAuth sign-in for connectors is off.")
 		return
 	}
 	q := r.URL.Query()
@@ -806,24 +819,25 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 	delete(c.conn.pending, state) // single use, whatever happens next
 	c.conn.mu.Unlock()
 	if state == "" || p == nil || time.Now().After(p.expires) {
-		oauthPage(w, 400, false, stale)
+		oauthPage(w, "", 400, false, stale)
 		return
 	}
-	ck, err := r.Cookie(oauthCookie)
+	ckName := oauthCookieName(state)
+	ck, err := r.Cookie(ckName)
 	if err != nil {
-		oauthPage(w, 400, false, stale)
+		oauthPage(w, ckName, 400, false, stale)
 		return
 	}
 	sum := sha256.Sum256([]byte(ck.Value))
 	if subtle.ConstantTimeCompare(sum[:], p.cookieSum[:]) != 1 {
-		oauthPage(w, 400, false, stale)
+		oauthPage(w, ckName, 400, false, stale)
 		return
 	}
 	c.mu.Lock()
 	u := c.activeUserLocked(p.userID)
 	c.mu.Unlock()
 	if !u.isAdmin() {
-		oauthPage(w, 403, false, "Only an admin can sign a connector in.")
+		oauthPage(w, ckName, 403, false, "Only an admin can sign a connector in.")
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -831,16 +845,16 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 		if d := q.Get("error_description"); d != "" {
 			msg += " (" + clipAudit(d, 200) + ")"
 		}
-		oauthPage(w, 400, false, msg)
+		oauthPage(w, ckName, 400, false, msg)
 		return
 	}
 	if iss := q.Get("iss"); (iss != "" || p.plan.issParam) && trimSlash(iss) != trimSlash(p.plan.issuer) {
-		oauthPage(w, 400, false, "The answer came from a different sign-in service than the one Outpost asked. Nothing was saved.")
+		oauthPage(w, ckName, 400, false, "The answer came from a different sign-in service than the one Outpost asked. Nothing was saved.")
 		return
 	}
 	code := q.Get("code")
 	if code == "" || len(code) > 4096 {
-		oauthPage(w, 400, false, "The sign-in service sent no code.")
+		oauthPage(w, ckName, 400, false, "The sign-in service sent no code.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
@@ -852,7 +866,7 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 		if errors.As(err, &ref) && ref.code == "invalid_client" && !p.typed {
 			c.oauthDropRegistration(p.connID, p.clientID) // the service no longer knows the client Outpost registered
 		}
-		oauthPage(w, 400, false, "Sign-in failed: "+err.Error()+".")
+		oauthPage(w, ckName, 400, false, "Sign-in failed: "+err.Error()+".")
 		return
 	}
 	accEnc, err := c.encrypt(tok.Access)
@@ -865,7 +879,7 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 		secEnc, err = c.encrypt(p.secret)
 	}
 	if err != nil {
-		oauthPage(w, 500, false, "The tokens could not be stored.")
+		oauthPage(w, ckName, 500, false, "The tokens could not be stored.")
 		return
 	}
 	name := ""
@@ -897,18 +911,18 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 	}
 	c.conn.mu.Unlock()
 	if name == "" {
-		oauthPage(w, 400, false, "The connector changed while you were signing in. Nothing was saved; press Sign in again.")
+		oauthPage(w, ckName, 400, false, "The connector changed while you were signing in. Nothing was saved; press Sign in again.")
 		return
 	}
 	if err != nil {
-		oauthPage(w, 500, false, "The tokens could not be stored.")
+		oauthPage(w, ckName, 500, false, "The tokens could not be stored.")
 		return
 	}
 	c.auditAs(u.ID, u.Name, clientIP(r), "connector.oauth_signin", name)
 	rctx, rcancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer rcancel()
 	c.refreshConnector(rctx, p.connID)
-	oauthPage(w, 200, true, "“"+name+"” is signed in. Taking you back to Settings.")
+	oauthPage(w, ckName, 200, true, "“"+name+"” is signed in. Taking you back to Settings.")
 }
 
 // handleConnOAuthSignOut forgets a connector's tokens.
@@ -1064,12 +1078,22 @@ func (c *Controller) connBearer(id, forURL string) func(ctx context.Context, sta
 				saved = true
 			}
 		}
+		var saveErr error
 		if saved {
-			_ = c.connSaveLocked()
+			if saveErr = c.connSaveLocked(); saveErr != nil {
+				for _, y := range c.conn.items {
+					if y.ID == id {
+						y.OAuth.Need = "The renewed sign-in could not be written to the controller's disk. After a restart you may have to sign in again."
+					}
+				}
+			}
 		}
 		c.conn.mu.Unlock()
 		if !saved {
 			return "", errOAuthSignIn
+		}
+		if saveErr != nil {
+			log.Printf("connectors: the renewed sign-in of %s could not be saved: %v", x.Name, explainErr(saveErr))
 		}
 		return nt.Access, nil
 	}

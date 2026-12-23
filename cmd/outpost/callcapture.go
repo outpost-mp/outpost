@@ -9,8 +9,8 @@ package main
 //   - Turning the switch off drops every capture at once.
 //   - Admins only can read them (the routes are not in userAny, so scopeGate keeps everyone else out).
 //   - Visible: only chat answers' calls are kept (the context carries a captureIDs collector), and every such
-//     answer shows "Exact prompt kept" to whoever reads the chat. Tasks, the /v1 API, 3D models, titles and
-//     summaries are never kept, because they carry no marker.
+//     answer shows "Exact prompt kept" to whoever reads the chat. The calls made inside such an answer (a summary of older messages, a memory
+//     question) are kept with it. Tasks, the /v1 API, 3D models and titles are never kept: they carry no marker.
 //   - Reading one is written to the audit log.
 
 import (

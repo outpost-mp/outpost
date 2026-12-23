@@ -121,7 +121,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 	client := &http.Client{Timeout: 10 * time.Minute}
 	start := time.Now()
 	var lastErr error
-	for attempt := 0; attempt < 6; attempt++ {
+	for attempt := 0; attempt < maxTries; attempt++ {
 		orDiscard(req.Live).Reset()
 		hr, _ := http.NewRequestWithContext(ctx, "POST", anthropicBaseURL()+"/v1/messages", bytes.NewReader(b))
 		hr.Header.Set("x-api-key", key)
@@ -146,10 +146,8 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 					return nil, ctx.Err()
 				}
 				lastErr = serr
-				select {
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				case <-time.After(time.Duration(2<<attempt) * time.Second):
+				if err := waitRetry(ctx, attempt); err != nil {
+					return nil, err
 				}
 				continue
 			}
@@ -213,13 +211,27 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 			}
 			lastErr = ce
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(time.Duration(2<<attempt) * time.Second):
+		if err := waitRetry(ctx, attempt); err != nil {
+			return nil, err
 		}
 	}
 	return nil, lastErr
+}
+
+// maxTries is how often a call that may work later (a busy or failing service) is sent.
+const maxTries = 6
+
+// waitRetry waits before the next try, longer each time, and not at all after the last one.
+func waitRetry(ctx context.Context, attempt int) error {
+	if attempt+1 >= maxTries {
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(time.Duration(2<<attempt) * time.Second):
+		return nil
+	}
 }
 
 // ---------- file blocks exchanged with models ----------

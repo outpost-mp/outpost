@@ -452,11 +452,13 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("this node is being tuned; try again in a few minutes")
 		return true
 	}
+	note := "" // what the person who picked the settings should know about this load
 	if ml.CacheType == cacheF8 && !l.n.f8CacheOK(rt) {
 		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type, or (Vulkan)
 		// knows it but aborts at load.
 		log.Printf("load %s: this llama.cpp build (%s) cannot run the %s cache; using the 8-bit q8_0 cache instead", ml.Name, rt.Variant, cacheF8)
 		ml.CacheType = "q8_0"
+		note = "This node's llama.cpp build cannot run the 8-bit float cache, so the model runs with the 8-bit one instead."
 	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
@@ -687,7 +689,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	log.Printf("model %s loaded", ml.Name)
 	l.touch()
 	l.n.pushHeartbeat()
-	l.n.opStatus(op, ml.Name, "ready", 0, 0, "")
+	_ = l.n.send("node.op_status", OpStatus{Op: op, Target: ml.Name, State: "ready", Detail: note})
 	l.n.resendHello()
 	return true
 }
@@ -1358,7 +1360,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				return nil, errf("inference_unavailable", true, "%s (%s)", errModelStopped, chunk.Error.Message)
 			}
 			// The model's own refusal (context full, bad request): not a node
-			// problem, so it is not retried elsewhere, and its text is kept.
+			// problem, so it is not retried elsewhere; the error carries its words.
 			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))
 		}
 		if chunk.Progress != nil {

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -160,8 +161,9 @@ func (req *respRequest) spec() (InferenceSpec, respNames, error) {
 	if len(spec.Tools) > 0 && len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
 		var s string
 		var obj struct {
-			Type string `json:"type"`
-			Name string `json:"name"`
+			Type      string `json:"type"`
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
 		}
 		switch {
 		case json.Unmarshal(req.ToolChoice, &s) == nil:
@@ -169,7 +171,14 @@ func (req *respRequest) spec() (InferenceSpec, respNames, error) {
 				spec.Params.ToolChoice, _ = json.Marshal(s)
 			}
 		case json.Unmarshal(req.ToolChoice, &obj) == nil && (obj.Type == "function" || obj.Type == "custom") && obj.Name != "":
-			spec.Params.ToolChoice, _ = json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": obj.Name}})
+			name := obj.Name
+			if obj.Namespace != "" {
+				name = respFlat(obj.Namespace, name)
+			}
+			// Only a tool that is offered can be forced: a model server refuses the whole request otherwise.
+			if slices.ContainsFunc(spec.Tools, func(d ToolDef) bool { return d.Function.Name == name }) {
+				spec.Params.ToolChoice, _ = json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": name}})
+			}
 		}
 	}
 	if f := req.Text.Format; len(f) > 0 && string(f) != "null" {

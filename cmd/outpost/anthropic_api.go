@@ -316,7 +316,7 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 		event("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
 		idx++
 	}
-	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": antStop(out), "stop_sequence": nil}, "usage": map[string]int{"output_tokens": out.OutputTokens}})
+	event("message_delta", map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": antStop(out), "stop_sequence": nil}, "usage": map[string]int{"input_tokens": out.PromptTokens, "output_tokens": out.OutputTokens}})
 	event("message_stop", map[string]string{"type": "message_stop"})
 }
 

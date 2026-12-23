@@ -266,7 +266,11 @@ func (c *Controller) handleRetryGen(w http.ResponseWriter, r *http.Request) {
 	c.gens.mu.Lock()
 	for _, it := range rec.Items {
 		if it.Status == "failed" || it.Status == "cancelled" {
-			it.Status, it.Error, it.Attempts, it.Node, it.NodeName = "queued", "", 0, "", ""
+			if it.active {
+				it.again = true // the cancelled run is still ending; two runs of one picture would mix their results
+				continue
+			}
+			it.requeue()
 		}
 	}
 	c.gens.mu.Unlock()

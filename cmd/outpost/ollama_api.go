@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -114,12 +115,20 @@ func (req *ollamaReq) spec(chat bool) (InferenceSpec, error) {
 		return spec, errors.New("messages is required")
 	}
 	n := 0
+	// Ollama's tool results name the tool, not the call: each goes to the oldest call of that tool still open, or
+	// without a name to the oldest open call.
+	type openCall struct{ id, tool string }
+	var open []openCall
 	for _, m := range req.Messages {
 		cm := ChatMessage{Role: m.Role, Content: m.Content}
 		switch m.Role {
 		case "system", "user", "assistant":
 		case "tool":
 			cm.ToolCallID = m.ToolName
+			if i := slices.IndexFunc(open, func(o openCall) bool { return m.ToolName == "" || o.tool == m.ToolName }); i >= 0 {
+				cm.ToolCallID = open[i].id
+				open = slices.Delete(open, i, i+1)
+			}
 		default:
 			return spec, fmt.Errorf("unknown role %q", m.Role)
 		}
@@ -130,11 +139,17 @@ func (req *ollamaReq) spec(chat bool) (InferenceSpec, error) {
 			}
 			cm.Images = append(cm.Images, u)
 		}
+		if len(m.ToolCalls) > 0 || m.Role == "user" {
+			open = open[:0] // calls nobody answered before this point stay unanswered
+		}
 		for _, tc := range m.ToolCalls {
 			var w WireToolCall
 			n++
 			w.ID, w.Type, w.Function.Name = fmt.Sprintf("call_%d", n), "function", tc.Function.Name
-			w.Function.Arguments = string(tc.Function.Arguments)
+			open = append(open, openCall{w.ID, w.Function.Name})
+			if w.Function.Arguments = string(tc.Function.Arguments); w.Function.Arguments == "" || w.Function.Arguments == "null" {
+				w.Function.Arguments = "{}" // model servers want an object
+			}
 			cm.ToolCalls = append(cm.ToolCalls, w)
 		}
 		spec.Messages = append(spec.Messages, cm)

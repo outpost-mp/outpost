@@ -110,7 +110,7 @@ function renderModels() {
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
         : m.status === 'uploading' && m.source === 'disk' ? pill('loading', 'checking files')
         : m.status === 'uploading' && m.source === 'share' ? `<div class="prog"><span>${pill('loading', 'checking files')} ${m.hashing && m.bytes_done ? bytes(m.bytes_done) + ' of ' + bytes(m.bytes_total) : '<span class="muted">waiting for its turn</span>'}</span>${bar(pct, 'good')}</div>`
-        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${m.hashing ? ' <span class="muted">· checking the file…</span>' : uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Upload a model to continue</span>'}</span>${bar(pct, 'good')}</div>`
+        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${m.hashing ? ' <span class="muted">· checking the file…</span>' : uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Add a model, Upload, to continue</span>'}</span>${bar(pct, 'good')}</div>`
         : m.status === 'resolving' ? pill('loading', 'checking Hugging Face')
         : m.status === 'failed' ? `${pill('failed')} <span class="muted">${esc(m.error)}</span>`
         : m.offline ? `<span class="st-warn" title="The network folder that holds it is not responding. Nodes that already have a copy keep running it.">folder not responding</span>` : pill('ready');
@@ -183,8 +183,8 @@ function renderModels() {
       <span class="sub" title="needs about ${c.min_ram_gb} GB RAM+VRAM">${bytes(c.bytes)}</span><span class="sub" title="${esc(fitTitle)}">${fitTxt}</span><div class="cat-act">${act}</div></div>`;
   };
   // A long catalog (40 models) made this page over 4,000 px tall: the best ten show, the rest are one click away.
-  // A search or a filter always shows everything it matches.
-  const cut = !catAll && !q && cf === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
+  // So does Fits, the view the page opens on. A search or another filter always shows everything it matches.
+  const cut = !catAll && !q && (cf === 'all' || cf === 'fits') && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
   const more = cut ? `<div class="cat-more"><button class="small" data-act="cat-all">Show all ${shown.length} models</button><span class="sub">${cut} more, sorted by what fits your nodes</span></div>` : '';
   setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${cf === 'fits' ? 'Nothing in the catalog fits your online nodes. Pick <b>All</b> to see every model.' : onlineN || cf === 'all' || cf === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
   // Hardware advisor: bigger models the cluster cannot run well yet and what would change that (advisor.go).

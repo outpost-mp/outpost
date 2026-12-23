@@ -149,9 +149,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	delete(c.restarts, n.ID)
-	// A chat that lost this node mid-answer cooled it down for a minute so the
-	// retry went elsewhere. A fresh connection is a new start: without this, a
-	// one-node cluster made every chat wait out that minute after a node restart.
+	// A chat that lost this node mid-answer cooled it down so the retry went
+	// elsewhere. A fresh connection is a new start: a one-node cluster must not
+	// make chats wait out the rest of that time after a node restart.
 	delete(c.cooldown, n.ID)
 	// Its last heartbeat is from before it went away. After a crash that one says
 	// the model is ready, while the node is still loading it again: a chat sent
