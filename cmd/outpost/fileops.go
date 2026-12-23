@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -172,6 +173,43 @@ func (t *Task) removeFile(rel string) error {
 	}
 	pruneEmptyDirs(filepath.Dir(p), t.repoDir())
 	return nil
+}
+
+// deletedFiles are the files that this round deleted or renamed away and nobody wrote again since.
+func (t *Task) deletedFiles() []string {
+	t.mu.Lock()
+	n := max(t.Round, 1)
+	t.mu.Unlock()
+	snapMu.Lock()
+	defer snapMu.Unlock()
+	var out []string
+	for f, what := range readManifest(t.roundDir(n)).Files {
+		p, err := safeJoinLexical(t.repoDir(), f)
+		if err != nil || what != "deleted" {
+			continue
+		}
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			out = append(out, f)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// deletedDir holds what the files deleted this round had.
+func (t *Task) deletedDir() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return filepath.Join(t.roundDir(max(t.Round, 1)), "orig")
+}
+
+// deletedFile is the content that a file deleted this round had.
+func (t *Task) deletedFile(rel string) ([]byte, error) {
+	p, err := safeJoin(t.deletedDir(), rel)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(p)
 }
 
 // markDeleted turns the round's "modified" entry for rel into "deleted".

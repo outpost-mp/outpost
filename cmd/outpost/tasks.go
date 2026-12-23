@@ -200,6 +200,7 @@ type Task struct {
 	FileOpsRound int        `json:"file_ops_round,omitempty"`
 	// Stalled: no sign of life for stallAfter (tasks_stalled.go); memory only.
 	Stalled   bool           `json:"-"`
+	appDown   bool           // the app did not start for its screenshots this round: tried again once the tests pass (testAndFix)
 	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
 	stallNote time.Time      // time of the stall warning event, so it is not counted as life
 

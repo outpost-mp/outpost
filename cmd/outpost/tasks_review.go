@@ -42,7 +42,9 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 				ws = s
 			}
 		}
-		others, weak := 0, 0
+		all := len(scores)
+		scores = withoutTiny(scores)
+		others, weak := 0, all-len(scores)
 		for _, s := range scores {
 			switch {
 			case s.ID == writer:
@@ -107,6 +109,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 	plan := t.Plan
 	t.mu.Unlock()
 	prompt += restOfProject(t.repoDir(), plan, spec, budget-written.Len()-len(prompt))
+	prompt += deletedText(t, budget-written.Len()-len(prompt))
 	user := prompt + "\nYour teammate wrote:\n" + written.String()
 	resp, err := c.nodeCall(ctx, t, reviewer, llmRequest{System: reviewSystem, User: user, MaxTokens: maxOut, Temperature: 0.1,
 		Label: fmt.Sprintf("%s · review %s", t.Title, spec.ID), Sub: spec.ID}, false)

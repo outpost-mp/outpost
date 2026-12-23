@@ -213,9 +213,10 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		t.mu.Unlock()
 		if !spec.Params.NoThink {
 			var note string
-			infer = withThinkBudget(infer, req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
+			var used bool
+			infer = withThinkBudget(thinkingAsNotes(infer, c.nodeCtx(nodeID), &used), req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
 			defer func() {
-				if note != "" {
+				if note != "" && !used {
 					t.mu.Lock()
 					if t.thinkCuts == nil {
 						t.thinkCuts = map[string]int{}
