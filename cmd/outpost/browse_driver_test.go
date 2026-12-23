@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -300,8 +301,6 @@ func TestBrowseBlocksNumericLANRequests(t *testing.T) {
 	}
 }
 
-// SB-3: a browse run the node cancels (or that runs out of time) gets a signal to the driver
-// only. The driver must stop the app and the browser it started before it leaves.
 // pidRunning is false for a process that is gone, or that ended and only waits to be collected.
 func pidRunning(pid int) bool {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
@@ -324,6 +323,7 @@ func TestBrowseDriverCancelledAsTheBrowserStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
+	var started atomic.Int32
 	slots := make(chan struct{}, 16)
 	for range 80 {
 		dir := t.TempDir()
@@ -348,6 +348,7 @@ func TestBrowseDriverCancelledAsTheBrowserStarts(t *testing.T) {
 			if pid == 0 {
 				return // stopped before it could note its id
 			}
+			started.Add(1)
 			for i := 0; i < 100 && pidRunning(pid); i++ {
 				time.Sleep(20 * time.Millisecond)
 			}
@@ -360,8 +361,13 @@ func TestBrowseDriverCancelledAsTheBrowserStarts(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	if started.Load() == 0 {
+		t.Error("no browser started, so nothing was tested")
+	}
 }
 
+// SB-3: a browse run the node cancels (or that runs out of time) gets a signal to the driver
+// only. The driver must stop the app and the browser it started before it leaves.
 func TestBrowseDriverStopsAppAndBrowserWhenCancelled(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("reads /proc to see whether the processes are gone")
