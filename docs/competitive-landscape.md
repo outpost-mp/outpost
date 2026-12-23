@@ -83,7 +83,7 @@ LM Link gives an encrypted route to your own machines from anywhere. LocalAI has
 relay, and should not build one.
 
 **Why it matters:** the web UI already works over a private VPN in principle, but no page walks through it. A tested
-Tailscale or WireGuard recipe, including what to do about the self-signed certificate, covers the need.
+Tailscale or WireGuard recipe, including what to do about the self-signed certificate, covers the need. The [page](remote-access.md) was written on 2026-12-23; the real Tailscale service and a phone are still untried.
 
 ### 6. Bring in models already downloaded by Ollama or LM Studio (S)
 
