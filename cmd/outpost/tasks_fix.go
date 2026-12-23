@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -277,9 +278,10 @@ func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd stri
 // does not even compile was handed over as done.
 func usualTestCommand(repo string) string {
 	has := map[string]bool{}
-	py := ""
+	py, looseGo := "", false
 	for _, f := range listRepo(repo) {
 		has[f.Path] = true
+		looseGo = looseGo || path.Ext(f.Path) == ".go" && path.Dir(f.Path) == "."
 		if !strings.HasSuffix(f.Path, ".py") || !isTestFilePath(f.Path) {
 			continue
 		}
@@ -300,6 +302,8 @@ func usualTestCommand(repo string) string {
 		return "go vet ./... && go test ./..."
 	case has["Cargo.toml"]:
 		return "cargo test"
+	case py == "" && looseGo:
+		return "go vet ./..." // without go.mod it fails and says so, and the fix round adds the file
 	}
 	return py
 }

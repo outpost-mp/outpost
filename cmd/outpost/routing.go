@@ -32,6 +32,11 @@ const (
 // before it takes any free node.
 const hardWait = 2 * time.Minute
 
+// weakWait is how long a normal or hard subtask waits for a busy large model when only small ones are free. With three
+// tasks at once on the lab, a 0.5b model got main program files because the 35b was planning for another task, and the
+// repairs took far longer than the wait would have.
+const weakWait = 10 * time.Minute
+
 func tierName(t int) string {
 	switch t {
 	case tierSmall:
@@ -157,6 +162,18 @@ func bestOf(ns []nodeScore, better func(a, b nodeScore) bool) string {
 	return sorted[0].ID
 }
 
+// muchWeaker says whether the best free model is two size classes below the best ready one.
+func muchWeaker(free, all []nodeScore) bool {
+	topFree, topAll := 0, 0
+	for _, n := range free {
+		topFree = max(topFree, n.Tier)
+	}
+	for _, n := range all {
+		topAll = max(topAll, n.Tier)
+	}
+	return topAll-topFree >= 2
+}
+
 // chooseNodeWhy returns the pick and what it would have been without the
 // scorecard, so the task log can say when the scorecard changed the outcome.
 func chooseNodeWhy(difficulty string, free, all []nodeScore, waited time.Duration) (node, plain string) {
@@ -175,6 +192,9 @@ func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Dur
 	if !steered {
 		free = stripScores(free)
 		all = stripScores(all)
+	}
+	if difficulty != "easy" && waited < weakWait && muchWeaker(free, all) {
+		return ""
 	}
 	switch difficulty {
 	case "hard":
