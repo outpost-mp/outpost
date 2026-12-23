@@ -241,6 +241,7 @@ func (c *Controller) removeChat(id string) bool {
 	}
 	ch.mu.Lock()
 	ch.deleted = true // saveLocked does nothing from now on, so an answer still streaming cannot bring the file back
+	ch.stopAskLocked()
 	if ch.cancel != nil {
 		ch.cancel()
 	}

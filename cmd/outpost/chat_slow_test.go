@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -128,6 +129,10 @@ func TestHoldBackByWhatWasTyped(t *testing.T) {
 		{"what is attic-box doing", true, false},
 		{"unload it please", true, false},
 		{"how is my task going", true, false},
+		{"What are my machines doing right now?", true, false},
+		{"which computer is free", true, false},
+		{"How does a washing machine work?", false, false},
+		{"I passed my machine learning exam", false, false},
 		{"translate good morning into French", false, true},
 		{"make a skill from this", false, true},
 	} {
@@ -292,5 +297,129 @@ func TestMoreToolsKeepsOnePromptStart(t *testing.T) {
 	}
 	if !strings.Contains(reqs[1].Messages[0].Content, "You can look at the cluster") {
 		t.Error("the tools came without their rules")
+	}
+}
+
+// On a slow node the answer is there, and the chat free, while the memory question still runs; the next message ends it.
+func TestSlowNodeAsksForAMemoryAfterTheAnswer(t *testing.T) {
+	c, send := slowChat(t, 18)
+	c.settings.MemorySuggestOff = false
+	old := autoTitleOff
+	autoTitleOff = false
+	t.Cleanup(func() { autoTitleOff = old })
+	var order []string // what the node was asked, in order; the fake node takes one request at a time
+	asked, release := make(chan struct{}, 9), make(chan struct{})
+	hold := func(s InferenceSpec) string {
+		if strings.Contains(s.Messages[len(s.Messages)-1].Content, "Known facts:") {
+			asked <- struct{}{}
+			<-release
+			order = append(order, "memory")
+			return "Keeps bees."
+		}
+		if last := s.Messages[len(s.Messages)-1].Content; strings.Contains(last, chatTitleAsk) {
+			order = append(order, "title")
+			return "Keeping bees"
+		}
+		if len(order) == 0 || order[len(order)-1] != "answer" { // an answer is several requests here: the fake calls a tool
+			order = append(order, "answer")
+		}
+		return ""
+	}
+	fakeInferHold.Store(&hold)
+	t.Cleanup(func() { fakeInferHold.Store(nil) })
+
+	id, _ := send("", "I keep bees") // returns once the chat is idle with its answer
+	<-asked
+	ch := c.getChat(id)
+	ch.mu.Lock()
+	first := ch.Messages[1]
+	ch.mu.Unlock()
+	if first.Text == "" || first.Suggest != "" || first.askLater != nil {
+		t.Fatalf("saved %+v", first)
+	}
+	c.mu.Lock()
+	held := c.reserved["n"]
+	c.mu.Unlock()
+	if held != 0 {
+		t.Error("the node is still held for the finished answer")
+	}
+
+	go func() { // let the node go on once the second message has ended the question
+		for n := 0; n < 3; time.Sleep(time.Millisecond) {
+			ch.mu.Lock()
+			n = len(ch.Messages)
+			ch.mu.Unlock()
+		}
+		close(release)
+	}()
+	send(id, "And I have six hives")
+	for i := 0; ; i++ {
+		ch.mu.Lock()
+		one, two, tries := ch.Messages[1].Suggest, ch.Messages[3].Suggest, ch.MemTries
+		ch.mu.Unlock()
+		if one != "" {
+			t.Fatalf("the ended question left %q", one)
+		}
+		if two != "" {
+			if tries != 1 {
+				t.Errorf("%d tries counted, want 1", tries)
+			}
+			break
+		}
+		if i > 3000 {
+			t.Fatal("no fact under the second answer")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i := 0; ; i++ {
+		ch.mu.Lock()
+		title := ch.Title
+		ch.mu.Unlock()
+		if title == "Keeping bees" {
+			break
+		}
+		if i > 3000 {
+			t.Fatalf("titled %q", title)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := strings.Join(order, " "); got != "answer memory answer memory title" {
+		t.Errorf("the node was asked: %s", got)
+	}
+}
+
+// A chat deleted, or a message replaced, while the question runs gets nothing.
+func TestMemoryQuestionOutlivedByItsChat(t *testing.T) {
+	c := chatController(t)
+	c.settings.MemorySuggestOff = false
+	start := func(id string) (*Chat, context.Context) {
+		ch := &Chat{ID: id, dir: c.chatsDir(), Messages: []ChatMsg{{ID: "u", Role: "user", Text: "q"}, {ID: "a", Role: "assistant", Text: "ok"}}}
+		c.chats[id] = ch
+		ctx, cancel := context.WithCancel(t.Context())
+		ch.cancelAsk = cancel
+		return ch, ctx
+	}
+	ch, ctx := start("chat_gone")
+	if c.askAfterAnswer(ctx, ch, "a", func(ctx context.Context) string {
+		c.removeChat(ch.ID)
+		if ctx.Err() == nil {
+			t.Error("deleting the chat did not end the question")
+		}
+		return "Keeps bees."
+	}) {
+		t.Error("a title would still be asked for the deleted chat")
+	}
+	if _, err := os.Stat(filepath.Join(c.chatsDir(), "chat_gone.json")); err == nil {
+		t.Error("the deleted chat came back")
+	}
+	ch, ctx = start("chat_edited")
+	c.askAfterAnswer(ctx, ch, "a", func(context.Context) string {
+		ch.mu.Lock()
+		ch.Messages = ch.Messages[:1]
+		ch.mu.Unlock()
+		return "Keeps bees."
+	})
+	if len(ch.Messages) != 1 || ch.Messages[0].Suggest != "" || ch.cancelAsk != nil {
+		t.Errorf("after: %+v", ch.Messages)
 	}
 }

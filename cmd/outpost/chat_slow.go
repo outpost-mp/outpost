@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"math"
 	"strings"
 )
@@ -89,13 +90,16 @@ func (c *Controller) chatSlowOn(chatID, node, model string) bool {
 // Words that are about the cluster tools. One of heldWords is enough; heldWeak count two or more together.
 var (
 	heldWords = []string{"node*", "gpu", "gpus", "vram", "cluster", "outpost", "unload", "gguf", "tok s", "tokens per second",
-		"task", "tasks", "model", "models", "ssh", "api", "server", "servers", "vm", "vms"}
+		"task", "tasks", "model", "models", "ssh", "api", "server", "servers", "vm", "vms",
+		// Not "machine" alone: a washing machine is no node.
+		"my machine*", "our machine*", "the machines", "these machines", "all machines", "which machine*", "what machines", "each machine", "every machine",
+		"my computers", "our computers", "the computers", "all computers", "which computer*", "what computers", "each computer", "every computer"}
 	heldWeak = []string{"load", "loaded", "speed", "fast", "faster", "slow", "memory", "status", "running", "build", "code", "project", "start", "run"}
 )
 
 // holdBack holds back the tools that nothing in typed (what the person wrote in this chat) is about.
 func (ct *clusterTools) holdBack(typed string) {
-	norm := bgNorm(typed)
+	norm := strings.ReplaceAll(bgNorm(typed), " machine learning ", " ")
 	ct.held = len(ct.names()) > 0 && bgHits(norm, heldWords) == 0 && bgHits(norm, heldWeak) < 2 && !ct.namesSomething(norm)
 	if st := ct.skills; st != nil {
 		st.held = len(st.loaded) == 0 && !st.about(typed)
@@ -253,4 +257,38 @@ func (c *Controller) typedInChat(chatID string) (typed string, opened bool) {
 		}
 	}
 	return b.String(), ch.MoreTools
+}
+
+// The question for a fact to remember (memory.go) follows an answer on the same node. A slow node takes 10 to 30
+// seconds over it, and the finished answer used to wait for that. There the answer is saved first and the question
+// asked afterwards; the person's next message ends it, so that they never wait for it. The node is not reserved for the
+// question (nor for the title), so other work can be sent there and wait behind it: reserving it would make that next
+// message wait, or go to a node that has not read this chat.
+
+// askAfterAnswer asks for the fact and puts it under the saved answer. It is false when the question was ended.
+func (c *Controller) askAfterAnswer(ctx context.Context, ch *Chat, msgID string, ask func(context.Context) string) bool {
+	fact := ask(ctx)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ctx.Err() != nil { // whoever ended it has already cleared or replaced cancelAsk
+		return false
+	}
+	ch.cancelAsk()
+	ch.cancelAsk = nil
+	if i := ch.msgIndex(msgID); fact != "" && i >= 0 && ch.Messages[i].Suggest == "" && c.memorySuggestOn() {
+		ch.Messages[i].Suggest = fact
+		ch.saveLocked()
+		taskLive.changed("chat_" + ch.ID)
+	}
+	return true
+}
+
+// stopAskLocked ends the memory question still running after the last answer; it does not count as one of the chat's
+// tries (maxMemoryTries). It is called with ch.mu held.
+func (ch *Chat) stopAskLocked() {
+	if ch.cancelAsk != nil {
+		ch.cancelAsk()
+		ch.cancelAsk = nil
+		ch.MemTries = max(ch.MemTries-1, 0)
+	}
 }

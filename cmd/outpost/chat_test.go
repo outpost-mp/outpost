@@ -8,11 +8,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+// fakeInferHold, when set, is called with each request before the fake node answers it, and may give the answer.
+var fakeInferHold atomic.Pointer[func(InferenceSpec) string]
 
 // fakeInferNode connects a websocket "node" that answers inference jobs with
 // streamed output: some reasoning, then the reply "echo: <last user message>".
@@ -63,6 +67,11 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			mu.Unlock()
 			last := spec.Messages[len(spec.Messages)-1].Content
 			reply := "echo: " + last
+			if f := fakeInferHold.Load(); f != nil {
+				if s := (*f)(spec); s != "" {
+					reply = s
+				}
+			}
 			if last == chatTitleAsk {
 				reply = "\"Greeting a stranger.\""
 			}
