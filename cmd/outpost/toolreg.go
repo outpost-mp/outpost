@@ -259,7 +259,7 @@ func (n *Node) hostToolBins() []string {
 	n.tools.mu.Lock()
 	defer n.tools.mu.Unlock()
 	var out []string
-	for _, t := range n.tools.list { // the last scan: a job does not wait for a new one
+	for _, t := range n.tools.list { // the last scan: a job starts none (it waits for one that is running)
 		if d := filepath.Dir(t.Path); !t.Managed && t.Path != "" && !slices.Contains(out, d) {
 			out = append(out, d)
 		}
