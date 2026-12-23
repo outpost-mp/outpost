@@ -174,7 +174,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if free := diskLeft(c.modelsStoreDir()); free > 0 && uint64(total-got)+uploadSpare > free {
 		if c.models[name] == nil {
-			os.RemoveAll(filepath.Join(c.modelsStoreDir(), name))
+			removeUploadDir(filepath.Join(c.modelsStoreDir(), name))
 		}
 		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("not enough disk space on the controller: need %s, have %s", humanBytes(total-got+uploadSpare), humanBytes(int64(diskFree(c.modelsStoreDir()))))})
 		return
@@ -294,6 +294,12 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	if have == f.Bytes {
 		if !isGGUFFile(part) {
 			os.Remove(part)
+			c.mu.Lock()
+			if len(m.Files) == 1 && c.models[name] == m { // nothing to go on with: do not leave "choose the same file again" in the library
+				delete(c.models, name)
+				removeUploadDir(dir)
+			}
+			c.mu.Unlock()
 			writeJSON(w, 400, map[string]string{"error": f.Path + " is not a GGUF model file (it does not start with GGUF)"})
 			return
 		}
@@ -318,6 +324,13 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	ready := c.finishUploadProgress(m, name)
 	writeJSON(w, 200, map[string]any{"have": have, "done": done, "ready": ready})
+}
+
+// removeUploadDir removes the folder of an upload that came to nothing. The folder may be older than the upload and hold
+// files somebody copied there by hand (model_found.go): then it stays, with them.
+func removeUploadDir(dir string) {
+	os.Remove(filepath.Join(dir, "model.json"))
+	os.Remove(dir) // fails, as it should, when anything is left in it
 }
 
 // upHasher is the running SHA-256 of one upload file; n is how many bytes it has seen.

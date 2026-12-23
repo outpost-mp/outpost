@@ -116,6 +116,25 @@ func TestUploadRejectsNonGGUF(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.modelsStoreDir(), "x", "x.gguf.part")); err == nil {
 		t.Fatal("rejected file left behind")
 	}
+	if _, err := os.Stat(filepath.Join(c.modelsStoreDir(), "x")); c.models["x"] != nil || err == nil {
+		t.Fatal("a refused upload must not stay in the library, asking for the same file again")
+	}
+	// a folder with a model somebody copied there by hand is left alone
+	mine := filepath.Join(c.modelsStoreDir(), "x", "mine.gguf")
+	os.MkdirAll(filepath.Dir(mine), 0o755)
+	os.WriteFile(mine, ggufBytes(20, 'x'), 0o600)
+	do(t, c.handleUploadStart, "POST", "/", "", "", `{"files":[{"name":"x.gguf","size":50}]}`)
+	if code, _ := do(t, c.handleUploadChunk, "PUT", "/?offset=0", "x", "0", strings.Repeat("a", 50)); code != 400 || c.models["x"] != nil {
+		t.Fatalf("refused upload into an existing folder: %d", code)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatal("a refused upload deleted a file it did not bring")
+	}
+	// with more files the good ones stay, so the person can go on
+	do(t, c.handleUploadStart, "POST", "/", "", "", `{"files":[{"name":"y-00001-of-00002.gguf","size":50},{"name":"y-00002-of-00002.gguf","size":50}]}`)
+	if code, _ := do(t, c.handleUploadChunk, "PUT", "/?offset=0", "y", "1", strings.Repeat("a", 50)); code != 400 || c.models["y"] == nil {
+		t.Fatalf("one bad part of two: %d, kept: %v", code, c.models["y"] != nil)
+	}
 }
 
 // rangeServer serves files like a real host: Range requests, optional redirect from /go.

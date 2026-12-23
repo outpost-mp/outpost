@@ -1,25 +1,39 @@
-"""Puts the rig's settings back after a script failed half way (run_all.sh calls this), so the scripts after it are not
-judged on what the failed one left: commands off on the only node, another product name, a mirror for model downloads.
+"""Puts the rig's settings back after each script (run_all.sh calls this), so the scripts after it are not judged on what
+it left: commands off on the only node, another product name, a mirror for model downloads, model copies freed.
 
     python3 testing/e2e/rigreset.py save      right after the rig is up
-    python3 testing/e2e/rigreset.py restore   after a failed script
+    python3 testing/e2e/rigreset.py restore   after each script
 
-Only settings that scripts change and that others depend on; chats, tasks and users a script made stay."""
-import http.cookiejar, json, os, ssl, sys, urllib.request
+Settings that scripts change and that others depend on, and what a script added and others would trip over: saved servers
+and APIs (each adds tools to every chat, and the test model reads little), connectors, models, model folders and memories.
+Chats, tasks and users a script made stay."""
+import http.cookiejar, json, os, ssl, sys, urllib.parse, urllib.request
 
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 FILE = E + "settings-at-start.json"
 SETTINGS = ["instance_name", "instance_accent", "keep_calls", "model_source", "own_net", "auto_order", "agent_mode", "auto_free",
-            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache"]
+            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache", "keep_model_copies", "idle_unload", "wake_for_work", "github_auto_install"]
 NODE = {"exec_enabled": False, "open_exec": False, "idle_unload": ""}
+# list address -> where the items are in the answer, their id, and the address that deletes one
+ADDED = {"/api/ssh-servers": ("", "id", "/api/ssh-servers/"), "/api/http-apis": ("", "id", "/api/http-apis/"),
+         "/api/connectors": ("", "id", "/api/connectors/"), "/api/memory": ("memories", "id", "/api/memory/"),
+         "/api/model-shares": ("shares", "id", "/api/model-shares?id="), "/api/models": ("models", "name", "/api/models/")}
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 
-def call(path, body=None):
-    r = urllib.request.Request(U + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"})
+def call(path, body=None, method=None):
+    r = urllib.request.Request(U + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"}, method=method)
     with op.open(r, timeout=30) as f:
         return json.loads(f.read() or b"null")
+
+
+def items():
+    out = {}
+    for path, (key, ident, _) in ADDED.items():
+        got = call(path)
+        out[path] = [x[ident] for x in (got.get(key) if isinstance(got, dict) else got) or []]
+    return out
 
 
 def now():
@@ -27,7 +41,7 @@ def now():
     with open(E + "node/node.json") as f:
         nid = json.load(f)["node_id"]
     n = next(n for n in call("/api/state")["nodes"] if n["id"] == nid)
-    return {"settings": {k: s[k] for k in SETTINGS if k in s}, "placement": call("/api/placement")["mode"], "node_id": nid,
+    return {"items": items(), "settings": {k: s[k] for k in SETTINGS if k in s}, "placement": call("/api/placement")["mode"], "node_id": nid,
             "node": {**{k: n.get(k) or v for k, v in NODE.items()},
                      "model_control": "manual" if n.get("chat_switch") is False and n.get("task_models") is False else "auto"}}
 
@@ -49,3 +63,11 @@ else:
                     call(path, {k: a[k]})
                 except urllib.error.HTTPError as e:
                     print(f"rigreset: {k} refused: {e.code} {e.read().decode()[:200]}")
+    for path, ids in have["items"].items():
+        for i in ids:
+            if i not in want["items"][path]:
+                print(f"rigreset: removed {ADDED[path][2]}{i}")
+                try:
+                    call(ADDED[path][2] + urllib.parse.quote(i), method="DELETE")
+                except urllib.error.HTTPError as e:
+                    print(f"rigreset: {i} not removed: {e.code} {e.read().decode()[:200]}")

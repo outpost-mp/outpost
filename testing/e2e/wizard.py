@@ -229,7 +229,7 @@ async def main():
             await ctx.request.delete(U + "/api/models/wiz-share-model")
             await ctx.request.post(U + "/api/backup/schedule", data=json.dumps({"enabled": False, "dir": ""}), headers={"content-type": "application/json"})
             await ctx.request.post(U + "/api/settings", data=json.dumps({"idle_unload": "", "wake_for_work": False, "chat_web_search": False, "chat_search_with": "", "notify": {"webhook_url": ""}}), headers={"content-type": "application/json"})
-            await ctx.request.post(U + "/api/settings", data=json.dumps({"instance_name": "", "instance_accent": "", "github_auto_install": False}), headers={"content-type": "application/json"})
+            await ctx.request.post(U + "/api/settings", data=json.dumps({"instance_name": "", "instance_accent": "", "github_auto_install": False, "keep_model_copies": True}), headers={"content-type": "application/json"})
             await ctx.close()
             print("ok", scheme)
         await b.close()

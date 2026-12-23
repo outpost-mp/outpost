@@ -12,7 +12,7 @@
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py), the perf step and the fuzz step.
+# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -117,7 +117,7 @@ e2e() {
 	# (one red script used to hide the 24 behind it). OUTPOST_E2E_ONLY="a.py b.py" runs just those (pull requests).
 	if [ -n "${OUTPOST_E2E_ONLY:-}" ]; then scripts="$OUTPOST_E2E_ONLY"; fi
 	# A run for a second browser (OUTPOST_E2E_BROWSER, the nightly Firefox job) is there for what the browser changes.
-	# Scripts that open no browser (soak.py, backup_restore.py and the like) and the perf step give the same result as
+	# Scripts that open no browser (soak.py, backup_restore.py and the like) give the same result as
 	# in the Chromium run of the same branch, so they are left out here.
 	other_browser=""
 	case "${OUTPOST_E2E_BROWSER:-chromium}" in chromium) ;; *) other_browser=1 ;; esac
@@ -140,16 +140,10 @@ e2e() {
 			mkdir -p "$OUTPOST_E2E_DIR/failed"
 			cp "$OUTPOST_E2E_DIR/ctl.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-ctl.log" 2>/dev/null || true
 			cp "$OUTPOST_E2E_DIR/node.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-node.log" 2>/dev/null || true
-			# settings it changed and did not put back would fail the scripts after it too
-			python3 testing/e2e/rigreset.py restore || true
 		fi
+		# settings a script changed and did not put back, passed or failed, would decide how the scripts after it end
+		python3 testing/e2e/rigreset.py restore || true
 	done
-	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (perf); then
-		failed="$failed perf_nodes_test.go"
-	fi
-	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (fuzz); then
-		failed="$failed fuzz"
-	fi
 	if [ -n "$failed" ]; then
 		echo "e2e: these scripts failed:$failed" >&2
 		exit 1

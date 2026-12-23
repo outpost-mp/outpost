@@ -60,6 +60,8 @@ async def main():
             open(tmp + "/bad.gguf", "wb").write(b"not a model" * 100)
             await pg.set_input_files("#up-files", tmp + "/bad.gguf"); await pg.click("#up-start")
             await pg.wait_for_selector("#up-status >> text=not a GGUF", timeout=20000)
+            names = [m["name"] for m in (await pg.evaluate("fetch('/api/models').then(r => r.json())"))["models"]]
+            assert "bad" not in names, "a refused file must not stay in the library"
             # From a web address
             await pg.click("#madd-t-url")
             assert not await pg.locator("#up-status").is_visible(), "one way at a time"

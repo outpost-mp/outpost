@@ -47,10 +47,11 @@ async function send(path, opts = {}) {
   catch (e) { if (e.name === 'AbortError') throw e; throw new Error(NO_ANSWER); }
 }
 async function api(path, opts = {}) {
+  const at = signIns;
   const r = await send(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   let body = null;
   try { body = await r.json(); } catch (e) {}
-  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error(SIGNED_OUT); }
+  if (r.status === 401 && path !== '/api/login') { if (at === signIns) showLogin(); throw new Error(SIGNED_OUT); }
   if (!r.ok) throw Object.assign(new Error(failText(r, body)), { body, status: r.status });
   return body;
 }
@@ -250,13 +251,18 @@ const nodeName = (n) => n.name || (n.hello && n.hello.hostname) || n.id;
 const nodeById = (id) => state && state.nodes.find((n) => n.id === id);
 
 // ---------- auth + routing ----------
+// signIns counts how often the app was shown. What was asked before a sign-in may be answered after it: that late "not
+// signed in" must not put the sign-in page back over the app.
+let signIns = 0;
 function showLogin() {
+  const at = signIns;
   clearInterval(stateTimer); stateTimer = null; stopStateStream();
   $('app').classList.add('hidden');
   // Before any password exists the same page offers first-run setup instead of sign-in.
   const inv = location.hash.match(/^#\/invite\/(\w+)/);
   if (inv) { showInvite(inv[1]); return; }
   fetch('/api/setup', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ needed: false })).then((st) => {
+    if (at !== signIns) return;
     $('login-name-row').classList.toggle('hidden', !st.multi); // the name is asked only once there is more than one user
     $('invite').classList.add('hidden');
     $('setup').classList.toggle('hidden', !st.needed); $('login').classList.toggle('hidden', !!st.needed);
@@ -265,6 +271,7 @@ function showLogin() {
   });
 }
 function showApp() {
+  signIns++;
   if (/^#\/invite\//.test(location.hash)) history.replaceState(null, '', '#/');
   loadMe();
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
