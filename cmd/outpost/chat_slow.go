@@ -176,7 +176,7 @@ func (ct *clusterTools) heldTools() []agentTool {
 	var out []agentTool
 	if ct.held {
 		for _, n := range ct.names() {
-			out = append(out, clusterToolDefs[n])
+			out = append(out, ct.def(n))
 		}
 	}
 	if ct.skills.isHeld() {
@@ -291,4 +291,54 @@ func (ch *Chat) stopAskLocked() {
 		ch.cancelAsk = nil
 		ch.MemTries = max(ch.MemTries-1, 0)
 	}
+}
+
+// clusterSystemShort and clusterShortDefs say the same as clusterSystem and clusterToolDefs in under half the tokens.
+// A question about the cluster cannot do without these tools, so on a slow node their length is most of the wait. A
+// 4B model picked as well from them as from the long ones (docs/roadmap/short-chats-on-slow-nodes.md); models on
+// faster nodes keep the long ones, which were tuned on more models. The tools themselves take the same arguments:
+// what is left out here (a mixture of experts the library does not know) still works when a model sends it.
+const clusterSystemShort = "\n\nYou can look at the cluster and change it with the tools. Call one only when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something; answer everything else directly. " +
+	"To load, switch or unload, call load_model or unload_model at once with the names as the person wrote them: the app checks them and asks the person to confirm. Say in one line what you are about to do first. " +
+	"For how fast or how well a model would run or fit somewhere, call estimate_speed at once; never give a speed from memory. Never claim a change you did not get a result for, and never invent a node or model name. If the person said no, do not try again."
+
+var clusterShortDefs = map[string]agentTool{
+	"cluster_status": {Name: "cluster_status", Description: "The nodes online, the model each has loaded, whether it is busy, and how many tasks run or wait.", Params: objSchema(nil, map[string]any{})},
+	"list_models":    {Name: "list_models", Description: "The models that can be loaded, with their size.", Params: objSchema(nil, map[string]any{})},
+	"list_tasks": {Name: "list_tasks", Description: "The person's recent tasks: id, title, status.",
+		Params: objSchema(nil, map[string]any{"limit": map[string]any{"type": "integer"}})},
+	"task_status": {Name: "task_status", Description: "How one task is going: plan, progress, test results.",
+		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("id from list_tasks")})},
+	"task_files": {Name: "task_files", Description: "A task's files, or with path the text of one.",
+		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("id from list_tasks"), "path": map[string]any{"type": "string"}})},
+	"estimate_speed": {Name: "estimate_speed", Description: "How fast a model would run on a node or on other hardware, and whether it fits.",
+		Params: objSchema(nil, map[string]any{
+			"model":         str("the model's name as written; leave out when only its size is given"),
+			"node":          str("a cluster node's name, never a graphics card's"),
+			"bandwidth_gbs": map[string]any{"type": "number", "description": "memory bandwidth in GB/s of hardware that is not a node"},
+			"memory_gb":     map[string]any{"type": "number", "description": "memory of that hardware"},
+			"size_gb":       map[string]any{"type": "number", "description": "file size, only if the person gave it"},
+		})},
+	actStartTask: {Name: actStartTask, Description: "Starts a coding task: building or changing code. The person confirms.",
+		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("the whole request, understandable on its own")})},
+	actLoadModel: {Name: actLoadModel, Description: "Loads or switches the model on a node; any part of a model's name will do. The person confirms.",
+		Params: objSchema([]string{"model", "node"}, map[string]any{"model": map[string]any{"type": "string"}, "node": map[string]any{"type": "string"}})},
+	actUnload: {Name: actUnload, Description: "Unloads a node's model to free its memory. The person confirms.",
+		Params: objSchema([]string{"node"}, map[string]any{"node": map[string]any{"type": "string"}})},
+}
+
+// def is the definition of a cluster tool, the short one on a slow node where there is one.
+func (ct *clusterTools) def(name string) agentTool {
+	if d, ok := clusterShortDefs[name]; ok && ct.short {
+		return d
+	}
+	return clusterToolDefs[name]
+}
+
+// rules is the cluster tools' part of the system message.
+func (ct *clusterTools) rules() string {
+	if ct.short {
+		return clusterSystemShort
+	}
+	return clusterSystem
 }

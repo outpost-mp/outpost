@@ -1132,6 +1132,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 				ct.recall = c.newRecallTools(ct.uid, chatID) // recall.go: only when the person turned it on, and only for their own turn
 				ct.ssh = ct.admin && pj == nil               // ssh_chat.go: an admin's own turn in a plain chat
 			}
+			ct.short = slow
 			if slow {
 				if typed, opened := c.typedInChat(chatID); !opened {
 					ct.holdBack(typed)
