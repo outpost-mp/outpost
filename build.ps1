@@ -16,13 +16,14 @@ linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64.
 
 .PARAMETER OutDir
 Where the binaries go, in OutDir\bin. Default: ..\dist\outpost-<version>
+A relative path is taken from the repository folder.
 
 .PARAMETER Version
 Stamp this version (1.2.3) into the binaries instead of the base version in cmd/outpost/proto.go.
 cmd/outpost/proto.go is restored afterwards. Same as setting OUTPOST_VERSION.
 
 .PARAMETER Zip
-Also write outpost-<version>.zip next to OutDir (uses Compress-Archive).
+Also write outpost-<version>.zip into OutDir (uses Compress-Archive).
 
 .EXAMPLE
 .\build.ps1

@@ -30,7 +30,7 @@ import (
 
 const (
 	inlineMax       = 1 << 20  // files above this move as blobs (see node_artifacts.go)
-	collectCap      = 64 << 20 // total inline-collected bytes per job
+	collectCap      = 22 << 20 // inline-collected bytes per job: as base64 they must fit the controller's 32 MiB message limit
 	tailMax         = 64 << 10
 	workspaceTTL    = 30 * time.Minute
 	disconnectGrace = 60 * time.Second

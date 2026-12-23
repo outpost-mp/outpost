@@ -292,6 +292,7 @@ type fetchState struct {
 	chunk  int64
 	n      int
 	hashes []string // chunk hashes from a peer (untrusted; the final hash is the authority)
+	listBy string   // the peer that sent hashes
 
 	mu       sync.Mutex
 	pending  []int
@@ -303,6 +304,7 @@ type fetchState struct {
 	reported int64
 	by       map[int]string // chunk -> peer that served it
 	bad      map[string]bool
+	suspect  map[string]bool // sent a chunk that does not match another peer's hash list: bad only if that list proves right
 	f        *os.File
 	log      *os.File
 }
@@ -312,7 +314,7 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 	if req.SHA256 == "" || req.Size <= 0 || len(req.Peers) == 0 {
 		return Result{}, errors.New("transfer: need a SHA-256, a size and at least one peer")
 	}
-	st := &fetchState{req: req, chunk: req.Chunk, attempts: map[int]int{}, done: map[int]bool{}, by: map[int]string{}, bad: map[string]bool{}}
+	st := &fetchState{req: req, chunk: req.Chunk, attempts: map[int]int{}, done: map[int]bool{}, by: map[int]string{}, bad: map[string]bool{}, suspect: map[string]bool{}}
 	if st.chunk <= 0 {
 		st.chunk = ChunkSize
 	}
@@ -344,6 +346,7 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 			st.pending = append(st.pending, i)
 		}
 	}
+	resumed := len(st.done) > 0
 	clients := make([]*http.Client, len(req.Peers))
 	for i, p := range req.Peers {
 		clients[i] = &http.Client{Transport: &http.Transport{TLSClientConfig: PinTLS(p.Fingerprint), DisableKeepAlives: false}}
@@ -369,12 +372,21 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 		os.Remove(part)
 		os.Remove(part + ".done")
 		st.mu.Lock()
-		for _, p := range st.by { // without chunk hashes we cannot tell who sent the bad bytes
-			st.bad[p] = true
+		if st.hashes != nil && !resumed {
+			st.bad[st.listBy] = true // every chunk matched the list, so the list is what is wrong
+		} else {
+			for _, p := range st.by { // we cannot tell who sent the bad bytes
+				st.bad[p] = true
+			}
 		}
 		st.mu.Unlock()
 		return st.result(), ErrHashMismatch
 	}
+	st.mu.Lock()
+	for p := range st.suspect { // the whole file is right, so the hash list was too
+		st.bad[p] = true
+	}
+	st.mu.Unlock()
 	f.Close()
 	lg.Close()
 	if err := os.Rename(part, req.Dest); err != nil {
@@ -433,6 +445,7 @@ func (s *fetchState) chunkHashes(ctx context.Context, clients []*http.Client) []
 		resp.Body.Close()
 		cancel()
 		if resp.StatusCode == 200 && err == nil && cl.Size == s.req.Size && cl.Chunk == s.chunk && len(cl.Hashes) == s.n {
+			s.listBy = p.Name
 			return cl.Hashes
 		}
 	}
@@ -517,7 +530,11 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 				var be badData
 				if errors.As(err, &be) {
 					s.mu.Lock()
-					s.bad[p.Name] = true
+					if p.Name == s.listBy {
+						s.bad[p.Name] = true // it contradicts its own list
+					} else {
+						s.suspect[p.Name] = true
+					}
 					s.mu.Unlock()
 					break // never ask a peer that sent bad data again
 				}
@@ -549,6 +566,23 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 	return nil
 }
 
+// stallLimit is how long a peer may send nothing before its chunk is asked for again.
+var stallLimit = time.Minute
+
+// stallReader pushes the stall timer back whenever bytes arrive.
+type stallReader struct {
+	r io.Reader
+	t *time.Timer
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.t.Reset(stallLimit)
+	}
+	return n, err
+}
+
 type badData struct{ msg string }
 
 func (b badData) Error() string { return b.msg }
@@ -556,6 +590,11 @@ func (b badData) Error() string { return b.msg }
 func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int) error {
 	off := int64(i) * s.chunk
 	length := min(s.chunk, s.req.Size-off)
+	// A peer that stops sending (suspended, or stuck on its disk) would hold this chunk for ever.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stall := time.AfterFunc(stallLimit, cancel)
+	defer stall.Stop()
 	r, err := s.newReq(ctx, p, "/v1/file/"+s.req.ID)
 	if err != nil {
 		return err
@@ -575,7 +614,7 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 		h = sha256.New()
 		w = io.MultiWriter(w, h)
 	}
-	n, err := io.Copy(w, io.LimitReader(resp.Body, length))
+	n, err := io.Copy(w, &stallReader{r: io.LimitReader(resp.Body, length), t: stall})
 	if err != nil {
 		return err
 	}

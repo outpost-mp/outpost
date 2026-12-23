@@ -3,11 +3,14 @@ package main
 // Node API: join, WebSocket hub, message handling, offline sweeper. Split out of controller.go.
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -43,8 +46,33 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 	c.nodes[n.ID] = n
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	// The node keeps its key and its code is spent, so the answer waits until the key is on this disk too:
+	// otherwise a full disk or a crash right now would leave a node that nobody knows after a restart.
+	c.files.flush()
+	if err := c.nodeKeySaved(n); err != nil {
+		c.mu.Lock()
+		delete(c.nodes, n.ID)
+		c.tokens[req.Secret] = exp // the code can be used again
+		delete(c.usedTok, tokenID(req.Secret))
+		c.mu.Unlock()
+		log.Printf("node %s could not join: %v", req.Hostname, err)
+		writeJSON(w, 500, ErrInfo{Code: "not_saved", Message: "the controller could not save the new node: " + err.Error() + ". Free some space on its disk and join again with the same code"})
+		return
+	}
 	log.Printf("node %s (%s) joined from %s", n.ID, req.Hostname, r.RemoteAddr)
 	writeJSON(w, 200, JoinResponse{NodeID: n.ID, NodeKey: key})
+}
+
+// nodeKeySaved reports whether the node list on disk has this node's key.
+func (c *Controller) nodeKeySaved(n *NodeRec) error {
+	b, err := os.ReadFile(c.nodesPath())
+	if err != nil {
+		return errors.New(explainErr(err))
+	}
+	if !bytes.Contains(b, []byte(n.KeyHash)) {
+		return errors.New("its disk did not take the node list")
+	}
+	return nil
 }
 
 func (c *Controller) nodeFromBearer(r *http.Request) *NodeRec {
@@ -150,6 +178,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
+	if trialNote != "" && !c.updateNoteDueLocked(n.ID, time.Now()) {
+		trialNote = ""
+	}
 	away := c.awayLocked(n.ID, &hello, n.AsleepSince != nil, time.Now())
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
 	// From here others can find the connection and send on it (the pool keeper, a settings broadcast, a
@@ -222,7 +253,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		case planned:
 			reason = dropPlanned
 		}
-		if c.nodes[n.ID] == n { // not one that was just removed
+		removed := c.nodes[n.ID] != n
+		if !removed {
 			w := c.whyLocked(n.ID)
 			w.drops[reason]++
 			if drop.reason != dropReplaced { // a replaced connection is noticed late: a newer drop may have been noted already
@@ -233,6 +265,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.mu.Unlock()
+		if removed { // its history was deleted with it
+			log.Printf("node %s disconnected after it was removed", name)
+			return
+		}
 		if asleep {
 			log.Printf("node %s closed its connection to go to sleep", name)
 			return
@@ -294,6 +330,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.nodes[nodeID] == nil {
+		return // removed in the web UI: its connection stays open for a moment, and must not bring its records back
+	}
 	c.lastSeen[nodeID] = time.Now()
 	if nodeBodyTooBig(env.Type, env.Body) {
 		log.Printf("node %s: ignoring a %s of %d bytes", nodeID, env.Type, len(env.Body))
@@ -388,6 +427,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if j == nil || j.NodeID != nodeID {
 			return // only the node a job was sent to may report on it
 		}
+		switch res.Status {
+		case "succeeded", "failed", "cancelled", "timed_out":
+		default: // a job that has ended must not count as running for good
+			res.Status = "failed"
+		}
 		j.Result = &res
 		if j.Kind == "exec" {
 			var eo ExecOutput
@@ -435,7 +479,9 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 				log.Printf("node %s update %s: %s %s", nodeInLog(name, nodeID), us.Version, us.State, us.Error)
 				if us.State == "failed" {
 					c.recordNodeEvent(nodeID, "update_failed", "Update to "+us.Version+" failed", us.Error)
-					go c.deliverNotification("update_failed", "Update failed", fmt.Sprintf("%s could not switch to v%s: %s", name, us.Version, firstNonEmpty(us.Error, "no reason given")), "")
+					if c.updateNoteDueLocked(nodeID, time.Now()) {
+						go c.deliverNotification("update_failed", "Update failed", fmt.Sprintf("%s could not switch to v%s: %s", name, us.Version, firstNonEmpty(us.Error, "no reason given")), "")
+					}
 				}
 			}
 		}
@@ -543,6 +589,22 @@ func (c *Controller) sweepOnce(now time.Time) {
 		}
 	}
 	c.mu.Unlock()
+}
+
+// updateNoteEvery is the least time between two "update failed" notifications about one node. The node's history
+// lists every failure; a node that fails, reports and reconnects in a loop must not fill the owner's phone.
+const updateNoteEvery = 10 * time.Minute
+
+// updateNoteDueLocked says whether a failed update of this node may be notified now, and notes that it was. c.mu held.
+func (c *Controller) updateNoteDueLocked(id string, now time.Time) bool {
+	if t, ok := c.updateTold[id]; ok && now.Sub(t) < updateNoteEvery {
+		return false
+	}
+	if c.updateTold == nil {
+		c.updateTold = map[string]time.Time{}
+	}
+	c.updateTold[id] = now
+	return true
 }
 
 // trialFailedLocked records that a node tried an update, could not connect on

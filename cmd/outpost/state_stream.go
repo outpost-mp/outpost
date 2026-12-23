@@ -109,24 +109,27 @@ func (p *stateParts) sentAll(sent stateSent) {
 // subscribe returns a channel of payloads, starting with a full one.
 func (h *stateHub) subscribe(c *Controller, u *User) (chan []byte, func()) {
 	ch := make(chan []byte, 2)
+	// h.last is kept up to date only while the person has a tab open. Without one it can be hours old, or
+	// from before their role changed, so it is built again.
 	h.mu.Lock()
-	start := !h.on
-	h.on = true
-	last := h.last[u.ID]
+	last := h.currentLocked(u.ID)
 	h.mu.Unlock()
-	if start || last == nil {
+	if last == nil {
 		last = c.stateParts(u)
 	}
 	h.mu.Lock()
+	start := !h.on // decided in the same step that adds the tab: run stops when it sees no tabs
+	h.on = true
 	if h.subs == nil {
 		h.subs = map[chan []byte]*stateSub{}
 	}
 	if h.last == nil {
 		h.last = map[string]*stateParts{}
 	}
-	if h.last[u.ID] == nil {
-		h.last[u.ID] = last
+	if cur := h.currentLocked(u.ID); cur != nil {
+		last = cur // another tab of theirs opened meanwhile: both are diffed against the same payload
 	}
+	h.last[u.ID] = last
 	// The tab starts from what it is sent here; later payloads are diffed against it.
 	sent := stateSent{}
 	last.sentAll(sent)
@@ -140,6 +143,27 @@ func (h *stateHub) subscribe(c *Controller, u *User) (chan []byte, func()) {
 		h.mu.Lock()
 		delete(h.subs, ch)
 		h.mu.Unlock()
+	}
+}
+
+// currentLocked is the last payload built for a person who has a tab open now, else nil. h.mu held.
+func (h *stateHub) currentLocked(user string) *stateParts {
+	for _, s := range h.subs {
+		if s.user.ID == user {
+			return h.last[user]
+		}
+	}
+	return nil
+}
+
+// closeAll ends every tab's stream. A stream never ends by itself, so on shutdown each open tab would
+// otherwise hold the controller for the whole shutdownGrace; the browser connects again on its own.
+func (h *stateHub) closeAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		close(ch)
+		delete(h.subs, ch)
 	}
 }
 

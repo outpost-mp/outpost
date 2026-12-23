@@ -248,6 +248,15 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 		var mu sync.Mutex
 		var files []got
 		var wg sync.WaitGroup
+		folder := map[string]string{} // node id -> its folder in the zip: two nodes can have the same name
+		used := map[string]bool{}
+		for _, id := range online {
+			f := safeName(names[id])
+			if used[f] {
+				f += "-" + id
+			}
+			used[f], folder[id] = true, f
+		}
 		for _, id := range online {
 			var srcs []string
 			if opt.NodeLogs {
@@ -271,7 +280,7 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 						}
 					}
 					mu.Lock()
-					files = append(files, got{"nodes/" + safeName(names[id]) + "/" + src + ".log", []byte(text)})
+					files = append(files, got{"nodes/" + folder[id] + "/" + src + ".log", []byte(text)})
 					mu.Unlock()
 				}(id, src)
 			}
