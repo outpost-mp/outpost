@@ -39,13 +39,13 @@ func pdfStream(dict, s string) string {
 func TestPDFTextPlacement(t *testing.T) {
 	const helv = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> " +
 		"/C << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> " +
-		"/W << /Type /Font /Subtype /TrueType /BaseFont /Wide /Encoding /WinAnsiEncoding /FirstChar 97 /LastChar 98 /Widths [2000 100] >> " +
+		"/W << /Type /Font /Subtype /TrueType /BaseFont /Wide /Encoding /WinAnsiEncoding /FirstChar 97 /LastChar 98 /Widths [2000 100] /FontDescriptor << /MissingWidth 3000 >> >> " +
 		"/T << /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 97 /LastChar 98 /Widths [200 10] /Encoding /WinAnsiEncoding >> " +
 		"/U << /Type /Font /Subtype /Type0 /Encoding /Identity-H /BaseFont /Uni /ToUnicode 5 0 R /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /DW 500 /W [1 [2000] 2 3 100] >>] >> " +
 		"/G << /Type /Font /Subtype /Type1 /BaseFont /Made /ToUnicode 8 0 R /FirstChar 1 /LastChar 1 /Widths [600] /Encoding << /Type /Encoding /Differences [0 /g0 /g1 /g2 /g3 /g4 65 /A /B] >> >> >>"
 	cmap := pdfStream("", "begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0001> <0004> <0061> endbfrange endcmap")
 	made := pdfStream("", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange "+
-		"2 beginbfchar <01> <0048> <02><00660069> endbfchar 2 beginbfrange <03> <04> [<0074> <D83DDE00>] <05> <06> <0078> endbfrange endcmap end end")
+		"2 beginbfchar <01> <0048> <02><00660069> <07> <78> endbfchar 2 beginbfrange <03> <04> [<0074> <D83DDE00>] <05> <06> <0078> endbfrange endcmap end end")
 	form := func(res, s string) string {
 		return pdfStream("/Type /XObject /Subtype /Form /Matrix [1 0 0 1 0 -100] "+res, s)
 	}
@@ -70,17 +70,26 @@ func TestPDFTextPlacement(t *testing.T) {
 		"the font's own widths":    {"BT /W 10 Tf 72 700 Td (a) Tj 20 0 Td (b) Tj 4 0 Td (b) Tj ET", "ab b"},
 		"a drawn font":             {"BT /T 10 Tf 72 700 Td (a) Tj 20 0 Td (b) Tj 4 0 Td (b) Tj ET", "ab b"},
 		"two-byte codes":           {"BT /U 10 Tf 72 700 Td <0001> Tj 20 0 Td <00020003> Tj 2 0 Td <0004> Tj 8 0 Td <0001> Tj ET", "abcd a"},
-		"made-up glyph names":      {"BT /G 10 Tf 72 700 Td <0102030405064142> Tj ET", "Hfit😀xyAB"},
+		"made-up glyph names":      {"BT /G 10 Tf 72 700 Td <010203040506074142> Tj ET", "Hfit😀xyxAB"},
 		"text given beside it":     {"BT /F1 10 Tf 72 700 Td (2026) Tj /Span << /ActualText (-) >> BDC (??) Tj (?) Tj EMC (11) Tj /P << /MCID 1 >> BDC /X BMC (!) Tj EMC EMC EMC (x) Tj ET", "2026-11!x"},
+		"marks inside such text":   {"BT /F1 10 Tf 72 700 Td /Span << /ActualText (-) >> BDC /X BMC (?) Tj EMC (?) Tj EMC (11) Tj ET", "-11"},
+		"a turned page":            {"q 0 1 -1 0 500 0 cm BT /F1 12 Tf 72 100 Td (one) Tj 40 0 Td (two) Tj -40 -14 Td (next) Tj ET Q", "one\ttwo\nnext"},
+		"a moved, enlarged part":   {"q 2 0 0 2 10 5 cm BT /F1 6 Tf 30 300 Td (a) Tj 3.4 0 Td (b) Tj 5.3 0 Td (c) Tj ET Q BT /F1 12 Tf 97 605 Td (d) Tj ET", "ab c d"},
+		"Td after Tm":              {"BT /F1 12 Tf 1 0 0 1 72 700 Tm (a) Tj 10 0 Td (b) Tj ET", "a b"},
+		"set far above the line":   {"BT /F1 12 Tf 72 700 Td (x) Tj 8 Ts (y) Tj ET", "x\ny"},
+		"spacing set by a quote":   {`BT /F1 12 Tf 14 TL 72 700 Td (a) Tj 20 0 (b c) " 36.7 0 Td (d) Tj ET`, "a\nb cd"},
+		"width of a range":         {"BT /U 10 Tf 72 700 Td <00020003> Tj 6 0 Td <0004> Tj ET", "bc d"},
+		"width of the others":      {"BT /W 10 Tf 72 700 Td (z) Tj 34 0 Td (b) Tj ET", "z b"},
+		"a code without a letter":  {"BT /U 10 Tf 72 700 Td <00010009> Tj ET", "a\ufffd"},
 		"turned text":              {"BT /F1 12 Tf 72 700 Td (up) Tj 0 1 -1 0 85 700 Tm (side) Tj ET", "up\nside"},
 		"large by the matrix":      {"BT /F1 1 Tf 12 0 0 12 72 700 Tm (a) Tj 0 -1.2 Td (b) Tj ET", "a\nb"},
 		"font restored by Q":       {"BT /F1 12 Tf ET q BT /U 12 Tf ET Q BT 72 700 Td (ab) Tj ET", "ab"},
-		"a form":                   {"BT /F1 12 Tf 72 700 Td (page) Tj ET /X1 Do BT /F1 12 Tf 72 500 Td (end) Tj ET", "page\nform\nend"},
+		"a form":                   {"BT /F1 12 Tf 72 600 Td (page) Tj ET /X1 Do BT /F1 12 Tf 72 500 Td (end) Tj ET", "page a\nend"},
 		"a form that draws itself": {"/X2 Do BT /F1 12 Tf 72 700 Td (end) Tj ET", strings.Repeat("again\n", pdfMaxFormDepth) + "end"},
 		"missing operands":         {"BT /F1 12 Tf 72 700 Td (a) Tj Td Tm Tf Tj TJ Tc Do ET Q Q BT /F1 12 Tf 72 600 Td (b) Tj ET", "a\nb"},
 		"an unknown font":          {"BT /Nope 12 Tf 72 700 Td (still) Tj ET", "still"},
 	} {
-		data := pdfWith(c.content, helv+" /XObject << /X1 6 0 R /X2 7 0 R >>", cmap, form("", "BT /F1 12 Tf 72 700 Td (form) Tj ET"),
+		data := pdfWith(c.content, helv+" /XObject << /X1 6 0 R /X2 7 0 R >>", cmap, form("", "BT /U 12 Tf 102 700 Td <0001> Tj ET"),
 			form("/Resources << /XObject << /X2 7 0 R >> "+helv+" >>", "BT /F1 12 Tf 72 700 Td (again) Tj ET /X2 Do"), made)
 		text, pages, err := pdfText(data)
 		if want := "\n[page 1]\n" + c.want + "\n"; err != nil || pages != 1 || text != want {
