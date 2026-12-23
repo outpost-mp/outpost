@@ -53,11 +53,15 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	}
 	if !*noStdin && cliStdinPiped() {
 		// A pipe that nobody closes (some terminals and scripts) would wait forever without a word.
+		hinted := make(chan struct{})
 		hint := time.AfterFunc(cliStdinHint, func() {
+			defer close(hinted)
 			fmt.Fprintln(errOut, "waiting for piped input to end (use --no-stdin if there is none)...")
 		})
 		b, err := io.ReadAll(io.LimitReader(cliStdin, cliMaxStdin+1))
-		hint.Stop()
+		if !hint.Stop() {
+			<-hinted // errOut is written by one goroutine at a time
+		}
 		if err != nil {
 			fmt.Fprintln(errOut, "error: reading input:", explainErr(err))
 			return 2

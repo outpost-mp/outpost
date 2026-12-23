@@ -212,6 +212,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 		// The same model again: reuse what was chosen for it last time, as the web UI's dialog would.
 		req["gpu_layers"], req["threads"], req["extra_args"] = p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
 		req["cache_type"], req["flash_attn"], req["draft"], req["parallel"], req["cpu_moe"] = p.CacheType, p.FlashAttn, p.Draft, p.Parallel, p.CPUMoe
+		req["split_mode"] = p.SplitMode
 		if *ctx == 0 {
 			req["ctx"] = p.Ctx
 		}

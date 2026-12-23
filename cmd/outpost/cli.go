@@ -177,6 +177,14 @@ func fetchFingerprint(base string) (string, error) {
 
 // explain turns a TLS error into advice, including the fingerprint the controller showed.
 func (c *cliClient) explain(err error) error {
+	if strings.Contains(err.Error(), "fingerprint mismatch") {
+		// pinnedTLS's own advice (outpost repin) is for a node; this client was given its fingerprint, or remembers one.
+		if fp, ferr := fetchFingerprint(c.base); ferr == nil {
+			return fmt.Errorf("the server at %s shows another certificate than the one you trust: fingerprint mismatch (it shows %s). "+
+				"If the controller's certificate was replaced, compare this with Settings → Security and tokens → Advanced in the web UI, then pass --fingerprint %s, "+
+				"or delete the controller's line from %s and use --trust again. If nobody replaced it, do not go on: another machine may be answering", c.base, fp, fp, knownControllersPath())
+		}
+	}
 	var uae x509.UnknownAuthorityError
 	var hv x509.HostnameError
 	if errors.As(err, &uae) || errors.As(err, &hv) || strings.Contains(err.Error(), "certificate") {
@@ -638,7 +646,9 @@ func unzipReader(r io.ReaderAt, size int64, dir string) error {
 		}
 		_, err = io.Copy(w, rc)
 		rc.Close()
-		w.Close()
+		if cerr := w.Close(); err == nil {
+			err = cerr // a full disk or a dropped network drive can show up only here
+		}
 		if err != nil {
 			return err
 		}

@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -66,13 +67,24 @@ func mailHeader(h mail.Header, key string) string {
 	return strings.Join(strings.Fields(v), " ")
 }
 
-// mailWalk collects the text of one email's parts: plain text and HTML separately (an alternative pair keeps
-// one), and the names of attachments.
+// mailWalk collects the text of one email's parts in their order (an alternative keeps its plain text, or
+// its HTML when that is all it has), and the names of attachments.
 type mailWalk struct {
-	plain, html []string
-	attach      []string
-	parts       int
-	forwards    []string
+	texts    []mailText
+	attach   []string
+	parts    int
+	forwards []string
+}
+
+type mailText struct {
+	text string
+	html bool
+}
+
+func (w *mailWalk) add(text string, html bool) {
+	if strings.TrimSpace(text) != "" { // some programs send an empty plain part beside the HTML
+		w.texts = append(w.texts, mailText{text, html})
+	}
 }
 
 func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
@@ -107,14 +119,15 @@ func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
 	if strings.HasPrefix(ctype, "multipart/") {
 		mr := multipart.NewReader(body, params["boundary"])
 		alt := ctype == "multipart/alternative"
-		before := len(w.plain)
+		before := len(w.texts)
 		for w.parts <= maxMailParts {
 			p, err := mr.NextRawPart()
 			if err != nil {
 				break
 			}
 			w.part(p.Header, p, depth+1)
-			if alt && len(w.plain) > before { // an alternative's plain text is enough
+			if alt && slices.ContainsFunc(w.texts[before:], func(t mailText) bool { return !t.html }) { // an alternative's plain text is enough
+				w.texts = append(w.texts[:before], slices.DeleteFunc(w.texts[before:], func(t mailText) bool { return t.html })...)
 				for {
 					if _, err := mr.NextRawPart(); err != nil {
 						break
@@ -139,9 +152,9 @@ func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
 			w.forwards = append(w.forwards, t)
 		}
 	case "text/html":
-		w.html = append(w.html, htmlToText(mailCharset(params["charset"], data)))
+		w.add(htmlToText(mailCharset(params["charset"], data)), true)
 	default:
-		w.plain = append(w.plain, mailCharset(params["charset"], data))
+		w.add(mailCharset(params["charset"], data), false)
 	}
 }
 
@@ -169,9 +182,9 @@ func emlTextDepth(data []byte, depth int) (string, error) {
 		date = d.Format("2006-01-02 15:04 -0700")
 	}
 	mailHead(&b, mailHeader(m.Header, "From"), mailHeader(m.Header, "To"), mailHeader(m.Header, "Cc"), date, mailHeader(m.Header, "Subject"), w.attach)
-	body := w.plain
-	if strings.TrimSpace(strings.Join(body, "")) == "" {
-		body = w.html
+	var body []string
+	for _, t := range w.texts {
+		body = append(body, t.text)
 	}
 	b.WriteString("\n" + strings.TrimSpace(strings.ReplaceAll(strings.Join(body, "\n\n"), "\r\n", "\n")) + "\n")
 	for _, f := range w.forwards {
