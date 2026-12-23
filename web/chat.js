@@ -373,7 +373,7 @@ function chatVer(m, busy) {
 }
 function chatTryOn(m, busy) {
   const opts = chatChoices().filter((c) => c.id !== 'research').map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' ? 'Auto' : `${c.t} on ${c.s}`)}</option>`).join('');
-  return `<select data-tryon="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Answer again on another node"><option value="">↻ Try on…</option>${opts}</select>`;
+  return `<select data-tryon="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Answer again on another node"><option value="">Try on…</option>${opts}</select>`;
 }
 // Reply (quoted): the next message carries reply_to; the model gets the quoted text, the bubble shows it.
 function chatQuoteText(id) {

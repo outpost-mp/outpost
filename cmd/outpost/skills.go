@@ -349,7 +349,7 @@ var builtinSkills = sync.OnceValue(func() []builtinSkill {
 			panic("built-in skill " + d.Name() + ": " + err.Error()) // caught by TestBuiltinSkillsParse
 		}
 		out = append(out, builtinSkill{files: files, skill: &Skill{ID: builtinSkillID + m.Name, Name: m.Name, Description: m.Description, Tools: m.Tools, Builtin: true,
-			Versions: []SkillVersion{{N: 1, Source: "comes with Outpost", Files: len(files), Bytes: skillBytes(files)}}}})
+			Versions: []SkillVersion{{N: 1, Source: "Comes with Outpost", Files: len(files), Bytes: skillBytes(files)}}}})
 	}
 	return out
 })

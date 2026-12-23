@@ -381,7 +381,7 @@ document.addEventListener('click', async (e) => {
         const fits = ((models.fits || {})[el.dataset.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
         const res = await Promise.allSettled(fits.map((f) => post(`/api/nodes/${f.node_id}/load`, { name: el.dataset.name })));
         const bad = res.filter((r) => r.status === 'rejected').length;
-        toast(bad ? `Started on ${fits.length - bad} node(s); ${bad} failed to start` : `Loading on ${fits.map((f) => f.name).join(', ')}; progress shows on the node cards`); break;
+        toast(bad ? `Started on ${countOf(fits.length - bad, 'node')}; ${bad} failed to start` : `Loading on ${fits.map((f) => f.name).join(', ')}; progress shows in each node's details`); break;
       }
       case 'hf-add': { const g = hfGroups[+el.dataset.i]; await post('/api/models', { repo: hfRepo, files: g.files, mmproj: ($('hf-mmproj') || {}).value || '', storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break; }
       case 'model-store-all': {
@@ -416,9 +416,9 @@ document.addEventListener('click', async (e) => {
       case 'node-fetch-pause': await post(`/api/nodes/${id}/pause-download`); toast('Download paused on the node; Resume continues from where it stopped'); break;
       case 'node-fetch-resume': await post(`/api/nodes/${id}/load`, { name: el.dataset.name }); toast('Resuming'); break;
       case 'model-retry': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/retry`); toast(el.textContent === 'Check again' ? 'Checking the files again' : 'Resuming download'); break;
-      case 'model-delete': if (await askConfirm(`Remove ${el.dataset.name} from the library (and its files from the controller, if stored there)? Copies already on nodes stay; delete those on the node card.`)) await api(`/api/models/${encodeURIComponent(el.dataset.name)}`, { method: 'DELETE' }); break;
+      case 'model-delete': if (await askConfirm(`Remove ${el.dataset.name} from the library (and its files from the controller, if stored there)? Copies already on nodes stay; delete those in the node's details.`)) await api(`/api/models/${encodeURIComponent(el.dataset.name)}`, { method: 'DELETE' }); break;
       case 'install-tool': { const t = el.dataset.tool; await post(`/api/nodes/${id}/toolchain`, { tool: t, libs: el.dataset.libs === '1' }); toast(el.dataset.libs === '1' ? 'Installing system libraries' : `Downloading ${toolName(t)} to the controller, then the node`); break; }
-      case 'rec-install': { const t = el.dataset.tool, sel = document.querySelector(`[data-rec-node="${t}"]`); if (!sel || !sel.value) break; await post(`/api/nodes/${sel.value}/toolchain`, { tool: t }); toast(`Downloading ${toolName(t)} to the controller, then the node; progress shows on the node card`); break; }
+      case 'rec-install': { const t = el.dataset.tool, sel = document.querySelector(`[data-rec-node="${t}"]`); if (!sel || !sel.value) break; await post(`/api/nodes/${sel.value}/toolchain`, { tool: t }); toast(`Downloading ${toolName(t)} to the controller, then the node; progress shows in the node's details`); break; }
       case 'rec-dismiss': try { localStorage.setItem('outpost-rec-' + el.dataset.tool, '1'); } catch (e) { /* private window: hidden until reload */ } recHidden[el.dataset.tool] = true; renderNodes(); return;
       case 'remove-tool': if (await askConfirm(`Remove ${toolName(el.dataset.tool)} from ${nodeName(nodeById(id))}? Only the copy Outpost installed is deleted; you can install it again.`)) { await api(`/api/nodes/${id}/toolchain/${el.dataset.tool}`, { method: 'DELETE' }); toast('Removing'); } break;
       case 'node-update': await post(`/api/nodes/${id}/update`); toast('Update sent'); break;

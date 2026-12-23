@@ -186,8 +186,8 @@ the estimate includes it, and the dispatcher gives the node that many calls. **A
 small model of the same family (same tokenizer, under half the main model's size; a fifth or less works best)
 for speculative decoding: it guesses a few tokens ahead and the main model checks them, often 1.5 to 2 times
 faster for code on a GPU. A draft from a different family makes llama.cpp refuse to start, and the load fails
-with its message. Outpost does not measure the gain by itself: compare the tok/s on the node card with and
-without it. The node card lists these options next to the speed. Outpost installs llama.cpp on the node (Vulkan for
+with its message. Outpost does not measure the gain by itself: compare the tok/s in the node's details with and
+without it. The node's details list these options next to the speed. Outpost installs llama.cpp on the node (Vulkan for
 GPUs, CPU otherwise), gets the model onto the node, and starts it. Downloads resume if
 interrupted and are checked against Hugging Face's SHA-256. Progress shows on the card. The node
 reloads the same model by itself after a reboot or update.
