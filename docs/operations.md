@@ -362,6 +362,8 @@ never half of each. `settings.json`, `nodes.json`, `project.json`, `task.json` a
 previous save as `.bak`. If a file is damaged at start-up, the previous save is loaded instead; a task that cannot be read
 at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
 until you dismiss it.
+A damaged list of connectors is kept as `connectors.json.bad`. While that file is there, the nodes keep every connector
+program they have installed: repair it and put it back as `connectors.json`, or delete it, then restart the controller.
 
 **Request log.** The controller logs one line per API call when the call ends, with its status and how long it took:
 `POST /api/chats/c1/send 200 1840ms from 192.0.2.7:51234`. Quick successful reads (a GET answered in under 50 ms) are left
