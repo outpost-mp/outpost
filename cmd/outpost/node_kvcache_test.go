@@ -105,7 +105,10 @@ func kvNode(t *testing.T, parallel int) (*Node, *fakeSlots) {
 		t.Fatal("no chat cache state")
 	}
 	f.mem = st.mem
-	t.Cleanup(func() { n.kvAfterStop(st) })
+	t.Cleanup(func() {
+		srv.Close() // as in the node, the server has ended before its files are closed: a request it still handles reads them
+		n.kvAfterStop(st)
+	})
 	l := n.llama
 	l.cmd, l.ready, l.model, l.port, l.kv = &exec.Cmd{}, true, "m", port, st
 	return n, f

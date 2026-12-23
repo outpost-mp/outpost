@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +204,9 @@ func hfTree(ctx context.Context, base, repo, token string) ([]hfTreeEntry, error
 	}
 	var tree []hfTreeEntry
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
+		if netguard.Unreachable(err) { // the answer began and then nothing more came
+			return nil, fmt.Errorf("%s: %w", srcName(base), err)
+		}
 		return nil, errors.New(srcName(base) + " gave an answer Outpost cannot read: try again later")
 	}
 	return tree, nil

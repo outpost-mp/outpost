@@ -500,3 +500,28 @@ func TestRestingNodesAreNotCalledMissing(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// The connection is lost while an answer is arriving: that is an outage too, not a repository that cannot be used.
+func TestLookUpCutHalfwayIsNotTheRepositorysFault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "5000")
+		fmt.Fprint(w, `[{"type":"file",`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := chatController(t)
+	for name, ask := range map[string]func(ctx context.Context) error{
+		"file list": func(ctx context.Context) error { _, err := hfTree(ctx, srv.URL, "acme/m", ""); return err },
+		"config": func(ctx context.Context) error {
+			_, _, err := c.hfFolderConfig(ctx, srv.URL, "acme/m")
+			return err
+		},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond) // stands in for the request's own 30 s
+		if err := ask(ctx); !netguard.Unreachable(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+		cancel()
+	}
+}
