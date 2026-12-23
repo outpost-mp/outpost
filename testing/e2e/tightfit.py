@@ -84,6 +84,9 @@ async def main():
             await pg.evaluate("(s) => document.querySelector(`#set-nav a[data-sec=${s}]`).click()", sec)
             n = await pg.evaluate("(i) => [...document.getElementById(i).parentElement.childNodes].filter((c) => c.nodeType === 1 || c.textContent.trim()).length", i)
             assert n == 2, f"#{i}: its label has {n} parts side by side, wanted the box and one text"
+        await pg.wait_for_selector("#st-legend .st-dot")
+        bare = await pg.evaluate("() => [...document.querySelectorAll('#st-legend .st-dot')].filter((e) => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)').map((e) => e.parentElement.textContent)")
+        assert not bare, f"parts of the disk without a color: {bare}"
         await go(pg, "#/chat", "#chat-text")
         await pg.fill("#chat-text", "Say something short."); await pg.click("#chat-send")
         await pg.wait_for_selector(".chat-answer[data-mid] .chat-acts button", timeout=60000); await pg.wait_for_timeout(800)
