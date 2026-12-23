@@ -29,8 +29,9 @@ try { const v = localStorage.getItem('outpost.nodeSort'); if (['status', 'name',
 // Clusters of NODE_FILTER_MIN nodes or more get the filter bar and the compact cards and rows.
 const nodesDense = (nodes) => nodes.length >= NODE_FILTER_MIN;
 // A node that can update (or is updating) shows a small chip by its name; the update bar above the list
-// holds the buttons. The chip and the thin progress bar read the same node.update state the Updates table used.
-function nodeUpdChip(n) {
+// holds the buttons. In the list the chip only says "update" (long names leave no room for the version, which is in its
+// tooltip); the node's details (full) name the version. The chip and the thin progress bar read the same node.update state the Updates table used.
+function nodeUpdChip(n, full) {
   const u = n.update, recent = u && (Date.now() - new Date(u.updated)) < 600000;
   const ro = state.rollout, ue = state.update_everything;
   const running = (ro && !ro.ended) || (ue && !ue.ended);
@@ -40,7 +41,7 @@ function nodeUpdChip(n) {
     pct = u.state === 'downloading' && u.bytes_total ? 100 * u.bytes_done / u.bytes_total : u.state === 'sent' ? 2 : u.state === 'downloading' ? 5 : u.state === 'installing' ? 85 : 95;
   } else if (u && u.state === 'failed' && recent) { t = 'update failed'; cls = ' bad'; }
   else if (u && u.state === 'done' && recent) { t = '✓ updated'; cls = ' run'; }
-  else if (n.update_to) { t = running ? 'waits' : '↑ v' + n.update_to; }
+  else if (n.update_to) { t = running ? 'waits' : full ? '↑ v' + n.update_to : '↑ update'; }
   if (!t) return { chip: '', bar: '' };
   return { chip: `<span class="upd-chip${cls}" title="${u && u.state === 'failed' ? esc(u.error || '') : n.update_to ? 'Update to v' + esc(n.update_to) + ' available' : ''}">${esc(t)}</span>`, bar: pct == null ? '' : `<div class="upd-cardprog">${bar(pct, 'good')}</div>` };
 }
@@ -114,7 +115,7 @@ function nodeRow(n, dense) {
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
     return `<div class="nv-row dn nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
-      <span class="dn-first">${nkBox(n)}<span class="dot ${f.dot}"></span></span><b class="nv-ell" title="${esc(nodeName(n))}">${/data-act="node-detail"/.test(act) ? esc(nodeName(n)) : `<button type="button" class="row-btn" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer">${esc(nodeName(n))}</button>`}${uc.chip}</b>
+      <span class="dn-first">${nkBox(n)}<span class="dot ${f.dot}"></span></span><b class="nv-ell" title="${esc(nodeName(n))}"><span class="dn-name">${/data-act="node-detail"/.test(act) ? esc(nodeName(n)) : `<button type="button" class="row-btn" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer">${esc(nodeName(n))}</button>`}</span>${uc.chip}</b>
       <span class="nv-ell muted dn-sys">${esc(h.os || '?')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}</span>
       <span class="nv-ell">${model}${chip}</span>
       ${n.online ? `<span class="dn-bars"><span>CPU${bar(f.cpu)}</span><span>RAM${bar(f.ram)}</span><span>${f.vram != null ? 'VRAM' + bar(f.vram) : ''}</span></span>` : '<span class="dn-bars"></span>'}
@@ -252,7 +253,7 @@ function renderNodeDrawer(shown) {
   d.classList.toggle('hidden', !n);
   document.body.classList.toggle('nd-open', !!n);
   if (!n) { setHTML(d, ''); return; }
-  const f = nodeFacts(n), h = f.h, [st, cls] = nodeStatus(n, f), uc = nodeUpdChip(n);
+  const f = nodeFacts(n), h = f.h, [st, cls] = nodeStatus(n, f), uc = nodeUpdChip(n, true);
   // Previous and next follow the order of the rows in the list.
   const order = [...document.querySelectorAll('#nodes .nv-row[data-id]')].map((c) => c.dataset.id).filter((id, i, a) => a.indexOf(id) === i);
   const at = order.indexOf(n.id), prev = order[at - 1], next = order[at + 1];

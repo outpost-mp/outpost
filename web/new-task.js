@@ -104,14 +104,19 @@ $('nt-files').addEventListener('change', () => {
 function taskBody(text) {
   return { prompt: text, planner: $('nt-planner').value, claude_model: $('nt-model').value, cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: chatProject || (chatCur ? '' : $('nt-project').value), node_label: $('nt-label').value, images: chatImg.payload() };
 }
+// The documents under the chat box (attached, dropped or pasted there, in Ask or in Task mode) as files for the task.
+function chatDocFiles() {
+  return chatImg.docs().map((d) => new File([Uint8Array.from(atob(d.data.slice(d.data.indexOf(',') + 1)), (c) => c.charCodeAt(0))], d.name));
+}
 // POST the request: plain JSON, or multipart when files are attached (the same two shapes POST /api/tasks reads).
 async function taskPost(url, body) {
   $('nt-err').classList.add('hidden');
   let r;
-  if (ntFiles.length) {
+  const files = ntFiles.concat(chatDocFiles());
+  if (files.length) {
     const fd = new FormData();
     fd.append('payload', JSON.stringify(body));
-    ntFiles.forEach((f) => fd.append('files', f, f.name));
+    files.forEach((f) => fd.append('files', f, f.name));
     const resp = await send(url, { method: 'POST', body: fd });
     r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(failText(resp, r));
@@ -158,7 +163,7 @@ $('nt-save-tpl').onclick = async () => {
   const name = await askText('Name for this saved task', prompt0.split('\n')[0].slice(0, 60));
   if (name === null) return;
   const request = taskBody(prompt0); delete request.images;
-  try { await post('/api/templates', { name, request }); toast(ntFiles.length || chatImg.payload().length ? 'Saved (attachments and images are not kept)' : 'Saved under Saved tasks'); refresh(); } catch (e) { toast(e.message); }
+  try { await post('/api/templates', { name, request }); toast(ntFiles.length || chatImg.payload().length || chatImg.docs().length ? 'Saved (attachments and images are not kept)' : 'Saved under Saved tasks'); refresh(); } catch (e) { toast(e.message); }
 };
 let schedTpl = null;
 function openSched(id) {

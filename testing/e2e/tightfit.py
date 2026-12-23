@@ -1,6 +1,7 @@
 # Tight fits found by the weekly UI review: at 1280 px the Models library keeps its row buttons in view and Usage lays
 # its cards out in rows of three with 25 nodes, and a task's name keeps room in the pane beside its chat; on a phone the Nodes heading buttons share a row, an answer's actions stay on one
 # line and the node details badges stay clear of the arrows; palette rows are all the same height.
+# In the Nodes list the update chip stays whole beside a long name.
 # Run after `sh testing/e2e/run.sh up`. OUTPOST_E2E_BROWSER picks the engine.
 import asyncio, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +39,14 @@ async def main():
         assert w[0] <= w[1] + 1, f"the Models library is wider than its box, so its buttons are cut off: {w}"
         h = await pg.evaluate("() => document.querySelector('#models-list details.holders:not(.chk) > summary').getBoundingClientRect().height")
         assert h < 30, f"the node count wraps inside its pill: {h} px high"
+        await go(pg, "#/nodes", "#nodes .upd-chip")
+        cut = await pg.evaluate("() => [...document.querySelectorAll('#nodes .nv-row .upd-chip')].filter((e) => e.getBoundingClientRect().right > e.parentElement.getBoundingClientRect().right + 1).map((e) => e.parentElement.textContent)")
+        assert not cut, f"the update chip is cut off beside: {cut}"
+        chip = pg.locator("#nodes .nv-row .upd-chip").first
+        assert await chip.inner_text() == "↑ update" and "Update to v" in await chip.get_attribute("title"), "the list says update, its tooltip the version"
+        await chip.click(); await pg.wait_for_selector("#node-drawer .upd-chip")
+        assert "↑ v" in await pg.inner_text("#node-drawer .upd-chip"), "the node's details name the version"
+        await pg.keyboard.press("Escape")
         await go(pg, "#/spending", "#sp-tiles .tile")
         n, rows = await pg.locator("#sp-tiles > .tile").count(), await pg.evaluate(ROWS, "#sp-tiles > .tile")
         assert rows == (2 if n == 6 else 1), f"{n} Usage cards in {rows} rows, wanted two rows of three (or one row of five)"

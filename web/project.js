@@ -238,8 +238,10 @@ function pjModeFromNode() {
 $('pj-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) pjModeSet(b.dataset.mode); });
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
-  if (!text) return;
-  if (chatImg.docs().length) { toast('Documents go with Ask. To give a task files, use ＋ then Attach in Task mode', 5000); return; }
+  if (!text) { $('chat-text').focus(); toast('Write what the task should do first'); return; }
+  // A page added from a link is outside text: a chat marks it so, a task has no such mark.
+  const linked = chatImg.docs().find((d) => d.web);
+  if (linked) { toast(`${linked.name} came from a link, which only Ask can read. Remove it to start the task`, 6000); return; }
   $('chat-send').disabled = true;
   try {
     const body = taskBody(text);

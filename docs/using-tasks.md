@@ -655,7 +655,9 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - The main view is always the **project chat**. Threads, tasks and the project chat's research open in the pane on the right (a research line in the chat opens it; on a phone the research stays in the chat). A thread opened in the main view shows its title in the header with its own **⋯** menu, which also holds **Instructions for this thread…** and **Export…**.
 - **Starters**: an empty project chat offers **Pick up recent work**, **Make a plan** and **Add context**; the same three stay as a quiet row above the message box whenever the box is empty and nothing is being answered. The first two fill the message box (they never send); Add context opens the pane's Context tab.
 
-**Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. A `.zip` becomes the
+**Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. Files you attached, dropped or
+pasted before switching from **Ask** to **Task** go along too; only a page added from a link stays with Ask, because it is
+text from outside, so remove it to start the task. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`),
 PowerPoint (`.pptx`), OpenDocument (`.odt`, `.odp`), RTF or EPUB file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
