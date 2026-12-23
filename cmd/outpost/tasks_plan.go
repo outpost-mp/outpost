@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -191,6 +192,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		dropWrapUps(p)
 		mergeSharedFiles(p)
 		foldInvestigations(p)
+		if id := addGoMod(p, t.repoDir()); id != "" {
+			t.logf("info", "The plan had Go files but no go.mod; %s writes it too.", id)
+		}
 		if gone := repairDeps(p); len(gone) > 0 {
 			t.logf("info", "Took impossible waits out of the plan: %s.", strings.Join(gone, ", "))
 		}
@@ -441,6 +445,35 @@ func dropWrapUps(p *Plan) {
 			}
 		}
 	}
+}
+
+// addGoMod gives a new Go project the go.mod its plan forgot: without one nothing compiles, and no worker writes a file that
+// is not its own. The first subtask with a Go file that is not a test gets it. It returns that subtask's id, "" when nothing was missing.
+func addGoMod(p *Plan, repo string) string {
+	first := -1
+	for i, s := range p.Subtasks {
+		for _, f := range s.Files {
+			f = strings.TrimPrefix(strings.TrimSpace(f), "./")
+			if path.Base(f) == "go.mod" {
+				return ""
+			}
+			if path.Ext(f) == ".go" && !isTestFilePath(f) && first < 0 { // not a tests-only subtask: "tests first" needs one
+				first = i
+			}
+		}
+	}
+	if first < 0 {
+		return ""
+	}
+	for _, f := range listRepo(repo) {
+		if path.Base(f.Path) == "go.mod" || path.Ext(f.Path) == ".go" { // an existing project, or files that need none
+			return ""
+		}
+	}
+	s := &p.Subtasks[first]
+	s.Files = append(s.Files, "go.mod")
+	s.Instructions = strings.TrimSpace(s.Instructions) + "\n\nAlso write go.mod in the project's top folder: the module name the request gives, else a short name for the project, and `go 1.21`."
+	return s.ID
 }
 
 // repairDeps takes out what makes a plan's order impossible, instead of asking for the whole plan again (minutes on a

@@ -206,8 +206,25 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 	if len(req.JSONSchema) == 0 {
 		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
 		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.
-		var note string
-		infer = withThinkBudget(infer, req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
+		// After maxThinkCuts such calls in one task it answers directly from the start: on the lab, a 35b planner spent
+		// half of all its time on thinking that was then thrown away.
+		t.mu.Lock()
+		spec.Params.NoThink = t.thinkCuts[nodeID] >= maxThinkCuts
+		t.mu.Unlock()
+		if !spec.Params.NoThink {
+			var note string
+			infer = withThinkBudget(infer, req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
+			defer func() {
+				if note != "" {
+					t.mu.Lock()
+					if t.thinkCuts == nil {
+						t.thinkCuts = map[string]int{}
+					}
+					t.thinkCuts[nodeID]++
+					t.mu.Unlock()
+				}
+			}()
+		}
 	}
 	out, err := infer(ctx, spec)
 	if err != nil {
@@ -222,6 +239,9 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 	return &llmResponse{Text: out.Text, Cut: out.FinishReason == "length" || out.FinishReason == repeatFinish, Looped: out.FinishReason == repeatFinish, Calls: fromWireCalls(out.ToolCalls), InTokens: out.PromptTokens, OutTokens: out.OutputTokens, Model: out.Model,
 		TokensPerSec: out.TokensPerSec, ElapsedSecond: time.Since(start).Seconds()}, nil
 }
+
+// maxThinkCuts is how often one task lets a node's model think up to the limit for nothing.
+const maxThinkCuts = 2
 
 // ---------- node selection ----------
 

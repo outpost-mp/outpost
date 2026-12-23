@@ -253,7 +253,12 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		a.noteWritten(p)
 		return fmt.Sprintf("wrote %s (%d bytes)", p, len(content))
 	case "run":
-		return a.run(ctx, strings.TrimSpace(s("command")))
+		cmd := strings.TrimSpace(s("command"))
+		out := a.run(ctx, cmd)
+		if makesProjectFile.MatchString(cmd) && strings.HasPrefix(out, "exit code 0") {
+			out += "\n(Each command gets a fresh copy of the project, so files this one made are gone. Write the ones the project needs with write_file.)"
+		}
+		return out
 	case "browse":
 		return a.browse(ctx, s("target"), args["actions"])
 	case "ask_user":
@@ -273,6 +278,10 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 	}
 	return "error: no such tool " + call.Name
 }
+
+// makesProjectFile finds commands run for the project file they leave behind. A model that expected it to stay ran
+// `go mod init` again and again.
+var makesProjectFile = regexp.MustCompile(`\bgo mod (init|tidy)\b|\bgo get\b|\b(npm|cargo) init\b`)
 
 // noteWritten remembers a file the agent changed, once.
 func (a *agentRun) noteWritten(p string) {

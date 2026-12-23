@@ -53,6 +53,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	running := 0
 	waitingLogged := false
 	readySince := map[string]time.Time{}
+	waited := map[string]time.Duration{} // how long placed subtasks waited, for one that comes back
+	weakLogged := map[string]bool{}
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
@@ -60,6 +62,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		if ctx.Err() != nil {
 			return
 		}
+		woke := c.nodeWake.wait() // before the look, so a node released in between still wakes us
 		// Pick subtasks whose dependencies are done.
 		t.mu.Lock()
 		state := map[string]*SubtaskState{}
@@ -123,6 +126,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		t.mu.Unlock()
 		scores := c.scoreNodesLang(workers, lang)
 		placed := 0
+		heldBack := false // a subtask left a free node alone to wait for a stronger one
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
 		for _, id := range ready {
@@ -157,10 +161,18 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if prefer != "" && prefer != "strongest" {
 				node = c.preferredNode(t, state[id], free, time.Since(readySince[id]))
 			}
+			if node == "" && len(free) > 0 {
+				heldBack = true
+			}
+			if node == "" && (prefer == "" || prefer == "strongest") && !weakLogged[id] && muchWeaker(free, scores) && time.Since(readySince[id]) > 15*time.Second {
+				weakLogged[id] = true
+				t.logf("info", "%s waits for a stronger model: the free ones are much smaller, and the bigger one is busy.", id)
+			}
 			if node == "" || !c.tryReserve(node) {
 				continue // a hard subtask waiting for the strongest model, or the node was just taken
 			}
 			placed++
+			waited[id] = time.Since(readySince[id])
 			delete(readySince, id)
 			waitingLogged = false
 			if note != "" && prefer == "" {
@@ -233,7 +245,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				c.launchExtras(ctx, t, grp, newSpecs[i], got)
 				free = c.freeScores(scores, "")
 			}
-		} else if len(free) == 0 {
+		} else if len(free) == 0 || heldBack {
 			groupsMu.Lock()
 			gs := make([]*bonGroup, 0, len(groups))
 			ids := make([]string, 0, len(groups))
@@ -249,6 +261,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				need -= c.cancelExtras(t, g, ids[i], need)
 			}
 		}
+		if !heldBack {
+			woke = nil // only a subtask waiting for one certain node has to be quick
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -263,6 +278,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				st.Status, st.Node, st.NodeName, st.Started = "pending", "", "", nil
 				t.saveLocked()
 				t.mu.Unlock()
+				if d, ok := waited[m.id]; ok {
+					readySince[m.id] = time.Now().Add(-d) // it does not wait for a stronger model all over again
+				}
 				continue
 			}
 			if m.err != nil {
@@ -284,6 +302,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				t.saveLocked()
 				t.mu.Unlock()
 			}
+		case <-woke:
 		case <-time.After(2 * time.Second):
 		}
 	}

@@ -42,8 +42,12 @@ func TestChooseNodeHard(t *testing.T) {
 	if got := chooseNodeSteered("hard", []nodeScore{small}, all, time.Second, true); got != "" {
 		t.Errorf("hard should wait for the strong node, got %q", got)
 	}
-	if got := chooseNodeSteered("hard", []nodeScore{small}, all, 3*time.Minute, true); got != "small" {
+	if got := chooseNodeSteered("hard", []nodeScore{small}, all, weakWait, true); got != "small" {
 		t.Errorf("hard should take any free node after the wait, got %q", got)
+	}
+	medium := nodeScore{ID: "medium", Tier: tierMedium, Speed: 20}
+	if got := chooseNodeSteered("hard", []nodeScore{medium}, append(all, medium), 3*time.Minute, true); got != "medium" {
+		t.Errorf("a medium model is good enough after the short wait, got %q", got)
 	}
 	if got := chooseNodeSteered("hard", []nodeScore{big, small}, all, 0, true); got != "big" {
 		t.Errorf("hard should take the strongest free node, got %q", got)
@@ -54,6 +58,18 @@ func TestChooseNodeEasyAndNormal(t *testing.T) {
 	big := nodeScore{ID: "big", Tier: tierLarge, Speed: 10}
 	small := nodeScore{ID: "small", Tier: tierSmall, Speed: 80}
 	all := []nodeScore{big, small}
+	if got := chooseNodeSteered("normal", []nodeScore{small}, all, 5*time.Minute, true); got != "" {
+		t.Errorf("normal work should not go to a small model while a large one is only busy, got %q", got)
+	}
+	if got := chooseNodeSteered("normal", []nodeScore{small}, all, weakWait, true); got != "small" {
+		t.Errorf("but not wait forever, got %q", got)
+	}
+	if got := chooseNodeSteered("normal", []nodeScore{small}, []nodeScore{small}, 0, true); got != "small" {
+		t.Errorf("only small models: no wait, got %q", got)
+	}
+	if got := chooseNodeSteered("easy", []nodeScore{small}, all, 0, true); got != "small" {
+		t.Errorf("easy work never waits, got %q", got)
+	}
 	if got := chooseNodeSteered("easy", all, all, 0, true); got != "small" {
 		t.Errorf("easy should take the fastest node, got %q", got)
 	}

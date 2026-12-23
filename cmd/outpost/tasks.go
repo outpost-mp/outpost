@@ -199,8 +199,9 @@ type Task struct {
 	FileOpsFor   *time.Time `json:"file_ops_for,omitempty"`
 	FileOpsRound int        `json:"file_ops_round,omitempty"`
 	// Stalled: no sign of life for stallAfter (tasks_stalled.go); memory only.
-	Stalled   bool      `json:"-"`
-	stallNote time.Time // time of the stall warning event, so it is not counted as life
+	Stalled   bool           `json:"-"`
+	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
+	stallNote time.Time      // time of the stall warning event, so it is not counted as life
 
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	mu        sync.Mutex
