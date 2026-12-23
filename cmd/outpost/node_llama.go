@@ -1453,7 +1453,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 	}
 	if thinkCut && outer.Err() == nil {
-		out.FinishReason = "think_limit"
+		out.FinishReason, out.Reasoning = "think_limit", think.String()
 		log.Printf("chat thinking used its %d token budget with no answer; asking the caller to answer without thinking", o.thinkBudget)
 		return out, nil
 	}

@@ -485,6 +485,7 @@ function closeSide(fromBack) {
   if (was && fromBack !== true && history.state && history.state.side) history.back();
 }
 // Which way a Back or Forward press went: the guard's index of the entry that was shown before it.
+let sideStep = 0;
 let sideFromOi = (history.state && history.state.oi) || 0;
 window.addEventListener('hashchange', () => { const s = history.state; if (s && typeof s.oi === 'number') sideFromOi = s.oi; });
 window.addEventListener('popstate', (e) => {
@@ -495,10 +496,11 @@ window.addEventListener('popstate', (e) => {
   // Back from a page that was picked in the drawer lands on the drawer's entry: step over it once the guard has run.
   // Forward steps over it the other way; with nothing in front of it, it goes back as well.
   const onSide = () => history.state && history.state.side && !sideIsOpen() && $('modal-leave').classList.contains('hidden');
-  if (st.side && !sideIsOpen()) setTimeout(() => {
+  clearTimeout(sideStep); // a step still waiting from the press before would go one page too far
+  if (st.side && !sideIsOpen()) sideStep = setTimeout(() => {
     if (!onSide()) return;
     if (back) { history.back(); return; }
-    history.forward(); setTimeout(() => { if (onSide()) history.back(); }, 150);
+    history.forward(); sideStep = setTimeout(() => { if (onSide()) history.back(); }, 150);
   }, 50);
 });
 if (history.state && history.state.side) { const st = Object.assign({}, history.state); delete st.side; history.replaceState(st, ''); } // a reload with the drawer open

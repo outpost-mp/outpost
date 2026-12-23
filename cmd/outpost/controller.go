@@ -158,7 +158,7 @@ type Controller struct {
 	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
 	loadStub      func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
-	execStub      func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for the best-of-N syntax check
+	execStub      func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for commands on a node
 	dataDir       string
 	spend         *spendLedger // cloud spending ledger (spend.go); use spendLedger()
 	spendOnce     sync.Once

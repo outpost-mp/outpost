@@ -47,6 +47,9 @@ async def main():
         await chip.click(); await pg.wait_for_selector("#node-drawer .upd-chip")
         assert "↑ v" in await pg.inner_text("#node-drawer .upd-chip"), "the node's details name the version"
         await pg.keyboard.press("Escape")
+        # tick boxes take the chosen color
+        c = await pg.evaluate("() => { const e = document.documentElement, box = document.querySelector('input[type=checkbox]:not(.nk-box)'), was = e.getAttribute('data-accent'), at = () => getComputedStyle(box).accentColor; e.removeAttribute('data-accent'); const a = at(); e.setAttribute('data-accent', 'teal'); const b = at(); if (was) e.setAttribute('data-accent', was); else e.removeAttribute('data-accent'); return [a, b]; }")
+        assert c[0] != c[1] and "auto" not in c, f"tick boxes ignore the chosen color: {c}"
         await go(pg, "#/spending", "#sp-tiles .tile")
         n, rows = await pg.locator("#sp-tiles > .tile").count(), await pg.evaluate(ROWS, "#sp-tiles > .tile")
         assert rows == (2 if n == 6 else 1), f"{n} Usage cards in {rows} rows, wanted two rows of three (or one row of five)"
@@ -68,6 +71,22 @@ async def main():
         over = await pg.evaluate("() => { const x = Math.min(...[...document.querySelectorAll('.nd-head > button')].map((e) => e.getBoundingClientRect().left)); return [...document.querySelectorAll('.nd-title > *')].filter((e) => e.getBoundingClientRect().right > x).map((e) => e.textContent); }")
         assert not over, f"badges under the arrows of the node details: {over}"
         await pg.keyboard.press("Escape")
+        await pg.locator("#nodes .nv-row:not(.nv-head) [data-act=node-detail]:is(button)").first.click(); await pg.wait_for_selector("#node-drawer .nd-jobs tr")
+        w = await pg.evaluate("() => { const t = document.querySelector('#node-drawer .nd-jobs'); return [t.scrollWidth, t.clientWidth]; }")
+        assert w[0] <= w[1] + 1, f"Recent jobs in the node details are cut off: {w}"
+        await pg.keyboard.press("Escape")
+        await pg.evaluate("() => toast('The certificate and key do not match or are not in the PEM format')"); await pg.wait_for_timeout(300)
+        w = await pg.evaluate("() => { const r = document.getElementById('toast').getBoundingClientRect(); return [r.left, r.right, r.width]; }")
+        assert w[0] >= 0 and w[1] <= 390 and w[2] > 300, f"a long message is squeezed or off the screen: {w}"
+        # words beside a tick box flow as one text, not in columns
+        await go(pg, "#/settings", "#set-nav a")
+        for sec, i in (("pics", "set-img-api"), ("nodes", "set-pooling"), ("maint", "st-on")):
+            await pg.evaluate("(s) => document.querySelector(`#set-nav a[data-sec=${s}]`).click()", sec)
+            n = await pg.evaluate("(i) => [...document.getElementById(i).parentElement.childNodes].filter((c) => c.nodeType === 1 || c.textContent.trim()).length", i)
+            assert n == 2, f"#{i}: its label has {n} parts side by side, wanted the box and one text"
+        await pg.wait_for_selector("#st-legend .st-dot")
+        bare = await pg.evaluate("() => [...document.querySelectorAll('#st-legend .st-dot')].filter((e) => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)').map((e) => e.parentElement.textContent)")
+        assert not bare, f"parts of the disk without a color: {bare}"
         await go(pg, "#/chat", "#chat-text")
         await pg.fill("#chat-text", "Say something short."); await pg.click("#chat-send")
         await pg.wait_for_selector(".chat-answer[data-mid] .chat-acts button", timeout=60000); await pg.wait_for_timeout(800)

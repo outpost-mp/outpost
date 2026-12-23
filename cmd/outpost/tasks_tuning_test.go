@@ -144,7 +144,7 @@ func TestGoPackageClash(t *testing.T) {
 
 func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	r := newBonRig(t, map[string]string{"big": "big-32b", "tiny": "mid-14b"})
-	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 16384}, &ModelLoad{Ctx: 4096}
+	r.c.nodes["big"].LoadPrefs, r.c.nodes["tiny"].LoadPrefs = &ModelLoad{Ctx: 65536}, &ModelLoad{Ctx: 4096}
 	os.MkdirAll(r.task.repoDir(), 0o755)
 	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "dice.py"), []byte(strings.Repeat("x = 1\n", 1000)), 0o644); err != nil {
 		t.Fatal(err)
@@ -170,11 +170,19 @@ func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}}, tiny, all, 0); len(got) != 1 {
 		t.Error("a new file needs no room for old text")
 	}
+	// In a large project the worker sees only the declarations of what it builds on.
+	if err := os.WriteFile(filepath.Join(r.task.repoDir(), "large.py"), []byte("def roll():\n"+strings.Repeat("    x = 1\n", 8000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.task.Plan.Subtasks = append(r.task.Plan.Subtasks, PlanSubtask{ID: "l", Files: []string{"large.py"}})
+	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}, DependsOn: []string{"l"}}, tiny, all, 0); len(got) != 1 {
+		t.Error("declarations of a large file fit anywhere")
+	}
 }
 
 // A model that twice leaves the file out hands the subtask to a stronger one instead of trying a third time.
 func TestWeakModelHandsOver(t *testing.T) {
-	r := newBonRig(t, map[string]string{"big": "big-32b", "small": "small-1b"})
+	r := newBonRig(t, map[string]string{"big": "big-32b", "small": "small-4b"})
 	r.spec.Difficulty = "easy"
 	r.task.Plan.Subtasks[0].Difficulty = "easy"
 	r.task.Subtasks[0].Status = "pending"
@@ -195,5 +203,176 @@ func TestWeakModelHandsOver(t *testing.T) {
 	}
 	if got := r.written(t); got != "roll = 4\n" {
 		t.Errorf("wrote %q", got)
+	}
+}
+
+// A mockup plan may only have its mockup files, so nothing is added to it: it would be refused for a file it never listed.
+func TestMockupPlanGetsNoExtraFiles(t *testing.T) {
+	r := newBonRig(t, map[string]string{"n1": "big-32b"})
+	tk := r.task
+	tk.Planner, tk.Status, tk.Round, tk.Plan, tk.Subtasks, tk.Mockup = "node:n1", "planning", 1, nil, nil, true
+	tk.Messages = []TaskMessage{{ID: "m1", Round: 1, Role: "user", Kind: "text", Text: "show me a sticky header"}}
+	r.c.tasks = map[string]*Task{tk.ID: tk}
+	os.MkdirAll(tk.repoDir(), 0o755)
+	if err := os.WriteFile(filepath.Join(tk.repoDir(), "index.html"), []byte("<h1>x</h1>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		return &InferenceOutput{Text: `{"title":"Header","summary":"s","language":"html","subtasks":[
+			{"id":"t1","title":"a","files":["mockups/a.html"],"instructions":"Change the header in index.html to a sticky bar."},
+			{"id":"t2","title":"b","files":["mockups/b.html"],"instructions":"Change the header in index.html to a side bar."}]}`}, nil
+	}
+	r.c.startTask(tk, r.c.planTask)
+	t.Cleanup(func() { stopTaskAndWait(tk) })
+	for range 300 {
+		tk.mu.Lock()
+		status, plan := tk.Status, tk.Plan
+		tk.mu.Unlock()
+		if status == "awaiting_approval" {
+			if got := plan.Subtasks[0].Files; len(got) != 1 {
+				t.Errorf("files %v", got)
+			}
+			return
+		}
+		if status == "failed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the plan was not accepted: %s", r.logs())
+}
+
+func TestTinyModelsGetNoProjectWork(t *testing.T) {
+	r := newBonRig(t, map[string]string{"big": "coder-30b", "four": "chat-4b", "tiny": "coder-0.5b", "set": "coder-1.5b"})
+	r.c.models["coder-1.5b"] = &ModelRec{Name: "coder-1.5b", Tier: "small"}
+	ids := func(ns []nodeScore) (out []string) {
+		for _, n := range ns {
+			out = append(out, n.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := ids(withoutTiny(r.c.scoreNodes([]string{"big", "four", "tiny", "set"}))); !slices.Equal(got, []string{"big", "four", "set"}) {
+		t.Errorf("only the tiny model without a tier set by hand is left out: %v", got)
+	}
+	if got := ids(withoutTiny(r.c.scoreNodes([]string{"four", "tiny"}))); len(got) != 2 {
+		t.Errorf("with nothing bigger ready it has to do: %v", got)
+	}
+}
+
+// What the lab run showed: nearly no subtask is clean with local models, so the one model with data lost to those without.
+func TestScorecardLowRatesDoNotLoseToNoData(t *testing.T) {
+	all := []nodeScore{scored("big", tierLarge, 9, 0.04, 23), {ID: "small", Tier: tierSmall, Speed: 30}}
+	for _, d := range []string{"normal", "hard"} {
+		if got := chooseNodeSteered(d, all, all, 0, true); got != "big" {
+			t.Errorf("%s work went to %q", d, got)
+		}
+	}
+}
+
+func TestDeletedFilesStayReadable(t *testing.T) {
+	tk := agentTask(t, map[string]string{"utils.py": "SMALL = {'of', 'the'}\n", "app.py": "import utils\n"})
+	if deletedText(tk, 9000) != "" {
+		t.Error("nothing is deleted yet")
+	}
+	if err := tk.removeFile("utils.py"); err != nil {
+		t.Fatal(err)
+	}
+	if got := deletedText(tk, 9000); !strings.Contains(got, "=== utils.py ===\nSMALL = {'of', 'the'}") {
+		t.Errorf("a worker should see what the file had: %q", got)
+	}
+	if got := deletedText(tk, 30); got != "" {
+		t.Errorf("no room: %q", got)
+	}
+	a := &agentRun{c: &Controller{}, t: tk, tools: []agentTool{toolReadFile}, resCap: 4000}
+	if got := a.execute(context.Background(), toolCall{Name: "read_file", Args: `{"path":"utils.py"}`}); !strings.Contains(got, "deleted the file") || !strings.Contains(got, "'of'") {
+		t.Errorf("read_file: %q", got)
+	}
+	if err := tk.writeFile("utils.py", "NEW = 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.execute(context.Background(), toolCall{Name: "read_file", Args: `{"path":"utils.py"}`}); strings.Contains(got, "deleted") || !strings.Contains(got, "NEW") || deletedText(tk, 9000) != "" {
+		t.Errorf("written again, it is a normal file: %q", got)
+	}
+}
+
+// Tests that pass beside a server that never answers: the task gets a fix round instead of counting as done.
+func TestAppThatDoesNotStartIsFixed(t *testing.T) {
+	r := newBonRig(t, map[string]string{"n1": "coder-30b"})
+	c, tk := r.c, r.task
+	c.nodes["n1"].ExecEnabled = true
+	c.nodes["n1"].Hello = &Hello{Shell: "sh", OS: "linux", Arch: "amd64", Tools: []ToolInfo{{Name: "chromium", Path: "/usr/bin/chromium"}, {Name: "python", Path: "/usr/bin/python3"}}}
+	tk.Planner = "node:n1"
+	tk.Plan.TestCommand, tk.Plan.PreviewCommand, tk.Plan.PreviewURL = "python3 -m unittest", "python3 server.py", "http://127.0.0.1:8080"
+	for f, text := range map[string]string{"dice.py": "broken\n", "test_dice.py": "import unittest\n"} {
+		if err := tk.writeFile(f, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.execStub = func(ctx context.Context, node string, argv []string, inputs []FileEntry) (*ExecOutput, error) {
+		if strings.Contains(strings.Join(argv, " "), "preview.log") && r.written(t) == "broken\n" {
+			return &ExecOutput{ExitCode: 97, StderrTail: "nothing answers at http://127.0.0.1:8080\nTypeError: 'NotesHandler' object is not callable"}, nil
+		}
+		return &ExecOutput{StdoutTail: "Ran 3 tests\nOK"}, nil
+	}
+	var asked string
+	c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		asked = spec.Messages[len(spec.Messages)-1].Content
+		return &InferenceOutput{Text: "<<<FILE dice.py>>>\nmended\n<<<END>>>", FinishReason: "stop"}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c.visualCheck(ctx, tk)
+	c.testAndFix(ctx, tk)
+	if tk.FixRounds != 1 || tk.TestStatus != "passed" || !strings.Contains(asked, "not callable") {
+		t.Errorf("rounds %d, tests %s, asked %q\n%s", tk.FixRounds, tk.TestStatus, asked, r.logs())
+	}
+	long := "nothing answers\nTraceback\n" + strings.Repeat("  File \"x.py\", line 1\n", 40)
+	for _, c := range []struct {
+		tail, cmd string
+		fault     bool
+	}{
+		{long + "TypeError: 'NotesHandler' object is not callable", "python3 server.py", true},
+		{long + "ModuleNotFoundError: No module named 'flask'", "python3 server.py", false},
+		{"nothing answers at http://127.0.0.1:8080", "python3 server.py", true},
+		{"nothing answers at http://127.0.0.1:8080", "go run .", false},
+	} {
+		if got := appFault(appNoStart{c.tail}, c.cmd) != ""; got != c.fault {
+			t.Errorf("%s: %q counts as the code's fault: %v", c.cmd, c.tail[max(0, len(c.tail)-60):], got)
+		}
+	}
+}
+
+// Thinking that was cut off goes into the second try as notes, when the question came from the user and there is room.
+func TestCutThinkingBecomesNotes(t *testing.T) {
+	var last InferenceSpec
+	infer := func(_ context.Context, s InferenceSpec) (*InferenceOutput, error) {
+		last = s
+		if s.Params.NoThink {
+			return &InferenceOutput{Text: "plan", FinishReason: "stop"}, nil
+		}
+		return &InferenceOutput{FinishReason: "think_limit", Reasoning: strings.Repeat("early. ", 5000) + "So main.go needs the export command."}, nil
+	}
+	ask := func(ctx int, role string) (bool, string) {
+		var note string
+		var used bool
+		msgs := []ChatMessage{{Role: "user", Content: "Plan it."}}
+		if role == "tool" {
+			msgs = append(msgs, ChatMessage{Role: "tool", Content: "ok"})
+		}
+		_, err := withThinkBudget(thinkingAsNotes(infer, ctx, &used), 4096, 2000, &note)(context.Background(), InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: 4096}})
+		if err != nil || note == "" || msgs[0].Content != "Plan it." {
+			t.Fatalf("%v, note %q, the caller's messages: %+v", err, note, msgs)
+		}
+		return used, last.Messages[len(last.Messages)-1].Content
+	}
+	if used, q := ask(16384, "user"); !used || !strings.HasPrefix(q, "Plan it.") || !strings.Contains(q, "needs the export command.\n</notes>") || len(q) > maxThinkNotes+600 {
+		t.Errorf("used %v, %d characters", used, len(q))
+	}
+	if used, q := ask(16384, "tool"); used || q != "ok" {
+		t.Errorf("a step after a tool result stays as it is: %v %q", used, q)
+	}
+	if used, _ := ask(4400, "user"); used {
+		t.Error("no room, no notes")
 	}
 }

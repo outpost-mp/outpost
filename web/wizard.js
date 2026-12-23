@@ -438,6 +438,7 @@ async function wizSave(step) {
 async function wizGo(to) {
   if (!wiz) return;
   wiz.step = Math.max(wizFirst(), Math.min(wizSteps().length, to));
+  $('toast').classList.add('hidden'); // a message about the step before says nothing about this one
   wizRender();
   $('wizard').scrollTop = 0;
 }

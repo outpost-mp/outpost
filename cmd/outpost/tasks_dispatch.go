@@ -126,9 +126,10 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			lang = t.Plan.Language
 		}
 		t.mu.Unlock()
-		scores := c.scoreNodesLang(workers, lang)
+		everyone := c.scoreNodesLang(workers, lang)
+		scores := withoutTiny(everyone)
 		placed := 0
-		heldBack := false // a subtask left a free node alone to wait for a stronger one
+		var held []func(node string) bool // for each subtask that left a free node alone to wait for a better one: would it take this one?
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
 		for _, id := range ready {
@@ -149,22 +150,39 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				continue
 			}
 			free := c.freeScores(scores, "")
-			if len(free) == 0 {
-				break
-			}
-			if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
-				if free = c.roomyNodes(t, specs[id], free, scores, time.Since(readySince[id])); len(free) == 0 {
-					heldBack = true
-					if !weakLogged[id] && time.Since(readySince[id]) > 15*time.Second {
-						weakLogged[id] = true
-						t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
-					}
-					continue
+			if prefer != "" && prefer != "strongest" { // the person chose the node
+				if i := slices.IndexFunc(everyone, func(n nodeScore) bool { return n.ID == prefer }); i >= 0 && !c.isReserved(prefer) {
+					free = everyone[i : i+1] // also when its model is tiny
 				}
 			}
+			if len(free) == 0 {
+				continue
+			}
+			since := time.Since(readySince[id])
 			diff := normDifficulty(specs[id].Difficulty)
 			if prefer == "strongest" {
 				diff = "hard"
+			}
+			roomy := func(ns []nodeScore) []nodeScore {
+				if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
+					return c.roomyNodes(t, specs[id], ns, scores, since)
+				}
+				return ns
+			}
+			wouldTake := func(node string) bool {
+				one := roomy([]nodeScore{scoreOf(scores, node)})
+				if len(one) > 0 && prefer != "" && prefer != "strongest" {
+					return node == prefer
+				}
+				return len(one) > 0 && chooseNodeSteered(diff, one, scores, since, prefer == "") != ""
+			}
+			if free = roomy(free); len(free) == 0 {
+				held = append(held, wouldTake)
+				if !weakLogged[id] && since > 15*time.Second {
+					weakLogged[id] = true
+					t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
+				}
+				continue
 			}
 			node, plain := chooseNodeWhy(diff, free, scores, time.Since(readySince[id]))
 			note := ""
@@ -176,8 +194,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if prefer != "" && prefer != "strongest" {
 				node = c.preferredNode(t, state[id], free, time.Since(readySince[id]))
 			}
-			if node == "" && len(free) > 0 {
-				heldBack = true
+			if node == "" {
+				held = append(held, wouldTake)
 			}
 			if node == "" && (prefer == "" || prefer == "strongest") && !weakLogged[id] && muchWeaker(free, scores) && time.Since(readySince[id]) > 15*time.Second {
 				weakLogged[id] = true
@@ -260,7 +278,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				c.launchExtras(ctx, t, grp, newSpecs[i], got)
 				free = c.freeScores(scores, "")
 			}
-		} else if len(free) == 0 || heldBack {
+		} else if len(free) == 0 || len(held) > 0 {
 			groupsMu.Lock()
 			gs := make([]*bonGroup, 0, len(groups))
 			ids := make([]string, 0, len(groups))
@@ -269,14 +287,21 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			}
 			groupsMu.Unlock()
 			need := unplaced
+			var on func(node string) bool
+			if len(free) > 0 { // only a copy on a node that a held back subtask would take is in the way
+				need = len(held)
+				on = func(node string) bool {
+					return slices.ContainsFunc(held, func(takes func(string) bool) bool { return takes(node) })
+				}
+			}
 			for i, g := range gs {
 				if need <= 0 {
 					break
 				}
-				need -= c.cancelExtras(t, g, ids[i], need)
+				need -= c.cancelExtras(t, g, ids[i], need, on)
 			}
 		}
-		if !heldBack {
+		if len(held) == 0 {
 			woke = nil // only a subtask waiting for one certain node has to be quick
 		}
 		select {
@@ -422,7 +447,8 @@ func (c *Controller) generateSubtask(ctx context.Context, t *Task, spec PlanSubt
 		t.mu.Lock()
 		plan := t.Plan
 		t.mu.Unlock()
-		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user)) + feedback + answerSkeleton(ask)
+		user += restOfProject(t.repoDir(), plan, spec, budget-len(feedback)-len(user))
+		user += deletedText(t, budget-len(feedback)-len(user)) + feedback + answerSkeleton(ask)
 		if attempt == 1 && promptWasCut(user) {
 			c.warnContextCut(t, cutWarned, spec, node, ctxTokens)
 		}
@@ -700,6 +726,24 @@ func restOfProject(repo string, plan *Plan, spec PlanSubtask, room int) string {
 		fmt.Fprintf(&b, "(%s not shown)\n", countOf(left, "more file"))
 	}
 	return "\nThe rest of the project as it is now, for the names, types and data formats your files must fit. Do not output these files:\n" + b.String()
+}
+
+// deletedText shows a worker what the files deleted this round had in them, as far as room goes: a plan that splits a file
+// deletes it before the first subtask starts, and the parts were then written from the plan's description alone.
+func deletedText(t *Task, room int) string {
+	room = min(room, restOfProjectMax)
+	var b strings.Builder
+	for _, f := range t.deletedFiles() {
+		data, err := t.deletedFile(f)
+		if err != nil || !textFile(data) || b.Len()+len(data)+len(f)+40 > room {
+			continue
+		}
+		fmt.Fprintf(&b, "=== %s ===\n%s\n", f, strings.TrimRight(string(data), "\n"))
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\nFiles deleted in this change, as they were. What your files take over from them must behave exactly the same. Do not import or output these files:\n" + b.String()
 }
 
 // restOfProjectMax limits restOfProject to about 3,000 tokens: a slow node reads those in one to two minutes.

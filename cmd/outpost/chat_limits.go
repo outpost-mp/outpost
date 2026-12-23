@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -96,6 +98,42 @@ func withThinkBudget(infer inferFn, maxOut, budget int, note *string) inferFn {
 			*note = "The model was still thinking after a long while on this slow node, so it was asked again to answer directly."
 		}
 		return infer(ctx, spec)
+	}
+}
+
+// maxThinkNotes is how many characters of cut off thinking a task's second try gets, about 4,000 tokens.
+const maxThinkNotes = 14000
+
+// thinkingAsNotes wraps infer, inside withThinkBudget, for tasks: the second try, which answers without thinking, gets the end
+// of the thinking that was cut off as notes. Without them a planner thought for minutes and then planned as if it had not.
+// Steps after a tool result go without: there the notes would stand in for the next user message. used is set when it happened.
+func thinkingAsNotes(infer inferFn, ctxTok int, used *bool) inferFn {
+	thought := ""
+	return func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		last := len(spec.Messages) - 1
+		if spec.Params.NoThink && thought != "" && spec.Messages[last].Role == "user" {
+			room := (ctxTok-spec.Params.MaxTokens)*3 - 400
+			b, _ := json.Marshal(spec.Tools)
+			room -= len(b)
+			for _, m := range spec.Messages {
+				b, _ := json.Marshal(m.ToolCalls)
+				room -= len(m.Content) + len(b) + 6000*len(m.Images)
+			}
+			if room = min(room, maxThinkNotes); room >= 1000 {
+				if len(thought) > room {
+					thought = "…" + strings.ToValidUTF8(thought[len(thought)-room:], "")
+				}
+				spec.Messages = slices.Clone(spec.Messages)
+				spec.Messages[last].Content += "\n\nYour own notes from thinking about this, cut off when they got too long:\n<notes>\n" + thought +
+					"\n</notes>\nUse what is right in them. Now give the complete answer directly, in the format asked for above."
+				*used = true
+			}
+		}
+		out, err := infer(ctx, spec)
+		if err == nil && out != nil && out.FinishReason == "think_limit" {
+			thought = strings.TrimSpace(out.Reasoning)
+		}
+		return out, err
 	}
 }
 

@@ -107,12 +107,19 @@ func (c *Controller) startModelWorkLocked(m *ModelRec) {
 	// A new run starts only after the one before it has exited, so two never write the same .part file,
 	// and every status change is checked against gen (modelCurrent) so a cancelled run cannot undo a newer one.
 	if m.Storage == "direct" {
-		m.Status = "resolving"
+		known := m.Status == "ready" && len(m.Files) > 0
+		if known {
+			// The controller's copy was freed (unstoreModel): a node has the files, and their sizes and checksums are
+			// known, so the model stays usable while they are looked up again, even if that fails (no internet).
+			m.BytesDone = 0
+		} else {
+			m.Status = "resolving"
+		}
 		c.saveModelLocked(m)
 		go func() {
 			defer close(run)
 			waitRun(prev)
-			c.resolveModel(ctx, m)
+			c.resolveModel(ctx, m, known)
 		}()
 		return
 	}
@@ -201,8 +208,9 @@ func hfTree(ctx context.Context, base, repo, token string) ([]hfTreeEntry, error
 }
 
 // resolveModel looks up sizes and checksums so nodes can download and verify
-// the files themselves. Nothing is stored on the controller.
-func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
+// the files themselves. Nothing is stored on the controller. known says that m has them already and is in use:
+// a look-up that fails then changes nothing.
+func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) {
 	base := c.modelBase()
 	tree, err := hfTree(ctx, base, m.Repo, c.hfTokenFor(base))
 	var files []ModelFile
@@ -239,6 +247,10 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 	defer c.mu.Unlock()
 	if c.models[m.Name] != m || m.Storage != "direct" {
 		return // deleted or switched while resolving
+	}
+	if err != nil && known {
+		log.Printf("model %s: its files could not be looked up again, so the known sizes and checksums stay: %v", m.Name, explainErr(err))
+		return
 	}
 	if err != nil {
 		m.Status, m.Error = "failed", explainErr(err)

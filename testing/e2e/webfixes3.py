@@ -96,6 +96,16 @@ async def queued_quote(pg):
     await until(pg, "!chatQueued && !chatCur.busy && chatCur.messages.some((m) => m.text === 'and another')", 60000)
     await pg.fill("#chat-text", "")
 
+async def reload_state(pg):
+    # Firefox puts back what fields held before a reload; the page must show what is really in effect instead.
+    await pg.goto(U + "/#/nodes"); await pg.reload(); await pg.wait_for_selector("#jobs tbody tr")
+    n = await pg.locator("#jobs tbody tr").count()
+    await pg.select_option("#jobs-status", "failed"); await pg.check("#jobs-bg")
+    await pg.evaluate("() => { $('load-extra').value = '--left-over'; $('load-split').selectedIndex = 1; }")
+    await pg.reload(); await pg.wait_for_selector("#jobs tbody tr")
+    got = await pg.evaluate("() => [$('jobs-status').value, $('jobs-bg').checked, $('load-extra').value, $('load-split').selectedIndex, document.querySelectorAll('#jobs tbody tr').length]")
+    assert got == ["", False, "", 0, n], f"after a reload the fields show old choices: {got}"
+
 async def main():
     async with async_playwright() as p:
         b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None, args=["--no-sandbox"])
@@ -103,7 +113,7 @@ async def main():
         errs = []; pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await until(pg, "!!state")
-        for step in (drawer, oauth_switch, leave_on_top, helpers, queued_quote):
+        for step in (drawer, oauth_switch, leave_on_top, helpers, queued_quote, reload_state):
             await step(pg)
         assert not errs, errs
         print("webfixes3 ok"); await b.close()

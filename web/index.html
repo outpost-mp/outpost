@@ -947,7 +947,7 @@
         <div class="card">
           <p class="hint"><b>Off by default. Trusted home or lab networks only.</b> Pooling lets nodes lend RAM and VRAM to a model on another node through llama.cpp's RPC mode. The connection between them is encrypted and needs a token made for that pool, but a node inside a pool has full control over the memory it borrows, so pool only nodes you trust. A lending node opens its pool port only while a pool is running and closes it when the pool ends. Turning pooling off dissolves every pool and unloads the pooled models.</p>
           <div id="set-pooling-notice" class="note warn hidden">A pool was already set up on this controller, so pooling was left switched on when you upgraded. Switch it off here if you no longer need it.</div>
-          <label class="check"><input type="checkbox" id="set-pooling"> Allow memory pooling (adds <em>Pool memory from other nodes</em> to Load model)</label>
+          <label class="check"><input type="checkbox" id="set-pooling"> <span>Allow memory pooling (adds <em>Pool memory from other nodes</em> to Load model)</span></label>
           <div class="modal-foot"><button class="primary" id="set-pooling-save">Save</button></div>
         </div>
         <div class="section-head"><h2>Model scorecard</h2></div>
@@ -997,7 +997,7 @@
             <label class="chip-input">at most <input id="set-img-gb" type="number" min="0" max="100000" aria-label="Gigabytes of images"> GB</label>
           </div>
           <label class="check"><input type="checkbox" id="set-img-pause"> Hold back new images and clips while a coding task is working</label>
-          <label class="check"><input type="checkbox" id="set-img-api"> Allow the image API (<code>POST /v1/images/generations</code>) for API tokens with full or Chat and images access</label>
+          <label class="check"><input type="checkbox" id="set-img-api"> <span>Allow the image API (<code>POST /v1/images/generations</code>) for API tokens with full or Chat and images access</span></label>
           <div class="hint" id="set-img-used"></div>
           <div class="modal-foot"><button class="primary" id="set-img-save">Save</button></div>
         </div>
@@ -1048,7 +1048,7 @@
           <div class="st-chats-head"><button class="small" id="st-chats-btn" aria-expanded="false">Chats by size</button>
             <span class="st-chats-old">Clear files made by code in chats not used for <input id="st-runs-days" type="number" min="1" max="3650" value="30" class="st-days" aria-label="Days"> days <button class="small" id="st-runs-old">Clear</button></span></div>
           <div id="st-chats" class="st-chats hidden"></div>
-          <label class="check u5"><input type="checkbox" id="st-on"> Clean up tasks that finished more than <input id="st-days" type="number" min="1" max="3650" value="30" class="st-days" aria-label="Days"> days ago</label>
+          <label class="check u5"><input type="checkbox" id="st-on"> <span>Clean up tasks that finished more than <input id="st-days" type="number" min="1" max="3650" value="30" class="st-days" aria-label="Days"> days ago</span></label>
           <p class="hint">Removes their per-round copies (so their rounds can no longer be undone), screenshots and the cached result zip (made again when you download). Conversations, files, attachments and the download itself stay. Runs once a day.</p>
           <label class="check"><input type="checkbox" id="st-builds"> Also remove their build outputs (the files a build step produced)</label>
           <p class="hint" id="st-status"></p>
