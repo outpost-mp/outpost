@@ -250,7 +250,7 @@ type FileBlock struct {
 }
 
 // brokenEnd is an end marker a small model got slightly wrong, on a last line of its own.
-var brokenEnd = regexp.MustCompile(`(?m)^<{2,3}END>{2,4}\s*\z`)
+var brokenEnd = regexp.MustCompile(`(?m)^[<>]{2,3}END>{2,4}\s*\z`)
 
 func ParseFileBlocks(text string) []FileBlock {
 	var out []FileBlock

@@ -115,5 +115,5 @@ def _():
     assert "A" not in t("list")
 @case("default file")
 def _():
-    run("python3", "todo.py", "add", "A", env={"TODO_FILE": ""})
+    run("python3", "todo.py", "add", "A")
     assert exists("todo.json"), files()

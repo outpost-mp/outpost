@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,7 +184,11 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 	repo := a.t.repoDir()
 	switch call.Name {
 	case "read_file":
-		return a.readFile(repo, strings.TrimPrefix(s("path"), "./"), n("start_line"), n("end_line"))
+		p := strings.TrimPrefix(s("path"), "./")
+		if slices.Contains(a.t.deletedFiles(), p) {
+			return "(this change deleted the file; it had:)\n" + a.readFile(a.t.deletedDir(), p, n("start_line"), n("end_line"))
+		}
+		return a.readFile(repo, p, n("start_line"), n("end_line"))
 	case "list_files":
 		return listFilesText(repo, strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
 	case "search":

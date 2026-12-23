@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,12 +69,7 @@ var paramsRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?:[^a-z]
 // (30b, 3.2b ...), or from its file size when the name has none (a Q4 file is
 // roughly 0.6 GB per billion parameters).
 func guessTier(name string, bytes int64) int {
-	params := 0.0
-	if m := paramsRe.FindStringSubmatch(name); m != nil {
-		params, _ = strconv.ParseFloat(m[1], 64)
-	} else if bytes > 0 {
-		params = float64(bytes) / 0.6e9
-	}
+	params := guessParams(name, bytes)
 	switch {
 	case params == 0:
 		return tierMedium
@@ -83,6 +79,16 @@ func guessTier(name string, bytes int64) int {
 		return tierMedium
 	}
 	return tierLarge
+}
+
+// guessParams is the model's size in billions of parameters, 0 when unknown.
+func guessParams(name string, bytes int64) (params float64) {
+	if m := paramsRe.FindStringSubmatch(name); m != nil {
+		params, _ = strconv.ParseFloat(m[1], 64)
+	} else if bytes > 0 {
+		params = float64(bytes) / 0.6e9
+	}
+	return params
 }
 
 // normDifficulty maps the planner's tag to easy, normal or hard (default normal).
@@ -118,10 +124,43 @@ type nodeScore struct {
 	Model  string
 	Clean  float64
 	CleanN int
+	Tiny   bool // under tinyParams, and no tier set by hand
+}
+
+// tinyParams (billions) is below what writes or reviews project files usefully. On the lab a 0.5b and a 2b model left out
+// options the plan named, failed most answers and approved faulty files, and one subtask of theirs spoils a whole task.
+const tinyParams = 3
+
+// withoutTiny leaves tiny models out when a medium or large one is ready, busy or not.
+func withoutTiny(ns []nodeScore) []nodeScore {
+	if !slices.ContainsFunc(ns, func(n nodeScore) bool { return n.Tier >= tierMedium }) {
+		return ns
+	}
+	return slices.DeleteFunc(slices.Clone(ns), func(n nodeScore) bool { return n.Tiny })
+}
+
+// centered moves the clean rates so that the average of the ready models with enough data counts as 0.5. A subtask counts
+// as clean only when the whole task's tests passed at once, which is rare with local models: measured against a fixed half,
+// every model with data lost to any model without.
+func centered(ns, all []nodeScore) []nodeScore {
+	sum, n := 0.0, 0
+	for _, s := range all {
+		if s.CleanN >= scoreMinSubtasks {
+			sum, n = sum+s.Clean, n+1
+		}
+	}
+	if n == 0 {
+		return ns
+	}
+	out := slices.Clone(ns)
+	for i := range out {
+		out[i].Clean = min(1, max(0, 0.5+out[i].Clean-sum/float64(n)))
+	}
+	return out
 }
 
 // steer is how far the scorecard moves a node's strength: up to one tier either
-// way (a model that is clean half the time gets 0), and 0 without enough data.
+// way (a model at 0.5, which is the average of the ready ones after centered, gets 0), and 0 without enough data.
 func (n nodeScore) steer() float64 {
 	if n.CleanN < scoreMinSubtasks {
 		return 0
@@ -192,6 +231,8 @@ func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Dur
 	if !steered {
 		free = stripScores(free)
 		all = stripScores(all)
+	} else {
+		free, all = centered(free, all), centered(all, all)
 	}
 	if difficulty != "easy" && waited < weakWait && muchWeaker(free, all) {
 		return ""
@@ -323,6 +364,10 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 	}
 	s.Model = hb.LoadedModel
 	s.Tier = c.modelTierLocked(hb.LoadedModel, c.loadedModelBytesLocked(id))
+	if m := c.models[hb.LoadedModel]; m == nil || tierFromName(m.Tier) == 0 {
+		p := guessParams(hb.LoadedModel, c.loadedModelBytesLocked(id))
+		s.Tiny = p > 0 && p < tinyParams
+	}
 	if n := c.nodes[id]; n != nil && n.Bench != nil && n.Bench.Model == hb.LoadedModel {
 		s.Speed = n.Bench.TokPerSec
 	}
