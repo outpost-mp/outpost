@@ -66,7 +66,7 @@ async def main():
             await pg.wait_for_selector("#chat-msgs > .chat-answer .calls-kept", timeout=60000); await pg.wait_for_timeout(500)
             await pg.screenshot(path=S + "answer-" + scheme + ".png")
             await pg.click("#chat-msgs > .chat-answer .calls-kept [data-calls] >> nth=-1")
-            await pg.wait_for_selector("#modal-call:not(.hidden) pre.out")
+            await pg.wait_for_selector("#modal-call:not(.hidden) pre.out:visible")  # a long system prompt starts folded
             body = await pg.inner_text("#call-body")
             check("say hello in one line" in body and "Reply" in body, "viewer shows the prompt and reply: " + body[:300])
             await pg.wait_for_timeout(300)

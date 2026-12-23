@@ -135,7 +135,11 @@ class H(BaseHTTPRequestHandler):
             user = " ".join(p.get("text", "") for p in user if p.get("type") == "text")
         with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "prompts.log"), "a") as lf:
             lf.write("=====\n" + user + "\n")
-        if body.get("tools") and self.agent_turn(body) is not False: return
+        # The controller sends the last round without tools when the request has outgrown the small test model (with what
+        # other scripts left in the chat list and the settings it soon does): the recall answer comes then too.
+        recalled = body["messages"][-1]["role"] == "tool" and "how we set up the lab runner" in next(
+            (str(m["content"]) for m in reversed(body["messages"]) if m["role"] == "user"), "").lower()
+        if (body.get("tools") or recalled) and self.agent_turn(body) is not False: return
         reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
         if "remember durable facts" in system or "remember durable facts" in user:
@@ -292,8 +296,9 @@ def agent_turn(self, body):
         # Lookups off (recall.py): a model that says so plainly, as real ones do; the phrase brings the offer card.
         stream_tool_calls(self, [], "I **cannot** look at your previous chats — I don't have access to chat history.")
         return
-    if "search_chats" in names and "how we set up the lab runner" in str(last_u).lower():
+    if ("search_chats" in names or not names) and "how we set up the lab runner" in str(last_u).lower():
         # Recall (recall.py, recall.go): search past chats, open the best one, read memory, then answer from them.
+        if not names: done = 9  # the last round, sent without tools: answer
         if done == 0: stream_tool_calls(self, [("search_chats", {"query": "lab runner", "days": 30})], "")
         elif done == 1:
             ids = re.findall(r"- (chat_\w+) ·", body["messages"][-1]["content"])

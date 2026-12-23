@@ -25,7 +25,7 @@ jobs:
           - { ref: main, browser: chromium }
           - { ref: dev, browser: firefox }
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90   # a run takes 50 to 60 minutes; at 60 it was cut off (2026-12-23)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +42,7 @@ jobs:
       - name: Browser scripts
         env:
           OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
-          E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and, in the Chromium runs, the controller under 10 to 200 simulated nodes
+          E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and chaos.py
         run: sh testing/run_all.sh e2e
       - name: Logs
         if: always()
@@ -51,3 +51,24 @@ jobs:
           tail -n 200 testing/e2e/run/node.log || true
           # the logs saved next to each failed script (testing/run_all.sh)
           for f in testing/e2e/run/failed/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 120 "$f"; }; done || true
+
+  # No browser: the controller under 10 to 200 simulated nodes, then every fuzz test for 30 seconds
+  go:
+    name: perf and fuzz (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [dev, main]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh testing/run_all.sh perf
+      - if: always()
+        run: sh testing/run_all.sh fuzz

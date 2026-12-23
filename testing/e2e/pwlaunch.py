@@ -103,6 +103,19 @@ async def grant_clipboard(ctx, **kw):
         pass
 
 
+async def task_mode(pg):
+    """Switch the message box to Task and make sure it took. The bar above the box can move while the first cluster state
+    arrives, and a press and release on two different places is no click; the message then went out as a chat and the
+    script waited for a plan that never came (nightly 2026-12-23, taskrewind.py in Firefox)."""
+    for i in range(3):
+        await pg.click("#pj-mode [data-mode=task]")
+        if await pg.get_attribute("#pj-mode [data-mode=task]", "aria-pressed") == "true":
+            return
+        print(f"note: the click on Task did nothing (try {i + 1})")
+        await pg.wait_for_timeout(500)
+    raise AssertionError("three clicks on Task did not switch to it")
+
+
 async def answer_details(pg, nth=-1):
     """Open Details on a saved answer: right-click its text and pick Details. After an answer nothing extra
     shows; the thinking, what was read or run and the model line are behind this item."""

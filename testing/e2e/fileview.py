@@ -91,7 +91,7 @@ async def main():
 
             # Plain text with line numbers.
             await pg.keyboard.press("ArrowRight")
-            await pg.wait_for_function("document.querySelector('#fileview .fv-name').textContent === 'load.log'")
+            await pg.wait_for_function("() => document.querySelector('#fileview .fv-name').textContent === 'load.log'")
             await pg.wait_for_selector("#fileview pre.fv-code .ln")
             assert await pg.locator("#fileview pre.fv-code .ln").count() == 40
             await pg.screenshot(path=S + f"text-{scheme}.png")

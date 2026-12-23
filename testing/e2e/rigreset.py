@@ -1,8 +1,8 @@
-"""Puts the rig's settings back after a script failed half way (run_all.sh calls this), so the scripts after it are not
-judged on what the failed one left: commands off on the only node, another product name, a mirror for model downloads.
+"""Puts the rig's settings back after each script (run_all.sh calls this), so the scripts after it are not judged on what
+it left: commands off on the only node, another product name, a mirror for model downloads, model copies freed.
 
     python3 testing/e2e/rigreset.py save      right after the rig is up
-    python3 testing/e2e/rigreset.py restore   after a failed script
+    python3 testing/e2e/rigreset.py restore   after each script
 
 Only settings that scripts change and that others depend on; chats, tasks and users a script made stay."""
 import http.cookiejar, json, os, ssl, sys, urllib.request
@@ -11,7 +11,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 FILE = E + "settings-at-start.json"
 SETTINGS = ["instance_name", "instance_accent", "keep_calls", "model_source", "own_net", "auto_order", "agent_mode", "auto_free",
-            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache"]
+            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache", "keep_model_copies", "idle_unload", "wake_for_work", "github_auto_install"]
 NODE = {"exec_enabled": False, "open_exec": False, "idle_unload": ""}
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
