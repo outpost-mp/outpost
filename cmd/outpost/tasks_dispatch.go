@@ -452,15 +452,13 @@ func (c *Controller) commitSubtask(t *Task, spec PlanSubtask, node string, res *
 	return nil
 }
 
+// subtask returns the state of one of the plan's subtasks. A worker that finishes after a follow-up replaced
+// the list gets a state that belongs to nothing, so its notes go nowhere instead of adding a subtask.
 func (t *Task) subtask(id string) *SubtaskState {
-	for _, s := range t.Subtasks {
-		if s.ID == id {
-			return s
-		}
+	if s := t.subtaskIfAny(id); s != nil {
+		return s
 	}
-	s := &SubtaskState{ID: id}
-	t.Subtasks = append(t.Subtasks, s)
-	return s
+	return &SubtaskState{ID: id}
 }
 
 // answerSkeleton ends a worker's prompt with the exact blocks to fill in, one per assigned file in

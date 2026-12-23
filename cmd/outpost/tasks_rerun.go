@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,7 +124,7 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 	}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
-	t.Artifacts = nil
+	t.Artifacts, t.Declined = nil, false
 	t.applyRerunCap(capUSD)
 	now := time.Now()
 	t.Approved, t.Ended = &now, nil
@@ -272,6 +273,9 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	old := map[string]*SubtaskState{}
 	for _, s := range t.Subtasks {
 		old[s.ID] = s
+	}
+	if !slices.Equal(np.Delete, cur.Delete) || !slices.Equal(np.Rename, cur.Rename) {
+		t.FileOpsFor = nil // the edited lists have not run yet
 	}
 	t.Plan = np
 	t.Subtasks = make([]*SubtaskState, len(np.Subtasks))

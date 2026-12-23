@@ -63,7 +63,7 @@ func (c *Controller) checkStalled(now time.Time) int {
 	marked := 0
 	for _, t := range list {
 		t.mu.Lock()
-		if !activeStatus(t.Status) {
+		if !activeStatus(t.Status) || len(t.asks) > 0 { // an agent that asked something waits for the person
 			t.Stalled = false
 			t.mu.Unlock()
 			continue

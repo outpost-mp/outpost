@@ -648,10 +648,11 @@ func (c *Controller) handleTemplateStatus(w http.ResponseWriter, r *http.Request
 // runDue starts every scheduled template whose time has come.
 func (c *Controller) runDue(now time.Time) {
 	type due struct {
-		id   string
-		req  createReq
-		last string
-		late time.Time
+		id    string
+		req   createReq
+		last  string
+		late  time.Time
+		owner string
 	}
 	var list []due
 	changed := false
@@ -674,7 +675,7 @@ func (c *Controller) runDue(now time.Time) {
 			changed = true
 			continue
 		}
-		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom})
+		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom, t.Owner})
 		t.lateFrom = time.Time{}
 	}
 	if len(list) > 0 || changed {
@@ -715,7 +716,7 @@ func (c *Controller) runDue(now time.Time) {
 		c.mu.Unlock()
 		if note != "" && taskID == "" {
 			log.Printf("saved task %s: %s", d.id, note)
-			go c.deliverNotification("failed", "Scheduled task", note, "")
+			go c.deliverNotificationTo(d.owner, "failed", "Scheduled task", note, "")
 		}
 	}
 }

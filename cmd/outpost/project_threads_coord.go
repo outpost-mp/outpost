@@ -16,6 +16,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -189,6 +190,12 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 				return
 			}
 		}
+		// The answer already said it was sent, so say in the project chat that it was not.
+		th.mu.Lock()
+		parent, title := th.ParentID, th.Title
+		th.mu.Unlock()
+		log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)
+		c.continueProject(parent, "Not sent: "+title, fmt.Sprintf("The thread %q (%s) was busy the whole time, so this message was not delivered to it:\n\n%s", title, th.ID, msg.Text), msg.Outside)
 	}()
 }
 

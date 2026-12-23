@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,7 +13,7 @@ import (
 // handleConnectGit attaches a git repository to a project that was made as a plain folder.
 // The repository is cloned beside the project, the project's current files are laid over the
 // clone (so they show up as changes to commit on the working branch), and the folders are swapped.
-// Nothing changes if any step fails.
+// A step that fails before the swap changes nothing.
 func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	if refuseInbox(w, r.PathValue("id"), "connected to a git repository") {
 		return
@@ -65,7 +67,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := copyTree(p.repoDir(), tmp.repoDir()); err != nil {
+	if err := copyProjectFiles(p.repoDir(), tmp.repoDir()); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -79,6 +81,11 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	// The server's host key was learned by the clone: keep it, so the first push checks it instead of
+	// accepting whatever it is shown.
+	if err := os.Rename(filepath.Join(tmp.dir, "known_hosts"), filepath.Join(p.dir, "known_hosts")); err != nil && !os.IsNotExist(err) {
+		log.Printf("project %s: the git server's host key was not kept; the first push will learn it again: %v", p.ID, explainErr(err))
+	}
 	p.mu.Lock()
 	p.GitURL, p.GitBranch, p.GitBase = tmp.GitURL, tmp.GitBranch, tmp.GitBase
 	p.GitUser, p.GitTokenEnc, p.GitKeyEnc = tmp.GitUser, tmp.GitTokenEnc, tmp.GitKeyEnc
@@ -90,4 +97,30 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 	}
 	c.projectEvent(p, "git", "Connected to a git repository")
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// copyProjectFiles copies every regular file of a project's folder from src to dst with its permission bits
+// (symlinks are left out, as everywhere in projects). Any file or folder it cannot copy is an error: the
+// caller may remove src afterwards.
+func copyProjectFiles(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dst, rel)
+		if err := copyFileAtomic(p, to); err != nil {
+			return err
+		}
+		if st, err := d.Info(); err == nil {
+			return os.Chmod(to, st.Mode().Perm())
+		}
+		return nil
+	})
 }

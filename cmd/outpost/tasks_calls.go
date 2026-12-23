@@ -162,9 +162,10 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	t.mu.Lock()
 	t.Status, t.PausedFrom, t.CapKind = from, "", ""
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
+	cap = t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
-	t.logf("info", "Continuing with a %s cap.", fmtUSD(t.CapUSD))
+	t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
 	return nil
 }
 

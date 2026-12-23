@@ -998,6 +998,11 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = withCacheScope(ctx, t.ID)
 	t.mu.Lock()
+	if t.deleted { // a request that found the task just before it was deleted: nothing would stop this run
+		t.mu.Unlock()
+		cancel()
+		return
+	}
 	if t.cancel != nil {
 		t.cancel()
 	}

@@ -864,8 +864,9 @@ func copyFileChecked(src, dst string, check func(tmp string) error) error {
 	return os.Rename(tmp, dst)
 }
 
-// copyTree copies regular files from src to dst (no symlinks), skipping files
-// that disappear meanwhile. It returns the first other error.
+// copyTree copies the regular files of a package cache from src to dst (no symlinks), skipping unfinished
+// ones (.tmp) and files that disappear meanwhile. It returns the first other error. Project files go through
+// copyProjectFiles.
 func copyTree(src, dst string) error {
 	var first error
 	_ = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {

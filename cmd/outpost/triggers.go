@@ -327,7 +327,7 @@ func (c *Controller) startTriggered(id string, p *trigPending, now time.Time) {
 		}
 		c.trig.mu.Unlock()
 		log.Printf("triggers: saved task %s did not start: %v", id, explainErr(err))
-		go c.deliverNotification("failed", "Triggered task", "Did not start after "+what+": "+err.Error(), "")
+		go c.deliverNotificationTo(owner, "failed", "Triggered task", "Did not start after "+what+": "+err.Error(), "")
 	}
 }
 

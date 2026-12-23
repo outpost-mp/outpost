@@ -89,6 +89,9 @@ func (t *Task) saveImages(imgs []llmImage) ([]string, error) {
 	if len(imgs) == 0 {
 		return nil, nil
 	}
+	if t.isDeleted() {
+		return nil, errTaskDeleted
+	}
 	if err := os.MkdirAll(t.imagesDir(), 0o755); err != nil {
 		return nil, err
 	}

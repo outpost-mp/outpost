@@ -71,6 +71,7 @@ func (t *Task) addMsg(m TaskMessage) {
 func (t *Task) touch(paths ...string) {
 	t.mu.Lock()
 	for _, p := range paths {
+		p = shortRel(p)
 		found := false
 		for _, x := range t.Touched {
 			if x == p {
@@ -333,7 +334,8 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 	var imgNames []string
 	if len(req.Images) > 0 {
 		switch status {
-		case "running", "testing", "building", "fixing", "paused_cap":
+		case "planning", "awaiting_answers", "awaiting_approval", "done", "failed", "cancelled", "interrupted":
+		default: // refused before anything is written to the task's folder
 			writeJSON(w, 409, map[string]string{"error": "images can be added while the plan is being made, or in a follow-up request once this one is done"})
 			return
 		}
@@ -391,6 +393,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
 	t.Subtasks = []*SubtaskState{}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
+	t.Declined = false
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")

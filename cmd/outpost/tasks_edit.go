@@ -108,6 +108,7 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 		t.Subtasks = []*SubtaskState{}
 		t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 		t.BuildStatus, t.BuildOutput = "", ""
+		t.Declined = false
 		t.Asked = false
 		note := "Edited request " + strconv.Itoa(old.Round) + "; the earlier answer is kept above, dimmed."
 		if restored > 0 {
