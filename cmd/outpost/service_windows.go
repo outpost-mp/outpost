@@ -261,7 +261,7 @@ func stopService(s *mgr.Service) {
 	}
 }
 
-// serviceInstalled reports whether the service exists, and stops it if running.
+// stopInstalledService stops the service if it runs, and reports whether it exists.
 func stopInstalledService() bool {
 	m, err := mgr.Connect()
 	if err != nil {

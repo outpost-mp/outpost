@@ -332,6 +332,30 @@ func trustedCopies(in []agentCopy) []agentCopy {
 	return out
 }
 
+// endOldRollback forgets an earlier rollback to an older version. "outpost install" calls it: a person who installs a
+// newer program by hand wants that one, and with the pin left in place the machine would go on starting the old one.
+// agent is the agent folder, opened so that a link in it cannot lead elsewhere (the install runs as root).
+func endOldRollback(agent *os.Root) {
+	b, err := agent.ReadFile("pin")
+	pin := strings.TrimSpace(string(b))
+	if err != nil || pin == "" || compareVersions(Version, pin) <= 0 {
+		return
+	}
+	if err := agent.Remove("pin"); err != nil {
+		return
+	}
+	_ = agent.RemoveAll("held")
+	fmt.Printf("This machine had been rolled back to %s; it now runs %s.\n", pin, Version)
+}
+
+// endOldRollbackIn is endOldRollback for a data folder.
+func endOldRollbackIn(dataDir string) {
+	if r, err := os.OpenRoot(filepath.Join(dataDir, "agent")); err == nil {
+		endOldRollback(r)
+		r.Close()
+	}
+}
+
 // selectTarget returns the copy this process should switch to, if any.
 func selectTarget(agentDir string) (agentCopy, bool) {
 	all := installedCopies(agentDir)

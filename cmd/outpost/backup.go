@@ -136,7 +136,11 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 			writeJSON(w, 400, map[string]string{"error": "the passphrase needs 8 or more characters"})
 			return
 		}
-		enc, _ = c.encrypt(req.Passphrase)
+		var err error
+		if enc, err = c.encrypt(req.Passphrase); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	c.mu.Lock()
 	if enc != "" {

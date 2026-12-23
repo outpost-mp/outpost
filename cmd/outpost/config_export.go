@@ -8,8 +8,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -54,7 +56,7 @@ func stripSecrets(v any) any {
 func (c *Controller) buildConfigExport() (*configExport, error) {
 	c.mu.Lock()
 	sb, err := json.Marshal(c.settings)
-	tpl := append([]*Template{}, c.templates...)
+	tb, tplErr := json.Marshal(c.templates) // encoded here: the schedule loop and runs change the live records under c.mu
 	labels := map[string]nodeConfig{}
 	for id, n := range c.nodes {
 		if len(n.Labels) > 0 {
@@ -62,7 +64,11 @@ func (c *Controller) buildConfigExport() (*configExport, error) {
 		}
 	}
 	c.mu.Unlock()
-	if err != nil {
+	if err = errors.Join(err, tplErr); err != nil {
+		return nil, err
+	}
+	tpl := []*Template{}
+	if err := json.Unmarshal(tb, &tpl); err != nil {
 		return nil, err
 	}
 	var settings map[string]any
@@ -227,6 +233,9 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	}
 	ns := &next.Notify
 	ns.NtfyURL, ns.WebhookURL, ns.PublicURL = strings.TrimSpace(ns.NtfyURL), strings.TrimSpace(ns.WebhookURL), strings.TrimSpace(ns.PublicURL)
+	if urlOrigin(ns.NtfyURL) != urlOrigin(prev.Notify.NtfyURL) {
+		ns.NtfyTokenEnc = "" // the saved access token never follows the file to another server
+	}
 	if ns.DigestHour < 0 || ns.DigestHour > 24 {
 		ns.DigestHour = prev.Notify.DigestHour
 	}
@@ -272,6 +281,15 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 		fx.localNode = &v
 	}
 	return fx
+}
+
+// urlOrigin is the scheme and host of an address, in lower case ("" for none).
+func urlOrigin(s string) string {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil {
+		return s
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
 // applyConfigImport merges an export into this controller: settings fields in the file replace the same fields

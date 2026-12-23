@@ -21,6 +21,9 @@ func TestLoadReleasesRemovesLeftoverTempFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(c.releasePath("linux-amd64"), []byte("program"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c.loadReleases()
 	for _, f := range gone {
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {

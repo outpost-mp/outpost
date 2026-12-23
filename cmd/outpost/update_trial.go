@@ -54,7 +54,7 @@ func beginTrial(agentDir, from, to string) {
 	writeTrial(agentDir, updateTrial{From: from, To: to})
 }
 
-// checkTrial runs first thing at start-up. It returns the version to roll
+// trialRollbackTarget is looked at first thing at start-up (checkTrial). It returns the version to roll
 // back to when this (trial) version has failed to start too often; it has
 // then already pinned that version, and the caller restarts into it.
 func trialRollbackTarget(agentDir, running string) (agentCopy, bool) {

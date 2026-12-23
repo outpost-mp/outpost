@@ -335,7 +335,7 @@ func (n *Node) trialWatch() {
 	var since time.Time // start of the current unbroken stretch of "controller answers"
 	for {
 		time.Sleep(trialConnectCheck)
-		if _, ok := readTrial(n.agentDir()); !ok {
+		if t, ok := readTrial(n.agentDir()); !ok || t.To != Version { // none, or of a version that is not running
 			return
 		}
 		if !n.controllerReachable() {

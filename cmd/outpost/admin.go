@@ -50,7 +50,9 @@ func (c *Controller) setAdminPassword(pw string) error { return c.setUserPasswor
 // Outpost never generates a password, so there is nothing to print or log.
 func (c *Controller) loadAdmin(reset bool) error {
 	if reset {
-		c.loadUsers() // admin.json may still be the only record
+		if err := c.loadUsers(); err != nil { // admin.json may still be the only record
+			return err
+		}
 		c.mu.Lock()
 		n := len(c.users)
 		c.mu.Unlock()
@@ -66,7 +68,7 @@ func (c *Controller) loadAdmin(reset bool) error {
 			}
 		}
 		// The password goes last: if the session files could not be removed, the old password still stands.
-		for _, p := range []string{c.adminPath(), c.usersPath()} {
+		for _, p := range []string{c.usersPath() + ".bak", c.adminPath(), c.usersPath()} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
@@ -86,8 +88,7 @@ func (c *Controller) loadAdmin(reset bool) error {
 			c.mu.Unlock()
 		}
 	}
-	c.loadUsers()
-	return nil
+	return c.loadUsers()
 }
 
 // needsSetup reports whether no admin password has been chosen yet.
@@ -126,7 +127,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	me := c.me(r)
 	// Wrong guesses at the current password count as failed sign-ins for this person at this address
 	// (and for the address), so a stolen session or token cannot be used to guess the password without limit.
-	ip := clientIP(r)
+	ip := lockAddr(clientIP(r))
 	c.mu.Lock()
 	if c.loginFails == nil {
 		c.loginFails = map[string][]time.Time{}

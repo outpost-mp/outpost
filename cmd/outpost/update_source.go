@@ -406,11 +406,39 @@ func (g glRelease) entry() relEntry {
 	return e
 }
 
+// maxReleasePages bounds the search through older releases (GitLab and Gitea).
+const maxReleasePages = 10
+
+// eachReleasePage hands the releases to see page by page, newest first, until it returns false. A repository that
+// publishes every branch build can have more of them than one page holds since the last normal release.
+func (s updSource) eachReleasePage(ctx context.Context, token string, see func([]relEntry) (more bool)) error {
+	last := ""
+	for page := 1; page <= maxReleasePages; page++ {
+		list, err := s.releasePage(ctx, token, page)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 || list[0].Tag == last || !see(list) {
+			return nil
+		}
+		last = list[0].Tag // a server that ignores the page number would give the first one again
+	}
+	return nil
+}
+
 // listReleases returns the repository's recent releases, newest first as the server orders them.
 func (s updSource) listReleases(ctx context.Context, token string) ([]relEntry, error) {
+	return s.releasePage(ctx, token, 1)
+}
+
+func (s updSource) releasePage(ctx context.Context, token string, page int) ([]relEntry, error) {
+	pageArg := ""
+	if page > 1 {
+		pageArg = fmt.Sprintf("&page=%d", page)
+	}
 	if s.Kind == kindGitLab {
 		var list []glRelease
-		if err := s.getJSON(ctx, s.repoAPI()+"/releases?per_page=100&order_by=released_at&sort=desc", token, &list); err != nil {
+		if err := s.getJSON(ctx, s.repoAPI()+"/releases?per_page=100&order_by=released_at&sort=desc"+pageArg, token, &list); err != nil {
 			return nil, err
 		}
 		out := make([]relEntry, 0, len(list))
@@ -421,7 +449,7 @@ func (s updSource) listReleases(ctx context.Context, token string) ([]relEntry, 
 	}
 	var list []relEntry
 	// per_page for GitHub, limit for Gitea (which caps it at its own maximum, 50 by default).
-	err := s.getJSON(ctx, s.repoAPI()+"/releases?per_page=100&limit=50", token, &list)
+	err := s.getJSON(ctx, s.repoAPI()+"/releases?per_page=100&limit=50"+pageArg, token, &list)
 	return list, err
 }
 
@@ -433,20 +461,22 @@ func (s updSource) latestRelease(ctx context.Context, token string) (ghLatest, e
 		err := s.getJSON(ctx, s.repoAPI()+"/releases/latest", token, &rel)
 		return rel, err
 	}
-	list, err := s.listReleases(ctx, token)
+	var best *relEntry
+	err := s.eachReleasePage(ctx, token, func(list []relEntry) bool {
+		for i := range list {
+			r := &list[i]
+			v := strings.TrimPrefix(r.Tag, "v")
+			if r.Draft || r.Prerelease || isPrerelease(v) || compareVersions(v, "0.0.1") <= 0 {
+				continue
+			}
+			if best == nil || compareVersions(v, strings.TrimPrefix(best.Tag, "v")) > 0 {
+				best = r
+			}
+		}
+		return best == nil
+	})
 	if err != nil {
 		return ghLatest{}, err
-	}
-	var best *relEntry
-	for i := range list {
-		r := &list[i]
-		v := strings.TrimPrefix(r.Tag, "v")
-		if r.Draft || r.Prerelease || isPrerelease(v) || compareVersions(v, "0.0.1") <= 0 {
-			continue
-		}
-		if best == nil || compareVersions(v, strings.TrimPrefix(best.Tag, "v")) > 0 {
-			best = r
-		}
 	}
 	if best == nil {
 		return ghLatest{}, errors.New(s.label() + ": the repository has no release yet")

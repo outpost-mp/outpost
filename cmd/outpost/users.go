@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -61,23 +63,38 @@ func (u *User) view() userView {
 
 func (c *Controller) usersPath() string { return filepath.Join(c.dataDir, "users.json") }
 
-// loadUsers reads users.json, or makes the admin account from admin.json on the first start of 1.0.0.
-func (c *Controller) loadUsers() {
+// loadUsers reads users.json, or makes the admin account from admin.json on the first start of 1.0.0. A file that is
+// there but cannot be read is an error, never "no accounts yet": that would replace everyone's account with one admin.
+func (c *Controller) loadUsers() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.users = nil
-	if b, err := os.ReadFile(c.usersPath()); err == nil {
-		_ = json.Unmarshal(b, &c.users)
+	if _, err := os.Lstat(c.usersPath()); !errors.Is(err, os.ErrNotExist) {
+		usedBak, err := readWithBackup(c.usersPath(), func(b []byte) error { c.users = nil; return json.Unmarshal(b, &c.users) })
+		if err != nil {
+			c.users = nil
+			return fmt.Errorf("the accounts in %s cannot be read (%w): put the file back from a backup, or move it away to start with the first admin only", c.usersPath(), err)
+		}
+		if usedBak {
+			c.noteRecovered("users.json was damaged: its second copy is used")
+			c.saveUsersLocked()
+		}
 	}
 	if len(c.users) == 0 && c.admin.Hash != "" {
 		c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin, Pw: c.admin, Created: time.Now()}}
 		c.saveUsersLocked()
 	}
+	return nil
 }
 
 func (c *Controller) saveUsersLocked() {
 	b, _ := json.MarshalIndent(c.users, "", " ")
-	_ = writeFileAtomic(c.usersPath(), b, 0o600)
+	for range 2 { // the second time the previous copy becomes the same: a removed account or an old password must not come back with it
+		if err := writeFileAtomicBackup(c.usersPath(), b, 0o600); err != nil {
+			log.Printf("saving the accounts failed (the last saved copy is kept): %v", explainErr(err))
+			break
+		}
+	}
 	// Keep admin.json in step with the primary admin so rolling back to 0.x still signs in.
 	if u := c.userByIDLocked(adminID); u != nil && u.Pw.Hash != "" {
 		c.admin = u.Pw

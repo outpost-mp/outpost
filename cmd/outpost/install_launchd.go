@@ -200,6 +200,7 @@ func installNodeDarwin(args []string) error {
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
+	endOldRollbackIn(*data)
 
 	// The menu bar item runs as the signed-in user. It may pass through the
 	// data folder (not list it) and read the control file the node hands to it,
@@ -236,7 +237,16 @@ func installNodeDarwin(args []string) error {
 		return err
 	}
 	_ = os.Chown(launchDaemonPath, 0, 0)
-	if out, err := exec.Command("launchctl", "bootstrap", "system", launchDaemonPath).CombinedOutput(); err != nil {
+	// bootout returns while launchd may still be stopping the old service, and bootstrap fails until it is gone.
+	for i := 0; i < 20 && exec.Command("launchctl", "print", "system/"+launchdLabel).Run() == nil; i++ {
+		time.Sleep(500 * time.Millisecond)
+	}
+	out, err := exec.Command("launchctl", "bootstrap", "system", launchDaemonPath).CombinedOutput()
+	if err != nil {
+		time.Sleep(2 * time.Second)
+		out, err = exec.Command("launchctl", "bootstrap", "system", launchDaemonPath).CombinedOutput()
+	}
+	if err != nil {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	fmt.Println("The Outpost node is a system service now: it starts at boot, without anyone signed in, and restarts if it stops.")

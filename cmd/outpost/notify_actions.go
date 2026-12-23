@@ -329,7 +329,7 @@ func (c *Controller) actOpen(w http.ResponseWriter, r *http.Request, take bool) 
 	token := r.PathValue("token")
 	l := c.actFind(token, take) // looked up first: a live link works whatever else its address has sent
 	if l == nil {
-		if c.actBlocked(clientIP(r), true) {
+		if c.actBlocked(lockAddr(clientIP(r)), true) {
 			actRender(w, http.StatusTooManyRequests, actPageData{Gone: "Too many wrong links from this address. Try again in 15 minutes, or open Outpost."})
 			return nil, nil
 		}

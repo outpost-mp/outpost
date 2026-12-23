@@ -62,7 +62,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 ## Where it lives
 
 `users.json` and `audit.log` in the controller data folder (PBKDF2 hashes, never plain passwords). `admin.json` is still written and kept
-in step with the `admin` account, so rolling back to a 0.x controller keeps your password. API tokens, sessions and
+in step with the `admin` account, so rolling back to a 0.x controller keeps your password. `users.json.bak` is a second copy, used when `users.json` is damaged. API tokens, sessions and
 saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
 Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
