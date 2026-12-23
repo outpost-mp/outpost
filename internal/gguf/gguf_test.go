@@ -189,6 +189,9 @@ func TestGGUFActiveFraction(t *testing.T) {
 	if s.ExpertBytes != 2304000 {
 		t.Errorf("ExpertBytes = %d", s.ExpertBytes)
 	}
+	if (&Shape{ActiveFrac: 0.98, SamplerRead: true}).NeedsHeaderRefresh() {
+		t.Error("a dense model with its own output layer would be read again at every start")
+	}
 	if s.NeedsHeaderRefresh() || !(&Shape{ActiveFrac: 0.2}).NeedsHeaderRefresh() {
 		t.Error("NeedsHeaderRefresh")
 	}

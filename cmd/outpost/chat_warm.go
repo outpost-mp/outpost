@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +18,8 @@ const warmCooldown = 45 * time.Second
 
 // warmTarget is the node to load the model back on for a chat with this node choice, or ""
 // when nothing needs warming: a node that answers right now exists, or none was idle-unloaded.
-func (c *Controller) warmTarget(pref string, ch *Chat) string {
+// last is the node that answered in this chat last, or "".
+func (c *Controller) warmTarget(pref, last string) string {
 	ids := c.workerNodes()
 	sort.Strings(ids)
 	c.mu.Lock()
@@ -30,15 +32,15 @@ func (c *Controller) warmTarget(pref string, ch *Chat) string {
 		hb := c.lastHB[id]
 		return c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.IdleUnloaded && !hb.GPUYielding && (model == "" || hb.LoadedModel == model)
 	}
-	if ch != nil && ch.aff.node != "" && pref != chatPlanner && pref != chatResearch && cold(ch.aff.node) && (pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref)) {
-		return ch.aff.node
+	if last != "" && pref != chatPlanner && pref != chatResearch && slices.Contains(ids, last) && cold(last) && (pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref)) {
+		return last
 	}
 	model := ""
 	switch {
 	case pref == chatPlanner || pref == chatResearch:
 		return ""
 	case c.nodes[pref] != nil:
-		if cold(pref) {
+		if slices.Contains(ids, pref) && cold(pref) { // not a paused node
 			return pref
 		}
 		return ""
@@ -66,15 +68,18 @@ func (c *Controller) handleChatWarm(w http.ResponseWriter, r *http.Request) {
 		ChatID string `json:"chat_id"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
-	var ch *Chat
+	last := ""
 	if req.ChatID != "" {
-		if ch = c.getChat(req.ChatID); ch != nil && !owns(c.me(r).ID, ch.Owner) {
-			ch = nil
+		if ch := c.getChat(req.ChatID); ch != nil && owns(c.me(r).ID, ch.Owner) {
+			ch.mu.Lock()
+			last = ch.aff.node
+			ch.mu.Unlock()
 		}
 	}
-	id := c.warmTarget(req.Node, ch)
+	id := c.warmTarget(req.Node, last)
 	if id == "" {
 		c.wakeForTyping(req.Node) // the model may be on a node that sleeps when idle (sleep.go)
 		writeJSON(w, 200, map[string]any{"warming": false})

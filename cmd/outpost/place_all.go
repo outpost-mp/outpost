@@ -174,6 +174,7 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 		} `json:"picks"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()

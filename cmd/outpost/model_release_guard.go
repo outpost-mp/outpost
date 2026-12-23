@@ -47,6 +47,9 @@ func (c *Controller) copyingNodesLocked(name string) []string {
 		if op == nil || op.Target != name || time.Since(op.Updated) > opStale {
 			continue
 		}
+		if c.peerCopies[id] != nil && op.Op == "model.push" {
+			continue // from other nodes; a file it does take from the controller counts in modelServes
+		}
 		switch op.Op {
 		case "model.push", "model.fetch", "model.load":
 		default:

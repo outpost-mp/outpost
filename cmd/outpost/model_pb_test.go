@@ -101,7 +101,7 @@ func TestUploadResumeAndReady(t *testing.T) {
 	if code, _ := start(); code != 409 {
 		t.Fatal("a finished upload's name must be taken")
 	}
-	if err := c.unstoreModel("mine"); err == nil {
+	if err := c.unstoreModel("mine", nil); err == nil {
 		t.Fatal("an uploaded model's controller copy was released")
 	}
 }

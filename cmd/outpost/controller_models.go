@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -324,6 +325,7 @@ type ModelRec struct {
 	// off by a crash has no mark and waits for Resume, as before.
 	ResumeOnStart bool `json:"resume_on_start,omitempty"`
 	cancel        context.CancelFunc
+	stale         []string          // files the next download deletes first: they belong to the failed record this one replaced (staleFiles)
 	gen           int               // bumped by every start, so a cancelled run cannot change the record of a newer one
 	running       chan struct{}     // closed when the latest run's goroutine has exited
 	uploading     bool              // a chunk is being written (model_upload.go)
@@ -559,11 +561,35 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "that model is already in the library"})
 		return
 	}
+	if old := c.models[m.Name]; old != nil {
+		m.stale = staleFiles(old, m)
+	}
 	c.placeDownloadLocked(m) // a network folder marked for downloads (model_share.go)
 	c.models[m.Name] = m
 	c.startModelWorkLocked(m)
 	c.mu.Unlock()
 	writeJSON(w, 200, m)
+}
+
+// staleFiles lists the files of m that must not go on from what old, the failed record it replaces, left in the
+// folder: the same name, but not known to be the same file. A new key in an address does not make it another file.
+func staleFiles(old, m *ModelRec) []string {
+	from := func(r *ModelRec, i int) string {
+		if i < len(r.SourceURLs) {
+			u, _, _ := strings.Cut(r.SourceURLs[i], "?")
+			return u
+		}
+		return r.Repo + " " + r.HFFiles[i]
+	}
+	var out []string
+	for i, f := range m.HFFiles {
+		name := path.Base(f)
+		j := slices.IndexFunc(old.HFFiles, func(o string) bool { return path.Base(o) == name })
+		if j < 0 || from(old, j) != from(m, i) || slices.Contains(old.stale, name) { // old.stale: it never got to delete them
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (c *Controller) setModelProgress(m *ModelRec, done, total int64) {
@@ -676,8 +702,20 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			fail(fmt.Errorf("%s: %s for %s", srcName(base), httpSays(resp.StatusCode), f))
 			return
 		}
+		if resp.ContentLength <= 0 {
+			fail(fmt.Errorf("%s did not say how big %s is, so the disk space cannot be checked: use another address under Download models from", srcName(base), f))
+			return
+		}
 		sizes[i] = resp.ContentLength
 		total += resp.ContentLength
+	}
+	c.mu.Lock()
+	stale := m.stale
+	m.stale = nil
+	c.mu.Unlock()
+	for _, name := range stale {
+		_ = os.Remove(filepath.Join(dir, name))
+		_ = os.Remove(filepath.Join(dir, name+".part"))
 	}
 	// Bytes already on disk from an earlier run do not need room again.
 	var have int64

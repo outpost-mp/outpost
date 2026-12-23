@@ -386,7 +386,7 @@ func hostOf(addr string) string {
 
 // poolTLSOK says whether a helper can lend its memory over pinned TLS through its peer server:
 // both the main node (which reaches it through a forwarder) and the helper must be on a version
-// whose peer server carries streams. Otherwise the pool uses the plain LAN port, as before.
+// whose peer server carries streams. Otherwise the pool is refused (poolTLSBlockerLocked).
 func poolTLSOK(main, helper *Hello) bool {
 	ok := func(h *Hello) bool {
 		return h != nil && h.Peer != nil && h.Peer.Stream && h.Peer.Fingerprint != "" && h.Peer.Port > 0
@@ -405,8 +405,8 @@ func (c *Controller) poolTLSBlockerLocked(main string, pool []string) string {
 	return ""
 }
 
-// startHelpers asks each helper to lend its memory to main and returns their RPC endpoints, and,
-// for helpers that lend over TLS, how main reaches them (peers; they are not in endpoints). A plain helper only accepts connections from main's address.
+// startHelpers asks each helper to lend its memory to main and returns how main reaches them
+// (peers). Pools are TLS only, so the list of plain endpoints stays empty.
 func (c *Controller) startHelpers(ctx context.Context, main string, helpers []string, build string) ([]string, []RPCPeer, error) {
 	c.mu.Lock()
 	mainConn := c.conns[main]
@@ -545,6 +545,8 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return fmt.Errorf("%s is serving a vLLM model, which takes its whole graphics card; unload it first", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
+		case c.pipelines[h] != nil && !c.pipelines[h].release || n.Benching: // its memory is about to be used, or being measured
+			return fmt.Errorf("%s is setting up or measuring a model; try again when it has finished", displayName(n))
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {
 			return fmt.Errorf("%s already lends its memory to %s: unload that model first, or pick another helper", displayName(n), displayName(c.nodes[other]))
@@ -672,9 +674,10 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 
 // endPipeline clears a finished model setup (if it is still the current one).
 type pipeline struct {
-	cancel context.CancelFunc
-	done   chan struct{} // closed when the setup goroutine is finished (nil in tests)
-	once   sync.Once
+	cancel  context.CancelFunc
+	release bool          // Release to a node: a copy to it, not a model being set up on it
+	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
+	once    sync.Once
 }
 
 func (c *Controller) endPipeline(id string, p *pipeline) {

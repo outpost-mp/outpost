@@ -88,12 +88,15 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 	}
 	s := c.compares()
 	s.mu.Lock()
+	running := 0
 	for id, o := range s.m { // forget old ones
 		if time.Since(o.Created) > compareKeep {
 			delete(s.m, id)
+		} else if !o.Done {
+			running++
 		}
 	}
-	if len(s.m) >= maxCompares {
+	if running >= maxCompares {
 		s.mu.Unlock()
 		writeJSON(w, 400, map[string]string{"error": "too many comparisons running; wait a moment"})
 		return

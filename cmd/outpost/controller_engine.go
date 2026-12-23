@@ -62,6 +62,7 @@ func (c *Controller) handleAttachEngine(w http.ResponseWriter, r *http.Request) 
 	busy := c.pipelines[id] != nil
 	hb := c.lastHB[id]
 	working := hb != nil && hb.InferenceBusy > 0
+	pooled := n != nil && len(n.Pool) > 0 || c.lendingToLocked(id) != ""
 	c.mu.Unlock()
 	switch {
 	case n == nil:
@@ -75,6 +76,9 @@ func (c *Controller) handleAttachEngine(w http.ResponseWriter, r *http.Request) 
 		return
 	case busy:
 		writeJSON(w, 409, map[string]string{"error": "this node is setting up a model; try again when it has finished"})
+		return
+	case pooled && req.URL != "":
+		writeJSON(w, 409, map[string]string{"error": "this node's memory is part of a pool: unload the pooled model first"})
 		return
 	case working && req.URL != "":
 		writeJSON(w, 409, map[string]string{"error": "this node is answering a request; try again when it is idle"})

@@ -84,7 +84,7 @@ func TestPruneOldBuildsAtStartKeepsRunningServer(t *testing.T) {
 	run := mkBuild(t, root, "b3-cpu", 2*time.Hour)
 	b, _ := json.Marshal(runtimeRecord{RuntimeInfo: RuntimeInfo{Build: "b5", Variant: "vulkan"}, ServerPath: filepath.Join(cur, "llama-server")})
 	os.WriteFile(filepath.Join(root, "current.json"), b, 0o644)
-	n.llama.cmd = &exec.Cmd{Path: filepath.Join(run, "llama-server")}
+	n.llama.cmd = &exec.Cmd{Path: filepath.Join(run, "llama-server"), Dir: run} // the manager sets both
 
 	n.pruneOldBuildsAtStart()
 

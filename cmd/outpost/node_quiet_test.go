@@ -242,7 +242,7 @@ func TestRelockLoaded(t *testing.T) {
 	}
 
 	// Pooled: left to the controller.
-	startFake(ModelLoad{Name: "p", RPC: []string{"192.0.2.5:50052"}})
+	startFake(ModelLoad{Name: "p", RPCPeers: []RPCPeer{{Addr: "127.0.0.1:1", Fingerprint: "x", Token: "t"}}})
 	n.netLock.Store(false)
 	n.relockLoaded()
 	if count() != 2 {

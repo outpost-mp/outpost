@@ -700,7 +700,12 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 		case "rpc.start":
 			var rs RPCStart
-			if json.Unmarshal(env.Body, &rs) == nil && !n.ext.attached() && !n.vllm.active() { // an attached server's memory is not Outpost's to lend; vLLM has taken the whole card
+			if json.Unmarshal(env.Body, &rs) != nil {
+				break
+			}
+			if n.ext.attached() || n.vllm.active() { // an attached server's memory is not Outpost's to lend; vLLM has taken the whole card
+				n.opStatus("rpc", "serve", "failed", 0, 0, "another model server uses this node's memory, so it cannot lend it: pick another helper, or stop that server first")
+			} else {
 				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":

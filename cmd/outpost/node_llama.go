@@ -602,7 +602,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			log.Printf("load %s: reading prompts in batches of %d tokens", ml.Name, bigBatch)
 		}
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit || ml.LoadNone != plain.LoadNone
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit // not LoadNone: taking only that away has its own retry below
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -823,6 +823,12 @@ func hasJinjaArg(args []string) bool {
 // start launches llama-server for the request that holds epoch. When another request or a stop
 // got in first, the new process is killed again and errSuperseded returned.
 func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
+	if bad := outboundArg(ml.ExtraArgs); bad != "" { // before anything below is opened, so nothing is left open
+		return fmt.Errorf("the extra argument %s makes llama-server fetch or run things on its own, which Outpost does not allow: download the model on the Models page instead", bad)
+	}
+	if len(ml.RPC) > 0 { // as the helper's side refuses plain lending (node_rpc.go)
+		return errors.New("this controller asked to pool memory without TLS, which this node no longer does: update the controller")
+	}
 	port, err := freePort()
 	if err != nil {
 		return err
@@ -858,20 +864,18 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if ml.FitTargetMiB > 0 {
 		args = append(args, "--fit-target", strconv.Itoa(ml.FitTargetMiB))
 	}
-	rpcAddrs := append([]string(nil), ml.RPC...) // plain helpers
+	var rpcAddrs []string
 	var fwds []*rpcForward
 	if len(ml.RPCPeers) > 0 { // TLS helpers: llama-server talks to loopback forwarders
 		f, addrs, err := startRPCForwards(ml.RPCPeers)
 		if err != nil {
+			l.n.kvAfterStop(kv)
 			return err
 		}
-		fwds, rpcAddrs = f, append(rpcAddrs, addrs...)
+		fwds, rpcAddrs = f, addrs
 	}
 	if len(rpcAddrs) > 0 {
 		args = append(args, "--rpc", strings.Join(rpcAddrs, ","))
-	}
-	if bad := outboundArg(ml.ExtraArgs); bad != "" {
-		return fmt.Errorf("the extra argument %s makes llama-server fetch or run things on its own, which Outpost does not allow: download the model on the Models page instead", bad)
 	}
 	if !hasJinjaArg(ml.ExtraArgs) {
 		args = append(args, "--jinja") // the model's own chat template, which tool calling needs

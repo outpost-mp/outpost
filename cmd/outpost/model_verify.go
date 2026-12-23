@@ -5,9 +5,9 @@ package main
 // Big GGUF files on old disks do rot quietly, and a damaged copy would be
 // pushed to every node. A mismatch or a missing file raises a banner and a
 // "model_failed" notification; the model's Retry button downloads it again.
-// The hash recorded at download time is the reference (it is checked against
-// Hugging Face's size, not its published hash), so this finds damage after the
-// download, not a bad download.
+// The hash recorded at download time is the reference (the
+// download itself was checked against the size and, for large files, the hash that Hugging
+// Face publishes), so this finds damage after the download, not a bad download.
 
 import (
 	"encoding/json"
