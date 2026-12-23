@@ -357,25 +357,31 @@ func docText(data []byte) (string, error) {
 func cleanWordText(s string) string {
 	var b strings.Builder
 	depth, inCode, prevCell := 0, []bool{}, false
+	codes := 0 // open fields that are still in their code
 	for _, r := range s {
 		switch r {
 		case 0x13: // field begin: its code follows
 			depth++
 			inCode = append(inCode, true)
+			codes++
 			continue
 		case 0x14: // field separator: its result follows
-			if depth > 0 {
+			if depth > 0 && inCode[depth-1] {
 				inCode[depth-1] = false
+				codes--
 			}
 			continue
 		case 0x15: // field end
 			if depth > 0 {
 				depth--
+				if inCode[depth] {
+					codes--
+				}
 				inCode = inCode[:depth]
 			}
 			continue
 		}
-		if depth > 0 && inCode[depth-1] {
+		if codes > 0 { // also the result of a field that is part of another field's code
 			continue
 		}
 		wasCell := prevCell

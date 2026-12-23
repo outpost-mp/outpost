@@ -468,6 +468,10 @@ func xlsxText(data []byte) (string, int, error) {
 					cur.Reset()
 				} else if t.Name.Local == "t" {
 					inT = true
+				} else if t.Name.Local == "rPh" { // how the cell is pronounced (Japanese), not what it says
+					if dec.Skip() != nil {
+						break sharedLoop
+					}
 				}
 			case xml.EndElement:
 				if t.Name.Local == "si" {
