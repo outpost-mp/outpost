@@ -50,7 +50,7 @@ func TestNodeFetchFromMirrorBase(t *testing.T) {
 	useHF(t, mirror)
 	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "direct"}
 	c.models[m.Name] = m
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 	setHFBase("https://huggingface.co") // the node's own idea of Hugging Face is no longer the stand-in
 	n := testNode(t)
 	url := hfURLAt(mirror.URL, m.Repo, m.HFFiles[0])

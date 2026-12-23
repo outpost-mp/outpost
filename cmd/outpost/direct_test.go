@@ -54,7 +54,7 @@ func TestResolveDirectModel(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
 	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "direct"}
 	c.models[m.Name] = m
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 	if m.Status != "ready" || len(m.Files) != 1 || m.Files[0].Bytes != int64(len(content)) || m.Files[0].SHA256 == "" {
 		t.Fatalf("resolve: %+v err=%s", m.Files, m.Error)
 	}
@@ -64,7 +64,7 @@ func TestResolveDirectModel(t *testing.T) {
 	c.mu.Lock() // the header reader started by resolveModel may still be running
 	m.HFFiles = []string{"missing.gguf"}
 	c.mu.Unlock()
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 	c.mu.Lock()
 	status := m.Status
 	c.mu.Unlock()
@@ -87,7 +87,7 @@ func TestNodeFetchesDirect(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
 	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "direct"}
 	c.models[m.Name] = m
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 
 	n := testNode(t)
 	// Simulate an interrupted earlier download: half the file in .part.
@@ -115,7 +115,7 @@ func TestNodeRejectsCorruptDownload(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
 	m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "direct"}
 	c.models[m.Name] = m
-	c.resolveModel(context.Background(), m)
+	c.resolveModel(context.Background(), m, false)
 
 	bad := fakeHF(t, content, true)
 	useHF(t, bad)
