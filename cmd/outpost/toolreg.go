@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -250,6 +251,20 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 			}
 		}
 	}
+}
+
+// hostToolBins are the folders of the machine's own tools as the node found them. A node started from a shell can have
+// more on its PATH than a sandboxed command gets, and would report a tool that commands then cannot find.
+func (n *Node) hostToolBins() []string {
+	n.tools.mu.Lock()
+	defer n.tools.mu.Unlock()
+	var out []string
+	for _, t := range n.tools.list { // the last scan: a job does not wait for a new one
+		if d := filepath.Dir(t.Path); !t.Managed && t.Path != "" && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // installedToolBins are the bin folders of tools Outpost installed on this node

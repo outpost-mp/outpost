@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -137,7 +138,16 @@ type Input struct {
 	Env      map[string]string // extra variables the job asked for
 	Network  string            // "allow" opens the network for this command in a strict sandbox; "deny" closes it in every mode that has a sandbox
 	GoBin    string
+	HostBins []string // folders of the machine's own tools outside the usual PATH (/usr/local/go/bin); used last, and only when inSystemRO
 	ToolBins []string // folders of tools Outpost installed (uv, ...), put on PATH; inside ToolDir, so read-only
+}
+
+// inSystemRO says whether folder d is one a sandboxed command can read anyway, so naming it on PATH opens nothing.
+func inSystemRO(d string) bool {
+	if !filepath.IsAbs(d) || strings.Contains(d, ":") || filepath.Clean(d) != d {
+		return false
+	}
+	return strings.HasPrefix(d, "/usr/") || strings.HasPrefix(d, "/opt/") || strings.HasPrefix(d, "/snap/")
 }
 
 // Build turns the job into the rules the child applies. It does not
@@ -166,6 +176,11 @@ func Build(in Input) *Policy {
 	}
 	if len(in.ToolBins) > 0 {
 		path = strings.Join(in.ToolBins, ":") + ":" + path
+	}
+	for _, d := range in.HostBins {
+		if inSystemRO(d) && !slices.Contains(strings.Split(path, ":"), d) {
+			path += ":" + d
+		}
 	}
 	env := []string{
 		"PATH=" + path, "HOME=" + tmp, "TMPDIR=" + tmp, "LANG=C.UTF-8",
