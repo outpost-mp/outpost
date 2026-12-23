@@ -161,6 +161,12 @@ def others_waiting(jobs, own_run):
     return ""
 
 
+def upgrade_hours(at):
+    """Ubuntu installs its daily package upgrades between 06:00 and 07:00 UTC plus the time they take, and needrestart then
+    restarts every service whose libraries changed, the node included (lab2, 2026-12-23: 4 clean restarts in 3 minutes)."""
+    return 6 <= time.gmtime(at).tm_hour < 8
+
+
 def bad_log_lines(text):
     """Lines that mean a crash or a frozen lock, not ordinary errors (breaking things makes plenty of those)."""
     pat = re.compile(r"panic[:( ]|fatal error:|http: panic serving|watchdog: |DATA RACE|SIGSEGV|too many open files|out of memory", re.I)
@@ -906,7 +912,10 @@ def run(path):
     version = (s.state() or st).get("version")
     if last.get("version") == version:
         for who in restarted(last.get("after") or {}, idle, s.expected):
-            s.fail(f"{who} restarted by itself between two slices")
+            if upgrade_hours(t0):  # a crash still shows in the crash counts and the logs, which are checked every slice
+                lab.say("warn", f"{who} restarted between two slices, at the hour of the system's package upgrades")
+            else:
+                s.fail(f"{who} restarted by itself between two slices")
     s.sign_in()
     kept = s.check_canaries(kept)
     s.end = time.time() + 60 * minutes

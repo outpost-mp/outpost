@@ -19,3 +19,5 @@ Two nodes with the same name no longer give two samples with the same labels. Al
 **Diagnostics zip:** adds `node-history.txt` and `metrics.txt`.
 Counts are kept in memory and start at 0 with the controller. Not included: systemd-oomd kills (not in the kernel's count) and
 the picture server's crashes.
+**Fixed 2026-12-23:** a restart that took under a second read "Outpost kept running there" in the History, because the age of the
+new run was compared with the gap. A node that names a new run has restarted, whatever the times say.

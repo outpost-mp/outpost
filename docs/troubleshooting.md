@@ -162,6 +162,18 @@ offline. Under the time it happened you see:
 | **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host |
 | **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest |
 
+**Several restarts within a few minutes, early in the morning, on Ubuntu or Debian:** the system's automatic package
+upgrades. When a library that llama-server uses is replaced, `needrestart` restarts the whole Outpost node service, once per
+batch of packages. The model is loaded again within seconds, but an answer that was being written at that moment is cut off.
+`/var/log/unattended-upgrades/unattended-upgrades-dpkg.log` names `outpost-node.service` if this was it. To keep the node
+running through upgrades, put this line in `/etc/needrestart/conf.d/outpost.conf`:
+
+```perl
+$nrconf{override_rc}{qr(^outpost-node\.service$)} = 0;
+```
+
+The model server then keeps using the old libraries, without their security fixes, until you restart the node yourself.
+
 The line under a lost connection is the node's last report before it: memory, swap, a hot GPU, a nearly full disk and
 what it was doing. The controller's log has the same words, and so does the *Node offline* notification in short.
 Nodes on an older Outpost report no restarts or crashes. To watch for this, use

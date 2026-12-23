@@ -112,6 +112,12 @@ func TestAwaySaysWhatRestarted(t *testing.T) {
 			t.Errorf("%s: %q, want %q", x.name, got, x.want)
 		}
 	}
+	// A restart asked for in the web UI: the old connection closes last, so the new run is older than the gap.
+	quick := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-100 * time.Millisecond)}}
+	quick.whyLocked("n").runID = "old"
+	if got := quick.awayLocked("n", &Hello{RunID: "new", UptimeS: 1, MachineUptimeS: 9000}, false, now); !strings.Contains(got, "Outpost restarted there") {
+		t.Errorf("quick restart: %q", got)
+	}
 	// The controller restarted: it was the one away.
 	c := &Controller{lastSeen: map[string]time.Time{}}
 	if got := c.awayLocked("n", &Hello{UptimeS: 5}, false, now); got != "" {
