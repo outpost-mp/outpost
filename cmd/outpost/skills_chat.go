@@ -60,6 +60,7 @@ type skillTools struct {
 	loaded   []string        // names loaded in this answer
 	unlocked map[string]bool // make_image / make_3d_model after a skill that allows them was loaded
 	pending  []agentTool     // unlocked tools not yet offered
+	held     bool            // chat_slow.go: held back behind more_tools
 }
 
 // newSkillTools is nil when skills are off for the cluster.
@@ -112,7 +113,7 @@ func shortlistSkills(list []*Skill, query string) []*Skill {
 }
 
 func (st *skillTools) system() string {
-	if st == nil {
+	if st == nil || st.held {
 		return ""
 	}
 	var b strings.Builder
@@ -145,7 +146,7 @@ func (st *skillTools) listText() string {
 
 // front is the shortlist, put after the newest message ("" when every skill is in the system message).
 func (st *skillTools) front() string {
-	if !st.shortlisted() {
+	if st.isHeld() || !st.shortlisted() {
 		return ""
 	}
 	return fmt.Sprintf("\n\n[Skills that match this message (%d of the person's %d):%s]", len(st.listed), len(st.list), st.listText())
@@ -171,9 +172,14 @@ func (st *skillTools) names() []string {
 
 // tools are the definitions offered from the first round (unlocked ones come through takeExpanded).
 func (st *skillTools) tools() []agentTool {
-	if st == nil {
+	if st == nil || st.held {
 		return nil
 	}
+	return st.defs()
+}
+
+// defs is tools, held back or not.
+func (st *skillTools) defs() []agentTool {
 	var out []agentTool
 	for _, n := range st.names() {
 		if !slices.Contains(skillToolNames, n) {

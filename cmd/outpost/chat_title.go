@@ -42,12 +42,17 @@ func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string)
 		return
 	}
 	ch.AutoTitle = false
-	node, old := ch.aff.node, ch.Title
+	node, model, old := ch.aff.node, ch.aff.model, ch.Title
 	ch.mu.Unlock()
 	if node == "" {
 		return
 	}
-	hist = append(append([]ChatMessage(nil), hist...), ChatMessage{Role: "assistant", Content: answer}, ChatMessage{Role: "user", Content: chatTitleAsk})
+	if first := lastUserText(hist); c.slowReader(node, model) && first != "" {
+		// Only what the title is about: the whole prompt again would keep a slow node (chat_slow.go) from the next message.
+		hist = []ChatMessage{{Role: "user", Content: "The person wrote:\n" + clip(first, 600) + "\n\nThe answer was:\n" + clip(answer, 600) + "\n\n" + chatTitleAsk}}
+	} else {
+		hist = append(append([]ChatMessage(nil), hist...), ChatMessage{Role: "assistant", Content: answer}, ChatMessage{Role: "user", Content: chatTitleAsk})
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()

@@ -48,15 +48,17 @@ type NodeRec struct {
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
-	BenchFail   *BenchFail    `json:"bench_fail,omitempty"`    // why the last benchmark did not finish
-	Benching    bool          `json:"benching,omitempty"`      // a benchmark is running
-	Labels      []string      `json:"labels,omitempty"`        // owner's tags ("gpu", "office"); tasks can ask for one (labels.go)
-	Hours       *WorkHours    `json:"hours,omitempty"`         // when the node takes work; nil = always (hours.go)
-	LastAddr    string        `json:"last_addr,omitempty"`     // address it last connected from, for Wake-on-LAN (wol.go)
-	SleepAfter  string        `json:"sleep_after,omitempty"`   // suspend the machine after this long idle ("30m"); empty = never (sleep.go)
-	AsleepSince *time.Time    `json:"asleep_since,omitempty"`  // the controller let it go to sleep then; cleared when it connects again
-	WakeFailed  bool          `json:"wake_failed,omitempty"`   // it was sent a wake packet and did not come back in time
-	LastSeenAt  *time.Time    `json:"last_seen_at,omitempty"`  // when it was last connected; survives controller restarts (see lastSeenOfLocked)
+	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).
+	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`
+	BenchFail   *BenchFail         `json:"bench_fail,omitempty"`   // why the last benchmark did not finish
+	Benching    bool               `json:"benching,omitempty"`     // a benchmark is running
+	Labels      []string           `json:"labels,omitempty"`       // owner's tags ("gpu", "office"); tasks can ask for one (labels.go)
+	Hours       *WorkHours         `json:"hours,omitempty"`        // when the node takes work; nil = always (hours.go)
+	LastAddr    string             `json:"last_addr,omitempty"`    // address it last connected from, for Wake-on-LAN (wol.go)
+	SleepAfter  string             `json:"sleep_after,omitempty"`  // suspend the machine after this long idle ("30m"); empty = never (sleep.go)
+	AsleepSince *time.Time         `json:"asleep_since,omitempty"` // the controller let it go to sleep then; cleared when it connects again
+	WakeFailed  bool               `json:"wake_failed,omitempty"`  // it was sent a wake packet and did not come back in time
+	LastSeenAt  *time.Time         `json:"last_seen_at,omitempty"` // when it was last connected; survives controller restarts (see lastSeenOfLocked)
 	// StorageLimitGB is the most disk (GiB) Outpost may use on the node; 0 = no limit (node_storage.go).
 	StorageLimitGB float64 `json:"storage_limit_gb,omitempty"`
 	// TargetTPS is the generation speed (tok/s) the owner wants from this node; steers Recommended and Pick best. 0 = default (8).

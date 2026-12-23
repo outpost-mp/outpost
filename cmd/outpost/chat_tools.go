@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -277,7 +278,16 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	if ui <= 0 || msgs[ui].Role != "user" {
 		ui = -1
 	}
+	reopen := func() {} // offers what a slow node's chat held back (chat_slow.go)
 	if ts.cluster != nil {
+		// Once opened, the request is laid out as if nothing had been held back, which is how the chat's next message
+		// goes out too: a slow node then reads the longer start once, not twice.
+		sysAt, sysLen, toolAt, toolLen := len(msgs[0].Content), len(ts.cluster.ownSystem()), len(tools), len(ts.cluster.tools())
+		reopen = func() {
+			sys := msgs[0].Content
+			msgs[0].Content = sys[:sysAt] + ts.cluster.ownSystem() + sys[sysAt+sysLen:]
+			tools = slices.Concat(tools[:toolAt], ts.cluster.tools(), tools[toolAt+toolLen:])
+		}
 		msgs[0].Content += ts.cluster.system()
 		tools = append(tools, ts.cluster.tools()...)
 		// The system message must stay the same from turn to turn (the node's prompt cache); what depends on the
@@ -301,6 +311,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	callable := append([]agentTool(nil), tools...) // every tool with its arguments, for scripts
 	for _, t := range tools {
 		known[t.Name] = true
+	}
+	for _, t := range ts.cluster.heldTools() { // chat_slow.go: a model may call one it knows of without asking for more_tools first
+		known[t.Name] = true
+		callable = append(callable, t)
 	}
 	if ts.cluster != nil && ts.cluster.conn != nil {
 		for _, t := range ts.cluster.conn.hidden { // listed by all_tools; they run the same checks as the offered ones
@@ -372,6 +386,17 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		runsBefore = len(ts.run.done())
 	}
 	for round := 0; ; round++ {
+		if ts.cluster != nil && ts.cluster.takeOpened() { // more_tools was called last round
+			extra := defs[len(tools):] // tools that joined during this answer
+			reopen()
+			if !known[toolScript] && scriptOffered(ts, tools, ctxTok) {
+				msgs[0].Content += scriptSystem
+				tools = append(tools, toolScriptDef)
+				known[toolScript] = true
+			}
+			defs = append(toolDefs(tools), extra...)
+			bgFrom(ctx).toolsOpened(!ts.cluster.noCluster, ts.cluster.sshOffered() || ts.cluster.apiOffered())
+		}
 		// Cut older tool results until the request fits; when it still does not, answer now.
 		shrinkToolResults(msgs, budget)
 		dropExtras(msgs, ui, budget, notes, shortlist)

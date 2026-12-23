@@ -129,9 +129,11 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if _, known := c.nodes[id]; !known {
+	n, known := c.nodes[id]
+	if !known {
 		return
 	}
+	c.noteReadSpeedLocked(n, out)
 	if c.hist == nil {
 		c.hist = map[string]*nodeHist{}
 	}

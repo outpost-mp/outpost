@@ -155,9 +155,13 @@ type Chat struct {
 	// typed by the owner, so its answers get no tools at all: no cluster actions, Always allow, SSH or APIs.
 	Agent bool `json:"agent,omitempty"`
 
-	aff          chatAff // the node and model that answered last (chat_cache.go); memory only
-	needOverride string  // the next answer is for this need (the "chosen for" menu)
-	projRes      bool    // the busy work is a project research run (chat_project.go)
+	// MoreTools: the model asked for the tools held back on a slow node, so this chat keeps them (chat_slow.go).
+	MoreTools bool `json:"more_tools,omitempty"`
+
+	aff          chatAff  // the node and model that answered last (chat_cache.go); memory only
+	slow         chatSlow // whether its node reads slowly (chat_slow.go); memory only
+	needOverride string   // the next answer is for this need (the "chosen for" menu)
+	projRes      bool     // the busy work is a project research run (chat_project.go)
 	dir          string
 	cancel       context.CancelFunc
 	deleted      bool   // set when the chat is removed: saveLocked then does nothing
@@ -1090,13 +1094,17 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if smallModel(loaded) {
 		hist[0].Content = withoutOffers(ctx, hist[0].Content) // hist is this try's own copy: a retry on a bigger model still has them
 	}
+	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
+	slow := pj == nil && c.chatSlowOn(chatID, node, loaded)
+	if slow {
+		hist[0].Content = withoutOffers(ctx, hist[0].Content) // its plain words still bring up a card, as on a small model
+	}
 	c.chatSw.touch(node, loaded)
 	if hb := c.hbOf(node); hb != nil && hb.IdleUnloaded {
 		c.setChatLoading(chatID, name)
 		defer c.setChatLoading(chatID, "")
 	}
 	pre := stashBriefFrom(ctx)
-	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
 	var ct *clusterTools
 	if loadedModel := loaded; !smallModel(loadedModel) && !c.chatIsAgent(chatID) {
@@ -1110,6 +1118,11 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			if c.ownersTurn(ctx, chatID) {
 				ct.recall = c.newRecallTools(ct.uid, chatID) // recall.go: only when the person turned it on, and only for their own turn
 				ct.ssh = ct.admin && pj == nil               // ssh_chat.go: an admin's own turn in a plain chat
+			}
+			if slow {
+				if typed, opened := c.typedInChat(chatID); !opened {
+					ct.holdBack(typed)
+				}
 			}
 			if clusterOn || ct.conn != nil || ct.skills != nil || ct.recall != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
@@ -1130,7 +1143,8 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	// hist stays as the person wrote it, because the memory question reads it.
 	ask := hist
 	if bg := bgFrom(ctx); bg != nil {
-		bg.start(smallModel(loaded), ct != nil && !ct.noCluster, ct != nil && !ct.noCluster && (ct.sshOffered() || ct.apiOffered()))
+		clusterOn := ct != nil && !ct.noCluster && !ct.held
+		bg.start(smallModel(loaded), clusterOn, clusterOn && (ct.sshOffered() || ct.apiOffered()))
 		bg.model, bg.ctxTok, bg.tps, bg.used = strings.TrimSuffix(filepath.Base(loaded), ".gguf"), ctxTok, c.nodeSpeed(node), chatChars(hist)
 		if last := len(hist) - 1; last > 0 && hist[last].Role == "user" {
 			if t := c.bgForMessage(bg, (ctxTok-maxOut)*3); t != "" {

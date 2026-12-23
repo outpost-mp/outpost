@@ -243,6 +243,16 @@ func (r *bgReq) start(small, clusterOn, serverTools bool) {
 	r.small, r.clusterOn, r.serverTools, r.loaded, r.toolLeft, r.notes = small, clusterOn, serverTools, nil, 0, ""
 }
 
+// toolsOpened: the cluster tools held back on a slow node were brought in during the answer (chat_slow.go).
+func (r *bgReq) toolsOpened(clusterOn, serverTools bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.clusterOn, r.serverTools = clusterOn, clusterOn && serverTools
+	r.mu.Unlock()
+}
+
 // setNotes records the notes put after the newest message for this try.
 func (r *bgReq) setNotes(t string) {
 	r.mu.Lock()
