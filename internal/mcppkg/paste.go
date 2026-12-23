@@ -231,7 +231,7 @@ func splitLine(s string) ([]string, error) {
 }
 
 func parseCommand(w []string) (*Program, error) {
-	if len(w) > 2 && strings.EqualFold(strings.TrimSuffix(w[0], ".exe"), "cmd") && strings.EqualFold(w[1], "/c") {
+	if len(w) > 2 && strings.TrimSuffix(strings.ToLower(w[0]), ".exe") == "cmd" && strings.EqualFold(w[1], "/c") {
 		w = w[2:] // the Windows form of the same line
 	}
 	if len(w) == 0 {

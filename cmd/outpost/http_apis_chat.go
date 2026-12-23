@@ -62,6 +62,9 @@ func apiResultText(name, method, path string, res *apiResult, start, tail int) s
 	if res.Truncated {
 		fmt.Fprintf(&b, "Only the first %d MB of the reply was read.\n", apiMaxReply>>20)
 	}
+	if res.CutShort {
+		b.WriteString("The connection ended before the whole reply arrived: what follows is only its beginning.\n")
+	}
 	switch {
 	case res.Binary:
 		fmt.Fprintf(&b, "The reply is binary (%d bytes) and is not shown.", res.Bytes)

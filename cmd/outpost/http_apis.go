@@ -757,6 +757,7 @@ type apiResult struct {
 	Location    string // a redirect that was not followed
 	FinalHost   string // set when a read was redirected to another host
 	Truncated   bool   // the reply was longer than apiMaxReply
+	CutShort    bool   // the connection ended before the reply did
 }
 
 // apiNoReply is an error from the exchange itself: the connection failed, the time ran out or the reply could
@@ -856,9 +857,11 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 	if err != nil && len(body) == 0 {
 		return nil, &apiNoReply{fmt.Errorf("the API answered HTTP %d, but its reply could not be read: %s", resp.StatusCode, apiScrub(err.Error(), scrub))}
 	}
-	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body)}
+	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body), CutShort: err != nil}
 	if len(body) > apiMaxReply {
 		body, res.Truncated, res.Bytes = body[:apiMaxReply], true, apiMaxReply
+	}
+	if res.Truncated || res.CutShort {
 		for i := 0; i < utf8.UTFMax && len(body) > 0 && !utf8.Valid(body); i++ { // do not cut a character in half
 			body = body[:len(body)-1]
 		}
@@ -894,7 +897,9 @@ func apiDecodeContent(ct string, b []byte) string {
 		return string(b)
 	}
 	var v any
-	if json.Unmarshal(b, &v) != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()                                            // large ids stay exact
+	if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF { // one value and nothing after it, or it is shown as it came
 		return string(b)
 	}
 	changed := false
@@ -932,9 +937,9 @@ func apiDecodeContent(ct string, b []byte) string {
 
 // apiAuditText is the audit line of one request: method, API, path, outcome, and the body's length and fingerprint.
 func apiAuditText(name, method, path, outcome string, shown string) string {
-	if len([]rune(path)) > 200 {
+	if len(path) > 120 { // so that the outcome and the body's fingerprint still fit in auditDetailMax
 		h := sha256.Sum256([]byte(path))
-		path = fmt.Sprintf("%s… (path %d chars, sha256 %s)", string([]rune(path)[:200]), len([]rune(path)), hex.EncodeToString(h[:8]))
+		path = fmt.Sprintf("%s (path %d chars, sha256 %s)", clipAudit(path, 120), len([]rune(path)), hex.EncodeToString(h[:8]))
 	}
 	t := fmt.Sprintf("%s %s %s (%s)", name, method, path, outcome)
 	if shown != "" {

@@ -64,6 +64,18 @@ func fakeServer(how string) {
 		case "die":
 			fmt.Fprintln(os.Stderr, "no key given")
 			os.Exit(3)
+		case "late": // the first answer comes after the second question
+			if string(q.ID) == "2" {
+				fmt.Printf(`{"jsonrpc":"2.0","id":1,"result":"old"}` + "\n")
+				fmt.Printf(`{"jsonrpc":"2.0","id":2,"result":"new"}` + "\n")
+			}
+		case "odd": // questions that are none, and blank lines
+			fmt.Print("\n  \n[1]\n7\n" + `{"jsonrpc":"2.0","id":null,"method":"x"}` + "\n" + `{"jsonrpc":"2.0","id":"` + strings.Repeat("i", 300) + `","method":"x"}` + "\n")
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"method":"ping","result":"a question, not an answer"}`+"\n", q.ID)
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":"real"}`+"\n", q.ID)
+		case "leave": // answers without a line end, and goes
+			fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":"last"}`, q.ID)
+			return
 		case "silent":
 		}
 	}
