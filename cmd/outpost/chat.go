@@ -664,7 +664,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		pref, cloud = c.resolveProjectPlanner(proj, ch.Owner)
 	}
 	if pref != chatResearch {
-		hist[0].Content += c.offerPrompt(scope)
+		offers := c.offerPrompt(scope)
+		hist[0].Content += offers
+		ctx = context.WithValue(ctx, offersKey{}, offers) // a small model does not get to see them (withoutOffers)
 	}
 	if text, name := c.explicitSkillText(ownerID(owner), skillID); text != "" { // taken after ch.mu is released: it reads the skill store
 		hist[0].Content += text
@@ -1072,6 +1074,9 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		loaded = hb.LoadedModel
 	}
 	c.mu.Unlock()
+	if smallModel(loaded) {
+		hist[0].Content = withoutOffers(ctx, hist[0].Content) // hist is this try's own copy: a retry on a bigger model still has them
+	}
 	c.chatSw.touch(node, loaded)
 	if hb := c.hbOf(node); hb != nil && hb.IdleUnloaded {
 		c.setChatLoading(chatID, name)

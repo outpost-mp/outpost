@@ -89,6 +89,29 @@ func TestTakeChatOfferMarkerOnly(t *testing.T) {
 	}
 }
 
+// A small model is not told about switched-off features: it copies the example marker instead of answering.
+func TestSmallModelGetsNoOfferPrompt(t *testing.T) {
+	for model, want := range map[string]bool{"qwen2.5-coder-0.5b-q4km": false, "qwen3-coder-30b": true} {
+		c := chatController(t)
+		var specs []InferenceSpec
+		var mu sync.Mutex
+		fakeInferNode(t, c, "n", &specs, &mu)
+		c.mu.Lock()
+		hb := *c.lastHB["n"]
+		hb.LoadedModel = model
+		c.lastHB["n"] = &hb
+		c.mu.Unlock()
+		id := newChatID(t, chatDo(chatMux(c), "POST", "/api/chats", `{"text":"List five fruits.","instructions":""}`))
+		waitChatIdle(t, c.getChat(id), 2)
+		mu.Lock()
+		sys := specs[0].Messages[0].Content
+		mu.Unlock()
+		if got := strings.Contains(sys, "[[offer:"); got != want || !strings.HasPrefix(sys, chatBase()) {
+			t.Errorf("%s: offers in the system prompt %v, want %v:\n%s", model, got, want, sys)
+		}
+	}
+}
+
 func TestOfferPrompt(t *testing.T) {
 	c := chatController(t)
 	ch := &Chat{ID: "chat_p", dir: c.chatsDir()}
