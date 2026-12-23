@@ -7,7 +7,7 @@ package main
 // controller, open the web UI, or quit. It talks to the node over the local
 // control port (node_control.go); it never talks to the controller itself.
 //
-// macOS: the node is a LaunchAgent and the tray one too (menu bar item, see
+// macOS: the node is a LaunchDaemon and the tray a LaunchAgent (menu bar item, see
 // tray_ui_darwin.go). Linux: the node runs as the systemd service; the tray starts at desktop
 // login (~/.config/autostart). Windows: the tray starts at login (Run key)
 // and starts the node hidden in the background if it is not running.

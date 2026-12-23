@@ -53,7 +53,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 
 	log.Printf("updating %s -> %s", Version, u.Version)
 	status("downloading", "")
-	tmp := filepath.Join(n.agentDir(), ".download")
+	tmp := n.updateDownload(u.SHA256)
 	err := n.fetchFile("/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
 		_ = n.send("node.update_status", UpdateStatus{Version: u.Version, State: "downloading", BytesDone: d, BytesTotal: u.Bytes})
 	})
@@ -81,6 +81,20 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	n.connMu.Unlock()
 	relaunch(n.agentDir(), n.args)
 	fail("the new version is in place but the restart did not happen: restart Outpost on the node by hand") // only reached if exec failed
+}
+
+// updateDownload is where the program with this checksum is downloaded to; whatever other downloads left is removed.
+// Named by checksum, because what is left of a cut-off download of one release must not be continued with the
+// bytes of the next one.
+func (n *Node) updateDownload(sum string) string {
+	tmp := filepath.Join(n.agentDir(), ".download-"+sum[:min(12, len(sum))])
+	left, _ := filepath.Glob(filepath.Join(n.agentDir(), ".download*"))
+	for _, p := range left {
+		if p != tmp+".part" {
+			os.Remove(p)
+		}
+	}
+	return tmp
 }
 
 // applyRollback restarts into an older installed version.

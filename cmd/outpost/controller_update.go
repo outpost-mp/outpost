@@ -56,6 +56,12 @@ func (c *Controller) loadReleases() {
 		}
 		var r Release
 		if json.Unmarshal(b, &r) == nil && r.Platform == e.Name() {
+			if st, err := os.Stat(c.releasePath(r.Platform)); err != nil || (r.Bytes != 0 && st.Size() != r.Bytes) {
+				// The file was replaced and its record was not (a crash or a full disk between the two): its version
+				// and checksum are not this file's, so every update with it would fail. The next check fetches it again.
+				log.Printf("releases: the stored program for %s does not match its record and is not used", r.Platform)
+				continue
+			}
 			c.releases[r.Platform] = &r
 		}
 	}
@@ -115,7 +121,12 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 		return nil, err
 	}
 	b, _ := json.MarshalIndent(rel, "", "  ")
-	_ = writeFileAtomic(filepath.Join(filepath.Dir(dst), "release.json"), b, 0o600)
+	if err := writeFileAtomic(filepath.Join(filepath.Dir(dst), "release.json"), b, 0o600); err != nil {
+		c.mu.Lock()
+		delete(c.releases, platform) // as a restart would: the file and the record on disk no longer match
+		c.mu.Unlock()
+		return nil, err
+	}
 	log.Printf("release uploaded: %s %s (%d bytes)", platform, version, size)
 	return rel, nil
 }

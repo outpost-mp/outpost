@@ -239,16 +239,23 @@ func (s updSource) releaseByTag(ctx context.Context, token, tag string) (ghLates
 		}
 		return rel, nil
 	}
-	list, err := s.listReleases(ctx, token)
+	var found *ghLatest
+	err := s.eachReleasePage(ctx, token, func(list []relEntry) bool {
+		for i := range list {
+			if list[i].Tag == tag && !list[i].Draft {
+				found = &list[i].ghLatest
+				return false
+			}
+		}
+		return true
+	})
 	if err != nil {
 		return ghLatest{}, err
 	}
-	for _, r := range list {
-		if r.Tag == tag && !r.Draft {
-			return r.ghLatest, nil
-		}
+	if found == nil {
+		return ghLatest{}, errors.New("release " + tag + " not found")
 	}
-	return ghLatest{}, errors.New("release " + tag + " not found")
+	return *found, nil
 }
 
 // fetchAddNodeCopies runs after an update check: once Add node has been used, it fetches the release that

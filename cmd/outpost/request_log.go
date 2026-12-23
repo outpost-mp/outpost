@@ -79,6 +79,15 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Unwrap lets http.ResponseController reach the real writer (deadlines).
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// loggedPath is the path as logged: an invite link's token signs its person in until it is used, and this log is
+// what people paste into bug reports.
+func loggedPath(path string) string {
+	if strings.HasPrefix(path, "/api/invite/") {
+		return "/api/invite/(hidden)"
+	}
+	return path
+}
+
 func logRequests(h http.Handler) http.Handler {
 	debug := os.Getenv("OUTPOST_DEBUG") == "1"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +104,7 @@ func logRequests(h http.Handler) http.Handler {
 				status = http.StatusOK // the handler wrote nothing
 			}
 			if !requestLogSkip(r.Method, status, took, debug) {
-				log.Printf("%s %s %d %dms from %s", r.Method, r.URL.Path, status, took.Milliseconds(), r.RemoteAddr)
+				log.Printf("%s %s %d %dms from %s", r.Method, loggedPath(r.URL.Path), status, took.Milliseconds(), r.RemoteAddr)
 			}
 		}()
 		h.ServeHTTP(sw, r)

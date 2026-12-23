@@ -276,6 +276,7 @@ func installController(args []string) error {
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
+	endOldRollbackIn(*data)
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		return err
 	}
@@ -426,6 +427,10 @@ func installNode(args []string) error {
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
+	if agent, err := nd.OpenRoot("agent"); err == nil {
+		endOldRollback(agent)
+		agent.Close()
+	}
 	if err := writeUnit("node", "Outpost node", u.Username, u.HomeDir, []string{"node", "--data", dir}); err != nil {
 		return err
 	}
@@ -470,7 +475,9 @@ func runResetPassword(args []string) error {
 	}
 	pw := ""
 	if !*clearPw {
-		c.loadUsers()              // also keeps the others: saving the new password writes the whole list
+		if err := c.loadUsers(); err != nil { // also keeps the others: saving the new password writes the whole list
+			return err
+		}
 		others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
 		ask := "New admin password (leave blank to choose it in the web UI instead): "
 		if others {

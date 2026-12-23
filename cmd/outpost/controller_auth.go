@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -60,7 +61,7 @@ type apiToken struct {
 func (c *Controller) heldPlanBlocked(r *http.Request) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, found := c.liveSessionLocked(r); found {
+	if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
 		return false
 	}
 	if i := c.bearerAPIToken(r); i >= 0 {
@@ -119,7 +120,21 @@ func (c *Controller) loginKeyLocked(ip, name string) string {
 	}
 	return ip + "\x00" + u.ID
 }
-func attemptKey(ip string) string { return ip + "\x01" }
+func attemptKey(ip string) string { return lockAddr(ip) + "\x01" }
+
+// lockAddr is the address failed attempts are counted under. One IPv6 machine has a whole /64 of addresses to
+// itself and could take a new one for every guess, so those count together. Link-local ones stay apart: every
+// machine on the network shares that /64.
+func lockAddr(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if a = a.Unmap(); a.Is4() || a.IsLinkLocalUnicast() || a.IsLoopback() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a.WithZone(""), 64).Masked().String()
+}
 
 // lockoutLimit is how many failures lock a key of c.loginFails.
 func lockoutLimit(key string) int {
@@ -303,6 +318,7 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 
 func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
+	addr := lockAddr(ip)
 	var req struct{ Name, Password string }
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	c.mu.Lock()
@@ -310,17 +326,17 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 		c.loginFails = map[string][]time.Time{}
 	}
 	now := time.Now()
-	nameKey := c.loginKeyLocked(ip, req.Name)
+	nameKey := c.loginKeyLocked(addr, req.Name)
 	what := "for this name from this address"
 	locked, until := c.lockedLocked(nameKey, now)
-	if l, u := c.lockedLocked(ip, now); l {
+	if l, u := c.lockedLocked(addr, now); l {
 		locked, until, what = true, u, "from this address"
 	}
 	if !locked {
 		// Counted before the password is checked (and taken back on success), so sign-ins sent
 		// side by side cannot all pass the check before any of them is counted.
 		c.loginFails[nameKey] = append(c.loginFails[nameKey], now)
-		c.loginFails[ip] = append(c.loginFails[ip], now)
+		c.loginFails[addr] = append(c.loginFails[addr], now)
 	}
 	c.mu.Unlock()
 	if locked {
@@ -339,14 +355,14 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	// A good sign-in clears that person's count and takes back its own entry under the address. The
 	// rest of the address count stays: one account must not reset it between guesses at others.
 	delete(c.loginFails, nameKey)
-	for i, t := range c.loginFails[ip] {
+	for i, t := range c.loginFails[addr] {
 		if t.Equal(now) {
-			c.loginFails[ip] = append(c.loginFails[ip][:i:i], c.loginFails[ip][i+1:]...)
+			c.loginFails[addr] = append(c.loginFails[addr][:i:i], c.loginFails[addr][i+1:]...)
 			break
 		}
 	}
-	if len(c.loginFails[ip]) == 0 {
-		delete(c.loginFails, ip)
+	if len(c.loginFails[addr]) == 0 {
+		delete(c.loginFails, addr)
 	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()

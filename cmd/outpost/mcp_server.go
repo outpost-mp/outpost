@@ -43,7 +43,7 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		c.mu.Lock()
-		if _, found := c.liveSessionLocked(r); found {
+		if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
 			ok = true
 		}
 		if i := c.bearerAPIToken(r); !ok && i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "mcp") {

@@ -33,10 +33,6 @@ func installNodeWindows(args []string) error {
 		return err // before the join code is used, so it still works
 	}
 	asService := !*noService
-	if asService {
-		// An update from a previous install may be running; free the exe.
-		stopInstalledService()
-	}
 
 	for _, d := range []string{*data, filepath.Join(*data, "work"), filepath.Join(*data, "models"), filepath.Join(*data, "agent")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -64,6 +60,12 @@ func installNodeWindows(args []string) error {
 		return err
 	}
 	exe := filepath.Join(filepath.Dir(*data), "outpost.exe")
+	if asService {
+		// A node from a previous install may be running; free the exe. Only now: with a wrong or expired
+		// join code the install ends above, and the running node must go on.
+		stopInstalledService()
+	}
+	endOldRollbackIn(*data)
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(exe)) {
 		tmp := exe + ".new"
 		_ = os.Remove(tmp) // a file left there by someone else would keep its owner
