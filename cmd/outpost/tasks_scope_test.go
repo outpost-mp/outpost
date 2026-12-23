@@ -61,3 +61,29 @@ func TestOutsideWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// A plan the controller made itself after the planner failed has no test command; its work is still tested.
+func TestFallbackPlanGetsTheUsualTestCommand(t *testing.T) {
+	unit, pyt := "import unittest\n", "def test_a():\n    assert True\n"
+	for _, tc := range []struct {
+		files map[string]string
+		want  string
+	}{
+		{map[string]string{"go.mod": "module x\n", "main.go": "package main\n"}, "go vet ./..."},
+		{map[string]string{"go.mod": "module x\n", "a_test.go": "package main\n"}, "go vet ./... && go test ./..."},
+		{map[string]string{"app.py": "", "tests/test_app.py": unit}, "python3 -m unittest discover -s tests"},
+		{map[string]string{"app.py": "", "test_app.py": unit}, "python3 -m unittest discover"},
+		{map[string]string{"app.py": "", "test_app.py": pyt}, ""},
+		{map[string]string{"Cargo.toml": "", "src/main.rs": ""}, "cargo test"},
+		{map[string]string{"notes.md": "hi"}, ""},
+	} {
+		c := &Controller{dataDir: t.TempDir()}
+		tk := agentTask(t, tc.files)
+		if got, _ := c.effectiveTestCommand(tk, &Plan{Fallback: true}); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.files, got, tc.want)
+		}
+		if got, _ := c.effectiveTestCommand(tk, &Plan{}); got != "" {
+			t.Errorf("a planner's plan without tests got %q", got)
+		}
+	}
+}
