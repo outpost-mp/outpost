@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -289,7 +290,7 @@ func TestUnloadedModelDoesNotComeBackWhenThereIsRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.saveAutoload(&ModelLoad{Name: "a"})
-	if _, left := store.RetryUnsaved(); len(left) != 1 {
+	if _, left := store.RetryUnsaved(); !slices.Contains(left, n.autoloadPath()) { // other tests may have left files waiting
 		t.Fatalf("not waiting: %v", left)
 	}
 	n.saveAutoload(nil)
