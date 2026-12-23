@@ -277,7 +277,8 @@ download, copy or load fails. Each event can be switched off. A **weekly report*
 morning-summary hour) lists the week's finished and failed tasks, cloud planner cost, the busiest nodes by subtasks
 written, offline nodes and the controller's free disk. The **morning summary** (off until ticked, at
 08:00 controller time by default) sends one message a day listing tasks that finished or failed since the
-last one, tasks waiting for you and offline nodes; on a quiet day it sends nothing. Every message links to the task (or the Nodes page).
+last one, tasks waiting for you and offline nodes; on a quiet day it sends nothing. With several accounts it lists
+only the admin's own tasks. Every message links to the task (or the Nodes page).
 
 - **Browser:** desktop notifications while an Outpost tab is open (the browser asks permission when you save).
 - **ntfy:** paste the topic URL (`https://ntfy.sh/my-topic` or your own server). Add an access token only for

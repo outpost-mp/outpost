@@ -3,7 +3,8 @@ package main
 // The morning summary: once a day at the chosen hour, one notification that
 // lists what finished or failed since the last summary and what is waiting
 // for you. Off until ticked in Settings → Display and alerts → Notifications. Nothing is sent on a
-// day with nothing to report.
+// day with nothing to report. Only the admin's own tasks are named: another person's never go to the ntfy topic
+// or the webhook (deliverNotificationTo).
 
 import (
 	"fmt"
@@ -33,6 +34,9 @@ func (c *Controller) digestText(since time.Time) string {
 	}
 	var done, failed, waiting []row
 	for _, t := range tasks {
+		if !owns(adminID, t.Owner) {
+			continue // as with every other notification: the ntfy topic and webhook are the admin's
+		}
 		t.mu.Lock()
 		title := strings.TrimSpace(t.Title)
 		if title == "" {
