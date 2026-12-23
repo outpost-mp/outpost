@@ -60,6 +60,8 @@ type ChatMsg struct {
 	// Suggest is a fact the answering model offered to remember (memory.go),
 	// shown under the answer until the owner remembers or dismisses it.
 	Suggest string `json:"suggest,omitempty"`
+	// askLater asks for Suggest once the answer is saved, on a slow node (chat_slow.go). Never kept with the message.
+	askLater func(context.Context) string
 	// Skill: a skill the person picked for this message (＋ menu or /name, skills_chat.go); its text is added to
 	// the system message when this message is answered. SkillName is kept for the label under the message.
 	Skill     string `json:"skill,omitempty"`
@@ -164,8 +166,9 @@ type Chat struct {
 	projRes      bool     // the busy work is a project research run (chat_project.go)
 	dir          string
 	cancel       context.CancelFunc
-	deleted      bool   // set when the chat is removed: saveLocked then does nothing
-	sender       string // who last posted to this chat's routes (recall.go); memory only
+	cancelAsk    context.CancelFunc // ends the memory question asked after a saved answer (askLater, chat_slow.go)
+	deleted      bool               // set when the chat is removed: saveLocked then does nothing
+	sender       string             // who last posted to this chat's routes (recall.go); memory only
 	mu           sync.Mutex
 }
 
@@ -621,6 +624,7 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 // and unlocks ch.mu. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	ch.stopAskLocked()
 	pref := ch.Node
 	timeout := chatWait + chatTimeout
 	if pref == chatResearch {
@@ -752,6 +756,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 				takeChatOffer(c, &msg, sc)
 			}
 		}
+		ask := msg.askLater
+		msg.askLater = nil
+		var askCtx context.Context
 		ch.mu.Lock()
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
 		ch.Messages = append(ch.Messages, msg)
@@ -762,12 +769,18 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
 		report := ch.ParentID != "" && routedFromProjectChat(ch.Messages)
+		if ask != nil && !ch.deleted {
+			askCtx, ch.cancelAsk = context.WithCancel(ctx) // in one step with Busy, so that the next message always finds it
+		}
 		ch.saveLocked()
 		ch.mu.Unlock()
-		if wantTitle {
+		taskLive.changed("chat_" + ch.ID)
+		if askCtx != nil && !c.askAfterAnswer(askCtx, ch, msg.ID, ask) {
+			wantTitle = false // the next message is waiting for the node, or the chat is gone; the next answer asks for the title
+		}
+		if wantTitle { // after the memory question, which carries on from the prompt the node has just read
 			c.maybeAutoTitle(ch, hist, msg.Text)
 		}
-		taskLive.changed("chat_" + ch.ID)
 		if report {
 			c.threadAnswered(ch, msg)
 		}
@@ -1245,7 +1258,14 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 			return out, err
 		}
-		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
+		ask := func(ctx context.Context) string {
+			return suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
+		}
+		if slow {
+			msg.askLater = ask
+		} else {
+			msg.Suggest = ask(ctx)
+		}
 	}
 	return msg, ""
 }

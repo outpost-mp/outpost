@@ -1,6 +1,6 @@
 ---
 title: Short chats on slow nodes
-status: Built (PR 828); tried with a real model on a cloud machine, untested on the real cluster
+status: Built (PR 828) and timed on a Jetson; the second round (free chat after the answer, "my machines") is untested on the real cluster
 size: M
 manual: The lab has no check that times a first answer on a CPU-only node; compare a five-word chat on such a node before and after
 ---
@@ -13,5 +13,18 @@ Measured with Qwen3.5 4B (Q4_K_M) on a 4-core cloud machine reading about 22 tok
 **The speed.** The speed was all written tokens, hidden thinking included, over the time since the first word of the answer, so a long think followed by one word came out far too fast. It is now llama-server's own count and time of what it wrote (or, for other servers, the time since the first token of any kind), and an answer of fewer than 8 tokens has no speed. The same figure feeds the benchmark, routing and the Spending page. Nodes measure it, so it takes a node update.
 
 When the model asks with `more_tools`, the longer start is read once more, so that one answer takes about as long as every first answer did before.
+
+**On the jetson01 (2026-12-23, Qwen3.5 4B Q4_K_M, each asked once).**
+
+| Question | Time | Prompt tokens | Of those from the cache |
+|---|---|---|---|
+| What is two plus two? (reading speed not measured yet: full prompt) | 228 s | 4,406 | 0 |
+| What is three plus four? | 62 s | 959 | 0 |
+| Name three rivers in France. | 44 s | 959 | 943 |
+| What are my machines doing right now? (`more_tools`, then the cluster tools) | 343 s | 5,223 | 4,027 |
+
+It read 22 tokens a second. Its thinking was 9 to 15 s of the first three.
+
+**Second round, from those timings.** The chat stayed busy 10 to 29 s after each answer was written, because the "remember this?" question (`cmd/outpost/memory.go`) ran before the answer was saved. In a plain chat on a slow node the answer is now saved first and the question asked afterwards; the next message in the chat ends it. And the word check knows "my machines", "which computer" and the like, which saves the short prompt and the `more_tools` call in the last row; that first answer still has to read the full prompt once, about 3 minutes there.
 
 **Decided against (2026-12-23): reading the built-in prompt ahead of time after a model loads.** It would save the first chat about half a minute, but only when a load happens with nobody waiting for it (an update, a restart, a load by hand) and a chat follows before the idle unload, one hour by default. The usual case is a model that unloaded for idleness and is loaded back when the person starts typing: the load alone (14 seconds on jetson01) takes about as long as typing a short message, so little time is left to read ahead in. Against that stands a new controller-to-node message, a background read that every request, unload, sleep and update has to be able to stop (llama-server only stops between batches, so it would have to be fed in small pieces), and a prompt that has to match the person's next chat exactly, or it is read for nothing. This was worked out from the code and the timings above, not tried. Worth another look if slow nodes are set to never unload.

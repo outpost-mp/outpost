@@ -176,6 +176,7 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		ch.mu.Unlock()
 		return false
 	}
+	ch.stopAskLocked()
 	if !strings.EqualFold(word, "/load") {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
