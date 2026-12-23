@@ -842,7 +842,7 @@ When you are done, answer in two or three sentences saying what was wrong and wh
 func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, output string, history []string, round int) ([]string, error) {
 	var b strings.Builder
 	b.WriteString(t.instructionsBlock())
-	fmt.Fprintf(&b, "Project: %s\n%s\n\nTest command: %s\n", plan.Title, plan.Summary, cmd)
+	fmt.Fprintf(&b, "Project: %s\n%s\n%s\nTest command: %s\n", plan.Title, plan.Summary, fixRequest(t, c.plannerBudget(t)), cmd)
 	shown := output
 	if len(shown) > 8000 {
 		shown = "…" + shown[len(shown)-8000:]
