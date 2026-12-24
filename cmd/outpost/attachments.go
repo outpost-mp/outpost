@@ -146,7 +146,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, name+".txt"), []byte(d.text), 0o600); err != nil {
+			if err := writeFileAtomic(filepath.Join(dir, name+".txt"), []byte(d.text), 0o600); err != nil {
 				return err
 			}
 			t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "doc", Bytes: int64(len(f.Data)), Pages: d.info.Pages, Words: d.info.Words, Warning: d.info.Warning})
@@ -154,6 +154,9 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		}
 		if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
 			n, err := unpackAttachedZip(f.Data, t.repoDir())
+			if err == nil {
+				err = syncTree(t.repoDir())
+			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
@@ -172,7 +175,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o600); err != nil {
+		if err := writeFileAtomic(filepath.Join(dir, name), f.Data, 0o600); err != nil {
 			return err
 		}
 		t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "text", Bytes: int64(len(f.Data))})

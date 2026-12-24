@@ -131,8 +131,7 @@ function nodePanel(n) {
 
 // ---------- the All settings window ----------
 function nsetOrder() {
-  const rows = [...document.querySelectorAll('#nodes .nv-row[data-id]')].map((c) => c.dataset.id).filter((id, i, a) => a.indexOf(id) === i);
-  return rows.length ? rows : state.nodes.map((n) => n.id);
+  return nodeOrder.length ? nodeOrder : state.nodes.map((n) => n.id);
 }
 function nsetMatch(r, q) {
   if (!q) return true;
@@ -272,7 +271,9 @@ function nsetCell(n, key, r) {
 function nodeSettingsTable(ns) {
   const live = Date.now() < nstFocusUntil ? nstFocus : '';
   const th = NSET_COLS.map(([k, t]) => `<th class="${k === live ? 'nst-focus' : ''}" data-col="${k}">${t}</th>`).join('');
-  const rows = ns.map((n) => {
+  nodeOrder = ns.map((n) => n.id);
+  const drawn = nodeCut('settings', ns);
+  const rows = drawn.map((n) => {
     const rs = {}; nsetRows(n).forEach((r) => { rs[r.key] = r; });
     const f = nodeFacts(n);
     const td = NSET_COLS.map(([k, t]) => {
@@ -282,7 +283,7 @@ function nodeSettingsTable(ns) {
     return `<tr data-id="${esc(n.id)}"><td class="nst-box">${nkBox(n)}</td><td class="nst-name" data-act="nset-open" data-id="${esc(n.id)}"><span class="dot ${f.dot}"></span> <b><button type="button" class="row-btn" aria-label="Settings of ${esc(nodeName(n))}">${esc(nodeName(n))}</button></b></td>${td}</tr>`;
   }).join('');
   return `<div class="nst-note sub">Bold: changed from the default. Click a value to change it, or select nodes and use <b>Set…</b> to change one setting on all of them.</div>
-    <div class="nv-box nst-wrap"><table class="nst"><thead><tr><th class="nst-box">${nkGroupBox(ns).replace(' select all', '')}</th><th>Node</th>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    <div class="nv-box nst-wrap"><table class="nst"><thead><tr><th class="nst-box">${nkGroupBox(ns).replace(' select all', '')}</th><th>Node</th>${th}</tr></thead><tbody>${rows}</tbody></table></div>${nodeMoreHTML('settings', ns, drawn)}`;
 }
 // #/nodes?view=settings&focus=<column>
 function nsetTableRoute() {

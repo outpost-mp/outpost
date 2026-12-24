@@ -35,6 +35,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 const projectSchema = 1
@@ -124,6 +126,7 @@ func (c *Controller) loadProjects() {
 			c.noteRecovered("project " + p.Name + ": project.json was damaged; loaded the previous copy")
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
+		store.FinishSwap(p.repoDir())
 		if p.GitURL != "" {
 			if n := flattenRepoLinks(p.repoDir()); n > 0 {
 				log.Printf("project %s: %d link(s) in its cloned repository are now plain files, as git keeps them when links are off", p.ID, n)
@@ -582,7 +585,7 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 		c.mu.Lock()
 		delete(c.tasks, t.ID)
 		c.mu.Unlock()
-		os.RemoveAll(t.dir)
+		removeForGood(t.dir)
 		c.spendDeleted(t.ID)
 	}
 	c.mu.Lock()
@@ -606,7 +609,7 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 	pc.mu.Unlock()
 	projectChats.Delete(pc.path)
 	c.removeProjectChats(p.ID)
-	os.RemoveAll(p.dir)
+	removeForGood(p.dir)
 	c.spendDeleted("projchat_" + p.ID)
 	writeJSON(w, 200, map[string]any{"ok": true, "tasks": len(tasks), "archive": arch != ""})
 }
@@ -726,7 +729,7 @@ func (c *Controller) handleDownloadProject(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// A file of this request's own: two downloads at once used to share download.zip and damage each other.
-	f, err := os.CreateTemp(p.dir, "download-*.zip")
+	f, err := createTemp(p.dir, "download-*.zip")
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

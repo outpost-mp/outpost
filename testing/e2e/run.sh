@@ -6,6 +6,9 @@
 #   sh testing/e2e/run.sh down    stop it all
 #   sh testing/e2e/run.sh pw      print the admin password
 #
+# OUTPOST_E2E_LLAMA=<folder with a real llama-server and ggml-rpc-server> and OUTPOST_E2E_MODEL=<file.gguf> put real
+# llama.cpp programs and a real (small) model in place of the stand-ins, for bigpool.py.
+#
 # State lives in testing/e2e/run/ (git-ignored). UI: https://127.0.0.1:18460
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -47,6 +50,7 @@ cp -r "$HERE/fixtures/ctl-seed/." "$RUN/ctl/"
 # fake_llama_server.py is the source of the stub llama.cpp archive: repack it so the two never drift apart
 RT=$RUN/ctl/runtime/linux-x64-cpu; ARC=llama-b99999-bin-ubuntu-x64.tar.gz
 mkdir -p "$RUN/pack/llama-fake"; cp "$HERE/fake_llama_server.py" "$RUN/pack/llama-fake/llama-server"; chmod +x "$RUN/pack/llama-fake/llama-server"
+if [ -n "$OUTPOST_E2E_LLAMA" ]; then cp -rL "$OUTPOST_E2E_LLAMA/." "$RUN/pack/llama-fake/"; fi
 tar czf "$RT/$ARC" -C "$RUN/pack" llama-fake
 python3 - "$RT" "$ARC" <<'PY'
 import hashlib, json, sys
@@ -55,6 +59,18 @@ b = open(d + "/" + arc, "rb").read(); m = json.load(open(d + "/runtime.json"))
 m["sha256"], m["bytes"] = hashlib.sha256(b).hexdigest(), len(b)
 json.dump(m, open(d + "/runtime.json", "w"))
 PY
+
+if [ -n "$OUTPOST_E2E_MODEL" ]; then
+  python3 - "$RUN/ctl/models/tiny-test" "$OUTPOST_E2E_MODEL" <<'PY'
+import hashlib, json, shutil, sys
+d, src = sys.argv[1], sys.argv[2]
+shutil.copy(src, d + "/tiny.gguf")
+b = open(src, "rb").read(); m = json.load(open(d + "/model.json"))
+m["files"] = [{"path": "tiny.gguf", "sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)}]
+m["bytes_done"] = m["bytes_total"] = len(b)
+json.dump(m, open(d + "/model.json", "w"))
+PY
+fi
 
 python3 "$HERE/mock_claude.py" 18700 >"$RUN/claude.log" 2>&1 &
 cd "$RUN"

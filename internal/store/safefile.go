@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -86,6 +87,15 @@ func SaveFailing() string {
 	return ""
 }
 
+// tempPattern names the temporary file beside path. A name near the limit of 255 bytes is cut, or adding to it would fail.
+func tempPattern(path string) string {
+	n := filepath.Base(path)
+	if len(n) > 200 {
+		n = strings.ToValidUTF8(n[:200], "")
+	}
+	return "." + strings.ReplaceAll(n, "*", "_") + ".tmp-*"
+}
+
 func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {
 	if backup && len(b) == 0 {
 		// The backup variant is only used for state files (nodes, settings,
@@ -94,7 +104,7 @@ func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {
 		return errors.New("refusing to replace " + filepath.Base(path) + " with an empty file")
 	}
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	f, err := CreateTemp(dir, tempPattern(path))
 	if err != nil {
 		return err
 	}
@@ -138,13 +148,13 @@ func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {
 		return err
 	}
 	ok = true
-	syncDir(dir)
+	SyncDir(dir)
 	return nil
 }
 
-// syncDir flushes a folder's entries (the rename) to disk. Windows cannot
+// SyncDir flushes a folder's entries (the rename) to disk. Windows cannot
 // open a folder for this and NTFS journals renames itself, so it is skipped.
-func syncDir(dir string) {
+func SyncDir(dir string) {
 	if runtime.GOOS == "windows" {
 		return
 	}

@@ -363,6 +363,11 @@ never half of each. `settings.json`, `nodes.json`, `project.json`, `task.json` a
 previous save as `.bak`. If a file is damaged at start-up, the previous save is loaded instead; a task that cannot be read
 at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
 until you dismiss it.
+A new password, sign-in, API token, share link or node setting is answered only once it is on the disk, so what the web UI
+says is saved survives a crash or a power cut one moment later, and a token you revoked stays revoked. Uploads, models and
+programs are flushed before they get their final name. This relies on the disk telling the truth about flushing, which some
+cheap USB sticks and network shares do not. Leftovers of a save that was cut off are deleted at the next start. If Outpost was cut off in the middle of a deletion,
+start the same version once more before you go back to an older one, which would show the deleted item again.
 A damaged list of connectors is kept as `connectors.json.bad`. While that file is there, the nodes keep every connector
 program they have installed: repair it and put it back as `connectors.json`, or delete it, then restart the controller.
 

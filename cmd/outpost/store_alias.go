@@ -6,6 +6,16 @@ import "outpost/internal/store"
 // the call sites in package main unchanged.
 var (
 	writeFileAtomic       = store.WriteFileAtomic
+	createTemp            = store.CreateTemp
+	renameSynced          = store.RenameSynced
+	syncFile              = store.SyncFile
+	syncTree              = store.SyncTree
+	markPart              = store.MarkPart
+	trimPart              = store.TrimPart
+	dropPart              = store.DropPart
+	syncDir               = store.SyncDir
+	removeForGood         = store.RemoveTree
+	beingRemoved          = store.BeingRemoved
 	writeFileAtomicBackup = store.WriteFileAtomicBackup
 	readWithBackup        = store.ReadWithBackup
 	writeBackup           = store.WriteBackup

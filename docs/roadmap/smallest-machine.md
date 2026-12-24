@@ -19,13 +19,15 @@ Qwen models, 150 MB set aside for the system on the pretend boards, no swap.
 
 Processor and disk, with a year of data: half a core changes nothing a person notices; a tenth of a core starts in 4 s and
 loads the page in 3 s; empty, a twentieth still works. An SD card (40 MB/s read, 10 MB/s written) starts in 10 s and backs up in
-19 s, a very slow one (10 and 4 MB/s, 50 writes a second) in 29 s and 67 s. Five years on the first card: 25 s and 78 s. HDDTEXT
+19 s, a very slow one (10 and 4 MB/s, 50 writes a second) in 29 s and 67 s. Five years on the first card: 25 s and 78 s. A pretend hard
+disk of 150 reads a second needs 95 s to start with a year of data (a real one reads neighbouring files faster).
 
 **A node** itself takes about 10 MB; the model is everything else. Most RAM in use, context 8,192, four different prompts of
 1,600 tokens: Qwen3.5 0.8B 0.9 to 1.2 GB, 2B 1.7 GB, 4B 3.6 GB.
 On 1 GB the 0.8B loads and is then killed at the first long prompt; Qwen2.5-Coder 0.5B stays under 0.5 GB and works. Outpost's own
 "does it fit" check agrees, always on the careful side: it does not suggest the 0.5B on 1 GB, the 2B on 2 GB or the 4B on 4 GB, which all
-just worked. The "as both" column in the table is that check's answer, not a run. NODETEXT
+just worked. The "as both" column in the table is that check's answer, not a run. A node held to a third of a processor core with 1.9 GB still
+worked with the 0.8B, at 1.4 tokens a second; its first load took over five minutes because of the one-time speed check.
 
 **Fixed:**
 

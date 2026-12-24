@@ -368,10 +368,20 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 		p := guessParams(hb.LoadedModel, c.loadedModelBytesLocked(id))
 		s.Tiny = p > 0 && p < tinyParams
 	}
-	if n := c.nodes[id]; n != nil && n.Bench != nil && n.Bench.Model == hb.LoadedModel {
-		s.Speed = n.Bench.TokPerSec
-	}
+	_, s.Speed = c.speedLocked(id)
 	return s
+}
+
+// speedLocked is the node's loaded model and its measured tokens per second with it, 0 when unknown.
+func (c *Controller) speedLocked(id string) (model string, speed float64) {
+	hb := c.lastHB[id]
+	if hb == nil || hb.LoadedModel == "" {
+		return "", 0
+	}
+	if n := c.nodes[id]; n != nil && n.Bench != nil && n.Bench.Model == hb.LoadedModel {
+		speed = n.Bench.TokPerSec
+	}
+	return hb.LoadedModel, speed
 }
 
 // modelTierLocked is the tier set on the Models tab, or the guess.
@@ -419,7 +429,7 @@ func (c *Controller) recordSpeed(id string, tps float64) {
 		n.Bench.TokPerSec = 0.7*n.Bench.TokPerSec + 0.3*tps
 	}
 	n.Bench.Samples++
-	c.saveNodesLocked()
+	c.saveNodesSoonLocked() // this runs after every model call, and saving at once would hold c.mu for the whole node list
 }
 
 // ---------- benchmark ----------

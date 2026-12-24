@@ -455,6 +455,7 @@ document.addEventListener('click', async (e) => {
       }
       case 'more': { const t = el.previousElementSibling; t.classList.toggle('open'); el.textContent = t.classList.contains('open') ? 'Less' : 'More'; return; }
       case 'jobs-more': jobsLimit += JOBS_STEP * 3; renderJobs(); return;
+      case 'node-more': nodeMoreRows(el.dataset.key, !e.detail); return;
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;
       case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
