@@ -37,8 +37,11 @@ fi
 race=""
 if [ "${1:-}" = -race ]; then race=-race; shift; fi
 pkg=${1:?usage: sh testing/split_test.sh [-race] ./package}
-jobs=${SPLIT_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
-[ "$jobs" -le 8 ] || jobs=8
+jobs=${SPLIT_JOBS:-}
+if [ -z "$jobs" ]; then
+	jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+	[ "$jobs" -le 8 ] || jobs=8
+fi
 shard=${SPLIT_SHARD:-1/1}
 part=${shard%/*} parts=${shard#*/}
 [ "$part" -ge 1 ] && [ "$part" -le "$parts" ] || { echo "SPLIT_SHARD=$shard: want 1/2, 2/2 and so on" >&2; exit 2; }
@@ -57,7 +60,7 @@ total=$(grep -c . "$dir/mine") || { echo "no tests found in $pkg" >&2; exit 1; }
 groups=$((jobs * 8))
 [ "$groups" -le "$total" ] || groups=$total
 # dealt out like cards, so the slow tests of one file do not all land in one group
-awk -v g="$groups" -v d="$dir" '{ print > (d "/group." (NR % g)) }' "$dir/mine"
+awk -v g="$groups" -v d="$dir" '{ f = d "/group." (NR % g); print >> f; close(f) }' "$dir/mine"
 built=$(date +%s)
 echo "$pkg: part $shard, $total tests in $groups groups, $jobs at a time (compiled in $((built - start)) s)"
 i=0

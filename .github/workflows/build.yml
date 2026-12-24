@@ -55,8 +55,8 @@ jobs:
           echo "OUTPOST_VERSION=$V" >> "$GITHUB_ENV"
           echo "Building Outpost $V"
       - name: Vet and test
-        # On purpose the plain way, one process with every test in order, where CI splits them (testing/split_test.sh): a
-        # test that only fails after another one shows here. The default limit of 10 minutes is close to what it takes.
+        # One process with every test in order, as in build-branch.yml. Go's default limit of 10 minutes is close to
+        # what it takes.
         run: go vet ./... && go test -timeout 20m ./...
       - name: Race detector
         # A direct push to main skips ci.yml, so the release job runs the detector itself (the runner has gcc for cgo).

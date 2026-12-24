@@ -22,8 +22,8 @@ cd "$ROOT"
 step() { printf '\n== %s\n' "$*"; }
 
 # gotest [-race] [part]: every Go test. cmd/outpost has most of them and goes through split_test.sh, several processes
-# at once; the other packages run the usual way. With a part, 1/2 is the first half of cmd/outpost's tests, 2/2 the
-# second, and "rest" the other packages.
+# at once; the other packages run the usual way. With a part, 1/2 is every other test of cmd/outpost, 2/2 the ones
+# between, and "rest" the other packages.
 gotest() {
 	flag=""
 	if [ "${1:-}" = -race ]; then flag=-race; shift; export CGO_ENABLED=1; fi

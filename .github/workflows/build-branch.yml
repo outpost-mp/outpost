@@ -59,7 +59,10 @@ jobs:
           echo "OUTPOST_SLUG=$SLUG" >> "$GITHUB_ENV"
           echo "Building Outpost $V"
       - name: Vet and test
-        run: go vet ./... && sh testing/run_all.sh test
+        # On purpose the plain way, one process with every test in order, where CI splits them (testing/split_test.sh): a
+        # test that only fails after another one shows here, on dev, before a promotion. Go's default limit of 10 minutes
+        # is close to what it takes.
+        run: go vet ./... && go test -timeout 20m ./...
       - name: Build
         run: |
           V=$OUTPOST_VERSION

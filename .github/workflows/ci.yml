@@ -103,8 +103,9 @@ jobs:
 
   race:
     # One answer for all the parts, under the name the nightly promotion looks for (promote.yml needs a job called race).
+    # always(), also for a cancelled run: a skipped job counts as passed on a pull request, and this one must then fail.
     needs: race-part
-    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    if: ${{ always() && github.event_name != 'schedule' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
