@@ -15,10 +15,11 @@ now = datetime.datetime.now(datetime.timezone.utc)
 at = lambda days: (now - datetime.timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 def task(i):
+    today = i == TASKS - 2  # an old task that was followed up today
     old = i == TASKS - 1  # the oldest task waits for an answer
     bad = i % 6 == 2      # and every sixth failed: more than fit in the first rows
     return {"id": f"task_y{i}", "title": f"Old task {i}", "status": "awaiting_answers" if old else "failed" if bad else "done", "planner": "claude", "cost_usd": 0, "cap_usd": 1, "done": 3, "total": 3,
-            "test_status": "passed", "created": at(i / 2), "updated": at(i / 2), "result_bytes": 10, "needs_you": old, "round": 1, "resolved": not old and not bad}
+            "test_status": "passed", "created": at(i / 2), "updated": at(0.01 if today else i / 2), "result_bytes": 10, "needs_you": old, "round": 1, "resolved": not old and not bad}
 def chat(i):
     return {"id": f"chat_y{i}", "title": f"Old chat {i}", "updated": at(i * 3 + 0.1), "busy": "", "messages": 4, "group_id": ""}
 def msg(i):
@@ -63,7 +64,7 @@ async def main():
         first = await rows.count()
         shown = await pg.evaluate("[...document.querySelectorAll('#side-tasks .side-task')].map((r) => r.dataset.task || r.dataset.chat)")
         assert shown[1:11] == [f"task_y{i}" for i in range(2, 60, 6)], f"then the failures of the last 30 days: {shown[:12]}"
-        assert "task_y0" in shown and "chat_y0" in shown, "old failures do not push today's work out"
+        assert "task_y0" in shown and "chat_y0" in shown and f"task_y{TASKS - 2}" in shown, "old failures do not push today's work out"
         assert 100 <= first <= 200, f"{first} rows drawn at first"
         assert await rows.first.get_attribute("data-task") == f"task_y{TASKS - 1}", "the task that waits on the person comes first, however old it is"
         note = await pg.locator("#side-tasks .side-morerow").inner_text()
@@ -92,10 +93,10 @@ async def main():
         assert await pg.locator("#chat-msgs [data-mid]").count() == 300
         after = await pg.evaluate(where, top)
         assert abs(after - before) < 60, f"what is being read stays in place: {before} -> {after}"
-        slow["a long chat"] = await pg.evaluate("""async () => { const t = performance.now(); chatRender(); void document.body.offsetHeight; return performance.now() - t; }""")
+        slow["a long chat"] = await pg.evaluate("""async () => { chatCur.messages[chatCur.messages.length - 1].text += ' changed'; const t = performance.now(); chatRender(); void document.body.offsetHeight; return performance.now() - t; }""")
         await pg.click("[data-quote-go=m5]")  # a quote of a message that is not drawn yet
         await until(pg, "(() => { const r = document.querySelector('[data-mid=m5]'); if (!r) return false; const t = r.getBoundingClientRect().top; return t > 0 && t < innerHeight; })()")
-        await pg.goto(U + "/#/chat"); await pg.wait_for_timeout(300)
+        await pg.goto(U + "/#/chat/chat_y399"); await pg.wait_for_selector("#side-tasks .side-chat.active[data-chat=chat_y399]")  # the open chat has its row, however old
         await pg.goto(U + "/#/chat/chat_y0"); await pg.wait_for_selector(f"[data-mid=m{MSGS - 1}]")
         assert await pg.locator("#chat-msgs [data-mid]").count() == 100, "opened again, it starts at the end"
         await b.close()

@@ -71,7 +71,8 @@ function sideDayBucket(t, start) { // start: when today began
 const SIDE_ROWS = 150;
 const SIDE_FAIL_DAYS = 30; // a failure nobody touched for this long no longer sits above newer work, but under its date
 const sideMore = {}; // extra rows asked for, by section: a group's id, '_none' or '_archived'
-const sideRows = (key, list, top) => list.slice(0, top + SIDE_ROWS + (sideMore[key] || 0));
+const sideOpen = (i) => (i.t ? curTask() === i.t.id : page === 'chat' && pageArg === i.c.id); // the open item always has its row
+const sideRows = (key, list, top) => { const n = top + SIDE_ROWS + (sideMore[key] || 0); return list.filter((i, k) => k < n || sideOpen(i)); };
 function sideMoreHTML(key, list, top) {
   const left = list.length - sideRows(key, list, top).length;
   return left > 0 ? `<p class="side-empty side-morerow"><button class="link-btn" data-side-more="${esc(key)}">Show ${Math.min(SIDE_ROWS, left)} more</button> · ${left.toLocaleString()} not shown</p>` : '';
@@ -105,6 +106,7 @@ function renderSideTasks(force) {
   // Working, waiting and lately failed items stay on top by status; finished tasks and idle chats follow newest first, under date headings.
   const SETTLED = statusRank('stopped');
   const settled = (it) => rank(it) >= SETTLED;
+  items.forEach((it) => { if (it.t && settled(it)) it.time = new Date(it.t.updated).getTime(); }); // an old task that was followed up today finished today
   const byStatus = (a, b) => (settled(a) && settled(b) ? 0 : rank(a) - rank(b)) || byNewest(a, b);
   const pinned = items.filter((i) => i.t && i.t.pinned).sort(byNewest);
   const rest = items.filter((i) => !(i.t && i.t.pinned));
