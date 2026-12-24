@@ -9,4 +9,4 @@ Two small timing faults in the node, found while looking into tests that failed 
 - **A taken port.** Outpost chooses a free port for `llama-server`, and another program could take it before the server opened it. The load then failed, or was held against the automatic settings being tried (a drafting trial could be marked as not working for that model). The server is now started again at once with another port, up to three ports in all.
 - **Pause, then Resume at once.** The node's state changed in the right order, but the file that remembers a pause could be written after the resume had deleted it, so the node came up paused after its next restart. Both now change as one step.
 
-Not changed: the picture server, vLLM and the small embedding servers choose their port the same way, and a taken port there still fails that start.
+The picture server, vLLM and the small embedding servers got the same later: [taken-ports](taken-ports.md).

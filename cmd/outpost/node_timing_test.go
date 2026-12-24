@@ -500,7 +500,7 @@ func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
 		}
 	}()
 	taken, asked := held.Addr().(*net.TCPAddr).Port, 0
-	s.llama.pickPort = func() (int, error) {
+	s.pickPort = func() (int, error) {
 		if asked++; asked <= 2 {
 			return taken, nil
 		}
@@ -511,7 +511,7 @@ func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
 		t.Errorf("model %q, ready %v after %d ports: %s", m, ready, asked, s.lastErr())
 	}
 	// It does not try for ever.
-	s.llama.pickPort = func() (int, error) { asked++; return taken, nil }
+	s.pickPort = func() (int, error) { asked++; return taken, nil }
 	asked = 0
 	e, _ := s.llama.stopIf(s.llama.begin())
 	err = s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e)
@@ -528,7 +528,7 @@ func TestPortTakenByAnotherModelServer(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer other.Close()
 	var asked atomic.Int32
-	s.llama.pickPort = func() (int, error) {
+	s.pickPort = func() (int, error) {
 		if asked.Add(1) == 1 {
 			return other.Listener.Addr().(*net.TCPAddr).Port, nil
 		}

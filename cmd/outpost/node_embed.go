@@ -105,11 +105,22 @@ func (e *embedMgr) stop() {
 	}
 }
 
-// ensure starts (or reuses) the server for model and returns its port.
 // embedHealthClient asks a small model server on this machine whether it is up: one answer, soon, or none.
 var embedHealthClient = &http.Client{Timeout: 5 * time.Second}
 
+// ensure starts (or reuses) the server for model and returns its port.
 func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
+	for try := 1; ; try++ {
+		port, ei, taken := e.ensureOnce(ctx, model)
+		if !taken || try == maxPorts || ctx.Err() != nil {
+			return port, ei
+		}
+		log.Printf("another program took the port chosen for the %s server; trying another one", e.what())
+	}
+}
+
+// ensureOnce is one try of ensure. taken: the server ended because another program has its port.
+func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *ErrInfo, taken bool) {
 	e.mu.Lock()
 	if e.cmd != nil && e.model == model {
 		select {
@@ -118,33 +129,33 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 			e.lastUsed = time.Now()
 			p := e.port
 			e.mu.Unlock()
-			return p, nil
+			return p, nil, false
 		}
 	}
 	e.mu.Unlock()
 	e.stop()
 	if err := e.n.leavingErr(); err != nil {
-		return 0, errf("busy", true, "%v", err)
+		return 0, errf("busy", true, "%v", err), false
 	}
 	defer e.n.markModelBusy(model)() // not deleted between finding its file and the server opening it
 	rt := e.n.currentRuntime()
 	if rt == nil {
-		return 0, errf("no_runtime", false, "llama.cpp is not installed on this node yet: loading a model from the Models page installs it")
+		return 0, errf("no_runtime", false, "llama.cpp is not installed on this node yet: loading a model from the Models page installs it"), false
 	}
 	path, err := e.n.mainModelPath(model)
 	if err != nil {
-		return 0, errf("no_model", false, "%s model %s is not on this node yet: try again in a few minutes", e.what(), model)
+		return 0, errf("no_model", false, "%s model %s is not on this node yet: try again in a few minutes", e.what(), model), false
 	}
-	port, err := freePort()
+	port, err = e.n.newPort()
 	if err != nil {
-		return 0, errf("internal", true, "%v", err)
+		return 0, errf("internal", true, "%v", err), false
 	}
 	args := []string{"-m", path, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-webui", "--embeddings",
 		"-c", strconv.Itoa(embedCtx), "-b", strconv.Itoa(embedCtx), "-ub", strconv.Itoa(embedCtx), "-np", "1", "-ngl", "0", "-a", model}
 	if e.speech {
 		mm := e.n.mmprojPath(model)
 		if mm == "" {
-			return 0, errf("no_model", false, "speech model %s has no audio projector on this node", model)
+			return 0, errf("no_model", false, "speech model %s has no audio projector on this node", model), false
 		}
 		args = speechServerArgs(path, mm, port, model)
 	}
@@ -163,7 +174,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	cmd.WaitDelay = 5 * time.Second
 	e.n.lockEngineNet(cmd)
 	if err := cmd.Start(); err != nil {
-		return 0, errf("internal", true, "could not start llama-server: %v", err)
+		return 0, errf("internal", true, "could not start llama-server: %v", err), false
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }() // Wait runs once, here
@@ -173,7 +184,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 		e.mu.Unlock()
 		_ = cmd.Process.Kill()
 		<-exited
-		return 0, errf("busy", true, "%v", err)
+		return 0, errf("busy", true, "%v", err), false
 	}
 	e.cmd, e.exited, e.port, e.model, e.lastUsed, e.key = cmd, exited, port, model, time.Now(), key
 	startWatch := !e.watching
@@ -189,10 +200,10 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 			e.mu.Lock()
 			e.cmd, e.exited, e.model = nil, nil, ""
 			e.mu.Unlock()
-			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3))
+			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3)), strings.Contains(tail.String(), portTaken)
 		case <-ctx.Done():
 			e.stop()
-			return 0, errf("cancelled", true, "cancelled")
+			return 0, errf("cancelled", true, "cancelled"), false
 		case <-time.After(300 * time.Millisecond):
 		}
 		// With a time limit of its own: a server that takes the connection and then says nothing (out of memory while
@@ -201,13 +212,13 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			if ok {
-				return port, nil
+			if ok && !answersAnyone(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port)+"/props") {
+				return port, nil, false
 			}
 		}
 	}
 	e.stop()
-	return 0, errf("timeout", true, "the %s server did not become ready in time: the node may be short of memory or busy, so unload another model and try again", e.what())
+	return 0, errf("timeout", true, "the %s server did not become ready in time: the node may be short of memory or busy, so unload another model and try again", e.what()), false
 }
 
 // idleLoop stops the server after embedIdle without a request.

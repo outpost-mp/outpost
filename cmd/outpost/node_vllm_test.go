@@ -120,6 +120,7 @@ func runFakeVLLM(args []string) {
 		os.Exit(0)
 	}()
 	if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
+		fmt.Fprintln(os.Stderr, "OSError: [Errno 98] Address already in use") // the end of Python's traceback
 		os.Exit(1)
 	}
 }

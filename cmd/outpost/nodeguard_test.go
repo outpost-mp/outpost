@@ -330,7 +330,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
-			gStart: "local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
+			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
 			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking",
 			"specMu":   "specHelp",
@@ -356,7 +356,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		typ: "llamaMgr",
 		guard: fieldsOf(map[string]string{
 			gIsLock:   "mu wakeMu yieldMu",
-			gStart:    "n pause pickPort",
+			gStart:    "n pause",
 			gOwn:      "rechecking",
 			"yieldMu": "yield",
 			gMu: "newest cmd exited port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
@@ -397,7 +397,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "mu runMu",
 			gStart:  "n",
-			gMu:     "cmd exited port loaded tail lastUsed busy gen testURL key",
+			gMu:     "cmd exited port loaded tail taken lastUsed busy gen testURL key",
 		}),
 	},
 }
@@ -519,15 +519,15 @@ type childProgram struct {
 var nodeChildPrograms = map[string]childProgram{
 	"llamaMgr": {start: "llamaMgr.start",
 		waits: map[string]int{"llamaMgr.watch": 1, "llamaMgr.start": 1}}, // start: only for a process that was never made known, so watch never ran for it
-	"vllmMgr": {start: "vllmMgr.run",
+	"vllmMgr": {start: "vllmMgr.runOnce",
 		once:  "stopServers stops this manager with a newer ticket, which ends the wait of the load in progress, and the load then stops the process itself",
 		waits: map[string]int{"vllmMgr.watch": 1}},
-	"embedMgr": {start: "embedMgr.ensure",
-		waits: map[string]int{"embedMgr.ensure": 1}},
-	"sdMgr": {start: "sdMgr.ensure",
-		waits: map[string]int{"sdMgr.ensure": 2}}, // one for a process that is not kept (the node is leaving), one in its watcher: never both
-	"rpcMgr": {start: "rpcMgr.launch", front: "rpcMgr.start", // launch also starts it again after a crash, where only the second question is asked
-		waits: map[string]int{"rpcMgr.launch": 1}},
+	"embedMgr": {start: "embedMgr.ensureOnce",
+		waits: map[string]int{"embedMgr.ensureOnce": 1}},
+	"sdMgr": {start: "sdMgr.ensureOnce",
+		waits: map[string]int{"sdMgr.ensureOnce": 2}}, // one for a process that is not kept (the node is leaving), one in its watcher: never both
+	"rpcMgr": {start: "rpcMgr.launchOnce", front: "rpcMgr.start", // launch also starts it again after a crash, where only the second question is asked
+		waits: map[string]int{"rpcMgr.launchOnce": 1}},
 }
 
 // callsNamed returns the positions of the calls x.name(...) in a function, in source order.
