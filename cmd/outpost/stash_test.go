@@ -231,6 +231,18 @@ func TestChatSearchesStash(t *testing.T) {
 	if len(ans.Sources) != 1 || ans.Sources[0].Resource != "pump.txt" || ans.Sources[0].N != 1 || !strings.HasPrefix(ans.Searched, "Searched Manuals") {
 		t.Fatalf("sources %+v searched %q", ans.Sources, ans.Searched)
 	}
+	// Nothing found: the model hears so, or it makes up facts about the user's firm; the person sees no "Searched" line. In a project,
+	// whose documents are searched for every question, nothing is said.
+	ask := []ChatMessage{{Role: "user", Content: "Which quantum lattice is superconducting?"}}
+	ctx, found := c.withStash(context.Background(), []string{s.ID}, ask)
+	if b := stashBriefFrom(ctx); found != nil || !strings.Contains(b, "found nothing") || !strings.Contains(b, "Manuals") || strings.Contains(b, "warranty") {
+		t.Errorf("nothing found: %+v, %q", found, b)
+	}
+	s.ProjectID = "p1"
+	if ctx, found = c.withStash(context.Background(), []string{s.ID}, ask); found != nil || stashBriefFrom(ctx) != "" {
+		t.Errorf("nothing found in a project: %+v, %q", found, stashBriefFrom(ctx))
+	}
+	s.ProjectID = ""
 	// Turning it off for the chat.
 	if rec := do("POST", "/api/chats/"+created.ID+"/stash", `{"ids":[]}`); rec.Code != 200 || len(c.getChat(created.ID).Stashes) != 0 {
 		t.Fatalf("clear %d", rec.Code)

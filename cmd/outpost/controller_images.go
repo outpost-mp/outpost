@@ -424,7 +424,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return err
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "downloading", BytesTotal: totalFetch(fetch)})
-		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Base: c.modelBase(), Token: c.hfTokenFor(c.modelBase()), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
+		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Base: c.modelBase(), Token: c.hfTokenForNode(ctx, c.modelBase(), fetch), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
 			return err
 		}
 		if err := c.waitNodeOp(ctx, id, "model.fetch", d.Dir(), 24*time.Hour); err != nil {
@@ -762,7 +762,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
 		return
 	}
-	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60))
+	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60), rec.ID)
 	if err != nil {
 		c.failGenItem(rec, it, gn.ID, err, true)
 		return
@@ -918,6 +918,7 @@ func (c *Controller) deleteGen(id string) {
 	forgetUnsaved(filepath.Join(c.genDir(), id))
 	c.gens.saveMu.Unlock()
 	removeForGood(filepath.Join(c.genDir(), id))
+	c.forgetJobs(id)
 }
 
 // ---------- creating a request ----------

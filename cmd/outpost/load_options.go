@@ -30,9 +30,24 @@ type LoadOption struct {
 	SpeedSrc  string  `json:"speed_source,omitempty"` // estimate | calibrated | measured
 	SpeedLow  bool    `json:"speed_low,omitempty"`    // below the usable speed: show a warning
 	SpeedNote string  `json:"speed_note,omitempty"`   // e.g. "Expect ~7.9 tok/s (...)", with a plain warning when slow
-	// ExpertsInRAM: a mixture-of-experts model that runs with its experts in system RAM and the rest in VRAM (the node does that on its own when it loads it).
+	// ExpertsInRAM: a mixture-of-experts model that runs with its experts, or those that do not fit the GPU, in system RAM and the rest in VRAM (the node does that on its own when it loads it).
 	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
 	shape        *ModelShape
+	ramOnly      int64 // the part of Need that stays in system RAM on a node with a GPU
+}
+
+// need is Need as the fit check takes it.
+func (o *LoadOption) need() memNeed { return memNeed{Total: o.Need, RAMOnly: o.ramOnly} }
+
+// size is what the ranking takes for how good a model is: the weights it thinks with. A vision projector or
+// a lookup table makes the download bigger, not the answers better.
+func (o *LoadOption) size() int64 {
+	if o.shape != nil && o.shape.WeightBytes > 0 {
+		if size := min(o.shape.WeightBytes, o.Bytes) - o.shape.LookupBytes; size > 0 {
+			return size
+		}
+	}
+	return o.Bytes
 }
 
 // loadOptionsFor lists what a node can load: ready library models and catalog
@@ -74,10 +89,11 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
-		o.Need = loadNeed(o.Name, o.Bytes, o.Ctx, o.shape)
+		need := needOf(o.Name, o.Bytes, o.Ctx, o.shape).on(n.Hello)
+		o.Need, o.ramOnly = need.Total, need.RAMOnly
 		o.Fit = fitNo
 		if buildOK {
-			o.Fit = n.fitFor(o.Need, vram, ram)
+			o.Fit = n.fitFor(need, vram, ram)
 		}
 		opts = append(opts, o)
 	}
@@ -187,13 +203,4 @@ func pickShape(a, b *ModelShape) *ModelShape {
 		return b
 	}
 	return a
-}
-
-// loadNeed is the memory a model takes when loaded with a ctx-token context.
-func loadNeed(name string, bytes int64, ctx int, shape *ModelShape) int64 {
-	resident := memBytes(name, bytes)
-	if shape != nil && ctx > 0 { // real KV size from the GGUF header
-		return resident + shape.KVBytes(ctx) + overheadFor(resident)
-	}
-	return estimateModelBytes(resident, ctx)
 }

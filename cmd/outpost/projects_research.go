@@ -27,7 +27,7 @@ For a question that needs many sources (comparing products or projects, how some
 The complete question, understandable on its own.
 [/start research]
 
-Research splits the question across the cluster's computers, searches the web on each, writes a report with sources, and saves it in the project's Stash, where tasks can read it. Start at most one per answer, and only when the owner asks for work that needs it or agrees. For a quick look-up (what a name is), use web_search yourself.`
+Research splits the question across the cluster's computers, searches the web on each, writes a report with sources, and saves it in the project's Artifacts, where tasks can read it. Start at most one per answer, and only when the owner asks for work that needs it or agrees. For a quick look-up (what a name is), use web_search yourself.`
 
 // splitResearchBlocks takes the [start research] blocks out of an answer and
 // keeps the first question.
@@ -43,7 +43,7 @@ func splitResearchBlocks(text string) (string, string) {
 // background. ch.mu must be held and ch.Busy empty. The conversation counts as busy meanwhile
 // (Stop cancels the run); the project page shows it as a research run, not as thinking.
 func (c *Controller) beginProjectResearchLocked(ch *Chat, p *Project, question string) {
-	ctx, cancel := context.WithTimeout(asUser(context.Background(), ch.Owner), researchTimeout)
+	ctx, cancel := context.WithTimeout(forItem(asUser(context.Background(), ch.Owner), ch.ID), researchTimeout)
 	id := newID("m")
 	ch.Busy, ch.projRes, ch.cancel = "answering", true, cancel
 	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "assistant", At: time.Now(), Node: "Research", Question: question,
@@ -92,8 +92,8 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	msg.Note = r.Note
 	name, err := c.saveResearchToStash(p, question, r.Text)
 	if err != nil {
-		log.Printf("project research: could not save the report to the stash: %v", explainErr(err))
-		msg.Error = "the report could not be saved to the project's Stash: " + explainErr(err)
+		log.Printf("project research: could not save the report to Artifacts: %v", explainErr(err))
+		msg.Error = "the report could not be saved to the project's Artifacts: " + explainErr(err)
 		return msg
 	}
 	msg.Saved = name

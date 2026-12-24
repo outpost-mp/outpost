@@ -1,0 +1,60 @@
+What is the capital of Portugal?
+How many legs does a spider have?
+Write a haiku about winter.
+Translate "where is the train station" into Italian.
+What is 15 percent of 240?
+Explain what a binary search does.
+Write a Python function that checks whether a number is prime.
+How long do I boil an egg so that the yolk stays soft?
+What is the difference between a virus and a bacterium?
+Give me three ideas for a birthday present for my father.
+Who wrote Pride and Prejudice?
+How do I undo the last commit in git?
+What does the word "ubiquitous" mean?
+Convert 72 degrees Fahrenheit to Celsius.
+Why is the sky blue?
+Write a SQL query that lists the ten newest rows of a table.
+Can you suggest a name for my cat?
+How far is the Moon from the Earth?
+What is the plural of "octopus"?
+Tell me a joke.
+How do I center a div in CSS?
+What causes thunder?
+Who painted the Mona Lisa?
+Give me a recipe for pancakes.
+What is the square root of 1764?
+Rewrite this sentence so that it sounds friendlier: "Send me the file now."
+In which year did the Berlin Wall fall?
+What is the boiling point of water on a mountain of 3,000 metres?
+How do I exit vim?
+Explain recursion to a ten year old.
+What is the tallest mountain in Africa?
+Is a tomato a fruit or a vegetable?
+Write a regular expression that matches an email address.
+How do vaccines work?
+What time is it in Tokyo when it is noon in London?
+Which planets have rings?
+Give me a workout plan for beginners.
+What is the difference between TCP and UDP?
+How do I get red wine out of a white shirt?
+Summarise the plot of Hamlet in two sentences.
+How do I list all running containers in Docker?
+What rhymes with orange?
+How many countries are in the European Union?
+What is a good opening move in chess?
+Write a short poem for my grandmother's eightieth birthday.
+Hello!
+Thanks, that helped a lot.
+What can you do?
+How do I sleep better?
+What is photosynthesis?
+Is it safe to eat raw cookie dough?
+Explain the offside rule in football.
+What does HTTP status 502 mean?
+Sort these numbers: 14, 3, 99, 27.
+How do I tie a bow tie?
+What is the longest river in South America?
+Write a bash loop that renames all .txt files to .md.
+Which is heavier, gold or lead?
+How do I calm a crying baby?
+What is the meaning of life?

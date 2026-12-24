@@ -665,7 +665,9 @@ func runBrowseDriver(args []string) int {
 	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters
 		onStop(func() { os.RemoveAll(tmp) })
 		defer os.RemoveAll(tmp)
-		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+		cmd.Env = append(envNoSecrets(os.Environ()), "TMPDIR="+tmp)
+	} else {
+		cmd.Env = envNoSecrets(os.Environ())
 	}
 	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // file descriptors 3 and 4 in the browser
 	if err := startGroup(cmd); err != nil {

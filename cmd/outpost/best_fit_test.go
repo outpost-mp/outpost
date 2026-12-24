@@ -148,15 +148,15 @@ func TestBestFitTargetSpeed(t *testing.T) {
 	pick := func(target float64) LoadOption {
 		return bestFor(t, cpu, func(c *Controller) { c.nodes["n"].TargetTPS = target })
 	}
-	def, low, high, huge := pick(0), pick(2), pick(11), pick(100)
+	def, low, high, huge := pick(0), pick(2), pick(13), pick(100)
 	if pick(8).Name != def.Name {
 		t.Errorf("target 8 differs from the default: %s vs %s", pick(8).Name, def.Name)
 	}
 	if low.Bytes < def.Bytes || high.Bytes >= def.Bytes {
 		t.Errorf("sizes by target: 2=%d default=%d 11=%d", low.Bytes, def.Bytes, high.Bytes)
 	}
-	if high.EstTPS < 11 {
-		t.Errorf("target 11 picked %s at %.1f tok/s", high.Name, high.EstTPS)
+	if high.EstTPS < 13 {
+		t.Errorf("target 13 picked %s at %.1f tok/s", high.Name, high.EstTPS)
 	}
 	if huge.EstTPS < high.EstTPS {
 		t.Errorf("unreachable target did not fall back to the fastest: %.1f < %.1f", huge.EstTPS, high.EstTPS)
@@ -165,11 +165,11 @@ func TestBestFitTargetSpeed(t *testing.T) {
 	c := loadOptsCtl(map[string]*Hello{"n": cpu})
 	c.lastHB, c.catShapes = map[string]*Heartbeat{}, fakeCatalogShapes()
 	c.nodes["n"].TargetTPS = 2
-	opts, _ := c.loadOptionsTarget("n", 3, 11)
+	opts, _ := c.loadOptionsTarget("n", 3, 13)
 	if len(opts) == 0 {
 		t.Fatal("no options for the override")
 	}
-	if opts[0].EstTPS < 11 {
+	if opts[0].EstTPS < 13 {
 		t.Errorf("override ignored: %+v", opts[0])
 	}
 }
@@ -197,8 +197,8 @@ func TestBestFitMinimumSpeed(t *testing.T) {
 		opts, _ = c.loadOptionsFor("n", 3)
 		return opts
 	}
-	// About 4.3 tok/s at best: still recommended, with a note that it is under the target.
-	if o := run(15, 0)[0]; o.Rank != 1 || o.EstTPS >= minRecommendTPS || o.EstTPS < slowFallbackTPS || !strings.Contains(o.SpeedNote, "under your target") {
+	// About 4.4 tok/s at best: still recommended, with a note that it is under the target.
+	if o := run(11, 0)[0]; o.Rank != 1 || o.EstTPS >= minRecommendTPS || o.EstTPS < slowFallbackTPS || !strings.Contains(o.SpeedNote, "under your target") {
 		t.Errorf("slow fallback: %+v", o)
 	}
 	// About 1.7 tok/s at best: no pick.
@@ -217,14 +217,17 @@ func TestMoEExpertsInRAMSpeed(t *testing.T) {
 	const gib = 1 << 30
 	s := &ModelShape{Layers: 48, ExpertBytes: 64 * gib, ActiveFrac: 0.1}
 	cpu := 5.0
-	fast, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, s, 16*gib)
+	fast, ok := moeSplitTPS(cpu, 8, 7*gib, 70*gib, s, 6*gib)
 	if !ok || fast <= cpu {
 		t.Fatalf("experts in RAM with the shared parts on the GPU should beat the CPU alone: %v %v", fast, ok)
 	}
-	if _, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, s, 4*gib); ok {
+	if half, _ := moeSplitTPS(cpu, 8, 7*gib, 70*gib, s, 38*gib); half <= fast {
+		t.Errorf("half of the experts on the GPU should be faster than none: %v %v", half, fast)
+	}
+	if _, ok := moeSplitTPS(cpu, 8, 7*gib, 70*gib, s, 4*gib); ok {
 		t.Error("the shared parts do not fit a 4 GiB card")
 	}
-	if _, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, &ModelShape{Layers: 48}, 16*gib); ok {
+	if _, ok := moeSplitTPS(cpu, 8, 70*gib, 70*gib, &ModelShape{Layers: 48}, 16*gib); ok {
 		t.Error("a dense model")
 	}
 }

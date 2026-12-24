@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -40,9 +44,47 @@ type Shape struct {
 	// Sampler is what the file's maker stored as the model's sampler settings
 	// (general.sampling.temp, .top_p, .top_k); nil when the file carries none.
 	Sampler *Sampling `json:"sampler,omitempty"`
-	// SamplerRead is true once the header was read by code that knows the sampler keys, so a
-	// shape saved before then is read again (see NeedsHeaderRefresh).
+	// SamplerRead is true once the header was read by code that knows the sampler keys.
 	SamplerRead bool `json:"sampler_read,omitempty"`
+	// WeightBytes is the size of the model's own tensors over all its files. A model's file sizes can
+	// include a vision projector, which no token of an answer reads. 0 when unknown.
+	WeightBytes int64 `json:"weight_bytes,omitempty"`
+	// LookupBytes is the per-layer embedding table (per_layer_token_embd): a token reads a few rows of
+	// it, and llama.cpp never puts it on a GPU.
+	LookupBytes int64 `json:"lookup_bytes,omitempty"`
+	// EmbedBytes is the token embedding when the model has an output layer of its own. llama.cpp keeps
+	// that in system RAM too. 0 when the two are one tensor, which then goes to the GPU.
+	EmbedBytes int64 `json:"embed_bytes,omitempty"`
+	// Rules is the ShapeRules the header was read with, so a shape saved by older code is read again.
+	Rules int `json:"rules,omitempty"`
+}
+
+// ShapeRules is bumped whenever a header is read differently, so that saved shapes are read again once.
+const ShapeRules = 1
+
+// lazyLookupMin is the size above which llama.cpp reads a lookup table from disk as it is needed, instead
+// of keeping it in memory (its --lazy-mode auto).
+const lazyLookupMin = 4 << 30
+
+// OnDiskBytes is the part of the weights that takes no memory: a lookup table big enough to be read from
+// disk row by row, of a kind of model that llama.cpp does this for.
+func (s *Shape) OnDiskBytes() int64 {
+	if s == nil || s.LookupBytes <= lazyLookupMin {
+		return 0
+	}
+	switch s.Arch {
+	case "gemma4", "qwen4exp", "deepseek41":
+		return s.LookupBytes
+	}
+	return 0
+}
+
+// RAMOnlyBytes is the part of the weights that needs memory but stays in system RAM on a GPU node.
+func (s *Shape) RAMOnlyBytes() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.EmbedBytes + s.LookupBytes - s.OnDiskBytes()
 }
 
 // Sampling is the sampler settings stored in a GGUF file's metadata. A nil field is not stored.
@@ -118,7 +160,7 @@ func (s *Shape) ExpertBytesOf(mode string) int64 {
 func (s *Shape) NeedsHeaderRefresh() bool {
 	// SamplerRead came last, so a shape with it has them all. The values themselves cannot tell: a dense model with
 	// its own output layer has an active share just under 1 and no experts.
-	return s == nil || !s.SamplerRead
+	return s == nil || !s.SamplerRead || s.Rules < ShapeRules
 }
 
 // expertLayerBytes sums the expert tensors of each block ("blk.N.ffn_*_exps.weight").
@@ -161,8 +203,12 @@ func expertBytesFromTensors(tensors []ggufTensor) int64 {
 	return n
 }
 
-// ActiveBytes is how many bytes of a model file of the given size one token reads.
+// ActiveBytes is how many bytes of a model of the given size one token reads. The model's own weights
+// are used in place of fileBytes when the header gave them.
 func (s *Shape) ActiveBytes(fileBytes int64) int64 {
+	if s != nil && s.WeightBytes > 0 && s.WeightBytes < fileBytes {
+		fileBytes = s.WeightBytes
+	}
 	if s == nil || s.ActiveFrac <= 0 || s.ActiveFrac >= 1 {
 		return fileBytes
 	}
@@ -322,6 +368,40 @@ type ggufTensor struct {
 	name   string
 	bytes  int64
 	offset int64 // from the start of the tensor data
+	approx bool  // a type this code does not know: bytes is worked out from the offsets
+}
+
+// sizeUnknownTensors gives tensors of a type this code does not know (a newer llama.cpp adds one now and
+// then) the space up to the next tensor. The last one in the file gets the average size of the others per
+// element. elems is the element count of each tensor. ok is false when nothing in the table can be sized.
+func sizeUnknownTensors(tensors []ggufTensor, elems []int64) bool {
+	order := make([]int, len(tensors))
+	unknown := 0
+	for i := range order {
+		order[i] = i
+		if tensors[i].approx {
+			unknown++
+		}
+	}
+	if unknown == 0 {
+		return true
+	}
+	sort.SliceStable(order, func(a, b int) bool { return tensors[order[a]].offset < tensors[order[b]].offset })
+	var sized, count float64
+	last := order[len(order)-1]
+	for k, i := range order[:len(order)-1] {
+		if t := &tensors[i]; t.approx {
+			t.bytes = tensors[order[k+1]].offset - t.offset
+		}
+		sized, count = sized+float64(tensors[i].bytes), count+float64(elems[i])
+	}
+	if t := &tensors[last]; t.approx {
+		if sized <= 0 || count <= 0 {
+			return false
+		}
+		t.bytes = int64(min(sized/count, 8) * float64(elems[last]))
+	}
+	return true
 }
 
 // ggufBlock is (elements per block, bytes per block) for each ggml tensor type.
@@ -330,17 +410,7 @@ var ggufBlock = map[uint32][2]int64{
 	10: {256, 84}, 11: {256, 110}, 12: {256, 144}, 13: {256, 176}, 14: {256, 210}, 15: {256, 292},
 	16: {256, 66}, 17: {256, 74}, 18: {256, 98}, 19: {256, 50}, 20: {32, 18}, 21: {256, 110}, 22: {256, 82},
 	23: {256, 136}, 24: {1, 1}, 25: {1, 2}, 26: {1, 4}, 27: {1, 8}, 28: {1, 8}, 29: {256, 56}, 30: {1, 2},
-}
-
-// readGGUFHeader reads the metadata and, when wantTensors is set, the tensor
-// table that follows it (names and sizes only). The tensor table is nil when a
-// tensor has a type this code does not know.
-func readGGUFHeader(r io.Reader, wantTensors bool) (map[string]ggufValue, []ggufTensor, error) {
-	h, err := readHeader(r, wantTensors)
-	if err != nil {
-		return nil, nil, err
-	}
-	return h.meta, h.tensors, nil
+	34: {256, 54}, 35: {256, 66}, 39: {32, 17}, 40: {64, 36}, 41: {128, 18}, 42: {64, 18}, 43: {1, 1},
 }
 
 // header is everything readHeader learns. end is the byte just past the tensor table (0 when the table was
@@ -411,6 +481,7 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 		return &header{meta: out}, nil
 	}
 	var tensors []ggufTensor
+	var counts []int64
 	known := true
 	for i := uint64(0); i < ntensors && g.err == nil; i++ {
 		name := g.str(true)
@@ -430,13 +501,17 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 		typ := g.u32()
 		off := g.u64()
 		blk, ok := ggufBlock[typ]
-		if !ok || elems > maxTensorElems || off > maxTensorOffset {
-			known = false // a type this code does not know, or sizes no real file has: the table is not used
+		if elems > maxTensorElems || off > maxTensorOffset {
+			known = false // sizes no real file has: the table is not used
 			continue
 		}
-		tensors = append(tensors, ggufTensor{name: name, bytes: int64(elems) / blk[0] * blk[1], offset: int64(off)})
+		t := ggufTensor{name: name, offset: int64(off), approx: !ok}
+		if ok {
+			t.bytes = int64(elems) / blk[0] * blk[1]
+		}
+		tensors, counts = append(tensors, t), append(counts, int64(elems))
 	}
-	if g.err != nil || !known {
+	if g.err != nil || !known || !sizeUnknownTensors(tensors, counts) {
 		return &header{meta: out}, nil // the metadata alone is still useful
 	}
 	return &header{meta: out, tensors: tensors, end: g.pos}, nil
@@ -445,7 +520,7 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 // activeFracFromTensors is the share of the weights that one token reads. Expert
 // tensors (ffn_*_exps) count only for the experts used per token; the token
 // embedding is a table lookup, so it only counts when it doubles as the output
-// layer. Returns 0 when it cannot be worked out.
+// layer, and the per-layer embeddings never count. Returns 0 when it cannot be worked out.
 func activeFracFromTensors(meta map[string]ggufValue, tensors []ggufTensor) float64 {
 	arch := meta["general.architecture"].str
 	nExp, nUsed := meta[arch+".expert_count"].num, meta[arch+".expert_used_count"].num
@@ -466,7 +541,7 @@ func activeFracFromTensors(meta map[string]ggufValue, tensors []ggufTensor) floa
 			} else {
 				active += b
 			}
-		case t.name == "token_embd.weight" && hasOutput:
+		case t.name == "token_embd.weight" && hasOutput, t.name == lookupTensor:
 		default:
 			active += b
 		}
@@ -477,8 +552,34 @@ func activeFracFromTensors(meta map[string]ggufValue, tensors []ggufTensor) floa
 	return active / total
 }
 
+// lookupTensor is the per-layer embedding table of Gemma 4 E2B and E4B, Qwen4 and DeepSeek V4.1.
+const lookupTensor = "per_layer_token_embd.weight"
+
+// ramTensors is the size of the per-layer embedding table and of the token embedding (0 when it doubles
+// as the output layer).
+func ramTensors(tensors []ggufTensor) (lookup, embed int64) {
+	hasOutput := false
+	for _, t := range tensors {
+		switch t.name {
+		case lookupTensor:
+			lookup += t.bytes
+		case "token_embd.weight":
+			embed += t.bytes
+		case "output.weight":
+			hasOutput = true
+		}
+	}
+	if !hasOutput {
+		embed = 0
+	}
+	return lookup, embed
+}
+
 // maxLayers bounds the layer count a model file may claim.
 const maxLayers = 4096
+
+// swaBatch is llama.cpp's default prompt batch (-ub), which a sliding-window cache holds on top of its window.
+const swaBatch = 512
 
 // Bounds on what a header may claim. The header comes from a downloaded or uploaded file, so every number
 // in it is untrusted; these are far above any real model and low enough that the sums below cannot wrap.
@@ -540,8 +641,30 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	}
 	interval := countOf(k("full_attention_interval").num, maxLayers)
 	pattern := k("attention.sliding_window_pattern").nums
+	// Sliding-window layers may have sizes of their own (Gemma 4), and the last layers may reuse the cache
+	// of earlier ones (Gemma 4 E2B and E4B).
+	keySWA, valSWA := k("attention.key_length_swa").num, k("attention.value_length_swa").num
+	if keySWA > maxModelDim || valSWA > maxModelDim {
+		return nil, fmt.Errorf("gguf: %s claims a key or value length of %d", arch, max(keySWA, valSWA))
+	}
+	ownKV := layers - countOf(k("attention.shared_kv_layers").num, int64(layers))
 	s := &Shape{Arch: arch, Layers: layers, TrainCtx: countOf(k("context_length").num, maxModelCtx), SWAWindow: countOf(k("attention.sliding_window").num, maxModelCtx), NextN: countOf(k("nextn_predict_layers").num, maxLayers)}
-	for i := 0; i < layers; i++ {
+	if s.SWAWindow > 0 {
+		s.SWAWindow = (s.SWAWindow + swaBatch + 255) / 256 * 256 // what llama.cpp keeps: the window, one prompt batch, rounded up
+	}
+	// Inkling 2 runs a stretch of its layers several times, with a cache for each pass.
+	loops, loopStart, loopEnd := countOf(k("loop.count").num, 64), k("loop.start").num, k("loop.end").num
+	// Qwen4 and NemoChonk keep a second, smaller set of keys per layer to look up which tokens matter. DeepSeek V4.1
+	// keeps a cache in a few layers only, which the others read.
+	indexKey := k("attention.indexer.key_length").num
+	if indexKey < 0 || indexKey > maxModelDim || k("attention.kv_lora_rank").num > 0 {
+		indexKey = 0 // with latent attention (GLM 5.3) the sizes used here are already on the high side
+	}
+	sources := k("attention.kv_source_layers").nums
+	for i := 0; i < ownKV; i++ {
+		if len(sources) > 0 && !slices.Contains(sources, int64(i)) {
+			continue
+		}
 		h := at(heads, i, 0)
 		kv := at(kvHeads, i, h)
 		if kv <= 0 || h <= 0 {
@@ -553,15 +676,23 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 		if interval > 1 && (i+1)%interval != 0 {
 			continue
 		}
+		// gpt-oss does not say which layers slide: every second one does.
+		swa := s.SWAWindow > 0 && (i < len(pattern) && pattern[i] != 0 || len(pattern) == 0 && arch == "gpt-oss" && i%2 == 0)
 		kl, vl := keyLen, valLen
+		if swa && keySWA > 0 && valSWA > 0 {
+			kl, vl = keySWA, valSWA
+		}
 		if kl <= 0 {
 			kl = embd / h
 		}
 		if vl <= 0 {
 			vl = kl
 		}
-		per := kv * (kl + vl) * 2 // f16
-		if s.SWAWindow > 0 && i < len(pattern) && pattern[i] != 0 {
+		per := kv * (kl + vl + indexKey) * 2 // f16
+		if loops > 1 && int64(i) >= loopStart && int64(i) < loopEnd {
+			per *= int64(loops)
+		}
+		if swa {
 			s.SWABytesPerToken += per
 		} else {
 			s.FullBytesPerToken += per
@@ -579,17 +710,80 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	return s, nil
 }
 
+// ReadShape reads the shape of a model that is one file.
 func ReadShape(r io.Reader) (*Shape, error) {
-	meta, tensors, err := readGGUFHeader(io.LimitReader(r, maxHeaderBytes), true)
-	if err != nil {
-		return nil, err
+	return ReadShapeParts(1, func(int) (io.ReadCloser, error) { return io.NopCloser(r), nil })
+}
+
+var partName = regexp.MustCompile(`^(.*-)(\d{5})-of-(\d{5})(\.gguf)$`)
+
+// maxParts bounds the number of files a split model may have.
+const maxParts = 500
+
+// Parts lists every file of a model from the name (or path) of its first one: itself, or all of
+// "x-00001-of-00003.gguf" and the others for a split model.
+func Parts(first string) []string {
+	m := partName.FindStringSubmatch(first)
+	if m == nil || m[2] != "00001" {
+		return []string{first}
+	}
+	n, _ := strconv.Atoi(m[3])
+	if n < 2 || n > maxParts {
+		return []string{first}
+	}
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("%s%05d-of-%s%s", m[1], i+1, m[3], m[4])
+	}
+	return out
+}
+
+// ReadShapeFile reads the shape of the model whose first file is at path.
+func ReadShapeFile(path string) (*Shape, error) {
+	parts := Parts(path)
+	return ReadShapeParts(len(parts), func(i int) (io.ReadCloser, error) { return os.Open(parts[i]) })
+}
+
+// ReadShapeParts reads the shape of a model of n files. Each file of a split model lists only the tensors
+// it holds, and the first one often holds none, so every header is read. The metadata is in the first.
+func ReadShapeParts(n int, open func(i int) (io.ReadCloser, error)) (*Shape, error) {
+	var meta map[string]ggufValue
+	var tensors []ggufTensor
+	complete := true
+	left := int64(maxHeaderBytes) // for all headers together: a file name alone may claim hundreds of parts
+	for i := 0; i < n; i++ {
+		r, err := open(i)
+		if err != nil {
+			return nil, err
+		}
+		lr := &io.LimitedReader{R: r, N: left}
+		h, err := readHeader(lr, true)
+		r.Close()
+		left = lr.N
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			meta = h.meta
+		}
+		complete = complete && h.end > 0
+		if len(tensors)+len(h.tensors) > 1<<20 {
+			complete = false // one file may list no more than this either
+			continue
+		}
+		tensors = append(tensors, h.tensors...)
 	}
 	s, err := shapeFromMeta(meta)
 	if err != nil {
 		return nil, err
 	}
 	s.Sampler, s.SamplerRead = samplingFromMeta(meta), true
-	if tensors != nil {
+	s.Rules = ShapeRules
+	if complete && len(tensors) > 0 {
+		for _, t := range tensors {
+			s.WeightBytes += t.bytes
+		}
+		s.LookupBytes, s.EmbedBytes = ramTensors(tensors)
 		s.ActiveFrac = activeFracFromTensors(meta, tensors)
 		s.ExpertBytes = expertBytesFromTensors(tensors)
 		s.ExpertLayerBytes = expertLayerBytes(tensors, s.Layers)

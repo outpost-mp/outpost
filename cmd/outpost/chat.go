@@ -674,7 +674,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	if pref == chatResearch {
 		timeout = researchTimeout
 	}
-	ctx, cancel := context.WithTimeout(asUser(context.Background(), ch.Owner), timeout)
+	ctx, cancel := context.WithTimeout(forItem(asUser(context.Background(), ch.Owner), ch.ID), timeout)
 	ctx = withLinePlace(ctx, func(ahead int) {
 		ch.mu.Lock()
 		ch.Ahead = ahead
@@ -776,7 +776,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var msg ChatMsg
 		var found *stashFound
 		var pj *projectCtx
-		capCtx, kept := withCaptureIDs(ctx) // the calls an admin's call captures keep for this answer (callcapture.go)
+		capCtx, kept := withCaptureIDs(ctx, ch.ID) // the calls an admin's call captures keep for this answer (callcapture.go)
 		switch {
 		case cloud:
 			started()

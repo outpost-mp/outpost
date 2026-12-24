@@ -43,7 +43,7 @@ FITS = r"""() => {
 }"""
 
 PAGES = ["#/chat", "#/chat/{chat}", "#/projects", "#/projects/{proj}", "#/nodes", "#/models", "#/settings", "#/skills",
-         "#/scheduled", "#/spending", "#/users", "#/stash", "#/cad", "#/image"]
+         "#/scheduled", "#/spending", "#/users", "#/artifacts", "#/cad", "#/image"]
 
 
 async def login(pg):

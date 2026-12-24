@@ -30,9 +30,9 @@ const (
 	// Taken as a range because it varies by chip, backend and model; a measurement narrows it.
 	decodeEffLow  = 0.55
 	decodeEffHigh = 0.85
-	// A mixture of experts reads scattered experts and runs a router each token, so it reaches
+	// A mixture of experts reads scattered experts and runs a router each token, so it can reach
 	// less of the bandwidth than its byte count suggests.
-	moeDecodeFactor = 0.65
+	moeDecodeFactor = cpuMoEFactor
 	// Range around a figure scaled from a measurement on the same node.
 	calibratedSpread = 0.15
 	// Share of unified or system memory a model and its context may take before it is a squeeze.
@@ -53,6 +53,7 @@ type speedInput struct {
 	BenchSparse bool
 	BenchModel  string
 	MemoryBytes int64 // memory the model may use (VRAM, or unified memory), 0 = unknown
+	NeedBytes   int64 // memory the model takes, from its header; 0 = worked out from FileBytes
 	Ctx         int
 }
 
@@ -101,7 +102,10 @@ func calcSpeed(in speedInput) speedResult {
 	}
 	r.OK = true
 	if in.MemoryBytes > 0 && in.FileBytes > 0 {
-		need := estimateModelBytes(in.FileBytes, in.Ctx)
+		need := in.NeedBytes
+		if need <= 0 {
+			need = estimateModelBytes(in.FileBytes, in.Ctx)
+		}
 		ctx := in.Ctx
 		if ctx <= 0 {
 			ctx = 8192

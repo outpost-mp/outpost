@@ -55,6 +55,7 @@ func TestNotifyChannels(t *testing.T) {
 		PublicURL: "https://outpost.lan:8443/", Events: map[string]bool{"plan": false},
 	}
 	task := &Task{ID: "t123", Title: "Dice roller"}
+	c.tasks = map[string]*Task{task.ID: task} // a deleted task's notices are not delivered
 
 	c.notifyTask(task, "plan", "ignored, event is off")
 	c.notifyTask(task, "done", "Finished.")

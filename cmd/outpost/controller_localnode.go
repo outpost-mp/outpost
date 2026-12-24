@@ -166,7 +166,7 @@ func (c *Controller) superviseLocalNode(ctx context.Context, m *localNodeMgr, do
 func (c *Controller) runLocalNodeOnce(ctx context.Context, m *localNodeMgr, exe string) {
 	dir := c.localNodeDir()
 	cmd := exec.Command(exe, "node", "--local", "--data", dir)
-	cmd.Env = append(os.Environ(), "OUTPOST_LOG_FILE="+filepath.Join(dir, "node.log"), "OUTPOST_CHILD=")
+	cmd.Env = append(envNoSecrets(os.Environ()), "OUTPOST_LOG_FILE="+filepath.Join(dir, "node.log"), "OUTPOST_CHILD=")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		log.Printf("the built-in node is not running: %v", explainErr(err))

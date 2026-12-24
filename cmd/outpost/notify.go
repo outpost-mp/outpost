@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +120,13 @@ func (n *notifier) httpClient() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
+// forgetNotices drops what the browser list still holds about a task that was deleted: its title is in each of them.
+func (c *Controller) forgetNotices(taskID string) {
+	c.nt.mu.Lock()
+	defer c.nt.mu.Unlock()
+	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.TaskID == taskID })
+}
+
 // notifyTask sends an event about a task. Safe to call with any lock held.
 func (c *Controller) notifyTask(t *Task, event, message string) {
 	t.mu.Lock()
@@ -127,7 +135,15 @@ func (c *Controller) notifyTask(t *Task, event, message string) {
 	if strings.TrimSpace(title) == "" {
 		title = "Task"
 	}
-	go c.deliverNotification(event, title, message, id)
+	go c.deliverTaskNotice(event, title, message, id)
+}
+
+// deliverTaskNotice is deliverNotification for a task that may have been deleted since the notice was made: then
+// nothing is delivered, or the title would come back in the admin's list and could go out to a phone.
+func (c *Controller) deliverTaskNotice(event, title, message, taskID string) {
+	if _, ok := c.ownerOfItem("task", taskID); ok {
+		c.deliverNotification(event, title, message, taskID)
+	}
 }
 
 // notifyNodeOffline says a node is gone and, when known, what was seen as it went (nodeWhy.lastDrop).
@@ -252,7 +268,7 @@ func (c *Controller) post(u, token string, body any) error {
 	}
 	resp, err := c.nt.httpClient().Do(req)
 	if err != nil {
-		return err
+		return hideAddr(err) // the address is the secret of a webhook or a topic: it stays out of the log and the answer
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

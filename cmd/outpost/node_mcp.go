@@ -684,7 +684,9 @@ func (n *Node) mcpRuntime(registry string) (*mcpRT, error) {
 		py, v := find("python")
 		if !strings.HasPrefix(py, "/usr/") || strings.HasPrefix(py, "/usr/local/") { // another one comes first in PATH
 			if p, err := filepath.EvalSymlinks("/usr/bin/python3"); err == nil {
-				if b, err := exec.Command(p, "-I", "--version").Output(); err == nil {
+				probe := exec.Command(p, "-I", "--version")
+				probe.Env = envNoSecrets(os.Environ())
+				if b, err := probe.Output(); err == nil {
 					py, v = p, string(b)
 				}
 			}

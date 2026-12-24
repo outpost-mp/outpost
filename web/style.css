@@ -935,6 +935,9 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .chat-msgs > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
 .chat-answer { max-width: 94%; }
 .chat-msgs > .chat-answer { max-width: min(760px, 94%); }
+/* A message is laid out by itself: a key typed in the box, or the answer being written, does not go through all the others.
+   So nothing in one may stick out over the next; menus and dialogs of a message are drawn outside of it. */
+.chat-msgs > .chat-answer, .chat-msgs > .bubble-row, #chat-live { contain: layout; }
 .chat-text { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
 .chat-dock { flex: none; padding: 6px 18px 10px; }
 .chat-col { width: 100%; max-width: 760px; margin: 0 auto; }
@@ -1881,11 +1884,14 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .run-card.run-quiet { border: 0; padding: 0; background: none; }
 .working .w-what { color: var(--good); font-weight: 600; }
 .bar > i.sweep { width: 35%; animation: sweep 1.4s ease-in-out infinite; }
-@keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+/* Moved with transform, not margin: a margin has the whole page laid out and drawn again 60 times a second, which kept a slow laptop
+   fully busy for as long as an answer was written. The numbers are the same places, in parts of the band's own width. */
+@keyframes sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(285.72%); } }
 @media (prefers-reduced-motion: reduce) { .bar > i.sweep { animation: none; width: 100%; opacity: .6; } }
 /* A light band travelling over the filled part of a bar, so a long step visibly moves (update banner). */
 .bar > i.live { position: relative; overflow: hidden; min-width: 8px; }
-.shimmer { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: sweep 1.4s ease-in-out infinite; }
+.shimmer { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { 0% { transform: translateX(-87.5%); } 100% { transform: translateX(250%); } }
 @media (prefers-reduced-motion: reduce) { .shimmer { animation: none; display: none; } }
 
 /* Update bar and Details panel on the Nodes page (the old Updates tab) */

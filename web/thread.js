@@ -775,7 +775,7 @@ $('tm-stop').onclick = async () => {
   pollTask(); refresh();
 };
 composerAttach($('tm-text'), sendTaskMessage);
-function autoGrow(el) { el.style.height = 'auto'; if (el.scrollHeight) el.style.height = Math.min(el.scrollHeight, 220) + 'px'; } // a hidden box measures 0: leave it auto
+const autoGrow = (el) => boxFit(el, 220);
 $('tm-text').addEventListener('input', (e) => autoGrow(e.target));
 
 // Answers from the live questions card (the only one whose fieldsets are enabled).

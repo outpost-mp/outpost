@@ -84,7 +84,7 @@ func TestProjectResearchStaleAfterRestart(t *testing.T) {
 	}
 	// The transcript names the report, not the lanes.
 	tr := projectChatTranscript([]ProjectChatMsg{{Role: "assistant", Text: "Report text", Question: "q", Research: &ResearchRun{Stage: "done"}, Saved: "Research - q.md"}}, 10000)
-	if !strings.Contains(tr, "Research report: (question: q)") || !strings.Contains(tr, "Stash as Research - q.md") {
+	if !strings.Contains(tr, "Research report: (question: q)") || !strings.Contains(tr, "Artifacts as Research - q.md") {
 		t.Fatalf("transcript %s", tr)
 	}
 }
