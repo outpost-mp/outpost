@@ -164,6 +164,19 @@ def places_in(data, how=""):
 SKIP_FILES = ("outpost", "sshstub", "prompts.log", "claude.log", "pw.txt", "settings-at-start.json")  # the rig's own tools and stubs, not Outpost's data
 
 
+def _own_output():
+    out = set()
+    for fd in (1, 2):
+        try:
+            st = os.fstat(fd)
+            out.add((st.st_dev, st.st_ino))
+        except OSError:
+            pass
+    return out
+
+
+OWN_OUTPUT = _own_output()
+
 def scan_disk():
     """{file: {place: how}} for every file under the rig (controller data, node data, both logs) and every file under the
     temporary folders that changed since this script started, with names and link targets read as text too."""
@@ -181,6 +194,8 @@ def scan_disk():
                     continue
                 try:
                     st = os.lstat(p)
+                    if (st.st_dev, st.st_ino) in OWN_OUTPUT:
+                        continue  # this script's own report, sent to a file in a folder that is searched
                     if fresh_only and st.st_mtime < T0 - 5 and st.st_ctime < T0 - 5:
                         continue
                     data = name.encode()
