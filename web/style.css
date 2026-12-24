@@ -976,6 +976,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .run-files { padding: 0 10px 8px; }
 .run-files img { max-width: min(100%, 520px); max-height: 360px; border-radius: 6px; border: 1px solid var(--line); background: #fff; display: block; margin: 4px 0 6px; }
 .run-dl { font-size: 12.5px; }
+.run-lost { font-size: 12.5px; color: var(--warn); overflow-wrap: anywhere; }
 .chat-pill { width: auto; max-width: min(100%, 320px); font-size: 12.5px; border-radius: 999px; padding: 3px 10px; }
 .chat-note { font-size: 12px; color: var(--muted); text-align: center; margin: 6px 0 0; }
 .chat-instr { margin: 0 0 12px; }

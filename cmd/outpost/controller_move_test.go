@@ -544,6 +544,14 @@ func TestUnknownNodeNotice(t *testing.T) {
 	if n := c.moveNotes(); len(n) != 5 {
 		t.Errorf("a stranger can fill the list: %d notices", len(n))
 	}
+	// Read and dismissed: a node that turns up afterwards is said again, and the list still cannot be filled.
+	c.dismissMoveNotes()
+	for i := 0; i < 40; i++ {
+		c.noteUnknownNode("198.51.100." + string(rune('1'+i%9)) + string(rune('0'+i/10)) + ":1")
+	}
+	if n := c.moveNotes(); len(n) != 5 || !strings.Contains(n[0], "198.51.100.") {
+		t.Errorf("after the notices were dismissed: %v", n)
+	}
 	// Only something that came with a key counts.
 	c2 := moveController(t)
 	c2.noteMoves()
