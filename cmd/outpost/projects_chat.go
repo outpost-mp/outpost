@@ -547,6 +547,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	for _, m := range hist {
 		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
+			ws.ask = searchClip(m.Text, 1000)
 		} else if m.Role == "user" {
 			ws.carried = true // a report Outpost wrote: not the person's words or addresses
 		}

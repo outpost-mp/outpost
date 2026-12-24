@@ -364,6 +364,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	}
 	pj.help = projectToolsHelp + projectNoWebHelp
+	pj.ws.ask = searchClip(pj.last, 1000)
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
 	}
@@ -413,6 +414,10 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		}
 		out, st, err := c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, ts)
 		if !errors.Is(err, errAgentUnsupported) {
+			if out != nil {
+				pj.ws.otherTools = true // the project's files
+				pj.ws.checkAddresses(out.Text)
+			}
 			return out, joinNotes(pj.ws.note(), st.note()), err
 		}
 	}
@@ -438,7 +443,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	}
 	if pj.webOn {
 		var st *webStats
-		h2, st = c.searchOnce(ctx, h2)
+		h2, st = c.searchOnce(ctx, h2, (ctxTok-maxOut)*3)
 		note = st.note()
 		if st.tainted() {
 			pj.ws.taint()

@@ -39,7 +39,11 @@ func scriptModel(results *[]string, offered *[]string, scripts ...string) inferF
 				*offered = append(*offered, tl.Function.Name)
 			}
 		}
-		if last := spec.Messages[len(spec.Messages)-1]; last.Role == "tool" {
+		at := len(spec.Messages) - 1
+		if spec.Messages[at].Content == lastRoundAsk {
+			at--
+		}
+		if last := spec.Messages[at]; last.Role == "tool" {
 			*results = append(*results, last.Content)
 		}
 		if n < len(scripts) {
