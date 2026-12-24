@@ -138,7 +138,7 @@ func (c *Controller) getTask(id string) *Task {
 }
 
 func (c *Controller) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSONGzip(w, r, 200, c.taskSummaries(c.me(r).ID))
+	writeJSONIfNew(w, r, c.taskSummaries(c.me(r).ID)) // a page asks for it each time it is opened
 }
 
 func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {

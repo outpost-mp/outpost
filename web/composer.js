@@ -60,6 +60,17 @@ function composerEdit(e) {
   return false;
 }
 
+// boxFit makes a message box as tall as its text, up to max pixels. A box can only be measured for a smaller height by
+// letting go of the height it has, which lays the page out twice more. One more letter never needs less room, so while
+// somebody types that is left out: on a slow device each letter showed late in a long chat.
+function boxFit(el, max) {
+  const n = el.value.length, was = el._fit;
+  if (!was || n !== was.n + 1 || el.style.height !== was.h || el.clientWidth !== was.w) el.style.height = 'auto';
+  const need = el.scrollHeight;
+  if (need) { const h = Math.min(need, max) + 'px'; if (el.style.height !== h) el.style.height = h; } // a hidden box measures 0: leave it auto
+  el._fit = need ? { n, h: el.style.height, w: el.clientWidth } : null;
+}
+
 // The last non-empty text typed in each box, for the Up arrow.
 const composerLast = new Map();
 function composerPaste(e) {

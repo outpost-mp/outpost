@@ -82,6 +82,7 @@ async function loadSettings() {
   const seq = ++settingsSeq;
   let got; try { got = await api('/api/settings'); } catch (e) { return; }
   if (!got || seq !== settingsSeq) return; // no answer: Safari cancels a read when the page is left
+  if (autosaves.size) { revWaits = true; return; } // a switch was just ticked and is not sent yet: read again after it is
   settings = got;
   const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
@@ -299,6 +300,7 @@ $('bk-download').onclick = async () => {
 $('bk-sched-save').onclick = async () => {
   try { settings = await post('/api/backup/schedule', { enabled: $('bk-on').checked, dir: $('bk-dir').value, passphrase: $('bk-sched-pass').value }); $('bk-sched-pass').value = ''; toast('Schedule saved'); loadSecurity(); } catch (e) { toast(e.message); }
 };
+const autosaves = new Set(); // cards with a switch ticked but not sent yet: the form must not be drawn again before that (see revLoad in tabs.js)
 let quietSave = false; // an autosave must not redraw the form under the user's hands
 async function saveSettings(body, msg) {
   const quiet = quietSave; quietSave = false;
@@ -421,7 +423,14 @@ function autosaveCard(btnId) {
   btn.closest('.modal-foot').classList.add('hidden');
   card.dataset.autosave = '1';
   let t = null;
-  card.addEventListener('change', () => { clearTimeout(t); t = setTimeout(() => { quietSave = true; btn.click(); quietSave = false; }, 300); });
+  card.addEventListener('change', () => {
+    clearTimeout(t); autosaves.add(btnId);
+    t = setTimeout(() => {
+      quietSave = true; const sent = btn.onclick(); quietSave = false; // reads the switches now
+      autosaves.delete(btnId);
+      Promise.resolve(sent).then(() => { if (revWaits) revLoad(); }); // a read held back until this was saved
+    }, 300);
+  });
 }
 $('set-run-save').onclick = () => saveSettings({ agent_mode: $('set-agent').checked, auto_resume: $('set-autoresume').checked, best_of_n: $('set-bestofn').value }, 'Task settings saved');
 $('pw-form').onsubmit = async (e) => {
