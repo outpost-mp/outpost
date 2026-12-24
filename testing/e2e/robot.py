@@ -45,7 +45,7 @@ BLOCKED = re.compile(r"^(POST /api/(password|tls|setup|sessions/logout-all|users
                      r"|DELETE /api/(sessions|users|nodes)/[^/]+)$")
 # Findings that are right as they are: (kind, words in it).
 FINE = [
-    ("typing lost", "a message not sent yet"),  # the chat box keeps no draft yet: fixed by the work on one page open in several places; take this line out with it
+    ("typing lost", "a message not sent yet"), ("typing lost", "#chat-text held"),  # the chat box keeps no draft yet: fixed by the work on one page open in several places; take this line out with it
 ]
 
 
@@ -153,6 +153,7 @@ HELPER = r"""(() => {
   if (window.__rb || window.top !== window) return;
   const rb = window.__rb = { slow: [], last: null, typed: null, flying: 0, quiet: Date.now() };
   try { new PerformanceObserver((l) => l.getEntries().forEach((e) => { if (e.duration > 1000) rb.slow.push(Math.round(e.duration)); })).observe({ type: 'longtask', buffered: true }); } catch (e) {}
+  window.print = () => setTimeout(() => dispatchEvent(new Event('afterprint')), 50); // the print dialog of a browser stops its page
   const f0 = window.fetch;
   window.fetch = (...a) => { rb.flying++; return f0(...a).finally(() => { rb.flying--; rb.quiet = Date.now(); }); };
   const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2 && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? r : null; };
@@ -261,7 +262,7 @@ class Walker:
         self.r = random.Random(f"{seed}/{name}")
         self.steps, self.n, self.used, self.left_at = [], 0, collections.Counter(), 0
         self.log = open(f"{OUT}steps-{name}.jsonl", "w", encoding="utf-8")
-        self.shots, self.mem, self.old_dialog, self.blank, self.logged_out = 0, [], 0, 0, False
+        self.shots, self.mem, self.old_dialog, self.blank, self.logged_out, self.chooser = 0, [], 0, 0, False, None
 
     async def find(self, kind, what):
         """Notes one finding, once: the first time with a picture and the steps before it."""
@@ -299,7 +300,7 @@ class Walker:
         self.pg.on("response", self.response)
         self.pg.on("crash", lambda _: self.soon("crash", "the page's process ended"))
         self.pg.on("dialog", lambda d: asyncio.ensure_future(self.dialog(d)))
-        self.pg.on("filechooser", lambda c: asyncio.ensure_future(self.file(c)))
+        self.pg.on("filechooser", lambda c: setattr(self, "chooser", c))
         await self.pg.goto(U + "/")
         await self.sign_in()
 
@@ -338,6 +339,7 @@ class Walker:
     async def file(self, c):
         n = self.r.choice(["notes.txt", "data.csv", "a b ü.md", "empty.txt", "pic.png", "page.html"])
         body = b"" if n == "empty.txt" else b"\x89PNG\r\n\x1a\nbroken" if n == "pic.png" else b"one,two\n1,2\n" * 20
+        self.chooser = None
         try: await c.set_files({"name": n, "mimeType": "application/octet-stream", "buffer": body})
         except PWError: pass
 
@@ -536,7 +538,8 @@ class Walker:
             act = o["act"] if o else self.r.choices(list(WEIGHTS), list(WEIGHTS.values()))[0]
             try:
                 await asyncio.wait_for(self.step(act, o), 60)
-                await asyncio.sleep(self.r.choice([0, 0.03, 0.08, 0.15, 0.3, 0.6]))
+                await asyncio.sleep(self.r.choice([0.03, 0.03, 0.08, 0.15, 0.3, 0.6]))
+                if self.chooser: await self.file(self.chooser)  # nothing else can be pressed while it is open
                 await self.look()
                 if A.no_reload and time.time() - last_mem > 60: await self.memory(); last_mem = time.time()
             except (Frozen, asyncio.TimeoutError) as e:

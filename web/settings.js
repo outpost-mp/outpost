@@ -481,8 +481,8 @@ function connectRender() {
       <label>Claude Code (one line in a terminal)</label>${box(`claude mcp add --transport http outpost ${o}/mcp --header "Authorization: Bearer your-token"`)}
       <label>Claude Desktop and others (MCP config file)</label>${box(`{"mcpServers":{"outpost":{"type":"http","url":"${o}/mcp","headers":{"Authorization":"Bearer your-token"}}}}`)}
       <p class="hint">Tools: <code>start_task</code>, <code>task_status</code>, <code>answer_task</code>, <code>approve_plan</code>, <code>get_files</code>, <code>list_tasks</code>, <code>ask_local_model</code>, <code>cluster_status</code>. The certificate must be trusted (<code>NODE_EXTRA_CA_CERTS</code>, or your own certificate).</p>
-      <label class="toggle"><input type="checkbox" id="ct-mcp-paid" ${settings && settings.mcp_allow_paid ? 'checked' : ''}> Let MCP start tasks with Claude or OpenRouter planners (off: local planners only)</label>
-      <label class="toggle"><input type="checkbox" id="ct-mcp-approve" ${settings && settings.mcp_allow_approve ? 'checked' : ''}> Let MCP approve plans (off: you approve each plan here)</label>`,
+      <label class="toggle" data-admin><input type="checkbox" id="ct-mcp-paid" ${settings && settings.mcp_allow_paid ? 'checked' : ''}> Let MCP start tasks with Claude or OpenRouter planners (off: local planners only)</label>
+      <label class="toggle" data-admin><input type="checkbox" id="ct-mcp-approve" ${settings && settings.mcp_allow_approve ? 'checked' : ''}> Let MCP approve plans (off: you approve each plan here)</label>`,
   };
   document.querySelectorAll('#ct-tabs [data-ct]').forEach((b) => { b.classList.toggle('on', b.dataset.ct === connectTab); b.setAttribute('aria-selected', String(b.dataset.ct === connectTab)); });
   setHTML('ct-body', tabs[connectTab] || '');

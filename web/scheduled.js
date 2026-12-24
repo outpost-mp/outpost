@@ -171,7 +171,7 @@ function scRow(t) {
   </div>`;
   if (!scOpen.has(t.id)) return row;
   const r = t.request;
-  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', `${r.fix_rounds || state.default_fix_rounds} fix rounds`, `tests ${r.test_minutes || state.default_test_minutes} min`];
+  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', ...(r.fix_rounds ? [`${r.fix_rounds} fix round${r.fix_rounds === 1 ? '' : 's'}`] : []), ...(r.test_minutes ? [`tests up to ${r.test_minutes} min`] : [])]; // what is not set follows the project or the default
   if (r.test_first) opts.push('tests first');
   if (r.mockup) opts.push('mockups first');
   const hist = (t.runs || []).length ? `<table class="sc-hist">${t.runs.map((x) => `<tr><td class="t">${esc(ctlTime(x.at, farFromNow(x.at)))}</td><td>${runLabel(x)}</td><td class="d">${runTook(x)}</td><td class="n">${runNote(x)}</td></tr>`).join('')}</table>`
