@@ -181,8 +181,9 @@ func (n *Node) relockLoaded() {
 			l.mu.Unlock()
 			return // already matches
 		case l.cmd != nil && l.opts.pooled():
+			name := l.model
 			l.mu.Unlock()
-			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", l.model)
+			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", name)
 			return
 		case l.cmd == nil || !l.ready || l.busy > 0 || l.loading > 0:
 			l.mu.Unlock()
