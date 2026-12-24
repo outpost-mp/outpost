@@ -27,7 +27,6 @@ const (
 
 var (
 	claudePrices       = llm.ClaudePrices
-	claudeModelOrder   = llm.ClaudeModelOrder
 	usageCost          = llm.UsageCost
 	estimateCost       = llm.EstimateCost
 	callClaude         = llm.CallClaude

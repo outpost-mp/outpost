@@ -99,8 +99,8 @@ func (c *Controller) estimateSpeedTool(a map[string]any) (string, bool) {
 	}
 	// Active bytes: the header when known, else what the person gave, else the name.
 	switch {
-	case shape != nil && shape.ActiveFrac > 0 && shape.ActiveFrac < 1:
-		in.ActiveBytes, in.Sparse = shape.ActiveBytes(in.FileBytes), true
+	case shape != nil && shape.ActiveFrac > 0 && (shape.ActiveFrac < 1 || shape.WeightBytes > 0):
+		in.ActiveBytes, in.Sparse = shape.ActiveBytes(in.FileBytes), shape.ExpertBytes > 0
 		in.ActiveNote = fmt.Sprintf("%.0f%% of the weights are read per token, from the model's header", shape.ActiveFrac*100)
 	case num(a, "active_gb") > 0 && num(a, "active_gb")*1e9 < float64(in.FileBytes):
 		in.ActiveBytes, in.Sparse = int64(num(a, "active_gb")*1e9), true
@@ -114,6 +114,13 @@ func (c *Controller) estimateSpeedTool(a map[string]any) (string, bool) {
 			in.ActiveBytes, in.Sparse = int64(float64(in.FileBytes)*f), true
 			in.ActiveNote = fmt.Sprintf("about %.0f%% of the weights are active, read from the name; the header is not known yet, so this is rough", f*100)
 		}
+	}
+	if shape != nil {
+		ctx := in.Ctx
+		if ctx <= 0 {
+			ctx = 8192
+		}
+		in.NeedBytes = needOf("", in.FileBytes, ctx, shape).Total
 	}
 	// Hardware.
 	if mem := num(a, "memory_gb"); mem > 0 {
@@ -192,7 +199,7 @@ func (c *Controller) speedOnNode(id, label string, in *speedInput, a map[string]
 			r.Basis += fmt.Sprintf(", reading only the active experts (%.1f GB of %.1f GB per token)", float64(cost.Active)/1e9, float64(in.FileBytes)/1e9)
 		}
 		if in.MemoryBytes > 0 {
-			r.Fit = calcSpeed(speedInput{FileBytes: in.FileBytes, ActiveBytes: in.ActiveBytes, Sparse: in.Sparse, BandwidthGB: 1, MemoryBytes: in.MemoryBytes, Ctx: in.Ctx}).Fit
+			r.Fit = calcSpeed(speedInput{FileBytes: in.FileBytes, NeedBytes: in.NeedBytes, ActiveBytes: in.ActiveBytes, Sparse: in.Sparse, BandwidthGB: 1, MemoryBytes: in.MemoryBytes, Ctx: in.Ctx}).Fit
 		}
 		return r.text(label+" on "+name, *in), true
 	}

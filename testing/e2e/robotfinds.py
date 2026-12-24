@@ -112,7 +112,7 @@ async def main():
         async def fake(r):
             await r.fulfill(json={**real, "resources": [{"id": "res1", "name": "a.txt", "bytes": 10, "status": "indexing", "total": 9}]})
         await pg.route(re.compile(rf".*/api/stash/{stash}$"), fake)
-        await go(pg, f"#/stash/{stash}", "#sh-d-docs table")
+        await go(pg, f"#/artifacts/{stash}", "#sh-d-docs table")
         t = await pg.locator("#sh-d-docs").inner_text()
         assert "Indexing 0%" in t, t
 

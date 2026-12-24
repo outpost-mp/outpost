@@ -15,8 +15,10 @@ import "strings"
 // it for the others.
 
 const (
-	cpuEfficiency     = 0.6       // llama.cpp reaches less than a plain read test; a safety margin
-	cpuMoEFactor      = 0.7       // experts are scattered through a big file: worse cache and page behaviour
+	// Real runs of six catalog models reached 0.79 to 1.03 of the read test (machine_picks_test.go holds them);
+	// the rest is a safety margin for machines with several memory nodes or few cores.
+	cpuEfficiency     = 0.7
+	cpuMoEFactor      = 0.85      // experts are scattered through a big file: worse cache and page behaviour
 	fallbackBWBase    = 4.0       // GB/s guess when the node reported no measurement
 	fallbackBWCore    = 2.0       // GB/s added per physical core in that guess
 	fallbackBWCap     = 30.0      // and its ceiling
@@ -35,9 +37,10 @@ type modelCost struct {
 }
 
 // costOf derives the cost from the file size and GGUF header. Without a header
-// the model counts as dense: the whole file is read per token (slow side).
+// the model counts as dense: the whole file is read per token (slow side). An active share under 1 does not
+// make a model sparse: a dense one with an output layer of its own never reads its token embedding.
 func costOf(fileBytes int64, s *ModelShape) modelCost {
-	return modelCost{Active: s.ActiveBytes(fileBytes), Sparse: s != nil && s.ActiveFrac > 0 && s.ActiveFrac < 1}
+	return modelCost{Active: s.ActiveBytes(fileBytes), Sparse: s != nil && s.ExpertBytes > 0}
 }
 
 func isVirtualCPU(model string) bool {

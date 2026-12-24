@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"outpost/internal/llm"
 	"outpost/internal/netguard"
 )
 
@@ -100,10 +101,14 @@ type Settings struct {
 	PlacementAutoGB     int            `json:"placement_auto_gb,omitempty"`   // biggest download started without asking in auto mode; 0 = 20
 	Roles               []RoleCfg      `json:"roles,omitempty"`               // the Ready models lineup (placement.go)
 	Notify              NotifySettings `json:"notify"`
+
+	// The models Anthropic listed for the saved key, and when (claude_settings.go).
+	ClaudeModels   []llm.ClaudeModel `json:"claude_models,omitempty"`
+	ClaudeModelsAt int64             `json:"claude_models_at,omitempty"` // Unix seconds
 }
 
 func defaultSettings() Settings {
-	return Settings{ClaudeModel: "claude-sonnet-5-5", DefaultCapUSD: 2, DefaultPlanner: "auto"}
+	return Settings{ClaudeModel: defaultClaudeModel, DefaultCapUSD: 2, DefaultPlanner: "auto"}
 }
 
 func (c *Controller) settingsPath() string { return filepath.Join(c.dataDir, "settings.json") }
@@ -122,8 +127,8 @@ func (c *Controller) loadSettings() {
 	}
 	netguard.SetOn(c.settings.LocalOnly)
 	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
-	if _, ok := claudePrices[c.settings.ClaudeModel]; !ok {
-		c.settings.ClaudeModel = "claude-sonnet-5-5"
+	if !c.settings.knowsClaude(c.settings.ClaudeModel) {
+		c.settings.ClaudeModel = defaultClaudeModel
 	}
 	if c.settings.DefaultCapUSD <= 0 {
 		c.settings.DefaultCapUSD = 2
@@ -163,6 +168,7 @@ func (c *Controller) saveSettingsLocked() error {
 	err := writeFileAtomicBackup(c.settingsPath(), b, 0o600)
 	if err == nil {
 		c.settingsSaved = b
+		refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
 		return nil
 	}
 	if c.settingsSaved != nil {
@@ -298,11 +304,6 @@ func (c *Controller) settingsView() map[string]any {
 	fails, locked := c.lockoutStatus()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	models := []map[string]any{}
-	for _, id := range claudeModelOrder {
-		p := claudePrices[id]
-		models = append(models, map[string]any{"id": id, "label": p.Label, "in": p.In, "out": p.Out})
-	}
 	netOnline, netCant := c.netUnlockedLocked()
 	v := map[string]any{
 		"own_net_online": netOnline, "own_net_unlocked": netCant, "setup_wizard_due": c.settings.SetupWizard == wizardDue,
@@ -312,7 +313,7 @@ func (c *Controller) settingsView() map[string]any {
 		"has_brave_key": brk != "", "brave_key_hint": keyHint(brk), "searxng_url": c.settings.SearxngURL,
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
-		"claude_models": models, "login_failures": fails, "locked_ips": locked,
+		"claude_models": c.settings.claudeModelsView(), "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate, "connector_oauth": c.settings.ConnectorOAuth, "connector_programs": c.settings.MCPPrograms,
@@ -354,9 +355,13 @@ func settingsDefaults() map[string]any {
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	if !c.me(r).isAdmin() { // the cluster's settings hold keys, update sources and notification targets: admins only
-		writeJSON(w, 200, map[string]any{"limited": true})
+		c.mu.Lock()
+		models := c.settings.claudeModelsView() // for the model picker of a task
+		c.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"limited": true, "claude_models": models})
 		return
 	}
+	c.refreshClaudeModels()
 	writeJSON(w, 200, c.settingsView())
 }
 
@@ -649,7 +654,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		c.settings.OpenRouterModel = strings.TrimSpace(*req.OpenRouterModel)
 	}
 	if req.ClaudeModel != nil {
-		if _, ok := claudePrices[*req.ClaudeModel]; ok {
+		if c.settings.knowsClaude(*req.ClaudeModel) {
 			c.settings.ClaudeModel = *req.ClaudeModel
 		}
 	}

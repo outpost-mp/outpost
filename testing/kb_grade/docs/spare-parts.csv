@@ -1,0 +1,145 @@
+sku,part,fits_model,list_price_eur,stock,bin,supplier
+BRA-CR0100,Brake pad set,Crestline 400,9.00,33,D8,Ostrava Forge
+BRA-CR1101,Brake pad set,Crestline 600,9.63,72,H30,Novacell Energy
+BRA-MA2102,Brake pad set,Marlow City,10.26,73,B24,Shimano Nordic
+BRA-MA3103,Brake pad set,Marlow Cargo,10.89,64,A11,Ostrava Forge
+BRA-FE4104,Brake pad set,Fenwick Junior 24,11.52,40,C27,Kalder Parts
+BRA-HA5105,Brake pad set,Harrier Gravel,12.15,56,H39,Ostrava Forge
+BRA-CR0107,Brake rotor 180 mm,Crestline 400,24.00,27,H26,Novacell Energy
+BRA-CR1108,Brake rotor 180 mm,Crestline 600,25.68,42,B17,Novacell Energy
+BRA-MA2109,Brake rotor 180 mm,Marlow City,27.36,7,F37,Ostrava Forge
+BRA-MA3110,Brake rotor 180 mm,Marlow Cargo,29.04,65,A37,Tektro Direct
+BRA-FE4111,Brake rotor 180 mm,Fenwick Junior 24,30.72,54,F6,Shimano Nordic
+BRA-HA5112,Brake rotor 180 mm,Harrier Gravel,32.40,25,E23,Shimano Nordic
+CHA-CR0114,Chain 11-speed,Crestline 400,31.00,71,C8,Shimano Nordic
+CHA-CR1115,Chain 11-speed,Crestline 600,33.17,71,B3,Ostrava Forge
+CHA-MA2116,Chain 11-speed,Marlow City,35.34,79,A23,Tektro Direct
+CHA-MA3117,Chain 11-speed,Marlow Cargo,37.51,50,G39,Tektro Direct
+CHA-FE4118,Chain 11-speed,Fenwick Junior 24,39.68,43,H27,Ostrava Forge
+CHA-HA5119,Chain 11-speed,Harrier Gravel,41.85,82,G31,Kalder Parts
+CAS-CR0121,Cassette 11-42,Crestline 400,78.00,4,C35,Tektro Direct
+CAS-CR1122,Cassette 11-42,Crestline 600,83.46,58,E21,Novacell Energy
+CAS-MA2123,Cassette 11-42,Marlow City,88.92,17,B30,Shimano Nordic
+CAS-MA3124,Cassette 11-42,Marlow Cargo,94.38,21,F40,Shimano Nordic
+CAS-FE4125,Cassette 11-42,Fenwick Junior 24,99.84,38,H36,Kalder Parts
+CAS-HA5126,Cassette 11-42,Harrier Gravel,105.30,84,D6,Ostrava Forge
+DER-CR0128,Derailleur hanger,Crestline 400,14.00,87,F6,Ostrava Forge
+DER-CR1129,Derailleur hanger,Crestline 600,14.98,11,F3,Ostrava Forge
+DER-MA2130,Derailleur hanger,Marlow City,15.96,78,B33,Novacell Energy
+DER-MA3131,Derailleur hanger,Marlow Cargo,16.94,69,B14,Ostrava Forge
+DER-FE4132,Derailleur hanger,Fenwick Junior 24,17.92,48,F20,Shimano Nordic
+DER-HA5133,Derailleur hanger,Harrier Gravel,18.90,4,F29,Shimano Nordic
+INN-CR0135,Inner tube 28 inch,Crestline 400,6.00,50,G37,Shimano Nordic
+INN-CR1136,Inner tube 28 inch,Crestline 600,6.42,6,A20,Ostrava Forge
+INN-MA2137,Inner tube 28 inch,Marlow City,6.84,53,E36,Ostrava Forge
+INN-MA3138,Inner tube 28 inch,Marlow Cargo,7.26,75,G22,Novacell Energy
+INN-FE4139,Inner tube 28 inch,Fenwick Junior 24,7.68,12,B27,Kalder Parts
+INN-HA5140,Inner tube 28 inch,Harrier Gravel,8.10,37,E23,Tektro Direct
+TYR-CR0142,Tyre 45-622,Crestline 400,34.00,89,G32,Ostrava Forge
+TYR-CR1143,Tyre 45-622,Crestline 600,36.38,57,D3,Shimano Nordic
+TYR-MA2144,Tyre 45-622,Marlow City,38.76,31,E34,Shimano Nordic
+TYR-MA3145,Tyre 45-622,Marlow Cargo,41.14,39,F29,Kalder Parts
+TYR-FE4146,Tyre 45-622,Fenwick Junior 24,43.52,17,B25,Kalder Parts
+TYR-HA5147,Tyre 45-622,Harrier Gravel,45.90,34,C12,Tektro Direct
+SPO-CR0149,Spoke 284 mm,Crestline 400,1.00,43,A13,Novacell Energy
+SPO-CR1150,Spoke 284 mm,Crestline 600,1.07,70,G1,Kalder Parts
+SPO-MA2151,Spoke 284 mm,Marlow City,1.14,72,A38,Ostrava Forge
+SPO-MA3152,Spoke 284 mm,Marlow Cargo,1.21,42,G15,Shimano Nordic
+SPO-FE4153,Spoke 284 mm,Fenwick Junior 24,1.28,52,A24,Shimano Nordic
+SPO-HA5154,Spoke 284 mm,Harrier Gravel,1.35,24,A24,Ostrava Forge
+FRE-CR0156,Freehub body,Crestline 400,52.00,36,C12,Novacell Energy
+FRE-CR1157,Freehub body,Crestline 600,55.64,13,D10,Novacell Energy
+FRE-MA2158,Freehub body,Marlow City,59.28,22,C35,Shimano Nordic
+FRE-MA3159,Freehub body,Marlow Cargo,62.92,29,G2,Kalder Parts
+FRE-FE4160,Freehub body,Fenwick Junior 24,66.56,70,A13,Novacell Energy
+FRE-HA5161,Freehub body,Harrier Gravel,70.20,41,F4,Ostrava Forge
+BOT-CR0163,Bottom bracket,Crestline 400,41.00,14,A8,Tektro Direct
+BOT-CR1164,Bottom bracket,Crestline 600,43.87,32,A35,Tektro Direct
+BOT-MA2165,Bottom bracket,Marlow City,46.74,44,F7,Shimano Nordic
+BOT-MA3166,Bottom bracket,Marlow Cargo,49.61,70,F20,Tektro Direct
+BOT-FE4167,Bottom bracket,Fenwick Junior 24,52.48,84,G14,Novacell Energy
+BOT-HA5168,Bottom bracket,Harrier Gravel,55.35,47,G23,Tektro Direct
+HEA-CR0170,Headset,Crestline 400,36.00,82,A19,Shimano Nordic
+HEA-CR1171,Headset,Crestline 600,38.52,44,H21,Tektro Direct
+HEA-MA2172,Headset,Marlow City,41.04,42,B14,Ostrava Forge
+HEA-MA3173,Headset,Marlow Cargo,43.56,85,D23,Kalder Parts
+HEA-FE4174,Headset,Fenwick Junior 24,46.08,21,F2,Novacell Energy
+HEA-HA5175,Headset,Harrier Gravel,48.60,87,C24,Shimano Nordic
+HAN-CR0177,Handlebar grip pair,Crestline 400,17.00,76,A5,Shimano Nordic
+HAN-CR1178,Handlebar grip pair,Crestline 600,18.19,41,H20,Kalder Parts
+HAN-MA2179,Handlebar grip pair,Marlow City,19.38,25,B38,Kalder Parts
+HAN-MA3180,Handlebar grip pair,Marlow Cargo,20.57,89,G31,Novacell Energy
+HAN-FE4181,Handlebar grip pair,Fenwick Junior 24,21.76,81,D18,Kalder Parts
+HAN-HA5182,Handlebar grip pair,Harrier Gravel,22.95,38,C24,Tektro Direct
+PED-CR0184,Pedal pair,Crestline 400,29.00,43,E8,Kalder Parts
+PED-CR1185,Pedal pair,Crestline 600,31.03,35,C12,Novacell Energy
+PED-MA2186,Pedal pair,Marlow City,33.06,82,C19,Shimano Nordic
+PED-MA3187,Pedal pair,Marlow Cargo,35.09,12,G3,Shimano Nordic
+PED-FE4188,Pedal pair,Fenwick Junior 24,37.12,10,G10,Shimano Nordic
+PED-HA5189,Pedal pair,Harrier Gravel,39.15,49,H28,Ostrava Forge
+SAD-CR0191,Saddle,Crestline 400,48.00,2,A38,Novacell Energy
+SAD-CR1192,Saddle,Crestline 600,51.36,12,E13,Tektro Direct
+SAD-MA2193,Saddle,Marlow City,54.72,36,F26,Kalder Parts
+SAD-MA3194,Saddle,Marlow Cargo,58.08,15,H18,Novacell Energy
+SAD-FE4195,Saddle,Fenwick Junior 24,61.44,21,B19,Tektro Direct
+SAD-HA5196,Saddle,Harrier Gravel,64.80,59,C22,Ostrava Forge
+SEA-CR0198,Seat post 31.6 mm,Crestline 400,39.00,88,A24,Tektro Direct
+SEA-CR1199,Seat post 31.6 mm,Crestline 600,41.73,83,F4,Novacell Energy
+SEA-MA2200,Seat post 31.6 mm,Marlow City,44.46,49,A38,Tektro Direct
+SEA-MA3201,Seat post 31.6 mm,Marlow Cargo,47.19,61,E30,Kalder Parts
+SEA-FE4202,Seat post 31.6 mm,Fenwick Junior 24,49.92,59,H27,Ostrava Forge
+SEA-HA5203,Seat post 31.6 mm,Harrier Gravel,52.65,36,D34,Ostrava Forge
+KIC-CR0205,Kickstand,Crestline 400,22.00,19,B12,Shimano Nordic
+KIC-CR1206,Kickstand,Crestline 600,23.54,50,C17,Novacell Energy
+KIC-MA2207,Kickstand,Marlow City,25.08,65,C25,Tektro Direct
+KIC-MA3208,Kickstand,Marlow Cargo,26.62,76,G16,Shimano Nordic
+KIC-FE4209,Kickstand,Fenwick Junior 24,28.16,64,C3,Ostrava Forge
+KIC-HA5210,Kickstand,Harrier Gravel,29.70,69,G16,Kalder Parts
+MUD-CR0212,Mudguard set,Crestline 400,33.00,76,H2,Novacell Energy
+MUD-CR1213,Mudguard set,Crestline 600,35.31,34,B30,Ostrava Forge
+MUD-MA2214,Mudguard set,Marlow City,37.62,27,F16,Tektro Direct
+MUD-MA3215,Mudguard set,Marlow Cargo,39.93,12,B2,Novacell Energy
+MUD-FE4216,Mudguard set,Fenwick Junior 24,42.24,61,C34,Kalder Parts
+MUD-HA5217,Mudguard set,Harrier Gravel,44.55,49,B9,Kalder Parts
+FRO-CR0219,Front light 80 lux,Crestline 400,64.00,61,B25,Ostrava Forge
+FRO-CR1220,Front light 80 lux,Crestline 600,68.48,49,A1,Novacell Energy
+FRO-MA2221,Front light 80 lux,Marlow City,72.96,72,D3,Tektro Direct
+FRO-MA3222,Front light 80 lux,Marlow Cargo,77.44,21,A14,Kalder Parts
+FRO-FE4223,Front light 80 lux,Fenwick Junior 24,81.92,87,G23,Novacell Energy
+FRO-HA5224,Front light 80 lux,Harrier Gravel,86.40,83,G28,Tektro Direct
+REA-CR0226,Rear light,Crestline 400,27.00,82,D2,Tektro Direct
+REA-CR1227,Rear light,Crestline 600,28.89,13,F18,Ostrava Forge
+REA-MA2228,Rear light,Marlow City,30.78,86,G2,Tektro Direct
+REA-MA3229,Rear light,Marlow Cargo,32.67,4,A2,Novacell Energy
+REA-FE4230,Rear light,Fenwick Junior 24,34.56,32,A26,Ostrava Forge
+REA-HA5231,Rear light,Harrier Gravel,36.45,78,A19,Kalder Parts
+MOT-CR0233,Motor cover,Crestline 400,19.00,73,C40,Novacell Energy
+MOT-CR1234,Motor cover,Crestline 600,20.33,62,B14,Tektro Direct
+MOT-MA2235,Motor cover,Marlow City,21.66,52,E17,Kalder Parts
+MOT-MA3236,Motor cover,Marlow Cargo,22.99,72,G27,Shimano Nordic
+MOT-FE4237,Motor cover,Fenwick Junior 24,24.32,56,G20,Ostrava Forge
+MOT-HA5238,Motor cover,Harrier Gravel,25.65,46,D28,Kalder Parts
+SPE-CR0240,Speed sensor,Crestline 400,23.00,48,D14,Shimano Nordic
+SPE-CR1241,Speed sensor,Crestline 600,24.61,10,H21,Shimano Nordic
+SPE-MA2242,Speed sensor,Marlow City,26.22,0,G2,Ostrava Forge
+SPE-MA3243,Speed sensor,Marlow Cargo,27.83,68,G15,Kalder Parts
+SPE-FE4244,Speed sensor,Fenwick Junior 24,29.44,54,G33,Kalder Parts
+SPE-HA5245,Speed sensor,Harrier Gravel,31.05,31,D11,Shimano Nordic
+TOR-CR0247,Torque sensor,Crestline 400,118.00,67,A2,Kalder Parts
+TOR-CR1248,Torque sensor,Crestline 600,126.26,16,H28,Ostrava Forge
+TOR-MA2249,Torque sensor,Marlow City,134.52,37,G6,Novacell Energy
+TOR-MA3250,Torque sensor,Marlow Cargo,142.78,18,E14,Novacell Energy
+TOR-FE4251,Torque sensor,Fenwick Junior 24,151.04,39,F11,Ostrava Forge
+TOR-HA5252,Torque sensor,Harrier Gravel,159.30,55,D13,Shimano Nordic
+DIS-CR0254,Display unit,Crestline 400,142.00,73,A10,Novacell Energy
+DIS-CR1255,Display unit,Crestline 600,151.94,29,C1,Kalder Parts
+DIS-MA2256,Display unit,Marlow City,161.88,31,H32,Ostrava Forge
+DIS-MA3257,Display unit,Marlow Cargo,171.82,55,G28,Tektro Direct
+DIS-FE4258,Display unit,Fenwick Junior 24,181.76,20,D31,Novacell Energy
+DIS-HA5259,Display unit,Harrier Gravel,191.70,31,C31,Novacell Energy
+CHA-CR0261,Charger 4 A,Crestline 400,96.00,70,A35,Kalder Parts
+CHA-CR1262,Charger 4 A,Crestline 600,102.72,40,H13,Tektro Direct
+CHA-MA2263,Charger 4 A,Marlow City,109.44,85,B22,Ostrava Forge
+CHA-MA3264,Charger 4 A,Marlow Cargo,116.16,54,F26,Kalder Parts
+CHA-FE4265,Charger 4 A,Fenwick Junior 24,122.88,53,A18,Ostrava Forge
+CHA-HA5266,Charger 4 A,Harrier Gravel,129.60,19,H23,Tektro Direct

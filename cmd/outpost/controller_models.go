@@ -106,7 +106,7 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3.6-35b-a3b-q4km", Coding: true, Label: "Qwen3.6 35B-A3B (Q4_K_M)", Repo: "unsloth/Qwen3.6-35B-A3B-GGUF",
 		Files: []string{"Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 23000000000, For: "a large-RAM CPU node, or a 16 GB GPU with RAM offload",
 		Notes: "Newer than Qwen3-Coder 30B-A3B; ~3B active per token. Reads images (Vision). Needs a current llama.cpp build. Compare it with Qwen3-Coder on your tasks.", Ctx: 16384, MinRAMGB: 32},
-	{ID: "qwen3.6-27b-q4km", Coding: true, Label: "Qwen3.6 27B (Q4_K_M)", Repo: "unsloth/Qwen3.6-27B-GGUF",
+	{ID: "qwen3.6-27b-q4km", Coding: true, Hidden: true, Label: "Qwen3.6 27B (Q4_K_M)", Repo: "unsloth/Qwen3.6-27B-GGUF",
 		Files: []string{"Qwen3.6-27B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 17700000000, For: "16 GB GPUs with RAM offload",
 		Notes: "Dense, so slower per token than the A3B models and a tight fit in 16 GB VRAM. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 24},
 	{ID: "gemma-4-26b-a4b-q4km", Label: "Gemma 4 26B-A4B (Q4_K_M)", Repo: "unsloth/gemma-4-26B-A4B-it-GGUF",
@@ -1211,7 +1211,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	for _, g := range groups {
 		sort.Strings(g.Files)
 		c.mu.Lock()
-		g.Fits = c.nodeFitsLocked(g.Bytes, ctx)
+		g.Fits = c.nodeFitsLocked(needOf("", g.Bytes, ctx, nil)) // the headers of a listing are not read
 		c.mu.Unlock()
 		out = append(out, g)
 	}

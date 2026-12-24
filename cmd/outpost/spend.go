@@ -15,11 +15,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"outpost/internal/store"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/llm"
 )
 
 // spendKeepMonths is how many months the ledger keeps.
@@ -98,7 +101,9 @@ func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner s
 		ts = &spendTask{}
 		m.Tasks[taskID] = ts
 	}
-	ts.Title, ts.Planner = title, planner
+	if ts.Planner = planner; !ts.Deleted { // a call that ends after its task was deleted does not bring the title back
+		ts.Title = title
+	}
 	if len(owner) > 0 && owner[0] != "" {
 		ts.Owner = owner[0]
 	}
@@ -120,12 +125,14 @@ func (l *spendLedger) pruneLocked(now time.Time) {
 	}
 }
 
-func (l *spendLedger) saveLocked() error {
+func (l *spendLedger) saveLocked() error { return l.saveHowLocked(keepBackup) }
+
+func (l *spendLedger) saveHowLocked(how store.Kept) error {
 	if l.path == "" {
 		return nil
 	}
 	b, _ := json.Marshal(l)
-	return keepFile("the spending record", l.path, b, 0o600, keepBackup)
+	return keepFile("the spending record", l.path, b, 0o600, how)
 }
 
 // monthTotal is what the cloud planners cost in the month of now.
@@ -200,8 +207,8 @@ func (c *Controller) spendPlannerLabel(provider, model, orModel string) string {
 	if provider == "openrouter" {
 		return "OpenRouter · " + openRouterLabel(orModel)
 	}
-	if p, ok := claudePrices[model]; ok {
-		return p.Label
+	if model != "" {
+		return llm.ClaudeLabel(model)
 	}
 	return "Claude"
 }
@@ -238,7 +245,8 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 	return err
 }
 
-// spendRename and spendDeleted keep the ledger's task titles in step with the sidebar.
+// spendRename and spendDeleted keep the ledger's task titles in step with the sidebar. A deleted task keeps its cost
+// and loses its title: the title is the person's own words, and deleting the task deletes those everywhere.
 func (c *Controller) spendRename(id, title string) { c.spendMark(id, title, false) }
 func (c *Controller) spendDeleted(id string)       { c.spendMark(id, "", true) }
 
@@ -253,12 +261,14 @@ func (c *Controller) spendMark(id, title string, deleted bool) {
 				ts.Title = title
 			}
 			if deleted {
-				ts.Deleted = true
+				ts.Deleted, ts.Title = true, ""
 			}
 			changed = true
 		}
 	}
-	if changed {
+	if changed && deleted {
+		_ = l.saveHowLocked(keepNoOld) // the previous copy holds the title, so it is replaced as well
+	} else if changed {
 		_ = l.saveLocked()
 	}
 }

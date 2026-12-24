@@ -216,11 +216,24 @@ function mdBlocks(lines, depth) {
 const mdJoin = (blocks) => blocks.map((b) => b.html).join('');
 
 // md turns a model's answer into safe HTML. Wrap the result in an element with class "md".
-function md(text) {
+const md = (text) => mdParts(text).join('');
+// mdParts is md in pieces: the HTML of each block, and each block is one element.
+function mdParts(text) {
   text = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').replace(/\t/g, '    ');
-  if (!text.trim()) return '';
-  if (text.length > MD_MAX) return `<p class="md-plain">${esc(text)}</p>`;
-  try { return mdJoin(mdBlocks(text.split('\n'), 0)); } catch (e) { return `<p class="md-plain">${esc(text)}</p>`; }
+  if (!text.trim()) return [];
+  if (text.length > MD_MAX) return [`<p class="md-plain">${esc(text)}</p>`];
+  try { return mdBlocks(text.split('\n'), 0).map((b) => b.html); } catch (e) { return [`<p class="md-plain">${esc(text)}</p>`]; }
+}
+// mdGrow shows a text that is still being written in el: only the blocks that are different from the last time are
+// drawn, which are the last one or two. Drawing all of a long answer ten times a second is too much for a slow device.
+function mdGrow(el, text) {
+  const now = mdParts(text), was = el._md && el.children.length === el._md.length ? el._md : [];
+  let k = 0; while (k < now.length && k < was.length && now[k] === was[k]) k++;
+  if (k === now.length && k === was.length && was.length) return false;
+  if (!k) el.textContent = ''; else while (el.children.length > k) el.lastElementChild.remove();
+  el.insertAdjacentHTML('beforeend', now.slice(k).join(''));
+  el._md = now;
+  return true;
 }
 
 // Copy button on a code block.

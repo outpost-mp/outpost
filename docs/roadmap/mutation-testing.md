@@ -103,6 +103,27 @@ Wrong choice or wrong text:
 
 Known and not fixed: a damaged chat file is skipped without a message, and some limits given in characters count bytes. What the tests showed about planning and approving commands is handled with the task work.
 
+## Fifth round
+
+The fifth round (December 2026) went through the node code (jobs, commands, models, model servers, package caches, sleep, health) and through updates and rollbacks on both sides, with the installer. Before the tests were written, about 3,600 breaks in updates and 2,950 in the node code were tried; 46% and 45% were noticed. After, a random sample of 900 in each gave 56% and 48%: the new node tests are aimed at commands, upkeep and requests, and most of the start-up of model servers and the reading of hardware is as it was. Tests slower than 1.5 seconds were left out both times, so the real numbers are a little higher.
+
+- **Installing, starting and rolling back** (`relaunch_gaps_test.go`): which copy starts, damaged and foreign programs, a rollback that fails half-way, a new version that keeps crashing.
+- **Looking for and storing updates** (`update_checks_gaps_test.go`, `update_admin_gaps_test.go`): checksums, wrong platforms, branches, other forges, holds, who may do what, a source that is changed during a check.
+- **Update everything** (`rollout_gaps_test.go`): the first node, what stops the rest, cancelling, a build that is replaced on the way.
+- **Commands and upkeep of a node** (`node_commands_gaps_test.go`, `node_upkeep_gaps_test.go`): what each message from the controller does and answers, refusals, order, history, storage, sleep.
+- **Requests to model servers and the package cache** (`node_requests_gaps_test.go`): every setting of a chat reaches the server, also when it is zero; what a command left in its cache is only kept when it is a plain file of a sane size.
+
+Bugs found and fixed:
+
+- When the update source (repository or branch) was changed while a check was running, the old check could still store its build, and automatic install could then take it. The same went for the programs kept for Add node and the list of suggested models.
+- On Gitea and GitLab, a release named with a word, such as "nightly", counted as newer than every number, and stopped updates.
+- A rollback that failed half-way left the newer copies set aside, so the next start ran an older version although the rollback had been refused. A failed rollback of a crashing version also ended its trial, so it was never tried again.
+- A build of a branch with a hyphen in its name could not be held.
+
+Three faults in the node code (a refused second update that ended the first one's guard, a job count read without the lock, a model deleted after a read error) were handed to the work on timing in nodes, which fixed them.
+
+Known and not fixed: a power cut in the moment between setting copies aside and writing the pin leaves the newer copies set aside, and programs already stored stay stored when the update repository is changed.
+
 ## Not covered
 
 What is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.

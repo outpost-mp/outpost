@@ -25,7 +25,7 @@ func TestCallCapturesAreOffByDefault(t *testing.T) {
 func TestCallCapturesKeepTextDropKeysAndPictures(t *testing.T) {
 	c := stubController(t, "", "", "")
 	c.settings.KeepCalls = 10
-	ctx, ids := withCaptureIDs(context.Background())
+	ctx, ids := withCaptureIDs(context.Background(), "")
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: "be brief"}, {Role: "user", Content: "what is this", Images: []string{"data:image/png;base64," + strings.Repeat("A", 4096)}}},
 		KV: &KVRef{ID: "kv-1", Key: []byte("secret-key")}}
 	c.recordCapture(ctx, "n", "Chat", spec, &InferenceOutput{Text: "a cat", Model: "m"}, nil)
@@ -113,7 +113,7 @@ func TestImportNeverTurnsOnCallCaptures(t *testing.T) {
 	}
 }
 
-func chatCtx() context.Context { ctx, _ := withCaptureIDs(context.Background()); return ctx }
+func chatCtx() context.Context { ctx, _ := withCaptureIDs(context.Background(), ""); return ctx }
 
 func TestCallCapturesKeepOnlyChatAnswers(t *testing.T) {
 	c := stubController(t, "", "", "")

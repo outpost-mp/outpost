@@ -19,15 +19,15 @@ async def main():
         # start from an empty list: delete the folders earlier scripts left
         await pg.evaluate("""async () => { const l = await (await fetch('/api/stash', {credentials: 'same-origin'})).json();
           for (const s of (Array.isArray(l) ? l : (l.stashes || []))) await fetch('/api/stash/' + s.id, {method: 'DELETE', credentials: 'same-origin'}); }""")
-        await pg.goto(U + "/#/stash"); await pg.wait_for_selector("text=Drop files anywhere on this page to start")
+        await pg.goto(U + "/#/artifacts"); await pg.wait_for_selector("text=Drop files anywhere on this page to start")
         await pg.evaluate(DROP, "first.txt")
         await pg.wait_for_selector("text=first.txt", timeout=15000)
-        assert "/#/stash/" in pg.url, pg.url
+        assert "/#/artifacts/" in pg.url, pg.url
         # a second drop on the open folder adds to it
         await pg.evaluate(DROP, "second.txt")
         await pg.wait_for_selector("text=second.txt", timeout=15000)
         # back on the list there is one folder now: a drop is refused with a hint
-        await pg.goto(U + "/#/stash"); await pg.wait_for_selector(".sh-row")
+        await pg.goto(U + "/#/artifacts"); await pg.wait_for_selector(".sh-row")
         await pg.evaluate(DROP, "third.txt")
         await pg.wait_for_selector("text=Open a folder first")
         assert errors == [], errors

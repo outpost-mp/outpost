@@ -415,14 +415,14 @@ function chatRuns(m, det = true) {
   }).join('')}</div>`.replace('<div class="runs"></div>', '');
 }
 // Version arrows (‹ 2/3 ›) on a message that has other versions of the conversation from there on.
-function chatVer(m, busy) {
+function chatVer(m) {
   const n = (m.alts || []).length + 1, v = m.ver || 0;
   if (n < 2) return '';
-  return `<button data-ver="${v - 1}" data-msg="${esc(m.id)}" ${v <= 0 || busy ? 'disabled' : ''} aria-label="Previous version">‹</button><span class="ver">${v + 1} / ${n}</span><button data-ver="${v + 1}" data-msg="${esc(m.id)}" ${v >= n - 1 || busy ? 'disabled' : ''} aria-label="Next version">›</button>`;
+  return `<button data-ver="${v - 1}" data-msg="${esc(m.id)}" ${v <= 0 ? 'disabled' : 'data-idle'} aria-label="Previous version">‹</button><span class="ver">${v + 1} / ${n}</span><button data-ver="${v + 1}" data-msg="${esc(m.id)}" ${v >= n - 1 ? 'disabled' : 'data-idle'} aria-label="Next version">›</button>`;
 }
-function chatTryOn(m, busy) {
+function chatTryOn(m) {
   const opts = chatChoices().filter((c) => c.id !== 'research').map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' ? 'Auto' : `${c.t} on ${c.s}`)}</option>`).join('');
-  return `<select data-tryon="${esc(m.id)}" ${busy ? 'disabled' : ''} aria-label="Answer again on another node"><option value="">Try on…</option>${opts}</select>`;
+  return `<select data-tryon="${esc(m.id)}" data-idle aria-label="Answer again on another node"><option value="">Try on…</option>${opts}</select>`;
 }
 // Reply (quoted): the next message carries reply_to; the model gets the quoted text, the bubble shows it.
 function chatQuoteText(id) {
@@ -442,7 +442,6 @@ function chatReplySet(id) {
   bar.classList.remove('hidden');
 }
 function chatBubble(m, i, last) {
-  const busy = !!(chatCur && chatCur.busy);
   if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m) : `${pjAbout(m, i)}${pjTaskCards(m.tasks)}`;
   if (m.role === 'user') {
     if (chatEditing === m.id) {
@@ -458,14 +457,14 @@ function chatBubble(m, i, last) {
       return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
-    const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
+    const acts = `<div class="chat-acts">${chatVer(m)}${started ? '' : `<button data-edit="${esc(m.id)}" data-idle title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
     const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
     return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${esc(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }
   if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.partial ? `<button data-copy-msg="${i}" title="Copy what was written"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
+  const acts = `<div class="chat-acts">${chatVer(m)}<button data-regen="${esc(m.id)}" data-idle title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue data-idle title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.partial ? `<button data-copy-msg="${i}" title="Copy what was written"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length, m.question || chatAskedBefore(i), rsWorking(m.research)) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${m.partial ? `<div class="chat-text md pj-answer-text">${md(m.partial)}</div>` : ''}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
@@ -510,22 +509,22 @@ function chatShowEarlier(to) { // draw the messages from index to on, and keep w
   chatRender();
   box.scrollTop = box.scrollHeight - fromEnd;
 }
-function chatMsgsHTML() {
+function chatMsgsParts() { // the messages as HTML, one piece each
   const from = chatFirstShown();
   let prev = '', n = 0;
   // Project notices (instructions, planner, memory, uploads) fall between the messages by time; those before the first message are not shown.
   const evs = chatProject && typeof pjEventsFor === 'function' && chatCur.messages.length ? pjEventsFor().filter((e) => new Date(e.at) >= new Date(chatCur.messages[from].at)) : [];
   const evsBefore = (t) => { let h = ''; while (n < evs.length && (t === null || new Date(evs[n].at) < t)) h += pjEventLine(evs[n++]); return h; };
-  const body = chatCur.messages.slice(from).map((m, k) => {
+  const out = chatCur.messages.slice(from).map((m, k) => {
     const i = from + k;
     const d = m.at ? new Date(m.at) : null;
     const key = d && !isNaN(d) ? d.toDateString() : '';
     const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
     if (key) prev = key;
     return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
-  }).join('');
+  });
   const more = from ? `<p class="chat-earlier"><button type="button" class="link-btn" data-earlier>Show ${Math.min(CHAT_ROWS * 2, from)} earlier messages</button> · ${from.toLocaleString()} not shown</p>` : '';
-  return more + body + evsBefore(null);
+  return [more, ...out, evsBefore(null)];
 }
 // The jump-to-latest button shows while the conversation is scrolled well above its end.
 function chatJumpSync() {
@@ -568,8 +567,9 @@ function chatRender() {
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
   }
-  const of = '';
-  setHTML('chat-msgs', of + instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
+  const parts = [instr, chatProject && !chatCur.messages.length ? pjEmptyHead() : '', ...chatMsgsParts(), '<div id="chat-live"></div>'];
+  setHTML(box, parts.join(''), parts);
+  box.querySelectorAll('[data-idle]').forEach((b) => { b.disabled = !!chatCur.busy; }); // set here, not in the HTML: it would make every message a changed one
   if (caret && !at.isConnected && $(caret[0])) { const ta = $(caret[0]); ta.focus({ preventScroll: true }); ta.setSelectionRange(caret[1], caret[2]); ta.scrollTop = caret[3]; }
   chatRenderLive();
   chatPaneRender();
@@ -650,17 +650,47 @@ function chatOnEngine(name) {
 // A click opens it to watch: the thinking or the words so far, what was read, and the node and speed.
 function chatLiveOne(what, detail, pct, body) {
   const b = pct != null ? bar(pct, 'good') : '<div class="bar"><i class="good sweep"></i></div>';
-  const line = `${b}<span><span class="w-what">${esc(what)}</span>${detail ? ' · ' + esc(detail) : ''}</span>`;
+  const line = `${b}<span><span class="w-what">${esc(what)}</span><span class="w-det">${detail ? ' · ' + esc(detail) : ''}</span></span>`;
   if (!body) return `<div class="chat-answer"><div class="working">${line}</div></div>`;
   return `<div class="chat-answer"><details class="live-one" data-tk="live" ${chatThinkOpen.live ? 'open' : ''}><summary class="working" title="Show what it is doing">${line}</summary><div class="live-body">${body}</div></details></div>`;
 }
-function chatLiveBody(c, reads, where) {
-  const txt = c.text ? `<div class="chat-text md wfold-body">${md(offerStrip(c.text))}</div>` : (c.think ? `<div class="think-body">${esc(c.think)}</div>` : '');
-  return `${reads || ''}${txt}${where ? `<div class="sub">${where}</div>` : ''}`;
+// The words so far come many times a second. So the block is drawn once and only what changes in it is filled in, and the
+// words only while somebody has the fold open to read them.
+let chatLiveNow = null; // {c, detail, where}: what goes in the block now
+let chatLiveNext = 0, chatLiveTimer = 0; // no sooner than this the words are drawn again
+function chatLiveCall(before, what, detail, pct, c, reads, where) {
+  const txt = c.text ? '<div class="chat-text md wfold-body"></div>' : (c.think ? '<div class="think-body"></div>' : '');
+  liveHTML(before + chatLiveOne(what, '', pct, reads || txt || where ? `${reads || ''}${txt}${where ? '<div class="sub live-where"></div>' : ''}` : ''));
+  chatLiveNow = { c, detail, where };
+  chatLiveFill();
+}
+// chatLiveFill puts the seconds, the words and the speed in their places; now: the fold is being opened, do not wait.
+function chatLiveFill(now) {
+  const el = $('chat-live'), box = $('chat-msgs'), v = chatLiveNow;
+  if (!el || !v || pressHolds(el)) return;
+  const put = (sel, text) => { const e = el.querySelector(sel); if (e && e.textContent !== text) e.textContent = text; };
+  put('.w-det', v.detail ? ' · ' + v.detail : '');
+  if (!now && !el.querySelector('.live-one[open]')) return;
+  put('.live-where', v.where || '');
+  const t0 = performance.now(), wait = chatLiveNext - t0;
+  if (!now && wait > 0) { if (!chatLiveTimer) chatLiveTimer = setTimeout(() => { chatLiveTimer = 0; chatLiveFill(); }, wait); return; }
+  const b = el.querySelector('.live-body > .wfold-body, .live-body > .think-body');
+  if (!b || selectionIn(b)) return; // what is being selected stays as it is
+  if (b.classList.contains('md') ? !mdGrow(b, offerStrip(v.c.text)) : !textGrow(b, v.c.think)) return;
+  b.scrollTop = b.scrollHeight;
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight; // follow the answer down
+  chatLiveNext = performance.now() + 4 * (performance.now() - t0); // a slow device spends a fifth of its time on this at most
+}
+// textGrow shows a text that is still being written: what was added is added.
+function textGrow(el, text) {
+  const n = el.firstChild, was = n ? n.data : '';
+  if (text === was) return false;
+  if (n && text.startsWith(was)) n.appendData(text.slice(was.length)); else el.textContent = text;
+  return true;
 }
 $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
-$('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) chatThinkOpen[d.dataset.tk] = d.open; }, true);
+$('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) { chatThinkOpen[d.dataset.tk] = d.open; if (d.open && d.dataset.tk === 'live') chatLiveFill(true); } }, true);
 // The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,
 // and a redraw in that moment replaced the fold before its event arrived, so the fold fell shut again. Note the choice at the click too.
 $('chat-msgs').addEventListener('click', (e) => { const s = e.target.closest && e.target.closest('summary'), d = s && s.parentElement; if (d && d.tagName === 'DETAILS' && d.dataset.tk) chatThinkOpen[d.dataset.tk] = !d.open; }, true);
@@ -672,8 +702,11 @@ setInterval(() => {
 }, 5000);
 function liveHTML(html) {
   const el = $('chat-live'), was = el._h;
+  chatLiveNow = null;
   setHTML(el, html);
   if (el._h === was) return; // nothing was rebuilt, so the running sweep keeps going
+  const box = $('chat-msgs');
+  if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
   const ph = -(Date.now() % 1400) + 'ms';
   document.querySelectorAll('#chat-live .sweep').forEach((b) => { b.style.animationDelay = ph; });
 }
@@ -697,7 +730,7 @@ function chatRenderLive() {
   if (chatCur.busy === 'running') { liveHTML(chatLiveOne('Running code', 'on ' + (chatCur.run_on || 'a node'), null, reads)); return; }
   if (!calls.length && chatLast && chatCur.busy && !chatCur.prompt) { // between the model's last words and the saved answer
     const c = chatLast;
-    liveHTML(chatLiveOne('Finishing', '', null, chatLiveBody(c, reads, '')));
+    chatLiveCall('', 'Finishing', '', null, c, reads, '');
     return;
   }
   if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? chatLiveOne('Waiting', chatWaitText(chatCur.ahead || 0), null, reads) : (chatCur.busy ? chatLiveOne(lastTxt || (reads ? 'Reading the project' : 'Working'), '', null, reads) : '')); return; }
@@ -710,11 +743,8 @@ function chatRenderLive() {
   else if (c.total && c.read < c.total) { what = 'Reading your message'; pct = 100 * c.read / c.total; detail = `${Math.round(pct)}%${c.left > 0 ? ', about ' + c.left + ' s left' : ''}`; }
   else if (chatCur.loading) { what = 'Loading the model'; detail = `on ${chatCur.loading}, it was unloaded while idle`; }
   else if (chatOnEngine(c.node)) { what = 'Reading your message'; detail = `${secs(c.t0)} s`; } // vLLM and attached servers report no reading progress, so the wait is timed instead
-  const where = [c.node, rate, c.think && c.tok ? c.tok.toLocaleString() + ' tokens' : ''].filter(Boolean).map(esc).join(' · ');
-  liveHTML(`${rs}${chatLiveOne(what, detail, pct, chatLiveBody(c, reads, where))}`);
-  const tb = el.querySelector('.live-one[open] .think-body, .live-one[open] .wfold-body'); if (tb) tb.scrollTop = tb.scrollHeight;
-  const box = $('chat-msgs');
-  if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
+  const where = [c.node, rate, c.think && c.tok ? c.tok.toLocaleString() + ' tokens' : ''].filter(Boolean).join(' · ');
+  chatLiveCall(rs, what, detail, pct, c, reads, where);
 }
 // True when no online node has a model (or may load one for Auto) and no cloud key could plan: sending would only fail.
 function chatNothingReady() {
@@ -1073,7 +1103,7 @@ function chatWarm() {
 }
 $('chat-text').addEventListener('input', chatWarm);
 $('chat-text').addEventListener('input', () => { if (typeof pjStartersRow === 'function') pjStartersRow(); });
-$('chat-text').addEventListener('input', () => { const t = $('chat-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; });
+$('chat-text').addEventListener('input', () => boxFit($('chat-text'), window.innerHeight * 0.4));
 $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/chats/${chatCur.id}/stop`, {}); } catch (e) { toast(e.message); } } };
 // Make this a task (in the chat's sidebar menu): the conversation becomes the new task's request.
 function chatToTask() {
