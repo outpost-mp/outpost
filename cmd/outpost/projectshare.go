@@ -84,7 +84,11 @@ var projectRouteNeeds = map[string]string{
 func (c *Controller) projectGate(w http.ResponseWriter, u *User, pattern, id string) bool {
 	p := c.getProject(id)
 	if p == nil {
-		return true // no such project: the handler says so
+		if id == inboxID {
+			return true // the Inbox is no saved project: its handlers know it
+		}
+		writeJSON(w, 404, map[string]string{"error": msgNotFound}) // the same words as for somebody else's project
+		return false
 	}
 	need := projectRouteNeeds[pattern]
 	if need == "" {
@@ -95,7 +99,7 @@ func (c *Controller) projectGate(w http.ResponseWriter, u *User, pattern, id str
 		return true
 	}
 	if have == "" {
-		writeJSON(w, 404, map[string]string{"error": "not found: it may have been deleted, or the link is wrong"})
+		writeJSON(w, 404, map[string]string{"error": msgNotFound})
 	} else if need == shareEdit {
 		writeJSON(w, 403, map[string]string{"error": "you can use this project but not change it; ask its owner for edit access"})
 	} else {
@@ -210,6 +214,7 @@ func (c *Controller) handleUnshare(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	c.stopWorkOf(uid, p.ID, "the project is no longer shared with you")
 	c.audit(r, "project.unshare", p.Name+": "+uid)
 	writeJSON(w, 200, c.shareList(p))
 }

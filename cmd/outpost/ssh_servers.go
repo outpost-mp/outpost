@@ -565,13 +565,7 @@ func sshAuditText(server, outcome, command string) string {
 // authAdminToken is for the two routes `outpost ssh` calls: an admin's session, or an admin's Full access API
 // token (the same rule as running a command on a node). Everything that changes a server stays session-only.
 func (c *Controller) authAdminToken(h http.HandlerFunc) http.HandlerFunc {
-	return c.auth(func(w http.ResponseWriter, r *http.Request) {
-		if !c.me(r).isAdmin() {
-			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
-			return
-		}
-		h(w, r)
-	})
+	return c.authCheck(h, true, true)
 }
 
 // ---- routes (admins only: none of these is in the user route table, so scopeGate refuses everyone else too) ----

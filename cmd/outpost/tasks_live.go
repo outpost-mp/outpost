@@ -350,7 +350,7 @@ func (c *Controller) handleTaskEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
-	serveLive(w, r, fl, t.ID)
+	serveLive(w, r, fl, t.ID, func() bool { return c.streamStillOK(r, "task", t.ID) })
 }
 
 // livePing is the keep-alive of a live stream, sent every livePingEvery while nothing else is.
@@ -358,8 +358,10 @@ var livePingEvery = 20 * time.Second // tests shorten it
 
 const livePing = "event: ping\ndata: {}\n\n"
 
-// serveLive streams one live key (a task id, or "chat_" + a chat id) as SSE.
-func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key string) {
+// serveLive streams one live key (a task id, or "chat_" + a chat id) as SSE. The caller was checked when the
+// stream opened; stillOK is asked again at every ping, and the stream ends when it says no: a stream used to
+// go on for as long as the browser held it, after a sign-out, a deleted token or a switched-off account.
+func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key string, stillOK func() bool) {
 	snap, ch, cancel := taskLive.subscribe(key)
 	defer cancel()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -397,6 +399,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key stri
 			}
 			fl.Flush()
 		case <-ping.C:
+			if stillOK != nil && !stillOK() {
+				return
+			}
 			// A named event, not a comment: the chat page can see it (a comment never reaches the page's
 			// script) and so tell a quiet stream from a dead one. Pages that only read plain messages ignore it.
 			fmt.Fprint(w, livePing)

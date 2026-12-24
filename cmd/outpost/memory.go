@@ -379,7 +379,7 @@ func (c *Controller) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if project != "" {
-		c.projectEvent(c.getProject(project), "memory", "Remembered for this project: "+clip(x.Text, 80))
+		c.projectEvent(c.getProject(project), "memory", "A memory was saved for this project.") // not its text: memory is per person, and everyone with the project reads its events
 	}
 	writeJSON(w, 200, x)
 }

@@ -232,7 +232,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	}
 	// Permission first: an account without it is told so whether or not a key is saved.
 	if isCloudPlanner(req.Planner) && !c.userMayPay(owner) {
-		return nil, 403, errors.New("you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin")
+		return nil, 403, errors.New(msgNoPaid)
 	}
 	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
 		return nil, 409, err
@@ -462,7 +462,11 @@ func (c *Controller) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// The task was encoded under its lock; the extra fields are added to that
 	// object as it is, instead of decoding it into a copy and encoding it again.
-	extra, _ := json.Marshal(taskDetail{Files: listRepo(t.repoDir()), PlannerLabel: c.plannerLabel(planner, model, orModel),
+	var files []repoFile
+	if !c.taskProjectLost(t) { // the files are the project's, which the task's owner may no longer open
+		files = listRepo(t.repoDir())
+	}
+	extra, _ := json.Marshal(taskDetail{Files: files, PlannerLabel: c.plannerLabel(planner, model, orModel),
 		ClaudeKeySet: c.anthropicKey() != "", WorkersOnline: workers, ExecNodes: execs, Activity: c.activityFor(t), Estimate: est})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -918,7 +922,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
 		// the task's owner (whose task spends). Checked before the planner itself, as there.
 		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
-			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			writeJSON(w, 403, map[string]string{"error": msgNoPaid})
 			return
 		}
 		if err := c.checkPlanner(req.Planner, orModel); err != nil {
@@ -1028,6 +1032,12 @@ func (t *Task) lastSaidByUserLocked() bool {
 }
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
+	if c.taskProjectLost(t) { // every round starts here, also a queued or resumed one: see projectlost.go
+		t.setStatus("cancelled")
+		t.logf("warn", "Not started: the task's owner no longer has access to its project.")
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Not started: you no longer have access to this task's project."})
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = asUser(withCacheScope(ctx, t.ID), t.Owner)
 	t.mu.Lock()

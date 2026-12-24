@@ -71,6 +71,9 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, 401, map[string]string{"error": "missing or unknown API token: make an MCP only token under Settings → Security and tokens"})
 			return
 		}
+		if c.admitted(w, r) {
+			return
+		}
 		h(w, r)
 	}
 }
@@ -324,7 +327,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		req := map[string]any{"prompt": prompt, "planner": planner}
 		if p := argStr(a, "project"); p != "" {
-			id := c.projectIDByName(p)
+			id := c.projectIDByName(p, mcpCaller(ctx))
 			if id == "" {
 				return "no project called " + p, true
 			}
@@ -454,18 +457,35 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 	return "unknown tool " + name, true
 }
 
-func (c *Controller) projectIDByName(p string) string {
-	if c.getProject(p) != nil {
+// mcpCaller is the id of the person a tool call acts for.
+func mcpCaller(ctx context.Context) string {
+	if u, _ := ctx.Value(userKey{}).(*User); u != nil {
+		return u.ID
+	}
+	return ""
+}
+
+// projectIDByName finds a project by id or name among the ones the person can open: a name only somebody
+// else uses is no project of theirs, and with one name on two accounts their own is the one meant.
+func (c *Controller) projectIDByName(p, uid string) string {
+	if pr := c.getProject(p); pr != nil && c.projectAccess(uid, pr) != "" {
 		return p
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	for id, pr := range c.projects {
+	var named []*Project
+	for _, pr := range c.projects {
 		if strings.EqualFold(pr.Name, p) {
-			return id
+			named = append(named, pr)
 		}
 	}
-	return ""
+	c.mu.Unlock()
+	best, rank := "", 0
+	for _, pr := range named {
+		if r := accessRank[c.projectAccess(uid, pr)]; r > rank {
+			best, rank = pr.ID, r
+		}
+	}
+	return best
 }
 
 func (c *Controller) mcpClusterStatus() string { return c.clusterStatusFor("", true) }

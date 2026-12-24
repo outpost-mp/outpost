@@ -19,13 +19,24 @@ const unattendedMaxRun = 4 * time.Hour
 // contained. With no sandboxed node the tests and build are skipped and the
 // task log says so, the same as with no exec node at all.
 func (c *Controller) execNodesFor(t *Task) []string {
-	all := c.execNodes()
+	return c.execNodesAmong(t, c.execNodes())
+}
+
+// execNodesAmong is execNodesFor with the exec nodes given.
+func (c *Controller) execNodesAmong(t *Task, all []string) []string {
 	if t == nil {
 		return all
 	}
 	t.mu.Lock()
-	unattended, owner := t.Unattended, t.Owner
+	unattended, owner, pid := t.Unattended, t.Owner, t.ProjectID
 	t.mu.Unlock()
+	// The files of a shared project are partly written by the people it is shared with (their tasks, their
+	// edits), and a test or build command runs whatever is in them. So an admin's task there gets the nodes
+	// that the least trusted of those people would get: an account that is not an admin never has its files
+	// run on a node without file confinement.
+	if plain := c.projectPlainMember(pid); plain != "" {
+		owner = plain
+	}
 	return c.filterExecNodes(all, owner, unattended)
 }
 
@@ -62,12 +73,33 @@ func (c *Controller) filterExecNodes(all []string, owner string, unattended bool
 	return out
 }
 
+// projectPlainMember is a person the project is shared with who is not an admin ("" for none, or no project).
+// A switched-off member counts: what they wrote is still in the files.
+func (c *Controller) projectPlainMember(pid string) string {
+	p := c.getProject(pid)
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	ms := append([]ProjectMember(nil), p.Members...)
+	p.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, m := range ms {
+		if !c.userByIDLocked(m.UserID).isAdmin() {
+			return m.UserID
+		}
+	}
+	return ""
+}
+
 // ownerIsAdminLocked: an empty owner (saved before 1.0.0, or no accounts) is the admin.
 func (c *Controller) ownerIsAdminLocked(owner string) bool {
 	if owner == "" {
 		return true
 	}
-	return c.userByIDLocked(owner).isAdmin()
+	u := c.userByIDLocked(owner)
+	return u.isAdmin() && !u.Disabled // a switched-off admin's work that is still running is nobody's
 }
 
 // nodeConfinesLocked reports whether commands on n are confined to their own

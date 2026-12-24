@@ -1,0 +1,130 @@
+# Who may use each tool, typed command, MCP tool and CLI command. One line each: the rule, the kind, the name,
+# then a note. TestAccessToolsTable (access_tools_test.go) fails when a tool, command, MCP tool or CLI command in
+# the code has no line here, or a line names one that is gone, and it checks the admin lines against the code.
+# docs/access.md explains this in sentences. The routes are in access_routes.txt.
+#
+# Kinds:
+#   tool      a tool a model may call in a chat, a project conversation or a task
+#   command   a command typed in a chat, starting with /
+#   mcp       a tool of the MCP server (POST /mcp)
+#   cli       a command of the outpost command line client (a subcommand after a dot)
+# Rules for tool and command:
+#   owner     any person; it acts as the owner of the chat or task and reaches only that person's things
+#   admin     only when the owner of the chat is an admin
+#   task      a task's own tool: no person calls it, and it works on the task's files as the task's owner
+# Rules for mcp:
+#   admin     an admin (browser session, MCP only token or Full access token); the route's rule says the same
+# Rules for cli (the API token the command needs; a token that is not Full access is nobody on /api/ routes):
+#   none      no token
+#   chat      a Chat only token is enough (Chat and pictures and Full access work too)
+#   run       a saved-task token is enough
+#   full      a Full access token of any account, on that account's own things
+#   admin     a Full access token of an admin
+
+# Chat tools
+owner   tool     web_search         # when "Let chats search the web" is on
+owner   tool     read_page          # never opens private addresses
+owner   tool     run_code           # an ordinary account's code runs only on nodes that confine files
+owner   tool     tool_script        # every call inside goes through the same checks as a direct call
+owner   tool     more_tools
+owner   tool     cluster_status
+owner   tool     list_models
+owner   tool     estimate_speed
+owner   tool     list_tasks         # the owner's own tasks
+owner   tool     task_status        # somebody else's task: "no such task"
+owner   tool     task_files         # not for a task whose project the owner can no longer open
+owner   tool     start_task         # plain chats only; a card unless Always allow
+admin   tool     load_model         # a card every time unless Always allow
+admin   tool     unload_model
+admin   tool     ssh_run            # the owner's own turn, plain chats only, a card every time
+admin   tool     api_request        # the owner's own turn, plain chats only; writes always show a card
+owner   tool     mcp_*              # connector tools: an admin, or anyone for a connector marked Everyone
+owner   tool     all_tools
+owner   tool     search_chats       # the owner's own chats, on the owner's own turn
+owner   tool     read_chat
+owner   tool     read_memory
+owner   tool     use_skill          # own, shared and built-in skills
+owner   tool     read_skill_file
+owner   tool     save_skill         # a card every time
+owner   tool     make_image
+owner   tool     make_3d_model
+# Project conversation tools (the project must still be the owner's to open)
+owner   tool     read_file
+owner   tool     list_files
+owner   tool     search
+owner   tool     outline
+owner   tool     list_artifacts
+owner   tool     read_artifact
+owner   tool     read_thread        # the owner's own threads
+# Task tools
+task    tool     search_docs
+task    tool     write_file
+task    tool     edit_file
+task    tool     append_file
+task    tool     run                # on exec nodes chosen by the task's owner and its project's members
+task    tool     browse
+task    tool     ask_user
+
+# Typed commands
+owner   command  status
+owner   command  models
+owner   command  tasks
+owner   command  task
+owner   command  files
+owner   command  start              # only in the typist's own chat
+admin   command  load               # only in the typist's own chat
+admin   command  unload             # only in the typist's own chat
+admin   command  ssh                # only in the typist's own plain chat
+
+# MCP server tools
+admin   mcp      cluster_status
+admin   mcp      list_tasks         # every person's tasks
+admin   mcp      task_status
+admin   mcp      get_files
+admin   mcp      start_task         # in the caller's own projects; a paid planner only with "MCP may use paid planners"
+admin   mcp      answer_task
+admin   mcp      approve_plan       # only with "MCP may approve plans"; never a plan held for a click
+admin   mcp      list_models
+admin   mcp      start_chat
+admin   mcp      chat_reply         # the caller's own chats started through MCP
+admin   mcp      send_chat
+admin   mcp      ask_local_model
+
+# CLI commands
+full    cli      status
+full    cli      task.list
+full    cli      task.get
+full    cli      task.run
+full    cli      task.wait
+full    cli      task.logs
+full    cli      task.answer
+full    cli      task.cancel
+full    cli      task.approve       # a plan held for a click: a token made with "May approve held plans"
+full    cli      saved.list
+run     cli      saved.run          # headless saved tasks of the token's owner
+full    cli      nodes.list
+admin   cli      nodes.logs
+admin   cli      nodes.bench
+admin   cli      nodes.pause
+admin   cli      nodes.resume
+admin   cli      nodes.restart
+admin   cli      nodes.wake
+full    cli      models.list
+full    cli      models.catalog
+admin   cli      models.add
+admin   cli      models.load
+admin   cli      models.unload
+full    cli      projects.list
+full    cli      projects.get
+chat    cli      ask
+admin   cli      exec               # any command on any node
+admin   cli      ssh                # a command on a saved server, with its saved login
+full    cli      spending
+full    cli      updates
+none    cli      completion.bash
+none    cli      completion.zsh
+none    cli      completion.powershell
+chat    cli      launch.claude      # an MCP only token for the cluster tools, a Chat only token with --local
+chat    cli      launch.codex
+chat    cli      launch.opencode
+none    cli      version

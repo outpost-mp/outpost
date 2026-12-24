@@ -478,12 +478,18 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	}
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
+	oldTest, oldFormat := p.TestCommand, p.FormatCommand
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git or pin
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
-			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git or Agent commands settings or pin it"})
+			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
+			// The test and format commands run in every task of the project, the owner's too, and the planner
+			// decides whose money those tasks spend: a person it is shared with does not choose them.
+			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
+			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
+			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git, planner, test command, format command or Agent commands settings"})
 			return
 		}
 	}

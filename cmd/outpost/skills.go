@@ -658,6 +658,23 @@ func (c *Controller) deleteSkill(uid, id string) error {
 	return nil
 }
 
+// unshareSkillsOf ends the sharing of every skill the person shared with everyone. Called when they stop being
+// an admin: the right is checked when a skill is shared, and its owner can go on publishing new versions.
+func (c *Controller) unshareSkillsOf(uid string) {
+	s := c.skillDB()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for _, x := range s.list {
+		if x.Shared && owns(uid, x.Owner) {
+			x.Shared, changed = false, true
+		}
+	}
+	if changed {
+		s.saveLocked()
+	}
+}
+
 // setSkillShared marks an admin's own skill as shared with everyone (or not).
 func (c *Controller) setSkillShared(uid string, admin bool, id string, on bool) error {
 	if !admin {

@@ -442,14 +442,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			return
 		}
 		j := c.jobs[o.JobID]
-		if j != nil && j.NodeID != nodeID {
-			return // only the node a job was sent to may report on it
+		if j == nil || j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it, and never on a job nobody knows
 		}
 		taskLive.jobOutput(o)
 		c.genJobOutput(o)
-		if j == nil {
-			return
-		}
 		if j.Status == "dispatched" {
 			j.Status = "running"
 		}

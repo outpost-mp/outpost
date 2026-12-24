@@ -240,9 +240,13 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		return nil
 	}
 	t.mu.Lock()
-	owner := t.Owner
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
 	if !owns(found.Owner, owner) || c.currentUser(ownerID(owner)) == nil { // the owner must still be an active account
+		return nil
+	}
+	// A task in a project shows the project's files, so its link works only while the task's owner owns the project.
+	if p := c.getProject(pid); p != nil && c.projectAccess(owner, p) != "owner" {
 		return nil
 	}
 	if countView {

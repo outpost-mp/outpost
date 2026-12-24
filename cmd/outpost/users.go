@@ -255,13 +255,7 @@ func (c *Controller) tokenUserLocked(t *apiToken) *User {
 
 // authAdmin is authSession for routes only admins may use.
 func (c *Controller) authAdmin(h http.HandlerFunc) http.HandlerFunc {
-	return c.authSession(func(w http.ResponseWriter, r *http.Request) {
-		if !c.me(r).isAdmin() {
-			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
-			return
-		}
-		h(w, r)
-	})
+	return c.authCheck(h, false, true)
 }
 
 // revokeUserLocked signs a user out everywhere and removes their API tokens.
@@ -378,26 +372,34 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) updateUser(r *http.Request, req userChange) (int, any) {
+	code, out, after := c.updateUserLocking(r, req)
+	for _, f := range after { // what must wait until c.mu is free
+		f()
+	}
+	return code, out
+}
+
+func (c *Controller) updateUserLocking(r *http.Request, req userChange) (code int, out any, after []func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	u := c.userByIDLocked(r.PathValue("id"))
 	if u == nil {
-		return 404, map[string]string{"error": gone("user")}
+		return 404, map[string]string{"error": gone("user")}, nil
 	}
 	was := *u
 	if req.Name != nil {
 		n := strings.TrimSpace(*req.Name)
 		if err := validUserName(n); err != nil {
-			return 400, map[string]string{"error": err.Error()}
+			return 400, map[string]string{"error": err.Error()}, nil
 		}
 		if o := c.userByNameLocked(n); o != nil && o != u {
-			return 409, map[string]string{"error": "there is already a user with that name"}
+			return 409, map[string]string{"error": "there is already a user with that name"}, nil
 		}
 		u.Name = n
 	}
 	if req.Role != nil {
 		if *req.Role != roleUser && *req.Role != roleAdmin {
-			return 400, map[string]string{"error": "role must be admin or user"}
+			return 400, map[string]string{"error": "role must be admin or user"}, nil
 		}
 		u.Role = *req.Role
 	}
@@ -409,15 +411,25 @@ func (c *Controller) updateUser(r *http.Request, req userChange) (int, any) {
 	}
 	if was.isAdmin() && !was.Disabled && was.Pw.Hash != "" && (!u.isAdmin() || u.Disabled) && c.adminCountLocked() == 0 {
 		*u = was
-		return 409, map[string]string{"error": "there must always be one active admin"}
+		return 409, map[string]string{"error": "there must always be one active admin"}, nil
 	}
-	if u.Disabled && !was.Disabled {
+	stop := u.Disabled && !was.Disabled
+	if stop {
 		c.revokeUserLocked(u.ID)
+		u.InviteHash, u.InviteExp = "", time.Time{} // a link made before must not work again if the account is switched back on
 	}
 	c.saveUsersLocked()
-	v := u.view()
+	v, id := u.view(), u.ID
 	c.audit(r, "user.update", u.Name)
-	return 200, v
+	if was.isAdmin() && !u.isAdmin() {
+		// Sharing a skill with everyone is an admin's right: it ends with the role.
+		after = append(after, func() { c.unshareSkillsOf(id) })
+	}
+	if stop {
+		// Nothing keeps writing files, running commands or pushing for an account that is off.
+		after = append(after, func() { c.stopWorkOf(id, "", "the account was switched off") })
+	}
+	return 200, v, after
 }
 
 // handleUserInvite makes a fresh one-time link: for someone who forgot their password, or whose first link expired.
@@ -528,13 +540,9 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	u.Pw, u.InviteHash, u.InviteExp, u.LastLogin = rec, "", time.Time{}, time.Now()
-	// A password reset through a link also signs the person out everywhere else.
-	for tok := range c.sessions {
-		if m := c.sessMeta[tok].User; m == u.ID || (m == "" && u.ID == adminID) {
-			delete(c.sessions, tok)
-			delete(c.sessMeta, tok)
-		}
-	}
+	// A password reset through a link also signs the person out everywhere else, and ends their API tokens:
+	// a reset made because someone else got in must not leave that someone a token.
+	c.revokeUserLocked(u.ID)
 	c.saveUsersLocked()
 	tok := c.newSessionLocked(r, u.ID)
 	name := u.Name

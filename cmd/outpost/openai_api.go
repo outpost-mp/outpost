@@ -63,6 +63,9 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		c.withUser(r, who) // whose turn it is when nodes are busy (fairline.go)
+		if c.admitted(w, r) {
+			return
+		}
 		h(w, r)
 	}
 }
