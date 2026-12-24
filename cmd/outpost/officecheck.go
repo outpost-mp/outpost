@@ -41,6 +41,9 @@ func officeFileProblem(name string, data []byte) string {
 	}
 	parts := map[string]*zip.File{}
 	for _, f := range zr.File {
+		if parts[f.Name] != nil { // a real model's program: it copied every part and then added the changed sheet beside the old one
+			return "it holds the part " + f.Name + " twice (when copying the parts of a file, leave out the ones that are written new)"
+		}
 		parts[f.Name] = f
 	}
 	for _, need := range []string{"[Content_Types].xml", "_rels/.rels", main} {

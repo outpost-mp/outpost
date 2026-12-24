@@ -387,6 +387,16 @@ def agent_turn(self, body):
             stream_tool_calls(self, [], ("From your chat “Set up the lab runner”: you registered the runner with the host label only, "
                 "and kept its token in a file outside the repo." if got else "I could not find that chat."))
         return
+    if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and "Add a row for " in str(
+            next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user" and "No program ran" not in str(m["content"])), "")):
+        # An edit that drops a row (runcode.py). The model is told, and here it does nothing about it.
+        if done == 0:
+            code = "rows = open('files/costs.csv').read().split('\\n')\nopen('out/costs.csv', 'w').write('\\n'.join(rows[:2] + ['Internet,60', '']))\nprint('saved')"
+            stream_tool_calls(self, [("run_code", {"language": "python", "code": code})], "")
+        else:
+            told = "Missing: the row" in body["messages"][-1]["content"]
+            stream_tool_calls(self, [], "Added the row. " + ("I was told what is missing." if told else "Nobody told me anything."))
+        return
     if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and any(
             "Sum these numbers and chart them" in str(m.get("content")) for m in body["messages"] if m["role"] == "user"):
         # Run code in chat (runcode.py): a program with a bug, the fixed one, then the answer.
