@@ -96,6 +96,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		cores int
 	}
 	var cands []cand
+	old := false                  // a node was left out because its Outpost is too old for this job
 	resting := false              // a node was left out only because a job on it just failed
 	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
@@ -110,7 +111,8 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			resting = true
 			continue
 		}
-		if feature != "" && !hasFeature(n.Hello.Features, feature) {
+		if feature != "" && !hasFeature(n.Hello.Features, feature) || feature == "" && nodeBefore(n.Hello, sinceEmbed) {
+			old = true
 			continue
 		}
 		if feature == "job.decide" && !decideNodeOK(n.Hello, m.Name) { // decide.go: llama.cpp build and RAM
@@ -145,6 +147,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 				what = "run the decision model (it needs llama.cpp b13209 or newer and enough memory)"
 			}
 			return "", errors.New("no online node can " + what + ": it needs llama.cpp and this version of Outpost")
+		}
+		if old {
+			return "", errors.New("the online nodes run an older Outpost that cannot compute embeddings: update them on the Nodes page first")
 		}
 		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings: load any model on a node once, which installs it")
 	}
