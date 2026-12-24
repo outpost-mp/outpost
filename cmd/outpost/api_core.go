@@ -9,7 +9,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -95,7 +97,7 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 		live.End()
 		done <- result{out, err}
 	}()
-	sent := apiSent{sink: sink, args: map[int]*strings.Builder{}}
+	sent := newAPISent(sink)
 	quiet := time.NewTimer(apiOpenAfter)
 	defer quiet.Stop()
 	for {
@@ -130,7 +132,12 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 type apiSent struct {
 	sink        *apiSink
 	text, think strings.Builder
-	args        map[int]*strings.Builder // by tool call
+	args        map[int]*strings.Builder // by the model server's number of the tool call
+	named       map[int]bool             // calls whose name went out: the finished answer has only those
+}
+
+func newAPISent(sink *apiSink) *apiSent {
+	return &apiSent{sink: sink, args: map[int]*strings.Builder{}, named: map[int]bool{}}
 }
 
 func (s *apiSent) forward(ev liveEvent) {
@@ -159,6 +166,7 @@ func (s *apiSent) tool(d *ToolDelta) {
 		s.args[d.Index] = b
 	}
 	b.WriteString(d.Args)
+	s.named[d.Index] = s.named[d.Index] || d.Name != ""
 	s.sink.tool(d, first)
 }
 
@@ -170,7 +178,7 @@ func (s *apiSent) rest(out *InferenceOutput) error {
 	}
 	more, ok := strings.CutPrefix(out.Text, s.text.String())
 	if !ok && len(out.Text) > s.text.Len() {
-		return errors.New("part of the answer was lost on the way because it was read too slowly: ask again")
+		return errAnswerGap
 	}
 	if ok && more != "" {
 		s.delta(more, false)
@@ -178,16 +186,32 @@ func (s *apiSent) rest(out *InferenceOutput) error {
 	if s.sink.tool == nil {
 		return nil
 	}
-	for i, tc := range out.ToolCalls {
-		b := s.args[i]
-		if b == nil {
-			s.tool(&ToolDelta{Index: i, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
-		} else if more, ok := strings.CutPrefix(tc.Function.Arguments, b.String()); ok && more != "" {
-			s.tool(&ToolDelta{Index: i, Args: more})
+	// By order, not by number: a model server may number its calls from 1 or leave gaps, and the finished list has none.
+	next := 0
+	for i := range s.args {
+		next = max(next, i+1)
+	}
+	order := slices.Sorted(maps.Keys(s.named))
+	order = slices.DeleteFunc(order, func(i int) bool { return !s.named[i] })
+	for k, tc := range out.ToolCalls {
+		if k >= len(order) {
+			s.tool(&ToolDelta{Index: next, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
+			next++
+			continue
+		}
+		have := s.args[order[k]].String()
+		more, ok := strings.CutPrefix(tc.Function.Arguments, have)
+		if !ok && len(tc.Function.Arguments) > len(have) {
+			return errAnswerGap
+		}
+		if ok && more != "" {
+			s.tool(&ToolDelta{Index: order[k], Args: more})
 		}
 	}
 	return nil
 }
+
+var errAnswerGap = errors.New("part of the answer was lost on the way: ask again")
 
 // apiCORS answers browser preflights and adds the CORS headers for origins
 // listed in Settings (api_cors_origins). Requests from other origins get no

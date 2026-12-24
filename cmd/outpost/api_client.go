@@ -84,6 +84,7 @@ func (h *apiHold) WriteHeader(code int) {
 	if !h.opened {
 		h.ResponseWriter.WriteHeader(code)
 	} else if code != 200 {
+		requestLogf("%s %s: failed with %d after a long wait; its connection was cut because the answer had already started", h.r.Method, loggedPath(h.r.URL.Path), code)
 		panic(http.ErrAbortHandler) // cuts the connection without a line in the log
 	}
 }

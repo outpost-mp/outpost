@@ -187,6 +187,11 @@ func TestOllamaForClients(t *testing.T) {
 	if spec, err := req.spec(true); err != nil || spec.Messages[1].ToolCallID != "b" || spec.Messages[2].ToolCallID != "a" {
 		t.Errorf("tool results: %v %+v", err, spec.Messages)
 	}
+	req.Messages = []ollamaMsg{{Role: "assistant"}, {Role: "tool", ToolCallID: "x", ToolName: "f"}}
+	json.Unmarshal([]byte(`[{"function":{"name":"f"}}]`), &req.Messages[0].ToolCalls)
+	if spec, _ := req.spec(true); spec.Messages[1].ToolCallID != spec.Messages[0].ToolCalls[0].ID {
+		t.Errorf("a call sent back without its id: %+v", spec.Messages)
+	}
 	show := decode(t, send(m, "POST", "/ollama/api/show", `{"model":"nomic-embed-text-v1.5-q8:latest"}`, clientKey))
 	if caps, _ := show["capabilities"].([]any); len(caps) != 1 || caps[0] != "embedding" {
 		t.Errorf("show: %v", show)
@@ -235,7 +240,7 @@ func TestAPISentRest(t *testing.T) {
 	call := WireToolCall{}
 	call.Function.Name, call.Function.Arguments = "f", `{"a":1}`
 	out := &InferenceOutput{Text: "hello world", Reasoning: "hm", ToolCalls: []WireToolCall{call, call}}
-	s := apiSent{sink: sink, args: map[int]*strings.Builder{}}
+	s := newAPISent(sink)
 	s.delta("hello", false)
 	s.tool(&ToolDelta{Name: "f", Args: `{"a"`})
 	if err := s.rest(out); err != nil {
@@ -244,7 +249,19 @@ func TestAPISentRest(t *testing.T) {
 	if want := []string{"text hello", `tool f{"a"`, "text  world", "tool :1}", `tool f{"a":1}`}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	lost := apiSent{sink: sink, args: map[int]*strings.Builder{}}
+	// Numbered from 1: the finished answer has this call first, and it must not go out again.
+	got = nil
+	odd := newAPISent(sink)
+	odd.delta("hello world", false)
+	odd.tool(&ToolDelta{Index: 1, Name: "f", Args: `{"a":1}`})
+	if err := odd.rest(&InferenceOutput{Text: "hello world", ToolCalls: []WireToolCall{call}}); err != nil || len(got) != 2 {
+		t.Errorf("sent again: %v %q", err, got)
+	}
+	odd.args[1].WriteString("?")
+	if odd.rest(&InferenceOutput{Text: "hello world", ToolCalls: []WireToolCall{call}}) != nil {
+		t.Error("longer than the finished call: nothing to add")
+	}
+	lost := newAPISent(sink)
 	lost.delta("other", false)
 	if lost.rest(out) == nil {
 		t.Error("a part that does not fit must be an error, not a silent gap")

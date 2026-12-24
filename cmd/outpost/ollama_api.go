@@ -143,13 +143,12 @@ func (req *ollamaReq) spec(chat bool) (InferenceSpec, error) {
 			cm.Reasoning = m.Thinking
 		case "system", "user":
 		case "tool":
-			cm.ToolCallID = m.ToolName
-			if i := slices.IndexFunc(open, func(o openCall) bool {
-				if m.ToolCallID != "" {
-					return o.id == m.ToolCallID
-				}
-				return m.ToolName == "" || o.tool == m.ToolName
-			}); i >= 0 {
+			cm.ToolCallID = firstNonEmpty(m.ToolCallID, m.ToolName)
+			i := slices.IndexFunc(open, func(o openCall) bool { return m.ToolCallID != "" && o.id == m.ToolCallID })
+			if i < 0 { // no id, or the client sent the calls back without theirs
+				i = slices.IndexFunc(open, func(o openCall) bool { return m.ToolName == "" || o.tool == m.ToolName })
+			}
+			if i >= 0 {
 				cm.ToolCallID = open[i].id
 				open = slices.Delete(open, i, i+1)
 			}

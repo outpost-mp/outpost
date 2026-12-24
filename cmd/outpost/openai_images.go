@@ -147,10 +147,11 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	hold := newAPIHold(w, r) // several pictures on a slow card can take longer than a client waits in silence
 	w = hold
+	fin := false
 	hold.during(func() {
 		for ctx.Err() == nil {
 			c.gens.mu.Lock()
-			fin := rec.finished()
+			fin = rec.finished()
 			c.gens.mu.Unlock()
 			if fin {
 				return
@@ -161,7 +162,7 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
-	if ctx.Err() != nil {
+	if !fin {
 		c.cancelGen(rec.ID)
 		if r.Context().Err() == nil {
 			oaiError(w, 504, "timeout", "the pictures took too long and were cancelled")
