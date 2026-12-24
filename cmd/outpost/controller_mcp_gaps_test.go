@@ -845,3 +845,22 @@ func TestMCPFirstInstallFails(t *testing.T) {
 		t.Errorf("the value typed the first time: %q, %v", got, err)
 	}
 }
+
+// A connector that is removed while its update is being looked up (the node and the registry are asked, which can
+// take minutes) is answered as gone; the look-up used to crash there.
+func TestMCPLookOfAConnectorRemovedMeanwhile(t *testing.T) {
+	m := newMCPCluster(t)
+	var look mcpLookView
+	m.api(t, "POST", "/api/mcp/look", map[string]any{"text": stubPaste}, 200, &look)
+	var v connectorView
+	m.api(t, "POST", "/api/mcp/install", map[string]any{"draft": look.Draft, "name": "Tracker", "env": map[string]string{"REGION": "eu"}}, 200, &v)
+	m.until(t, "installed", func() bool { return len(m.connByID(v.ID).Tools) == 6 })
+	registry := m.mcp.fetch
+	m.mcp.fetch = func(ctx context.Context, url string, max int64) ([]byte, error) {
+		m.conn.mu.Lock()
+		m.conn.items = slices.DeleteFunc(m.conn.items, func(x *Connector) bool { return x.ID == v.ID })
+		m.conn.mu.Unlock()
+		return registry(ctx, url, max)
+	}
+	m.api(t, "POST", "/api/mcp/look", map[string]any{"connector": v.ID}, 404, nil)
+}

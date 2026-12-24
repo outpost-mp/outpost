@@ -97,7 +97,11 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 
 // startModelWorkLocked resolves a direct model's files on Hugging Face, or
 // downloads a controller-stored model. c.mu must be held.
-func (c *Controller) startModelWorkLocked(m *ModelRec) {
+func (c *Controller) startModelWorkLocked(m *ModelRec) { c.startModelWorkAfterLocked(m, nil) }
+
+// startModelWorkAfterLocked is startModelWorkLocked for a model that was just made direct: first runs as part of the new
+// run, once the run before it has exited and before any later one starts.
+func (c *Controller) startModelWorkAfterLocked(m *ModelRec, first func()) {
 	if m.Storage == "" {
 		m.Storage = "controller"
 	}
@@ -122,6 +126,9 @@ func (c *Controller) startModelWorkLocked(m *ModelRec) {
 		go func() {
 			defer close(run)
 			waitRun(prev)
+			if first != nil {
+				first()
+			}
 			c.resolveModel(ctx, m, known)
 		}()
 		return
@@ -350,19 +357,41 @@ func (c *Controller) unstoreModel(name string, rel *ModelRec) error {
 		m.cancel()
 	}
 	m.Storage = "direct"
-	c.startModelWorkLocked(m) // re-resolve: refreshes sizes and checksums
+	// Re-resolve: refreshes sizes and checksums. The controller's files go first, as part of that run: the download
+	// that was cancelled has closed its file by then, and a download that "Store on controller" starts again waits
+	// for this run, so it never finds its own new files deleted under it.
+	c.startModelWorkAfterLocked(m, func() { c.dropStoredFiles(m) })
 	c.mu.Unlock()
-	go func() {
-		time.Sleep(time.Second) // let a cancelled download close its file
-		dir := filepath.Join(c.modelsStoreDir(), name)
+	return nil
+}
+
+// dropStoredFiles deletes the controller's copy of a model that unstoreModel made direct, and keeps its record. The
+// files are moved aside under the lock that also tells whether the model is still direct and still this one (as
+// handleDeleteModel does), and deleted after it: by their own names they could be the files of a model that was
+// stored again, or removed and added again, since.
+func (c *Controller) dropStoredFiles(m *ModelRec) {
+	dir := filepath.Join(c.modelsStoreDir(), m.Name)
+	trash := dir + modelTrashMark + randHex(4) // loadModels deletes one that a restart left
+	made := false
+	c.mu.Lock()
+	if c.models[m.Name] == m && m.Storage == "direct" {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if !strings.HasPrefix(e.Name(), "model.json") { // and its second copy
+			if strings.HasPrefix(e.Name(), "model.json") { // and its second copy
+				continue
+			}
+			if !made && os.Mkdir(trash, 0o700) == nil {
+				made = true
+			}
+			if !made || os.Rename(filepath.Join(dir, e.Name()), filepath.Join(trash, e.Name())) != nil {
 				os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}
-	}()
-	return nil
+	}
+	c.mu.Unlock()
+	if made {
+		os.RemoveAll(trash)
+	}
 }
 
 // pickReleaseNode chooses where a released model should live: an online node

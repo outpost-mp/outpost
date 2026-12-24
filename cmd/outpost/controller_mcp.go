@@ -969,7 +969,12 @@ func (c *Controller) handleMCPLook(w http.ResponseWriter, r *http.Request) {
 		v.Env = append(v.Env, mcpEnvView{e.Name, e.Value != "" || old != nil && old.Secrets[e.Name] != ""})
 	}
 	if old != nil {
-		v.Name = c.connByID(d.conn).Name
+		x := c.connByID(d.conn)
+		if x == nil { // removed while the node and the registry were asked, which can take minutes
+			bad(404, errors.New(gone("connector")), "")
+			return
+		}
+		v.Name = x.Name
 		if now := old; now.State == mcpReady || now.Previous != nil { // otherwise nothing is installed yet
 			if now.State != mcpReady {
 				now = now.Previous

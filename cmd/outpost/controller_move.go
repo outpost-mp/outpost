@@ -304,6 +304,7 @@ func (c *Controller) dismissMoveNotes() {
 	c.move.mu.Lock()
 	had := len(c.move.notes) > 0
 	c.move.notes = nil
+	c.move.unknown = 0 // the few notices about unknown node keys were read: a node that turns up later is said too
 	if cert != "" {
 		// Only the notice that was on the page: "expires on" dismissed does not hide "expired" later, and the
 		// next certificate is said again.
