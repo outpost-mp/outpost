@@ -13,14 +13,17 @@ on:
 permissions:
   contents: write
 
+# A build that has started finishes, as in ci.yml: with merges to dev minutes apart, each push would otherwise cancel the
+# build before it and no commit would get a release. GitHub keeps one run waiting, the newest push.
 concurrency:
   group: build-branch-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     if: github.ref_name != 'main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 40 # it takes about 11; a stuck run would hold up the builds behind it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
