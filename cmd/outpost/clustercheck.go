@@ -148,6 +148,9 @@ func (c *Controller) checkNode(row *checkRow) {
 		hello = *n.Hello
 	}
 	exec := n != nil && n.ExecEnabled
+	// The built-in node refuses every command it cannot keep out of the controller's files (node.go):
+	// that is how it is meant to be, not a fault of the node.
+	builtinOpen := n != nil && n.Local && !c.nodeConfinesLocked(n)
 	c.mu.Unlock()
 
 	// Instant checks first, so the table fills in at once.
@@ -191,7 +194,7 @@ func (c *Controller) checkNode(row *checkRow) {
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { defer wg.Done(); c.checkModel(row, hb) }()
-	go func() { defer wg.Done(); c.checkCommand(row, exec, hello) }()
+	go func() { defer wg.Done(); c.checkCommand(row, exec, builtinOpen, hello) }()
 	go func() { defer wg.Done(); c.checkPort(row, nc, hello) }()
 	wg.Wait()
 }
@@ -219,9 +222,14 @@ func (c *Controller) checkModel(row *checkRow, hb *Heartbeat) {
 	c.setStep(row, "model", "ok", txt)
 }
 
-func (c *Controller) checkCommand(row *checkRow, exec bool, hello Hello) {
+func (c *Controller) checkCommand(row *checkRow, exec, builtinOpen bool, hello Hello) {
 	if !exec {
 		c.setStep(row, "command", "skip", "commands off")
+		return
+	}
+	if builtinOpen {
+		c.setStep(row, "command", "skip", "built-in node, no sandbox")
+		c.addNote(row, "warn", "the built-in node runs commands only when its sandbox keeps them out of the controller's files (Linux with Landlock, sandbox not off). Tests and builds run on the other nodes.", "")
 		return
 	}
 	c.setStep(row, "command", "running", "")

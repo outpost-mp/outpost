@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestControllerHostFromURL(t *testing.T) {
 	for in, want := range map[string]string{
@@ -29,5 +32,27 @@ func TestBuildNotes(t *testing.T) {
 	}
 	if got := buildNotes(nil, ""); len(got) != 0 {
 		t.Fatalf("empty: %v", got)
+	}
+}
+
+// The built-in node refuses commands when no sandbox keeps them out of the controller's files. The check
+// used to send one anyway and then advised "try Sandbox: basic", which cannot help there.
+func TestClusterCheckSkipsCommandOnOpenBuiltinNode(t *testing.T) {
+	c := &Controller{}
+	local := &NodeRec{ID: "l", Local: true, ExecEnabled: true, Hello: &Hello{OS: "darwin"}}
+	if c.nodeConfinesLocked(local) {
+		t.Fatal("a built-in node without Landlock counts as confined")
+	}
+	row := &checkRow{ID: "l", Name: "built-in", Online: true, Steps: map[string]checkStep{}}
+	c.checkCommand(row, true, true, *local.Hello)
+	if st := row.Steps["command"]; st.State != "skip" || !strings.Contains(st.Text, "built-in") {
+		t.Fatalf("command step = %+v, want a skip that names the built-in node", st)
+	}
+	var notes string
+	for _, n := range row.Notes {
+		notes += n.Text + "\n"
+	}
+	if !strings.Contains(notes, "runs commands only when its sandbox") || strings.Contains(notes, "Sandbox: basic") {
+		t.Fatalf("notes = %q", notes)
 	}
 }
