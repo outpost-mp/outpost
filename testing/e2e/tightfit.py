@@ -96,6 +96,7 @@ async def main():
         await go(pg, "#/chat", "#chat-text")
         await pg.fill("#chat-text", "Say something short."); await pg.click("#chat-send")
         await pg.wait_for_selector(".chat-answer[data-mid] .chat-acts button", timeout=60000); await pg.wait_for_timeout(800)
+        await pg.evaluate("() => { document.body.style.fontFamily = '\"DejaVu Sans\", sans-serif'; }"); await pg.wait_for_timeout(200)  # the wide font of many Linux computers
         assert await pg.evaluate(ROWS, ".chat-answer[data-mid] .chat-acts > *") == 1, "an answer's actions take more than one line"
         await b.close()
         assert not errs, errs
