@@ -19,6 +19,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -137,11 +138,13 @@ func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 
 // ---------- node side ----------
 
-// nodeMail is what the node has reported and the controller has not confirmed yet. Guarded by Node.connMu, which also
-// keeps the numbers in the order in which the messages are written.
+// nodeMail is what the node has reported and the controller has not confirmed yet. Numbers are given out under
+// Node.connMu too, so that they are in the order in which the messages are written. mu is never held while something is
+// written: the reader of the connection needs it, and would otherwise wait for a slow write and hear nothing.
 type nodeMail struct {
+	mu    sync.Mutex
 	keep  bool // the controller of the last welcome confirms reports
-	open  bool // this connection has had its welcome
+	open  bool // this connection has had its welcome (Node.connMu)
 	seq   int64
 	items []mailItem
 	bytes int
@@ -172,6 +175,8 @@ func isMail(typ string, body any) (job string, ok bool) {
 
 // add keeps a report until it is confirmed. When there is too much, output goes first: a job's result has the end of it.
 func (m *nodeMail) add(it mailItem) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.items = append(m.items, it)
 	m.bytes += len(it.b)
 	for _, typ := range []string{"job.output", "job.result"} {
@@ -187,6 +192,8 @@ func (m *nodeMail) add(it mailItem) {
 }
 
 func (m *nodeMail) drop(gone func(mailItem) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.items = slices.DeleteFunc(m.items, func(it mailItem) bool {
 		if !gone(it) {
 			return false
@@ -201,6 +208,8 @@ func (m *nodeMail) drop(gone func(mailItem) bool) {
 
 // finishedJobs are the jobs whose result is waiting here.
 func (m *nodeMail) finishedJobs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var ids []string
 	for _, it := range m.items {
 		if it.typ == "job.result" {
@@ -212,15 +221,11 @@ func (m *nodeMail) finishedJobs() []string {
 
 // mailConfirmed forgets the reports up to number got: the controller has them.
 func (n *Node) mailConfirmed(got int64) {
-	n.connMu.Lock()
-	defer n.connMu.Unlock()
 	n.mail.drop(func(it mailItem) bool { return it.seq <= got })
 }
 
 // dropJobMail forgets the reports of one job, or of all jobs ("") when the controller has given them up.
 func (n *Node) dropJobMail(job string) {
-	n.connMu.Lock()
-	defer n.connMu.Unlock()
 	n.mail.drop(func(it mailItem) bool { return it.job != "" && (job == "" || it.job == job) })
 }
 
@@ -228,8 +233,11 @@ func (n *Node) dropJobMail(job string) {
 func (n *Node) openMail(keep bool) error {
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
+	n.mail.mu.Lock()
 	n.mail.keep, n.mail.open = keep, true
-	for _, it := range n.mail.items {
+	waiting := slices.Clone(n.mail.items)
+	n.mail.mu.Unlock()
+	for _, it := range waiting {
 		if err := writeMoving(n.conn, n.link, it.b); err != nil {
 			return err
 		}
@@ -240,9 +248,26 @@ func (n *Node) openMail(keep bool) error {
 	return nil
 }
 
+// heard is when the other side last gave a sign of life. While a message is being written (writing is held for that long),
+// bytes that leave count as well: whoever reads the connection may be waiting for the writer.
+func (m *movingConn) heard(writing *sync.Mutex) time.Time {
+	in := m.lastIn()
+	if m == nil {
+		return in
+	}
+	if writing.TryLock() {
+		writing.Unlock()
+		return in
+	}
+	if out := time.Unix(0, m.out.Load()); out.After(in) {
+		return out
+	}
+	return in
+}
+
 // watchLink closes a connection on which nothing has arrived for linkDead. The controller speaks every aliveEvery, so
 // that means the link is gone, and waiting for the system to notice can take many minutes.
-func watchLink(ctx context.Context, m *movingConn, close func()) {
+func watchLink(ctx context.Context, m *movingConn, writing *sync.Mutex, close func()) {
 	t := time.NewTicker(linkDead / 10)
 	defer t.Stop()
 	for {
@@ -250,7 +275,7 @@ func watchLink(ctx context.Context, m *movingConn, close func()) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if time.Since(m.lastIn()) > linkDead {
+			if time.Since(m.heard(writing)) > linkDead {
 				close()
 				return
 			}

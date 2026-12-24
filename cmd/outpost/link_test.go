@@ -161,8 +161,8 @@ func (r *mailRig) job(id string) (status string) {
 }
 
 func (r *mailRig) waiting() int {
-	r.n.connMu.Lock()
-	defer r.n.connMu.Unlock()
+	r.n.mail.mu.Lock()
+	defer r.n.mail.mu.Unlock()
 	return len(r.n.mail.items)
 }
 
@@ -296,7 +296,8 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 	old := mailMax
 	mailMax = 100
 	defer func() { mailMax = old }()
-	var m nodeMail
+	n := &Node{}
+	m := &n.mail
 	add := func(seq int64, typ, job string, size int) {
 		m.add(mailItem{seq: seq, typ: typ, job: job, b: make([]byte, size)})
 	}
@@ -326,7 +327,6 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 	if ids := m.finishedJobs(); !reflect.DeepEqual(ids, []string{"c"}) {
 		t.Errorf("finished jobs: %v", ids)
 	}
-	n := &Node{mail: m}
 	n.dropJobMail("nobody")
 	n.mailConfirmed(3)
 	if len(n.mail.items) != 2 {
@@ -626,5 +626,39 @@ func TestLostPoolHelperIsNamed(t *testing.T) {
 	_, e := readChatStream(ctx, ctx, cancel, strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\n"), o, func(bool, string) {}, nil, nil)
 	if e == nil || !isNodeProblem(e) || !strings.Contains(e.Message, errModelStopped) || !strings.Contains(e.Message, "attic") {
 		t.Fatalf("the answer's error: %+v", e)
+	}
+}
+
+// While a big message is being written, the bytes that leave show that the link works: the reader may be waiting for
+// the writer. Otherwise only what arrives counts, because small messages vanish into a dead connection for a long time.
+func TestHeardWhileWriting(t *testing.T) {
+	var mu sync.Mutex
+	m := newMovingConn(nil)
+	old, now := time.Now().Add(-time.Hour), time.Now()
+	m.in.Store(old.UnixNano())
+	m.out.Store(now.UnixNano())
+	if got := m.heard(&mu); !got.Equal(old.Truncate(0)) {
+		t.Errorf("idle: heard at %s", got)
+	}
+	mu.Lock()
+	if got := m.heard(&mu); !got.Equal(now.Truncate(0)) {
+		t.Errorf("writing: heard at %s", got)
+	}
+	mu.Unlock()
+	if !(*movingConn)(nil).heard(&mu).IsZero() {
+		t.Error("a connection that is not watched was heard")
+	}
+
+	// Confirming reports never waits for a write.
+	n := &Node{}
+	n.connMu.Lock()
+	defer n.connMu.Unlock()
+	n.mail.add(mailItem{seq: 1, b: []byte("x")})
+	done := make(chan struct{})
+	go func() { n.mailConfirmed(1); n.dropJobMail("j"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader waits for the writer")
 	}
 }

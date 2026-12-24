@@ -69,7 +69,7 @@ type Node struct {
 	conn        *websocket.Conn
 	connMu      sync.Mutex
 	link        *movingConn    // the network connection below conn (connMu)
-	mail        nodeMail       // reports the controller has not confirmed (connMu; link.go)
+	mail        nodeMail       // reports the controller has not confirmed (link.go)
 	opsNow      map[string]int // operations under way (mu; opBegin)
 	stats       *statSampler
 	updating    bool
@@ -588,7 +588,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	defer n.mcpStopAll("the connection to the controller was lost")
 	n.applySettings(wel.Settings)
 	if wel.Mail {
-		go watchLink(ctx, link, func() {
+		go watchLink(ctx, link, &n.connMu, func() {
 			log.Printf("nothing arrived from the controller for %s; connecting again", linkDead)
 			conn.CloseNow()
 		})

@@ -569,7 +569,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
 	for id, nc := range c.conns {
 		seen := c.lastSeen[id]
-		if in := nc.link.lastIn(); in.After(seen) {
+		if in := nc.link.heard(&nc.mu); in.After(seen) {
 			seen = in // part of a big message on a slow link: the heartbeats wait behind it
 		}
 		if now.Sub(seen) > 3*heartbeatSeconds*time.Second {
