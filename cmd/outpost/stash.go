@@ -440,6 +440,11 @@ func (c *Controller) stashWork(s *Stash) {
 		saved, fresh = time.Now(), nil
 		took = saved.Sub(start)
 	}
+	saveDue := func() { // also while a long file is being indexed: the files before it are ready
+		if len(fresh) > 0 && time.Since(saved) >= stashSaveShare*took {
+			save()
+		}
+	}
 	for {
 		s.mu.Lock()
 		var r *Resource
@@ -470,7 +475,7 @@ func (c *Controller) stashWork(s *Stash) {
 					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
 				}
 			}()
-			return c.stashIndexResource(ctx, s, r)
+			return c.stashIndexResource(ctx, s, r, saveDue)
 		}()
 		cancel()
 		s.mu.Lock()
@@ -485,14 +490,13 @@ func (c *Controller) stashWork(s *Stash) {
 			fresh = append(fresh, r)
 		}
 		s.mu.Unlock()
-		if len(fresh) > 0 && time.Since(saved) >= stashSaveShare*took {
-			save()
-		}
+		saveDue()
 	}
 }
 
 // stashIndexResource reads, cuts and embeds one resource and adds its passages in memory; stashSaveNew writes them.
-func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resource) error {
+// It calls between now and then while it embeds, without a lock held.
+func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resource, between func()) error {
 	data, err := os.ReadFile(filepath.Join(s.dir, "files", r.File))
 	if err != nil {
 		return err
@@ -558,6 +562,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		s.mu.Lock()
 		r.Done = i + len(grp)
 		s.mu.Unlock()
+		between()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

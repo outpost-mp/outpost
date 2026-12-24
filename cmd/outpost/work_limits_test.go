@@ -126,7 +126,7 @@ func TestStashUnsavedIsNotReady(t *testing.T) {
 	s.mu.Lock()
 	x.Status = resIndexing
 	s.mu.Unlock()
-	if err := r.c.stashIndexResource(context.Background(), s, x); err != nil {
+	if err := r.c.stashIndexResource(context.Background(), s, x, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	if x.Status != resIndexing || len(s.idx.ps) != 1 {
@@ -200,5 +200,30 @@ func TestDeletedTaskEndsAtOnce(t *testing.T) {
 	c.runWithTaskModels(ctx, tk)
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("it took %v", d)
+	}
+}
+
+// Files that are done are saved, and so ready, while a long one after them is still being embedded.
+func TestStashSavesDuringALongFile(t *testing.T) {
+	r := newStashRig(t)
+	v := r.create(`{"name":"M"}`)
+	s := r.c.stashGet(v.ID)
+	s.mu.Lock()
+	s.working = true
+	s.mu.Unlock()
+	r.upload(v.ID, "long.txt", strings.Repeat("The pump needs a new seal every spring. ", 3000))
+	calls := 0
+	if err := r.c.stashIndexResource(context.Background(), s, s.Resources[0], func() {
+		calls++
+		if !s.mu.TryLock() {
+			t.Error("called with the lock held")
+			return
+		}
+		s.mu.Unlock()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if calls < 2 {
+		t.Errorf("%d chances to save", calls)
 	}
 }

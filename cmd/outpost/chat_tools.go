@@ -63,7 +63,8 @@ func smallModel(name string) bool { return smallModelRe.MatchString(name) }
 // webStats counts what one answer did, for the note under it.
 type webStats struct {
 	searches, pages int
-	runs            int // run_code calls (chat_run.go)
+	runs            int  // run_code calls (chat_run.go)
+	lost            bool // earlier messages gave way to the tools (chatWithToolset)
 	engine          string
 	problem         string // first thing that went wrong, shown to the user
 	outside         bool   // the answer used text from outside the cluster (a search, a page read, a document from a link)
@@ -142,6 +143,13 @@ func (s *webStats) taint() {
 func (s *webStats) tainted() bool { return s != nil && (s.outside || s.searches+s.pages > 0) }
 
 func (s *webStats) note() string {
+	if s.lost {
+		return joinNotes(s.lookupNote(), historyLostNote)
+	}
+	return s.lookupNote()
+}
+
+func (s *webStats) lookupNote() string {
 	if s.searches == 0 && s.pages == 0 {
 		return s.problemNote()
 	}
@@ -260,7 +268,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			pj.ws.onTaint = ts.cluster.setTainted
 		}
 	}
-	msgs := append([]ChatMessage(nil), fitHistory(hist, (ctxTok-maxOut)*3/2)...)
+	msgs := append([]ChatMessage(nil), fitHistoryIn(hist, (ctxTok-maxOut)*3/2, (ctxTok-maxOut)*3)...)
 	var tools []agentTool
 	rounds := maxChatToolRounds
 	if ts.web {
@@ -334,7 +342,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		for n < ui && msgs[1+n].Role != "user" {
 			n++
 		}
-		msgs, ui = slices.Delete(msgs, 1, 1+n), ui-n
+		msgs, ui, st.lost = slices.Delete(msgs, 1, 1+n), ui-n, true
 	}
 	// One result may take about a third of the budget, so a few of them and the conversation fit.
 	capChars := max(min(chatToolPageCap, ctxTok, budget/3), chatToolKeepMin)

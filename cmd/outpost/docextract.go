@@ -21,6 +21,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -196,6 +197,10 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	if len(text) > maxText {
 		text, info.Cut = strings.ToValidUTF8(text[:maxText], "")+"\n…(cut: the document is longer)", true
 	}
+	if !info.Cut && partCut(info.Kind, data) {
+		text, info.Cut = text+"\n…(cut: the document is longer)", true
+		info.Warning = "This file is very large inside; only its start was read."
+	}
 	info.Words = len(strings.Fields(docMarks.ReplaceAllString(text, "")))
 	return text, info, nil
 }
@@ -273,6 +278,27 @@ func zipPart(zr *zip.Reader, name string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s is missing", name)
+}
+
+// partCut says whether zipPart returned only the start of a part that holds the text of an office file.
+func partCut(kind string, data []byte) bool {
+	var text func(name string) bool
+	switch kind {
+	case "docx":
+		text = func(name string) bool { return name == "word/document.xml" }
+	case "odt", "ods", "odp":
+		text = func(name string) bool { return name == "content.xml" }
+	case "pptx":
+		text = func(name string) bool { return strings.HasPrefix(name, "ppt/slides/") }
+	case "xlsx", "xlsb":
+		text = func(name string) bool { return strings.HasPrefix(name, "xl/worksheets/") }
+	default:
+		return false
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	return err == nil && slices.ContainsFunc(zr.File, func(f *zip.File) bool {
+		return text(f.Name) && f.UncompressedSize64 > maxXMLPartBytes
+	})
 }
 
 func openZip(data []byte, what string) (*zip.Reader, error) {

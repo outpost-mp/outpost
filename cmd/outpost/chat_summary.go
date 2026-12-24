@@ -26,6 +26,9 @@ const (
 // historyLostNote is shown under an answer the model gave without the earlier messages, or a summary of them.
 const historyLostNote = "The model's context is full, so earlier messages were left out of this answer. Loading the model with a bigger context on the Nodes page makes room for them."
 
+// historyShortNote is shown when all earlier messages went along, but long ones not in full.
+const historyShortNote = "Long earlier messages were shortened in the middle to fit the model's context."
+
 const summarySystem = "You summarize the earlier part of a conversation so that it can continue without it. " +
 	"Keep what a reader needs: the user's goals and preferences, facts and numbers given, decisions made, names, " +
 	"file names and code identifiers, and open questions. Write plain notes in under 250 words, with no preamble."
@@ -82,22 +85,22 @@ const recentKept = 5
 // shortenHistory cuts long earlier messages in the middle when fewer than recentKept of them would fit whole. Half an
 // answer still tells the model what the next question is about, and the cut, and with it the summary, then moves only every
 // other turn: a summary costs a slow node as much time as the answer.
-func shortenHistory(hist []ChatMessage, budget int) []ChatMessage {
+func shortenHistory(hist []ChatMessage, budget, most int) []ChatMessage {
 	last := len(hist) - 1
-	most := max(histRoom(hist, budget)/recentKept-16, 200) // characters of one message
+	each := max(histRoom(hist, budget, most)/recentKept-16, 200) // characters of one message
 	size := 0
 	for _, m := range hist[max(1, last-recentKept):last] {
 		size += len(m.Content) + 16
 	}
-	if size <= most*recentKept {
+	if size <= each*recentKept {
 		return hist
 	}
 	out := append([]ChatMessage(nil), hist...)
 	for i := 1; i < last; i++ {
-		if t := out[i].Content; len(t) > most && out[i].own == 0 && out[i].ownAt == 0 {
+		if t := out[i].Content; len(t) > each && out[i].own == 0 && out[i].ownAt == 0 {
 			const gap = "\n[…]\n"
-			head := (most - len(gap)) * 2 / 3
-			out[i].Content = strings.ToValidUTF8(t[:head], "") + gap + strings.ToValidUTF8(t[len(t)-(most-len(gap)-head):], "")
+			head := (each - len(gap)) * 2 / 3
+			out[i].Content = strings.ToValidUTF8(t[:head], "") + gap + strings.ToValidUTF8(t[len(t)-(each-len(gap)-head):], "")
 		}
 	}
 	return out
@@ -108,22 +111,22 @@ func shortenHistory(hist []ChatMessage, budget int) []ChatMessage {
 // fits or no summary could be made.
 // histBudget is the history budget, in characters, of the path that will answer:
 // the tool paths keep half of the context for tool results (chatWithToolset), so
-// the summary must start where that path cuts, not where a plain answer would.
-func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist []ChatMessage, histBudget int) ([]ChatMessage, string) {
+// the summary must start where that path cuts, not where a plain answer would. most is what the whole request may take.
+func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist []ChatMessage, histBudget, most int) ([]ChatMessage, string) {
 	ch := c.getChat(chatID)
-	if ch == nil || len(hist) < 4 {
+	if ch == nil || len(hist) < 4 || fitStart(hist, histBudget, most) <= 1 {
 		return hist, ""
 	}
 	budget := histBudget - summaryReserve
 	whole := hist
-	hist = shortenHistory(hist, budget)
-	start := fitStart(hist, budget)
+	hist = shortenHistory(hist, budget, most-summaryReserve)
+	start := fitStart(hist, budget, most-summaryReserve)
 	if start <= 1 {
-		return hist, ""
+		return hist, historyShortNote
 	}
-	lost := ""
-	if fitStart(hist, histBudget) > 1 {
-		lost = historyLostNote
+	lost := historyLostNote
+	if fitStart(hist, histBudget, most) <= 1 {
+		lost = historyShortNote
 	}
 	if start >= len(hist)-1 && histBudget < 3*summaryReserve { // no room for a summary either
 		return hist, lost
@@ -133,6 +136,11 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 	ch.mu.Lock()
 	sum, count, have := ch.Summary, ch.SumCount, ch.SumKey
 	ch.mu.Unlock()
+	// A long newest message moves the cut forward and the next short one moves it back. The summary made in between covers
+	// more than is cut now, which does no harm; a new one could be made only from the messages, without what older summaries held.
+	if sum != "" && count > len(covered) && 1+count < len(whole) && summaryKey(whole[1:1+count]) == have {
+		key = have
+	}
 	if have != key {
 		prev := ""
 		add := covered
