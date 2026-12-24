@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // temps knows the temporary files this process made before its sweep was over, so that the sweep leaves them alone.
@@ -42,6 +43,32 @@ var (
 	zipTemp       = regexp.MustCompile(`^download(-\d+)?\.zip(\.\d+\.tmp)?$`)
 )
 
+// started is when this process began. The scratch folders, which are not made with CreateTemp, are told from a
+// running controller's own by their age: a leftover was last written before this process began. The controller's lock
+// on its data folder (controller.lock) keeps any other process from writing here meanwhile.
+var started = time.Now()
+
+// freshSlack covers file systems that keep times to the second or two (FAT), and clocks that differ a little: a
+// leftover that young stays until the next start.
+const freshSlack = 3 * time.Second
+
+// mayBeLive says whether d was written since this process began, so it may be in use right now.
+func mayBeLive(d fs.DirEntry) bool {
+	st, err := d.Info()
+	return err != nil || st.ModTime().After(started.Add(-freshSlack))
+}
+
+// leftDir reports whether the folder at rel (slashes, below the data folder) is the scratch folder of work that was cut
+// off: a task's new build output before it replaces the old (artifacts.new), or the clone made while a project is
+// connected to a repository (.connect). Both sit beside a person's files, never among them.
+func leftDir(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) != 3 {
+		return false
+	}
+	return parts[0] == "tasks" && parts[2] == "artifacts.new" || parts[0] == "projects" && parts[2] == ".connect"
+}
+
 // leftTemp reports whether the file at rel (slashes, below the data folder) is such a leftover.
 func leftTemp(rel string) bool {
 	parts := strings.Split(rel, "/")
@@ -58,7 +85,7 @@ func leftTemp(rel string) bool {
 	return false
 }
 
-// SweepTemps removes the temporary files, and the folders of half finished removals, that earlier runs left below dir and returns how many and how large they were.
+// SweepTemps removes the temporary files, the scratch folders, and the folders of half finished removals, that earlier runs left below dir and returns how many and how large they were.
 // skip names folders directly in dir that belong to somebody else.
 func SweepTemps(dir string, skip ...string) (n int, size int64) {
 	// With the separator a data folder that is a link to another disk is followed; the paths stay the ones CreateTemp noted.
@@ -81,6 +108,15 @@ func SweepTemps(dir string, skip ...string) (n int, size int64) {
 				size += treeSize(p)
 				if os.RemoveAll(p) == nil {
 					n++
+				}
+				return filepath.SkipDir
+			}
+			if leftDir(rel) {
+				if !mayBeLive(d) {
+					size += treeSize(p)
+					if os.RemoveAll(p) == nil {
+						n++
+					}
 				}
 				return filepath.SkipDir
 			}

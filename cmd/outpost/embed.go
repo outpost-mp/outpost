@@ -210,18 +210,19 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 		}
 		// One batch at a time on a node, and somebody else's in between: indexing a long document must not hold up
 		// everybody's searches until it is done. A question goes before documents.
-		unlock, err := c.embedTurns.lock(ctx, lineUser(ctx), id, role == "query")
-		if err != nil {
-			return nil, err
-		}
-		if i == 0 {
-			err = c.ensureModelOnNode(ctx, id, m)
-		}
-		var out *EmbedOutput
-		if err == nil {
-			out, err = c.runEmbedJob(ctx, id, m.Name, batch)
-		}
-		unlock()
+		out, err := func() (*EmbedOutput, error) {
+			unlock, err := c.embedTurns.lock(ctx, lineUser(ctx), id, role == "query")
+			if err != nil {
+				return nil, err
+			}
+			defer unlock() // also when the call panics: the handler is recovered, and the node's turns would stay taken for good
+			if i == 0 {
+				if err := c.ensureModelOnNode(ctx, id, m); err != nil {
+					return nil, err
+				}
+			}
+			return c.runEmbedJob(ctx, id, m.Name, batch)
+		}()
 		if err != nil {
 			return nil, err
 		}
