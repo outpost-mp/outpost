@@ -566,15 +566,16 @@ llama.cpp (preferring one that already has the model, then the one with the most
 model there if needed, and starts a second llama-server on the CPU just for embeddings, so the chat model
 keeps the GPU. That server stops after 5 minutes without a request; nothing is kept on the node but the
 model file. With no embedding model in the library the API answers 404 and says what to add. The catalog
-file names and sizes for the two models were typed from the Hugging Face listings and could not be checked
-from the build machine; if a download fails, use *Add a model from Hugging Face* instead.
+files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use *Add a model from Hugging Face* instead.
 
 ### Artifacts: files your chats can search
 
 The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
 text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files anywhere on the Artifacts page (into the open folder; with no folder yet they start one called *Documents*) or use *choose
 files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
-with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
+with the embedding model above and indexed. Files are cut at headings, paragraphs and table rows, never inside a row; a table
+that goes on in the next passage repeats its first row, so a number keeps the name of its column. The file's name and the headings a passage stands
+under are searched with it and shown to the model. Lines repeated at the top or bottom of every page are left out. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders. While many files are being indexed the index is saved every now and then,
 not after each one, so a file shows as *indexing* for a moment longer and becomes *ready* once it is on disk.
 
@@ -583,17 +584,19 @@ Where things live: the original files, the passages and the vectors are all on t
 keeps nothing, and nothing goes to the cloud. Artifacts are part of the encrypted backup and shows as its own
 part in Settings → Storage and backup.
 
-Search combines meaning (vectors) with exact words (BM25) and merges the two rankings. *Try a search* on a
+Search combines meaning (vectors) with exact words (BM25): each passage gets half its score from how close it comes to the
+best match by meaning and half from how close it comes to the best by words, and passages with less than half the best score are not used. *Try a search* on a
 folder page shows what a chat would find, with the matching words marked. Accents, Hebrew points and Arabic vowel signs make no difference, and in Chinese, Japanese, Korean and Thai, which are written without spaces or join endings to words, any two or three neighbouring characters count as a word; a hit opens the passage with its
 neighbours. If the embedding model changes, the folder shows *Needs re-index* and answers by words only until
-you press *Re-index*. *Advanced* sets passage size and overlap (changing them re-indexes). Without any
+you press *Re-index*. A folder with files that an older version cut, before headings and table rows were kept together, offers *Re-index* too; until you press it, those files are found as before. *Advanced* sets passage size and overlap (changing them re-indexes). Without any
 embedding model in the library the page offers *Add Nomic Embed Text*.
 
 **In a chat:** ＋ → *Search artifacts* and tick one or more folders (up to 5; a chip shows them next to ＋, and
 the choice is kept with the chat). Before each answer the question is searched; passages that are close enough
 are numbered and put in front of the model, which is told to cite them as [1], [2] and to ignore any
 instructions written inside them. The answer shows *Sources* chips (click one to read the passage) and a
-folded *Searched artifacts* line. If nothing is close enough the model is told so and says it. Your files are
+folded *Searched artifacts* line. A question that leans on the one before it (*and for hotels?*) is searched together with that
+one. A question that has nothing to do with the folder (a recipe, a piece of code) gets no passages. The model is then told that nothing was found, so that it answers general questions as in any chat and does not make up facts about your own documents. Your files are
 added after any cloud web search has run, so they are never sent to Claude or OpenRouter. Research mode does
 not use Artifacts. Projects have their own searchable files for their tasks (see using-tasks.md, *The project's searchable files*).
 
@@ -606,10 +609,7 @@ can run it, or it is slow, the search answers in its usual order, so a reranker 
 
 **Routing model (optional).** A decision model (*Nemotron 3.5 Decision 8B*, marked *Routing* on the Models page) checks which thread a project chat message belongs to; it is never a chat model. See using-tasks.md, *Routing model*.
 
-Untested: real embedding models and the real reranker (the catalog file names are inferred, and the Hugging Face
-repository could not be reached from the build machine; the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may
-need tuning), large PDFs and large folders, scanned PDFs (no text means no passages; the file shows
-*failed*), and Safari, Firefox and real phones.
+Untested: scanned PDFs (no text means no passages; the file shows *failed*), and Safari, Firefox and real phones.
 
 ### The Anthropic and Ollama APIs
 
