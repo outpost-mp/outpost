@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -489,15 +488,13 @@ func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) apiTokensPath() string { return filepath.Join(c.dataDir, "api_tokens.json") }
 
 func (c *Controller) loadAPITokens() {
-	if b, err := os.ReadFile(c.apiTokensPath()); err == nil {
-		_ = json.Unmarshal(b, &c.apiTokens)
-	}
+	_ = c.loadList("API tokens", c.apiTokensPath(), "Programs that use a token need a new one.", decodeInto(&c.apiTokens))
 }
 
 // saveAPITokensLocked must be called with c.mu held.
 func (c *Controller) saveAPITokensLocked() {
 	b, _ := json.MarshalIndent(c.apiTokens, "", "  ")
-	c.files.write(c.apiTokensPath(), b, 0o600, false) // asyncwrite.go
+	c.files.write(c.apiTokensPath(), b, 0o600, keepNoOld) // asyncwrite.go
 }
 
 func (c *Controller) handleListAPITokens(w http.ResponseWriter, r *http.Request) {

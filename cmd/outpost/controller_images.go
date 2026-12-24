@@ -152,30 +152,19 @@ func (c *Controller) loadGens() {
 		kick: make(chan struct{}, 1), hf: map[string]hfCacheEntry{}, settings: genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}}
 	g.sdRel.locks = map[string]*sync.Mutex{}
 	c.gens = g
-	if b, err := os.ReadFile(filepath.Join(c.genDir(), "settings.json")); err == nil {
-		_ = json.Unmarshal(b, &g.settings)
+	if c.loadList("image settings", filepath.Join(c.genDir(), "settings.json"), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
+		g.settings = genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}
 	}
-	entries, _ := os.ReadDir(c.genDir())
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(c.genDir(), e.Name(), "meta.json"))
-		if err != nil {
-			continue
-		}
-		var rec GenRec
-		if json.Unmarshal(b, &rec) != nil || rec.ID != e.Name() {
-			continue
-		}
+	loadItems(c, "image", c.genDir(), "meta.json", func(r *GenRec) string { return r.ID }, func(_ string, rec *GenRec) {
+		rec.Items = slices.DeleteFunc(rec.Items, func(it *GenItem) bool { return it == nil })
 		for _, it := range rec.Items {
 			// What was running when the controller stopped did not finish; the owner can run it again.
 			if it.Status == "preparing" || it.Status == "running" || it.Status == "queued" {
 				it.Status, it.Error = "failed", "interrupted by a controller restart"
 			}
 		}
-		g.recs[rec.ID] = &rec
-	}
+		g.recs[rec.ID] = rec
+	})
 }
 
 func (c *Controller) saveGenSettingsLocked() {

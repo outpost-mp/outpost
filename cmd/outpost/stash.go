@@ -96,24 +96,7 @@ func (c *Controller) stashDir() string { return filepath.Join(c.dataDir, "stash"
 func (c *Controller) stashAll() map[string]*Stash {
 	c.stash.once.Do(func() {
 		c.stash.m = map[string]*Stash{}
-		ents, _ := os.ReadDir(c.stashDir())
-		for _, e := range ents {
-			if !e.IsDir() || beingRemoved(e.Name()) {
-				continue
-			}
-			dir := filepath.Join(c.stashDir(), e.Name())
-			b, err := os.ReadFile(filepath.Join(dir, "stash.json"))
-			s := &Stash{}
-			if err == nil {
-				err = json.Unmarshal(b, s)
-			}
-			if err == nil && s.ID != e.Name() {
-				err = fmt.Errorf("it belongs to %q", s.ID)
-			}
-			if err != nil {
-				log.Printf("artifacts: the stash in %s is left out, its stash.json cannot be used: %v", dir, explainErr(err))
-				continue
-			}
+		loadItems(c, "Artifacts folder", c.stashDir(), "stash.json", func(s *Stash) string { return s.ID }, func(dir string, s *Stash) {
 			s.dir = dir
 			s.loadIndex()
 			// A restart interrupted indexing: those resources start again with Reindex.
@@ -123,7 +106,7 @@ func (c *Controller) stashAll() map[string]*Stash {
 				}
 			}
 			c.stash.m[s.ID] = s
-		}
+		})
 	})
 	return c.stash.m
 }
@@ -233,7 +216,7 @@ func (s *Stash) saveLocked() error {
 		return nil
 	}
 	b, _ := json.MarshalIndent(s, "", "  ")
-	return writeFileAtomic(filepath.Join(s.dir, "stash.json"), b, 0o600)
+	return writeFileAtomicTwice(filepath.Join(s.dir, "stash.json"), b, 0o600)
 }
 
 // saveIndexLocked writes the passages and their vectors (s.mu held, for reading is enough).

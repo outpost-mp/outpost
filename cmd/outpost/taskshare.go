@@ -61,9 +61,7 @@ func (c *Controller) loadTaskShares() {
 	if c.dataDir == "" {
 		return
 	}
-	if b, err := os.ReadFile(c.taskSharesPath()); err == nil {
-		_ = json.Unmarshal(b, &c.shares)
-	}
+	_ = c.loadList("share links", c.taskSharesPath(), "Links made before no longer work.", decodeInto(&c.shares))
 }
 
 // saveSharesLocked must be called with c.shareMu held.
@@ -72,7 +70,7 @@ func (c *Controller) saveSharesLocked() {
 		return
 	}
 	b, _ := json.MarshalIndent(c.shares, "", "  ")
-	c.files.write(c.taskSharesPath(), b, 0o600, false)
+	c.files.write(c.taskSharesPath(), b, 0o600, keepNoOld)
 }
 
 func shareHash(token string) string {

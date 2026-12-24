@@ -208,6 +208,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Retakes the eight README screenshots (dark, 1280x800 at 2.5x, 3200x2000 files) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
+| `damage.py` | The short damage drill, no browser: every state file of a controller and every file of a node is damaged in turn, and damaged backups are restored onto fresh folders. It runs `testing/damage_drill.py` (see *Damaged data*); about 3 minutes, Linux. Nightly only (`E2E_FULL=1`). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
 Agent mode: the stub Claude answers requests that carry `tools` with a scripted fix (list, read,
@@ -227,7 +228,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`,
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.
@@ -241,6 +242,17 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 `testing/disk_full.py` (by hand, Linux, as root) starts a controller of its own on a 48 MB tmpfs, fills the disk and checks
 that it goes on answering, refuses or keeps what it cannot save, and has lost nothing after space is freed and it is killed;
 about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/disk_full.py /tmp/outpost`.
+
+## Damaged data
+`testing/damage_drill.py` (by hand, Linux; as root it also tries files that cannot be read) fills a controller and a node with one
+of everything, stops them, and then damages one file at a time in a copy: emptied, cut in half, zeroed, one bad block, missing,
+unreadable, and the same to its second copy (`+bak`). After each it starts Outpost and compares. A trial fails when it does not start,
+when anything is missing that the file did not hold, when a loss is not in the notice at the top of the web UI, or when the
+damaged file is gone after the next save. `go build -tags e2e -o /tmp/outpost ./cmd/outpost`, then:
+
+- `python3 testing/damage_drill.py /tmp/outpost` every file of the controller (about 2 minutes)
+- `... --node` the files of a node; `... --backup` whole, cut-off and damaged backups; `... --flips 400` single flipped bits
+- `--folder DIR` keeps the filled folder for the next run, `--files chats` takes only some files, `--seed N --keep` repeats a trial and keeps it
 
 ## A bad network
 `testing/badnet_drill.py` (by hand, Linux, as root, about 2 minutes) runs a controller and seven nodes in network namespaces joined by

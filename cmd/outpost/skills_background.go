@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"log"
 	"math"
 	"net/http"
 	"os"
@@ -147,11 +146,8 @@ func (c *Controller) bgStore() *bgStore {
 	p := filepath.Join(c.dataDir, "skills", "background.json")
 	if !s.loaded || s.path != p { // tests use several data folders
 		s.path, s.edits, s.loaded = p, map[string]bgEdit{}, true
-		if b, err := os.ReadFile(p); err == nil {
-			if err := json.Unmarshal(b, &s.edits); err != nil {
-				log.Printf("background skills: %s could not be read (%v); using the defaults", p, explainErr(err))
-				s.edits = map[string]bgEdit{}
-			}
+		if c.loadList("background skills", p, "They run as they come.", decodeInto(&s.edits)) != nil || s.edits == nil {
+			s.edits = map[string]bgEdit{}
 		}
 	}
 	return s
@@ -192,7 +188,7 @@ func (s *bgStore) set(name, by string, text *string, off *bool, reset bool) (bgE
 		return old, err
 	}
 	b, _ := json.MarshalIndent(s.edits, "", "  ")
-	if err := writeFileAtomic(s.path, b, 0o600); err != nil {
+	if err := writeFileAtomicTwice(s.path, b, 0o600); err != nil {
 		if had {
 			s.edits[name] = old
 		} else {

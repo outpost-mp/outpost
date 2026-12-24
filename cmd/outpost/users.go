@@ -68,17 +68,10 @@ func (c *Controller) loadUsers() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.users = nil
-	if _, err := os.Lstat(c.usersPath()); !errors.Is(err, os.ErrNotExist) {
-		usedBak, err := readWithBackup(c.usersPath(), func(b []byte) error { c.users = nil; return json.Unmarshal(b, &c.users) })
-		if err != nil {
-			c.users = nil
-			return fmt.Errorf("the accounts in %s cannot be read (%w): put the file back from a backup, or move it away to start with the first admin only", c.usersPath(), err)
-		}
-		if usedBak {
-			c.noteRecovered("users.json was damaged: its second copy is used")
-			c.saveUsersLocked()
-		}
+	if err := c.loadItem(func() string { return "the accounts" }, c.usersPath(), decodeList(&c.users)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the accounts in %s cannot be read (%w): put the file back from a backup, or move it and users.json.bak away to start with the first admin only", c.usersPath(), err)
 	}
+	refreshCopy(c.usersPath())
 	if len(c.users) == 0 && c.admin.Hash != "" {
 		c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin, Pw: c.admin, Created: time.Now()}}
 		c.saveUsersLocked()
