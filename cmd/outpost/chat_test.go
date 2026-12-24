@@ -18,6 +18,9 @@ import (
 // fakeInferHold, when set, is called with each request before the fake node answers it, and may give the answer.
 var fakeInferHold atomic.Pointer[func(InferenceSpec) string]
 
+// fakeInferTools, when set, chooses the tools the fake node's answer calls, in place of its "lookup".
+var fakeInferTools atomic.Pointer[func(InferenceSpec) []WireToolCall]
+
 // fakeInferNode connects a websocket "node" that answers inference jobs with
 // streamed output: some reasoning, then the reply "echo: <last user message>".
 // It records the specs it was sent.
@@ -87,6 +90,9 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 				var tc WireToolCall
 				tc.ID, tc.Type, tc.Function.Name, tc.Function.Arguments = "call_1", "function", "lookup", `{"q":"x"}`
 				out.ToolCalls = []WireToolCall{tc}
+				if f := fakeInferTools.Load(); f != nil {
+					out.ToolCalls = (*f)(spec)
+				}
 			}
 			ob, _ := json.Marshal(out)
 			res, _ := json.Marshal(JobResult{JobID: jd.JobID, Status: "succeeded", Output: ob})

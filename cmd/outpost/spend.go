@@ -442,12 +442,8 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 	if len(v.Top) > 20 {
 		v.Top = v.Top[:20]
 	}
-	dim := 31
-	if first, err := time.Parse("2006-01", month); err == nil {
-		dim = first.AddDate(0, 1, -1).Day()
-	}
 	if len(forUser) == 0 || forUser[0] == "" {
-		v.Local = c.localUsage().month(month, dim)
+		v.Local = c.localUsage().month(v.Month, ndays)
 	}
 	return v
 }

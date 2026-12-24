@@ -896,10 +896,8 @@ func (c *Controller) pruneGens() {
 			if total <= limit {
 				break
 			}
-			if !del[r.ID] {
-				del[r.ID] = true
-				total -= dirBytes(filepath.Join(c.genDir(), r.ID))
-			}
+			del[r.ID] = true // those past the age limit are the oldest, so they are counted off first
+			total -= dirBytes(filepath.Join(c.genDir(), r.ID))
 		}
 	}
 	for id := range del {

@@ -64,4 +64,45 @@ Bugs found and fixed:
 - Large whole numbers in an answer of an HTTP API lost their last digits, and a chat was not told when an answer had been cut off.
 - `CMD.EXE /C npx` in upper case was not understood when setting up a program.
 
-Not covered: what is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.
+## Fourth round
+
+The fourth round (December 2026) went through chats, projects and their conversation, tasks (planner, dispatch, fixer, agent mode, review), images, speech and 3D models, files, research and web search, spending, choosing a node, and the clients for Claude and OpenRouter. About 23,400 breaks were tried before the tests were written, of which 49% were noticed, and 23,700 after, of which 70% were. Chats went from 52% to 73%, projects from 49% to 70%, tasks from 46% to 66%, images, speech and 3D models from 40% to 67%, research and web search from 47% to 81%, spending and electricity from 58% to 84%, choosing a node from 44% to 77%, and the cloud clients from 49% to 83%.
+
+- **Chats** (`chat_gaps_test.go`, `chat_parts_gaps_test.go`, `chat_switch_gaps_test.go`, `chat_versions_gaps_test.go`, `chat_run_gaps_test.go`): which model answers and what is unloaded for it, typed commands, attached documents, programs a chat runs, versions, reactions, limits.
+- **Projects** (`projects_gaps_test.go`, `projects_chat_gaps_test.go`): deleting with and without the files, git and GitHub checks, suggested rules, sharing, threads and the coordinator.
+- **Tasks** (`tasks_plan_gaps_test.go`, `tasks_dispatch_gaps_test.go`, `tasks_gaps_test.go`, `tasks_life_gaps_test.go`, `agent_gaps_test.go`, `task_files_gaps_test.go`): plans that are no plan, subtasks that fail or stall, fix rounds, review, risky commands, files outside the project.
+- **Pictures, 3D models and files** (`images_gaps_test.go`, `node_sd_gaps_test.go`, `cad_gaps_test.go`, `files_gaps_test.go`): the line of waiting pictures, restarts, what is removed for space, installing stable-diffusion.cpp.
+- **Research, comparing, electricity, spending, groups, hand-off, web pages, speech** (`research_gaps_test.go`, `misc_gaps_test.go`), **choosing a node** (`routing_gaps_test.go`), **try-outs and drafts** (`small_gaps_test.go`), **cloud clients** (`internal/llm/cloud_gaps_test.go`).
+
+Bugs found and fixed. Privacy and access:
+
+- In a chat, `/ ssh ...` with a space after the slash ran the command without marking its output as text from outside.
+- The free search engine could be sent text of an attached document; it now gets only what the person typed. In research mode the same could happen when the plan was no use.
+- Someone who may only use a shared project could change its instructions from a chat in it. That now takes *Can edit*.
+- Sharing a project that could not be saved still counted until the restart.
+
+Lost or cut without a word:
+
+- Deleting a project with **Keep in archive** ignored a failed move and then deleted those files. Now all files are moved first, moved back when one fails, and nothing is deleted.
+- `groups.json` was saved without the previous copy that loading expects, so a damaged file lost all sidebar groups.
+- A rule that did not fit in full instructions was cut away; it is now refused with a message.
+- The log of a failed GitHub check kept its start, not its end, where the error is.
+- Several texts could be cut in the middle of a letter (search words, hand-off notes, commit and pull request titles, error texts).
+
+Wrong choice or wrong text:
+
+- The model picked by "chosen for" was used up by every answer, also one on a node chosen by hand.
+- After a restart, making room for a chat's model ignored when the others were last used.
+- Keeping a chat warm could load the wrong model on the node that answered last.
+- The paid search helper could miss the newest question in a long chat.
+- A program that ran into its time limit was reported as an unclear failure.
+- A web page whose title ends like a document's file name was read as that kind of document.
+- Old pictures removed for their age still counted toward the size limit, so too many were removed.
+- Updating stable-diffusion.cpp left files of the old build behind.
+- The Usage page mixed two months for local models when asked for a month that does not exist, and two notes about 3D models were wrong.
+
+Known and not fixed: a damaged chat file is skipped without a message, and some limits given in characters count bytes. What the tests showed about planning and approving commands is handled with the task work.
+
+## Not covered
+
+What is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.

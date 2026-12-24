@@ -87,7 +87,10 @@ func (n *Node) installSDRuntime(ri RuntimeInstall) {
 	n.sd.stop()
 	prev := ""
 	if cur := n.currentSD(); cur != nil {
-		prev = filepath.Dir(cur.ServerPath)
+		// The whole folder of that build: the program can be in a folder inside it.
+		if rel, err := filepath.Rel(n.sdDir(), cur.ServerPath); err == nil && filepath.IsLocal(rel) {
+			prev = filepath.Join(n.sdDir(), strings.Split(filepath.ToSlash(rel), "/")[0])
+		}
 	}
 	dest := filepath.Join(n.sdDir(), ri.Build+"-"+ri.Variant)
 	os.RemoveAll(dest)

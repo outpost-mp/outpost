@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type chatCommand struct {
@@ -56,11 +57,18 @@ func commandHelp(u *User) string {
 	return strings.TrimSpace(sb.String())
 }
 
+// splitCommand is the name of a typed command, in lower case and without the "/", and what follows it.
+func splitCommand(text string) (name, rest string) {
+	line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/"))
+	if i := strings.IndexFunc(line, unicode.IsSpace); i >= 0 {
+		line, rest = line[:i], strings.TrimSpace(line[i:])
+	}
+	return strings.ToLower(line), rest
+}
+
 // runCommand runs a typed command as the chat's owner and returns the text to show.
 func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
-	line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/"))
-	name, rest, _ := strings.Cut(line, " ")
-	name, rest = strings.ToLower(name), strings.TrimSpace(rest)
+	name, rest := splitCommand(text)
 	var cmd *chatCommand
 	for i := range chatCommands {
 		if chatCommands[i].Name == name {
@@ -158,7 +166,8 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 // It returns false, doing nothing, when the chat is busy: the check and the mark are one step.
 func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool {
 	text = strings.TrimSpace(text)
-	word := strings.Fields(text)[0]
+	name, _ := splitCommand(text)
+	word := "/" + name // not the first word of the text: "/ ssh" runs ssh too
 	add := func(done bool, msgs ...ChatMsg) {
 		ch.mu.Lock()
 		if done { // in one step with the result, so nothing gets in between
@@ -177,7 +186,7 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		return false
 	}
 	ch.stopAskLocked()
-	if !strings.EqualFold(word, "/load") {
+	if name != "load" {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		ch.Busy, ch.cancel = "answering", cancel
@@ -187,7 +196,7 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		// Deferred: a command that panics must not leave the chat busy for good. What /ssh printed came from another
 		// machine: it stays in the history, so the mark stays with it.
 		defer func() {
-			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: name == "ssh"})
 		}()
 		res = c.runCommand(r.WithContext(ctx), ch, text)
 		return true

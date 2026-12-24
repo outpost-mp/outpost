@@ -15,6 +15,8 @@ import (
 // ledger and the monthly cap. A failure never blocks the chat; the answer carries a note instead.
 const chatSearchTimeout = 2 * time.Minute
 
+const searchConvoMax = 8000 // bytes of the conversation sent to the search helper
+
 const chatSearchSystem = "You are a research helper for another assistant. Use web search to find current, factual information " +
 	"for the user's latest question (use the earlier conversation only for context). Reply with a brief of at most 300 words: " +
 	"key facts, dates and numbers, each followed by its source URL. If the question needs no web lookup, reply with exactly NONE."
@@ -40,14 +42,7 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	if !viaOR && c.anthropicKey() == "" {
 		return "", "Web search skipped: no Claude API key is saved (Settings, API keys)."
 	}
-	var convo strings.Builder
-	for _, m := range hist {
-		if m.Role == "system" {
-			continue
-		}
-		convo.WriteString(m.Role + ": " + searchClip(m.Content, 1500) + "\n\n")
-	}
-	req := llmRequest{System: chatSearchSystem, User: searchClip(convo.String(), 8000), MaxTokens: 1500, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
+	req := llmRequest{System: chatSearchSystem, User: searchConversation(hist), MaxTokens: 1500, Temperature: 0.2, Label: "Chat web search", WebSearch: true}
 	var est float64
 	provider := "claude"
 	if viaOR {
@@ -90,6 +85,23 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	return "Web search results (from a research helper, with sources; cite the URLs when you use them):\n" + text, note
 }
 
+// searchConversation is the end of the conversation, for the search helper: the latest question is always in it,
+// and earlier messages are left out once it gets long.
+func searchConversation(hist []ChatMessage) string {
+	out := ""
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].Role == "system" {
+			continue
+		}
+		s := hist[i].Role + ": " + searchClip(hist[i].Content, 1500) + "\n\n"
+		if out != "" && len(s)+len(out) > searchConvoMax {
+			break
+		}
+		out = s + out
+	}
+	return out
+}
+
 // withSearchBrief puts the brief in front of the newest user message.
 func withSearchBrief(hist []ChatMessage, brief string) []ChatMessage {
 	if brief == "" || len(hist) == 0 {
@@ -107,5 +119,5 @@ func searchClip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }

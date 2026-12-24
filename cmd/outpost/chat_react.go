@@ -7,6 +7,7 @@ package main
 // "Remember" suggestion so the lesson can become a Memory fact.
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -117,6 +118,9 @@ func reactionPrompt(ch *Chat) string {
 	return b.String()
 }
 
+// errInstructionsFull: the rule would have been cut off at the end of the instructions, without a word.
+var errInstructionsFull = errors.New("the instructions are full, so the rule does not fit: shorten them first, or save the rule to memory instead")
+
 // addRuleToInstructions appends a rule to the standing instructions of a chat,
 // or of its project when it is a project conversation (where instructions reach
 // the planner of every task too). It returns where it went.
@@ -124,16 +128,32 @@ func (c *Controller) addRuleToInstructions(ch *Chat, rule string) (string, error
 	rule = "- " + strings.TrimSpace(rule)
 	if p := c.getProject(ch.ProjectID); ch.ProjectID != "" && p != nil {
 		p.mu.Lock()
-		p.Instructions = clipInstructions(strings.TrimSpace(p.Instructions + "\n" + rule))
+		old := p.Instructions
+		text := strings.TrimSpace(old + "\n" + rule)
+		if clipInstructions(text) != text {
+			p.mu.Unlock()
+			return "", errInstructionsFull
+		}
+		p.Instructions = text
 		p.mu.Unlock()
 		if err := p.save(); err != nil {
+			p.mu.Lock()
+			if p.Instructions == text { // the card stays up, so a second press must not add the rule twice
+				p.Instructions = old
+			}
+			p.mu.Unlock()
 			return "", err
 		}
 		c.projectEvent(p, "instructions", "Updated project instructions")
 		return "project instructions", nil
 	}
 	ch.mu.Lock()
-	ch.Instructions = clipChatInstructions(ch.Instructions + "\n" + rule)
+	text := strings.TrimSpace(ch.Instructions + "\n" + rule)
+	if clipChatInstructions(text) != text {
+		ch.mu.Unlock()
+		return "", errInstructionsFull
+	}
+	ch.Instructions = text
 	ch.saveLocked()
 	ch.mu.Unlock()
 	taskLive.changed("chat_" + ch.ID)
