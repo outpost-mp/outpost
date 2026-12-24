@@ -182,7 +182,8 @@ func TestUnloadWaitsForSetup(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("unload did not continue after the setup finished")
 	}
-	time.Sleep(100 * time.Millisecond)
+	waitUntil(t, "the unload message", func() bool { return len(got()) > 0 })
+	time.Sleep(100 * time.Millisecond) // nothing may follow it
 	if msgs := got(); len(msgs) != 1 || msgs[0] != "model.unload" {
 		t.Fatalf("messages after the setup finished: %v", msgs)
 	}

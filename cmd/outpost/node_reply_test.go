@@ -237,7 +237,7 @@ func slowPage(w http.ResponseWriter, r *http.Request) {
 func shortStalls(t *testing.T) {
 	fastWatchdog(t)
 	st, bl, sp, re := watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck
-	watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = 400*time.Millisecond, 400*time.Millisecond, 100*time.Millisecond, 30*time.Millisecond
+	watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = 400*time.Millisecond, time.Second, 100*time.Millisecond, 30*time.Millisecond
 	t.Cleanup(func() {
 		waitWatchdogs(t)
 		watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = st, bl, sp, re
