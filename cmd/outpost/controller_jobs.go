@@ -13,7 +13,7 @@ import (
 // dispatchJob sends a job to a node and records it for the UI. The returned
 // channel receives the result once (or a "lost"/"failed" result if the node
 // disappears).
-func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string) (<-chan *JobResult, error) {
+func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string, item ...string) (<-chan *JobResult, error) {
 	c.mu.Lock()
 	n, ok := c.nodes[nodeID]
 	nc := c.conns[nodeID]
@@ -25,6 +25,9 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 		job.JobID = newID("job")
 	}
 	rec := &JobRec{ID: job.JobID, NodeID: nodeID, NodeName: displayName(n), Kind: job.Kind, Command: command, Status: "dispatched", Created: time.Now()}
+	if len(item) > 0 {
+		rec.item = item[0] // what the job is for, so that deleting it drops this record (forget.go)
+	}
 	c.addJobLocked(rec)
 	ch := make(chan *JobResult, 1)
 	c.waiters[job.JobID] = ch
@@ -75,7 +78,7 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 		job.JobID = newID("job")
 		live.bindJob(job.JobID)
 	}
-	ch, err := c.dispatchJob(nodeID, job, label)
+	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +107,7 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 func (c *Controller) runExecJob(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, label string, timeout time.Duration) (*ExecOutput, string, error) {
 	spec, _ := json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: execNetwork(argv)})
 	job := &JobDispatch{Kind: "exec", TimeoutS: int(timeout.Seconds()), Inputs: inputs, Spec: spec, CacheScope: cacheScopeOf(ctx)}
-	ch, err := c.dispatchJob(nodeID, job, label)
+	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
 	if err != nil {
 		return nil, "", err
 	}

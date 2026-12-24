@@ -27,18 +27,19 @@ KEEPS = [
     (r"ctl/archive/projects/", r"^(aprojname|aprojfile|aprojfilename)$", "the person chose Keep in archive for this project's files"),
     # the audit log is the record of who did what: it names the server, key, connector and account an admin added or
     # removed, and rolls over at 5 MB. It never holds a secret, a chat, a file or a prompt (checked below).
-    (r"ctl/audit\.log(\.1)?$", r"^(sshname|sshuser|apiname|apiurl|connname|connurl|username|username2|tokenname|usertoken|instance)$", "the audit log names what an admin added or removed"),
+    (r"(ctl/audit\.log(\.1)?|GET /api/audit)$", r"^(sshname|sshuser|apiname|apiurl|connname|connurl|username|username2|tokenname|usertoken|instance)$", "the audit log names what an admin added or removed"),
 ]
 # Markers that must never be readable on disk at any time, deleted or not: secrets are stored encrypted or hashed.
 SECRETS = ["sshpw", "apitoken", "connheader", "gittoken", "anthropickey", "ntfytoken", "hftoken", "userpw"]
 
+OWN_JOBS = set()  # ids of the commands this script ran on the node itself
 made = set()      # every marker handed out
 problems = []     # lines for the end
 
 
 def mark(place):
     made.add(place)
-    return TAG + place
+    return TAG + place + "Q"  # the capital ends the name: in a file, the bytes after a marker can be letters too
 
 
 def opener():
@@ -131,7 +132,10 @@ def places_in(data, how=""):
         while at >= 0:
             if name == "plain":
                 m = KIND.match(data, at + len(n))
-                found.setdefault(m.group(0).decode() if m else "?", how + name)
+                place = (m.group(1) or m.group(0)).decode() if m else "?"
+                if place not in made and place.endswith("q") and place[:-1] in made:
+                    place = place[:-1]  # a name the app made lower-case
+                found.setdefault(place, how + name)
             else:
                 found.setdefault("?", how + name)
             at = data.find(n, at + 1)
@@ -204,16 +208,42 @@ def scan_api(op=None, label="admin"):
                   "/api/node-history", "/api/config/export", "/api/background-skills", "/api/sessions"]
     for path in pages:
         b = call(path, op=op, ok=None)
-        b = b if isinstance(b, bytes) else json.dumps(b).encode()
-        got = places_in(b)
+        got = places_in(b if isinstance(b, bytes) else json.dumps(b).encode())
+        for place in got:  # say where in the answer it is
+            got[place] = "at " + (where_in(b, TAG + place) or got[place])
         if got:
             hits[f"{label} GET {path}"] = got
     if op is None:
+        for j in (call("/api/state", ok=None) or {}).get("jobs") or []:  # the newest jobs, each with what it returned
+            if j["id"] in OWN_JOBS:
+                continue  # the commands of step 3: nothing deletes a command an admin ran, a restart does
+            b = call("/api/jobs/" + j["id"], ok=None)
+            got = places_in(json.dumps(b).encode())
+            for place in got:
+                got[place] = "at " + (where_in(b, TAG + place) or got[place])
+            if got:
+                hits[f"admin GET /api/jobs/{j['id']} ({j.get('kind')}: {str(j.get('command'))[:40]})"] = got
         b = call("/api/diagnostics", {"node_logs": True, "tray_logs": True, "prompts": True}, ok=None, timeout=180)
         got = places_in(b if isinstance(b, bytes) else json.dumps(b).encode())
         if got:
             hits["admin POST /api/diagnostics"] = got
     return hits
+
+
+def where_in(o, text, path=""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            got = where_in(k, text, path + "." + str(k)) or where_in(v, text, path + "." + str(k))
+            if got:
+                return got
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            got = where_in(v, text, f"{path}[{i}]")
+            if got:
+                return got
+    elif isinstance(o, str) and text in o:
+        return path
+    return ""
 
 
 def kept(where, place):
@@ -287,7 +317,7 @@ def restart_controller():
 if not os.path.exists(E + "pw.txt"):
     sys.exit("no rig here: run `sh testing/e2e/run.sh up` first and set OUTPOST_E2E_DIR")
 NEEDLES = needles()
-KIND = re.compile(rb"[a-z0-9]+")
+KIND = re.compile(rb"([a-z0-9]+?)Q|[a-z0-9]+")  # the second form: a name that was cut short or made lower-case
 PW = open(E + "pw.txt").read().strip()
 call("/api/login", {"password": PW})
 NODE = json.load(open(E + "node/node.json"))["node_id"]
@@ -328,7 +358,7 @@ call(f"/api/chats/{cid}/edit", {"msg_id": user_msgs[-1]["id"], "text": "Edited t
 wait("the edited answer", lambda: chat_idle(cid), 120)
 call(f"/api/chats/{cid}/meta", {"title": "Title " + mark("chattitle")})
 call(f"/api/chats/{cid}/instructions", {"instructions": "Now mention " + mark("chatinstr2")})
-call(f"/api/chats/{cid}/react", {"msg_id": bot_msgs[0]["id"], "react": "down", "note": "too long " + mark("chatreact")}, ok=None)
+call(f"/api/chats/{cid}/react", {"msg_id": bot_msgs[0]["id"], "react": "\U0001F44E", "note": "too long " + mark("chatreact")})
 branch = call(f"/api/chats/{cid}/branch", {"msg_id": user_msgs[0]["id"]}, ok=None)
 ids["chat"], ids["branch"] = cid, (branch or {}).get("id")
 # a chat that is archived before it is deleted, and one deleted while its answer is still being written
@@ -520,6 +550,7 @@ report("node after the chats and tasks, before anything is deleted", node_hits, 
 def node_job(place, command, timeout_s=60, then=None):
     j = call(f"/api/nodes/{NODE}/jobs", {"command": command, "input_name": mark(place + "name") + ".txt", "input_text": "input " + mark(place + "input"), "collect": "out.txt", "timeout_s": timeout_s})
     jid = j.get("id") or j.get("job_id")
+    OWN_JOBS.add(jid)
     if then:
         then(jid)
     else:

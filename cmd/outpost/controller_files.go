@@ -141,7 +141,7 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 			c.mu.Unlock()
 		}()
 	}
-	ch, err := c.dispatchJob(nodeID, job, label)
+	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
 	if err != nil {
 		return nil, nil, err
 	}

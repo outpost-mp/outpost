@@ -364,7 +364,7 @@ func (c *Controller) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if project != "" {
-		c.projectEvent(c.getProject(project), "memory", "Remembered for this project: "+clip(x.Text, 80))
+		c.projectEvent(c.getProject(project), "memory", "Remembered a fact for this project") // not the fact itself: the project's activity list outlives a memory that is deleted
 	}
 	writeJSON(w, 200, x)
 }
@@ -525,6 +525,6 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	clearCard()
-	log.Printf("memory: remembered %q (%s)", clip(x.Text, 60), source)
+	log.Printf("memory: remembered %s (%s)", x.ID, source) // by id: the log outlives a memory that is deleted
 	writeJSON(w, 200, x)
 }

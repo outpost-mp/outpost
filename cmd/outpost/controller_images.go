@@ -750,7 +750,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
 		return
 	}
-	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60))
+	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60), rec.ID)
 	if err != nil {
 		c.failGenItem(rec, it, gn.ID, err, true)
 		return
@@ -906,6 +906,7 @@ func (c *Controller) deleteGen(id string) {
 	forgetUnsaved(filepath.Join(c.genDir(), id))
 	c.gens.saveMu.Unlock()
 	removeForGood(filepath.Join(c.genDir(), id))
+	c.forgetJobs(id)
 }
 
 // ---------- creating a request ----------

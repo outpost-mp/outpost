@@ -144,6 +144,8 @@ type JobRec struct {
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
 	workspace  string
+	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
+	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
 }
 
 type Controller struct {

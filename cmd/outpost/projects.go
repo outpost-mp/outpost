@@ -533,6 +533,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	refreshCopy(filepath.Join(p.dir, "project.json")) // instructions or a git token that were just removed must not stay readable in the previous copy
 	if instrChanged {
 		c.projectEvent(p, "instructions", "Updated project instructions")
 	}

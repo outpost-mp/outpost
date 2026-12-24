@@ -212,6 +212,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Retakes the eight README screenshots (dark, 1280x800 at 2.5x, 3200x2000 files) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
 | `damage.py` | The short damage drill, no browser: every state file of a controller and every file of a node is damaged in turn, and damaged backups are restored onto fresh folders. It runs `testing/damage_drill.py` (see *Damaged data*); about 3 minutes, Linux. Nightly only (`E2E_FULL=1`). |
+| `gone.py` | Deleted means gone, no browser, about 3 minutes: puts a marker text into every place a person can put data (chats with pictures, documents, edits and instructions, memory, Artifacts, skills, a project with uploads, files, a git token and tasks, saved tasks, groups, an SSH server, an HTTP API, a connector, keys in Settings, a spoken clip, a 3D model when `openscad` is installed, and a second account with all of that), uses it, checks the node after a finished, failed, timed-out and cancelled command and after the node was killed in the middle of one, deletes everything each way the app offers (also a project with Keep in archive, and the account itself), then reads every file of the controller and the node (also inside gzip and zip data, as base64 and UTF-16, and the temporary folders) and everything the app still serves, before and after a controller restart. Fails when a marker is left that is not in its short `KEEPS` list (the audit log's names, an archive the person asked for), when a secret is readable on disk at any time, or when a share link of a deleted task still answers. |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
 Agent mode: the stub Claude answers requests that carry `tools` with a scripted fix (list, read,
@@ -231,7 +232,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`, `gone.py`,
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.

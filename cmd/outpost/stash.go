@@ -451,7 +451,7 @@ func (c *Controller) stashWork(s *Stash) {
 		err := func() (err error) {
 			defer func() { // this runs in a background goroutine: a panic here would stop the whole controller
 				if p := recover(); p != nil {
-					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.Name, p)
+					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.ID, p) // by id: the log outlives a file that is deleted
 					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
 				}
 			}()

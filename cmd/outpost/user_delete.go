@@ -319,6 +319,8 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	c.revokeUserLocked(id)
 	c.saveUsersLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow() // "deleted" is only answered once the sign-ins, tokens and share links are gone from the disk too
+	c.sharesSavedNow()
 	c.audit(r, "user.delete", name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

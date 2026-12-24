@@ -833,6 +833,7 @@ func (c *Controller) deleteTaskNow(t *Task) {
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title
 	c.forgetNotices(t.ID)  // and no notification names it any longer
+	c.forgetJobs(t.ID)     // nor a job record on the Nodes page (forget.go)
 }
 
 const maxTaskTitle = 120

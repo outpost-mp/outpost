@@ -553,6 +553,9 @@ func (c *Controller) finishJobLocked(j *JobRec, status string, e *ErrInfo) {
 		j.Result = &JobResult{JobID: j.ID, Status: status, Error: e, EndedAt: now}
 	}
 	c.notifyWaiterLocked(j)
+	if j.dropped { // what it worked for was deleted meanwhile (forget.go)
+		c.dropJobLocked(j.ID)
+	}
 }
 
 // lastSeenOfLocked is when the node was last connected: this run's value if it

@@ -664,7 +664,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	if pref == chatResearch {
 		timeout = researchTimeout
 	}
-	ctx, cancel := context.WithTimeout(asUser(context.Background(), ch.Owner), timeout)
+	ctx, cancel := context.WithTimeout(forItem(asUser(context.Background(), ch.Owner), ch.ID), timeout)
 	ctx = withLinePlace(ctx, func(ahead int) {
 		ch.mu.Lock()
 		ch.Ahead = ahead
