@@ -91,8 +91,9 @@ func TestModelListsOfferTheLibrary(t *testing.T) {
 	if s := get("/v1/models/" + byNameModel); !strings.Contains(s, byNameModel) {
 		t.Fatalf("one model: %s", s)
 	}
-	for _, p := range []string{"/anthropic/v1/models", "/ollama/api/tags"} {
-		if s := get(p); !strings.Contains(s, byNameModel) || !strings.Contains(s, `"auto"`) || strings.Contains(s, "nomic") {
+	// The Anthropic API has no embeddings; the Ollama one has, and lists their models as Ollama does.
+	for p, embeds := range map[string]bool{"/anthropic/v1/models": false, "/ollama/api/tags": true} {
+		if s := get(p); !strings.Contains(s, byNameModel) || !strings.Contains(s, `"auto"`) || strings.Contains(s, "nomic") != embeds {
 			t.Fatalf("%s: %s", p, s)
 		}
 	}

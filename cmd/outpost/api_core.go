@@ -1,14 +1,19 @@
 package main
 
 // Shared core of the Anthropic Messages and Ollama APIs (anthropic_api.go,
-// ollama_api.go): pick a node like model "auto" (or the node that has the
-// named model), run one inference job and hand the streamed text to the
-// caller. The Responses API uses it too; chat completions (openai_api.go) does the same inline.
+// ollama_api.go) and of the OpenAI ones: pick a node like model "auto" (or the
+// node that has the named model), run one inference job and hand the streamed
+// text to the caller. Errors and signs of life for the client: api_client.go.
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 )
 
 type apiRun struct {
@@ -59,15 +64,23 @@ func (c *Controller) apiModelAlias(m string) string {
 	return m
 }
 
-// infer runs the call on the reserved node; onDelta (may be nil) gets the
-// streamed answer text, and reasoning text with reason=true.
-func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSpec, label string, onDelta func(text string, reason bool)) (*InferenceOutput, error) {
+// apiSink takes a streamed answer. All its functions are called from the goroutine that called apiInfer, so they may
+// write to the client. Only delta is required.
+type apiSink struct {
+	delta func(text string, reason bool) // answer text, or thinking with reason set
+	tool  func(d *ToolDelta, first bool) // a piece of a tool call; first: nothing of this call was sent yet
+	quiet func()                         // time to show the client that the answer is still being worked on
+}
+
+// apiInfer runs the call on the reserved node; sink (nil: not streamed) gets the answer as it is written.
+func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSpec, label string, sink *apiSink) (*InferenceOutput, error) {
 	if spec.Params.MaxTokens <= 0 || spec.Params.MaxTokens > run.ctxTok {
 		spec.Params.MaxTokens = min(4096, run.ctxTok/2)
 	}
-	if onDelta == nil {
+	if sink == nil {
 		return c.runInferenceJob(ctx, run.node, spec, label, chatTimeout)
 	}
+	spec.StreamTools = sink.tool != nil && len(spec.Tools) > 0
 	key := "api_" + randHex(12)
 	live := taskLive.begin(key, "", "API", c.nodeLabel(run.node), false)
 	_, ch, cancel := taskLive.subscribe(key)
@@ -84,11 +97,9 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 		live.End()
 		done <- result{out, err}
 	}()
-	forward := func(ev liveEvent) {
-		if ev.T == "delta" && ev.Text != "" {
-			onDelta(ev.Text, ev.Reason)
-		}
-	}
+	sent := newAPISent(sink)
+	quiet := time.NewTimer(apiOpenAfter)
+	defer quiet.Stop()
 	for {
 		select {
 		case ev, ok := <-ch:
@@ -96,17 +107,111 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 				ch = nil
 				continue
 			}
-			forward(ev)
+			sent.forward(ev)
+		case <-quiet.C:
+			if sink.quiet != nil {
+				sink.quiet()
+			}
+			quiet.Reset(apiQuietMax)
 		case res := <-done:
 			for n := len(ch); ch != nil && n > 0; n-- {
-				forward(<-ch)
+				sent.forward(<-ch)
 			}
-			return res.out, res.err
+			if res.err != nil {
+				return nil, res.err
+			}
+			return res.out, sent.rest(res.out)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 }
+
+// apiSent remembers what of an answer reached the client. The live hub drops a reader that falls too far behind (a
+// slow client on a fast model); the finished answer then has the part that is missing.
+type apiSent struct {
+	sink        *apiSink
+	text, think strings.Builder
+	args        map[int]*strings.Builder // by the model server's number of the tool call
+	named       map[int]bool             // calls whose name went out: the finished answer has only those
+}
+
+func newAPISent(sink *apiSink) *apiSent {
+	return &apiSent{sink: sink, args: map[int]*strings.Builder{}, named: map[int]bool{}}
+}
+
+func (s *apiSent) forward(ev liveEvent) {
+	switch {
+	case ev.T == "tool" && ev.Tool != nil && s.sink.tool != nil:
+		s.tool(ev.Tool)
+	case ev.T == "delta" && ev.Text != "":
+		s.delta(ev.Text, ev.Reason)
+	}
+}
+
+func (s *apiSent) delta(text string, reason bool) {
+	if reason {
+		s.think.WriteString(text)
+	} else {
+		s.text.WriteString(text)
+	}
+	s.sink.delta(text, reason)
+}
+
+func (s *apiSent) tool(d *ToolDelta) {
+	b := s.args[d.Index]
+	first := b == nil
+	if first {
+		b = &strings.Builder{}
+		s.args[d.Index] = b
+	}
+	b.WriteString(d.Args)
+	s.named[d.Index] = s.named[d.Index] || d.Name != ""
+	s.sink.tool(d, first)
+}
+
+// rest sends what the stream left out, or fails when that cannot be told: a client must never take a part of an
+// answer for the whole.
+func (s *apiSent) rest(out *InferenceOutput) error {
+	if more, ok := strings.CutPrefix(out.Reasoning, s.think.String()); ok && more != "" && s.text.Len() == 0 {
+		s.delta(more, true)
+	}
+	more, ok := strings.CutPrefix(out.Text, s.text.String())
+	if !ok && len(out.Text) > s.text.Len() {
+		return errAnswerGap
+	}
+	if ok && more != "" {
+		s.delta(more, false)
+	}
+	if s.sink.tool == nil {
+		return nil
+	}
+	// By order, not by number: a model server may number its calls from 1 or leave gaps, and the finished list has none.
+	next := 0
+	for i := range s.args {
+		next = max(next, i+1)
+	}
+	order := slices.Sorted(maps.Keys(s.named))
+	order = slices.DeleteFunc(order, func(i int) bool { return !s.named[i] })
+	for k, tc := range out.ToolCalls {
+		if k >= len(order) {
+			s.tool(&ToolDelta{Index: next, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
+			next++
+			continue
+		}
+		have := s.args[order[k]].String()
+		more, ok := strings.CutPrefix(tc.Function.Arguments, have)
+		if !ok && len(tc.Function.Arguments) > len(have) {
+			return errAnswerGap
+		}
+		if ok && more != "" {
+			s.tool(&ToolDelta{Index: order[k], Args: more})
+		}
+	}
+	return nil
+}
+
+var errAnswerGap = errors.New("part of the answer was lost on the way: ask again")
 
 // apiCORS answers browser preflights and adds the CORS headers for origins
 // listed in Settings (api_cors_origins). Requests from other origins get no
@@ -116,7 +221,7 @@ func (c *Controller) apiCORS(h http.HandlerFunc) http.HandlerFunc {
 		if o := r.Header.Get("Origin"); o != "" && c.corsAllowed(o) {
 			w.Header().Set("Access-Control-Allow-Origin", o)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key, Anthropic-Version, Anthropic-Beta, Anthropic-Dangerous-Direct-Browser-Access")
+			w.Header().Set("Access-Control-Allow-Headers", apiCORSHeaders(r))
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -128,6 +233,21 @@ func (c *Controller) apiCORS(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// apiCORSHeaders lists the headers a page may send: the ones every client needs, and what the official libraries add
+// about themselves (X-Stainless-Lang and so on), which change from version to version.
+func apiCORSHeaders(r *http.Request) string {
+	out := "Authorization, Content-Type, X-Api-Key, Anthropic-Version, Anthropic-Beta, Anthropic-Dangerous-Direct-Browser-Access"
+	for _, h := range strings.Split(clip(r.Header.Get("Access-Control-Request-Headers"), 2000), ",") {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if strings.HasPrefix(h, "x-stainless-") || strings.HasPrefix(h, "openai-") || strings.HasPrefix(h, "anthropic-") {
+			if strings.Trim(h, "abcdefghijklmnopqrstuvwxyz0123456789-") == "" {
+				out += ", " + h
+			}
+		}
+	}
+	return out
+}
+
 func (c *Controller) corsAllowed(origin string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -137,6 +257,21 @@ func (c *Controller) corsAllowed(origin string) bool {
 		}
 	}
 	return false
+}
+
+// apiCutCalls drops the tool calls that an answer cut at its length limit left unfinished: their arguments are not
+// JSON, and a client would run the tool with whatever could be read of them.
+func apiCutCalls(out *InferenceOutput) {
+	if out.FinishReason != "length" {
+		return
+	}
+	var whole []WireToolCall
+	for _, tc := range out.ToolCalls {
+		if json.Valid([]byte(tc.Function.Arguments)) {
+			whole = append(whole, tc)
+		}
+	}
+	out.ToolCalls = whole
 }
 
 // normCORSOrigins keeps http(s) origins only, without paths, at most 20.

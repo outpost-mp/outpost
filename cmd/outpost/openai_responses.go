@@ -403,23 +403,6 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
 		}
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r))
-	if err != nil {
-		if r.Context().Err() == nil {
-			typ := "server_error"
-			if code == 404 {
-				typ = "invalid_request_error" // a model name that is not loaded: not worth a retry
-			}
-			oaiError(w, code, typ, err.Error())
-		}
-		return
-	}
-	defer run.release()
-	// Agent tools such as Codex send no max_output_tokens and treat an answer cut at the limit as a failed
-	// turn, so the default here is half the context rather than the 4096 the other APIs use.
-	if spec.Params.MaxTokens <= 0 {
-		spec.Params.MaxTokens = max(run.ctxTok/2, 1024)
-	}
 	rawTools, rawChoice := json.RawMessage(`[]`), json.RawMessage(`"auto"`)
 	if len(req.Tools) > 0 {
 		rawTools, _ = json.Marshal(req.Tools)
@@ -428,8 +411,9 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 		rawChoice = req.ToolChoice
 	}
 	created := time.Now().Unix()
+	model := firstNonEmpty(strings.TrimSpace(req.Model), "auto")
 	resp := func(status string, output []map[string]any, out *InferenceOutput) map[string]any {
-		m := map[string]any{"id": id, "object": "response", "created_at": created, "status": status, "model": run.model, "output": output,
+		m := map[string]any{"id": id, "object": "response", "created_at": created, "status": status, "model": model, "output": output,
 			"previous_response_id": nilIfEmpty(req.PreviousResponseID), "instructions": nilIfEmpty(req.Instructions), "error": nil,
 			"incomplete_details": nil, "parallel_tool_calls": true, "tool_choice": rawChoice, "tools": rawTools, "store": req.Store == nil || *req.Store}
 		if out != nil {
@@ -450,36 +434,73 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 		}
 		return m
 	}
+	hold := newAPIHold(w, r)
+	var st *apiStream
+	seq := 0
+	event := func(name string, v map[string]any) {
+		st.begin() // first, for its opening events have the first numbers
+		v["type"], v["sequence_number"] = name, seq
+		seq++
+		b, _ := json.Marshal(v)
+		st.printf("event: %s\ndata: %s\n\n", name, b)
+		st.flush()
+	}
+	inProgress := func() {
+		event("response.in_progress", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
+	}
+	if req.Stream {
+		st = hold.streamed("text/event-stream")
+		st.open = func() {
+			event("response.created", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
+			inProgress()
+		}
+		st.fill = inProgress // again: Codex's 5 minute idle timer only counts events, not comments
+	}
+	fail := func(status int, e map[string]any) {
+		if r.Context().Err() != nil {
+			return
+		}
+		if st == nil || !st.ready {
+			writeJSON(hold, status, map[string]any{"error": e})
+			return
+		}
+		code := e["code"]
+		if code == nil && status == http.StatusBadRequest {
+			code = "invalid_prompt"
+		} else if code == nil {
+			code = "server_error"
+		}
+		failed := resp("failed", []map[string]any{}, nil)
+		failed["error"] = map[string]any{"code": code, "message": e["message"]}
+		event("response.failed", map[string]any{"response": failed})
+	}
+	var run *apiRun
+	var code int
+	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r)) })
+	if err != nil {
+		fail(code, oaiModelErr(code, err))
+		return
+	}
+	defer run.release()
+	model = run.model
+	// Agent tools such as Codex send no max_output_tokens and treat an answer cut at the limit as a failed
+	// turn, so the default here is half the context rather than the 4096 the other APIs use.
+	if spec.Params.MaxTokens <= 0 {
+		spec.Params.MaxTokens = max(run.ctxTok/2, 1024)
+	}
 	if !req.Stream {
-		out, err := c.apiInfer(r.Context(), run, spec, "API: responses", nil)
+		var out *InferenceOutput
+		hold.during(func() { out, err = c.apiInfer(r.Context(), run, spec, "API: responses", nil) })
 		if err != nil {
-			if r.Context().Err() == nil {
-				oaiError(w, 502, "server_error", err.Error())
-			}
+			f := apiFaultOf(err)
+			fail(f.status, f.openAI())
 			return
 		}
 		respFinish(out)
 		keep(out)
-		writeJSON(w, 200, resp("completed", respOutput(out, names), out))
+		writeJSON(hold, 200, resp("completed", respOutput(out, names), out))
 		return
 	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		oaiError(w, 500, "server_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	seq := 0
-	event := func(name string, v map[string]any) {
-		v["type"], v["sequence_number"] = name, seq
-		seq++
-		b, _ := json.Marshal(v)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b)
-		fl.Flush()
-	}
-	event("response.created", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
-	event("response.in_progress", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
 	var output []map[string]any
 	// Thinking goes out as a reasoning summary: the client shows progress, and its idle timer (Codex: 5 minutes
 	// without an event) does not run out while a slow node thinks. The text is never sent back to the model.
@@ -507,7 +528,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			"part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}}})
 		textOpen = true
 	}
-	out, err := c.apiInfer(r.Context(), run, spec, "API: responses", func(t string, reason bool) {
+	out, err := c.apiInfer(r.Context(), run, spec, "API: responses", &apiSink{quiet: st.quiet, delta: func(t string, reason bool) {
 		if reason {
 			if textOpen {
 				return
@@ -528,22 +549,14 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 		}
 		text.WriteString(t)
 		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "delta": t})
-	})
+	}})
 	if err != nil {
-		if r.Context().Err() == nil {
-			failed := resp("failed", []map[string]any{}, nil)
-			failed["error"] = map[string]string{"code": "server_error", "message": err.Error()}
-			event("response.failed", map[string]any{"response": failed})
-		}
+		f := apiFaultOf(err)
+		fail(f.status, f.openAI())
 		return
 	}
 	closeReasoning()
 	respFinish(out)
-	if !textOpen && out.Text != "" { // a node that answers in one piece
-		openText()
-		text.WriteString(out.Text)
-		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "delta": out.Text})
-	}
 	if textOpen {
 		full := text.String()
 		event("response.output_text.done", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "text": full})
