@@ -156,6 +156,38 @@ func TestARepeatingChatAnswerIsStopped(t *testing.T) {
 	}
 }
 
+func TestRepeatsInACodeBlockGetMoreRoom(t *testing.T) {
+	old := repeatEvery
+	repeatEvery = 5 * time.Millisecond
+	defer func() { repeatEvery = old }()
+	for name, tc := range map[string]struct {
+		text string
+		stop bool
+	}{
+		"a matrix in a block": {"```\n" + strings.Repeat("0, 0, 0,\n", 900), false},
+		"after the block":     {"```\nx\n```\n" + strings.Repeat("0, 0, 0,\n", 900), true},
+		"for ever in a block": {"```\n" + strings.Repeat("0, 0, 0,\n", 4000), true},
+	} {
+		live := taskLive.begin(newID("t"), "", "t", "n", false)
+		_, err := withChatRepeatStop(func(ctx context.Context, _ InferenceSpec) (*InferenceOutput, error) {
+			live.with(func(_ *liveTask, lc *liveCall) { lc.abuf = []byte(tc.text) })
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+				return nil, errRequeue
+			}
+		}, live)(context.Background(), InferenceSpec{})
+		live.End()
+		if (err == nil) != tc.stop {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if think, rest := splitClosedThink("<<<FILE a.txt>>>\nx\n</think>\ny\n<<<END>>>"); think != "" || !strings.HasPrefix(rest, "<<<FILE") {
+		t.Errorf("a file was taken for thinking: %q", think)
+	}
+}
+
 func TestABlankAnswerSaysWhy(t *testing.T) {
 	c := chatController(t)
 	var out atomic.Pointer[InferenceOutput]

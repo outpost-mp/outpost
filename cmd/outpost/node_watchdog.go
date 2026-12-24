@@ -85,7 +85,8 @@ func (d *watchdog) err() *ErrInfo {
 	return errf("model_hung", true, "llama-server stopped answering, so it is being restarted and the work goes to another node")
 }
 
-func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc) *watchdog {
+// startWatchdog watches one request; tools says that it may be answered with a tool call, which some servers send in one piece.
+func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc, tools bool) *watchdog {
 	d := &watchdog{}
 	d.alive(false)
 	l.mu.Lock()
@@ -95,8 +96,10 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc)
 		t := time.NewTicker(watchdogTick)
 		defer t.Stop()
 		strikes := 0
-		var blocked, moved time.Time
+		var moved time.Time
 		sign := ""
+		var probe *slotsProbe // the one open question to /slots, asked again only once it is answered
+		defer func() { probe.stop() }()
 		trip := func(why string) {
 			d.tripped.Store(true)
 			log.Printf("watchdog: %s; restarting llama-server", why)
@@ -113,7 +116,9 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc)
 			case <-t.C:
 			}
 			if d.silent() < watchdogQuiet {
-				strikes, blocked, moved, sign = 0, time.Time{}, time.Time{}, ""
+				strikes, moved, sign = 0, time.Time{}, ""
+				probe.stop()
+				probe = nil
 				continue
 			}
 			if !l.healthy() {
@@ -124,25 +129,27 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc)
 				continue
 			}
 			strikes = 0
-			state, now := l.slotsNow(ctx)
-			if ctx.Err() != nil {
-				continue // ended meanwhile: the case above
-			}
-			if state == slotsBlocked {
-				if blocked.IsZero() {
-					blocked = time.Now()
-				} else if time.Since(blocked) >= watchdogBlocked {
-					trip(fmt.Sprintf("no output for %s, and the thread that runs the model has not answered for %s", d.silent().Round(time.Second), agoWords(watchdogBlocked)))
-					return
-				}
+			if probe == nil {
+				probe = l.askSlots(ctx)
 				continue
 			}
-			blocked = time.Time{}
+			state, now, answered := probe.answer()
+			if !answered || ctx.Err() != nil {
+				continue
+			}
+			probe = nil
+			if state == slotsBlocked {
+				trip(fmt.Sprintf("no output for %s, and the thread that runs the model has not answered for %s", d.silent().Round(time.Second), agoWords(watchdogBlocked)))
+				return
+			}
 			if now != sign { // it is writing something it does not send yet (some tool calls come in one piece)
 				sign, moved = now, time.Now()
 			}
 			limit := watchdogStall
 			if state == slotsUnknown {
+				if tools {
+					continue // it may be writing a long tool call, and nothing can tell: the job's own time limit ends it
+				}
 				limit *= 2
 			}
 			if d.wrote.Load() && d.silent() >= limit && (state == slotsUnknown || time.Since(moved) >= limit-watchdogQuiet) {
@@ -165,7 +172,8 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 	go func() {
 		defer l.rechecking.Store(false)
 		dead := 0
-		start := time.Now()
+		probe := l.askSlots(context.Background())
+		defer probe.stop()
 		for {
 			l.mu.Lock()
 			same := l.cmd == cmd
@@ -181,10 +189,11 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 				}
 			} else {
 				dead = 0
-				if state, _ := l.slotsNow(context.Background()); state != slotsBlocked {
+				state, _, answered := probe.answer()
+				if answered && state != slotsBlocked {
 					return // it answers: the stopped request is off its hands
 				}
-				if time.Since(start) >= watchdogBlocked {
+				if answered {
 					log.Printf("watchdog: the thread that runs the model has not answered for %s after a stopped request; restarting llama-server", agoWords(watchdogBlocked))
 					l.killHungCmd(cmd)
 					return
@@ -212,9 +221,45 @@ const (
 	slotsAnswer
 )
 
+// slotsProbe is one question to /slots that is still open or just answered. llama-server answers between two batches, and one
+// batch of a prompt can take minutes on a slow node: many short questions could all fall inside batches and make a healthy
+// server look stuck, so one question waits for the whole time (watchdogBlocked).
+type slotsProbe struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	state  int
+	sign   string
+}
+
+func (l *llamaMgr) askSlots(ctx context.Context) *slotsProbe {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &slotsProbe{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer cancel()
+		p.state, p.sign = l.slotsNow(ctx)
+		close(p.done)
+	}()
+	return p
+}
+
+func (p *slotsProbe) answer() (state int, sign string, ok bool) {
+	select {
+	case <-p.done:
+		return p.state, p.sign, true
+	default:
+		return 0, "", false
+	}
+}
+
+func (p *slotsProbe) stop() {
+	if p != nil {
+		p.cancel()
+	}
+}
+
 // slotsNow asks llama-server what its slots are doing. sign changes whenever any of them reads or writes something.
 func (l *llamaMgr) slotsNow(ctx context.Context) (state int, sign string) {
-	ctx, cancel := context.WithTimeout(ctx, watchdogProbe)
+	ctx, cancel := context.WithTimeout(ctx, watchdogBlocked)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", l.baseURL()+"/slots", nil)
 	if err != nil {
@@ -282,10 +327,14 @@ func (l *llamaMgr) killHungCmd(cmd *exec.Cmd) {
 }
 
 // watchStall ends a request to a server Outpost does not run itself (an attached one, or vLLM) that wrote the start of an
-// answer and then nothing for watchdogStall. There is no second question to ask such a server, so nothing else is done.
-func watchStall(ctx context.Context, cancel context.CancelFunc) *quietClock {
+// answer and then nothing for watchdogStall. There is no second question to ask such a server, so nothing else is done, and
+// a request with tools is left to the job's time limit: some servers send a tool call only once all of it is written.
+func watchStall(ctx context.Context, cancel context.CancelFunc, tools bool) *quietClock {
 	d := &quietClock{}
 	d.alive(false)
+	if tools {
+		return d
+	}
 	go func() {
 		t := time.NewTicker(watchdogTick)
 		defer t.Stop()

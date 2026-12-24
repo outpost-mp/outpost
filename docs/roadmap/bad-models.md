@@ -10,9 +10,9 @@ A stand-in model server gave answers in 52 broken ways to chats, project chats, 
 | --- | --- | --- |
 | Never stops writing, whatever the length limit | Ran until the 15 minute limit, or filled the chat with megabytes on one line | Cut off at the limit (a little slack; 8 MB at most) |
 | Repeats itself | Chats: ran to the length limit, and the thinking too | Stopped after 5,000 repeated characters with a note, as in tasks |
-| Stops halfway but keeps the connection open | Held the node for 15 minutes | Ended after 5 minutes without a word (10 when the server cannot say what it is doing) |
+| Stops halfway but keeps the connection open | Held the node for 15 minutes | Ended after 5 minutes without a word (10 when the server cannot say what it is doing, and not at all when it may be writing a tool call unseen) |
 | Freezes, and the person presses Stop | Nobody checked the server, so the next person hung too | Checked at once and restarted |
-| Health check answers, model thread stuck | Never noticed: only the health check was asked, and newer servers send "still here" lines that counted as output | `/slots` is asked too; restarted after 10 minutes |
+| Health check answers, model thread stuck | Never noticed: only the health check was asked, and newer servers send "still here" lines that counted as output | `/slots` is asked too; restarted when one question stays open for 10 minutes |
 | Crashes or fails at once | The node was always the free one, so it took and failed all API calls until its next report (22 of 40 in the test) | It gets nothing new for 5 s |
 | Fails or is stopped halfway | The text written so far was thrown away | Kept in the chat, copied with Copy, and part of the next turn |
 | Only thinks, or only asks for tools | A blank answer, saved as a good one | A message that says which it was |

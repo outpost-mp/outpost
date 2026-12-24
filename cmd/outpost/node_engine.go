@@ -519,7 +519,7 @@ func engineChat(outer context.Context, cfg *engineConfig, key, model string, spe
 		}
 		return nil, refusedErr(cfg.Label, resp.Status, resp.StatusCode, msg)
 	}
-	quiet := watchStall(ctx, cancelReq)
+	quiet := watchStall(ctx, cancelReq, len(spec.Tools) > 0)
 	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, maxTokens: spec.Params.MaxTokens, start: start, alive: quiet.alive,
 		hung: func() *ErrInfo {
 			if quiet.stalled.Load() {

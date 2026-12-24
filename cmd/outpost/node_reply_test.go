@@ -225,6 +225,15 @@ func noAnswerPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// slowPage answers /slots as a server on a slow node does: only once the batch it is reading is done.
+func slowPage(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+	case <-time.After(250 * time.Millisecond): // well over watchdogProbe, under watchdogBlocked
+		io.WriteString(w, `[]`)
+	}
+}
+
 func shortStalls(t *testing.T) {
 	fastWatchdog(t)
 	st, bl, sp, re := watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck
@@ -257,6 +266,7 @@ func TestAStuckModelIsNoticed(t *testing.T) {
 		}, "inference_unavailable", false},
 		"nothing can tell":                    {true, okPage, "inference_unavailable", false},
 		"it reads a long prompt":              {false, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `[]`) }, "", false},
+		"it reads one batch for a long time":  {false, slowPage, "", false},
 		"it writes what it does not send yet": {true, slotsSay(`[{"id_task":1,"next_token":[{"n_decoded":%d}]}]`, &n), "", false},
 		"the same, older build":               {true, slotsSay(`[{"id_task":1,"next_token":{"n_decoded":%d}}]`, &n), "", false},
 	} {
@@ -286,6 +296,7 @@ func TestAFrozenServerIsRestartedAfterStop(t *testing.T) {
 		"frozen": {deadPage, okPage, true},
 		"stuck":  {okPage, noAnswerPage, true},
 		"fine":   {okPage, okPage, false},
+		"slow":   {okPage, slowPage, false},
 	} {
 		l := idleTestMgr("m", nil)
 		l.cmd = exec.Command("true") // never started: only its identity counts
@@ -310,5 +321,13 @@ func TestAnAttachedServerThatStopsHalfwayIsGivenUp(t *testing.T) {
 		InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, false, func(bool, string) {}, nil, nil)
 	if out != nil || e == nil || !isNodeProblem(e) || !strings.Contains(e.Message, "stopped writing") {
 		t.Errorf("%+v, %+v", out, e)
+	}
+	// With tools it may be writing a long call that it sends in one piece.
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	out, e = engineChat(ctx, &engineConfig{URL: fmt.Sprintf("http://127.0.0.1:%d", port), Label: "vLLM"}, "", "m",
+		InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Tools: toolDefs([]agentTool{{Name: "x"}})}, false, func(bool, string) {}, nil, nil)
+	if ctx.Err() == nil || e != nil && strings.Contains(e.Message, "stopped writing") {
+		t.Errorf("with tools: %+v, %+v", out, e)
 	}
 }

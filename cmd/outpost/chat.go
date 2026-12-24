@@ -1156,7 +1156,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		call := withPartial(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			return c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
 		}, live, &partial)
-		out, err := withRepeatStop(call, live)(ctx, spec)
+		out, err := withChatRepeatStop(call, live)(ctx, spec)
 		if err == nil {
 			partial = ""
 		}

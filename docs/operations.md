@@ -415,7 +415,7 @@ is skipped.
 for 3 minutes and llama-server's health check then fails twice, the call is stopped, llama-server is
 restarted, and the subtask goes back in the queue for another node. A model that is merely slow (a long
 prompt on a CPU) keeps answering its health check and is left alone. Two more cases end sooner than the time limit: an answer
-that stops halfway and brings no new word for 5 minutes is ended (the server stays up), and a llama-server whose health
+that stops halfway and brings no new word for 5 minutes is ended (the server stays up; a server that cannot say whether it still works gets 10, and requests that offer tools are then left alone), and a llama-server whose health
 check still answers while the part that runs the model has been stuck for 10 minutes is restarted. When someone presses
 **Stop** on an answer that had gone quiet, the node checks its server right away and restarts it if it is frozen, so the next
 person does not run into it. An answer that ignores its length limit is cut off there.

@@ -93,10 +93,10 @@ func (t *thinkSplitter) end() (think, text string) {
 }
 
 // splitClosedThink takes thinking off an answer that has only the closing tag, on a line of its own: templates that
-// open the thinking for the model leave it like that.
+// open the thinking for the model leave it like that. Not inside a code block or after a task's file: there it is content.
 func splitClosedThink(text string) (think, rest string) {
 	i := strings.Index(text, thinkCloseTag)
-	if i < 0 || strings.Contains(text[:i], thinkOpenTag) || strings.Count(text[:i], "```")%2 != 0 {
+	if i < 0 || strings.Contains(text[:i], thinkOpenTag) || strings.Count(text[:i], "```")%2 != 0 || strings.Contains(text[:i], "<<<FILE ") {
 		return "", text
 	}
 	if before := strings.TrimRight(text[:i], " \t"); before != "" && !strings.HasSuffix(before, "\n") {

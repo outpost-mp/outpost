@@ -225,7 +225,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 		clipForContext(msgs, max((ctxTok-maxOut)*3-len(researchReportSystem)-500, 2000), 0)
 		live := taskLive.begin(st.liveKey, "", "Research", name, false)
 		defer live.End()
-		out, err := withRepeatStop(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		out, err := withChatRepeatStop(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			return c.runInferenceJobLive(ctx, node, spec, "Research: report", chatTimeout, live)
 		}, live)(ctx, InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}})
 		if err != nil {

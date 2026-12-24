@@ -1297,7 +1297,7 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	outer := ctx
 	ctx, cancelReq := context.WithCancel(ctx)
 	defer cancelReq()
-	dog := l.startWatchdog(ctx, cancelReq)
+	dog := l.startWatchdog(ctx, cancelReq, len(spec.Tools) > 0)
 	req, err := http.NewRequestWithContext(ctx, "POST", l.baseURL()+"/v1/chat/completions", bytes.NewReader(b))
 	if err != nil {
 		return nil, errf("bad_request", false, "%v", err)
