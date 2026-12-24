@@ -148,7 +148,7 @@ func claudeOnce(ctx context.Context, key, method, path string, body io.Reader) (
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != 200 {
-		return nil, claudeErrorOf(resp.StatusCode, raw)
+		return nil, keyHidden(claudeErrorOf(resp.StatusCode, raw), key) // a service can repeat the key it was sent
 	}
 	return raw, err
 }

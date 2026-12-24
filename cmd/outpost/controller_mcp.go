@@ -442,6 +442,26 @@ type mcpRunner struct {
 	conn, uid string
 }
 
+// secrets are the program's settings that are logins, as the admin typed them: they are taken out of everything it
+// answers. A setting counts when its name says so (TOKEN, API_KEY, PASSWORD) or its value looks like a key; a
+// folder, a region or a host name stays, or that word would be cut out of every answer. The version that still runs
+// while an update installs is included.
+func (t *mcpRunner) secrets() []string {
+	x := t.c.connByID(t.conn)
+	if x == nil {
+		return nil
+	}
+	var out []string
+	for l := x.Local; l != nil; l = l.Previous {
+		for name, v := range l.Secrets {
+			if s, err := t.c.decrypt(v); err == nil && (secretEnvName(name) || keyLike(name, s)) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
 // send passes one JSON-RPC message on. Only a client's first message starts a program: any other one finds
 // none when the program has ended, and the client then begins again.
 func (t *mcpRunner) send(ctx context.Context, method string, msg []byte, wantID bool) ([]byte, error) {

@@ -920,6 +920,9 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if bad := outboundArg(ml.ExtraArgs); bad != "" { // before anything below is opened, so nothing is left open
 		return fmt.Errorf("the extra argument %s makes llama-server fetch or run things on its own, which Outpost does not allow: download the model on the Models page instead", bad)
 	}
+	if bad := tellingArg(ml.ExtraArgs); bad != "" {
+		return fmt.Errorf("the extra argument %s would make llama-server write prompts to this node's log or disk, or replace the key Outpost gives it, which Outpost does not allow: remove it from the model's extra arguments", bad)
+	}
 	if len(ml.RPC) > 0 { // as the helper's side refuses plain lending (node_rpc.go)
 		return errors.New("this controller asked to pool memory without TLS, which this node no longer does: update the controller")
 	}

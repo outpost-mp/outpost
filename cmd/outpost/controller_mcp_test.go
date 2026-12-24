@@ -180,7 +180,9 @@ func TestMCPProgramFlow(t *testing.T) {
 	if strings.Contains(string(b), "s3cret") {
 		t.Error("a secret is saved unencrypted")
 	}
-	for k, want := range map[string]string{"TOKEN": "s3cret", "REGION": "eu"} {
+	// The program was given both settings. What it says back is cleared of them, so that a tool that prints its own
+	// key does not hand it to a model or a chat: the key comes back hidden (a short value like "eu" is no secret).
+	for k, want := range map[string]string{"TOKEN": hiddenMark, "REGION": "eu"} {
 		if got, err := m.call(t, adminID, id, "env", map[string]any{"name": k}); err != nil || got != want {
 			t.Errorf("%s = %q, %v", k, got, err)
 		}
@@ -288,7 +290,7 @@ func TestMCPProgramUpdate(t *testing.T) {
 	m.fail.Store(true)
 	m.api(t, "POST", "/api/mcp/install", map[string]any{"draft": look.Draft, "name": "Tracker", "sites": look.Sites}, 200, nil)
 	m.until(t, "the update failed", func() bool { return m.connByID(id).Local.State == mcpReady && m.connByID(id).Local.Error != "" })
-	if got, err := m.call(t, adminID, id, "env", map[string]any{"name": "TOKEN"}); err != nil || got != "s3cret" {
+	if got, err := m.call(t, adminID, id, "env", map[string]any{"name": "TOKEN"}); err != nil || got != hiddenMark {
 		t.Fatalf("after a failed update: %q, %v", got, err)
 	}
 	if m.connByID(id).policy("env") != connAlways {
