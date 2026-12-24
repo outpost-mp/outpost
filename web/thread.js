@@ -924,6 +924,7 @@ async function taskAction(act, el) {
       }
       case 'task-pe-cancel': planEdit = null; renderTask(taskDetail); return;
       case 'task-pe-add': case 'task-pe-up': case 'task-pe-down': case 'task-pe-del': {
+        if (!planEdit) return; // just saved: the editor is about to close
         readPlanEditor();
         const subs = planEdit.plan.subtasks, i = parseInt(el.dataset.i, 10);
         if (act === 'task-pe-add') {
@@ -940,8 +941,10 @@ async function taskAction(act, el) {
         return;
       }
       case 'task-pe-save': case 'task-pe-run': {
+        if (!planEdit) return;
         readPlanEditor();
         if (act === 'task-pe-run' && taskDetail.status !== 'awaiting_approval' && !await askConfirm('Put the files back as they were before the last run and run this plan from the start?')) return;
+        if (!planEdit) return; // saved already, by a second press
         await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
         planEdit = null;
         toast(act === 'task-pe-run' ? 'Running the edited plan' : 'Plan saved');

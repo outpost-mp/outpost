@@ -216,7 +216,7 @@ HELPER = r"""(() => {
     const secs = [...document.querySelectorAll('section[data-page]:not(.hidden)')];
     if (!secs.length) out.blank = 'no page shows';
     else if (typeof state !== 'undefined' && state && secs[0].innerText.trim().length < 3 && !secs[0].querySelector('input, textarea, canvas, iframe, img')) out.blank = 'nothing on ' + secs[0].dataset.page;
-    if (rb.flying === 0 && Date.now() - rb.quiet > 4000) for (const p of pressed) if (p.b.isConnected && p.b.disabled && Date.now() - p.t > 12000 && seen(p.b)) out.stuck.push(p.k);
+    if (rb.flying === 0 && Date.now() - rb.quiet > 4000) for (const p of pressed) if (p.b.isConnected && p.b.disabled && Date.now() - p.t > 12000 && seen(p.b) && !(p.b.id === 'chat-send' && /answer ends/.test(p.b.title))) out.stuck.push(p.k);
     if (deep) {
       const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n; (n = w.nextNode());) {

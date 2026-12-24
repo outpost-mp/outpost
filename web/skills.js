@@ -175,6 +175,7 @@ function skToChat(text, sk) {
 
 async function skAct(k) {
   const d = skState.detail, s = d && d.skill;
+  if (!s && !skState.newDraft && k !== 'back') return; // another skill is loading: the button belongs to the one that went away
   try {
     switch (k) {
       case 'back': skState.newDraft = false; return;

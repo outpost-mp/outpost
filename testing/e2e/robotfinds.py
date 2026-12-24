@@ -1,6 +1,7 @@
 # What the robot (robot.py) found on 2026-12-24, one check each, so a fix that breaks again is named at once: a plain
 # user cannot work the greyed-out controls with the keyboard or a label and is not offered what is refused, Claude is no
-# choice for someone who may not spend money, Back closes a dialog with its page, a task's bar fits a narrow pane, and a
+# choice for someone who may not spend money, Back closes a dialog with its page, a task's bar fits a narrow pane, a
+# saved task has no "undefined" in it, there is nothing to export without a chat, and a
 # file that has only just begun to be indexed says 0%. Run after `sh testing/e2e/run.sh up`.
 import asyncio, http.cookiejar, json, os, re, ssl, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +25,7 @@ def call(op, path, body=None):
 adm = client(); call(adm, "/api/login", {"name": "admin", "password": pw})
 call(client(), "/api/invite/" + call(adm, "/api/users", {"name": NAME})["invite"].split("/")[-1], {"password": "robs password"})
 proj = call(adm, "/api/projects", {"name": "Robot finds " + NAME})["id"]
+call(adm, "/api/templates", {"name": "Robot saved " + NAME, "request": {"prompt": "Write a file"}})
 stash = call(adm, "/api/stash", {"name": "Robot finds " + NAME})
 stash = stash.get("id") or stash["stash"]["id"]
 nid = call(adm, "/api/state")["nodes"][0]["id"]
@@ -66,6 +68,8 @@ async def main():
         assert await pg.locator("#node-drawer").is_visible(), "a plain user can still open a node's details"
         await go(pg, "#/scheduled", "section[data-page=scheduled]:not(.hidden)")
         assert not await pg.locator("#sc-pause-all").is_visible(), "Pause all is an admin's"
+        await go(pg, "#/settings", "#set-nav"); await pg.click("#set-nav a[data-sec=sec]"); await pg.click("#ct-tabs [data-ct=mcp]"); await pg.wait_for_timeout(300)
+        assert not await pg.locator("#ct-mcp-paid, #ct-mcp-approve").locator("visible=true").count(), "what MCP may do is an admin's"
         await go(pg, "#/spending", "#sp-tiles")
         assert not await pg.locator("#sp-cap-card").is_visible(), "the monthly cap is an admin's"
         await go(pg, "#/chat", "#chat-text"); await pg.click("#pj-mode [data-mode=task]"); await pg.wait_for_timeout(400)
@@ -84,6 +88,14 @@ async def main():
         await pg.evaluate("() => { window.asked = 'open'; askConfirm('Delete this?').then((v) => { window.asked = v; }); }")
         await pg.go_back(); await pg.wait_for_timeout(700)
         assert await pg.evaluate("() => window.asked") is False, "Back answers a question with no"
+
+        await go(pg, "#/scheduled", "#sc-list .sc-main")
+        await pg.locator("#sc-list .sc-main", has_text="Robot saved " + NAME).click()
+        t = await pg.locator("#sc-list .sc-detail").first.inner_text()
+        assert "undefined" not in t and "Peer review" in t, t
+        await go(pg, "#/chat", "#chat-text"); await pg.evaluate("() => { chatCur = null; openModal('modal-chat-export'); }")
+        await pg.click("#exp-md"); await pg.wait_for_timeout(300)
+        assert "nothing to export" in await pg.locator("#toast").inner_text() and not await pg.locator("#modal-chat-export").is_visible(), "export of no chat"
 
         real = await pg.evaluate("(id) => api('/api/stash/' + id)", stash)
         async def fake(r):
