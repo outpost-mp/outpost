@@ -85,8 +85,8 @@ func clearCooldowns(c *Controller) {
 // peekLiveLocked hands out an empty record for a node that has none, and nothing keeps it. So the only thing to
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
-	set := regexp.MustCompile(`peekLiveLocked\([^)]*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
-	kept := regexp.MustCompile(`peekLiveLocked\([^)]*\)(\.setSkew\(|\s*$)`) // set through a method, or kept in a variable to set later
+	set := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
+	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\s*$)`) // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
 		t.Fatalf("read %d files (%v); the test is not reading the package", len(files), err)
@@ -142,7 +142,7 @@ func TestNodeHistFileKeepsItsShape(t *testing.T) {
 	point := func(cpu int) string {
 		return fmt.Sprintf(`[{"t":%d,"cpu":%d,"ram":0,"gpu":-1,"vram":-1,"temp":-1,"tps":-1,"ft":-1,"pp":-1,"n":[1,1,0,0,0,0,0]}]`, now, cpu)
 	}
-	old := `{"daily":{"a":` + point(33) + `,"b":` + point(66) + `},"nodes":{"a":` + point(33) + `,"b":` + point(66) + `}}`
+	old := `{"daily":{"a":` + point(11) + `,"b":` + point(66) + `},"nodes":{"a":` + point(33) + `,"b":` + point(44) + `}}`
 	if err := os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,8 @@ func TestNodeHistFileKeepsItsShape(t *testing.T) {
 	c.mu.Lock()
 	a, b := c.peekLiveLocked("a").hist, c.peekLiveLocked("b").hist
 	c.mu.Unlock()
-	if a == nil || b == nil || len(a.coarse) != 1 || a.coarse[0].CPU != 33 || len(b.daily) != 1 || b.daily[0].CPU != 66 {
+	if a == nil || b == nil || len(a.coarse) != 1 || a.coarse[0].CPU != 33 || len(a.daily) != 1 || a.daily[0].CPU != 11 ||
+		len(b.coarse) != 1 || b.coarse[0].CPU != 44 || len(b.daily) != 1 || b.daily[0].CPU != 66 {
 		t.Fatalf("loaded a %+v, b %+v", a, b)
 	}
 	c.saveHist()
