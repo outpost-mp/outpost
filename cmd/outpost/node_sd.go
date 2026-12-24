@@ -273,6 +273,9 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 		return m.waitReady(ctx, 30*time.Second)
 	}
 	m.stop()
+	if err := m.n.leavingErr(); err != nil {
+		return err
+	}
 	rt := m.n.currentSD()
 	if rt == nil {
 		return errors.New("stable-diffusion.cpp is not installed on this node yet: making an image from the Images page installs it")
@@ -304,10 +307,19 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	exited := make(chan struct{})
 	log.Printf("sd-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	m.mu.Lock()
-	m.cmd, m.exited, m.port, m.loaded, m.tail, m.key = cmd, exited, port, loadedKey, tail, key
+	leaving := m.n.leavingErr() // stopServers began while it started: its stop of this manager may have passed
+	if leaving == nil {
+		m.cmd, m.exited, m.port, m.loaded, m.tail, m.key = cmd, exited, port, loadedKey, tail, key
+	}
 	m.gen++
 	gen := m.gen
 	m.mu.Unlock()
+	if leaving != nil {
+		killProcGroup(cmd)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return leaving
+	}
 	go func() {
 		err := cmd.Wait()
 		close(exited)

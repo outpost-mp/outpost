@@ -92,13 +92,14 @@ func vllmEligible(goos, goarch string, gpus []GPUInfo, driver string) (bool, str
 	return true, ""
 }
 
-// vllmEligibleHook replaces the hardware check in tests.
-var vllmEligibleHook func() (bool, string)
+// vllmEligibleHook replaces the hardware check in tests. Atomic: the node of another test may still be building a hello
+// beside the test that sets it.
+var vllmEligibleHook atomic.Pointer[func() (bool, string)]
 
 // eligible checks this machine's hardware now.
 func (v *vllmMgr) eligible() (bool, string) {
-	if vllmEligibleHook != nil {
-		return vllmEligibleHook()
+	if h := vllmEligibleHook.Load(); h != nil {
+		return (*h)()
 	}
 	hw := detectHardware()
 	return vllmEligible(runtime.GOOS, runtime.GOARCH, hw.GPUs, nvidiaDriverVersion())
@@ -148,6 +149,8 @@ type vllmMgr struct {
 	wakeMu     sync.Mutex
 	forgot     bool   // an explicit load or unload arrived while a wake ran (forget)
 	runVer     string // the vLLM version of the process in cmd
+
+	pause func(point string) // nil outside tests, as llamaMgr.pause
 }
 
 func newVLLMMgr(n *Node) *vllmMgr { return &vllmMgr{n: n} }
@@ -231,8 +234,8 @@ func (v *vllmMgr) info(h *Hello) *EngineInfo {
 		return nil
 	}
 	ok, why := vllmEligible(h.OS, h.Arch, h.GPUs, h.NvidiaDriver)
-	if vllmEligibleHook != nil {
-		ok, why = vllmEligibleHook()
+	if h := vllmEligibleHook.Load(); h != nil {
+		ok, why = (*h)()
 	}
 	rec, _ := v.installed()
 	if rec == nil && !ok {
@@ -847,6 +850,10 @@ func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir str
 		v.mu.Unlock()
 		return errSuperseded
 	}
+	if err := n.leavingErr(); err != nil { // stopServers takes a newer ticket to stop this manager, so one look here is enough
+		v.mu.Unlock()
+		return setErr("%v", err)
+	}
 	v.cancelLoad = cancel
 	v.mu.Unlock()
 	if err := cmd.Start(); err != nil {
@@ -1105,10 +1112,23 @@ func (v *vllmMgr) observe(hb *Heartbeat) {
 
 // chat answers one request on vllm serve, with the standard OpenAI fields only.
 func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
-	if e := v.wake(spec.Model); e != nil {
-		return nil, e
+	// The model may be unloaded for idleness between the wake and the look below: the request then wakes it instead
+	// of being turned away with "not ready" (or sent to a server that is just being stopped). cold is set before the
+	// server is stopped and cleared when a model is loaded, so it is only seen here in that gap.
+	for try := 0; ; try++ {
+		if e := v.wake(spec.Model); e != nil {
+			return nil, e
+		}
+		if v.pause != nil {
+			v.pause("chat:woke")
+		}
+		v.mu.Lock()
+		if v.cold == nil || (spec.Model != "" && spec.Model != v.cold.Name) || try == 200 {
+			break
+		}
+		v.mu.Unlock()
+		time.Sleep(10 * time.Millisecond) // the stop that follows cold takes the model's name away in a moment; wake waits for that
 	}
-	v.mu.Lock()
 	model, ready, port, key := v.model, v.ready, v.port, v.key
 	if model == "" || !ready {
 		v.mu.Unlock()
