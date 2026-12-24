@@ -265,7 +265,8 @@ func TestE2EScriptsAreRun(t *testing.T) {
 	notTests := map[string]bool{"pwlaunch.py": true, "manynodes.py": true, "mock_claude.py": true, "fake_llama_server.py": true, "rigreset.py": true,
 		"bigpool.py":       true, // needs real llama.cpp programs and a model, which CI does not have
 		"shots.py":         true, // retakes the README screenshots
-		"upgrade_drill.py": true} // has a workflow of its own
+		"upgrade_drill.py": true, // has a workflow of its own
+		"mixed_drill.py":   true} // upgrade_drill.py runs it
 	r := loadRepoFiles(t)
 	listed := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^\s*scripts="([^"]*)"$`).FindAllStringSubmatch(r.read(t, "testing/run_all.sh"), -1) {

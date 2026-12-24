@@ -246,6 +246,7 @@ func (n *Node) startControl() {
 		return
 	}
 	ensureProgramFolderLockedByNode(n.dataDir)
+	go ensureStartMenuEntry(n.dataDir)
 	grantTrayControlFile(n.dataDir) // Windows service: the tray runs as another account and must read it
 	// The macOS node runs as root (install_launchd.go); hand the control file
 	// to the signed-in user whose menu bar item drives it.

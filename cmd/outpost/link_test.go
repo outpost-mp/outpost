@@ -779,3 +779,31 @@ func TestWriteFailed(t *testing.T) {
 		t.Error("a failed read counts as a write")
 	}
 }
+
+// Every file of every job is copied under a name of its own, so a name must not outlive its copies.
+func TestOneCopyAtATimeAndNothingKept(t *testing.T) {
+	n := &Node{}
+	var now, most, ran atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			end := n.oneCopy(fmt.Sprint("file ", i%2))
+			defer end()
+			if i%2 == 0 {
+				most.Store(max(most.Load(), now.Add(1)))
+				time.Sleep(time.Millisecond)
+				now.Add(-1)
+			}
+			ran.Add(1)
+		}()
+	}
+	wg.Wait()
+	if most.Load() != 1 || ran.Load() != 40 {
+		t.Errorf("%d copies of one file at once, %d ran", most.Load(), ran.Load())
+	}
+	if len(n.copies.by) != 0 {
+		t.Errorf("%d names kept", len(n.copies.by))
+	}
+}

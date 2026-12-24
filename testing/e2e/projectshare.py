@@ -70,6 +70,24 @@ async def main():
         ov_s = (await sp.evaluate(GET, f"/api/projects/{pid}/overview"))["body"]
         assert "hello from the owner" not in " ".join(m.get("text") or "" for m in ov_s["chat"]["messages"])
 
+        # as an editor Sam saves the settings, but sees the owner's commands read-only
+        r = await pg.evaluate(POST, [f"/api/projects/{pid}", {"test_command": "make test"}]); assert r["code"] == 200, r
+        uid = (await pg.evaluate(GET, f"/api/projects/{pid}/share"))["body"][0]["user_id"]
+        r = await pg.evaluate(POST, [f"/api/projects/{pid}/share", {"user_id": uid, "role": "edit"}]); assert r["code"] == 200, r
+        await sp.reload(); await sp.wait_for_selector("#pj-name")
+        await sp.click("#pj-name-btn"); await sp.locator("#proj-ctx [data-pctx=settings-all]").click()
+        await sp.wait_for_selector("#modal-pj-settings:not(.hidden)")
+        assert await sp.input_value("[data-pf=test_command]") == "make test"
+        for k in ("test_command", "format_command"):
+            assert await sp.locator(f"[data-pf={k}]").get_attribute("readonly") is not None, k
+        assert await sp.locator("[data-pf=agent_commands]").is_disabled()
+        await sp.fill("#pj-edit-instr", "Be very brief.")
+        await sp.locator("[data-act=project-save]").click()
+        await sp.wait_for_selector("#modal-pj-settings", state="hidden")
+        got = [p for p in (await pg.evaluate(GET, "/api/projects"))["body"] if p["id"] == pid][0]
+        assert got["instructions"] == "Be very brief." and got["test_command"] == "make test", got
+        r = await sp.evaluate(POST, [f"/api/projects/{pid}", {"format_command": "true"}]); assert r["code"] == 403, r
+
         # unshare: access ends at once
         uid = (await pg.evaluate(GET, f"/api/projects/{pid}/share"))["body"][0]["user_id"]
         r = await pg.evaluate(POST, [f"/api/projects/{pid}/share/{uid}", {}, "DELETE"]); assert r["code"] == 200, r
