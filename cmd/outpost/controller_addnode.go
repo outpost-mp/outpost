@@ -359,7 +359,7 @@ func (c *Controller) storeAddNodeCopy(ctx context.Context, src updSource, a ghAs
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := renameSynced(tmp, dst); err != nil {
 		return err
 	}
 	_ = os.Chmod(dst, 0o755)

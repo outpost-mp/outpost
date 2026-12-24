@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -54,26 +55,30 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 	p := LoadProfile{Name: name, Load: ModelLoad{Name: req.ModelName, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads,
 		ExtraArgs: strings.Fields(req.ExtraArgs), CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, CPUMoe: req.CPUMoe, SplitMode: req.SplitMode}}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	n := c.nodes[id]
 	if n == nil {
+		c.mu.Unlock()
 		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	if !upsertProfile(n, p) {
+		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this node already has 20 saved settings; delete one first"})
 		return
 	}
 	c.saveNodesLocked()
-	writeJSON(w, 200, map[string]any{"profiles": n.Profiles})
+	list := slices.Clone(n.Profiles)
+	c.mu.Unlock()
+	c.nodesSavedNow()
+	writeJSON(w, 200, map[string]any{"profiles": list})
 }
 
 func (c *Controller) handleDeleteLoadProfile(w http.ResponseWriter, r *http.Request) {
 	id, name := r.PathValue("id"), r.PathValue("name")
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	n := c.nodes[id]
 	if n == nil {
+		c.mu.Unlock()
 		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
@@ -85,7 +90,10 @@ func (c *Controller) handleDeleteLoadProfile(w http.ResponseWriter, r *http.Requ
 	}
 	n.Profiles = out
 	c.saveNodesLocked()
-	writeJSON(w, 200, map[string]any{"profiles": n.Profiles})
+	list := slices.Clone(n.Profiles)
+	c.mu.Unlock()
+	c.nodesSavedNow()
+	writeJSON(w, 200, map[string]any{"profiles": list})
 }
 
 // upsertProfile saves p on the node under its name (replacing one with the same name, any

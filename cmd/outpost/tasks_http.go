@@ -639,7 +639,7 @@ func slug(s string) string {
 // and renames it into place, so two calls for the same dst at once (two downloads) cannot write into
 // each other's file: dst is always one call's complete zip.
 func zipDir(src, dst string) error {
-	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
+	f, err := createTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -823,7 +823,7 @@ func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
 	t.retire()
-	os.RemoveAll(t.dir)
+	removeForGood(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted
 	writeJSON(w, 200, map[string]bool{"ok": true})

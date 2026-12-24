@@ -304,7 +304,7 @@ func (t *Task) saveShot(name string, data []byte) error {
 	if !isPNG(data) {
 		return errors.New("the browser produced no screenshot: the page may be too large (images over 1 MiB are not brought back), so try a smaller window")
 	}
-	return os.WriteFile(filepath.Join(t.shotsDir(), name), data, 0o644)
+	return writeFileAtomic(filepath.Join(t.shotsDir(), name), data, 0o644)
 }
 
 // previewTargets decides what to render for the round. Mockup tasks render

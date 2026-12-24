@@ -249,7 +249,7 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 		return "", fmt.Errorf("new binary failed its self-check (output %q, err %v)", strings.TrimSpace(string(out)), err)
 	}
 	dst := filepath.Join(agentDir, agentBinaryName(version))
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := renameSynced(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
@@ -272,6 +272,10 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil { // an empty program with the newest version's name would be started after a power cut
 		out.Close()
 		return err
 	}
@@ -431,7 +435,7 @@ func copyIntoAgentDir(src, agentDir, name string) {
 		os.Remove(tmp)
 		return
 	}
-	if err := os.Rename(tmp, filepath.Join(agentDir, name)); err != nil {
+	if err := renameSynced(tmp, filepath.Join(agentDir, name)); err != nil {
 		os.Remove(tmp)
 	}
 }

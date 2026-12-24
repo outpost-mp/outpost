@@ -191,7 +191,7 @@ func writeGunzip(dst string, gz []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return renameSynced(tmp, dst)
 }
 
 // llamaKeepDirs is the folder names under the llama folder that are not builds and

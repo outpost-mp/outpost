@@ -173,6 +173,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.audit(r, "user.password", "changed")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

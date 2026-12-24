@@ -545,9 +545,10 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	nc := c.conns[id]
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
-	if nc != nil {
+	if nc != nil { // before the wait: two changes at once would reach the node in any order after it
 		_ = nc.send("node.settings", settings)
 	}
+	c.nodesSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -602,6 +603,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	c.nt.mu.Unlock()
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.nodesSavedNow()
 	c.forgetNodeEvents(id)
 	if nc != nil {
 		_ = nc.send("node.remove", map[string]string{"reason": "removed in UI"})

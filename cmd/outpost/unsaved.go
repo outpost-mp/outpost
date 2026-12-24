@@ -93,6 +93,13 @@ func (c *Controller) canSave(what string) error {
 	return nil
 }
 
+// sweepTemps removes the temporary files that a crash or a power cut left in a data folder.
+func sweepTemps(dir string, skip ...string) {
+	if n, size := store.SweepTemps(dir, skip...); n > 0 {
+		log.Printf("removed %s that an earlier run left when it was cut off (%s)", countOf(n, "temporary file"), humanBytes(size))
+	}
+}
+
 // unsavedLoop saves what a full disk kept a node from saving, such as which model to load after a restart.
 func (n *Node) unsavedLoop() {
 	for range time.Tick(unsavedRetryEvery) {

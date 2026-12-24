@@ -631,7 +631,7 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 			return nil, fmt.Errorf("combining %s and %s: %w", name, comp, err)
 		}
 		os.Remove(cpath)
-		if err := os.Rename(merged, filepath.Join(dir, name)); err != nil {
+		if err := renameSynced(merged, filepath.Join(dir, name)); err != nil {
 			return nil, err
 		}
 		size = msize

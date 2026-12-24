@@ -60,7 +60,7 @@ func TestGitEnvNoProjectGetsAccountIdentity(t *testing.T) {
 		}
 	}
 	joined := strings.Join(env, "\n")
-	for _, want := range []string{"ssh -F " + os.DevNull + " ", "IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor", "=core.symlinks"} {
+	for _, want := range []string{"ssh -F " + os.DevNull + " ", "IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor", "=core.symlinks", "=core.fsync", "=core.fsyncMethod"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s in the git environment", want)
 		}
@@ -78,7 +78,7 @@ func TestGitEnvNoProjectGetsAccountIdentity(t *testing.T) {
 			n++
 		}
 	}
-	if !has(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n)) || n != 5 {
+	if !has(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n)) || n != 7 {
 		t.Errorf("config count does not match %d keys", n)
 	}
 }

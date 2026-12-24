@@ -259,6 +259,9 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 507, map[string]any{"error": "the upload stopped: " + err.Error() + ". Free some space on the controller, then choose the same file again to continue", "have": offset})
 		return
 	}
+	if offset == 0 {
+		markPart(part, 0)
+	}
 	out, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -269,6 +272,12 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		dstW = io.MultiWriter(out, hs.h)
 	}
 	n, cerr := io.Copy(dstW, io.LimitReader(http.MaxBytesReader(w, r.Body, maxUploadChunk), f.Bytes-offset+1))
+	// The page goes on after what is answered here, also when the connection dropped, so it must still be there after a power cut.
+	if serr := out.Sync(); serr == nil && offset+n <= f.Bytes {
+		markPart(part, offset+n)
+	} else if cerr == nil {
+		cerr = serr
+	}
 	if e := out.Close(); cerr == nil {
 		cerr = e
 	}
@@ -293,7 +302,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	have, done := offset+n, false
 	if have == f.Bytes {
 		if !isGGUFFile(part) {
-			os.Remove(part)
+			dropPart(part)
 			c.mu.Lock()
 			if len(m.Files) == 1 && c.models[name] == m { // nothing to go on with: do not leave "choose the same file again" in the library
 				delete(c.models, name)
@@ -310,10 +319,11 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(m.hashers, idx)
 		c.mu.Unlock()
-		if err := os.Rename(part, dst); err != nil {
+		if err := renameSynced(part, dst); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		dropPart(part) // its note
 		done = true
 		c.mu.Lock()
 		m.Files[idx].SHA256 = sum

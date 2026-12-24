@@ -79,6 +79,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `usability2.py` | First-run checklist on New task (Add a node / Pick a model buttons, card gone once a node has a model); shots in `run/shots/usability2/`. |
 | `backup_restore.py` | Backup and restore round trip through the API, no browser: creates a chat, project, group and memory entry, downloads a backup, restores it into an empty folder with `install controller --restore FILE --no-service`, starts a second controller on it (port 18461) and compares the ids, a chat's messages and the admin password; a wrong passphrase restores nothing. |
 | `chaos.py` | Failure drills through the API, no browser: kills the fake llama-server, kills the node (and starts it again 3 s later, as systemd would), freezes the node for 45 s (no heartbeats, like a dropped network) and stops then kills the controller, each in the middle of a chat answer. Checks the answer ends with a clear error instead of hanging or keeping half an answer, the cluster recovers by itself and the next chat is answered without a long wait; about 3 minutes. Nightly only (`E2E_FULL=1`). The real-cluster version is the lab `chaos` stage. |
+| `crash.py` | The short crash drill, no browser, with a controller and two nodes of its own: 40 kills at random moments and, on Linux as root or with a passwordless `sudo`, 25 power cuts, while chats, tasks, accounts, uploads and updates run; after each one everything confirmed must still be there. It runs `testing/crash_drill.py` (see *Crashes and power cuts*); about 6 minutes. Nightly only (`E2E_FULL=1`). |
 | `update_rollback.py` | Update and rollback through the API, no browser: uploads the rig's own binary with a higher version string, updates the node, rolls it back, then updates and rolls back the controller; about 1 minute. Runs last in the standard set. |
 | `upgrade_drill.py` | Upgrade and rollback drill across real releases, no browser and no rig (its own controller and node on ports 18470/18471, state in `run-drill/`): for each published release given (default 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest), fills it with settings, a second user, an API token, a Claude key, chats, a project, group, memory and saved SSH servers and HTTP APIs where the release has them; updates controller and node to a build of this tree stamped as the next minor, rolls both back and updates again, and after each step compares settings.json, every stored hash, encrypted secret and key, the ids, chat messages, sign-ins, the token, the node and the TLS fingerprint. About 1.5 minutes per release; nightly in `.github/workflows/upgrade-drill.yml`. `OUTPOST_DRILL_NEW=PATH` tests a given binary. |
 | `usability3.py` | Update everything: one primary button, per-machine buttons behind "Choose individually…", one Check button, folded uploads, badge matches the page; shots in `run/shots/usability3/`. |
@@ -220,7 +221,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`,
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.
@@ -234,6 +235,14 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 `testing/disk_full.py` (by hand, Linux, as root) starts a controller of its own on a 48 MB tmpfs, fills the disk and checks
 that it goes on answering, refuses or keeps what it cannot save, and has lost nothing after space is freed and it is killed;
 about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/disk_full.py /tmp/outpost`.
+
+## Crashes and power cuts
+`testing/crash_drill.py` starts a controller and two nodes of its own, keeps them busy, kills one or all of them at random moments
+(half of them right after an answer that confirmed something), starts them again and compares everything with a ledger of what was confirmed.
+`--power` puts the data on small ext4 images and shuts the file system down without writing its journal, so whatever was not flushed is
+gone, as after a power cut (Linux, as root). It does not imitate a disk that lies about flushing, half-written sectors, or NTFS and APFS. A thousand crashes take about 40 minutes:
+`go build -tags e2e -o /tmp/outpost ./cmd/outpost && python3 testing/crash_drill.py /tmp/outpost --crashes 1000`. It prints its seed;
+`--seed` repeats the same order of crashes (the timing still differs a little). Run it after changing how something is saved.
 
 ## Wrong and jumping clocks
 `testing/clock_drill.py` (by hand, linux/amd64, about 2 minutes) runs controllers and nodes whose date moves while they run: nodes

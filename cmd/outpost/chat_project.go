@@ -247,12 +247,15 @@ func (c *Controller) removeChat(id string) bool {
 	}
 	ch.mu.Unlock()
 	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
-	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
+	// The chat itself goes last: cut off before that, it is still listed and can be deleted again, while pictures and
+	// documents without a chat would stay on the disk with nothing to show them.
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
-	c.recallForget(id) // its search vectors too
-	c.kvForgetChat(id) // its cache key goes with it, and the nodes delete the file
+	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
+	syncDir(c.chatsDir()) // or a power cut brings the deleted chat back
+	c.recallForget(id)    // its search vectors too
+	c.kvForgetChat(id)    // its cache key goes with it, and the nodes delete the file
 	return true
 }
 

@@ -113,6 +113,9 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return nil, err
 	}
+	if err := syncFile(src); err != nil { // before c.mu is taken: it can take a while
+		return nil, err
+	}
 	c.keepAddNodeCopy(platform, version)
 	_ = os.Chmod(src, 0o755)
 	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
@@ -146,6 +149,7 @@ func (c *Controller) handleDeleteRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = os.RemoveAll(filepath.Dir(c.releasePath(p)))
+	syncDir(c.releasesDir()) // or a power cut brings it back
 	_ = os.RemoveAll(c.addNodeDir(p))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
