@@ -13,7 +13,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -164,9 +163,6 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	return cands[0].id, nil
 }
 
-// embedNodeLocks makes one embedding batch run on a node at a time.
-var embedNodeLocks sync.Map // node id -> *sync.Mutex
-
 // Embed returns one vector per text, L2-normalised, from the named embedding
 // model ("" or "auto": the default one). role is "document", "query" or "".
 func (c *Controller) Embed(ctx context.Context, want, role string, texts []string) (*EmbedResult, error) {
@@ -190,13 +186,6 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 	if nc == nil {
 		return nil, errors.New("node went offline")
 	}
-	lk, _ := embedNodeLocks.LoadOrStore(id, &sync.Mutex{})
-	mu := lk.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
-	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
-		return nil, err
-	}
 	pre := embedPrefix(m.Name, role)
 	res := &EmbedResult{Model: m.Name}
 	for i := 0; i < len(texts); {
@@ -214,7 +203,20 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 			chars += len(t)
 			j++
 		}
-		out, err := c.runEmbedJob(ctx, id, m.Name, batch)
+		// One batch at a time on a node, and somebody else's in between: indexing a long document must not hold up
+		// everybody's searches until it is done. A question goes before documents.
+		unlock, err := c.embedTurns.lock(ctx, lineUser(ctx), id, role == "query")
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			err = c.ensureModelOnNode(ctx, id, nc, m)
+		}
+		var out *EmbedOutput
+		if err == nil {
+			out, err = c.runEmbedJob(ctx, id, m.Name, batch)
+		}
+		unlock()
 		if err != nil {
 			return nil, err
 		}

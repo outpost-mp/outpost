@@ -362,7 +362,7 @@ func (c *Controller) cadLLM(ctx context.Context, rec *CadRec, msgs []ChatMessage
 	if c.cad.llmStub != nil {
 		return c.cad.llmStub(ctx, rec, msgs)
 	}
-	node, err := c.acquireModelNode(ctx, rec.Node, "", chatWait)
+	node, err := c.acquireModelNode(asUser(ctx, rec.Owner), rec.Node, "", chatWait)
 	if err != nil {
 		return "", err
 	}
@@ -387,18 +387,7 @@ func (c *Controller) cadLLM(ctx context.Context, rec *CadRec, msgs []ChatMessage
 // for owner (OpenSCAD reads files with import, surface and include, so a plain
 // user only gets file-sandboxed nodes: execNodesForOwner).
 func (c *Controller) openscadNodeFor(owner string) (string, ToolInfo, bool) {
-	for _, id := range c.execNodesForOwner(owner) {
-		tools, known := c.nodeTools(id)
-		if !known {
-			continue
-		}
-		for _, tl := range tools {
-			if tl.Name == "openscad" {
-				return id, tl, true
-			}
-		}
-	}
-	return "", ToolInfo{}, false
+	return c.leastBusyWith(c.execNodesForOwner(owner), "openscad")
 }
 
 // noOpenSCADFor is the message when owner has no OpenSCAD node: the sandbox rule when

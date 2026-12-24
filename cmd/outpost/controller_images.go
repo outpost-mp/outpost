@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,9 @@ type genStore struct {
 	mu       sync.Mutex
 	recs     map[string]*GenRec
 	settings genSettings
-	busy     map[string]bool // nodes running a picture now
+	turn     int64
+	turns    map[string]int64 // person -> when they last had a turn (dispatchGens)
+	busy     map[string]bool  // nodes running a picture now
 	prep     map[string]*sync.Mutex
 	kick     chan struct{}
 	saveMu   sync.Mutex // one meta.json write at a time, so the newest state is always the one left on disk
@@ -635,34 +638,37 @@ func (c *Controller) dispatchGens() {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return c.gens.recs[ids[i]].Created.Before(c.gens.recs[ids[j]].Created) })
-	for _, id := range ids {
-		rec := c.gens.recs[id]
-		def := imageModel(rec.Model)
-		if def == nil {
-			continue
-		}
-		var nodes []GenNode
-		for _, it := range rec.Items {
-			if it.Status != "queued" {
+	// People take turns: of the pictures a free node could make now, the oldest one of whoever has waited longest since
+	// their last. Otherwise one person's batch of fifty would go before everybody else's first.
+	for {
+		var next *todo
+		for _, id := range ids {
+			rec := c.gens.recs[id]
+			if next != nil && c.gens.turns[ownerID(rec.Owner)] >= c.gens.turns[ownerID(next.rec.Owner)] {
 				continue
 			}
-			if nodes == nil {
-				nodes = c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames)
+			i := slices.IndexFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
+			def := imageModel(rec.Model)
+			if i < 0 || def == nil {
+				continue
 			}
-			n := pickGenNode(nodes)
-			if n == nil {
-				break
-			}
-			c.gens.busy[n.ID] = true
-			it.Status, it.Node, it.NodeName, it.Started = "preparing", n.ID, n.Name, time.Now()
-			it.active, it.again, it.jobID = true, false, ""
-			start = append(start, todo{rec, it, *n, def})
-			for i := range nodes {
-				if nodes[i].ID == n.ID {
-					nodes[i].Busy = true
-				}
+			if n := pickGenNode(c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames)); n != nil {
+				next = &todo{rec, rec.Items[i], *n, def}
 			}
 		}
+		if next == nil {
+			break
+		}
+		if c.gens.turns == nil {
+			c.gens.turns = map[string]int64{}
+		}
+		c.gens.turn++
+		c.gens.turns[ownerID(next.rec.Owner)] = c.gens.turn
+		it, n := next.it, next.node
+		c.gens.busy[n.ID] = true
+		it.Status, it.Node, it.NodeName, it.Started = "preparing", n.ID, n.Name, time.Now()
+		it.active, it.again, it.jobID = true, false, ""
+		start = append(start, *next)
 	}
 	c.gens.mu.Unlock()
 	c.mu.Unlock()

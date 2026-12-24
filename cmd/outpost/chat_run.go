@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -490,17 +491,39 @@ func clipTail(s string, n int) string {
 	return "…" + strings.ToValidUTF8(s[len(s)-n:], "")
 }
 
-// leastBusy picks the node with the fewest running jobs (sorted ids break ties).
-func (c *Controller) leastBusy(ids []string) string {
+// leastBusy picks the node with the fewest running jobs; the first of ids on a tie.
+func (c *Controller) leastBusy(ids []string) string { return c.leastBusyFrom(ids, 0) }
+
+// leastBusyFrom is leastBusy with ids starting at number first (counted on past the end), so that the next round or
+// call of the same work goes to another node when several are free.
+func (c *Controller) leastBusyFrom(ids []string, first int) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	best, bestN := ids[0], -1
-	for _, id := range ids {
+	best, bestN := "", -1
+	for i := range ids {
+		id := ids[(first+i)%len(ids)]
 		if n := c.runningLocked(id); bestN < 0 || n < bestN {
 			best, bestN = id, n
 		}
 	}
 	return best
+}
+
+// leastBusyWith is leastBusy among the nodes that report the tool.
+func (c *Controller) leastBusyWith(ids []string, tool string) (string, ToolInfo, bool) {
+	found := map[string]ToolInfo{}
+	var have []string
+	for _, id := range ids {
+		tools, _ := c.nodeTools(id)
+		if i := slices.IndexFunc(tools, func(t ToolInfo) bool { return t.Name == tool }); i >= 0 {
+			found[id], have = tools[i], append(have, id)
+		}
+	}
+	if len(have) == 0 {
+		return "", ToolInfo{}, false
+	}
+	id := c.leastBusy(have)
+	return id, found[id], true
 }
 
 func (r *codeRunner) done() []CodeRun {

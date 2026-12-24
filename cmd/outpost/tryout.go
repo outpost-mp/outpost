@@ -159,7 +159,7 @@ func (c *Controller) handleTryoutStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "you already have try-outs running; wait for one to finish or stop it"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(len(items))*(chatWait+chatTimeout))
+	ctx, cancel := context.WithTimeout(asUser(context.Background(), uid), time.Duration(len(items))*(lineLongest(chatWait)+chatTimeout))
 	t.cancel = cancel
 	s.m[t.ID] = t
 	s.mu.Unlock()
