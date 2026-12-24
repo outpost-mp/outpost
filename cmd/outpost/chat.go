@@ -1182,6 +1182,9 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		if run != nil && run.onRun != nil {
 			run.onRun("") // back to answering after a run
 		}
+		if isAside(ctx) { // a short question beside the answer (chat_run_again.go): not shown, and not what the answer was made from
+			return c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), nil)
+		}
 		live := taskLive.begin("chat_"+chatID, "", "Chat", name, false)
 		defer live.End()
 		call := withPartial(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {

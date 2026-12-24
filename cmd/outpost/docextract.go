@@ -525,7 +525,11 @@ func xmlSmall(part []byte, v any) error {
 	return xml.Unmarshal(part, v)
 }
 
-func xlsxText(data []byte) (string, int, error) {
+func xlsxText(data []byte) (string, int, error) { return xlsxTextWith(data, "") }
+
+// xlsxTextWith is xlsxText with every cell that holds a formula read as formula instead of the result saved with it;
+// "" keeps the results. A program that writes a workbook saves no results, so two versions of one compare only this way.
+func xlsxTextWith(data []byte, formula string) (string, int, error) {
 	zr, err := openZip(data, "Excel (.xlsx)")
 	if err != nil {
 		return "", 0, err
@@ -643,7 +647,7 @@ func xlsxText(data []byte) (string, int, error) {
 		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		start := b.Len()
-		if xlsxSheetRows(part, shared, sharedCut, &b, &budget) != nil {
+		if xlsxSheetRows(part, shared, sharedCut, formula, &b, &budget) != nil {
 			if len(part) < maxXMLPartBytes {
 				b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 			} else {
@@ -663,8 +667,8 @@ func xlsxText(data []byte) (string, int, error) {
 // the whole part into structs took about 100 times its size). It stops when b passes maxDocText or when budget
 // (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
 // read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
-// sharedCut says that shared is only the start of the workbook's list of texts.
-func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer, budget *int) error {
+// sharedCut says that shared is only the start of the workbook's list of texts; formula is as in xlsxTextWith.
+func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string, b *bytes.Buffer, budget *int) error {
 	const (
 		lvTop = iota
 		lvRoot
@@ -683,6 +687,7 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer
 	col, rowBytes := 0, 0
 	var ref, typ string
 	var val, isT, isR, rT []byte
+	calc := false // the cell holds a formula
 	// add keeps text for the cell being read, up to a little over what the whole document may keep.
 	add := func(dst []byte, s []byte) []byte {
 		if len(dst) > maxDocText {
@@ -727,7 +732,7 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer
 						typ = a.Value
 					}
 				}
-				val, isT, isR = val[:0], isT[:0], isR[:0]
+				val, isT, isR, calc = val[:0], isT[:0], isR[:0], false
 				*budget--
 			case level == lvCell && name == "v":
 				level = lvV
@@ -743,6 +748,7 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer
 				level = lvRT
 				rT = rT[:0]
 			default:
+				calc = calc || level == lvCell && name == "f"
 				if err := dec.Skip(); err != nil {
 					return err
 				}
@@ -798,6 +804,9 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer
 					v = map[string]string{"1": "TRUE", "0": "FALSE"}[string(val)]
 				default:
 					v = string(val)
+				}
+				if calc && formula != "" {
+					v = formula
 				}
 				if v != "" {
 					v = strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " ")
