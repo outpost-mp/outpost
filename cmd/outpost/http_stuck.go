@@ -15,16 +15,32 @@ import (
 // stayed held. For a file sent to a node that is the count a controller update waits for ("1 file being sent to
 // nodes"), so the update waited until somebody pressed Restart now and the automatic install skipped every night.
 //
-// dropStuckReaders gives every piece of an answer a limit of its own instead: when not one piece could be handed to
+// dropStuckReaders gives every piece of an answer a limit of its own instead: when one piece could not be handed to
 // the connection for respStuck, the write fails, the handler sees the error and returns, and the server closes the
-// connection. A slow reader is not cut: 64 KB in a minute and a half is enough. The limit is only set while a piece is
-// being written, so an answer that is quiet for hours between two pieces is left alone.
+// connection (HTTP/2: the stream). The limit is only set while a piece is being written, so an answer that is quiet
+// for hours between two pieces is left alone. On HTTP/2 that limit only helps while the connection itself still takes
+// bytes (a paused download stops one stream); for a connection that takes nothing, limitStuckWrites sets the same
+// limit on the connection.
+//
+// The limit is long on purpose. A write that waits for a full connection goes on only when a good part of what the
+// system keeps for that connection has gone out, which can be more than a megabyte, not when 64 KB have: with a
+// minute and a half a reader at 10 KB/s that never stopped was cut. With ten minutes the slowest reader that is kept
+// is at a few KB/s in the worst case.
 
 // respStuck is how long one piece of an answer may make no way to its reader.
-var respStuck = defaultStuck
+var respStuck = 10 * time.Minute
 
 // respPiece is the most that is written under one limit.
 const respPiece = 64 << 10
+
+// limitStuckWrites sets the limit for an HTTP/2 connection that takes no bytes at all (a browser that is frozen as a
+// whole). It counts from when bytes wait to be written and starts again whenever some were.
+func limitStuckWrites(srv *http.Server) {
+	if srv.HTTP2 == nil {
+		srv.HTTP2 = &http.HTTP2Config{}
+	}
+	srv.HTTP2.WriteByteTimeout = respStuck
+}
 
 type patientWriter struct {
 	http.ResponseWriter

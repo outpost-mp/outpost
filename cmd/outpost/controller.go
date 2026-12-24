@@ -422,6 +422,7 @@ func runController(args []string) error {
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 		ConnContext:       withMoving,
 	}
+	limitStuckWrites(srv)
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
 	go c.offlineSweeper()

@@ -10,9 +10,10 @@ package main
 // method of the package that does, to any depth.
 //
 // Like TestLockOrder it reads source without a type checker, so it knows waits by what they look
-// like (waitCalls and waitMethods below, a channel send or receive outside a select). A select
-// counts as not waiting: every select in this package has a way out. A pass is not proof. A
-// finding that was looked at and is safe goes in waitAllow with the reason.
+// like (waitCalls and waitMethods below, a channel send or receive, a select without a default).
+// It follows calls to methods of the package (c.helper(), t.helper()) but not to plain functions
+// of the package, and it cannot see a wait behind an interface. A pass is not proof. A finding
+// that was looked at and is safe goes in waitAllow with the reason.
 
 import (
 	"fmt"
@@ -142,6 +143,7 @@ type waitScan struct {
 	s     *lockScan
 	waits map[*lockFunc]string // why the function waits, "" if it does not
 	found []string
+	used  map[string]bool // entries of waitAllow that still match something
 }
 
 // inspectNow visits what runs when the statement runs: not function literals, not go statements,
@@ -262,7 +264,11 @@ func (w *waitScan) check() []string {
 		sort.Strings(hs)
 		for _, h := range hs {
 			key := fmt.Sprintf("%s: %s: holds %s and %s", lf.file, strings.TrimPrefix(lf.recv+"."+lf.name, "."), h, why)
-			if waitAllow[key] != "" || seen[key] {
+			if waitAllow[key] != "" {
+				w.used[key] = true
+				continue
+			}
+			if seen[key] {
 				continue
 			}
 			seen[key] = true
@@ -277,7 +283,7 @@ func (w *waitScan) check() []string {
 func TestNoWaitingUnderLock(t *testing.T) {
 	s := newLockScan()
 	s.load(t)
-	w := &waitScan{s: s, waits: map[*lockFunc]string{}}
+	w := &waitScan{s: s, waits: map[*lockFunc]string{}, used: map[string]bool{}}
 	for _, f := range w.check() {
 		t.Errorf("%s\n    Do the slow part after the lock is given back; if it is safe as it is, add it to waitAllow (or waitNever) in blockcheck_test.go with the reason.", f)
 	}
@@ -289,6 +295,11 @@ func TestNoWaitingUnderLock(t *testing.T) {
 	}
 	if len(s.funcs) < 500 || slow < 100 {
 		t.Fatalf("the scan saw %d functions, %d of them waiting; it is not reading the package", len(s.funcs), slow)
+	}
+	for k := range waitAllow {
+		if !w.used[k] {
+			t.Errorf("waitAllow has an entry that matches nothing any more: take it off the list\n    %s", k)
+		}
 	}
 	for k := range waitNever {
 		if s.funcs[k] == nil {
@@ -304,7 +315,7 @@ func waitScanOf(t *testing.T, src string) []string {
 	if err := s.add("f.go", []byte("package main\n"+src)); err != nil {
 		t.Fatal(err)
 	}
-	w := &waitScan{s: s, waits: map[*lockFunc]string{}}
+	w := &waitScan{s: s, waits: map[*lockFunc]string{}, used: map[string]bool{}}
 	return w.check()
 }
 

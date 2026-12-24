@@ -218,7 +218,7 @@ type Task struct {
 	resume     chan struct{}
 	// Model calls of this task that wait at a spending cap (pauseForCap), by the number each got when it began to wait;
 	// capSeq is the last number given, capWokenTo the last one a Resume is meant for. mu.
-	capWaiting map[int]bool
+	capWaiting map[int]string // the cap each waits at: "" the task's own, "monthly"
 	capSeq     int
 	capWokenTo int
 	done       chan struct{} // closed when the goroutine started by startTask has ended

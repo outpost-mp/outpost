@@ -139,14 +139,14 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		}
 		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
-	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", kind
 	ch := t.resume
 	t.capSeq++
 	mine := t.capSeq
 	if t.capWaiting == nil {
-		t.capWaiting = map[int]bool{}
+		t.capWaiting = map[int]string{}
 	}
-	t.capWaiting[mine] = true
+	t.capWaiting[mine] = kind
+	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", t.capKindLocked()
 	cost, cap := t.CostUSD, t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
@@ -178,13 +178,30 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	}
 	t.mu.Lock()
 	delete(t.capWaiting, mine)
-	t.Status, t.PausedFrom, t.CapKind = from, "", ""
+	if len(t.capWaiting) == 0 {
+		t.Status, t.PausedFrom, t.CapKind = from, "", ""
+	} else {
+		// Another call of this task still waits (it paused again, or waits at the other cap): the task stays paused, so
+		// that Resume is not refused as "not paused" and that call is not left asleep behind a task shown as running.
+		t.CapKind = t.capKindLocked()
+	}
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
 	cap = t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
 	return nil
+}
+
+// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, because raising
+// the monthly cap only wakes tasks that show it (wakeMonthlyPaused). t.mu must be held.
+func (t *Task) capKindLocked() string {
+	for _, k := range t.capWaiting {
+		if k == "monthly" {
+			return k
+		}
+	}
+	return ""
 }
 
 // passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being

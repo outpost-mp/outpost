@@ -271,6 +271,9 @@ func toolVersion(path string, spec toolSpec) (string, bool) {
 	cmd := exec.CommandContext(ctx, path, spec.versionArg...)
 	cmd.WaitDelay = time.Second // a version command that leaves a child with its output must not hold the check
 	b, err := cmd.CombinedOutput()
+	if err == exec.ErrWaitDelay {
+		err = nil // the command itself ended well; only a child of it still held the output
+	}
 	if err != nil {
 		return "", false
 	}

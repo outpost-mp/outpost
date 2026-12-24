@@ -6,12 +6,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,10 +224,10 @@ func stuckReaderServer(t *testing.T, c *Controller, h2 bool, limit time.Duration
 			fl := w.(http.Flusher)
 			io.WriteString(w, "one\n")
 			fl.Flush()
-			time.Sleep(3 * respStuck)
+			time.Sleep(respStuck + respStuck/2)
 			io.WriteString(w, "two\n")
 			fl.Flush()
-			time.Sleep(3 * respStuck)
+			time.Sleep(respStuck + respStuck/2)
 			_, err := io.WriteString(w, "three\n") // not flushed: the server sends it when the handler returns
 			ended <- err
 			return
@@ -237,6 +239,8 @@ func stuckReaderServer(t *testing.T, c *Controller, h2 bool, limit time.Duration
 		ended <- err
 	})
 	srv = httptest.NewUnstartedServer(dropStuckReaders(serve))
+	limitStuckWrites(srv.Config)
+
 	srv.EnableHTTP2 = h2
 	if h2 {
 		srv.StartTLS()
@@ -297,11 +301,68 @@ func TestBrowserThatStopsReadingIsDropped(t *testing.T) {
 	}
 }
 
+// frozenConn is a connection whose reader can be stopped: what the other side sends then stays where it is.
+type frozenConn struct {
+	net.Conn
+	frozen atomic.Bool
+	thaw   chan struct{}
+}
+
+func (f *frozenConn) Read(p []byte) (int, error) {
+	if f.frozen.Load() {
+		<-f.thaw
+		return 0, io.EOF
+	}
+	return f.Conn.Read(p)
+}
+
+// A browser that is frozen as a whole (the system has put it to sleep, still connected) takes no bytes at all on its
+// connection. On HTTP/2 the limit for one stream cannot end that write: the notice that the stream is over waits
+// behind the bytes that are stuck. The connection has the limit too. Found by the review of the first fix.
+func TestFrozenBrowserIsDropped(t *testing.T) {
+	c := testController(t)
+	srv, ended := stuckReaderServer(t, c, true, 300*time.Millisecond)
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	// Room for everything on each stream, so that it is the connection that fills up and not one stream's share.
+	tr.HTTP2 = &http.HTTP2Config{MaxReceiveBufferPerStream: 512 << 20, MaxReceiveBufferPerConnection: 1 << 30}
+	fc := &frozenConn{thaw: make(chan struct{})}
+	defer close(fc.thaw)
+	tr.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		fc.Conn = raw
+		cfg := tr.TLSClientConfig.Clone()
+		cfg.NextProtos, cfg.ServerName = []string{"h2"}, "example.com"
+		tc := tls.Client(fc, cfg)
+		return tc, tc.HandshakeContext(ctx)
+	}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr}).Get(srv.URL + "/file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("the test spoke %s, want HTTP/2", resp.Proto)
+	}
+	fc.frozen.Store(true)
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("256 MB were written to a browser that takes nothing")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the controller still writes to a frozen browser (%d being sent)", c.serving.Load())
+	}
+}
+
 // The limit is for a piece that cannot be written, not for an answer that is quiet: a stream that says nothing for
 // longer than the limit goes on, and what the handler leaves for the server to send at the end arrives.
 func TestQuietStreamIsNotDropped(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
-		srv, ended := stuckReaderServer(t, testController(t), h2, 150*time.Millisecond)
+		srv, ended := stuckReaderServer(t, testController(t), h2, 400*time.Millisecond)
 		resp, err := srv.Client().Get(srv.URL + "/quiet")
 		if err != nil {
 			t.Fatal(err)
@@ -338,6 +399,76 @@ func TestSlowReaderIsNotDropped(t *testing.T) {
 		resp.Body.Close()
 		if werr := <-ended; n != 256<<20 || werr != nil {
 			t.Errorf("HTTP/2 %v: a slow reader got %d MB of 256 (%v)", h2, n>>20, werr)
+		}
+	}
+}
+
+// A call that is woken and pauses again (the cap was raised, but not by enough for it) must leave the task paused,
+// whatever the task's other call does meanwhile: when the other call wrote "running" over it, the next Resume was
+// refused as "not paused" and the call slept on. Found by the review of the first fix; the order is a matter of
+// moments, so it is tried many times.
+func TestTaskStaysPausedWhileACallWaitsAtTheCap(t *testing.T) {
+	r := lifeRig(t, "running")
+	tk := r.task
+	for i := 0; i < 60; i++ {
+		tk.mu.Lock()
+		tk.Status, tk.PausedFrom, tk.resume = "running", "", make(chan struct{}, 1)
+		tk.mu.Unlock()
+		ctx, cancel := context.WithCancel(context.Background())
+		big, small := make(chan error, 1), make(chan error, 1)
+		go func() { // the big call: woken, it finds the cap still too low and waits again
+			if err := r.c.pauseForCap(ctx, tk, 5, ""); err != nil {
+				big <- err
+				return
+			}
+			big <- r.c.pauseForCap(ctx, tk, 5, "")
+		}()
+		go func() { small <- r.c.pauseForCap(ctx, tk, 0.5, "") }()
+		waiting := func(n int) func() bool {
+			return func() bool {
+				tk.mu.Lock()
+				defer tk.mu.Unlock()
+				return len(tk.capWaiting) == n
+			}
+		}
+		waitUntil(t, "both calls to wait", waiting(2))
+		if w := post(r.c, r.c.handleResumeTask, "t1", `{"cap_usd":2}`); w.Code != 200 {
+			t.Fatalf("run %d: first resume %d", i, w.Code)
+		}
+		if err := <-small; err != nil {
+			t.Fatalf("run %d: the small call ended with %v", i, err)
+		}
+		waitUntil(t, "the big call to wait again", func() bool {
+			tk.mu.Lock()
+			defer tk.mu.Unlock()
+			return len(tk.capWaiting) == 1 && len(tk.resume) == 0 && tk.capWokenTo < tk.capSeq
+		})
+		tk.mu.Lock()
+		status := tk.Status
+		tk.mu.Unlock()
+		if status != "paused_cap" {
+			cancel()
+			t.Fatalf("run %d: a call waits at the cap and the task shows %q", i, status)
+		}
+		if w := post(r.c, r.c.handleResumeTask, "t1", `{"cap_usd":9}`); w.Code != 200 {
+			cancel()
+			t.Fatalf("run %d: the second resume was refused (%d) while a call waits", i, w.Code)
+		}
+		select {
+		case err := <-big:
+			if err != nil {
+				t.Fatalf("run %d: the big call ended with %v", i, err)
+			}
+		case <-time.After(10 * time.Second):
+			cancel()
+			t.Fatalf("run %d: the big call still sleeps after the second Resume", i)
+		}
+		cancel()
+		tk.mu.Lock()
+		status = tk.Status
+		tk.mu.Unlock()
+		if status != "running" {
+			t.Fatalf("run %d: nobody waits and the task shows %q", i, status)
 		}
 	}
 }

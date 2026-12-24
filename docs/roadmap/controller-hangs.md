@@ -21,9 +21,13 @@ limit already. These did not; each is fixed, with a test that replays it and fai
   of a model copy, a download paused in a browser, a frozen tab) was written for good. For a file sent to a node the
   count that a controller update waits for never went back, so **Update controller** waited until somebody pressed
   Restart now, and the automatic install skipped the controller at every check. Every piece of an answer (64 KB) now
-  has a minute and a half to be handed to the connection; then the write fails and the handler returns. The limit is
-  only set while a piece is written, so a quiet stream and a slow reader are left alone, over HTTP/1 and HTTP/2
-  (`dropStuckReaders` in `cmd/outpost/http_stuck.go`).
+  has ten minutes to be handed to the connection; then the write fails and the handler returns. The limit is only set
+  while a piece is written, so a quiet stream is left alone, over HTTP/1 and HTTP/2 (`dropStuckReaders` in
+  `cmd/outpost/http_stuck.go`). A browser that is frozen as a whole takes nothing on its connection, where the limit
+  of one HTTP/2 stream cannot end the write; the connection has the same limit (`limitStuckWrites`). Ten minutes and
+  not less, because a write that waits for a full connection goes on only when a good part of what the system keeps
+  for it has gone out (over a megabyte at worst): with a minute and a half a reader at 10 KB/s that never stopped was
+  cut. A reader slower than a few KB/s on a connection with a big buffer can still be cut.
 - **A git push or clone that outlived its 10 minutes.** git talks to the server through a helper (git-remote-https,
   ssh) that holds git's output too. At the limit only git was ended, and the wait for its output went on for as long
   as a silent server kept the helper. The task that had just finished kept its project's place, so later tasks there
@@ -34,7 +38,12 @@ limit already. These did not; each is fixed, with a test that replays it and fai
   own run can leave two model calls of one task waiting at its cap. Resume woke one; the other waited on with the task
   shown as running, and the task kept its project's place until Stop. A woken call now passes the Resume on to the
   calls that were waiting when it came, and not to one that pauses again because the cap is still too low
-  (`passResume` in `cmd/outpost/tasks_calls.go`).
+  (`passResume` in `cmd/outpost/tasks_calls.go`). The task stays "paused" for as long as any of its calls waits:
+  when the call that went on wrote "running" over a call that had paused again, the next Resume was refused as "not
+  paused" and that call slept on.
+
+The review of the finished diff (a fresh Opus reader) found the last point, the frozen browser on HTTP/2 and the
+limit that was too short for slow readers; each has its test now.
 
 ## The guard
 
@@ -47,6 +56,8 @@ reads source without types, so a pass is not proof; `TestNoWaitingUnderLockSeesW
 
 ## Found and left
 
+- A node that is stuck on one kind of work gets the same subtask again after each give-up when no other node can take
+  it: every round costs the time limit and ten minutes, and uses up none of the subtask's tries.
 - **A question to the person keeps the node.** An agent step that asks something (or asks before a risky command)
   keeps its node's turn, and its task's place in the project, until somebody answers, with no limit. On a cluster
   with one node everybody else's chats give up after five minutes with "every node was busy". Giving the node back
