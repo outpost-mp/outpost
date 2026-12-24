@@ -108,7 +108,6 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 	for msg, want := range map[string]bool{
 		"llama-server self-check failed: exit status 127": true,
 		glibcTooOldMarker + " GLIBC_2.38 not found":       true,
-		"node went offline":                               false,
 		"timed out waiting for runtime":                   false,
 		"download: unexpected EOF":                        false,
 		"extract: write /x/llama-server: no space left":   false,
@@ -117,6 +116,9 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 		if got := nodeRefusedBuild(errors.New(msg)); got != want {
 			t.Errorf("nodeRefusedBuild(%q) = %v, want %v", msg, got, want)
 		}
+	}
+	if nodeRefusedBuild(errNodeAway) { // every reason it is given with: TestNodeAwayIsNotARefusedBuild
+		t.Error("a node that went away counted as the node's verdict")
 	}
 	if nodeRefusedBuild(context.Canceled) || nodeRefusedBuild(context.DeadlineExceeded) || nodeRefusedBuild(nil) {
 		t.Error("a cancelled wait counted as the node's verdict")

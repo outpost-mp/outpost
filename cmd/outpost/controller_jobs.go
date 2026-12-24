@@ -83,6 +83,7 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 	case res := <-ch:
 		if res.Status != "succeeded" {
 			if res.Error != nil {
+				c.restBroken(nodeID, res.Error)
 				return nil, res.Error
 			}
 			return nil, errors.New("inference " + res.Status)
@@ -91,12 +92,31 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			return nil, err
 		}
+		tidyOutput(&out)
 		c.recordLocal(&out)
 		c.recordCallSpeed(nodeID, &out, time.Time{})
 		return &out, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)
 		return nil, ctx.Err()
+	}
+}
+
+// brokenRest is how long a node whose model server just failed a call gets no new one: until about its next status report.
+const brokenRest = 5 * time.Second
+
+// restBroken keeps new calls off a node whose model server just failed one. The node's last report still says that the model is
+// ready, and a node that fails at once is always the free one: every waiting call went there and failed too.
+func (c *Controller) restBroken(node string, e *ErrInfo) {
+	switch e.Code {
+	case "inference_unavailable", "model_missing", "model_hung":
+	default:
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until := time.Now().Add(brokenRest); c.cooldown[node].Before(until) {
+		c.cooldown[node] = until
 	}
 }
 

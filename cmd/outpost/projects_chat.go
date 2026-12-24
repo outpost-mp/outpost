@@ -545,12 +545,20 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	ws := &webStats{}
 	for _, m := range hist {
-		if m.Role == "user" {
+		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
+		} else if m.Role == "user" {
+			ws.carried = true // a report Outpost wrote: not the person's words or addresses
 		}
 	}
 	if webOn {
 		pr.web = func(call toolCall) string {
+			// What the read tools read counts for the web tools too: a file of a cloned project is outside
+			// text, and any project file is text nobody typed here (pageBlocked).
+			if pr.outside {
+				ws.taint()
+			}
+			ws.carried = ws.carried || pr.carried
 			return c.runChatTool(ctx, wireCalls([]toolCall{call})[0], resCap, ws)
 		}
 	}
@@ -571,6 +579,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		u := user
 		if files, names := namedFiles(repo, last, budget/3); files != "" {
 			u += "\n\nProject files the owner's last message names:\n" + files
+			pr.outside, pr.carried = pr.outside || pr.fromGit, true
 			for _, n := range names {
 				pr.note("Read " + n)
 			}
@@ -617,7 +626,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		if ask {
 			var owner []string
 			for _, m := range hist {
-				if m.Role == "user" {
+				if m.Role == "user" && m.Auto == "" { // a report Outpost wrote for the owner is not the owner's words
 					owner = append(owner, m.Text)
 				}
 			}

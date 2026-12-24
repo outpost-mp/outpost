@@ -315,6 +315,18 @@ func TestReadAskStreamErrors(t *testing.T) {
 	if err == nil || err.Error() != "node went away" {
 		t.Fatalf("error event: %v", err)
 	}
+	for _, x := range []struct{ stream, out, err string }{
+		{`{"delta":{},"finish_reason":"stop"}`, "", "sent an empty answer"},
+		{`{"delta":{"content":" \n"},"finish_reason":"stop"}`, " \n", "sent an empty answer"},
+		{`{"delta":{"reasoning_content":"hm"},"finish_reason":"stop"}`, "", "never wrote an answer"},
+		{`{"delta":{"content":"a\u001b[2Jb"},"finish_reason":"stop"}`, "ab\n", ""},
+	} {
+		out.Reset()
+		err := readAskStream(strings.NewReader("data: {\"choices\":["+x.stream+"]}\n\ndata: [DONE]\n\n"), &out, &errOut, false)
+		if out.String() != x.out || (err == nil) != (x.err == "") || err != nil && !strings.Contains(err.Error(), x.err) {
+			t.Errorf("%s: %q, %v", x.stream, out.String(), err)
+		}
+	}
 }
 
 func TestCLIAnswerPlannerAndAgentQuestions(t *testing.T) {

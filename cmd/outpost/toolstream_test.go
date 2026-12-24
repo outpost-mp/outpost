@@ -52,7 +52,7 @@ func TestLiveHubToolEvents(t *testing.T) {
 	_, ch, cancel := h.subscribe("api_1")
 	defer cancel()
 	lh.bindJob("job1")
-	h.jobOutput(JobOutput{JobID: "job1", Stream: "tools", Data: `{"i":0,"id":"c0","name":"read"}` + "\n" + "garbage\n" + `{"i":0,"args":"{}"}` + "\n" + `{"i":99,"args":"x"}` + "\n"})
+	h.jobOutput(JobOutput{JobID: "job1", Stream: "tools", Data: `{"i":0,"id":"c0","name":"read"}` + "\n" + "garbage\n" + `{"i":0,"args":"{}"}` + "\n" + `{"i":128,"args":"x"}` + "\n"})
 	a, b := <-ch, <-ch
 	if a.T != "tool" || a.Tool.ID != "c0" || a.Tool.Name != "read" || b.Tool.Args != "{}" {
 		t.Fatalf("events %+v %+v", a, b)

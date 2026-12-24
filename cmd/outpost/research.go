@@ -225,11 +225,19 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 		clipForContext(msgs, max((ctxTok-maxOut)*3-len(researchReportSystem)-500, 2000), 0)
 		live := taskLive.begin(st.liveKey, "", "Research", name, false)
 		defer live.End()
-		out, err := c.runInferenceJobLive(ctx, node, InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}}, "Research: report", chatTimeout, live)
+		out, err := withChatRepeatStop(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+			return c.runInferenceJobLive(ctx, node, spec, "Research: report", chatTimeout, live)
+		}, live)(ctx, InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}})
 		if err != nil {
 			return err
 		}
-		text := out.Text
+		text := plainText(out.Text)
+		if strings.TrimSpace(text) == "" {
+			return errors.New(blankAnswerError(out, false))
+		}
+		if out.FinishReason == repeatFinish {
+			text += "\n\n…(stopped here: the model kept writing the same thing over and over)"
+		}
 		if out.FinishReason == "length" {
 			text += "\n\n…(cut off at the length limit)"
 		}
