@@ -244,6 +244,7 @@ func sdSupportsKeyFile(server string) bool {
 	cmd := exec.CommandContext(ctx, server, "-h")
 	cmd.Dir = filepath.Dir(server)
 	cmd.Env = llamaEnv(filepath.Dir(server))
+	cmd.WaitDelay = childWaitDelay
 	out, _ := cmd.CombinedOutput()
 	ok := strings.Contains(string(out), "--api-key-file")
 	sdKeyFlagCache.Store(server, ok)

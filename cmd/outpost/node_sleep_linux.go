@@ -111,8 +111,10 @@ func wolMagicOn(fd int, name string) bool {
 func osSleepCheck() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
-		"org.freedesktop.login1.Manager", "IdleHint", "BlockInhibited").Output()
+	cmd := exec.CommandContext(ctx, "busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+		"org.freedesktop.login1.Manager", "IdleHint", "BlockInhibited")
+	cmd.WaitDelay = childWaitDelay
+	out, err := cmd.Output()
 	if err != nil {
 		return "could not ask systemd whether someone is using the machine"
 	}
@@ -124,7 +126,9 @@ func osSleepCheck() string {
 func osSuspend() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "systemctl", "suspend").CombinedOutput()
+	cmd := exec.CommandContext(ctx, "systemctl", "suspend")
+	cmd.WaitDelay = childWaitDelay
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		msg = clipBytes(msg, 200)

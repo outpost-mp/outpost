@@ -189,7 +189,7 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		return nil, errors.New("node went offline")
+		return nil, errNodeAway
 	}
 	pre := embedPrefix(m.Name, role)
 	res := &EmbedResult{Model: m.Name}

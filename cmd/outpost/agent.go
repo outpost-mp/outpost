@@ -143,7 +143,7 @@ type agentRun struct {
 	calls     int           // most tool calls
 	limit     time.Duration // most active time
 
-	parseFails int // tool calls llama-server could not parse so far
+	parseFails int // tool calls llama-server could not parse, one after the other: a step that can be read starts the count again
 	msgs       []agentMsg
 	Written    []string
 	Calls      int
@@ -232,7 +232,10 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		}
 		var prev []byte
 		if sp, err := safeJoin(repo, p); err == nil {
-			prev, _ = os.ReadFile(sp)
+			var rerr error
+			if prev, rerr = os.ReadFile(sp); rerr != nil && !os.IsNotExist(rerr) && call.Name == "append_file" {
+				return "error: " + p + " could not be read, so nothing was added to it" // not written again with only the new part in it
+			}
 		}
 		if call.Name == "append_file" && len(prev) > 0 {
 			if prev[len(prev)-1] != '\n' && !strings.HasPrefix(content, "\n") {
@@ -713,6 +716,9 @@ func (a *agentRun) loop(ctx context.Context) error {
 			}
 			return err
 		}
+		// The tries are per step. Counted over the whole run, the third cut-off call of a long piece of work ended
+		// it, however many good steps lay between, and what the agent had worked out so far was thrown away.
+		a.parseFails = 0
 		if len(resp.Calls) == 0 {
 			if a.mustWrite && !nudged && len(a.Written) == 0 && len(parseFileBlocks(resp.Text)) == 0 {
 				// Local models often end with a description of the fix instead of making it, and the task then ended with failing tests.

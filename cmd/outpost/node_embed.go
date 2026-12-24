@@ -106,6 +106,9 @@ func (e *embedMgr) stop() {
 }
 
 // ensure starts (or reuses) the server for model and returns its port.
+// embedHealthClient asks a small model server on this machine whether it is up: one answer, soon, or none.
+var embedHealthClient = &http.Client{Timeout: 5 * time.Second}
+
 func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	e.mu.Lock()
 	if e.cmd != nil && e.model == model {
@@ -192,7 +195,9 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 			return 0, errf("cancelled", true, "cancelled")
 		case <-time.After(300 * time.Millisecond):
 		}
-		resp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/health")
+		// With a time limit of its own: a server that takes the connection and then says nothing (out of memory while
+		// it reads the model) held this loop past embedStartMax, and with it every later request for embeddings.
+		resp, err := embedHealthClient.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/health")
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
