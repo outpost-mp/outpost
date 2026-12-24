@@ -436,3 +436,42 @@ func TestModelThatCannotBeReadIsKept(t *testing.T) {
 		t.Error("a damaged model was kept")
 	}
 }
+
+// A request begins while a load of another model is still checking that model's files, which takes minutes for a big
+// one. The load looked for running requests when it began and found none; it must look again in the step that stops
+// the server. Before, it stopped the server and the request was cut off in the middle of its answer.
+func TestRequestThatBeginsWhileALoadChecksIsNotCutOff(t *testing.T) {
+	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
+	s.model("m", "m.gguf")
+	s.model("b", "b.gguf")
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
+	if m, ready, _, _ := s.llama.status(); m != "m" || !ready {
+		t.Fatalf("the model did not load: %s", s.lastErr())
+	}
+	s.started()
+	s.llama.pause = once("load:checked", func() {
+		if e := s.llama.takeTurn("m"); e != nil { // a request for m has begun
+			t.Errorf("the request was turned away: %s", e.Message)
+		}
+	})
+	s.llama.load(ModelLoad{Name: "b", GPULayers: "0", Ctx: 2048})
+	if m, ready, busy, _ := s.llama.status(); m != "m" || !ready || busy != 1 {
+		t.Errorf("after the load of b: model %q, ready %v, busy %d; want m still serving its request", m, ready, busy)
+	}
+	if again := strings.Join(s.started(), ""); again != "" {
+		t.Errorf("a server was started while a request was being answered: %s", again)
+	}
+	waitFor(t, func() bool { // the report travels over the connection
+		st := statusesOf(sent(), "model.load")
+		return len(st) != 0 && strings.Contains(st[len(st)-1], "answering a request")
+	})
+	s.llama.mu.Lock()
+	s.llama.busy-- // the request ends
+	s.llama.mu.Unlock()
+	// With the request over, the same load goes through.
+	s.llama.load(ModelLoad{Name: "b", GPULayers: "0", Ctx: 2048})
+	if m, ready, _, _ := s.llama.status(); m != "b" || !ready {
+		t.Errorf("after the request ended the load of b gave model %q, ready %v: %s", m, ready, s.lastErr())
+	}
+}

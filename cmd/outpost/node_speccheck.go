@@ -49,10 +49,14 @@ var errSpecInconclusive = errors.New("a request came in during the speed check")
 // specSupport reports which speculative types this llama-server build lists in its help.
 func (n *Node) specSupport(serverPath string) map[string]bool {
 	n.specMu.Lock()
-	defer n.specMu.Unlock()
-	if s, ok := n.specHelp[serverPath]; ok {
+	s, ok := n.specHelp[serverPath]
+	n.specMu.Unlock()
+	if ok {
 		return s
 	}
+	// The program runs outside the lock, as in hasServerFlag: the Hello reads the verdicts under it (specChecks), and
+	// so does the reader of the connection (gpu.recheck). Held here, a llama-server that is slow to print its help kept
+	// both waiting for up to twelve seconds.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, serverPath, "--help")
@@ -60,11 +64,13 @@ func (n *Node) specSupport(serverPath string) map[string]bool {
 	cmd.Env = llamaEnv(cmd.Dir)
 	cmd.WaitDelay = 2 * time.Second
 	out, _ := cmd.CombinedOutput()
-	s := parseSpecHelp(string(out))
+	s = parseSpecHelp(string(out))
+	n.specMu.Lock()
 	if n.specHelp == nil {
 		n.specHelp = map[string]map[string]bool{}
 	}
 	n.specHelp[serverPath] = s
+	n.specMu.Unlock()
 	return s
 }
 

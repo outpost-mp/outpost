@@ -484,7 +484,13 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}()
 	if prev != nil {
 		want := l.begin()
-		if _, ok := l.stopIf(want); !ok {
+		_, ok, busyNow := l.stopForLoad(want)
+		if busyNow { // a request began since the look above
+			prev = nil // the model stays: nothing to put back
+			return nil, errors.New("the model is answering a request: try again when the node is idle")
+		}
+		if !ok {
+			prev = nil // the newer load decides what runs: putting the old model back would replace it
 			return nil, errors.New("another load came in")
 		}
 	}
