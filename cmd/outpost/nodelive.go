@@ -16,6 +16,7 @@ type nodeLive struct {
 	updateTold time.Time // when its last failed update was notified (updateNoteDueLocked)
 	poolStale  time.Time // a pooled main node: when it or a helper reconnected (controller_models_pool.go)
 	peerBad    time.Time // skipped as a source of model files until then: it served data that failed its hash
+	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
 	decideRan  time.Time // its last answer from the decision model (decide.go)
 
 	update  *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)

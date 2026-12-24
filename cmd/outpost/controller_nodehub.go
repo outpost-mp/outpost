@@ -170,7 +170,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
-	_, seenBefore := c.lastSeen[n.ID]
+	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	c.peekLiveLocked(n.ID).restarts = time.Time{}
@@ -234,9 +234,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	name := displayName(n)
 	c.recordNodeEventAt(n.ID, connected)
-	c.lastSeen[n.ID] = time.Now()
+	c.liveLocked(n.ID).lastSeen = time.Now()
 	n.LastAddr = nc.addr
-	seen := c.lastSeen[n.ID]
+	seen := c.peekLiveLocked(n.ID).lastSeen
 	n.LastSeenAt = &seen
 	c.saveNodesSoonLocked()
 	// Jobs the controller thinks are running but the node doesn't list are lost.
@@ -405,7 +405,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 	if c.nodes[nodeID] == nil {
 		return // removed in the web UI: its connection stays open for a moment, and must not bring its records back
 	}
-	c.lastSeen[nodeID] = time.Now()
+	c.liveLocked(nodeID).lastSeen = time.Now()
 	if nodeBodyTooBig(env.Type, env.Body) {
 		log.Printf("node %s: ignoring a %s of %d bytes", nodeID, env.Type, len(env.Body))
 		return
@@ -589,7 +589,7 @@ func (c *Controller) finishJobLocked(j *JobRec, status string, e *ErrInfo) {
 // lastSeenOfLocked is when the node was last connected: this run's value if it
 // has connected since the controller started, else the time saved in nodes.json.
 func (c *Controller) lastSeenOfLocked(id string) (time.Time, bool) {
-	if t, ok := c.lastSeen[id]; ok {
+	if t := c.peekLiveLocked(id).lastSeen; !t.IsZero() {
 		return t, true
 	}
 	if n := c.nodes[id]; n != nil && n.LastSeenAt != nil {
@@ -601,7 +601,7 @@ func (c *Controller) lastSeenOfLocked(id string) (time.Time, bool) {
 // saveLastSeenLocked writes the node's current last-seen time into its record
 // and saves nodes.json when it moved by at least minStep.
 func (c *Controller) saveLastSeenLocked(id string, minStep time.Duration) {
-	n, t := c.nodes[id], c.lastSeen[id]
+	n, t := c.nodes[id], c.peekLiveLocked(id).lastSeen
 	if n == nil || t.IsZero() {
 		return
 	}
@@ -628,14 +628,14 @@ func (c *Controller) sweepOnce(now time.Time) {
 	// are brought up to date. Each at its own moment would write the whole list again for every node in turn, without end.
 	step := lastSeenSaveEvery
 	for id := range c.conns {
-		if n := c.nodes[id]; n != nil && (n.LastSeenAt == nil || isDue(*n.LastSeenAt, c.lastSeen[id], lastSeenSaveEvery)) {
+		if n := c.nodes[id]; n != nil && (n.LastSeenAt == nil || isDue(*n.LastSeenAt, c.peekLiveLocked(id).lastSeen, lastSeenSaveEvery)) {
 			step = 0
 			break
 		}
 	}
 	for id, nc := range c.conns {
 		c.hearLocked(id, nc)
-		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
+		if now.Sub(c.peekLiveLocked(id).lastSeen) > 3*heartbeatSeconds*time.Second {
 			name := id
 			if n := c.nodes[id]; n != nil {
 				name = displayName(n)
@@ -656,7 +656,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 		if j.Status != "dispatched" && j.Status != "running" {
 			continue
 		}
-		if _, online := c.conns[j.NodeID]; !online && now.Sub(c.lastSeen[j.NodeID]) > 60*time.Second {
+		if _, online := c.conns[j.NodeID]; !online && now.Sub(c.peekLiveLocked(j.NodeID).lastSeen) > 60*time.Second {
 			c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 		}
 	}

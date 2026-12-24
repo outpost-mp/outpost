@@ -72,7 +72,7 @@ func TestPlannedDropIsCountedApart(t *testing.T) {
 
 func TestMarkDrop(t *testing.T) {
 	now := time.Now()
-	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, lastSeen: map[string]time.Time{"n": now.Add(-31 * time.Second)},
+	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-31 * time.Second)}},
 		lastHB: map[string]*Heartbeat{"n": {CPUPct: 50, recv: now.Add(-time.Hour)}}}
 	nc := &nodeConn{since: now.Add(-time.Minute)}
 	c.markDropLocked("n", nc, dropTimeout, now)
@@ -85,7 +85,7 @@ func TestMarkDrop(t *testing.T) {
 	}
 	nc = &nodeConn{since: now.Add(-time.Minute)}
 	c.markDropLocked("n", nc, dropReplaced, now)
-	if !nc.drop.at.Equal(c.lastSeen["n"]) {
+	if !nc.drop.at.Equal(c.peekLiveLocked("n").lastSeen) {
 		t.Errorf("replaced: at %v", nc.drop.at)
 	}
 }
@@ -106,20 +106,20 @@ func TestAwaySaysWhatRestarted(t *testing.T) {
 		{"old node", Hello{}, false, "back after 5m0s"},
 		{"slept", Hello{UptimeS: 8000}, true, ""},
 	} {
-		c := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-5 * time.Minute)}}
+		c := &Controller{lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-5 * time.Minute)}}}
 		c.whyLocked("n").runID = "old"
 		if got := c.awayLocked("n", &x.h, x.slept, now); !strings.Contains(got, x.want) || (x.want == "") != (got == "") {
 			t.Errorf("%s: %q, want %q", x.name, got, x.want)
 		}
 	}
 	// A restart asked for in the web UI: the old connection closes last, so the new run is older than the gap.
-	quick := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-100 * time.Millisecond)}}
+	quick := &Controller{lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-100 * time.Millisecond)}}}
 	quick.whyLocked("n").runID = "old"
 	if got := quick.awayLocked("n", &Hello{RunID: "new", UptimeS: 1, MachineUptimeS: 9000}, false, now); !strings.Contains(got, "Outpost restarted there") {
 		t.Errorf("quick restart: %q", got)
 	}
 	// The controller restarted: it was the one away.
-	c := &Controller{lastSeen: map[string]time.Time{}}
+	c := &Controller{}
 	if got := c.awayLocked("n", &Hello{UptimeS: 5}, false, now); got != "" {
 		t.Errorf("after a controller restart: %q", got)
 	}
@@ -151,7 +151,7 @@ func TestCrashAndMemoryEvents(t *testing.T) {
 
 	// Outpost itself was killed: its own counter starts again, the machine's goes on.
 	c.mu.Lock()
-	c.lastSeen["n1"] = time.Now().Add(-time.Minute)
+	c.liveLocked("n1").lastSeen = time.Now().Add(-time.Minute)
 	c.awayLocked("n1", &Hello{RunID: "second", UptimeS: 5, MachineUptimeS: 9000}, false, time.Now())
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 9, ServerCrashes: 1, LastCrash: "again"})
@@ -161,7 +161,7 @@ func TestCrashAndMemoryEvents(t *testing.T) {
 		t.Errorf("totals %d %d, want 2 3", w.oomTotal, w.crashTotal)
 	}
 	// The machine restarted: both start again, and nothing is new.
-	c.lastSeen["n1"] = time.Now().Add(-time.Minute)
+	c.liveLocked("n1").lastSeen = time.Now().Add(-time.Minute)
 	c.awayLocked("n1", &Hello{RunID: "third", UptimeS: 5, MachineUptimeS: 20}, false, time.Now())
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 10})
@@ -179,7 +179,7 @@ func TestCountsNeedAStartingPoint(t *testing.T) {
 	again := func(h Hello) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		c.lastSeen["n1"] = time.Now().Add(-time.Hour)
+		c.liveLocked("n1").lastSeen = time.Now().Add(-time.Hour)
 		c.awayLocked("n1", &h, false, time.Now())
 	}
 	again(Hello{})
@@ -300,11 +300,10 @@ func TestReportedUptimesAreBounded(t *testing.T) {
 func TestMetricsForTrouble(t *testing.T) {
 	now := time.Now()
 	c := &Controller{
-		nodes:    map[string]*NodeRec{"a": {ID: "a", Name: "box", Hello: &Hello{AgentVersion: "1.2.3", OS: "linux", Arch: "arm64"}}, "b": {ID: "b", Name: "box"}, "g": {ID: "g", Name: "gone"}},
-		conns:    map[string]*nodeConn{"a": {}, "b": {}},
-		lastSeen: map[string]time.Time{"g": time.Unix(1700000000, 0)},
-		lives:    map[string]*nodeLive{"a": {clockSkew: 1500 * time.Millisecond, hasSkew: true}},
-		lastHB:   map[string]*Heartbeat{"a": {RAMUsedBytes: 7987654321, SwapUsedBytes: 4096, recv: now, Storage: &StorageUse{DiskFree: 5, DiskTotal: 9}, LlamaError: "x"}, "b": {}},
+		nodes:  map[string]*NodeRec{"a": {ID: "a", Name: "box", Hello: &Hello{AgentVersion: "1.2.3", OS: "linux", Arch: "arm64"}}, "b": {ID: "b", Name: "box"}, "g": {ID: "g", Name: "gone"}},
+		conns:  map[string]*nodeConn{"a": {}, "b": {}},
+		lives:  map[string]*nodeLive{"g": {lastSeen: time.Unix(1700000000, 0)}, "a": {clockSkew: 1500 * time.Millisecond, hasSkew: true}},
+		lastHB: map[string]*Heartbeat{"a": {RAMUsedBytes: 7987654321, SwapUsedBytes: 4096, recv: now, Storage: &StorageUse{DiskFree: 5, DiskTotal: 9}, LlamaError: "x"}, "b": {}},
 	}
 	w := c.whyLocked("g")
 	w.drops[dropTimeout], w.oomTotal, w.crashTotal, w.loadFailures, w.calls, w.firstToken = 3, 1, 2, 4, 5, 2.5

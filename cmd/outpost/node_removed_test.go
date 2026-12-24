@@ -31,7 +31,7 @@ func TestNodeRemovedBeforeItsHelloIsNotRegistered(t *testing.T) {
 	c.mu.Lock()
 	delete(c.conns, "b")
 	c.nodes["b"].KeyHash = hashSecret("node", "key-b")
-	c.lastSeen = map[string]time.Time{}
+	clearLastSeen(c)
 	c.mu.Unlock()
 	srv := httptest.NewServer(http.HandlerFunc(c.handleNodeWS))
 	defer srv.Close()
@@ -64,7 +64,7 @@ func TestNodeRemovedBeforeItsHelloIsNotRegistered(t *testing.T) {
 	if c.conns["b"] != nil {
 		t.Error("a removed node was registered as connected")
 	}
-	if _, ok := c.lastSeen["b"]; ok {
+	if ok := !c.peekLiveLocked("b").lastSeen.IsZero(); ok {
 		t.Error("a removed node was noted as seen")
 	}
 }

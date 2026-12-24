@@ -38,9 +38,9 @@ func sleepController(t *testing.T) *Controller {
 		nodes: map[string]*NodeRec{
 			"a": {ID: "a", SleepAfter: "30m", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}},
 			"b": {ID: "b", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}}},
-		lastHB:   map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
-		lastSeen: map[string]time.Time{"a": seen, "b": seen},
-		jobs:     map[string]*JobRec{}, reserved: map[string]int{},
+		lastHB: map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
+		lives:  map[string]*nodeLive{"a": {lastSeen: seen}, "b": {lastSeen: seen}},
+		jobs:   map[string]*JobRec{}, reserved: map[string]int{},
 		pipelines: map[string]*pipeline{}}
 }
 

@@ -307,7 +307,7 @@ func TestLastReportInWords(t *testing.T) {
 func TestWhyANodeDroppedOut(t *testing.T) {
 	now := time.Now()
 	rig := func(hello *Hello) (*Controller, *nodeConn) {
-		return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: hello}}, lastSeen: map[string]time.Time{},
+		return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: hello}},
 			lastHB: map[string]*Heartbeat{"n": {RAMUsedBytes: 95, RAMTotalBytes: 100, recv: now.Add(-7 * time.Second)}}}, &nodeConn{since: now.Add(-time.Hour)}
 	}
 	for os, full := range map[string]bool{"linux": true, "darwin": false} {
@@ -343,7 +343,7 @@ func TestWhyANodeDroppedOut(t *testing.T) {
 func TestAwayAtTheEdges(t *testing.T) {
 	now := time.Now()
 	away := func(run string, h Hello) (string, *nodeWhy) {
-		c := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-time.Minute)}}
+		c := &Controller{lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-time.Minute)}}}
 		w := c.whyLocked("n")
 		w.runID, w.seen, w.crashes = run, true, 3
 		return c.awayLocked("n", &h, false, now), w

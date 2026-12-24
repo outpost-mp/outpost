@@ -391,9 +391,13 @@ func (c *Controller) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 // connected since the controller started and has been gone for 5 minutes
 // triggers one notification until it returns.
 func (c *Controller) sweepOfflineNodes(now time.Time) {
-	for id, seen := range c.lastSeen {
+	for id, lv := range c.lives {
+		seen := lv.lastSeen
+		if seen.IsZero() {
+			continue
+		}
 		if c.nodes[id] == nil { // removed in the web UI: nothing to report, now or later
-			delete(c.lastSeen, id)
+			lv.lastSeen = time.Time{}
 			continue
 		}
 		c.nt.mu.Lock()
