@@ -41,10 +41,10 @@ notices are also in the release zip. This is not legal advice.
 
 ## Third-party code inside the binary
 
-Linux x86-64 builds include `libgomp.so.1` from GCC (GPLv3 with the GCC Runtime Library Exception),
-unmodified, from Debian's `libgomp1` package; its license is in `bundled/LICENSE-libgomp.txt` (also in `THIRD_PARTY_NOTICES.txt`) and its
-source is available from Debian (`apt source gcc`). Outpost writes it to disk only on machines that
-lack it.
+Linux x86-64 builds include `libgomp.so.1`, and Linux x86-64 and arm64 builds `libatomic.so.1`, from GCC (GPLv3 with the GCC Runtime Library Exception),
+unmodified, from Debian's `libgomp1` and `libatomic1` packages; their license is in `bundled/LICENSE-libgomp.txt` (also in `THIRD_PARTY_NOTICES.txt`) and their
+source is available from Debian (`apt source gcc`). Outpost writes them to disk only on machines that
+lack them.
 
 ## Building and verifying
 

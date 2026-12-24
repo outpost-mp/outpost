@@ -10,3 +10,9 @@ import _ "embed"
 //
 //go:embed bundled/linux-amd64/libgomp.so.1.gz
 var Libgomp []byte
+
+// Libatomic is GCC's library of atomic operations (same licence and source), gzipped. Node.js
+// needs it since version 26 and minimal Debian and Ubuntu installs lack it.
+//
+//go:embed bundled/linux-amd64/libatomic.so.1.gz
+var Libatomic []byte
