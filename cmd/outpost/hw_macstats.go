@@ -94,9 +94,10 @@ func parsePSCPU(out string, cpus int) float64 {
 // sampleDarwin fills CPU %, RAM and swap for a macOS host, and GPU use on Apple Silicon. Failures leave the
 // field at zero, as on the other platforms.
 func (s *statSampler) sampleDarwin(hb *Heartbeat, cpus int) {
-	if v, err := strconv.ParseUint(strings.TrimSpace(cmdOut("/usr/sbin/sysctl", "-n", "hw.memsize")), 10, 64); err == nil {
-		hb.RAMTotalBytes = v
+	if s.macRAM == 0 { // it never changes, and each of these is a program started every 10 s
+		s.macRAM, _ = strconv.ParseUint(strings.TrimSpace(cmdOut("/usr/sbin/sysctl", "-n", "hw.memsize")), 10, 64)
 	}
+	hb.RAMTotalBytes = s.macRAM
 	hb.RAMUsedBytes = parseVMStat(cmdOut("/usr/bin/vm_stat"))
 	if hb.RAMTotalBytes > 0 && hb.RAMUsedBytes > hb.RAMTotalBytes {
 		hb.RAMUsedBytes = hb.RAMTotalBytes

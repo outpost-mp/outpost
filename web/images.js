@@ -23,7 +23,7 @@ async function imgPoll() {
     imgRender();
   } catch (e) { /* the login screen or a hiccup: try again below */ }
   const live = imgGens.some((x) => x.status === 'queued' || x.status === 'running') || (state && Object.values(state.ops || {}).some((o) => o.target && String(o.target).startsWith('img-') && !['done', 'ready', 'failed'].includes(o.state)));
-  imgTimer = setTimeout(imgPoll, live ? 1500 : 6000);
+  imgTimer = pollLater(imgPoll, live ? 1500 : 6000);
 }
 
 const imgSel = () => (imgModels || []).find((m) => m.id === $('img-model').value);

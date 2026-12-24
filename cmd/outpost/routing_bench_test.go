@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // A benchmark that gives up early (the model was unloaded between the check and
@@ -36,5 +37,22 @@ func TestWebAddress(t *testing.T) {
 		if got := webAddress(u); got != want {
 			t.Errorf("webAddress(%q) = %v, want %v", u, got, want)
 		}
+	}
+}
+
+// A benchmark that keeps failing is tried less and less often, so it does not keep an unused node busy for good.
+func TestBenchmarkRetriesGetRarer(t *testing.T) {
+	now, tries := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 0
+	var last benchTry
+	for end := now.Add(7 * 24 * time.Hour); now.Before(end); now = now.Add(20 * time.Second) {
+		if last.due(now) {
+			last, tries = last.next(now), tries+1
+			if tries == 2 && last.wait != 2*benchRetry {
+				t.Errorf("after the second attempt it waits %v", last.wait)
+			}
+		}
+	}
+	if tries < 8 || tries > 16 {
+		t.Errorf("%d attempts in a week", tries)
 	}
 }

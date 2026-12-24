@@ -86,12 +86,15 @@ async function send(path, opts = {}) {
 }
 async function api(path, opts = {}) {
   const at = signIns;
-  const r = await send(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const { had, ...rest } = opts; // had: { tag, body }, an earlier answer to the same question. It is returned when it still holds.
+  const r = await send(path, { headers: { 'Content-Type': 'application/json', ...(had && had.tag ? { 'If-None-Match': had.tag } : {}) }, ...rest });
   noteClock(r);
+  if (r.status === 304 && had) return had.body;
   let body = null;
   try { body = await r.json(); } catch (e) {}
   if (r.status === 401 && path !== '/api/login') { if (at === signIns) showLogin(); throw new Error(SIGNED_OUT); }
   if (!r.ok) throw Object.assign(new Error(failText(r, body)), { body, status: r.status });
+  if (had) { had.tag = body ? r.headers.get('ETag') : ''; had.body = body; }
   return body;
 }
 // Times in the state are the controller's. When this device's clock is off, "3m ago" is counted from the controller's now,
@@ -330,24 +333,27 @@ function showApp() {
 let stateES = null, stateFails = 0, statePushed = 0, stateHeard = 0;
 function startStateStream() {
   if (stateES || stateTimer) return;
-  if (!window.EventSource) { stateTimer = setInterval(refresh, 2000); return; }
-  stateOpen();
+  if (!window.EventSource) { stateTimer = setInterval(statePoll, 2000); return; }
+  stateOpen(); tabShown();
   // A stream that opened but stays silent (buffered by a proxy) also falls back.
-  setTimeout(() => { if (stateES && !statePushed) { stateES.close(); stateES = null; if (!stateTimer) stateTimer = setInterval(refresh, 2000); } }, 8000);
+  setTimeout(() => { if (stateES && !statePushed) { stateES.close(); stateES = null; if (!stateTimer) stateTimer = setInterval(statePoll, 2000); } }, 8000);
 }
 function stateOpen() {
   stateHeard = Date.now();
-  stateES = new EventSource('/api/state/events');
+  stateBase = null;
+  stateES = new EventSource('/api/state/events?patch=1' + (tabQuiet ? '&quiet=1' : ''));
   stateES.addEventListener('ping', () => { stateHeard = Date.now(); });
   stateES.addEventListener('state', (e) => {
     stateFails = 0; statePushed = stateHeard = Date.now(); stateSilent = 0; $('offline-banner').classList.add('hidden');
-    let d; try { d = JSON.parse(e.data); } catch (x) { return; }
-    applyPushed(d);
+    let d; try { d = JSON.parse(e.data); } catch (x) { d = {}; }
+    stateBase = d.state || statePatch(stateBase, d.patch);
+    if (!stateBase) { stateES.close(); stateOpen(); return; } // a change to something this page does not have: start over
+    applyPushed({ ...d, state: stateBase });
   });
   stateES.onerror = () => {
     if (++stateFails < 3) return; // EventSource retries on its own first
     stateES.close(); stateES = null;
-    if (!stateTimer) stateTimer = setInterval(refresh, 2000);
+    if (!stateTimer) stateTimer = setInterval(statePoll, 2000);
   };
 }
 // A cut network ends nothing: the stream only goes quiet, for many minutes. It says something at least every 20 s, so
@@ -358,6 +364,42 @@ setInterval(() => {
   if (stateSilent++) $('offline-banner').classList.remove('hidden');
   stateES.close(); stateOpen(); stateHeard += Math.min(stateSilent * 10000, 60000) - 30000; // the next one has 10 s to answer, then 20, 30...
 }, 2000);
+// What the stream last said, kept apart from "state", which refresh() replaces at any time. After the first payload the
+// stream sends only what changed: whole parts of the state by name, and of the nodes only the records that are different.
+let stateBase = null;
+function statePatch(base, patch) {
+  if (!base || !patch) return null;
+  const { nodes, node_ids, ...parts } = patch, out = { ...base, ...parts };
+  if (nodes || node_ids) {
+    const by = new Map(base.nodes.map((n) => [n.id, n]));
+    (nodes || []).forEach((n) => by.set(n.id, n));
+    out.nodes = (node_ids || base.nodes.map((n) => n.id)).map((id) => by.get(id));
+    if (out.nodes.includes(undefined)) return null;
+  }
+  return out;
+}
+// In a tab in the background nobody is looking: after a few seconds there it asks for a slower stream (state_stream.go),
+// draws nothing and leaves its own polls. Back in front it draws what it has and gets everything as it is now at once.
+let tabQuiet = false, tabTimer = 0, pollSkip = 0;
+const tabWaits = new Set();
+function tabShown() {
+  clearTimeout(tabTimer);
+  if (document.hidden) { tabTimer = setTimeout(() => tabSetQuiet(true), 5000); return; }
+  tabSetQuiet(false);
+}
+function tabSetQuiet(on) {
+  if (tabQuiet === on) return;
+  tabQuiet = on;
+  if (stateES) { stateES.close(); stateOpen(); } else if (!on && stateTimer) refresh();
+  if (on) return;
+  if (state && (stateES || stateTimer)) renderAll(); // not over the sign-in page
+  const waits = [...tabWaits]; tabWaits.clear(); waits.forEach((f) => f());
+}
+document.addEventListener('visibilitychange', tabShown);
+window.addEventListener('pageshow', tabShown); window.addEventListener('focus', tabShown); // should a browser leave that one out
+function statePoll() { if (!tabQuiet || ++pollSkip % 5 === 0) refresh(); }
+// pollLater is setTimeout for asking again for something that is only drawn here: in the background it waits for the tab to come back.
+function pollLater(f, ms) { return setTimeout(() => { if (tabQuiet) tabWaits.add(f); else f(); }, ms); }
 function stopStateStream() { if (stateES) { stateES.close(); stateES = null; } statePushed = 0; stateFails = 0; }
 $('login-form').onsubmit = async (e) => {
   e.preventDefault(); $('login-err').classList.add('hidden');
@@ -616,7 +658,7 @@ function renderRecovered() {
 }
 $('recovered-banner').addEventListener('click', async (e) => {
   if (e.target.id !== 'recovered-dismiss') return;
-  await post('/api/recovered/dismiss').catch(() => {});
+  try { await post('/api/recovered/dismiss'); } catch (x) { return; }
   if (state) state.recovered = [];
   renderRecovered(); renderDiskWarning();
 });
@@ -633,13 +675,14 @@ async function refresh() {
   }
   const needModels = ['nodes', 'models'].includes(page) || !models;
   await Promise.all([
-    needModels ? api('/api/models').then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null,
+    needModels ? api('/api/models', { had: modelsHad }).then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null,
     (() => { const seq = tasksSeq; return api('/api/tasks').then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
     api('/api/projects').then((p) => { setProjects(p); }).catch(() => {}),
   ]);
   renderAll();
   refreshGroups();
 }
+const modelsHad = {}; // the last model list and its tag: megabytes in a big cluster, and the same for hours while nothing happens
 let modelsAt = 0, pushSeq = 0, tasksPushSeq = 0, sidePushSeq = 0; // the edit counts (tasksSeq, sideSeq) at the last pushed list
 // applyPushed takes one pushed payload: state, plus each list that changed.
 // The model list is not pushed; on the pages that show it, it is fetched at most every 5 s.
@@ -659,10 +702,11 @@ async function applyPushed(d) {
     else { sidePushSeq = sideSeq; refreshGroups(true); }
   }
   if ('notify_last' in d) notifyPushed = d.notify_last;
+  if (tabQuiet) { versionWatch(); pollNotifications(); return; }
   failures = 0; $('offline-banner').classList.add('hidden');
   if ((['nodes', 'models'].includes(page) || !models) && Date.now() - modelsAt > 5000) {
     modelsAt = Date.now();
-    await api('/api/models').then((m) => { models = m; }).catch(() => {});
+    await api('/api/models', { had: modelsHad }).then((m) => { models = m; }).catch(() => {});
     if (mine !== pushSeq) return; // a newer payload already rendered
   }
   renderAll();
