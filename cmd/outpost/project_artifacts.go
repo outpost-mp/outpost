@@ -95,6 +95,7 @@ func cleanUploadPath(dir, name string) string {
 	if p == "" || p == "." || strings.Contains(p, "\x00") {
 		return ""
 	}
+	p = tidyPath(p)
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".upload-") {
 			return ""
@@ -248,7 +249,7 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, root string) {
 	switch {
 	case q.Get("download") != "":
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(fp), "\"", "")+"\"")
+		setDownload(w, filepath.Base(fp))
 		http.ServeContent(w, r, "", st.ModTime(), f)
 	case q.Get("text") != "":
 		serveDocText(w, fp, f, st.Size())

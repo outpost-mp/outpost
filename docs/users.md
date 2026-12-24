@@ -18,7 +18,7 @@ password** (a fresh link; their old password stops working when it is used), **D
 removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
 tokens; also kept in `audit.log` in the controller data folder, rolled over at 5 MB; names are cut to 64 characters and details to 300). One person can hold 50 API tokens and the controller 500 in all, so one account cannot use up everyone's room.
 
-The last active admin cannot be demoted or disabled. Names are not case sensitive. Once there is more than one user
+The last active admin cannot be demoted or disabled. Names can be in any language, up to 40 characters, and are not case sensitive. Once there is more than one user
 the sign-in page asks for a name as well; with one user it stays password-only.
 
 ## Locked out

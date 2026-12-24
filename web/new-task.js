@@ -162,7 +162,7 @@ function renderSaved() {
 $('nt-save-tpl').onclick = async () => {
   const prompt0 = $('chat-text').value.trim();
   if (!prompt0) { $('chat-text').focus(); toast('Write the request first'); return; }
-  const name = await askText('Name for this saved task', prompt0.split('\n')[0].slice(0, 60));
+  const name = await askText('Name for this saved task', cut(prompt0.split('\n')[0], 60, ''));
   if (name === null) return;
   const request = taskBody(prompt0); delete request.images;
   try { await post('/api/templates', { name, request }); toast(ntFiles.length || chatImg.payload().length || chatImg.docs().length ? 'Saved (attachments and images are not kept)' : 'Saved under Saved tasks'); refresh(); } catch (e) { toast(e.message); }

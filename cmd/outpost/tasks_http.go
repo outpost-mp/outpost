@@ -538,7 +538,7 @@ func serveRepoFile(w http.ResponseWriter, r *http.Request, p string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store") // the file changes under edits and reruns; never an old copy from the browser
 	if r.URL.Query().Get("download") != "" {
-		w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(p), "\"", "")+"\"")
+		setDownload(w, filepath.Base(p))
 		http.ServeContent(w, r, "", st.ModTime(), f)
 		return
 	}
@@ -554,12 +554,12 @@ func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) 
 	if r.URL.Query().Get("artifacts") != "" { // source plus build outputs, streamed
 		items := dirItems(t.repoDir(), "")
 		items = append(items, dirItems(t.artifactsDir(), "artifacts/")...)
-		name := slug(t.Title)
+		name := titleFileName(t.Title)
 		if name == "" {
 			name = t.ID
 		}
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-with-artifacts.zip"`, name))
+		setDownload(w, name+"-with-artifacts.zip")
 		_ = writeZip(w, items)
 		return
 	}
@@ -568,7 +568,7 @@ func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, name))
+	setDownload(w, name+".zip")
 	http.ServeFile(w, r, zp)
 }
 
@@ -589,7 +589,7 @@ func taskResultZip(t *Task) (path, name string, err error) {
 		}
 	}
 	t.mu.Lock()
-	name = slug(t.Title)
+	name = titleFileName(t.Title)
 	t.mu.Unlock()
 	if name == "" {
 		name = t.ID

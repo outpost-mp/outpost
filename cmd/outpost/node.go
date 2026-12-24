@@ -24,8 +24,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/coder/websocket"
 	"outpost/internal/netguard"
+
+	"github.com/coder/websocket"
 )
 
 const (
@@ -1602,7 +1603,7 @@ func (t *tailBuf) Write(p []byte) (int, error) {
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > tailMax {
-		t.buf = t.buf[len(t.buf)-tailMax:]
+		t.buf = clipEnd(t.buf, tailMax) // not from the middle of a character
 	}
 	return len(p), nil
 }
@@ -1665,7 +1666,7 @@ func (w streamWriter) Write(p []byte) (int, error) {
 	s.cur = w.stream
 	s.buf = append(s.buf, p...)
 	if len(s.buf) >= 16<<10 {
-		s.flushLocked()
+		s.flushPartLocked()
 	}
 	s.mu.Unlock()
 	return len(p), nil
@@ -1680,8 +1681,18 @@ func (s *streamer) token() {
 
 func (s *streamer) flush() {
 	s.mu.Lock()
-	s.flushLocked()
+	s.flushPartLocked()
 	s.mu.Unlock()
+}
+
+// flushPartLocked sends what has come, and keeps back a character that is only half there: a command's output arrives in
+// pieces that end anywhere.
+func (s *streamer) flushPartLocked() {
+	half := halfRune(s.buf)
+	rest := string(s.buf[len(s.buf)-half:])
+	s.buf = s.buf[:len(s.buf)-half]
+	s.flushLocked()
+	s.buf = append(s.buf, rest...)
 }
 
 func (s *streamer) flushLocked() {
@@ -1697,7 +1708,9 @@ func (s *streamer) flushLocked() {
 func (s *streamer) close() {
 	s.closed.Do(func() {
 		close(s.done)
-		s.flush()
+		s.mu.Lock()
+		s.flushLocked()
+		s.mu.Unlock()
 	})
 }
 

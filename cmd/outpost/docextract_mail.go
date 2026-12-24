@@ -41,12 +41,11 @@ func mailHead(b *strings.Builder, from, to, cc, date, subject string, attach []s
 
 // ---- .eml ----
 
-// mailCharset turns text in the named charset into UTF-8. UTF-8 and ASCII pass through, Latin-1 and Windows-1252
-// are mapped; other charsets are kept when the bytes happen to be UTF-8 and otherwise cleaned of invalid bytes.
+// mailCharset turns text in the named charset into UTF-8. A name that is not known, or none, leaves it to
+// decodeText to work out; what is no text at all is cleaned of invalid bytes.
 func mailCharset(charset string, b []byte) string {
-	switch strings.ToLower(strings.TrimSpace(charset)) {
-	case "iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252", "iso-8859-15":
-		return decode1252(b)
+	if text, _, ok := decodeText(b, charset); ok {
+		return text
 	}
 	return strings.ToValidUTF8(string(b), "")
 }
@@ -329,7 +328,7 @@ func msgText(data []byte) (string, error) {
 			b, _ := root.raw("10130102", msgMaxHTMLBody)
 			h = string(b) // HTML body as bytes, in the message's code page (UTF-8 in practice)
 		}
-		body = htmlToText(strings.ToValidUTF8(h, ""))
+		body = htmlToText(pageText([]byte(h), ""))
 	}
 	if _, rtf := root.idx["10090102"]; strings.TrimSpace(body) == "" && rtf {
 		body = "(The message text is stored only as compressed RTF, which is not read.)"

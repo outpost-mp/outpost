@@ -220,9 +220,7 @@ func (c *Controller) newSessionLocked(r *http.Request, userID string) string {
 		c.sessMeta = map[sessKey]sessionMeta{}
 	}
 	ua := r.UserAgent()
-	if len(ua) > 200 {
-		ua = ua[:200]
-	}
+	ua = clipBytes(ua, 200)
 	c.sessMeta[k] = sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}
 	c.saveSessionsLocked()
 	return tok

@@ -147,7 +147,7 @@ func fetchPageText(ctx context.Context, raw string, allowPrivate bool) (string, 
 	if err != nil {
 		return "", err
 	}
-	text := string(body)
+	text := pageText(body, ct)
 	if strings.Contains(ct, "html") || (ct == "" && strings.Contains(text[:min(len(text), 512)], "<html")) {
 		text = htmlToText(text)
 	}

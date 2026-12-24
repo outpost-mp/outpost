@@ -103,7 +103,7 @@ func cleanSuggestion(s string) string {
 			return ""
 		}
 		if len(l) > 300 {
-			l = strings.ToValidUTF8(l[:300], "")
+			l = clipBytes(l, 300)
 		}
 		return l
 	}
