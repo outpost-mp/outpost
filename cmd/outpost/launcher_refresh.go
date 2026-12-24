@@ -121,7 +121,8 @@ func (s launcherSwap) run() (bool, error) {
 	}
 	onNew := strings.EqualFold(path, s.newExe())
 	if !onNew && !strings.EqualFold(path, s.exe) {
-		return false, nil // somebody set the service up their own way
+		log.Printf("leaving the installed outpost.exe alone: the service's command is not the one the installer sets")
+		return false, nil
 	}
 	gen, err := launcherGenerationOf(s.exe)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -181,7 +182,7 @@ func (s launcherSwap) run() (bool, error) {
 			return false, err
 		}
 	}
-	if err := flushFile(s.exe); err != nil {
+	if err := flushNames(filepath.Dir(s.exe)); err != nil {
 		return true, err // the service stays on the other name; the next start goes on from here
 	}
 	s.step(4)
@@ -229,21 +230,26 @@ func (s launcherSwap) place(src, dst, want string) error {
 	if err := renameSynced(tmp, dst); err != nil {
 		return err
 	}
-	return flushFile(dst)
+	return flushNames(filepath.Dir(dst))
 }
 
-// flushFile puts a file and the names given to it so far on disk. On Windows that is what a flush of the file does
-// (its journal is written in order); there is no way to flush a folder there.
-func flushFile(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+// flushNames puts the renames and new names in a folder on disk. Windows cannot flush a folder, and a program that
+// runs cannot be opened for that. But its file system writes its journal in order, so flushing a file made after
+// them takes them along.
+func flushNames(dir string) error {
+	f, err := os.CreateTemp(dir, "outpost.flush-*.tmp")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	defer f.Close()
+	if _, err := f.WriteString("x"); err != nil {
+		return err
+	}
 	if err := f.Sync(); err != nil {
 		return err
 	}
-	syncDir(filepath.Dir(path))
+	syncDir(dir)
 	return nil
 }
 

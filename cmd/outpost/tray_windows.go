@@ -46,7 +46,7 @@ func trayLock(dataDir string) (func(), error) {
 func trayDetachConsole(dataDir string) {
 	var pids [4]uint32
 	n, _, _ := procGetConsoleProcessList.Call(uintptr(unsafe.Pointer(&pids[0])), 4)
-	if n != 1 {
+	if n != 1 && os.Getenv(traySwitched) == "" { // a switched tray has no window, whoever started the first one
 		return
 	}
 	// The node's folder is not writable by the signed-in person (data-folder lock), so the tray's own log

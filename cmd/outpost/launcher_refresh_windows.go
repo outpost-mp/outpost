@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,10 @@ func refreshLauncher(data string) {
 		root := lockRoot(data)
 		self, err := os.Executable()
 		if err != nil || root == data {
+			return
+		}
+		if !markerTrusted(filepath.Join(data, aclMarker), readTraySID(data)) {
+			log.Printf("not replacing the installed outpost.exe if it is old: %s is not locked to administrators", root)
 			return
 		}
 		s := launcherSwap{
@@ -114,6 +119,9 @@ func withService(f func(*mgr.Service) error) error {
 // prepareLauncher gives every account the right to run the file (the tray does, as the signed-in person; the
 // folder itself lets only SYSTEM and administrators in) and checks that Windows and antivirus let it run.
 func prepareLauncher(path string) error {
+	if !platform.OwnerTrusted(path) { // made by another account before the folder was locked, and kept open since
+		return fmt.Errorf("%s belongs to another account", path)
+	}
 	if err := platform.ICACLS(platform.GrantArgs(path, platform.SIDUsers, "(RX)")...); err != nil {
 		return err
 	}
