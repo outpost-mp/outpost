@@ -731,6 +731,9 @@ type ChatMessage struct {
 	// auto: a user message the person did not write: Outpost's report of a finished task, or a brief or report
 	// from another conversation of the project. Its addresses are not the person's. Never sent.
 	auto bool
+	// excerpt is the part of Content that Outpost brought back from the conversation's older messages (chat_summary.go).
+	// Its addresses are not counted as the person's: it may quote an answer or a page. Never sent on its own.
+	excerpt string
 }
 
 // addFront puts text Outpost adds for one request in front of a message.

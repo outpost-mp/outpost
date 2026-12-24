@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,7 +25,7 @@ import (
 
 const (
 	summaryReserve  = 2000 // characters kept free in the budget for the notes at least
-	summaryMsgClip  = 1500 // characters of one answer that go into the request for notes, at most
+	summaryMsgClip  = 800  // characters of one answer that go into the request for notes, at most
 	summaryUserClip = 4000 // the same for what the person wrote: that is where the facts are
 	summaryMsgLeast = 200  // and at least, for both: when that is still too much, the oldest messages are left out
 	excerptChunk    = 400  // characters of one passage to look for
@@ -43,21 +46,35 @@ const historyLostNote = "The model's context is full, so earlier messages were l
 // historyShortNote is shown when all earlier messages went along, but long ones not in full.
 const historyShortNote = "Long earlier messages were shortened in the middle to fit the model's context."
 
-const notesSystem = "You keep the notes of a long conversation. Its older messages are about to be removed, and your notes are all that stays of them. " +
-	"Read the messages and write the notes that are still missing, one short fact per line, each line starting with \"- \".\n" +
-	"Write down: who the people are; what the user wants, decided or rejected, and why; rules the user set for the answers; and every name, number, date, " +
-	"price, address, code, file name and setting that belongs to the user's own matter, copied exactly.\n" +
+const notesSystem = "You keep the notes of a long conversation. Its older messages are about to be removed, and your notes are all that stays of them.\n" +
+	"Write the notes that are still missing, one short fact per line, each line starting with \"- \".\n" +
+	"Write down what belongs to the user's own life or work: who the people are; what the user wants, decided or rejected, and why; rules the user set for the answers; " +
+	"every name, number, date, price, address, code, file name and setting, copied exactly.\n" +
 	"When a message changes something, write the new value and what it replaces, such as \"- Meeting is on 5 May now (not 3 May)\".\n" +
-	"Leave out general knowledge, explanations and advice that anybody could look up: they need no line at all.\n" +
-	"Do not repeat what the notes already say. When nothing is missing, write only: none"
+	"Many messages are questions about general things (how something works, tips, recipes, science). Write nothing about those, neither the question nor the answer.\n" +
+	"Do not repeat what the notes already say, and do not write that something is missing. When there is nothing to add, write only: none"
+
+// notesAsk ends the request: a small model has forgotten the instructions by then.
+const notesAsk = "Now write the missing notes. Nothing about general questions and tips."
 
 const notesShortenSystem = "You keep the notes of a long conversation. They have become too long. Write them again, shorter, one short fact per line, each line starting with \"- \".\n" +
-	"Keep every name, number, date, price, address, code, file name and setting exactly, every decision with its reason, and every rule the user set for the answers. " +
-	"The notes are in the order things were said: where two disagree, keep only the later one. Join lines about the same thing. " +
-	"Leave out general knowledge, advice, finished small talk and open questions of no weight."
+	"First the rules the user set for the answers. Then everything else that belongs to the user's own life or work: keep every name, number, date, price, address, code, " +
+	"file name and setting exactly, and every decision with its reason.\n" +
+	"The notes are in the order things were said: where two disagree, keep only the later one. Join lines about the same thing.\n" +
+	"Leave out general knowledge, tips and lines that say something is missing."
 
 // notesHead stands in front of the notes in the system message.
 const notesHead = "\n\nThe start of this conversation no longer fits, so these notes stand in for it. They are in the order things were said: where two disagree, the later one holds.\n"
+
+// notesTemp keeps the notes close to what was said.
+var notesTemp = 0.2
+
+// excerptHead and excerptTail stand around the passages that go with the newest message. They go in front of it: with an old
+// question behind the new one, a small model answered the old one.
+const (
+	excerptHead = "[From earlier in this conversation, word for word and in order; a later passage or note may have changed it:]\n"
+	excerptTail = "[End of the earlier passages. The new message:]\n"
+)
 
 // summaryKey identifies a run of messages by their content.
 func summaryKey(msgs []ChatMessage) string {
@@ -74,23 +91,24 @@ func summaryKey(msgs []ChatMessage) string {
 func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 	const label = 16 // "Assistant: " and the blank line
 	room -= len(prev) + 100
-	least := func(m ChatMessage, c int) int {
+	user, other := summaryUserClip, summaryMsgClip
+	clipOf := func(m ChatMessage) int {
 		if m.Role == "user" {
-			return c * summaryUserClip / summaryMsgClip
+			return user
 		}
-		return c
+		return other
 	}
-	size := func(c int) (n int) {
+	size := func() (n int) {
 		for _, m := range msgs {
-			n += min(len(m.Content), least(m, c)) + label
+			n += min(len(m.Content), clipOf(m)) + label
 		}
 		return n
 	}
-	msgClip := summaryMsgClip
-	for msgClip > summaryMsgLeast && size(msgClip) > room {
-		msgClip = max(msgClip*3/4, summaryMsgLeast)
+	for user > summaryMsgLeast && size() > room {
+		user = max(user*3/4, summaryMsgLeast)
+		other = min(other, user)
 	}
-	for len(msgs) > 1 && size(msgClip) > room {
+	for len(msgs) > 1 && size() > room {
 		msgs = msgs[1:]
 	}
 	var b strings.Builder
@@ -104,8 +122,9 @@ func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 		if m.Role == "assistant" {
 			who = "Assistant"
 		}
-		b.WriteString(who + ": " + cutMiddle(strings.TrimSpace(m.Content), least(m, msgClip)) + "\n\n")
+		b.WriteString(who + ": " + cutMiddle(strings.TrimSpace(m.Content), clipOf(m)) + "\n\n")
 	}
+	b.WriteString(notesAsk)
 	return b.String()
 }
 
@@ -138,13 +157,13 @@ func noteLines(text string, cut bool) []string {
 }
 
 // addNotes puts the lines of text that prev does not have yet below it.
-func addNotes(prev, text string, cut bool) string {
+func addNotes(prev, text string) string {
 	have := map[string]bool{}
 	for _, l := range strings.Split(prev, "\n") {
 		have[strings.TrimSpace(l)] = true
 	}
-	for _, l := range noteLines(text, cut) {
-		if have[l] {
+	for _, l := range strings.Split(text, "\n") {
+		if l == "" || have[l] {
 			continue
 		}
 		have[l] = true
@@ -185,16 +204,30 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 		if m.Role == "assistant" {
 			name = "Assistant"
 		}
-		for _, p := range chunkText("", m.Content, excerptChunk, 0) {
+		// Not the list of an old answer's code runs: next to a new question it reads as if they had just been made.
+		for _, p := range chunkText("", stripFakeRunSummary(m.Content), excerptChunk, 0) {
 			ix.ps = append(ix.ps, p)
 			who = append(who, name)
 		}
 	}
 	ix.build()
-	scores, _ := ix.bm25(clipBytes(ask, 2000))
+	ask = clipBytes(ask, 2000)
+	scores, shared := ix.bm25(ask)
+	// One word in common says something only when few passages have it.
+	rare := map[int]bool{}
+	for _, w := range tokenize(ask) {
+		if found := ix.post[w]; len(found) <= max(3, len(ix.ps)/10) && !stopWords[w] && !tellsNothing(w) {
+			for _, f := range found {
+				rare[int(f.doc)] = true
+			}
+		}
+	}
 	order := make([]int, 0, len(scores))
 	top := 0.0
 	for i, s := range scores {
+		if shared[i] < 2 && !rare[i] {
+			continue
+		}
 		order = append(order, i)
 		top = max(top, s)
 	}
@@ -247,21 +280,26 @@ func shortenHistory(hist []ChatMessage, budget, most int) []ChatMessage {
 	return out
 }
 
-// withSummary returns hist with a summary of the messages the context cannot hold added to
-// its system message, and a note for the answer. It returns hist unchanged when everything
-// fits or no summary could be made.
+// withSummary returns hist with notes of the messages the context cannot hold added to its system message, the passages of
+// them that belong to the newest message added to that one, and a note for the answer. It returns hist unchanged when
+// everything fits.
 // histBudget is the history budget, in characters, of the path that will answer:
 // the tool paths keep half of the context for tool results (chatWithToolset), so
-// the summary must start where that path cuts, not where a plain answer would. most is what the whole request may take.
+// the notes must start where that path cuts, not where a plain answer would. most is what the whole request may take.
 func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist []ChatMessage, histBudget, most int) ([]ChatMessage, string) {
 	ch := c.getChat(chatID)
 	if ch == nil || len(hist) < 4 || fitStart(hist, histBudget, most) <= 1 {
 		return hist, ""
 	}
-	budget := histBudget - summaryReserve
+	notesMax, excerptMax := notesRoom(histBudget)
+	reserve := notesMax + 200
+	if histBudget+excerptMax+200 > most { // a plain answer has nothing to spare (histRoom)
+		reserve += excerptMax
+	}
+	budget := histBudget - reserve
 	whole := hist
-	hist = shortenHistory(hist, budget, most-summaryReserve)
-	start := fitStart(hist, budget, most-summaryReserve)
+	hist = shortenHistory(hist, budget, most-notesMax-excerptMax-200)
+	start := fitStart(hist, budget, most-notesMax-excerptMax-200)
 	if start <= 1 {
 		return hist, historyShortNote
 	}
@@ -269,47 +307,77 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 	if fitStart(hist, histBudget, most) <= 1 {
 		lost = historyShortNote
 	}
-	if start >= len(hist)-1 && histBudget < 3*summaryReserve { // no room for a summary either
+	if start >= len(hist)-1 && histBudget < 3*summaryReserve { // no room for notes either
 		return hist, lost
 	}
 	covered := whole[1:start]
+	out := append([]ChatMessage(nil), hist...)
+	if last := len(out) - 1; out[last].Role == "user" {
+		// Defanged as an attached document is: an old message cannot pose as Outpost's notes.
+		if x := bgDefang(excerpts(covered, firstNonEmpty(out[last].typed, out[last].Content), excerptMax)); x != "" {
+			out[last].excerpt = excerptHead + x + excerptTail
+			out[last].addFront(out[last].excerpt)
+		}
+	}
+	notes, ok := c.chatNotes(ctx, ch, node, whole, covered, notesMax)
+	if !ok {
+		return out, lost
+	}
+	if notes != "" {
+		out[0].Content += notesHead + trimNotes(notes, notesMax)
+	}
+	return out, "Earlier messages summarized to fit the model's context."
+}
+
+// chatNotes returns the chat's notes of covered, the messages about to be cut from whole. It asks the node for the lines that
+// are missing, and to shorten the notes when they are over room bytes. ok is false when they could not be made.
+func (c *Controller) chatNotes(ctx context.Context, ch *Chat, node string, whole, covered []ChatMessage, room int) (notes string, ok bool) {
 	key := summaryKey(covered)
 	ch.mu.Lock()
 	sum, count, have := ch.Summary, ch.SumCount, ch.SumKey
 	ch.mu.Unlock()
-	// A long newest message moves the cut forward and the next short one moves it back. The summary made in between covers
-	// more than is cut now, which does no harm; a new one could be made only from the messages, without what older summaries held.
-	if sum != "" && count > len(covered) && 1+count < len(whole) && summaryKey(whole[1:1+count]) == have {
-		key = have
+	// A long newest message moves the cut forward and the next short one moves it back. The notes made in between cover
+	// more than is cut now, which does no harm; new ones could be made only from the messages, without what older notes held.
+	if have == key || count > len(covered) && 1+count < len(whole) && summaryKey(whole[1:1+count]) == have {
+		return sum, true
 	}
-	if have != key {
-		prev := ""
-		add := covered
-		if sum != "" && count > 0 && count <= len(covered) && summaryKey(covered[:count]) == have {
-			prev, add = sum, covered[count:] // only the messages cut since the last summary
-		}
-		sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
-		defer cancel()
-		spec := InferenceSpec{Messages: []ChatMessage{
-			{Role: "system", Content: summarySystem},
-			{Role: "user", Content: summaryRequest(prev, add, (c.nodeCtx(node)-summaryMaxTokens)*3-len(summarySystem))},
-		}, Params: InferenceParams{MaxTokens: summaryMaxTokens, NoThink: true}}
+	prev, add := "", covered
+	if count > 0 && count <= len(covered) && summaryKey(covered[:count]) == have {
+		prev, add = sum, covered[count:] // only the messages cut since the last time
+	}
+	sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
+	defer cancel()
+	call := func(system, text string, maxTok int) (string, bool) {
+		spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: text}},
+			Params: InferenceParams{MaxTokens: maxTok, NoThink: true, Temperature: &notesTemp}}
 		out, err := fitWhenFull(spec, func(spec InferenceSpec) (*InferenceOutput, error) {
 			return c.runInferenceJob(sctx, node, spec, "Chat: summary", 2*time.Minute)
 		})
 		if err != nil || out == nil || strings.TrimSpace(out.Text) == "" || ctx.Err() != nil {
-			return hist, lost
+			return "", false
 		}
-		sum = strings.TrimSpace(out.Text)
-		if r := []rune(sum); len(r) > summaryMaxChars {
-			sum = string(r[:summaryMaxChars]) + "…"
-		}
-		ch.mu.Lock()
-		ch.Summary, ch.SumCount, ch.SumKey = sum, len(covered), key
-		ch.saveLocked()
-		ch.mu.Unlock()
+		return strings.Join(noteLines(out.Text, out.FinishReason == "length"), "\n"), true
 	}
-	out := append([]ChatMessage(nil), hist...)
-	out[0].Content += "\n\nThe start of this conversation no longer fits, so these notes stand in for it:\n" + sum
-	return out, "Earlier messages summarized to fit the model's context."
+	const addTokens = 450
+	text, ok := call(notesSystem, summaryRequest(prev, add, (c.nodeCtx(node)-addTokens)*3-len(notesSystem)), addTokens)
+	if !ok {
+		return "", false
+	}
+	notes = addNotes(prev, text)
+	if len(notes) > room {
+		// Well below the room, so that the next few turns only add lines again.
+		goal := room * 2 / 3
+		short, ok := call(notesShortenSystem, fmt.Sprintf("Write at most %d words.\n\nNotes:\n%s", goal/7, notes), room/3)
+		if ok && short != "" && len(short) < len(notes) {
+			notes = short
+		}
+		if len(notes) > room {
+			notes = trimNotes(notes, goal)
+		}
+	}
+	ch.mu.Lock()
+	ch.Summary, ch.SumCount, ch.SumKey = notes, len(covered), key
+	ch.saveLocked()
+	ch.mu.Unlock()
+	return notes, true
 }

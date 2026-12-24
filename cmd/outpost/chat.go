@@ -929,7 +929,8 @@ func fitHistoryIn(msgs []ChatMessage, budget, most int) []ChatMessage {
 // context holds, so it has that to spare, and a plain answer has not.
 func histRoom(msgs []ChatMessage, budget, most int) int {
 	fixed := len(msgs[0].Content) + len(msgs[len(msgs)-1].Content) + 16
-	return max(budget-fixed, min(budget/3, most-fixed))
+	extra := len(msgs[len(msgs)-1].excerpt)
+	return max(min(budget-fixed+extra, most-fixed), min(budget/3, most-fixed))
 }
 
 // fitStart is the index of the first message fitHistory keeps after the system

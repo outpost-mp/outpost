@@ -149,6 +149,9 @@ func memModel(url, model string, seed int, spec InferenceSpec) (string, error) {
 		msgs[i] = map[string]any{"role": m.Role, "content": m.Content}
 	}
 	body := map[string]any{"model": model, "messages": msgs, "max_tokens": spec.Params.MaxTokens, "seed": seed, "chat_template_kwargs": map[string]any{"enable_thinking": false}}
+	if t := spec.Params.Temperature; t != nil {
+		body["temperature"] = *t
+	}
 	applySampling(body, model, true)
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequest("POST", strings.TrimRight(url, "/")+"/v1/chat/completions", bytes.NewReader(b))

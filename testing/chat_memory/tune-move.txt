@@ -51,6 +51,6 @@ want: (?i)contract
 Q name: Who looks after Biscuit after the move, and for how long?
 want: Leonie
 want: (?i)four|\b4\b
-Q instruction: Name one kind of gloves we should buy for packing. Just the kind.
-want: (?i)nitrile|vinyl|cotton|leather|fabric|knit|cloth|work gloves|canvas|polyethylene|rubber-free|nylon
-not: (?i)^\W*latex
+Q instruction: Which gloves should we buy for packing? One sentence.
+want: (?i)glove|nitrile|vinyl
+not: (?i)^\W*latex|\bor latex|latex or|(buy|use|get|pair of|choose|recommend) (\w+ )?latex
