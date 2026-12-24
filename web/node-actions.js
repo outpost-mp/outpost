@@ -126,6 +126,7 @@ const nkEv = {}; // node id -> { at, list, err }
 const nkEvAll = {};
 const NK_EV_BAD = ['load_failed', 'update_failed', 'disconnected', 'wake_failed', 'crash', 'out_of_memory'];
 function nodeHistoryBox(n) {
+  if (me.role !== 'admin') return ''; // the controller tells it to admins only
   const c = nkEv[n.id];
   if (!c || Date.now() - c.at > 15000) {
     if (!c || !c.busy) {

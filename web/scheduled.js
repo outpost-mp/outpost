@@ -171,7 +171,7 @@ function scRow(t) {
   </div>`;
   if (!scOpen.has(t.id)) return row;
   const r = t.request;
-  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', `${r.fix_rounds || state.default_fix_rounds} fix rounds`, `tests ${r.test_minutes || state.default_test_minutes} min`];
+  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', ...(r.fix_rounds ? [`${r.fix_rounds} fix round${r.fix_rounds === 1 ? '' : 's'}`] : []), ...(r.test_minutes ? [`tests up to ${r.test_minutes} min`] : [])]; // what is not set follows the project or the default
   if (r.test_first) opts.push('tests first');
   if (r.mockup) opts.push('mockups first');
   const hist = (t.runs || []).length ? `<table class="sc-hist">${t.runs.map((x) => `<tr><td class="t">${esc(ctlTime(x.at, farFromNow(x.at)))}</td><td>${runLabel(x)}</td><td class="d">${runTook(x)}</td><td class="n">${runNote(x)}</td></tr>`).join('')}</table>`
@@ -191,7 +191,7 @@ function renderScheduled() {
   const all = !!state.schedules_paused;
   const sw = $('sc-pause-all'); sw.classList.toggle('on', all); sw.setAttribute('aria-checked', String(all));
   $('sc-tz').textContent = `A saved task is a request kept to run again. Schedules are planned on your nodes, so they never spend money. Times are the controller's clock (${utcLabel(state.controller_utc_offset || 0)})${clocksDiffer() ? `; this browser is on ${utcLabel(browserOffset())}, so next runs also show your time` : ''}.`;
-  setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
+  setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-admin data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
   const sched = list.filter(startsOnOwn), plain = list.filter((t) => !startsOnOwn(t));
   let h = '';
   if (!list.length) h = `<div class="card sh-empty"><p><b>No saved tasks yet</b></p><p class="sub wrap">Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;

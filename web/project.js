@@ -107,7 +107,7 @@ function projectRoute() {
   const fresh = pjRouteFor !== pageArg; // a fresh visit; opening or closing a task in the pane keeps the composer, the conversation and the panel
   if (pjDataFor !== pageArg) { pjData = null; pjCtx.mem = pjCtx.stash = null; }
   if (fresh) {
-    chatReset(); chatWant = ''; BoxKeep.park(); // until the list says which conversation it is, the box belongs to none
+    chatReset(); chatWant = ''; BoxKeep.park(pageArg); // until the list says which conversation it is, the box belongs to none
     if (typeof chatImg !== 'undefined') chatImg.clear();
     pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
@@ -1254,7 +1254,7 @@ async function runProjMenu(act, id) {
       case 'files': openPjFiles(); break;
       case 'stash': openPjStash(); break;
       case 'all': location.hash = '#/projects'; break;
-      case 'export': openModal('modal-chat-export'); break;
+      case 'export': chatExportOpen(); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }
