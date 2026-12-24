@@ -177,43 +177,8 @@ func TestAcquireNodeGivesUpWhenNothingMoves(t *testing.T) {
 	}
 }
 
-// A call behind another that wants the same nodes does not look at them while that one is there, and does as soon as
-// it is gone, wants other nodes, or has fallen behind.
-func TestFairLineBehind(t *testing.T) {
-	var l fairLine
-	a, b, c := l.join("a"), l.join("a"), l.join("b")
-	if l.behind(b) != nil {
-		t.Error("a call that wants nothing is behind somebody")
-	}
-	l.want(a, []string{"n1", "n2"})
-	l.want(b, []string{"n2", "n1"})
-	l.want(c, []string{"n1"})
-	if l.behind(a) != nil || l.behind(b) != a || l.behind(c) != nil {
-		t.Fatal("only the second call wants what the first one wants")
-	}
-	l.want(a, []string{"n1", "n3"})
-	if l.stillBehind(b, a) {
-		t.Error("still behind a call that wants other nodes now")
-	}
-	l.want(a, []string{"n1", "n2"})
-	l.want(c, []string{"n1", "n2"})
-	if l.behind(c) != b {
-		t.Fatal("the nearest call ahead counts")
-	}
-	if !l.take(a, "n1", yes) { // a turn for person a: b now goes after c
-		t.Fatal("the first call did not get a free node")
-	}
-	if l.stillBehind(b, a) || l.stillBehind(c, b) || l.behind(c) != nil || l.behind(b) != c {
-		t.Error("a turn did not change who stands behind whom")
-	}
-	l.leave(c)
-	if l.stillBehind(b, c) {
-		t.Error("still behind a call that left")
-	}
-}
-
-// 300 calls at once on 1,000 nodes, with the heartbeats such a cluster sends. It takes about a second; when every
-// waiting call looked at every node each time anything changed, it did not end within a minute.
+// 300 calls at once on 1,000 nodes, with the heartbeats such a cluster sends. It takes a few seconds,
+// nearly all of it calls looking over the nodes: work added to workerNodes or acquireInLine shows here first.
 func TestManyCallsOnManyNodes(t *testing.T) {
 	c := chatController(t)
 	for i := range 1000 {

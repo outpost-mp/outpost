@@ -22,7 +22,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 - Cluster size: no real cluster larger than 8 nodes has been tried. With simulated nodes on a 4-core machine that also
   ran the simulation (`sh testing/run_all.sh perf`), 1,000 nodes are comfortable: they are all back within 2 seconds
-  after a cut, the Nodes page redraws in 70 ms and 400 API calls sent at once are answered in 1.4 seconds plus the time
+  after a cut, the Nodes page redraws in 70 ms and 400 API calls sent at once are answered in 3.6 seconds plus the time
   the models take. 5,000 nodes stay connected, but pages then wait 1 to 2 seconds. Updating hundreds of nodes at once
   makes the web UI slow (up to 8 seconds for an answer at 500) until the downloads are done. The state each open tab
   receives grows with the node count (about 25 KB a second compressed at 200 nodes, ten times that for a browser or

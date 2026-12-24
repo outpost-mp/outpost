@@ -26,7 +26,7 @@ func TestPoolDevices(t *testing.T) {
 		{"a card on the main node", gpus(1), []*Hello{cpu}, 3},
 		{"a helper lends every card", cpu, []*Hello{gpus(4)}, 5},
 		{"built-in graphics count alone", igpu, []*Hello{igpu}, 3},
-		{"but not next to a card", both, []*Hello{both}, 3},
+		{"next to a card only a helper's count", both, []*Hello{both}, 4},
 		{"cards without a driver are not used", noDriver, []*Hello{noDriver}, 2},
 		{"a Mac has its processor, Accelerate and Metal", mac, []*Hello{mac}, 4},
 		{"a node that never reported", nil, []*Hello{nil}, 2},

@@ -1449,24 +1449,8 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
 	start, tell, told := time.Now(), linePlaceFrom(ctx), -1
-	const lookEvery = 500 * time.Millisecond
-	var ahead *lineSpot // a call that stands in the way at every node this one could take
-	var lookAgain time.Time
 	for {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
-		// Every heartbeat and every slot that changes hands wakes all waiting calls, and a look goes over every node.
-		// A call behind another one that wants the same nodes has nothing to find until that one is gone, so until
-		// then it looks only now and then, for a node that became ready.
-		if rest := time.Until(lookAgain); ahead != nil && rest > 0 && c.line.stillBehind(spot, ahead) {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-woke:
-			case <-time.After(rest):
-			}
-			continue
-		}
-		looked := time.Now()
 		ready := c.workerNodes()
 		if byModel {
 			ready = c.nodesWithModel(ready, model)
@@ -1482,15 +1466,11 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			cands = append(cands, id)
 		}
 		c.line.want(spot, cands)
-		if ahead = c.line.behind(spot); ahead == nil {
-			for _, id := range cands {
-				if c.takeSlot(spot, id) {
-					return id, nil
-				}
+		for _, id := range cands {
+			if c.takeSlot(spot, id) {
+				return id, nil
 			}
 		}
-		// The longer a look takes (many nodes, many calls), the longer until the next one.
-		lookAgain = time.Now().Add(min(max(lookEvery, 50*time.Since(looked)), 10*lookEvery))
 		if n := c.line.place(spot); n != told {
 			told = n
 			tell(n)
@@ -1517,7 +1497,7 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-woke:
-		case <-time.After(lookEvery):
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

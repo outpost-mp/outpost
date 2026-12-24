@@ -9,17 +9,23 @@ import "fmt"
 // helper has given up its own model, so such a pool is refused before anything is touched.
 const maxPoolDevices = 16
 
-// poolGPUs is how many graphics cards llama.cpp uses on a node.
-func poolGPUs(h *Hello) int {
+// poolGPUs is how many graphics cards llama.cpp uses on a node: as the main node, or as a helper, whose RPC server
+// also offers built-in graphics next to a card.
+func poolGPUs(h *Hello, helper bool) int {
 	if h == nil {
 		return 0
 	}
 	switch v, _ := nodeVariant(h); v {
-	case "linux-x64-vulkan", "linux-arm64-vulkan", "win-x64-vulkan", "win-x64-cuda":
-		if len(h.GPUs) > 0 {
+	case "linux-x64-vulkan", "linux-arm64-vulkan", "win-x64-vulkan":
+		switch {
+		case helper:
+			return len(h.GPUs) + len(h.IntegratedGPUs)
+		case len(h.GPUs) > 0:
 			return len(h.GPUs)
 		}
-		return min(len(h.IntegratedGPUs), 1) // a built-in one is used only without a card
+		return min(len(h.IntegratedGPUs), 1) // the main node uses a built-in one only without a card
+	case "win-x64-cuda": // only picked when every card is NVIDIA's (cudaUsable), and does not see built-in graphics
+		return len(h.GPUs)
 	case "macos-arm64", "macos-x64", "macos-x64-compat-metal":
 		return 1 // Metal drives one
 	}
@@ -28,12 +34,12 @@ func poolGPUs(h *Hello) int {
 
 // poolDevices is how many of llama.cpp's devices a pool needs.
 func poolDevices(main *Hello, helpers []*Hello) int {
-	n := 1 + poolGPUs(main)
+	n := 1 + poolGPUs(main, false)
 	if main != nil && main.OS == "darwin" {
 		n++
 	}
 	for _, h := range helpers {
-		n += max(poolGPUs(h), 1)
+		n += max(poolGPUs(h, true), 1)
 	}
 	return n
 }
