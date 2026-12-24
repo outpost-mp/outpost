@@ -127,7 +127,7 @@ Gatekeeper first; clear it with `xattr -d com.apple.quarantine ./outpost-darwin-
 **You should see**, within a few seconds, the node in the wizard ("joined") or on the **Nodes** page with a green
 dot, its operating system, CPU, RAM and any GPU. The installer prints the service it set up and its log command.
 
-**GPU on Linux.** Outpost uses llama.cpp's Vulkan build on every GPU. If the node row says "GPU found, but no
+**GPU on Linux.** Outpost uses llama.cpp's Vulkan build on Linux GPUs. If the node row says "GPU found, but no
 Vulkan driver", install it and load the model again: `sudo apt install libvulkan1 mesa-vulkan-drivers` for AMD and
 Intel, or the NVIDIA driver from your distribution for NVIDIA cards. Windows and macOS need nothing extra.
 
@@ -157,7 +157,8 @@ Click **Chat** in the sidebar, type a question and press Enter. **You should see
 Tasks split a programming job across nodes, write the files, run the tests and give you a zip.
 
 1. Allow commands on one node so tests can run: **Nodes**, click the node, turn on **Allow commands**. On Linux
-   commands run in a sandbox by default. For a Go project, click **Install Go** on that node.
+   commands run in a sandbox by default. For a Go project, open **All settings…** at the bottom of the node's
+   details and click **Install Go** under Commands.
 2. In **Chat**, switch the message box from **Ask** to **Task**, describe what to build, and click **Start task**.
 3. Answer any questions, approve the plan, and download the result when it is done.
 

@@ -58,7 +58,7 @@ accepted for this step; to allow others add `--setup-allow-from 203.0.113.0/24,1
 ### Nodes
 
 **One paste (easiest).** The controller needs the program for the node's system. Opening **Add node** makes it download all five (a few seconds; the dialog lists any still missing), so a fresh controller needs nothing uploaded. A new node gets the controller's own version, never a newer one, because a node newer than its controller is a pairing nothing tests. When the newest release is newer than the controller, Add node fetches the release that matches the controller instead (kept in a separate folder, so updates still use the newest); for the controller's own system it can always hand out the program it is running. If no matching program can be had, the dialog and the command say so: update the controller first, then add the node. That happens mostly with branch builds, which are deleted from the releases page after a few newer ones, and with a branch build on a controller set to **Stable**, where unsigned builds are not downloaded. With update checks off, or from a private fork, upload the binaries once in **Details** on the **Nodes** page (the update bar) instead. On the
-**Nodes** tab click **Add node**: the dialog shows a ready-to-paste command with the controller
+**Nodes** page click **Add node**: the dialog shows a ready-to-paste command with the controller
 address and a join code already filled in, for the OS of the browser you are using (the **Linux / macOS** and **Windows** tabs switch). On Linux or macOS run
 
 ```bash
@@ -69,10 +69,11 @@ and on Windows (the other tab) paste the PowerShell command into an **Administra
 (Windows PowerShell 5.1 with .NET Framework 4.7.1 or later, which Windows 10 1709 and newer have, or PowerShell 7). On Linux and macOS the script works out the platform; both
 then download the matching binary from the controller, check its SHA-256 against the uploaded
 release and run `install node --join` (using `sudo` on Linux when needed). The connection is pinned
-to the controller's own certificate, so no `-k` trust-on-first-use is involved. The downloads only
+to the controller's own certificate: `-k` only skips the check against public certificate authorities, and
+`--pinnedpubkey` refuses any other server. The downloads only
 work with an unused, unexpired join code and only from private/LAN addresses (widen with
-`--setup-allow-from`). The `curl` line has been used on Linux and an Apple Silicon Mac; the Windows command and Intel Macs
-are **untested**.
+`--setup-allow-from`). The `curl` line has been used on Linux and an Apple Silicon Mac, and the Windows command on
+Windows Server 2022; a desktop Windows PC and Intel Macs are **untested**.
 
 The Windows command runs no script from the web: no `iex`, no `-ExecutionPolicy Bypass`, no
 `DownloadString`. Those are what browser add-ons such as uBlock Origin look for to stop "ClickFix"
@@ -82,7 +83,7 @@ warns, open **Other ways** in the dialog, click **Download** beside Windows and 
 `outpost-windows-amd64.exe install node --join` command shown there instead. The old script is still
 served at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
 
-**Copying the binary yourself.** Put `outpost-linux-amd64` in the node's home folder (any way you like), then on the **Nodes** tab
+**Copying the binary yourself.** Put `outpost-linux-amd64` in the node's home folder (any way you like), then on the **Nodes** page
 click **Add node** and paste the one command it gives you. If you type the node's SSH target (for
 example `admin@node1.example.local`) it wraps the command in `ssh -t` so you can run it from your own
 computer:
@@ -126,7 +127,7 @@ later tasks do not download them again:
   own starts with an empty npm cache.
 
 Nothing built from your code (Go's build cache, pip, Cargo or anything else) is kept. The package cache
-is capped at 5 GB, oldest files first; its size shows in the node's details under its tools, with **clear**
+is capped at 5 GB, oldest files first; its size shows in the node's details (**All settings…**, under Storage), with **clear**
 to empty it. This applies with the sandbox off too: commands are then pointed at the task cache instead
 of the node user's own cache folders (except Cargo, which keeps using `~/.cargo` with the sandbox off).
 Nodes from before this change kept one shared `sandbox-cache/` folder; it is deleted at their first start. So are npm packages that an earlier version kept without asking the registry.
@@ -151,15 +152,15 @@ Nodes report whether the CPU has AVX2; without it the controller installs Outpos
 
 **An update never leaves a node worse off:** a new llama.cpp build is started once as a check before the running one is stopped. If it cannot
 be installed or does not run, the node keeps the llama.cpp it had and the load continues with it; the node's details say what failed and what was kept
-(pool members are the exception, since they must share one build). **Untested** on a real Jetson, a Mac Pro and any real run of the new workflow: covered by unit tests only.
+(pool members are the exception, since they must share one build). The compatible builds have loaded models on a real glibc 2.35 Arm machine and on a 2013 Mac Pro; a node moving from one compatible build to the next has not been seen on real hardware yet.
 
 **Freeing disk space automatically:** when a node is about to receive a model (copied from the controller or downloaded from Hugging Face) and its disk is too small, it deletes stored models to make room instead of failing. It removes models the controller also holds a copy of first, then, only if that is not enough, models it downloaded straight from Hugging Face (they download again when needed); within each group the least recently used goes first (last load or arrival), and it stops as soon as the new model fits with some headroom (the larger of 1 GB and 5%). It never touches the loaded model, the one it reloads after a restart, or one being copied or downloaded, and models the controller does not know are left alone. If deleting everything eligible would still not make room, nothing is deleted and the error says so (`not enough disk space: need 16.9 GB, have 15.4 GB; ... nothing was deleted`). Each cleanup is written to the node log and shown in the node's details for a day ("Freed 12.0 GB by removing X"). Turn it off under Settings → Nodes → Free disk space. The "need" figure subtracts what a partly downloaded model already has on disk. **Untested** on real nodes, Windows and macOS: covered by unit tests with a simulated disk.
 
-**Storage use and a limit per node.** Open a node's details (Nodes, List, Details) to see the **Storage** block: how much disk Outpost uses on that node, split into models, package cache (the package store and per-task build caches), toolchains and llama.cpp builds, and the agent with its logs and config. Job folders are not counted, because they are deleted after each job. The node measures its folders every five minutes and shortly after a model is added or removed. The collapsed list row shows the same figure as a DISK bar next to CPU and RAM: measured against the limit when one is set, otherwise against the disk.
+**Storage use and a limit per node.** A node's details (click its row on the Nodes page) show how much disk Outpost uses there; **All settings…** at the bottom of the details opens the **Storage** block, which splits it into models, package cache (the package store and per-task build caches), toolchains and llama.cpp builds, chat caches, and the agent with its logs and config. Job folders are not counted, because they are deleted after each job. The node measures its folders every five minutes and shortly after a model is added or removed. The collapsed list row shows the same figure as a DISK bar next to CPU and RAM: measured against the limit when one is set, otherwise against the disk.
 
-Type a number of GB in **Limit** to cap what Outpost may use on that node (leave it empty for no limit; the minimum is 1 GB). **When full** says what happens when a model copy or download would go over it: **Remove old models** (the default) deletes stored models by the same rules as the disk-full cleanup above (controller-held copies first, least recently used first, never the loaded model, the one it reloads, or one being copied), only as many as needed, and works even when the Settings option is off; **Refuse download** deletes nothing. If removing every eligible model would still not be enough, nothing is deleted. A refused copy fails with a message that names the model and the sizes (`storage limit reached: X needs 42.5 GB, Outpost already uses 59.7 GB of this node's 60 GB limit ...`), and the node's details show it for a day with **Clean up…** and **Raise limit** buttons and an "At limit" chip. Lowering the limit below current use deletes nothing by itself; it only blocks new model copies until there is room. The limit is checked when a model arrives; package caches, toolchains and llama.cpp builds do not check it (the package store has its own 5 GB cap), so usage can pass the limit slightly. The real free disk space is still checked after the limit. Both checks count what model copies already in progress have still to write, so two copies that start together cannot pass the limit between them. Nodes older than this feature show a note instead of the block. **Untested** on the real cluster, Windows and macOS: covered by unit tests and checked in a browser against the local test rig, whose fake model is only a few hundred KB.
+In the same block, type a number of GB in **Limit** to cap what Outpost may use on that node (leave it empty for no limit; the minimum is 1 GB). **When full** says what happens when a model copy or download would go over it: **Remove old models** (the default) deletes stored models by the same rules as the disk-full cleanup above (controller-held copies first, least recently used first, never the loaded model, the one it reloads, or one being copied), only as many as needed, and works even when the Settings option is off; **Refuse download** deletes nothing. If removing every eligible model would still not be enough, nothing is deleted. A refused copy fails with a message that names the model and the sizes (`storage limit reached: X needs 42.5 GB, Outpost already uses 59.7 GB of this node's 60 GB limit ...`), and the node's details show it for a day with **Clean up…** and **Raise limit** buttons and an "At limit" chip. Lowering the limit below current use deletes nothing by itself; it only blocks new model copies until there is room. The limit is checked when a model arrives; package caches, toolchains and llama.cpp builds do not check it (the package store has its own 5 GB cap), so usage can pass the limit slightly. The real free disk space is still checked after the limit. Both checks count what model copies already in progress have still to write, so two copies that start together cannot pass the limit between them. Nodes older than this feature show a note instead of the block. **Untested** on the real cluster, Windows and macOS: covered by unit tests and checked in a browser against the local test rig, whose fake model is only a few hundred KB.
 
-**Cleaning up old models:** a node's card lists the models stored on its disk, each with a **×** to delete just that one (after a confirmation; models in use have no ×, and the node refuses them anyway). **clean up…** opens a
+**Cleaning up old models:** the node's **All settings…** window lists the models stored on its disk under Storage, each with a **×** to delete just that one (after a confirmation; models in use have no ×, and the node refuses them anyway). **Clean up…** opens a
 list with sizes, everything ticked except the model that is loaded; the button shows how much space
 the deletion frees. The node itself always keeps the model that is loaded, the one it reloads after a
 restart (autoload), and any model being copied or downloaded right now, whatever the request says.
@@ -168,7 +169,6 @@ model files you copied there by hand is kept (so is, now and then, a download th
 of Outpost left between two files: delete that one with its ×, or by hand). Only
 folders directly inside the node's `models/` folder are deleted, and symlinks are skipped. Copies on
 the controller and on other nodes are untouched, so a node that needs a model again fetches it again.
-The **×** next to a model still deletes just that one.
 
 **Windows:** open an **Administrator** PowerShell (right-click Start, *Terminal (Admin)*), go to the
 folder with the exe and run the command from **Add node**:
@@ -235,7 +235,7 @@ joined but stayed "never connected", with `no route to host` in its log. System 
 Running `sudo outpost install node` without `--join` on a Mac set up by Outpost 0.14.13 or older moves
 the node's config and models from `~/.outpost/node` into the new folder, keeps the same node in the
 controller, and removes the old LaunchAgent. `sudo outpost uninstall node` removes the service and
-keeps the data. Because the node runs as root, commands run on it (when **Exec** is on for this node) also
+keeps the data. Because the node runs as root, commands run on it (when **Allow commands** is on for this node) also
 run as root. The install, the system service, Metal on the GPU from that service, update and rollback have been tried on an
 Apple Silicon Mac; Intel Macs have not. Running `outpost node --join <token>` in a terminal still works. A binary downloaded
 in a browser is blocked by Gatekeeper (unsigned); clear it with `xattr -d com.apple.quarantine <file>`. The one-paste
@@ -286,9 +286,9 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
   Paused is amber, and the node card in the web UI says who paused it. Pausing survives
   restarts. Pausing does **not** unload the model, and pools keep lending.
 
-  The same pause is in each node's details in the web UI (**Nodes → List → click a node → Pause…**): finish current
+  The same pause is in each node's details in the web UI (**Nodes → click a node → Pause…**): finish current
   work then pause, pause now (running work moves to other nodes), or pause for 1 or 8 hours, after which the
-  node takes work again on its own. **Resume** on the card ends any pause, including one set from the tray.
+  node takes work again on its own. **Resume** there ends any pause, including one set from the tray.
   Nodes older than this feature can only be paused from their tray icon; the web UI says to update them.
 - **Unload model:** frees the model's memory (RAM and VRAM) now, the same way an idle unload does.
   The node keeps taking work and loads the model again when the next task needs it (pause
@@ -371,10 +371,10 @@ model OpenRouter offers. Without a key a local model on one of your nodes plans 
 
 Tasks run their tests, builds and setup steps on a node that allows commands. This is off on every node until you
 turn it on: on the **Nodes** page, click a node and turn on **Allow commands**.
-Exec nodes list the tools they have (Go, Python, Node, gcc, git, zip, Chromium; rescanned hourly)
-on their card. The planner is told what each node has and which shell it uses, and each test or
-setup command goes to a node that has the tool it starts with. For Go, click **Install Go** on the
-node you choose: the controller downloads the official release once, checks its SHA-256 and
+Nodes that allow commands list the tools they have (Go, Python, Node, gcc, git, zip, Chromium; rescanned hourly)
+in **All settings…** under Commands. The planner is told what each node has and which shell it uses, and each test or
+setup command goes to a node that has the tool it starts with. For Go, click **Install Go** in that tools
+line of the node you choose: the controller downloads the official release once, checks its SHA-256 and
 sends it; Outpost keeps it in its own data folder and puts it on the PATH of exec jobs. Windows exec nodes run commands in PowerShell, not `sh`.
 **Chromium and OpenSCAD in one click.** When no node that runs commands has Chromium (screenshots and visual review) or OpenSCAD
 (the New 3D model page), the Nodes page shows a notice with a recommended node (online, Linux before Windows,
@@ -390,7 +390,7 @@ machine install the tool by hand and Outpost detects it. **Untested:** the live 
 apt step on a real machine; covered by unit tests with a stub download.
 **Node.js on Linux nodes.** The tools line of a Linux exec node also has **Install** for Node.js (with npm), which [programs as connectors](chat-and-api.md#programs-as-connectors) from npm need. It comes from nodejs.org, checked against a hash that is part of Outpost. **Untested** on a real node.
 **Command sandbox (Linux nodes).** Commands run in a sandbox, set in Settings → Security and tokens → *Command sandbox* and per
-node on its card (*default*, *off*, *basic*, *strict*). *Basic* (the default): a command can only
+node in its details under **All settings…** (*default*, *off*, *basic*, *strict*). *Basic* (the default): a command can only
 change files in its own job folder, a private temporary folder and its task's build cache; it can read
 system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpost's toolchains but not
 your home folder, SSH keys, Outpost's data or other jobs; the environment is cleaned (no tokens from
@@ -402,7 +402,7 @@ as a daemon. On Linux 6.12 or newer it cannot stop programs outside its own (the
 job). The network stays open. *Strict*: the same, with the network off except for steps that download
 packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
-blocked file or network access gets a note so the fixer does not rewrite working code. The node card
+blocked file or network access gets a note so the fixer does not rewrite working code. The sandbox setting of the node
 shows *Sandboxed*, *Partly* or *Off*, and what is enforced when you hover. Needs Linux 5.13 or newer
 for file confinement; *strict* is refused on kernels that cannot do it, *basic* quietly does less.
 Tools installed in your home folder (`~/.cargo`, `nvm`) are hidden from commands: install them under `/usr/local`

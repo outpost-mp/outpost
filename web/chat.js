@@ -546,7 +546,7 @@ function chatPromptCard(p) {
   }
   if (p.state === 'allow') {
     const what = { vision: 'read images', coding: 'write code' }[p.need] || 'answer this';
-    return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Nodes → Details → Let chat switch models).</div>
+    return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Model control in the node\'s details).</div>
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then answering with the loaded model</div>
       <div class="btns"><button class="btn p" data-prompt="allow_node">Allow on ${where}, and answer</button><button class="btn" data-prompt="allow_all">Allow on every node</button><button class="btn" data-prompt="${p.loaded ? 'loaded' : 'cancel'}">${p.loaded ? 'Not now, use the loaded model' : 'Not now'}</button></div></div>`;
   }

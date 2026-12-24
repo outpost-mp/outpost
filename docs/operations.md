@@ -23,16 +23,16 @@ releases from a fork, make your own key with the three lines at the top of `.git
 empty to keep unsigned releases. Under
 **Settings → Updates → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
-controller in the same run once the first nodes have passed their check (if one fails, the controller is left alone), only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
-tab does the same once, on request. After a rollback, automatic install skips the version you left
+controller in the same run once the first nodes have passed their check (if one fails, the controller is left alone), only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Nodes
+page does the same once, on request. After a rollback, automatic install skips the version you left
 (and older ones) until a newer release appears. Nothing but the version check and the downloads goes to
-that server. This path has only been tested against stub servers, not the live GitHub, GitLab or Gitea APIs.
+that server. Checks and updates from GitHub are in daily use on a real cluster (Linux, macOS and Windows nodes); GitLab and Gitea have only been tested against stub servers.
 
 **Open pages follow the update.** Every open Outpost page, in any tab or browser, reloads itself once the controller reports a new version, so nobody keeps using the old interface. It waits while you are typing, have unsaved changes or have a dialog open, and reloads as soon as that is over.
 
-**Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name. It updates one node first and checks it (a model While it runs, the bar fills with the share of machines finished (the nodes still waiting for the first node's check and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive.
+**Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name. The button is **Update everything**. It updates one node of each system first and checks it (a model
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
-the controller included. Once it passes, the other nodes update, then the controller restarts last, after the
+the controller included. While it runs, the bar fills with the share of machines finished (the nodes still waiting for the first node's check and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive. Once it passes, the other nodes update, then the controller restarts last, after the
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
 tasks, then stops and says so) and no transfer is running (below). The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
@@ -40,8 +40,7 @@ machine and per platform group (when a machine has nothing newer, its button is 
 column never empties), and **Roll back** stays on every row. The sidebar badge and the button count the same
 things: online nodes that can update now, plus the controller. Your own binaries go under **Upload your own builds**
 (folded away; dropping files anywhere on the page opens it). The chain is not saved across a controller restart, which
-is fine because the restart is its last step. Only tested against stub nodes; a Windows node as the first node, the
-real restart path and Windows are untested.
+is fine because the restart is its last step. Tried on a real cluster; a Windows node as the first node is untested.
 
 **Transfers hold the controller restart.** A controller restart cuts off whatever it is moving, so **Update controller** and **Update everything** first wait until none of these is running: model downloads to the controller or to a network folder (Hugging Face, Download from URL, Store all on controller), uploads from the Models page or of release files, files nodes are copying from the controller (models, update binaries, llama.cpp builds, task inputs), and model downloads or copies running on nodes (the load that waits for them would be lost). While it waits, the update bar says what it is waiting for and has **Restart now** (cuts them off) and **Cancel** (the controller keeps its version). There is no time limit: a transfer that receives nothing for 2 minutes already stops by itself. Automatic install never waits and never cuts anything off: it skips the controller and tries again at the next check. A **Roll back** of the controller does not wait, since it is the way out of a broken version; its confirm box names what it would cut off. Downloads to the controller that a planned restart cuts off (Restart now, a rollback, a service stop) continue by themselves once it is back; after a crash they wait for **Resume**, as before. An upload continues when you choose the same file again, and a copy to a node continues from its partial file the next time the model is loaded. `GET /api/state` lists the running transfers under `transfers` and the waiting restart under `restart_hold`; `POST /api/controller/restart-hold` with `{"action":"now"}` or `{"action":"cancel"}` is the two buttons.
 
@@ -57,8 +56,7 @@ while a branch is selected, so nothing installs until you click Update. Branch b
 branch when you run the workflow by hand; the newest three per branch are kept. A branch build counts as
 older than the same number without a suffix, so the next merge to `main` offers you Stable again. Between two branches with the same version number the later build is the newer one (`-dev.244` is newer than `-premium-feel.241`), whatever the branches are called, so you can move from one branch to another; a branch whose newest build is older than what is running offers nothing until its next build. Switching
 back to Stable replaces a stored branch build with the latest release, and **Roll back** returns to the
-previous version if the stable release is not newer than what is running. Not yet tested against the live
-GitHub API or on the cluster.
+previous version if the stable release is not newer than what is running.
 
 **Which repository, and private repositories.** *Settings → Updates → Updates from a git host* has a **Repository
 to trust for updates** field. It takes a repository on **GitHub** (github.com or GitHub Enterprise),
@@ -112,16 +110,16 @@ a real GitLab, Gitea or Forgejo instance; the private GitHub path likewise only 
 Or by hand:
 
 1. **Nodes page:** drop the new binaries anywhere on the page (or click the box to choose them), one per platform you use (`outpost-linux-amd64`, …).
-2. Click **Update** on the controller row (updates the web UI too; you stay signed in), then
-   **Update N nodes, one first**. Each row shows the machine's status, its version and a live progress bar.
+2. Click **Update everything** in the update bar: one node of each system first, then the other nodes, then the
+   controller (the web UI is part of it; you stay signed in). Under **Details** each row shows the machine's status, its version and a live progress bar.
    From 8 nodes the table groups them by platform (offline nodes in their own group): click a group row to
-   open or close it, and its **Update these N** button updates that group's nodes now (no check first; use
-   **Update N nodes, one first** for the careful path). A group with an update in progress or failed stays open.
+   open or close it. **Choose individually…** adds an **Update** button to each machine and an **Update these N** button
+   to each group; those update at once, with no check first. A group with an update in progress stays open, and one with a failure opens by itself.
 
 Nodes verify the download's SHA-256, run it once to confirm the version, and restart into it.
 Updates need no root and survive reboots. Nodes with running jobs wait until they are idle.
 
-**One node first per system.** *Update N nodes* (and automatic install from the update repository) updates a single idle node of each
+**One node first per system.** *Update everything* (and automatic install from the update repository) updates a single idle node of each
 operating system and architecture first (one Linux amd64, one Windows, one Mac Apple Silicon and so on, because a build that works on
 Linux can still be broken on Windows or macOS), side by side. It waits up to 15 minutes for each to reconnect on the new version, then checks it: a short model call if it had
 a model loaded (after a status report from the restarted node says its model is loaded again, so a model still reloading is not mistaken for a failure) and an `echo` command if commands are on. A paused node takes no work, so it is a first node only when no other node of its system can be, and then it passes by coming back on the new version (its two checks are skipped). Only
@@ -202,7 +200,7 @@ made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Cha
 **Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. Have the proxy pass the address people typed, as `Host` or as `X-Forwarded-Host`: a browser too old to send `Sec-Fetch-Site` is checked by its `Origin` header against those, and its sign-in and saves are refused (403, "this request came from another web page") when neither matches. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
 
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
-images only from the controller itself, no inline code), `X-Frame-Options: DENY`,
+images only from the controller itself, no inline code), `X-Frame-Options: SAMEORIGIN` (no other site can show Outpost in a frame),
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a
 `Permissions-Policy` that turns off camera and location and lets only Outpost itself use the microphone (dictation). There is deliberately no
 `Strict-Transport-Security`: the controller's certificate is self-signed, and HSTS would take away the
@@ -325,10 +323,10 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   ever. Downloads from Hugging Face and GitHub (models, llama.cpp builds, the Go toolchain) then resume by
   themselves from where they stopped; a refusal such as a gated model is reported at once. A node fetching a
   file from the controller reports the failure and keeps the partial file, so trying again continues it.
-- **Node health:** a node's card shows *Shaky* (amber) or *Unreliable* (red) when, in the last 7 days, it
+- **Node health:** the Nodes page shows a node as *Shaky* (amber) or *Unreliable* (red) when, in the last 7 days, it
   disconnected or could not take or finish work often (1 point per disconnect, 2 per refused or lost call;
   5 points amber, 15 red; **Settings → Nodes → Advanced → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
-  controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
+  controller's data folder. The node's details then have a **Reset health** button that forgets its recent events.
 
 ### Backing up to a folder outside /mnt and /media
 
@@ -353,7 +351,7 @@ Two minutes after an update has confined an older install, a check run by system
 | Updates | `releases/`, `agent/` | `agent/` |
 | Logs | journald on Linux (`journalctl -u outpost-controller`) | journald on Linux; `node.log` on Windows and macOS, and when a tray started the node |
 
-**Choosing the llama.cpp build and where it comes from.** llama.cpp is not part of Outpost's binary, so it updates without an Outpost release: the controller keeps one **settled build** for every node and moves it about once a week. Once the settled build is 7 days old (or you click **Update llama.cpp** under Nodes, Updates, Details), the next node that loads a model on its own installs the newest release of `ggml-org/llama.cpp` (the list is cached for an hour) as a trial. When that node has loaded a model and answered a short check call, the build waits a day more and then becomes the settled one; the other nodes install it at their next load (**Move all now** skips the wait). If the trial node cannot install it, will not load a model on it or fails the check, the node goes back, the cluster stays on the settled build and that build is not tried again (a notification says so). A trial that never got its chance (the download failed, or the node was off or idle for 48 hours) is dropped without a mark, and the next node that loads a model starts a new one. Pooled models always use the settled build, so every member speaks the same protocol, and a model marked as needing a special build still gets the newest release. A node already on a newer build is not moved back. The first time, the settled build is the newest one any node already runs. Machines on Outpost's compatible builds (see install.md) follow a settled build of their own, moved the same way: those builds exist only for llama.cpp's version tags such as `v1.2.0`, which have no files for other machines. The controller keeps the newest three archives per system, so a trial node and the others do not download over each other. That is the default. **Settings → Updates → Advanced → llama.cpp builds** has two optional fields. *Hold every node to this build* takes a release tag such as `b6789`; nodes then keep that build instead of following the settled one (a node that cannot run it keeps the older build it can run, a tag older than the recent list is fetched by name, and a machine on a compatible build stays on the build it has when the tag has no compatible one). *Download builds from* takes a GitHub `owner/name` instead of `ggml-org/llama.cpp`; its release files must be named like llama.cpp's (`llama-<tag>-bin-ubuntu-x64.tar.gz`, `…-win-vulkan-x64.zip` and so on), and whatever it publishes runs on your nodes, so enter only a repository you trust. Leave both empty for the default.
+**Choosing the llama.cpp build and where it comes from.** llama.cpp is not part of Outpost's binary, so it updates without an Outpost release: the controller keeps one **settled build** for every node and moves it about once a week. Once the settled build is 7 days old (or you click **Update llama.cpp** in the update bar's **Details** on the Nodes page), the next node that loads a model on its own installs the newest release of `ggml-org/llama.cpp` (the list is cached for an hour) as a trial. When that node has loaded a model and answered a short check call, the build waits a day more and then becomes the settled one; the other nodes install it at their next load (**Move all now** skips the wait). If the trial node cannot install it, will not load a model on it or fails the check, the node goes back, the cluster stays on the settled build and that build is not tried again (a notification says so). A trial that never got its chance (the download failed, or the node was off or idle for 48 hours) is dropped without a mark, and the next node that loads a model starts a new one. Pooled models always use the settled build, so every member speaks the same protocol, and a model marked as needing a special build still gets the newest release. A node already on a newer build is not moved back. The first time, the settled build is the newest one any node already runs. Machines on Outpost's compatible builds (see install.md) follow a settled build of their own, moved the same way: those builds exist only for llama.cpp's version tags such as `v1.2.0`, which have no files for other machines. The controller keeps the newest three archives per system, so a trial node and the others do not download over each other. That is the default. **Settings → Updates → Advanced → llama.cpp builds** has two optional fields. *Hold every node to this build* takes a release tag such as `b6789`; nodes then keep that build instead of following the settled one (a node that cannot run it keeps the older build it can run, a tag older than the recent list is fetched by name, and a machine on a compatible build stays on the build it has when the tag has no compatible one). *Download builds from* takes a GitHub `owner/name` instead of `ggml-org/llama.cpp`; its release files must be named like llama.cpp's (`llama-<tag>-bin-ubuntu-x64.tar.gz`, `…-win-vulkan-x64.zip` and so on), and whatever it publishes runs on your nodes, so enter only a repository you trust. Leave both empty for the default.
 
 A build that cannot start on a machine is refused by the node's own check and leaves the node on the build it had; the controller then does not fetch that build again for that node for an hour. A model that will not load (llama-server exits) on a build installed just for that load sends the node back to its previous build, loads the model again, and sends an *Update failed* notification; the newer build is not tried there again for an hour. If the older build fails too, the model is the likely cause and the node returns to the newer build. This does not apply to pooled loads. Untested on a real node.
 
@@ -417,7 +415,7 @@ prompt on a CPU) keeps answering its health check and is left alone.
 after the next crash the model stays unloaded, with a notification (lending just stops), so a model that cannot run does not crash for
 ever. Once it has worked for 30 minutes, earlier crashes no longer count. A crash while it was working is in the node's History.
 
-**Reading a node's log from the browser.** *Logs* on a node's card (Nodes → List, click the node) shows the end of
+**Reading a node's log from the browser.** **Logs** in a node's details (Nodes page, click the node) shows the end of
 that node's Outpost log, its llama-server output or its tray log, and follows new lines while it is open. It
 works on every platform, including Linux nodes whose log otherwise only goes to journald. Nodes older than
 this feature cannot answer; update them first.
@@ -478,7 +476,7 @@ What to look at when a node misbehaves (all names start with `outpost_node_`; co
 | `model_server_crashes_total`, `model_error`, `load_failures_total` | Trouble with the model server |
 | `jobs_total{kind,result}` | Work that failed, timed out or was lost, per node |
 | `first_token_seconds_total` ÷ `model_calls_total` | Average wait for the first token; divide their rates |
-| `disk_free_bytes`, `gpu_temp_celsius`, `clock_skew_seconds`, `health_points` | Disk, heat, clock and the health score of the node's card |
+| `disk_free_bytes`, `gpu_temp_celsius`, `clock_skew_seconds`, `health_points` | Disk, heat, clock and the node's health score |
 
 For the controller itself: `outpost_controller_start_time_seconds`, `_goroutines`, `_heap_bytes`, `_resident_bytes` (memory held), `_open_files`, `_lock_wait_seconds` and `_disk_free_bytes`. Each node reports the same about its own Outpost process: `outpost_node_agent_goroutines`, `_heap_bytes`, `_resident_bytes`, `_open_files` and `_start_time_seconds` (nodes on an older version send none). Memory held and open files are read on Linux only. A line that only climbs over days is a leak: please report it.
 

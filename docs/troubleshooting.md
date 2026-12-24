@@ -353,7 +353,7 @@ everything that runs on that node, list the socket in `OUTPOST_SANDBOX_EXTRA_RW`
 **Another account's tasks skip their tests on a Windows or Mac node.** Those nodes cannot confine files, so only
 admins' commands run there unless an admin ticks **everyone's commands** on the node.
 
-**Not sure the sandbox is the cause.** Set that node's sandbox to **off** on its card, try again, and set it back.
+**Not sure the sandbox is the cause.** Set that node's sandbox to **off** (its details, **All settings…** → **Commands**), try again, and set it back.
 
 ## Chat and tasks
 

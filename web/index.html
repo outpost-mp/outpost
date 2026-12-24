@@ -1028,8 +1028,8 @@
           <summary>Advanced</summary>
         <div class="section-head"><h2>llama.cpp builds</h2></div>
         <div class="card">
-          <p class="hint">llama.cpp, the program that runs the models, is not inside Outpost's binary, so it updates without an Outpost release. By default the controller installs llama.cpp's newest release on a node before each model load. A build that cannot start on a machine leaves that machine on the build it had, and a model that will not load on a build installed just for it sends the machine back to its previous build (the newer one is not tried there again for an hour).</p>
-          <label for="set-llbuild">Hold every node to this build <span class="hint">(a release tag such as <code>b6789</code>; empty means always the newest, the default)</span></label>
+          <p class="hint">llama.cpp, the program that runs the models, is not inside Outpost's binary, so it updates without an Outpost release. By default the controller keeps one settled build for all nodes and moves it about once a week: one node tries the newest release first, and the others follow at their next model load once it has loaded a model and passed a check. A build that cannot start on a machine leaves that machine on the build it had, and a model that will not load on a build installed just for it sends the machine back to its previous build.</p>
+          <label for="set-llbuild">Hold every node to this build <span class="hint">(a release tag such as <code>b6789</code>; empty means the settled build, the default)</span></label>
           <input id="set-llbuild" placeholder="newest" autocomplete="off" spellcheck="false">
           <label for="set-llrepo">Download builds from <span class="hint">(a GitHub <code>owner/name</code>; empty uses <code>ggml-org/llama.cpp</code>)</span></label>
           <input id="set-llrepo" placeholder="ggml-org/llama.cpp" autocomplete="off" spellcheck="false">
@@ -1257,7 +1257,7 @@
     </div>
     <p id="load-ctx-hint" class="hint hidden"></p>
     <details id="load-pool-wrap" class="hidden u6 llama-only"><summary class="hint">Pool memory from other nodes (for models too big for this one)</summary>
-      <p class="hint u8">Helpers lend their RAM and VRAM over your network with llama.cpp's RPC mode; this node runs the model. Helpers stop their own model while lending, and only this node's address can connect to them. Expect slower generation over a home network: best for models that would not fit otherwise. Trusted networks only: pooling traffic is neither encrypted nor authenticated beyond that IP check.</p>
+      <p class="hint u8">Helpers lend their RAM and VRAM over your network with llama.cpp's RPC mode; this node runs the model. Helpers stop their own model while lending, and only this node can connect to them. Expect slower generation over a home network: best for models that would not fit otherwise. The connection between them is encrypted. Trusted networks only: a node in a pool has full control over the memory it borrows.</p>
       <div id="load-pool"></div>
       <div id="load-pool-preview" class="u6"></div>
     </details>
