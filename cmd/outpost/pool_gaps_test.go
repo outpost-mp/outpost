@@ -85,15 +85,15 @@ func TestPoolKeeperDecides(t *testing.T) {
 		{"another model runs", func(c *Controller) {
 			c.lastHB["a"] = &Heartbeat{LoadedModel: "other", InferenceRdy: true}
 		}, longAgo, true},
-		{"running, but a helper came back since", func(c *Controller) { running(c); c.poolStale["a"] = time.Now() }, longAgo, true},
-		{"a helper came back right after the last try", func(c *Controller) { running(c); c.poolStale["a"] = time.Now() }, time.Now().Add(-time.Second), true},
-		{"a helper came back before the last try", func(c *Controller) { running(c); c.poolStale["a"] = longAgo }, time.Now().Add(-time.Minute), false},
+		{"running, but a helper came back since", func(c *Controller) { running(c); c.liveLocked("a").poolStale = time.Now() }, longAgo, true},
+		{"a helper came back right after the last try", func(c *Controller) { running(c); c.liveLocked("a").poolStale = time.Now() }, time.Now().Add(-time.Second), true},
+		{"a helper came back before the last try", func(c *Controller) { running(c); c.liveLocked("a").poolStale = longAgo }, time.Now().Add(-time.Minute), false},
 		{"pooling is off", func(c *Controller) { off := false; c.settings.PoolingEnabled = &off }, longAgo, false},
 		{"no pool", func(c *Controller) { c.nodes["a"].Pool = nil }, longAgo, false},
 		{"nothing to load", func(c *Controller) { c.nodes["a"].LoadPrefs = nil }, longAgo, false},
 		{"the main node is offline", func(c *Controller) { delete(c.conns, "a") }, longAgo, false},
 		{"the helper is offline", func(c *Controller) { delete(c.conns, "b") }, longAgo, false},
-		{"stale, but the helper is offline", func(c *Controller) { c.poolStale["a"] = time.Now(); delete(c.conns, "b") }, longAgo, false},
+		{"stale, but the helper is offline", func(c *Controller) { c.liveLocked("a").poolStale = time.Now(); delete(c.conns, "b") }, longAgo, false},
 		{"a load is already going", func(c *Controller) { c.pipelines["a"] = newPipeline(func() {}) }, longAgo, false},
 	} {
 		c := gapPool(t)
@@ -101,7 +101,7 @@ func TestPoolKeeperDecides(t *testing.T) {
 		last := map[string]time.Time{"a": tc.last}
 		c.poolKeeperPass(last, map[string]bool{})
 		c.mu.Lock()
-		p, moved, stale := c.pipelines["a"], !last["a"].Equal(tc.last), !c.poolStale["a"].IsZero()
+		p, moved, stale := c.pipelines["a"], !last["a"].Equal(tc.last), !c.peekLiveLocked("a").poolStale.IsZero()
 		c.mu.Unlock()
 		if moved != tc.tries {
 			t.Errorf("%s: tried = %v, want %v", tc.name, moved, tc.tries)
@@ -649,7 +649,7 @@ func TestPickPeersOrderAndLimits(t *testing.T) {
 	if got := names(); !slices.Equal(got, want) {
 		t.Errorf("sources %v, want %v (idle ones first)", got, want)
 	}
-	c.peerBad = map[string]time.Time{"n2": time.Now().Add(time.Hour), "n3": time.Now().Add(-time.Hour)}
+	c.liveLocked("n2").peerBad, c.liveLocked("n3").peerBad = time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
 	c.nodes["n4"].Hello = nil
 	if got := names(); slices.Contains(got, "n2") || !slices.Contains(got, "n3") || slices.Contains(got, "n4") {
 		t.Errorf("sources %v: n2 sent bad data within the hour, n3 long ago, n4 never connected", got)

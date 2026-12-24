@@ -186,7 +186,6 @@ func TestMeasuringANode(t *testing.T) {
 		t.Errorf("%+v", n.BenchFail)
 	}
 	c.mu.Lock()
-	c.cooldown = map[string]time.Time{}
 	c.mu.Unlock()
 	out.Store(InferenceOutput{TokensPerSec: 5, OutputTokens: 1, PromptTokens: 0})
 	if n := run(); n.BenchFail != nil || n.Bench.GenTPS != 5 || n.Bench.PromptTPS != 0 || !n.Bench.Light {
@@ -266,7 +265,6 @@ func TestAskingTheRoutingModel(t *testing.T) {
 	opts := []DecideOption{{Key: "a"}, {Key: "b"}}
 	ask := func(wait time.Duration) (*DecideOutput, error) {
 		c.mu.Lock()
-		c.cooldown = map[string]time.Time{}
 		c.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
@@ -277,7 +275,7 @@ func TestAskingTheRoutingModel(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 	c.mu.Lock()
-	if c.decideRan["n"].IsZero() {
+	if c.peekLiveLocked("n").decideRan.IsZero() {
 		t.Error("nobody knows it ran there")
 	}
 	c.mu.Unlock()
@@ -394,7 +392,6 @@ func TestAPickIsMadeInTheBackground(t *testing.T) {
 	c.chats["main"], c.chats["t1"] = main, &Chat{ID: "t1", Title: "Speed", ProjectID: "p", ParentID: "main"}
 	pick := func(ch *Chat, r JobResult) *routePick {
 		c.mu.Lock()
-		c.cooldown = map[string]time.Time{}
 		c.mu.Unlock()
 		res.Store(r)
 		c.startRouteDecision(p, ch)

@@ -231,8 +231,8 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	c.nodes["n1"].Name = "one"
 	asleep := time.Now().Add(-time.Hour)
 	c.nodes["n1"].AsleepSince = &asleep
-	c.restarts["n1"] = time.Now()
-	c.cooldown["n1"] = time.Now().Add(time.Hour)
+	c.liveLocked("n1").restarts = time.Now()
+	c.liveLocked("n1").cooldown = time.Now().Add(time.Hour)
 	c.lastHB["n1"] = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
 	c.updates["n1"] = &UpdateStatus{Version: Version, State: "restarting"}
 	c.jobs = map[string]*JobRec{
@@ -253,7 +253,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if n.Name != "uno" || n.Hello.Hostname != "uno" || n.Hello.NodeID != "n1" || n.Hello.AgentVersion != Version {
 		t.Errorf("record: %q %+v", n.Name, n.Hello)
 	}
-	if n.AsleepSince != nil || !c.restarts["n1"].IsZero() || !c.cooldown["n1"].IsZero() {
+	if n.AsleepSince != nil || !c.peekLiveLocked("n1").restarts.IsZero() || !c.peekLiveLocked("n1").cooldown.IsZero() {
 		t.Error("still asleep, restarting or cooling down after it connected")
 	}
 	if hb := c.lastHB["n1"]; hb.InferenceRdy || hb.LoadedModel != "m" {
@@ -326,8 +326,8 @@ func TestReconnectReformsPools(t *testing.T) {
 		g.c.mu.Lock()
 		defer g.c.mu.Unlock()
 		var out []string
-		for id, at := range g.c.poolStale {
-			if time.Since(at) < time.Minute {
+		for id, lv := range g.c.lives {
+			if at := lv.poolStale; !at.IsZero() && time.Since(at) < time.Minute {
 				out = append(out, id)
 			}
 		}
@@ -643,11 +643,11 @@ func TestStatusMessages(t *testing.T) {
 	if time.Since(c.lastSeen["n"]) > time.Minute {
 		t.Error("a message does not count as a sign of life")
 	}
-	if s := c.clockSkew["n"]; s < 80*time.Second || s > 91*time.Second {
+	if s := c.peekLiveLocked("n").clockSkew; s < 80*time.Second || s > 91*time.Second {
 		t.Errorf("clock difference %v, want about 90 s", s)
 	}
 	raw("node.heartbeat", `{"cpu_pct":13}`, time.Time{})
-	if s := c.clockSkew["n"]; s < 80*time.Second {
+	if s := c.peekLiveLocked("n").clockSkew; s < 80*time.Second {
 		t.Errorf("a message without a time changed the clock difference to %v", s)
 	}
 	if len(c.resumeWake) == 0 {
@@ -925,7 +925,7 @@ func TestPoolDueLastsUntilThePoolIsLoaded(t *testing.T) {
 	}
 	l := g.connect("k2", helloNow())
 	g.c.mu.Lock()
-	clear(g.c.poolStale)
+	clearPoolStale(g.c)
 	g.c.mu.Unlock()
 	l.CloseNow()
 	g.eventually("the lost helper is noted", func(*Controller) bool { return due() })
@@ -937,7 +937,7 @@ func TestPoolDueLastsUntilThePoolIsLoaded(t *testing.T) {
 		t.Error("the helper came back during the load, so the pool must be set up again")
 	}
 	g.c.mu.Lock()
-	clear(g.c.poolStale) // as the pool keeper does when it starts
+	clearPoolStale(g.c) // as the pool keeper does when it starts
 	g.c.mu.Unlock()
 	if g.c.poolLoaded("n1", []string{"n2"}, errors.New("no")); !due() {
 		t.Error("a failed load ended the need")

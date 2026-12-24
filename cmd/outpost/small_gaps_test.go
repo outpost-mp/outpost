@@ -166,7 +166,6 @@ func TestDraftingInstructions(t *testing.T) {
 	m.HandleFunc("POST /{id}", c.handleDraftInstructions)
 	do := func(id string) (int, string) {
 		c.mu.Lock()
-		c.cooldown = map[string]time.Time{}
 		c.mu.Unlock()
 		w := httptest.NewRecorder()
 		m.ServeHTTP(w, httptest.NewRequest("POST", "/"+id, nil))

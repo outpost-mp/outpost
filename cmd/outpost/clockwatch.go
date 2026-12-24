@@ -210,7 +210,7 @@ func (c *Controller) nodeSkewsLocked() []time.Duration {
 	var out []time.Duration
 	for id := range c.conns {
 		if n := c.nodes[id]; n != nil && !n.Local {
-			if s, ok := c.clockSkew[id]; ok {
+			if s, ok := c.peekLiveLocked(id).skew(); ok {
 				out = append(out, s)
 			}
 		}
@@ -239,7 +239,7 @@ func (c *Controller) clockWarningLocked(now time.Time) string {
 
 // clockOffLocked is how many seconds a connected node's clock is off, in steps of ten; 0 when it is about right.
 func (c *Controller) clockOffLocked(id string) int64 {
-	s, ok := c.clockSkew[id]
+	s, ok := c.peekLiveLocked(id).skew()
 	if !ok || c.conns[id] == nil || s.Abs() < clockOffShow {
 		return 0
 	}

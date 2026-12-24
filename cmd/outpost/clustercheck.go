@@ -142,7 +142,7 @@ func (c *Controller) checkNode(row *checkRow) {
 	n := c.nodes[row.ID]
 	hb := c.lastHB[row.ID]
 	nc := c.conns[row.ID]
-	skew, haveSkew := c.clockSkew[row.ID]
+	skew, haveSkew := c.peekLiveLocked(row.ID).skew()
 	var hello Hello
 	if n != nil && n.Hello != nil {
 		hello = *n.Hello

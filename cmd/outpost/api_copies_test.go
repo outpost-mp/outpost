@@ -156,11 +156,11 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		"its idle model is elsewhere":  {both, "n2", 0},
 		"the other holder is changing": {func(c *Controller) { both(c); c.placing = map[string]*placing{"n3": {model: "x"}} }, "", 0},
 		"the other holder is offline":  {func(c *Controller) { both(c); delete(c.conns, "n3") }, "", 0},
-		"a chat is waking its model":   {func(c *Controller) { both(c); c.warmed = map[string]time.Time{"n2": time.Now()} }, "", 0},
+		"a chat is waking its model":   {func(c *Controller) { both(c); c.liveLocked("n2").warmed = time.Now() }, "", 0},
 		"a holder is restarting": {func(c *Controller) {
 			addNode(c, "n3", "")
 			c.nodes["n3"].LoadPrefs = &ModelLoad{Name: byNameModel}
-			c.restarts = map[string]time.Time{"n3": time.Now()}
+			c.liveLocked("n3").restarts = time.Now()
 			delete(c.conns, "n3")
 		}, "", 0},
 		"it changed models just now": {func(c *Controller) { both(c); c.chatSw.noteSwitch("n2") }, "", 0},
@@ -176,8 +176,8 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			c.nodes["n3"].AsleepSince = &at
 			c.nodes["n3"].Hello.MACs = []string{"02:00:00:00:00:01"}
 			delete(c.conns, "n3")
-			c.woken = map[string]time.Time{"n3": at}
-			c.wakeTry = map[string]time.Time{"n3": at.Add(-copyWakeWait)}
+			c.liveLocked("n3").woken = at
+			c.liveLocked("n3").wakeTry = at.Add(-copyWakeWait)
 		}, "n2", 0},
 		"a sleeping node has it": {func(c *Controller) {
 			at := time.Now()

@@ -299,9 +299,10 @@ func TestSchedulesOverSummerTime(t *testing.T) {
 
 func TestClockWarnings(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
 	node := func(id string, off time.Duration) {
-		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, off
+		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.liveLocked(id).setSkew(off)
 	}
 	node("a", 3*time.Hour)
 	if w := c.clockWarningLocked(time.Now()); w != "" || c.clockOffLocked("a") != 10800 {
@@ -320,9 +321,10 @@ func TestClockWarnings(t *testing.T) {
 
 func TestNodesConfirmOrDoubtTheClock(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
 	node := func(id string, off time.Duration) {
-		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, off
+		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.liveLocked(id).setSkew(off)
 	}
 	k, far := &testClock{now: time.Now()}, 40*24*time.Hour
 	watchClock(t, &c.clk, c.dataDir, k)
@@ -510,20 +512,25 @@ func TestTidyFutureDatesOfOldTasks(t *testing.T) {
 func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
 	c := testController(t)
 	c.loadSettings()
-	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
 	for _, id := range []string{"a", "b"} { // both say that the controller is three years ahead
-		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, -3*365*24*time.Hour
+		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.liveLocked(id).setSkew(-3 * 365 * 24 * time.Hour)
 	}
 	dir, end := t.TempDir(), time.Now().AddDate(-3, 0, 0)
 	if err := os.MkdirAll(filepath.Join(dir, "rounds", "1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: dir, Status: "done", Ended: &end}}
-	c.clockSkew["c"], c.conns["c"], c.nodes["c"] = -3*time.Minute, &nodeConn{}, &NodeRec{ID: "c"}
-	if c.clockSkew["a"], c.clockSkew["b"] = -3*time.Minute, 0; c.refuseByAge(httptest.NewRecorder()) {
+	c.conns["c"], c.nodes["c"] = &nodeConn{}, &NodeRec{ID: "c"}
+	c.liveLocked("c").setSkew(-3 * time.Minute)
+	c.liveLocked("a").setSkew(-3 * time.Minute)
+	c.liveLocked("b").setSkew(0)
+	if c.refuseByAge(httptest.NewRecorder()) {
 		t.Error("refused for a clock that is three minutes ahead")
 	}
-	c.clockSkew["a"], c.clockSkew["b"] = -3*365*24*time.Hour, -3*365*24*time.Hour
+	c.liveLocked("a").setSkew(-3 * 365 * 24 * time.Hour)
+	c.liveLocked("b").setSkew(-3 * 365 * 24 * time.Hour)
 	for name, call := range map[string]func(w http.ResponseWriter, r *http.Request){"tasks": c.handleStorageSettings, "chats": c.handleStorageClearRuns, "models": c.handleModelCleanupRun} {
 		w := httptest.NewRecorder()
 		call(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true,"older_than_days":30,"days":30,"picks":[{"name":"m"}]}`)))

@@ -29,7 +29,7 @@ func TestPickPeers(t *testing.T) {
 		},
 		conns:     map[string]*nodeConn{},
 		pipelines: map[string]*pipeline{},
-		peerBad:   map[string]time.Time{"bad": time.Now().Add(time.Hour)},
+		lives:     map[string]*nodeLive{"bad": {peerBad: time.Now().Add(time.Hour)}},
 	}
 	for _, id := range []string{"self", "idle", "busy", "nomodel", "bad", "nopeer"} {
 		c.conns[id] = &nodeConn{addr: "192.0.2.5:5555"}
@@ -42,7 +42,7 @@ func TestPickPeers(t *testing.T) {
 	if got[0].Addr != "192.0.2.5:8444" {
 		t.Fatalf("addr %s", got[0].Addr)
 	}
-	c.peerBad["bad"] = time.Now().Add(-time.Second) // skip period over
+	c.liveLocked("bad").peerBad = time.Now().Add(-time.Second) // skip period over
 	if len(c.pickPeers("self", "m")) != 3 {
 		t.Fatal("expired skip should allow the node again")
 	}

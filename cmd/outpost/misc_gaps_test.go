@@ -790,7 +790,6 @@ func TestSpeechThatFails(t *testing.T) {
 		{jobDone(TranscribeOutput{Text: "hello"}), 200, `"model":"my-whisper","text":"hello"`},
 	} {
 		c.mu.Lock()
-		c.cooldown = map[string]time.Time{}
 		c.mu.Unlock()
 		res.Store(x.res)
 		if w := say(context.Background()); w.Code != x.code || !strings.Contains(w.Body.String(), x.want) {

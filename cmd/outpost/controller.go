@@ -193,13 +193,13 @@ type Controller struct {
 	setupMu       sync.Mutex     // makes "no password yet" + "set it" one step
 
 	nodes       map[string]*NodeRec
+	lives       map[string]*nodeLive // per node: what is known about it while the controller runs (nodelive.go)
 	conns       map[string]*nodeConn
 	lastHB      map[string]*Heartbeat
 	energy      *energyLedger        // see energy.go (guarded by mu)
 	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
-	decideRan   map[string]time.Time // node -> its last answer from the decision model (decide.go)
 	tokens      map[string]time.Time
 	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
 	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
@@ -240,35 +240,32 @@ type Controller struct {
 	opFinal       map[string]map[string]OpStatus // node id, then op+"\x00"+target: the last final (done, ready, failed) status of each operation, so a later one on the same node cannot hide it from its waiter
 	pipelines     map[string]*pipeline           // model setups in progress; cancel stops one
 	jobBlobs      map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
-	updateTold    map[string]time.Time           // node -> when its last failed update was notified (updateNoteDueLocked)
-	peerBad       map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
 	peerCopies    map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
-	move          moveState                // notices about a moved controller and the line of its starts (controller_move.go)
-	recovered     recoveredNotes           // damaged state files found at start-up (recovered.go)
-	asks          askWaiters               // node.ask requests waiting for their answer (node_ask.go)
-	check         clusterCheck             // the last Check cluster run (clustercheck.go)
-	lastBackup    *backupCheck             // the newest scheduled backup, read back after writing
-	storage       storageState             // disk use and clean-up (storage.go)
-	stash         stashStore               // the Stash: resources chats and tasks can search (stash.go)
-	rollout       *rolloutState            // the last one-node-first update (rollout.go)
-	everything    *everythingState         // the last Update everything run (update_everything.go)
-	restartHook   func(*Release) error     // tests: replaces the controller install and restart
-	restartHold   *restartHold             // an update restart waiting for transfers to finish (restart_hold.go)
-	serving       atomic.Int64             // files being streamed to nodes right now (restart_hold.go)
-	modelServes   map[string]int           // model name -> files of it being streamed to nodes right now (c.mu; model_release_guard.go)
-	releasing     map[string]string        // model name -> node it is being released to (c.mu; model_release_guard.go)
-	relUploads    atomic.Int64             // release uploads being received right now
-	clk           clockWatch               // is this machine's clock to be trusted (clockwatch.go)
-	clockSkew     map[string]time.Duration // node clock minus controller clock, from heartbeats
-	projects      map[string]*Project      // see projects.go
-	chats         map[string]*Chat         // chat.go, guarded by chatMu
-	chatSw        chatSwitchState          // model switching for chat (chat_switch.go)
-	place         placementState           // model placement log (placement.go)
-	apiLoads      map[string]*apiLoad      // loads API requests started, by model (api_models.go)
-	apiFails      map[string]apiFail       // models whose load just failed for an API request
-	copies        copyState                // second copies of busy models (api_copies.go)
-	placing       map[string]*placing      // automatic loads under way, by node (chat_switch.go)
+	move          moveState            // notices about a moved controller and the line of its starts (controller_move.go)
+	recovered     recoveredNotes       // damaged state files found at start-up (recovered.go)
+	asks          askWaiters           // node.ask requests waiting for their answer (node_ask.go)
+	check         clusterCheck         // the last Check cluster run (clustercheck.go)
+	lastBackup    *backupCheck         // the newest scheduled backup, read back after writing
+	storage       storageState         // disk use and clean-up (storage.go)
+	stash         stashStore           // the Stash: resources chats and tasks can search (stash.go)
+	rollout       *rolloutState        // the last one-node-first update (rollout.go)
+	everything    *everythingState     // the last Update everything run (update_everything.go)
+	restartHook   func(*Release) error // tests: replaces the controller install and restart
+	restartHold   *restartHold         // an update restart waiting for transfers to finish (restart_hold.go)
+	serving       atomic.Int64         // files being streamed to nodes right now (restart_hold.go)
+	modelServes   map[string]int       // model name -> files of it being streamed to nodes right now (c.mu; model_release_guard.go)
+	releasing     map[string]string    // model name -> node it is being released to (c.mu; model_release_guard.go)
+	relUploads    atomic.Int64         // release uploads being received right now
+	clk           clockWatch           // is this machine's clock to be trusted (clockwatch.go)
+	projects      map[string]*Project  // see projects.go
+	chats         map[string]*Chat     // chat.go, guarded by chatMu
+	chatSw        chatSwitchState      // model switching for chat (chat_switch.go)
+	place         placementState       // model placement log (placement.go)
+	apiLoads      map[string]*apiLoad  // loads API requests started, by model (api_models.go)
+	apiFails      map[string]apiFail   // models whose load just failed for an API request
+	copies        copyState            // second copies of busy models (api_copies.go)
+	placing       map[string]*placing  // automatic loads under way, by node (chat_switch.go)
 	chatMu        sync.Mutex
 	recallIx      recallIndex       // chat vectors for meaning search (recall_index.go)
 	memRide       memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)
@@ -281,18 +278,12 @@ type Controller struct {
 	groupMu       sync.Mutex
 	// resumeWake wakes autoResumeInterrupted on node heartbeats (nudgeResume).
 	resumeWake chan struct{}
-	reserved   map[string]int // calls holding a node (see slotsLocked)
-	cooldown   map[string]time.Time
-	warmed     map[string]time.Time // when each node was last asked to load its idle-unloaded model back (chat_warm.go)
-	restarts   map[string]time.Time
-	mail       map[string]*mailBox  // which reports of each node have arrived (c.mu; link.go)
-	why        map[string]*nodeWhy  // drops, crashes and job results per node (c.mu; node_why.go)
-	poolStale  map[string]time.Time // main node -> when a helper reconnected
-	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)
-	wakeTry    map[string]time.Time // sleeping nodes being woken: when the first packet of this try went out (sleep.go)
-	templates  []*Template          // saved tasks and schedules (templates.go), guarded by mu
-	trig       triggerHub           // event triggers for saved tasks (triggers.go), its own lock
-	health     *healthLog           // node health score (node_health.go)
+	reserved   map[string]int      // calls holding a node (see slotsLocked)
+	mail       map[string]*mailBox // which reports of each node have arrived (c.mu; link.go)
+	why        map[string]*nodeWhy // drops, crashes and job results per node (c.mu; node_why.go)
+	templates  []*Template         // saved tasks and schedules (templates.go), guarded by mu
+	trig       triggerHub          // event triggers for saved tasks (triggers.go), its own lock
+	health     *healthLog          // node health score (node_health.go)
 	healthOnce sync.Once
 	nodeEv     *nodeEvents // node history timeline (node_events.go)
 	eventsOnce sync.Once
@@ -350,7 +341,7 @@ func runController(args []string) error {
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
 		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
-		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
+		pipelines: map[string]*pipeline{}, reserved: map[string]int{},
 		resumeWake: make(chan struct{}, 1),
 	}
 	for _, n := range keyNotes {

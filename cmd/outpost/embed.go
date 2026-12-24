@@ -107,7 +107,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
 			continue
 		}
-		if until, ok := c.cooldown[id]; ok && now.Before(until) {
+		if until := c.peekLiveLocked(id).cooldown; !until.IsZero() && now.Before(until) {
 			resting = true
 			continue
 		}
@@ -124,7 +124,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 				has = true
 			}
 		}
-		if feature == "job.decide" && !decideHasRoom(n.Hello, hb, m, n.keepFreeRAM(), now.Sub(c.decideRan[id])) {
+		if feature == "job.decide" && !decideHasRoom(n.Hello, hb, m, n.keepFreeRAM(), now.Sub(c.peekLiveLocked(id).decideRan)) {
 			full, fullHas = true, fullHas || has
 			continue
 		}

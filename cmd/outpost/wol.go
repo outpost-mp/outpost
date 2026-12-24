@@ -127,10 +127,7 @@ func (c *Controller) wakeNode(id string) error {
 		return errors.New("could not send the wake packet: " + strings.Join(errs, "; "))
 	}
 	c.mu.Lock()
-	if c.woken == nil {
-		c.woken = map[string]time.Time{}
-	}
-	c.woken[id] = time.Now()
+	c.liveLocked(id).woken = time.Now()
 	c.wakeTryLocked(id, time.Now())
 	c.mu.Unlock()
 	return nil
@@ -155,7 +152,7 @@ func (c *Controller) wakeForWork(label string) {
 		if label != "" && !hasLabel(n.Labels, label) {
 			continue
 		}
-		if t, ok := c.woken[id]; ok && now.Sub(t) < wakeEvery {
+		if t := c.peekLiveLocked(id).woken; !t.IsZero() && now.Sub(t) < wakeEvery {
 			continue
 		}
 		ids = append(ids, id)

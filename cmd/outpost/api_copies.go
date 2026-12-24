@@ -85,8 +85,8 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if waking {
-		for id, since := range c.wakeTry {
-			if c.asleepLocked(id) && time.Since(since) < copyWakeWait {
+		for id, lv := range c.lives {
+			if !lv.wakeTry.IsZero() && c.asleepLocked(id) && time.Since(lv.wakeTry) < copyWakeWait {
 				return
 			}
 		}
@@ -226,8 +226,8 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
 	hb := c.lastHB[id]
 	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.reserved[id] > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
-		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.cooldown[id]) || c.restartingLocked(id, now) ||
-		now.Sub(c.warmed[id]) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
+		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
+		now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
 		return false
 	}
 	if hb.LoadedModel == "" {

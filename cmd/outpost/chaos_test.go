@@ -38,7 +38,7 @@ func TestChatOnlyNodeDropsOut(t *testing.T) {
 	}
 	// It went away, so it is not cooled down: once it connects again it may answer at once.
 	c.mu.Lock()
-	_, cooled := c.cooldown["n"]
+	cooled := !c.peekLiveLocked("n").cooldown.IsZero()
 	c.mu.Unlock()
 	if cooled {
 		t.Fatal("a node that went offline was cooled down")
@@ -52,15 +52,15 @@ func TestCoolDownLostOnlyOnTheSameConnection(t *testing.T) {
 	a := &nodeConn{}
 	c.conns["n"] = a
 	c.coolDownLost("n", a)
-	if _, ok := c.cooldown["n"]; !ok {
+	if c.peekLiveLocked("n").cooldown.IsZero() {
 		t.Fatal("same connection: not cooled down")
 	}
-	delete(c.cooldown, "n")
+	c.peekLiveLocked("n").cooldown = time.Time{}
 	c.conns["n"] = &nodeConn{} // it reconnected while the answer was failing
 	c.coolDownLost("n", a)
 	delete(c.conns, "n")
 	c.coolDownLost("n", a) // and offline
-	if _, ok := c.cooldown["n"]; ok {
+	if !c.peekLiveLocked("n").cooldown.IsZero() {
 		t.Fatal("a node on a new connection was cooled down")
 	}
 }
@@ -119,13 +119,13 @@ func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 // meanwhile waits for it instead of saying that no node is online.
 func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	c := chatController(t)
-	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
+	c.lives, c.updates = nil, map[string]*UpdateStatus{}
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
 	if ids := c.workerNodes(); len(ids) != 1 {
 		t.Fatalf("before: %v", ids)
 	}
-	c.restarts["n"] = now
+	c.liveLocked("n").restarts = now
 	if ids := c.workerNodes(); len(ids) != 0 {
 		t.Fatalf("restarting node offered work: %v", ids)
 	}
@@ -134,12 +134,12 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	if !c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a restarting node is not waited for")
 	}
-	c.restarts["n"] = now.Add(-plannedRestartWindow - time.Second)
+	c.liveLocked("n").restarts = now.Add(-plannedRestartWindow - time.Second)
 	if c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a node that never came back is waited for forever")
 	}
 	// An update that restarts: the same until the node says hello on a newer connection.
-	delete(c.restarts, "n")
+	c.peekLiveLocked("n").restarts = time.Time{}
 	c.updates["n"] = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: now}
 	c.mu.Lock()
 	r := c.restartingLocked("n", now)
@@ -168,7 +168,7 @@ func TestNodeRestartMessages(t *testing.T) {
 // and is answered there once it is back, with a note saying so.
 func TestChatWaitsForRestartingNode(t *testing.T) {
 	c := chatController(t)
-	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
+	c.lives, c.updates = nil, map[string]*UpdateStatus{}
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 	silentNode(t, c, "n")
 	c.chats["c1"] = &Chat{ID: "c1"}
@@ -178,9 +178,9 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 	}()
 	time.Sleep(200 * time.Millisecond)
 	c.mu.Lock()
-	c.restarts["n"] = time.Now() // Restart pressed on the Nodes page;
-	c.lastHB["n"] = &Heartbeat{} // the node stopped its model
-	delete(c.conns, "n")         // and went away to restart
+	c.liveLocked("n").restarts = time.Now() // Restart pressed on the Nodes page;
+	c.lastHB["n"] = &Heartbeat{}            // the node stopped its model
+	delete(c.conns, "n")                    // and went away to restart
 	c.mu.Unlock()
 	time.Sleep(time.Second) // past the grace: the answer is cut off and waits
 	select {
@@ -192,7 +192,7 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 	var mu sync.Mutex
 	fakeInferNode(t, c, "n", &specs, &mu) // back, as handleNodeWS does on hello:
 	c.mu.Lock()
-	delete(c.restarts, "n")
+	c.peekLiveLocked("n").restarts = time.Time{}
 	c.lastHB["n"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true} // its model loaded again
 	c.mu.Unlock()
 	select {
@@ -230,15 +230,15 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 
 	c := chatController(t)
-	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
+	c.lives, c.updates = nil, map[string]*UpdateStatus{}
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
-	c.restarts["n"] = now.Add(-restartNeverCame - time.Second)
+	c.liveLocked("n").restarts = now.Add(-restartNeverCame - time.Second)
 	if ids := c.workerNodes(); len(ids) != 1 {
 		t.Fatalf("a node whose restart never came is still left out: %v", ids)
 	}
 
-	delete(c.restarts, "n")
+	c.peekLiveLocked("n").restarts = time.Time{}
 	c.lastHB["n"] = &Heartbeat{} // connected again, model not loaded back yet
 	c.conns["n"] = &nodeConn{since: now}
 	if !c.nodeMayBecomeReady("auto", nil) {

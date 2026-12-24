@@ -112,7 +112,6 @@ func lastEvent(t *testing.T, c *Controller, id string) string {
 
 func TestPauseAndRestartButtons(t *testing.T) {
 	c := rolloutRig(t)
-	c.restarts = map[string]time.Time{}
 	n := newTalkingNode(t, c, "a", nil)
 	c.nodes["a"].Hello.Features = []string{"node.pause"}
 	c.nodes["gone"] = &NodeRec{ID: "gone"}
@@ -149,17 +148,17 @@ func TestPauseAndRestartButtons(t *testing.T) {
 			t.Errorf("sent %+v for %+v", sent, asked)
 		}
 	}
-	if code, _ := pressNode(c.handleRestartNode, "a", ""); code != 200 || c.restarts["a"].IsZero() || !strings.HasPrefix(lastEvent(t, c, "a"), "Restart asked") {
-		t.Errorf("restart: %d, %v, %q", code, c.restarts, lastEvent(t, c, "a"))
+	if code, _ := pressNode(c.handleRestartNode, "a", ""); code != 200 || c.peekLiveLocked("a").restarts.IsZero() || !strings.HasPrefix(lastEvent(t, c, "a"), "Restart asked") {
+		t.Errorf("restart: %d, %v, %q", code, c.peekLiveLocked("a").restarts, lastEvent(t, c, "a"))
 	}
 	n.sent(t, "node.restart", 1)
-	if code, _ := pressNode(c.handleRestartNode, "gone", ""); code != 409 || !c.restarts["gone"].IsZero() {
+	if code, _ := pressNode(c.handleRestartNode, "gone", ""); code != 409 || !c.peekLiveLocked("gone").restarts.IsZero() {
 		t.Errorf("restart of a node that is away: %d", code)
 	}
 	// The connection is cut and the controller has not noticed yet: nobody may wait for a restart that never comes.
 	n.conn.CloseNow()
-	if code, _ := pressNode(c.handleRestartNode, "a", ""); code != 502 || !c.restarts["a"].IsZero() {
-		t.Errorf("restart over a cut connection: %d, waits %v", code, !c.restarts["a"].IsZero())
+	if code, _ := pressNode(c.handleRestartNode, "a", ""); code != 502 || !c.peekLiveLocked("a").restarts.IsZero() {
+		t.Errorf("restart over a cut connection: %d, waits %v", code, !c.peekLiveLocked("a").restarts.IsZero())
 	}
 	if code, _ := pressNode(c.handlePauseNode, "a", `{"mode":"now"}`); code != 502 {
 		t.Errorf("pause over a cut connection: %d", code)

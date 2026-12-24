@@ -40,7 +40,7 @@ func (c *Controller) pickPeers(self, model string) []PeerSource {
 		if id == self || nc == nil || n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Fingerprint == "" {
 			continue
 		}
-		if until, ok := c.peerBad[id]; ok && time.Now().Before(until) {
+		if until := c.peekLiveLocked(id).peerBad; !until.IsZero() && time.Now().Before(until) {
 			continue
 		}
 		holds := false
@@ -150,10 +150,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 				if !slices.Contains(names, bad) {
 					continue // the node may only judge the nodes it was told to copy from
 				}
-				if c.peerBad == nil {
-					c.peerBad = map[string]time.Time{}
-				}
-				c.peerBad[bad] = time.Now().Add(peerBadFor)
+				c.liveLocked(bad).peerBad = time.Now().Add(peerBadFor)
 				log.Printf("node %s served %s with a failing hash; skipped as a source for %s", bad, m.Name, peerBadFor)
 			}
 		}

@@ -281,7 +281,6 @@ func callNode(h http.HandlerFunc, id, body string) (int, string) {
 func TestNodeButtons(t *testing.T) {
 	rig := func() (*Controller, func() []string) {
 		c := updateController(t)
-		c.restarts = map[string]time.Time{}
 		c.nodes["n"].Hello = &Hello{OS: "linux", Arch: "amd64", AgentVersion: "1.2.0", RollbackTo: "1.1.0", Features: []string{"other", "node.pause"}}
 		return c, recordingNode(t, c, "n")
 	}
@@ -331,7 +330,7 @@ func TestNodeButtons(t *testing.T) {
 			t.Errorf("%s: %s, want %q", tc.name, body, tc.want)
 		}
 		time.Sleep(20 * time.Millisecond)
-		if len(sent()) != 0 || len(c.updates) != 0 || len(c.restarts) != 0 || c.settings.GitHubHoldVersion != "" {
+		if len(sent()) != 0 || len(c.updates) != 0 || restartsAsked(c) != 0 || c.settings.GitHubHoldVersion != "" {
 			t.Errorf("%s: refused, but the node was sent %v and the state changed", tc.name, sent())
 		}
 	}
@@ -345,8 +344,8 @@ func TestNodeButtons(t *testing.T) {
 	// A restart that could not be sent is not waited for.
 	c, _ = rig()
 	c.conns["n"].conn.CloseNow()
-	if code, _ := callNode(c.handleRestartNode, "n", ""); code != 502 || len(c.restarts) != 0 {
-		t.Errorf("restart over a dead connection: HTTP %d, waiting for %v", code, c.restarts)
+	if code, _ := callNode(c.handleRestartNode, "n", ""); code != 502 || restartsAsked(c) != 0 {
+		t.Errorf("restart over a dead connection: HTTP %d, waiting for %d", code, restartsAsked(c))
 	}
 	if code, _ := callNode(c.handlePauseNode, "n", `{"mode":"now"}`); code != 502 {
 		t.Errorf("pause over a dead connection: HTTP %d", code)

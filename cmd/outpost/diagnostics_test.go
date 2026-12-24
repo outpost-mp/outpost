@@ -123,11 +123,11 @@ func TestRingLogKeepsWholeLines(t *testing.T) {
 
 func TestClusterCheckOfflineAndVersion(t *testing.T) {
 	c := &Controller{
-		nodes:     map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}, "b": {ID: "b", Name: "beta", Hello: &Hello{AgentVersion: "0.0.1", ModelsFreeBytes: 1 << 30, OS: "linux"}}},
-		conns:     map[string]*nodeConn{"b": {}},
-		lastSeen:  map[string]time.Time{"a": time.Date(2026, 1, 2, 3, 4, 0, 0, time.Local)},
-		lastHB:    map[string]*Heartbeat{},
-		clockSkew: map[string]time.Duration{"b": 2 * time.Minute},
+		nodes:    map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}, "b": {ID: "b", Name: "beta", Hello: &Hello{AgentVersion: "0.0.1", ModelsFreeBytes: 1 << 30, OS: "linux"}}},
+		conns:    map[string]*nodeConn{"b": {}},
+		lastSeen: map[string]time.Time{"a": time.Date(2026, 1, 2, 3, 4, 0, 0, time.Local)},
+		lastHB:   map[string]*Heartbeat{},
+		lives:    map[string]*nodeLive{"b": {clockSkew: 2 * time.Minute, hasSkew: true}},
 	}
 	rows := c.checkRowsInit()
 	if len(rows) != 2 || rows[0].Name != "beta" || !rows[0].Online || rows[1].Online || !strings.Contains(rows[1].Offline, "Jan 2 03:04") {

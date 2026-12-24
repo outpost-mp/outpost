@@ -62,7 +62,7 @@ func perfController(t *testing.T) *Controller {
 	c := authTestController(t)
 	c.nodes, c.conns, c.lastHB, c.lastSeen = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]*Heartbeat{}, map[string]time.Time{}
 	c.jobs, c.updates, c.nodeOps = map[string]*JobRec{}, map[string]*UpdateStatus{}, map[string]*nodeOpView{}
-	c.pipelines, c.reserved, c.cooldown, c.restarts, c.poolStale = map[string]*pipeline{}, map[string]int{}, map[string]time.Time{}, map[string]time.Time{}, map[string]time.Time{}
+	c.pipelines, c.reserved = map[string]*pipeline{}, map[string]int{}
 	c.usedTok, c.tokens = map[string]usedToken{}, map[string]time.Time{}
 	c.resumeWake = make(chan struct{}, 1)
 	c.loadModels()
