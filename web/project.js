@@ -872,9 +872,9 @@ function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-f
 let pjSetWas = null; // what the settings dialog showed when it was opened
 function pjSetFields(id) {
   const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
-  const o = { instructions: $('pj-edit-instr').value, planner: f('planner').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+  const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
   if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; }
-  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
+  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
   return o;
 }
 function openPjSettings(id = pageArg, focus) {
@@ -889,7 +889,7 @@ function openPjSettings(id = pageArg, focus) {
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
     <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
-    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
+    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>

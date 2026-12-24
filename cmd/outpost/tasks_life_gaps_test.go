@@ -47,7 +47,13 @@ const nothingLeft = "0false"
 
 func (r *planRig) waitFor(t *testing.T, status string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); r.task.statusNow() != status; time.Sleep(2 * time.Millisecond) {
+	there := func() bool {
+		if status == "queued" { // the status comes first; the run writes nothing more after its line in the chat
+			return r.task.statusNow() == status && strings.Contains(r.lastMsgs(3), "Another task is working in this project.")
+		}
+		return r.task.statusNow() == status
+	}
+	for deadline := time.Now().Add(20 * time.Second); !there(); time.Sleep(2 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("still %s, want %s\n%s", r.task.statusNow(), status, r.logs())
 		}

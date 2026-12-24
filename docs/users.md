@@ -42,14 +42,14 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   task. A box left empty uses the cluster's value (from the *Cluster (admins)* sections, shown in grey), so nothing changes until someone sets one.
   A task, a saved task or a schedule uses its owner's defaults. A person without the Paid permission cannot pick a paid planner (Claude, OpenRouter, Auto with API).
 - **Sharing a project**: the owner picks **Share…** in the project's ⋯ menu and adds people as **Can use** (chat, run tasks, read
-  and download files) or **Can edit** (also change the instructions and settings, and write files). The project's files,
+  and download files) or **Can edit** (also change the instructions and ordinary settings, and write, delete and move files by hand; the planner, the test and format commands and the Agent commands setting stay the owner's). The project's files,
   instructions and searchable files are shared; **each person's conversations and tasks stay their own** (a person has their own
   project conversation and sees only their own threads and tasks, and the owner's project chat is told only about the owner's own
   tasks). Their tasks write to the shared files, one task runs in the project at a time. Only the owner renames, deletes,
   duplicates, shares, changes git or sets the test command, format check and Agent commands (they run on the owner's nodes), and manages the searchable files (everyone's chats still search them). **Tasks of other
   people never push or open pull requests with the owner's git token**: their rounds are committed in the project's repo only. A
   person answers with the project's planner under their own paid-models permission and their own memory. Removing a person (or
-  disabling them) ends their access at once; their own conversations and tasks stay theirs. Deleting the project deletes
+  disabling them) ends their access at once, also through the tasks and conversations they made in the project: those stay theirs to read, stop and delete, their running tasks there stop, and they no longer show or reach the project's files. Only the owner makes a public link to a task in the project. While a project is shared with someone who is not an admin, every task in it runs its commands only on nodes that confine files. The full list of who can do what is in [Who can do what](access.md). Deleting the project deletes
   everyone's conversations in it. Admins can still open any item by its address.
 - **Usage**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events

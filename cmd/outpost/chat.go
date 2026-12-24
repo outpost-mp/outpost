@@ -605,7 +605,8 @@ func (c *Controller) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
-	serveLive(w, r, fl, "chat_"+r.PathValue("id"))
+	id := r.PathValue("id")
+	serveLive(w, r, fl, "chat_"+id, func() bool { return c.streamStillOK(r, "chat", id) })
 }
 
 func chatTitle(text string) string {
@@ -661,6 +662,10 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 // and unlocks ch.mu. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	if c.accountOff(ch.Owner) { // a message queued before the account was switched off: nothing answers in its name
+		ch.mu.Unlock()
+		return
+	}
 	ch.stopAskLocked()
 	pref := ch.Node
 	timeout := lineLongest(chatWait) + chatTimeout
@@ -679,6 +684,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {
 		proj = c.getProject(ch.ProjectID)
+		if proj != nil && c.projectLost(ch.Owner, ch.ProjectID) {
+			proj = nil // the owner of this conversation lost the project: no instructions, files or searchable files of it
+		}
 	}
 	if pref == chatPlanner && proj == nil {
 		pref = "auto" // the project's planner is for project conversations only

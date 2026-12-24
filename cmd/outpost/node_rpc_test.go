@@ -60,7 +60,37 @@ func fakeRPCNode(t *testing.T) (*Node, string) {
 	}
 	n := &Node{dataDir: dir}
 	n.rpc = newRPCMgr(n)
+	ownRPCPorts(t)
 	return n, bin
+}
+
+// ownRPCPorts keeps the ports this test's RPC servers get from being taken by a test in another process: the tests run in
+// several at once (testing/split_test.sh), and two that look at the same moment would both find the first port free. A port
+// is claimed by listening on the one 10000 higher until the test ends.
+func ownRPCPorts(t *testing.T) {
+	var mu sync.Mutex
+	claims := map[int]net.Listener{}
+	old := rpcPortFree
+	rpcPortFree = func(host string, port int) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if claims[port] == nil {
+			ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port+10000)))
+			if err != nil {
+				return false
+			}
+			claims[port] = ln
+		}
+		return portFree(host, port)
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		rpcPortFree = old
+		for _, ln := range claims {
+			ln.Close()
+		}
+	})
 }
 
 func alivePIDs(t *testing.T, dir string) []int {
@@ -156,12 +186,11 @@ func TestRPCTokenRegranted(t *testing.T) {
 	r.token = "tok"
 	r.mu.Unlock()
 	r.keepGranted("tok")
-	time.Sleep(150 * time.Millisecond)
-	mu.Lock()
-	got := len(calls)
-	mu.Unlock()
-	if got < 2 {
-		t.Fatalf("token was granted again %d times, want several", got)
+	granted := func() int { mu.Lock(); defer mu.Unlock(); return len(calls) }
+	for end := time.Now().Add(20 * time.Second); granted() < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("token was granted again %d times, want several", granted())
+		}
 	}
 	r.stopInner(false)
 	time.Sleep(60 * time.Millisecond)
@@ -218,10 +247,16 @@ func TestOpQueueOrder(t *testing.T) {
 func TestRPCLaunchRefusesAPortSomeoneElseHolds(t *testing.T) {
 	n, bin := fakeRPCNode(t)
 	r := n.rpc
-	// 50152 is the first port launch tries; the stand-in look-up says it is free.
-	other, err := net.Listen("tcp", "127.0.0.1:50152")
+	// A port of this test's own; the stand-in look-up says it, and only it, is free.
+	port := rpcPortBase
+	for !rpcPortFree("127.0.0.1", port) {
+		if port++; port == rpcPortBase+rpcPorts {
+			t.Fatal("no free port for the test")
+		}
+	}
+	other, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
-		t.Skip("port 50152 is in use on this machine:", err)
+		t.Fatal(err)
 	}
 	defer other.Close()
 	go func() {
@@ -233,8 +268,9 @@ func TestRPCLaunchRefusesAPortSomeoneElseHolds(t *testing.T) {
 			c.Close()
 		}
 	}()
-	rpcPortFree = func(string, int) bool { return true }
-	defer func() { rpcPortFree = portFree }()
+	claimed := rpcPortFree
+	rpcPortFree = func(_ string, p int) bool { return p == port }
+	defer func() { rpcPortFree = claimed }()
 	r.mu.Lock()
 	want := r.gen
 	r.mu.Unlock()

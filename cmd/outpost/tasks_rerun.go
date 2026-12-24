@@ -41,7 +41,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	status, planner, orModel := t.Status, t.Planner, t.ORModel
+	status, planner, orModel, owner := t.Status, t.Planner, t.ORModel, t.Owner
 	hasPlan := t.Plan != nil && t.Approved != nil
 	t.mu.Unlock()
 	switch status {
@@ -55,6 +55,10 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hasPlan {
 		writeJSON(w, 409, map[string]string{"error": "there is no approved plan to re-run"})
+		return
+	}
+	if isCloudPlanner(planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) { // permission first, as for a new task
+		writeJSON(w, 403, map[string]string{"error": msgNoPaid})
 		return
 	}
 	if err := c.checkPlanner(planner, orModel); err != nil {
@@ -222,6 +226,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	status, cur, approved, planner, orModel := t.Status, t.Plan, t.Approved != nil, t.Planner, t.ORModel
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
 	pending := status == "awaiting_approval"
 	switch {
@@ -238,10 +243,21 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "design-variant plans cannot be edited"})
 		return
 	}
+	if req.Run && isCloudPlanner(planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) { // permission first, as for a new task
+		writeJSON(w, 403, map[string]string{"error": msgNoPaid})
+		return
+	}
 	np, err := cleanEditedPlan(cur, req.Plan)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
+	}
+	// Deleting and moving chosen files is a change by hand, like a hand edit: in a shared project it takes "Can edit".
+	if !slices.Equal(np.Delete, cur.Delete) || !slices.Equal(np.Rename, cur.Rename) {
+		if p := c.getProject(pid); p != nil && !c.me(r).isAdmin() && accessRank[c.projectAccess(c.me(r).ID, p)] < accessRank[shareEdit] {
+			writeJSON(w, 403, map[string]string{"error": msgNeedEdit})
+			return
+		}
 	}
 	if req.Run {
 		if err := c.checkPlanner(planner, orModel); err != nil {
