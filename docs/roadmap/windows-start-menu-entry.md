@@ -9,6 +9,6 @@ manual: Unit tests cover the entry's command and quoting; writing the shortcut n
 
 Not chosen: having the service start the icon in signed-in people's sessions, or a second service. Restarting a service needs admin tools, it would undo "Close this icon only", and a SYSTEM service starting programs on desktops looks suspicious to antivirus programs.
 
-Known limit: web-UI updates do not replace the installed `outpost.exe`, which is what runs the tray. On a node installed before this, the entry shows the icon but does not start a stopped node until the install command is run again. For the same reason `uninstall node` on such a node runs the old program and leaves the entry behind.
+Known limit until `windows-replace-launcher.md`: web-UI updates do not replace the installed `outpost.exe`, which is what runs the tray. On a node installed before this, the entry shows the icon but does not start a stopped node until the install command is run again. For the same reason `uninstall node` on such a node runs the old program and leaves the entry behind.
 
 **Lab result, 2026-12-24 (lab run 408, 1.5.16-dev.436):** the existing node added the entry by itself after its update; the service install and the per-user install each made a right one, and uninstalling the fresh install removed it. The original node's `outpost.exe` was from 1.5.3-dev.189, so its uninstall left the entry behind, which the lab stage counted as a failure. The stage now warns about that and makes sure the restored node adds its entry again.
