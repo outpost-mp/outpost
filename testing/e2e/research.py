@@ -39,7 +39,7 @@ async def main():
         assert await pg.locator("#chat-live .rs-lane").count() == 3
         await idle(pg)
         ans = await pg.inner_text(".chat-answer .chat-text")
-        assert "Short answer" in ans and "[1] https://example.org/" in ans, ans
+        assert "Short answer" in ans and "[1] https://example.org/" in ans and "(not opened; from the search results)" in ans, ans  # the list is Outpost's; example.org cannot be opened here
         await answer_details(pg)
         sub = await pg.inner_text(".chat-answer .ans-meta")
         assert "Research draft: 3 of 3 sub-questions answered on 1 node, 3 searches" in sub, sub

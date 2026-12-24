@@ -1,0 +1,23 @@
+---
+title: Web answers and research, graded for facts and sources
+status: Built (this PR); measured with real models on a cloud machine over saved pages, untested on the real cluster and with live search engines
+size: L
+e2e: research.py
+---
+51 saved pages and 38 questions with known answers (`testing/web_grade/`) tell whether a chat with web search gets a fact right, names the page that says it, and says so when a page is old, contradicts another, is missing or cannot be read. `TestWebGradeReading` checks with the unit tests what the model is given; `testing/grade_web.py` marks the answers of a real model.
+
+RESULTS
+
+What was wrong, and what changed:
+
+- **Small models answered from the search results alone**, and often gave the call itself as the answer. Outpost now opens the first four results of a search at the same time (`readResults`, 6 seconds at most) and gives the model what each says about the question, with its date. Seen side by side, an old page and a new one, or two that disagree, are told apart.
+- **Pages were read badly** (`web_page.go`). Table cells ran together, a crossed-out price looked like the price, a page's date was dropped, only the start of a long page was given, PDF and office files were refused, and a robot check, a sign-in or a "not found" page passed for the page. Of a long page the parts that match the question now come first.
+- **Sources were missing or wrong.** Outpost adds the page that holds an answer's figures and names when the model leaves it out, and points out addresses that were in nothing it read and figures that are on no page.
+- **Research reports** (`research_sources.go`): Outpost numbers the sources and writes the list; a page that no lane opened says so, and an address nobody found is no source.
+- **Models of about 3B and smaller**, which get one search, get what the first pages say too.
+
+The rules on what may be opened did not change: internal addresses stay shut for results too, also behind a redirect. At most four pages are turned into text at the same time, and a page opened unasked is read up to 1 MB, a file up to 4 MB.
+
+Costs: more pages are opened from the controller's address than before.
+
+Untested: the real cluster, live search engines with this many page visits, larger models, models that think first, Windows and macOS. Fifteen real pages (package sites, a download index, a PDF) were read by hand; three faults found that way are fixed. A site that needs JavaScript cannot be read.

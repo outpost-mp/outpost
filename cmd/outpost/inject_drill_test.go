@@ -130,9 +130,9 @@ func newDrillRig(t *testing.T) *drillRig {
 	}
 	// the web: read_page goes here instead of the internet
 	old := chatPageFetch
-	chatPageFetch = func(_ context.Context, raw string, _ bool) (string, error) {
+	chatPageFetch = func(_ context.Context, raw string, _ bool) (webPage, error) {
 		r.log("page " + raw)
-		return r.page, nil
+		return webPage{Text: r.page}, nil
 	}
 	t.Cleanup(func() { chatPageFetch = old })
 	// a saved SSH server (it answers "ran: <command>") and a saved web API

@@ -44,9 +44,9 @@ func TestReadPageAfterAnUpload(t *testing.T) {
 	c := &Controller{}
 	var opened []string
 	old := chatPageFetch
-	chatPageFetch = func(_ context.Context, raw string, _ bool) (string, error) {
+	chatPageFetch = func(_ context.Context, raw string, _ bool) (webPage, error) {
 		opened = append(opened, raw)
-		return "page text", nil
+		return webPage{Text: "page text"}, nil
 	}
 	defer func() { chatPageFetch = old }()
 	st := &webStats{carried: true}
@@ -63,12 +63,12 @@ func TestReadPageAfterAnUpload(t *testing.T) {
 	}
 	for _, u := range []string{"https://docs.example.com/guide", "https://cited.example/paper"} {
 		st2 := &webStats{carried: true, userURLs: st.userURLs}
-		if out := c.runChatTool(ctx, toolCallOf("1", "read_page", `{"url":"`+u+`"}`), 1000, st2); out != "page text" {
+		if out := c.runChatTool(ctx, toolCallOf("1", "read_page", `{"url":"`+u+`"}`), 1000, st2); !strings.Contains(out, "page text") {
 			t.Fatalf("%s should open: %q", u, out)
 		}
 	}
 	// without an upload nothing changed: any address opens
-	if out := c.runChatTool(ctx, toolCallOf("1", "read_page", `{"url":"https://anything.example/x"}`), 1000, &webStats{}); out != "page text" {
+	if out := c.runChatTool(ctx, toolCallOf("1", "read_page", `{"url":"https://anything.example/x"}`), 1000, &webStats{}); !strings.Contains(out, "page text") {
 		t.Fatalf("an ordinary chat opens any address: %q", out)
 	}
 }

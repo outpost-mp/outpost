@@ -168,7 +168,7 @@ func TestResearchFromPlanToReport(t *testing.T) {
 	hist := []ChatMessage{{Role: "system", Content: "be nice"}, {Role: "user", Content: "first"}, {Role: "assistant", Content: "too old"},
 		{Role: "user", Content: "second"}, {Role: "assistant", Content: "a boat"}, {Role: "user", Content: "third"}, {Role: "user", Content: "What about the Argo?"}}
 	msg, started := r.run(context.Background(), hist...)
-	if !started || msg.Role != "assistant" || msg.Error != "" || msg.Text != "It is a boat [1].\n\n…(cut off at the length limit)" || msg.Node != "gpu-box" || msg.Model != "m" || msg.TPS != 7 {
+	if !started || msg.Role != "assistant" || msg.Error != "" || msg.Text != "It is a boat.\n\n…(cut off at the length limit)\n\n*No source was found for what this report says.*" || msg.Node != "gpu-box" || msg.Model != "m" || msg.TPS != 7 {
 		t.Errorf("started %v, %+v", started, msg)
 	}
 	if !slices.Equal(r.stages, []string{"planning", "lanes", "writing", "done"}) {
@@ -192,8 +192,9 @@ func TestResearchFromPlanToReport(t *testing.T) {
 	if l := r.spec("lane What is it?"); !strings.Contains(l.Messages[0].Content, `answers: "What about the Argo?"`) {
 		t.Errorf("%+v", l.Messages[0])
 	}
-	want := "Question: What about the Argo?\n\nFindings:\n## What is it?\n- fact for lane What is it? (https://example.org/it)\n\n## What does it cost?\n" +
-		"- fact for lane What does it cost? (https://example.org/st)\n\n\nNumbered sources:\n[1] https://example.org/it\n[2] https://example.org/st\n"
+	// The lanes here search nothing, so the addresses they name count for nothing (research_test.go has the numbering).
+	want := "Question: What about the Argo?\n\nFindings:\n## What is it?\n- fact for lane What is it? (no source)\n\n## What does it cost?\n" +
+		"- fact for lane What does it cost? (no source)\n\nNothing was found for:\n- Who made it?\n"
 	if p := r.spec("report"); p.Messages[1].Content != want || p.Params.MaxTokens != 2048 {
 		t.Errorf("%d %q", p.Params.MaxTokens, p.Messages[1].Content)
 	}
