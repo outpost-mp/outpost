@@ -63,7 +63,7 @@ function imgRender() {
   // Licence gate.
   setHTML('img-accept', m && !m.accepted
     ? `<div class="card gen-accept"><b>${esc(m.label)}</b> is released under <b>${esc(m.license)}</b>, which limits how you may use the pictures. <a href="${esc(m.license_url)}" target="_blank" rel="noopener">Read the license</a>.
-       <div class="card-actions"><button type="button" class="primary" data-act="accept" data-id="${esc(m.id)}">I have read it and accept</button></div></div>` : '');
+       ${me.role === 'admin' ? `<div class="card-actions"><button type="button" class="primary" data-act="accept" data-id="${esc(m.id)}">I have read it and accept</button></div>` : '<p class="sub">An admin has to accept it first.</p>'}</div>` : '');
 
   // Running generations.
   const busy = imgGens.filter((g) => g.status === 'queued' || g.status === 'running');
@@ -133,7 +133,7 @@ function imgModelsCard() {
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
       <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${progress}
-      ${targets.length ? `<div class="card-actions"><select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}"${imgPick[m.id] === n.id ? ' selected' : ''}>${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
+      ${targets.length && me.role === 'admin' ? `<div class="card-actions"><select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}"${imgPick[m.id] === n.id ? ' selected' : ''}>${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
         <button type="button" class="small" data-act="install" data-id="${esc(m.id)}">Download to node</button></div>` : ''}</div>`;
   }).join(''));
 }

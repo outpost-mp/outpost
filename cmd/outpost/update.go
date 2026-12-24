@@ -206,28 +206,10 @@ func inspectBinary(path string) (platform, version string, err error) {
 }
 
 // findBuildVersion returns the version after the first build info marker in r, or "" without one. It reads a piece at
-// a time: a program is 30 to 40 MB, and holding five of them whole took 100 MB from a small controller.
-func findBuildVersion(r io.Reader) (string, error) {
-	const keep = 256 // more than the longest match, so one that lies across two pieces is seen whole
-	buf := make([]byte, 1<<20)
-	have := 0
-	for {
-		n, err := io.ReadFull(r, buf[have:])
-		have += n
-		// The pattern requires a version right after the marker, so the copy of
-		// this pattern that lives in the binary itself never matches.
-		if m := buildInfoRe.FindSubmatch(buf[:have]); m != nil {
-			return string(m[1]), nil
-		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		have = copy(buf, buf[have-keep:have])
-	}
-}
+// a time (findMarker): a program is 30 to 40 MB, and holding five of them whole took 100 MB from a small controller.
+// The pattern requires a version right after the marker, so the copy of the pattern that lives in the binary itself
+// never matches.
+func findBuildVersion(r io.Reader) (string, error) { return findMarker(r, buildInfoRe) }
 
 var buildInfoRe = regexp.MustCompile(`OUTPOST_BUILD_INFO\|([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,24})\|`)
 
@@ -494,6 +476,26 @@ func previousVersion(agentDir string) string {
 	return ""
 }
 
+// heldName is where prepareRollback sets a copy aside. On Windows a copy held by an earlier rollback can still be
+// there, because a tray icon is running from it: such a file can be neither removed nor replaced.
+func heldName(agentDir, path string) string {
+	dst := filepath.Join(heldDir(agentDir), filepath.Base(path))
+	os.Remove(dst)
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Sprintf("%s.%d", dst, time.Now().UnixNano())
+	}
+	return dst
+}
+
+// nodeLauncher is the program a Windows tray starts the node with: the installed outpost.exe beside the data folder,
+// or self where there is none (a data folder somebody keeps elsewhere).
+func nodeLauncher(dataDir, self string) string {
+	if exe := filepath.Join(filepath.Dir(dataDir), "outpost.exe"); fileExists(exe) {
+		return exe
+	}
+	return self
+}
+
 // prepareRollback pins version and sets newer copies aside. It returns the
 // copy to start.
 func prepareRollback(agentDir, version string) (agentCopy, error) {
@@ -518,7 +520,7 @@ func prepareRollback(agentDir, version string) (agentCopy, error) {
 		// still orders branch builds by name; a copy it ranks above its pin would make it drop the pin,
 		// delete held/ and start that copy instead.
 		if compareVersions(c.version, version) > 0 || compareVersionsByName(c.version, version) > 0 {
-			if err := os.Rename(c.path, filepath.Join(heldDir(agentDir), filepath.Base(c.path))); err != nil {
+			if err := os.Rename(c.path, heldName(agentDir, c.path)); err != nil {
 				return agentCopy{}, err
 			}
 		}
