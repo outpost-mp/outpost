@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -118,6 +119,7 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 // applyAttachments stores a task's attachments; on error nothing is kept by the caller.
 func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 	docs := map[int]chatDoc{}
+	var notes []string
 	for i, f := range files { // check everything before writing anything
 		if k := docKind(f.Name); k != "" && k != "csv" && k != "zip" { // a .zip is the starting files
 			text, info, err := extractDocument(f.Name, f.Data)
@@ -128,7 +130,8 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			continue
 		}
 		if text, enc, ok := decodeText(f.Data, ""); ok && enc != "" && !strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
-			f.Data = []byte(text) // kept as UTF-8, which is what the planner is shown
+			f.Data = []byte(text) // kept as UTF-8, which is what the models are shown and write
+			notes = append(notes, f.Name+" was read as "+enc+" and is kept as UTF-8. If letters look wrong, attach it saved as UTF-8.")
 			files[i].Data = f.Data
 		}
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".zip") && !looksLikeText(f.Data) {
@@ -184,6 +187,9 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		}
 		t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "text", Bytes: int64(len(f.Data))})
 	}
+	for _, n := range notes { // not with logf: its delayed save could bring back the folder of a task that is refused after this
+		t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "warn", Text: n})
+	}
 	return nil
 }
 
@@ -221,8 +227,12 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 		return 0, fmt.Errorf("the archive has more than %d entries", maxZipEntries)
 	}
 	var entries []*zip.File
+	seen := map[string]bool{}
 	for _, f := range zr.File {
-		f.Name = tidyPath(f.Name)
+		if tidy := tidyPath(f.Name); !seen[tidy] { // two names that differ only in how an accent is stored stay two files
+			f.Name = tidy
+		}
+		seen[f.Name] = true
 		name := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "./")
 		if f.FileInfo().IsDir() || f.Mode()&os.ModeSymlink != 0 || name == "" ||
 			strings.HasPrefix(name, "__MACOSX/") || path.Base(name) == ".DS_Store" || inGitDir(name) {

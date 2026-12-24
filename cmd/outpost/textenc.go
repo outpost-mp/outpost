@@ -11,6 +11,7 @@ import (
 	"hash/crc32"
 	"mime"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -38,7 +39,8 @@ func decodeText(b []byte, charset string) (text, enc string, ok bool) {
 	case bytes.HasPrefix(b, []byte{0xFE, 0xFF}):
 		return decodeUTF16(b[2:], true)
 	}
-	if e, name := namedEncoding(charset); e != nil {
+	e, name := namedEncoding(charset)
+	if e != nil {
 		if out, err := e.NewDecoder().Bytes(b); err == nil {
 			return string(out), name, true
 		}
@@ -60,12 +62,22 @@ func decodeText(b []byte, charset string) (text, enc string, ok bool) {
 	if utf8.Valid(b) {
 		return string(b), "", true
 	}
+	if whole := b[:len(b)-halfRune(b)]; len(whole) < len(b) && utf8.Valid(whole) && slices.ContainsFunc(whole, func(c byte) bool { return c >= 0x80 }) {
+		return string(whole), "", true // cut off in the middle of its last character
+	}
+	if name == "utf-8" || name == "utf8" || mostlyUTF8(b) {
+		return strings.ToValidUTF8(string(b), "\uFFFD"), "", true
+	}
+	if first := slices.IndexFunc(b, func(c byte) bool { return c >= 0x80 }); first > 1000 { // nothing but English before: look there
+		head = b[first-1000:]
+		head = head[:min(len(head), encSample)]
+	}
 	for _, c := range head {
 		if c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != 0x1B || c == 0x7F {
 			return "", "", false
 		}
 	}
-	e, name := guessEncoding(head)
+	e, name = guessEncoding(head)
 	if e == nil {
 		return "", "", false
 	}
@@ -74,6 +86,25 @@ func decodeText(b []byte, charset string) (text, enc string, ok bool) {
 		return "", "", false
 	}
 	return string(out), name, true
+}
+
+// mostlyUTF8 says whether b is UTF-8 with some damage: other encodings hardly ever make a character of it by chance.
+func mostlyUTF8(b []byte) bool {
+	good, bad := 0, 0
+	for i := 0; i < len(b); {
+		if b[i] < 0x80 {
+			i++
+			continue
+		}
+		r, n := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && n == 1 {
+			bad++
+		} else {
+			good++
+		}
+		i += n
+	}
+	return good > bad
 }
 
 // decodeUTF16 also turns down what only looks like UTF-16 from its first bytes.

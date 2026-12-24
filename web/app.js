@@ -18,8 +18,8 @@ function cut(s, n, end = '…') {
   if (s.length <= n) return s;
   if (!letters) return Array.from(s.slice(0, n + 1)).slice(0, -1).join('') + end;
   let at = 0;
-  for (const g of letters.segment(s.slice(0, n + 40))) { if (g.index > n) break; at = g.index; }
-  return s.slice(0, at || n) + end;
+  for (const g of letters.segment(s.slice(0, n + 40))) { const to = g.index + g.segment.length; if (at && to > n) break; at = to; }
+  return s.slice(0, at) + (at < s.length ? end : '');
 }
 // fold is text as the search boxes compare it: small letters, without accents, Hebrew points and Arabic vowel signs, and the
 // same whichever way the letters are stored (a Mac stores é as two). foldText (textlang.go) is the controller's.

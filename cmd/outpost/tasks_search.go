@@ -98,7 +98,7 @@ func snippetAround(text string, at, n int) string {
 		s = "…" + s
 	}
 	if end < len(text) {
-		if i := strings.LastIndexAny(s, " \n\t"); i > len(s)-searchSnippet/2 {
+		if i := strings.LastIndexAny(s, " \n\t"); i > max(0, len(s)-searchSnippet/2) {
 			s = s[:i]
 		}
 		s += "…"

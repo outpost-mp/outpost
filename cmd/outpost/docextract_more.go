@@ -401,9 +401,6 @@ func rtfText(data []byte) (string, error) {
 		old = old[:0]
 	}
 	putByte := func(c byte) {
-		if c < 0x80 {
-			endOld()
-		}
 		if pendingSkip > 0 {
 			pendingSkip--
 		} else if !st.skip {
@@ -578,7 +575,7 @@ func rtfText(data []byte) (string, error) {
 }
 
 // rtfCharsets are the code pages of the numbers an RTF font table gives (\fcharset); others use the document's.
-var rtfCharsets = map[int]string{128: "cp932", 129: "cp949", 134: "cp936", 136: "cp950", 161: "cp1253", 162: "cp1254",
+var rtfCharsets = map[int]string{0: "cp1252", 128: "cp932", 129: "cp949", 134: "cp936", 136: "cp950", 161: "cp1253", 162: "cp1254",
 	163: "cp1258", 177: "cp1255", 178: "cp1256", 186: "cp1257", 204: "cp1251", 222: "cp874", 238: "cp1250"}
 
 func utf16Pair(hi, lo rune) rune {

@@ -193,6 +193,7 @@ func (ix *stashIndex) bm25(query string) (scores map[int]float64, terms map[int]
 	scores, terms = map[int]float64{}, map[int]int{}
 	n := float64(len(ix.ps))
 	seen := map[string]bool{}
+	short := 0
 	pieces := map[int]int{} // pieces of words (textWord) matched
 	splitWords(query, func(w textWord) {
 		t := w.text
@@ -201,7 +202,8 @@ func (ix *stashIndex) bm25(query string) (scores map[int]float64, terms map[int]
 		}
 		seen[t] = true
 		pl := ix.post[t]
-		if len(pl) == 0 && w.piece {
+		if first, n := utf8.DecodeRuneInString(t); len(pl) == 0 && w.piece && short < 8 && (n == len(t) || gramLen(first) > utf8.RuneCountInString(t)) {
+			short++ // each looks through all the words there are
 			pl = ix.holding(t)
 		}
 		if len(pl) == 0 {

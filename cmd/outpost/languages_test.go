@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
@@ -299,5 +300,80 @@ func TestPDFLinesInReadingOrder(t *testing.T) {
 	}
 	if got := plainForms("\uFEB3\uFEFC\uFEE1"); got != "سلام" {
 		t.Errorf("shaped letters: %q", got)
+	}
+}
+
+func TestDamagedUTF8StaysUTF8(t *testing.T) {
+	long := strings.Repeat("plain English text. ", 5000)
+	for name, tc := range map[string]struct{ in, want string }{
+		"cut in a character":    {"这是一个很长的网页内容"[:len("这是一个很长的网页内容")-1], "这是一个很长的网页内"},
+		"one bad byte":          {"Договор аренды\xff квартиры", "Договор аренды\uFFFD квартиры"},
+		"one letter of Latin-1": {"café est très na\xefve, déjà vu", "café est très na\uFFFDve, déjà vu"},
+		"far into the file":     {long + "caf\xe9", long + "café"},
+	} {
+		if got, enc, ok := decodeText([]byte(tc.in), ""); !ok || got != tc.want {
+			t.Errorf("%s, read as %s: %q", name, enc, got[max(0, len(got)-60):])
+		}
+	}
+	if got := pageText([]byte("caf\xe9 latte"), "text/html; charset=utf-8"); got != "caf\uFFFD latte" {
+		t.Errorf("a page that says it is UTF-8: %q", got)
+	}
+	if text, _, err := extractDocument("log.txt", []byte("één\x00twee")); err != nil || !strings.Contains(text, "één") {
+		t.Errorf("a zero byte in a log: %q %v", text, err)
+	}
+}
+
+func TestSnippetOfATextEndingInAJoiner(t *testing.T) {
+	for _, s := range []string{"thanks👨\u200d", "thanks 👨\u200d", "\u200d", "thanks\u0301"} {
+		low := foldText(s)
+		for at := range low {
+			if utf8.RuneStart(low[at]) {
+				snippetAround(s, at, 1)
+			}
+		}
+		recallSnippet(s, []string{"thanks"})
+	}
+}
+
+func TestLongChineseQueryIsQuick(t *testing.T) {
+	ix := &stashIndex{post: map[string][]posting{}, lens: []int{1}, ps: make([]Passage, 1), avg: 1}
+	for i := range 200000 {
+		ix.post[string([]rune{rune(0x4E00 + i%20000), rune(0x4E00 + i/20000)})] = []posting{{0, 1}}
+	}
+	var q strings.Builder
+	for i := range 4000 {
+		q.WriteRune(rune(0x5E00 + i))
+	}
+	start := time.Now()
+	ix.bm25(q.String())
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("took %v", d)
+	}
+	if _, terms := ix.bm25("一"); len(terms) == 0 && len(ix.holding("一")) == 0 {
+		t.Error("one character is not found")
+	}
+}
+
+func TestRTFTwoByteLetters(t *testing.T) {
+	for in, want := range map[string]string{
+		`{\rtf1\ansi\ansicpg932{\fonttbl{\f0\fcharset128 MS Mincho;}}\f0 \'95\'5c\'8e\'a6}`:                        "表示",
+		`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset204 Arial;}}\f0 caf\'e9 \f1 \'cf\'f0}`: "café Пр",
+	} {
+		if got, err := rtfText([]byte(in)); err != nil || strings.TrimSpace(got) != want {
+			t.Errorf("%q, want %q (%v)", got, want, err)
+		}
+	}
+}
+
+func TestLookAlikeUserNames(t *testing.T) {
+	for _, n := range []string{"admin\uFE0F", "admin\u200D", "admin\U000E0061", "admin\u034F", "admin\u3164"} {
+		if validUserName(n) == nil {
+			t.Errorf("%q was accepted", n)
+		}
+	}
+	for _, n := range []string{"👩‍💻 Dana", "می‌خواهم", "❤️ Sam"} {
+		if err := validUserName(n); err != nil {
+			t.Errorf("%q: %v", n, err)
+		}
 	}
 }

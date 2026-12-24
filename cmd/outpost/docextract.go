@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
 )
@@ -181,7 +182,9 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Pages, err = mboxText(data, maxText)
 	case "text":
 		var ok bool
-		if text, info.Enc, ok = decodeText(data, ""); !ok {
+		if utf8.Valid(data) {
+			text = strings.TrimPrefix(string(data), "\uFEFF")
+		} else if text, info.Enc, ok = decodeText(data, ""); !ok {
 			err = errors.New(name + " is not a text file")
 		}
 	default:
@@ -802,6 +805,9 @@ func (s *csvSource) Read(p []byte) (int, error) {
 
 func csvText(name string, data []byte) (text, enc string, err error) {
 	text, enc, ok := decodeText(data, "")
+	if !ok && utf8.Valid(data) { // with a zero byte in it
+		text, ok = string(data), true
+	}
 	if !ok {
 		return "", "", errors.New("the file is not a text file")
 	}

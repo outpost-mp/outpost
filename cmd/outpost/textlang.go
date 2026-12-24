@@ -255,6 +255,9 @@ func clipBytes(s string, n int) string {
 
 // wholeLetter moves a cut at byte i of s back to where the letter it falls in begins. i is at the start of a character.
 func wholeLetter(s string, i int) int {
+	if i >= len(s) {
+		return i
+	}
 	const farthest = 64 // a real letter is shorter; beyond that the text is made of marks and the cut stays
 	for at := i; at > 0 && i-at < farthest; {
 		next, _ := utf8.DecodeRuneInString(s[at:])
