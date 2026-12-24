@@ -118,7 +118,8 @@ of that cluster first.
 - **After rolling the cluster back to a snapshot** the next slice reports the chats it had kept as gone, once. That is expected.
 
 A leak is only judged after 8 hours without a restart, so leave it on for at least a day. For the update and rollback breaks
-the controller and node need an older version to go back to (update them once first); without one they are skipped.
+the controller and node need an older version to go back to (update them once first); without one they are skipped. The breaks
+take turns, but a release newer than the one that runs is installed first.
 
 ## Windows lab runner
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
