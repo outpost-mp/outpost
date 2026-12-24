@@ -571,14 +571,19 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
+		// Every task's files are moved before anything is deleted, so a failed move loses nothing.
+		for _, t := range tasks {
+			if _, err := os.Stat(t.artifactsDir()); err != nil {
+				continue
+			}
+			if err := os.Rename(t.artifactsDir(), filepath.Join(arch, "task-"+t.ID)); err != nil {
+				writeJSON(w, 500, map[string]string{"error": "could not archive a task's files, so the project was not deleted: " + err.Error()})
+				return
+			}
+		}
 	}
 	for _, t := range tasks {
 		t.retire()
-		if archive {
-			if _, err := os.Stat(t.artifactsDir()); err == nil {
-				os.Rename(t.artifactsDir(), filepath.Join(arch, "task-"+t.ID))
-			}
-		}
 		c.mu.Lock()
 		delete(c.tasks, t.ID)
 		c.mu.Unlock()

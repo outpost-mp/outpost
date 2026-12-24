@@ -162,6 +162,7 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
+	old := append([]ProjectMember(nil), p.Members...)
 	found := false
 	for i := range p.Members {
 		if p.Members[i].UserID == uid {
@@ -173,6 +174,9 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
+		p.mu.Lock() // it was not saved, so it does not count now either
+		p.Members = old
+		p.mu.Unlock()
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

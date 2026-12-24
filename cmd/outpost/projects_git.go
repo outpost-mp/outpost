@@ -264,11 +264,11 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	round, id := t.Round, t.ID
 	t.mu.Unlock()
 	req := roundRequest(t)
-	msg := firstLine(req, 72)
+	msg := strings.ToValidUTF8(firstLine(req, 72), "") // the cut may fall inside a letter
 	if len(req) > len(msg) {
 		body := req
 		if len(body) > 4000 {
-			body = body[:4000] + "…"
+			body = strings.ToValidUTF8(body[:4000], "") + "…"
 		}
 		msg += "\n\n" + body
 	}
@@ -372,7 +372,7 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 	}
 	api := githubAPI()
 	body, _ := json.Marshal(map[string]string{
-		"title": firstLine(request, 100), "head": head, "base": base,
+		"title": strings.ToValidUTF8(firstLine(request, 100), ""), "head": head, "base": base,
 		"body": "Opened by Outpost for task " + taskID + ".\n\n" + request,
 	})
 	hr, _ := http.NewRequestWithContext(ctx, "POST", api+"/repos/"+repo+"/pulls", strings.NewReader(string(body)))
