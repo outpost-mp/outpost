@@ -156,12 +156,12 @@ func (c *Controller) stopWorkOf(uid, projectID, why string) {
 		t.logf("warn", "Stopped: %s.", why)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Stopped: " + why + ". Files written so far are kept."})
 	}
-	c.mu.Lock()
+	c.chatMu.Lock() // the chat list has its own lock: read under c.mu, a chat made or deleted in this moment stopped the controller
 	chats := make([]*Chat, 0, len(c.chats))
 	for _, ch := range c.chats {
 		chats = append(chats, ch)
 	}
-	c.mu.Unlock()
+	c.chatMu.Unlock()
 	for _, ch := range chats {
 		ch.mu.Lock()
 		if owns(uid, ch.Owner) && (projectID == "" || ch.ProjectID == projectID) && ch.cancel != nil {
