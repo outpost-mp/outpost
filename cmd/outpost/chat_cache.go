@@ -114,7 +114,9 @@ func (c *Controller) runChatJob(ctx context.Context, node, name string, spec Inf
 	defer cancel()
 	gone := make(chan struct{})
 	go c.watchNodeGone(ictx, node, func() { close(gone); cancel() })
-	out, err := c.runInferenceJobLive(ictx, node, spec, "Chat", chatTimeout, live)
+	out, err := fitWhenFull(spec, func(spec InferenceSpec) (*InferenceOutput, error) {
+		return c.runInferenceJobLive(ictx, node, spec, "Chat", chatTimeout, live)
+	})
 	select {
 	case <-gone:
 		if ctx.Err() == nil {

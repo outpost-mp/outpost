@@ -12,7 +12,10 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Users (1.0.0): the controller has named accounts with a role, either "admin" (everything, as before) or
@@ -102,7 +105,7 @@ func (c *Controller) userByIDLocked(id string) *User {
 func (c *Controller) userByNameLocked(name string) *User {
 	name = strings.TrimSpace(name)
 	for _, u := range c.users {
-		if strings.EqualFold(u.Name, name) {
+		if sameName(u.Name, name) {
 			return u
 		}
 	}
@@ -139,13 +142,31 @@ func (c *Controller) setUserPassword(name, pw string) error {
 	return nil
 }
 
+// hiddenInName are characters nobody sees: with them two accounts could look the same, or a name read backwards. The two
+// joiners stay, because Persian, Hindi and many emoji are written with them.
+func hiddenInName(r rune) bool {
+	switch r {
+	case 0x34F, 0x115F, 0x1160, 0x3164, 0xFFA0: // blanks that count as letters or marks
+		return true
+	}
+	return r != 0x200C && r != 0x200D && !(r >= 0xE0020 && r <= 0xE007F) && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp))
+}
+
+// sameName compares account names: without regard to capitals, or to how an accented letter is stored (a Mac can send
+// it as two characters).
+func sameName(a, b string) bool { return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b)) }
+
 func validUserName(n string) error {
 	n = strings.TrimSpace(n)
-	if n == "" || len(n) > 40 {
+	if n == "" || utf8.RuneCountInString(n) > 40 || !utf8.ValidString(n) {
 		return errors.New("a name is 1 to 40 characters")
 	}
+	before := rune(0)
 	for _, r := range n {
-		if r < 32 || strings.ContainsRune("<>\"'&/\\", r) {
+		// A joiner, a variation selector or a tag means something only after a letter or picture that takes it.
+		loose := before < 0x80 && (r == 0x200C || r == 0x200D || r >= 0xFE00 && r <= 0xFE0F || r >= 0xE0000 && r <= 0xE01EF)
+		before = r
+		if r < 32 || strings.ContainsRune("<>\"'&/\\", r) || hiddenInName(r) || loose {
 			return errors.New("that name has a character that is not allowed: use letters, digits, spaces, dots, dashes and underscores")
 		}
 	}

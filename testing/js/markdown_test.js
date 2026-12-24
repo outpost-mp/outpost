@@ -28,12 +28,13 @@ has('heading with bold', '### 🧅 **Quick Fixes**', '<h3 class="md-h md-h3">�
 has('bold italic code', 'a **b** *c* _d_ `e*f*` ~~g~~', '<strong>b</strong>', '<em>c</em>', '<em>d</em>', '<code>e*f*</code>', '<del>g</del>');
 has('rule', 'a\n\n---\n\nb', '<p>a</p><hr><p>b</p>');
 has('line break kept', 'one\ntwo', '<p>one<br>two</p>');
-has('list with continuation', '- **Caramelize them**\n  Thinly slice.\n\n- **Jam**\n  Cook down.\n\n---', '<ul><li><strong>Caramelize them</strong><br>Thinly slice.</li><li><strong>Jam</strong><br>Cook down.</li></ul><hr>');
-has('list right after a paragraph', 'Options:\n- a\n- b', '<p>Options:</p><ul><li>a</li><li>b</li></ul>');
-has('nested list', '1. one\n   - in\n   - in2\n2. two', '<ol><li>one<ul><li>in</li><li>in2</li></ul></li><li>two</li></ol>');
-has('numbered start', '3. c\n4. d', '<ol start="3"><li>c</li><li>d</li></ol>');
+has('list with continuation', '- **Caramelize them**\n  Thinly slice.\n\n- **Jam**\n  Cook down.\n\n---', '<ul dir="auto"><li><strong>Caramelize them</strong><br>Thinly slice.</li><li><strong>Jam</strong><br>Cook down.</li></ul><hr>');
+has('list right after a paragraph', 'Options:\n- a\n- b', '<p>Options:</p><ul dir="auto"><li>a</li><li>b</li></ul>');
+has('nested list', '1. one\n   - in\n   - in2\n2. two', '<ol dir="auto"><li>one<ul dir="auto"><li>in</li><li>in2</li></ul></li><li>two</li></ol>');
+has('numbered start', '3. c\n4. d', '<ol dir="auto" start="3"><li>c</li><li>d</li></ol>');
 has('task list', '- [x] done\n- [ ] todo', '☑', '☐');
-has('quote', '> hi\n> there', '<blockquote><p>hi<br>there</p></blockquote>');
+has('quote', '> hi\n> there', '<blockquote dir="auto"><p>hi<br>there</p></blockquote>');
+has('right-to-left list and names with underscores', '- שלום\n\nотчёт_за_май _да_', '<ul dir="auto"><li>שלום</li></ul>', '<p>отчёт_за_май <em>да</em></p>');
 has('table', '| a | b |\n|---|--:|\n| 1 | 2 |', '<th>a</th>', '<th class="md-r">b</th>', '<td class="md-r">2</td>');
 has('snake_case is not italic', 'use my_var_name and 2 * 3 * 4', 'my_var_name', '2 * 3 * 4');
 not('snake_case is not italic 2', 'use my_var_name and 2 * 3 * 4', '<em>');
@@ -70,7 +71,7 @@ for (const src of evil) {
     let bad = !allowed.test(t);
     // attributes: only the fixed ones this file writes, and href only http, https or mailto
     const attrs = t.replace(/^<\/?[\w]+/, '').replace(/>$/, '');
-    const rest = attrs.replace(/\s(?:class|start|type|target|rel|aria-hidden)="[\w\s.-]*"/g, '').replace(/\sdata-md-copy/g, '')
+    const rest = attrs.replace(/\s(?:class|dir|start|type|target|rel|aria-hidden)="[\w\s.-]*"/g, '').replace(/\sdata-md-copy/g, '')
       .replace(/\shref="(?:https?:\/\/|mailto:)[^"\s]*"/g, '');
     if (rest.trim()) bad = true;
     if (bad) { failed++; console.error(`FAIL unsafe output for ${JSON.stringify(src)}\n  tag: ${t}\n  got: ${out}`); }

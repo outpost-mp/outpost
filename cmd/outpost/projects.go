@@ -770,10 +770,10 @@ func (c *Controller) handleDownloadProject(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	name := slug(p.Name)
+	name := titleFileName(p.Name)
 	if name == "" {
 		name = p.ID
 	}
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.zip"`)
+	setDownload(w, name+".zip")
 	http.ServeFile(w, r, zp)
 }

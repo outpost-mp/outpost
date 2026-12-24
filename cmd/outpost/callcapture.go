@@ -114,10 +114,10 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 		// a quarter of the room for the reply.
 		// Quoting writes every quote and backslash twice, so the text is cut again until the quoted form fits.
 		const most = captureMaxBytes * 3 / 4
-		cut := specJSON[:most]
+		cut := specJSON[:cutRune(specJSON, most)]
 		short, _ := json.Marshal(string(cut))
 		for len(short) > most {
-			cut = cut[:len(cut)*9/10]
+			cut = cut[:cutRune(cut, len(cut)*9/10)]
 			short, _ = json.Marshal(string(cut))
 		}
 		cp.Request, cp.Cut = short, true
@@ -154,7 +154,7 @@ func clipCapture(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:max(0, n)] + "\n[… cut: longer than the capture keeps]"
+	return clipBytes(s, n) + "\n[… cut: longer than the capture keeps]"
 }
 
 // pruneLocked drops captures past their life and the oldest past the ring size.

@@ -450,7 +450,7 @@ func (c *Controller) handleTaskArtifact(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(p), "\"", "")+"\"")
+	setDownload(w, filepath.Base(p))
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
@@ -477,7 +477,11 @@ func serveViewable(w http.ResponseWriter, r *http.Request, name string, f *os.Fi
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = io.Copy(w, io.LimitReader(f, maxRepoFileSize))
+	b, _ := io.ReadAll(io.LimitReader(f, maxRepoFileSize))
+	if text, enc, ok := decodeText(b, ""); ok && enc != "" {
+		b = []byte(text)
+	}
+	_, _ = w.Write(b)
 }
 
 // zipItem is one file for a streamed zip.

@@ -73,7 +73,7 @@ function fvOpen(a) {
     fv.el.setAttribute('role', 'dialog');
     fv.el.setAttribute('aria-modal', 'true');
     fv.el.setAttribute('aria-label', 'File viewer');
-    fv.el.innerHTML = `<div class="fv-bar"><span class="fv-name"></span><span class="fv-n"></span><span class="spacer"></span>
+    fv.el.innerHTML = `<div class="fv-bar"><span class="fv-name" dir="auto"></span><span class="fv-n"></span><span class="spacer"></span>
       <a class="fv-btn fv-dl" download data-no-view>Download</a><a class="fv-btn fv-tab" target="_blank" rel="noopener" data-no-view>Open in new tab</a>
       <button class="fv-btn fv-x" type="button" aria-label="Close" title="Close (Esc)">✕</button></div>
       <button class="fv-nav fv-prev" type="button" aria-label="Previous file" title="Previous (←)">‹</button>

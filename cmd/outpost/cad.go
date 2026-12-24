@@ -1008,11 +1008,11 @@ func (c *Controller) handleCadFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("download") == "1" {
-		base := slug(rec.Title)
+		base := titleFileName(rec.Title)
 		if base == "" {
 			base = "model"
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="`+base+filepath.Ext(name)+`"`)
+		setDownload(w, base+filepath.Ext(name))
 	}
 	w.Write(b)
 }
