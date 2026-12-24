@@ -337,6 +337,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		case gpuN < 2:
 			writeJSON(w, 400, map[string]string{"error": "this node has fewer than two GPUs, so there is nothing to split across"})
 			return
+		case c.tooOld(id, sinceSplitMode):
+			writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that cannot do a tensor split: update it on the Nodes page first, or choose layers"})
+			return
 		}
 	}
 	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
@@ -489,6 +492,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the copy may have outlasted a connection
 		return err
 	}
+	ml = c.loadForNode(id, ml)
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err != nil {
 		return err
@@ -682,10 +686,13 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePauseNodeDownload stops the model download a node is doing for a load: the setup on the controller
-// ends and the node keeps the partial files. Loading the model again (Resume) continues from them. A node
-// on an older version ignores the stop and finishes the download.
+// ends and the node keeps the partial files. Loading the model again (Resume) continues from them.
 func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if c.tooOld(id, sinceFetchStop) { // it would ignore the stop and finish the download
+		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that cannot pause a download: let it finish, or update the node on the Nodes page first"})
+		return
+	}
 	c.mu.Lock()
 	op := c.nodeOps[id]
 	var target string

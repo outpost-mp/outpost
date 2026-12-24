@@ -113,9 +113,11 @@ happened to the node and to send the message again once it is back. A node that 
 reconnects with its model; one that stayed connected but could not answer is left out for 15 seconds. When the node
 was restarted on purpose (**Restart** on the Nodes page, or an update), the answer waits for it to come back with its model
 and is answered there, with a note, and a message sent while a node restarts waits for it instead of failing.
+Programs that Run code already finished are not run again: as long as the new try asks for the same ones in the same order it gets their saved
+results. A paid web search (Claude or OpenRouter) is made and charged once per answer.
 The wait also holds for a chat set to a model by name, and for a chat that already has an image in it (a new message with a picture attached is still refused at once while no node has a Vision model ready). One case is not answered again on its own:
 when the answer had already done something you allowed (started a task, loaded or unloaded a model, made an image,
-ran a command over SSH, changed something through a saved API or a connector, saved a skill), a second try would do
+ran a command over SSH, changed something through a saved API or a connector, saved a skill, ran a program in a chat whose network you opened), a second try would do
 it twice, so the chat says so and leaves it to you to send the message again.
 A message or attached document that is too long for the model's context is cut to fit, and stays cut the same
 way on later messages, so the cache holds. Only when the whole chat no longer fits are older long messages cut
