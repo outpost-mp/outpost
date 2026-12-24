@@ -413,7 +413,7 @@ $('invite-form').onsubmit = async (e) => {
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
 };
 window.addEventListener('hashchange', () => { if (/^#\/invite\//.test(location.hash) && $('app').classList.contains('hidden')) showLogin(); });
-$('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); BoxKeep.drop(); $('chat-text').value = ''; showLogin(); };
+$('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); BoxKeep.drop(); showLogin(); };
 
 // Browsers (Android Firefox, notably) remember a page's icon against the URL it
 // was loaded with. This app changes route with the hash and never reloads, so the

@@ -23,7 +23,8 @@ func (c *Controller) taskAct(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		// Read the request first: a slow upload must not keep the others waiting, Stop least of all.
-		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxImageBodyBytes))
+		r.Body = http.MaxBytesReader(w, r.Body, maxImageBodyBytes)
+		b, err := io.ReadAll(r.Body)
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 			return

@@ -245,6 +245,14 @@ too; a branch of a project conversation is a conversation of the same project, a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
+**The same chat in several places.** You can have a chat open in several tabs, on a phone and on a computer at once. Each place
+shows new messages, names and answers by itself, also after a laptop slept or the network was away. When two places send in the
+same moment, the second message waits as a queued one. If the answer to a send is lost on a bad connection, the page tries again
+by itself, and pressing Send again does not send the message twice (unless the controller restarted in between). A chat deleted
+elsewhere closes with a notice. Every chat keeps its own unsent text, per tab, also over a reload; attachments are not kept.
+Instructions and memory facts that were changed elsewhere since you opened them are not overwritten: the page shows the newer
+text and asks.
+
 **Queue a message while an answer runs.** While an answer is streaming, **Send** becomes **Queue**: type your next message and press it, and it waits above the box (one message at a time, **✕** cancels it) and is sent by itself the moment the answer ends. Pressing **Stop** ends the answer early and sends it too. The queue lives in your browser tab (session storage, one message per chat): a reload or opening another chat and coming back keeps it while the answer still runs; if the answer has ended by then, the text returns to the box instead of being sent unasked. Closing the tab drops it, and a message that cannot be sent comes back into the box.
 
 **Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.

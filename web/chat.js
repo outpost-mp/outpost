@@ -18,7 +18,7 @@ function chatReset() { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTy
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
-  chatPlaceholder(); BoxKeep.restore();
+  chatPlaceholder(); BoxKeep.open();
   $('chat-title').textContent = 'New chat';
   chatChrome();
   fillChatNodes();
@@ -28,7 +28,7 @@ async function chatOpen(id) {
 // Open a conversation of a project (id '' is a new one): the same view, with the project's planner as the default model.
 async function chatOpenProject(pid, id) {
   chatReset(); chatProject = pid; chatWant = id || '';
-  chatPlaceholder(); BoxKeep.restore();
+  chatPlaceholder(); BoxKeep.open();
   $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New chat';
   pjModeSet('ask', true);
   chatChrome();
@@ -168,17 +168,18 @@ function chatPickRender() {
   if (pjMode === 'task') renderSaved();
 }
 let chatNodeFor = ''; // the chat whose own model and Ask/Research choice were put in the box; after that it is the person's to change
-let chatLoadSeq = 0, chatLoadShown = 0; // answers can overtake each other on a slow link: an older one is not shown over a newer
+let chatAgain = 0, chatLoadBad = false, chatLoadSeq = 0, chatLoadShown = 0; // answers can overtake each other on a slow link: an older one is not shown over a newer
 async function chatLoad(id) {
   let c;
   const seq = ++chatLoadSeq;
   try { c = await api('/api/chats/' + id); } catch (e) {
     if (e.status === 404 && chatShows(id) && chatCur && chatCur.id === id) { chatGone(); return; }
-    if (chatShows(id)) { if (chatCur && chatCur.id === id) toast(e.message); else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
+    if (e.message === NO_ANSWER && chatShows(id)) { clearTimeout(chatAgain); chatAgain = setTimeout(() => { if (chatShows(id)) chatLoad(id); }, 3000); } // the news that brought us here comes only once
+    if (chatShows(id)) { if (chatCur && chatCur.id === id) { if (!chatLoadBad || e.message !== NO_ANSWER) toast(e.message); chatLoadBad = true; } else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
     return;
   }
   if (!chatShows(id) || seq < chatLoadShown) return;
-  chatLoadShown = seq;
+  chatLoadShown = seq; clearTimeout(chatAgain); chatLoadBad = false;
   if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was kept there. It returns when you open that chat.', 5000); }
   chatCur = c;
   chatQueueRestore(c);
@@ -205,15 +206,26 @@ function chatBoxAdd(text) {
   box.value = box.value.trim() ? box.value.trimEnd() + '\n\n' + text : text;
   box.dispatchEvent(new Event('input'));
 }
-function chatBoxDone() { const box = $('chat-text'); box.value = ''; box.style.height = ''; sendIdDone(box); BoxKeep.save(); }
+// chatBoxDone empties the box once its text was taken. text is what was sent, from chat id; the answer can take a while, so
+// what was typed after it stays, and so does the box of another chat opened meanwhile. made is the chat that a message in a
+// new one started: what was typed after it belongs there.
+function chatBoxDone(text, id, made) {
+  const box = $('chat-text');
+  if (id !== undefined && (chatWant || '') !== id) { BoxKeep.sent(id, text); return; }
+  if (text !== undefined && box.value.startsWith(text)) box.value = box.value.slice(text.length).trimStart();
+  else if (text === undefined) box.value = '';
+  box.style.height = ''; sendIdDone(box);
+  if (made) BoxKeep.move(chatProject + '/' + made);
+  BoxKeep.save();
+}
 const chatSendMore = () => [chatImg.payload().length, ...chatImg.docs().map((d) => d.name)].join('|'); // for sendId
 // The chat on the page was deleted, in another tab or on another device. What is being typed stays.
 function chatGone() {
   const id = chatCur.id, q = chatQueued && chatQueued.id === id ? chatQueued : null, edit = chatTyped.edit && chatTyped.edit.v;
-  toast('This chat was deleted.' + ($('chat-text').value.trim() || q || edit ? ' What you were typing is still in the box.' : ''), 5000);
+  const left = [BoxKeep.take(), q && q.text, edit].filter(Boolean);
+  toast('This chat was deleted.' + (left.length ? ' What you were typing is still in the box.' : ''), 5000);
   chatQueued = null; chatQueueForget(id);
-  if (q) chatBoxAdd(q.text);
-  if (edit) chatBoxAdd(edit);
+  if (left.length && !EMBED) setTimeout(() => chatBoxAdd(left.join('\n\n')), 300); // the page it goes to is drawn by then
   if (EMBED) { embedTell({ changed: true, go: '#/projects/' + chatProject }); return; }
   if (chatProject) { pjConvAfterRemove(id); return; }
   chatCur = null; location.hash = '#/chat';
@@ -776,14 +788,14 @@ function chatQueueRestore(c) {
   if (q.once && $('chat-text').value === q.text) $('chat-text')._send = { sig: q.text.trim() + '\n' + chatSendMore(), id: q.once }; // a copy of this tab may have sent it after all
   toast(`Your queued message was not sent. It is back in the box${q.dropped ? ', without its attachments: add them again' : ''}.`, 5000);
 }
-function chatQueueTake(text, images, docs, once) {
+function chatQueueTake(text, images, docs, once, typed) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
   // once: a duplicated tab has the same queued message; the controller takes it one time (once.go).
   chatQueued = { id: chatCur.id, once: once || onceId(), text, node: $('chat-node').value, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined, reply_to: chatReplyTo || undefined };
   chatQueueSave(chatQueued);
   if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null); // the skill goes with the queued message
   chatReplySet(''); // and so does the quote
-  chatBoxDone(); chatImg.clear();
+  chatBoxDone(typed); chatImg.clear();
   chatQueueButtons(true);
 }
 function chatQueueButtons(busy) {
@@ -828,7 +840,7 @@ async function chatSend() {
 }
 // accepted is called once the controller has the message: the next one may be sent then.
 async function chatSendNow(accepted) {
-  let text = $('chat-text').value.trim(); const images = chatImg.payload(), docs = chatImg.docs();
+  const typed = $('chat-text').value, from = chatWant || '', proj = chatProject; let text = typed.trim(); const images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
   if (chatImg.busy()) { toast('Wait for the transcript to finish, or remove it.', 4000); return; }
   if (!images.length && !docs.length) text = chatTypedLoad(text) || text; // "load X on node02" runs as /load
@@ -858,8 +870,9 @@ async function chatSendNow(accepted) {
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await postOnce('/api/chats', body, once); accepted();
       if (typeof cadChatOnlyMade === 'function') cadChatOnlyMade(r.id);
-      chatBoxDone(); chatImg.clear();
+      chatBoxDone(typed, from, r.id); chatImg.clear();
       if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
+      if (!chatVisible() || (chatWant || '') !== from || chatProject !== proj) { toast('The new chat has started. It is in the list.', 4000); chatListChanged(); return; } // something else was opened meanwhile
       if (chatProject) chatSentAt = srvNow();
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
@@ -867,19 +880,21 @@ async function chatSendNow(accepted) {
     }
     const id = chatCur.id;
     await postOnce(`/api/chats/${id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }, once); accepted();
+    chatBoxDone(typed, id);
+    if (!chatShows(id)) return; // another chat was opened meanwhile: its box, quote and attachments are its own
     chatReplySet('');
     if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
-    chatBoxDone(); chatImg.clear();
+    chatImg.clear();
     if (chatProject) chatSentAt = srvNow();
     if (chatProject && node === 'research') chatNodeFor = ''; // in a project Research is for one message
     await chatLoad(id);
     if (node === 'research' && chatShows(id) && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');
     if (chatProject) chatListChanged();
   } catch (e) {
-    const id = chatCur && chatCur.id;
-    if (e.status === 409 && id && !chatQueued) { // another tab or device sent something first: this one waits for that answer, as if it had been written already
+    const id = from;
+    if (e.status === 409 && id && !chatQueued && chatShows(id)) { // another tab or device sent something first: this one waits for that answer, as if it had been written already
       await chatLoad(id);
-      if (chatCur && chatCur.id === id && chatCur.busy) { chatQueueTake(text, images, docs, once); return; }
+      if (chatCur && chatCur.id === id && chatCur.busy) { chatQueueTake(text, images, docs, once, typed); return; }
     }
     toast(e.message);
   }

@@ -212,8 +212,10 @@ class H(BaseHTTPRequestHandler):
         # Reading the prompt (slow enough to watch progress and steer in the UI test); reported like
         # llama-server's return_progress when asked.
         total = max(500, len(user) // 4)
+        fast = os.path.exists(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "fast"))  # manytabs.py: many short answers
+        if fast: pace = min(pace, 0.02)
         for k in range(1, 5):
-            time.sleep(1)
+            time.sleep(0.3 if fast else 1)
             if body.get("return_progress"):
                 pp = {"choices": [], "prompt_progress": {"total": total, "cache": 0, "processed": total * k // 4, "time_ms": 1000 * k}}
                 self.wfile.write(b"data: " + json.dumps(pp).encode() + b"\n\n"); self.wfile.flush()

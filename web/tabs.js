@@ -55,39 +55,49 @@ addEventListener('storage', (e) => {
 });
 
 // ---------- what is typed in the chat box ----------
-// Kept in this tab, so that a reload, or a phone that throws a tab away to save memory, does not lose it. The other tabs
-// have their own box. Attachments are not kept.
+// Each chat has a draft of its own, kept in this tab: a reload, another page, or a phone that throws a tab away to save
+// memory does not lose it, and it does not follow the person into another chat. Other tabs have their own drafts, so
+// two tabs never fight over one. Attachments are not kept.
 const BoxKeep = (() => {
-  const KEY = 'outpost.chatBox' + (EMBED ? '.pane' : ''), MAX = 200000;
-  let read = false, off = false, timer = 0, whose = ''; // whose: the account that typed what is in the box
+  const KEY = 'outpost.chatBox' + (EMBED ? '.pane' : ''), MAX = 200000, KEEP = 20;
+  let at = null, off = false, timer = 0, whose = ''; // at: the chat whose text is in the box; null before one is open
+  let all = (() => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (e) { return {}; } })(); // {who, boxes: {chat: {v, send}}}
+  if (!all.boxes) all = { boxes: {} };
+  whose = all.who || '';
   const box = () => $('chat-text');
   const where = () => chatProject + '/' + chatWant;
+  function write() {
+    try { if (Object.keys(all.boxes).length) sessionStorage.setItem(KEY, JSON.stringify({ who: whose, boxes: all.boxes })); else sessionStorage.removeItem(KEY); } catch (e) { /* storage blocked or full */ }
+  }
   function save() {
     clearTimeout(timer);
-    if (off || !read) return; // before the first chat is open the box is empty because nothing was put back yet
-    try {
-      const v = box().value;
-      if (!v.trim()) sessionStorage.removeItem(KEY);
-      else if (v.length <= MAX) sessionStorage.setItem(KEY, JSON.stringify({ v, at: where(), who: me.id, send: box()._send || null }));
-    } catch (e) { /* storage blocked or full */ }
+    if (off || at === null) return;
+    const v = box().value;
+    delete all.boxes[at]; // and in again at the end: the oldest go first
+    if (v.trim() && v.length <= MAX) all.boxes[at] = { v, send: box()._send || null };
+    Object.keys(all.boxes).slice(0, -KEEP).forEach((k) => { delete all.boxes[k]; });
+    write();
   }
-  // restore runs when a chat opens; only the first one after the page was loaded gets the text back.
-  function restore() {
-    if (read) return;
-    read = true;
-    try {
-      const k = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-      if (!k || k.at !== where() || box().value) return;
-      box().value = k.v; box()._send = k.send; whose = k.who || '';
-      box().style.height = 'auto'; box().style.height = Math.min(box().scrollHeight, innerHeight * 0.4) + 'px';
-    } catch (e) { /* nothing kept */ }
+  // open runs when a chat is opened (chatWant names it): the box changes over to that chat's draft.
+  function open() {
+    const to = where();
+    if (at === to) return;
+    save(); at = to;
+    const k = all.boxes[to];
+    box().value = k ? k.v : ''; box()._send = k ? k.send : null;
+    box().style.height = '';
+    if (k) { box().style.height = 'auto'; box().style.height = Math.min(box().scrollHeight, innerHeight * 0.4) + 'px'; }
   }
-  function drop() { off = true; clearTimeout(timer); try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } }
-  function owner(id) { if (whose && whose !== id) { box().value = ''; save(); } whose = id; } // signed in as somebody else
+  // take gives the text in the box and forgets it here, for a chat that is going away.
+  function take() { const v = box().value.trim(); box().value = ''; save(); return v; }
+  function move(to) { save(); if (at !== null && all.boxes[at]) { all.boxes[to] = all.boxes[at]; delete all.boxes[at]; } at = to; write(); }
+  function sent(id, text) { for (const k of Object.keys(all.boxes)) if (k.endsWith('/' + id) && all.boxes[k].v.startsWith(text)) { all.boxes[k].v = all.boxes[k].v.slice(text.length).trimStart(); all.boxes[k].send = null; if (!all.boxes[k].v) delete all.boxes[k]; } write(); } // a message of a chat that is not open any more has gone out
+  function drop() { off = true; clearTimeout(timer); all = { boxes: {} }; box().value = ''; try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } }
+  function owner(id) { if (whose && whose !== id) { all = { boxes: {} }; box().value = ''; } if (whose !== id) { whose = id; save(); } } // signed in as somebody else
   $('chat-text').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 300); });
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
-  return { save, restore, drop, owner, on() { off = false; } };
+  return { save, open, sent, take, move, drop, owner, on() { off = false; } };
 })();
 
 // ---------- settings changed elsewhere ----------

@@ -1,7 +1,7 @@
 # One chat, project, task and settings page open in several places at once: two tabs and a phone of one person, a second
 # person on a shared project, and the command line client. Both sides send, queue, edit, rename, delete, approve and save
 # in the same moment; one tab loses its connection, sleeps, or gets its answers late. Nothing may be lost, doubled or
-# shown in one place only. Every check runs, and the failures are listed at the end. About 3 minutes.
+# shown in one place only. Every check runs, and the failures are listed at the end. About 3 minutes, in two lanes.
 # ONLY="queue delete" runs the checks whose names contain one of these words.
 import asyncio, json, os, re, time
 from playwright.async_api import async_playwright
@@ -134,8 +134,8 @@ async def delete_while_open_elsewhere(a, b, ph):
     await open_chat(b, cid); await b.fill("#chat-text", "half a thought")
     await call(a, "DELETE", f"/api/chats/{cid}")
     await shows(b, "the page to leave the deleted chat", "(id) => location.hash === '#/chat' && !chatCur", 8, cid)
-    need(await b.input_value("#chat-text") == "half a thought", "what was being typed is gone")
     need("deleted" in (await b.inner_text("#toast")), "nothing says why")
+    await shows(b, "what was being typed", "() => document.getElementById('chat-text').value === 'half a thought'", 3)
     await b.fill("#chat-text", "")
 
 @check
@@ -195,6 +195,28 @@ async def typed_text_survives_a_discarded_tab(a, b, ph):
     await b.reload(); await shows(b, "the chat again", "() => typeof chatCur !== 'undefined' && chatCur", 15)
     need(await b.input_value("#chat-text") == "typed and not sent", "the text is gone after the reload")
     await b.fill("#chat-text", ""); await asyncio.sleep(0.4)
+
+@check
+async def each_chat_has_its_own_draft(a, b, ph):
+    one, two = await chat(a), await chat(a); await idle(a, one); await idle(a, two)
+    await open_chat(b, one); await b.fill("#chat-text", "for chat one")
+    await open_chat(b, two); need(await b.input_value("#chat-text") == "", "the text followed into another chat")
+    await b.fill("#chat-text", "for chat two"); await go(b, "#/nodes"); await asyncio.sleep(0.3)
+    await open_chat(b, one); need(await b.input_value("#chat-text") == "for chat one", "the first chat's text is gone")
+    await b.reload(); await shows(b, "the chat again", "() => typeof chatCur !== 'undefined' && chatCur", 15)
+    need(await b.input_value("#chat-text") == "for chat one", "gone after the reload")
+    await open_chat(b, two); need(await b.input_value("#chat-text") == "for chat two", "the second chat's text is gone")
+    # typed while a message is on its way: only what was sent leaves the box
+    async def slow(route): await asyncio.sleep(1.5); await route.continue_()
+    await b.route(f"**/api/chats/{two}/messages", slow)
+    await b.click("#chat-send"); await b.fill("#chat-text", "for chat two and more"); await asyncio.sleep(2.5)
+    need(await b.input_value("#chat-text") == "and more", f"left in the box: {await b.input_value('#chat-text')!r}")
+    await shows(b, "the first answer", "() => chatCur.messages.length === 4 && !chatCur.busy")
+    await b.click("#chat-send"); await open_chat(b, one); await asyncio.sleep(2)
+    need(await b.input_value("#chat-text") == "for chat one", "sending in one chat emptied the box of the next")
+    await b.fill("#chat-text", ""); await b.unroute_all(behavior="ignoreErrors")
+    c = await idle(b, two); need(users(c)[1:] == ["for chat two", "and more"], f"{users(c)}")
+    await open_chat(b, two); need(await b.input_value("#chat-text") == "", "a sent text came back")
 
 @check
 async def instructions_from_two_sides(a, b, ph):
@@ -316,11 +338,11 @@ async def shared_project_two_people(a, b, ph):
     need(p["instructions"] == "Owner's rules.", "overwritten without a question")
     await sam.click("#ask-no")
     need(await sam.input_value("#pj-edit-instr") == "Sam's rules.", "what was typed is gone")
-    # a shared task: both approve
+    # both approve one task (a task in a shared project is still its owner's: the other person gets 404)
     tid = (await call(a, "POST", "/api/tasks", {"prompt": "Build a word counter CLI.", "planner": "claude", "cap_usd": 1, "project_id": pid}))["id"]
     await task_is(a, tid, "awaiting_approval")
     r = await asyncio.gather(*[call(q, "POST", f"/api/tasks/{tid}/approve", {}, ok=False) for q in (a, sam)])
-    need(sorted(x["code"] for x in r) in ([200, 409], [200, 403]), f"{r}")
+    need(sorted(x["code"] for x in r) in ([200, 409], [200, 403], [200, 404]), f"{r}")
     await call(a, "POST", f"/api/tasks/{tid}/cancel", {}, ok=False)
     # the project is deleted while the other person has it open
     await sam.evaluate("() => closeModal('modal-pj-settings')")
@@ -338,8 +360,11 @@ async def another_person_signs_in_beside(a, b, ph):
     ctx = await W["browser"].new_context(ignore_https_errors=True)
     x = await ctx.new_page(); await x.goto(U + "/"); await sign_in(x, W["pw"])
     y = await tab(ctx)
-    await call(y, "POST", "/api/logout"); await y.goto(U + "/"); await y.reload(); await sign_in(y, "sam-password-1", W["sam_name"])
-    await shows(x, "the first tab to show who is signed in now", "(n) => me && me.name === n", 10, W["sam_name"])
+    await y.evaluate("() => document.getElementById('btn-logout').click()"); await sign_in(y, "sam-password-1", W["sam_name"])
+    async def other():
+        try: return await x.evaluate("(n) => me && me.name === n", W["sam_name"])
+        except Exception: return False  # it is loading again
+    await until("the first tab to show who is signed in now", other, 10)
     await ctx.close()
 
 async def sign_in(pg, pw, name=""):
@@ -368,9 +393,11 @@ async def main():
         W["cli"] = {"OUTPOST_CONTROLLER": U, "OUTPOST_TOKEN": tok["token"], "OUTPOST_API_TOKEN": tok["token"], "OUTPOST_FINGERPRINT": fp}
         await first.close()
         W["sam"] = await tab(samc)
-        a, b, ph = await tab(desk), await tab(desk), await tab(phone)
-        for f in CHECKS:
-            if ONLY and not any(w in f.__name__ for w in ONLY): continue
+        todo = [f for f in CHECKS if not ONLY or any(w in f.__name__ for w in ONLY)]
+        async def lane():  # each lane has its own two tabs and phone; most of the time goes to waiting for answers
+            a, b, ph = await tab(desk), await tab(desk), await tab(phone)
+            while todo: await one(todo.pop(0), a, b, ph)
+        async def one(f, a, b, ph):
             t = time.time()
             try: await f(a, b, ph); print(f"ok    {f.__name__} ({time.time() - t:.0f} s)", flush=True)
             except Exception as e:
@@ -378,6 +405,9 @@ async def main():
                 for q in (a, b, ph, W["sam"]):
                     await q.unroute_all(behavior="ignoreErrors")
                     await q.evaluate("() => { document.querySelectorAll('.overlay:not(.hidden)').forEach((m) => m.classList.add('hidden')); const t = document.getElementById('chat-text'); if (t) t.value = ''; try { chatEditing = null; } catch (e) {} }")
+        open(E + "fast", "w").close()  # the stand-in model answers in about two seconds instead of eight
+        try: await asyncio.gather(*[lane() for _ in range(2)])
+        finally: os.remove(E + "fast")
         await br.close()
     if ERRORS: print("page errors:", ERRORS)
     if FAILED or ERRORS: raise SystemExit("failed: " + ", ".join(FAILED or ["page errors"]))
