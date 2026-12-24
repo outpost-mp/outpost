@@ -516,6 +516,11 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if req.Target == "instructions" && rulesChat != nil {
+		// A project's instructions are everyone's: the same access as editing them on the project page.
+		if p := c.getProject(rulesChat.ProjectID); rulesChat.ProjectID != "" && p != nil && accessRank[c.projectAccess(c.me(r).ID, p)] < accessRank[shareEdit] {
+			writeJSON(w, 403, map[string]string{"error": "you can use this project but not change its instructions: ask its owner for Can edit, or save the rule to memory instead"})
+			return
+		}
 		where, err := c.addRuleToInstructions(rulesChat, req.Text)
 		if err != nil {
 			code := 500

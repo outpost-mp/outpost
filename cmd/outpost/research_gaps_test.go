@@ -202,6 +202,26 @@ func TestResearchFromPlanToReport(t *testing.T) {
 	}
 }
 
+// When the plan is no use, the person's own words are searched for, never the text of a document they attached.
+func TestResearchKeepsDocumentsFromTheSearch(t *testing.T) {
+	r := newResearchRig(t, func(kind string) (*InferenceOutput, error) {
+		if kind == "plan" {
+			return said("nothing")
+		}
+		return said("- a fact")
+	})
+	msg, _ := r.run(context.Background(), ChatMessage{Role: "user", Content: "Document pay.txt: SECRET SALARY\n\nIs this fair?", typed: "Is this fair?"})
+	if len(msg.Research.Lanes) != 1 || msg.Research.Lanes[0].Q != "Is this fair?" {
+		t.Errorf("%+v", msg.Research.Lanes)
+	}
+	if l := r.spec("lane Is this fair?"); len(l.Messages) == 0 || strings.Contains(fmt.Sprint(l.Messages), "SECRET") {
+		t.Errorf("%+v", l.Messages)
+	}
+	if !strings.Contains(r.spec("plan").Messages[1].Content, "SECRET") {
+		t.Error("the plan does not see the document")
+	}
+}
+
 func TestResearchThatFails(t *testing.T) {
 	for _, x := range []struct {
 		name            string

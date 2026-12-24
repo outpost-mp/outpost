@@ -143,7 +143,7 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p.mu.Lock()
-	oldInstr, oldSuggest := p.Instructions, p.Suggestions
+	oldInstr := p.Instructions
 	i := slices.IndexFunc(p.Suggestions, func(s ProjectSuggestion) bool { return s.ID == sid })
 	if i < 0 {
 		p.mu.Unlock()
@@ -154,16 +154,20 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 		text := strings.TrimSpace(strings.TrimSpace(p.Instructions) + "\n" + p.Suggestions[i].Text)
 		if clipInstructions(text) != text {
 			p.mu.Unlock()
-			writeJSON(w, 400, map[string]string{"error": errInstructionsFull.Error()})
+			writeJSON(w, 400, map[string]string{"error": "the instructions are full, so the rule does not fit: shorten them first"})
 			return
 		}
 		p.Instructions = text
 	}
+	card, newInstr := p.Suggestions[i], p.Instructions
 	p.Suggestions = append(p.Suggestions[:i:i], p.Suggestions[i+1:]...)
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
 		p.mu.Lock() // the card stays up, so a second press must not add the rule twice
-		p.Instructions, p.Suggestions = oldInstr, oldSuggest
+		if p.Instructions == newInstr {
+			p.Instructions = oldInstr
+		}
+		p.Suggestions = slices.Insert(slices.Clone(p.Suggestions), min(i, len(p.Suggestions)), card)
 		p.mu.Unlock()
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

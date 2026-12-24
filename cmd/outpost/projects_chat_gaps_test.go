@@ -618,6 +618,12 @@ func TestSuggestedRules(t *testing.T) {
 	if c.projectAccess("uC", p) != "" {
 		t.Error("a person got in by a share that failed")
 	}
+	p.Members = []ProjectMember{{UserID: "uA", Role: "use"}, {UserID: "uC", Role: "use"}}
+	g.want(t, 500, "POST", "/api/projects/proj_a/share", `{"user_id":"uC","role":"edit"}`, "sB")
+	if c.projectAccess("uC", p) != "use" || c.projectAccess("uA", p) != "use" {
+		t.Errorf("a failed change of a share left %+v", p.Members)
+	}
+	p.Members = nil
 	os.RemoveAll(c.dataDir)
 	repair()
 	for in, want := range map[string]string{"\n - \"Run it.\" \nmore": "Run it.", "None.": "", "`none`": "", "": "", strings.Repeat("é", 151): strings.Repeat("é", 150), strings.Repeat("é", 200): strings.Repeat("é", 150)} {

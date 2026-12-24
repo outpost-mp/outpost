@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -532,6 +533,23 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// moveAll renames each folder that exists to its new place; when one fails, those already moved go back.
+func moveAll(moves [][2]string) error {
+	for i, m := range moves {
+		err := os.Rename(m[0], m[1])
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		for _, back := range slices.Backward(moves[:i]) {
+			if e := os.Rename(back[1], back[0]); e != nil && !errors.Is(e, os.ErrNotExist) {
+				log.Printf("project delete: could not move %s back: %v", back[1], e)
+			}
+		}
+		return err
+	}
+	return nil
+}
+
 // handleDeleteProject removes a project together with its tasks. A task that is
 // still working blocks it (stop it first). ?artifacts=archive moves the owner's
 // uploads and the tasks' outputs into <data>/archive/projects/ and keeps the
@@ -568,21 +586,15 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, 500, map[string]string{"error": "could not make the archive folder: " + err.Error()})
 			return
 		}
-		if _, err := os.Stat(p.artifactsDir()); err == nil {
-			if err := os.Rename(p.artifactsDir(), filepath.Join(arch, "uploads")); err != nil {
-				writeJSON(w, 500, map[string]string{"error": "could not archive the uploads: " + err.Error()})
-				return
-			}
-		}
-		// Every task's files are moved before anything is deleted, so a failed move loses nothing.
+		// All files are moved before anything is deleted, and moved back when one cannot be: a failed move loses nothing.
+		moves := [][2]string{{p.artifactsDir(), filepath.Join(arch, "uploads")}}
 		for _, t := range tasks {
-			if _, err := os.Stat(t.artifactsDir()); err != nil {
-				continue
-			}
-			if err := os.Rename(t.artifactsDir(), filepath.Join(arch, "task-"+t.ID)); err != nil {
-				writeJSON(w, 500, map[string]string{"error": "could not archive a task's files, so the project was not deleted: " + err.Error()})
-				return
-			}
+			t.waitStopped() // a stopped task may still be putting its files in place
+			moves = append(moves, [2]string{t.artifactsDir(), filepath.Join(arch, "task-"+t.ID)})
+		}
+		if err := moveAll(moves); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "could not archive the files, so the project was not deleted: " + err.Error()})
+			return
 		}
 	}
 	for _, t := range tasks {

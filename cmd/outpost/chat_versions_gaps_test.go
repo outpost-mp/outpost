@@ -278,6 +278,17 @@ func TestRuleIntoInstructionsWholeOrNotAtAll(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(p.dir, "project.json")); !strings.Contains(string(b), "Use metric") {
 		t.Error("not saved with the project")
 	}
+	// Someone who may only use the shared project cannot change everyone's instructions from their own chat in it.
+	p.Members = []ProjectMember{{UserID: "uC", Role: "use"}}
+	theirs := putChat(c, &Chat{ID: "p3", Owner: "uC", ProjectID: p.ID, Messages: []ChatMsg{{ID: "m", Role: "assistant", Suggest: "Use feet", SuggestRule: true}}})
+	if out := g.want(t, 403, "POST", "/api/memory/suggestion", say(theirs), "sC"); !strings.Contains(out, "ask its owner") || strings.Count(p.Instructions, "\n") != 1 {
+		t.Errorf("%s: %q", out, p.Instructions)
+	}
+	p.Members[0].Role = "edit"
+	g.want(t, 200, "POST", "/api/memory/suggestion", say(theirs), "sC")
+	if !strings.HasSuffix(p.Instructions, "- Use metric\n- Use metric") {
+		t.Errorf("an editor's rule: %q", p.Instructions)
+	}
 	// Full: nothing is cut off without a word, and the card stays.
 	full := card("full", "")
 	full.Instructions = strings.Repeat("x", maxChatInstructions-5)

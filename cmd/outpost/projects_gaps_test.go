@@ -401,11 +401,15 @@ func TestProjectDeleteCanKeepTheFiles(t *testing.T) {
 
 	// One task's files cannot be moved: nothing may be deleted. Before, the move's error was ignored and the files were lost.
 	writeAt(t, filepath.Join(arch, "task-task_2"), "in the way")
-	if msg := g.want(t, 500, "DELETE", "/api/projects/proj_a?artifacts=archive", "", "sB"); !strings.Contains(msg, "could not archive a task's files, so the project was not deleted") {
+	if msg := g.want(t, 500, "DELETE", "/api/projects/proj_a?artifacts=archive", "", "sB"); !strings.Contains(msg, "could not archive the files, so the project was not deleted") {
 		t.Errorf("the failed archive says %s", msg)
 	}
 	if c.getProject("proj_a") == nil || c.getTask("task_1") == nil || c.getTask("task_2") == nil || textAt(filepath.Join(t2.artifactsDir(), "r.txt")) != "result 2" {
 		t.Fatal("a failed archive deleted something")
+	}
+	// What was moved before the failure is back in its place, so the project still works and a retry finds it.
+	if textAt(filepath.Join(p.artifactsDir(), "up.txt")) != "uploaded" || textAt(filepath.Join(t1.artifactsDir(), "r.txt")) != "result 1" {
+		t.Error("a failed archive kept some of the files")
 	}
 	os.Remove(filepath.Join(arch, "task-task_2"))
 	if msg := g.want(t, 200, "DELETE", "/api/projects/proj_a?artifacts=archive", "", "sB"); !strings.Contains(msg, `"archive":true`) || !strings.Contains(msg, `"tasks":3`) {
