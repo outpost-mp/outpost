@@ -42,7 +42,7 @@ Pooled models are not benchmarked: a pool reads prompts across the network, so a
 The benchmark runs once for each node and model, when the model is ready; it is not repeated on
 restarts or updates. Use **Re-run benchmark** in the node's details to measure again. Small CPU-only nodes
 (8 threads or fewer) get a shorter test, and so does a node whose benchmark failed; a failed or timed-out
-run shows its reason in the node's details and is retried every 10 minutes. Real subtasks blend into the speed
+run shows its reason in the node's details and is tried again after 10 minutes, then after 20, and so on up to once a day. Real subtasks blend into the speed
 figure either way (70% old, 30% new).
 To follow speeds over time, see [BENCHMARK.md](BENCHMARK.md).
 
