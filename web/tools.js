@@ -254,7 +254,7 @@ async function fetchLogs(scrollEnd) {
     if (id !== logsNodeId) return;
     $('logs-note').textContent = e.message; $('logs-note').classList.remove('hidden');
   }
-  if ($('logs-follow').checked && logsNodeId === id) logsTimer = setTimeout(() => fetchLogs(false), 2000);
+  if ($('logs-follow').checked && logsNodeId === id) logsTimer = pollLater(() => fetchLogs(false), 2000);
 }
 $('logs-src').onchange = () => fetchLogs(true);
 $('logs-lines').onchange = () => fetchLogs(true);

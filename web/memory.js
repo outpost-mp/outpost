@@ -6,6 +6,7 @@
 // turn it on and answer again. Plain script, shares globals with app.js.
 
 let memData = { memories: [], tokens: 0 };
+let memWas = null; // the fact as it was when Edit was pressed
 let memEditing = null; // id of the fact being edited in Settings
 
 function memScopeName(project) {
@@ -110,11 +111,12 @@ document.addEventListener('click', async (e) => {
     }
     if (t.hasAttribute('data-mem-keepedit')) { const v = card.querySelector('input').value.trim(); if (v) memAnswer(card, v); return; }
   }
-  if (t.dataset.memEdit) { memEditing = t.dataset.memEdit; renderMemory(); $('mem-edit-text').focus(); return; }
+  if (t.dataset.memEdit) { memEditing = t.dataset.memEdit; memWas = (memData.memories || []).find((x) => x.id === memEditing); renderMemory(); $('mem-edit-text').focus(); return; }
   if (t.hasAttribute('data-mem-cancel')) { memEditing = null; renderMemory(); return; }
   if (t.dataset.memSave) {
     try {
-      await post('/api/memory/' + encodeURIComponent(t.dataset.memSave), { text: $('mem-edit-text').value, project: $('mem-edit-scope').value });
+      const was = memWas && memWas.id === t.dataset.memSave ? { was: memWas.text } : {};
+      if (!await saveText('/api/memory/' + encodeURIComponent(t.dataset.memSave), { text: $('mem-edit-text').value, project: $('mem-edit-scope').value, ...was }, 'was')) return;
       memEditing = null; toast('Saved'); loadMemory();
     } catch (err) { toast(err.message); }
     return;

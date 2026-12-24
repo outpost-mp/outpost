@@ -460,14 +460,11 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 			return
 		}
 		j := c.jobs[o.JobID]
-		if j != nil && j.NodeID != nodeID {
-			return // only the node a job was sent to may report on it
+		if j == nil || j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it, and never on a job nobody knows
 		}
 		taskLive.jobOutput(o)
 		c.genJobOutput(o)
-		if j == nil {
-			return
-		}
 		if j.Status == "dispatched" {
 			j.Status = "running"
 		}
@@ -602,6 +599,8 @@ func (c *Controller) saveLastSeenLocked(id string, minStep time.Duration) {
 	c.saveNodesSoonLocked()
 }
 
+const lastSeenSaveEvery = 5 * time.Minute
+
 // offlineSweeper drops connections that stop heartbeating and marks their jobs lost after 60 s.
 func (c *Controller) offlineSweeper() {
 	for range time.Tick(5 * time.Second) {
@@ -612,6 +611,15 @@ func (c *Controller) offlineSweeper() {
 // sweepOnce is one pass of the offline sweeper.
 func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
+	// Keep the saved times fresh, so a controller crash or reboot loses at most a few minutes: when one node's is due, all
+	// are brought up to date. Each at its own moment would write the whole list again for every node in turn, without end.
+	step := lastSeenSaveEvery
+	for id := range c.conns {
+		if n := c.nodes[id]; n != nil && (n.LastSeenAt == nil || isDue(*n.LastSeenAt, c.lastSeen[id], lastSeenSaveEvery)) {
+			step = 0
+			break
+		}
+	}
 	for id, nc := range c.conns {
 		c.hearLocked(id, nc)
 		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
@@ -628,8 +636,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			delete(c.conns, id)
 			c.saveLastSeenLocked(id, 0)
 		} else {
-			// Keep the saved time fresh, so a controller crash or reboot loses at most a few minutes.
-			c.saveLastSeenLocked(id, 5*time.Minute)
+			c.saveLastSeenLocked(id, step)
 		}
 	}
 	for _, j := range c.jobs {
@@ -682,8 +689,12 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 		return ""
 	}
 	msg = clipBytes(msg, 300)
+	sent := c.updates[n.ID] // what the controller last sent this node, if this run of it sent anything
 	c.updates[n.ID] = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
-	if compareVersions(failedVer, Version) <= 0 { // a node cannot hold back a version nobody has sent
+	// A node cannot hold back a version nobody has sent: only the controller's own or an older one, or the version this
+	// controller sent to this very node. Nodes update before the controller, so the version a first node tried and left
+	// is newer than the controller's, and without the second case it was sent again at every automatic check.
+	if sent != nil && sent.Version == failedVer && sent.State != "failed" || compareVersions(failedVer, Version) <= 0 {
 		c.holdAfterRollbackLocked(failedVer)
 	}
 	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)

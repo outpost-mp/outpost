@@ -26,7 +26,7 @@ async def main():
         async def channel(route):
             saved.append(json.loads(route.request.post_data)["branch"]); cur["branch"] = saved[-1]
             await route.fulfill(json={"branch": saved[-1]})
-        await pg.route("**/api/state", state); await pg.route("**/api/state/events", lambda r: r.abort())
+        await pg.route("**/api/state", state); await pg.route("**/api/state/events*", lambda r: r.abort())
         await pg.route("**/api/github-updates/branches", branches); await pg.route("**/api/github-updates/channel", channel)
         await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)

@@ -39,27 +39,33 @@ const Drafts = (() => {
   prune();
   // Bind a text box to a draft key. Returns { restore(key), discard() }.
   function bind(box, note) {
-    let key = null, timer = 0;
-    const save = () => { if (key) set(key, box.value); };
+    // known is what the box held when it was last filled or saved. Another tab can have the same box open, so a box that
+    // nobody typed in here saves nothing: an empty one used to wipe the other tab's draft.
+    let key = null, timer = 0, known = '';
+    const save = () => { if (key && box.value !== known) { known = box.value; set(key, known); } };
+    addEventListener('storage', (e) => {
+      if (!key || e.key !== P + key || box.value !== known || document.activeElement === box) return;
+      known = box.value = get(key); note.classList.add('hidden'); box.dispatchEvent(new Event('input'));
+    });
     box.addEventListener('input', () => {
       clearTimeout(timer); timer = setTimeout(save, 250);
       if (!box.value.trim()) note.classList.add('hidden');
     });
     box.addEventListener('blur', () => { clearTimeout(timer); save(); });
     addEventListener('pagehide', () => { clearTimeout(timer); save(); });
-    const discard = () => { clearTimeout(timer); if (key) clear(key); box.value = ''; note.classList.add('hidden'); box.dispatchEvent(new Event('input')); box.focus(); };
+    const discard = () => { clearTimeout(timer); if (key) clear(key); known = box.value = ''; note.classList.add('hidden'); box.dispatchEvent(new Event('input')); box.focus(); };
     note.querySelector('button').onclick = discard;
     return {
       // Point the box at a draft key; a saved draft fills it when it is empty.
       restore(k) {
         clearTimeout(timer);
         key = k;
-        const d = get(k);
+        const d = known = get(k);
         if (d && !box.value) { box.value = d; box.dispatchEvent(new Event('input')); note.classList.remove('hidden'); }
         else note.classList.add('hidden');
       },
       flush() { clearTimeout(timer); save(); },   // call before the box is reused for another key
-      done() { clearTimeout(timer); if (key) clear(key); note.classList.add('hidden'); },
+      done() { clearTimeout(timer); if (key) clear(key); known = box.value; note.classList.add('hidden'); },
     };
   }
   return { get, set, clear, clearPrefix, bind };
@@ -130,7 +136,7 @@ const Guard = (() => {
       if (JSON.stringify(plan) !== planEdit.orig) {
         const id = curTask();
         return { what: 'your edits to the plan', drop: () => { planEdit = null; },
-          save: async () => { await post(`/api/tasks/${id}/plan/edit`, { plan, run: false, cap_usd: 0 }); planEdit = null; } };
+          save: async () => { await post(`/api/tasks/${id}/plan/edit`, { plan, run: false, cap_usd: 0, seen: planEdit.id }); planEdit = null; } };
       }
     }
     if (onTask() && editing && $('msg-edit-text')) {
@@ -194,8 +200,11 @@ const Guard = (() => {
   // A page opened by a link starts at its top; Back and Forward keep the place the browser puts back. Without this
   // the next page opened as far down as the last one was scrolled.
   function go(isNew) {
-    const place = () => page + (page === 'stash' ? '/' + pageArg : ''), was = place();
+    const place = () => page + (page === 'stash' ? '/' + pageArg : ''), was = place(), at = page + '/' + pageArg;
     route();
+    // Back and Forward work while a dialog is open. It belongs to the page that went away: its buttons would act on a
+    // task or folder that is no longer open.
+    if (!isNew && page + '/' + pageArg !== at) for (const o of [...document.querySelectorAll('.overlay:not(.hidden):not(#modal-nset)')].reverse()) { if (o.id === 'modal-ask') askFinish(false); else closeModal(o.id); }
     if (isNew && place() !== was) scrollTo(0, 0);
   }
   async function onHashChange() {

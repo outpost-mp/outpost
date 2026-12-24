@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func putText(t *testing.T, p, text string) {
@@ -20,6 +21,7 @@ func putText(t *testing.T, p, text string) {
 func there(p string) bool { _, err := os.Lstat(p); return err == nil }
 
 func TestSweepTempsRemovesOnlyLeftovers(t *testing.T) {
+	temps.swept = false // also on a second run of the tests in one process
 	d := t.TempDir()
 	gone := []string{".users.json.tmp-138593632", ".save-check.tmp-2717100457", "chats/.chat_1.json.tmp-3518587826", "tasks/task_1/repo/src/.core.py.tmp-1234567890",
 		"projects/proj_1/artifacts/docs/.upload-99", "projects/proj_1/download-12.zip", "projects/proj_1/download-12.zip.34.tmp"}
@@ -163,5 +165,48 @@ func TestSwapDirKeepsTheOnlyCopy(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(repo, "a")); string(b) != "old" {
 		t.Fatal("the only copy is gone")
+	}
+}
+
+// A task's new build output and a project's clone that a crash cut off are removed;
+// the ones a running controller is busy with, and anything of a person's with such a name, stay.
+func TestSweepTempsReleasesAndScratchFolders(t *testing.T) {
+	d := t.TempDir()
+	gone := []string{"tasks/task_1/artifacts.new/bin/app", "projects/proj_1/.connect/repo/main.go"}
+	kept := []string{"releases/outpost-linux-amd64", "releases/.upload-old", "releases/1.0.3/.upload-123", "models/.upload-123", ".github-123",
+		"tasks/task_1/artifacts/bin/app", "tasks/task_1/repo/artifacts.new/app", "tasks/task_1/repo/.connect/x", "projects/proj_1/repo/.connect/x",
+		"projects/proj_1/repo/artifacts.new/x", "projects/proj_1/artifacts/.connect/x", "chats/artifacts.new/x"}
+	live := []string{"tasks/task_2/artifacts.new/bin/app", "projects/proj_2/.connect/repo/main.go"}
+	for _, p := range append(append(append([]string{}, gone...), kept...), live...) {
+		putText(t, filepath.Join(d, p), "12345")
+	}
+	// What an earlier run left was last written before this one began.
+	before := started.Add(-time.Minute)
+	for _, p := range gone {
+		p = filepath.Join(d, p)
+		if parts := strings.Split(filepath.ToSlash(p[len(d)+1:]), "/"); len(parts) > 3 {
+			p = filepath.Join(d, parts[0], parts[1], parts[2]) // the scratch folder itself
+		}
+		if err := os.Chtimes(p, before, before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	temps.swept = false
+	n, size := SweepTemps(d)
+	if n != len(gone) || size != int64(5*len(gone)) {
+		t.Errorf("removed %d items, %d bytes", n, size)
+	}
+	for _, p := range gone {
+		if there(filepath.Join(d, p)) {
+			t.Errorf("%s is still there", p)
+		}
+	}
+	if there(filepath.Join(d, "tasks/task_1/artifacts.new")) || there(filepath.Join(d, "projects/proj_1/.connect")) {
+		t.Error("an empty scratch folder was left")
+	}
+	for _, p := range append(kept, live...) {
+		if !there(filepath.Join(d, p)) {
+			t.Errorf("%s was removed", p)
+		}
 	}
 }

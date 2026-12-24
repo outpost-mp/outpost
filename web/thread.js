@@ -2,24 +2,27 @@
 // Task thread, live output and the project file browser. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- task thread ----------
+let pollSeq = 0, pollShown = 0; // answers can overtake each other on a slow link: an older one is not shown over a newer
 async function pollTask() {
   clearTimeout(taskTimer);
   if (!onTask()) return;
-  const id = curTask();
+  const id = curTask(), seq = ++pollSeq;
   let t;
   try { t = await api('/api/tasks/' + id); }
   catch (e) {
     if (id !== curTask() || e.message === SIGNED_OUT) return;
+    if (e.status === 404 && taskDetail && taskDetail.id === id) { taskGone(taskDetail); return; }
     // The controller is restarting (or the network blipped): keep showing the
     // task as it was and try again shortly, so it comes back on its own.
     if (!taskDetail || /no such task/.test(e.message)) setHTML('tv-title', esc(e.message));
     taskTimer = setTimeout(pollTask, 1500);
     return;
   }
-  if (id !== curTask()) return;
+  if (id !== curTask() || seq < pollShown) return;
+  pollShown = seq;
   taskDetail = t;
   await loadRounds();
-  if (id !== curTask()) return;
+  if (id !== curTask() || seq < pollShown) return;
   taskDetail = t; // a route change while the rounds loaded (the #/tasks redirect) reset it
   if (!ACTIVE.includes(taskDetail.status)) liveLast = {};   // nothing more to show once the task has ended
   renderTask(taskDetail);
@@ -27,7 +30,16 @@ async function pollTask() {
   filesPendingOpen(taskDetail);
   // With the live stream open, "changed" events trigger refreshes; polling is only the fallback.
   const live = liveES && liveES.readyState === 1;
-  taskTimer = setTimeout(pollTask, live ? 15000 : WORKING.includes(taskDetail.status) ? 1500 : 4000);
+  taskTimer = pollLater(pollTask, live ? 15000 : WORKING.includes(taskDetail.status) ? 1500 : 4000);
+}
+
+// The task on the page was deleted, here in another tab or by somebody else.
+function taskGone(t) {
+  const typed = $('tm-text').value.trim();
+  toast('This task was deleted.' + (typed ? ' What you were typing is in the message box.' : ''), 5000);
+  taskDetail = null; planEdit = null; editing = null; $('tm-text').value = ''; tmDraft.done();
+  if (typed) setTimeout(() => chatBoxAdd(typed), 300); // the page it goes to is drawn by then
+  location.hash = page === 'project' ? '#/projects/' + pageArg : page === 'chat' && pageArg ? '#/chat/' + pageArg : t.project_id ? '#/projects/' + t.project_id : '#/chat';
 }
 
 // ---------- live output (server-sent events) ----------
@@ -316,7 +328,12 @@ const canEditPlan = (t, m) => {
   return t.status === 'awaiting_approval' || (t.approved && ['done', 'failed', 'cancelled'].includes(t.status));
 };
 function planEditor(t, m) {
-  const p = planEdit.plan, wait = t.status === 'awaiting_approval';
+  const wait = t.status === 'awaiting_approval';
+  // News about the task draws the thread again: the editor stays as it is, with what was typed in it, until its rows change.
+  if (planEdit.html && planEdit.wait === wait) return planEdit.html;
+  if (planEdit.html) readPlanEditor();
+  planEdit.wait = wait;
+  const p = planEdit.plan;
   const inp = (cls, v, label, ph) => `<label class="pe-f"><span>${label}</span><input class="${cls}" value="${esc(v || '')}" placeholder="${esc(ph || '')}"></label>`;
   const subs = (p.subtasks || []).map((s, i) => `<div class="pe-sub" data-i="${i}"><div class="pe-sub-head"><b>${i + 1}.</b>
       <input class="pe-s-title" value="${esc(s.title)}" aria-label="Subtask title" placeholder="Title">
@@ -327,7 +344,7 @@ function planEditor(t, m) {
       <label class="pe-f"><span>Files (comma separated)</span><input class="pe-s-files" value="${esc((s.files || []).join(', '))}" ${s.kind === 'investigate' ? 'placeholder="none: this subtask investigates"' : ''}></label>
       <label class="pe-f"><span>Starts after (subtask ids: ${esc(s.id)} is this one)</span><input class="pe-s-deps" value="${esc((s.depends_on || []).join(', '))}" placeholder="For example: s1, s2"></label>
       <label class="pe-f"><span>Instructions</span><textarea class="pe-s-ins" rows="3">${esc(s.instructions)}</textarea></label></div>`).join('');
-  return `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
+  return planEdit.html = `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
     ${inp('pe-title', p.title, 'Title')}<label class="pe-f"><span>Summary</span><textarea class="pe-summary" rows="2">${esc(p.summary)}</textarea></label>
     <div class="pe-row">${inp('pe-lang', p.language, 'Language')}${inp('pe-setup', p.setup_command, 'Setup command')}${inp('pe-test', p.test_command, 'Test command')}${inp('pe-build', p.build_command, 'Build command')}</div>
     ${inp('pe-arts', (p.artifacts || []).join(', '), 'Build outputs (comma separated)')}
@@ -732,7 +749,8 @@ async function sendTaskMessage() {
   if (!text || !id || tmSending) return;
   tmSending = true; $('tm-send').disabled = true;
   try {
-    await post(`/api/tasks/${id}/messages`, { text, images: tmImg.payload() });
+    await postOnce(`/api/tasks/${id}/messages`, { text, images: tmImg.payload() }, sendId(box, tmImg.payload().length));
+    sendIdDone(box);
     if (curTask() === id) { box.value = ''; tmDraft.done(); tmImg.clear(); autoGrow(box); $('thread')._scrolled = false; }
     else Drafts.clear('task:' + id); // another task is open now: its box and draft are its own
   } catch (e) { toast(e.message, 4000); }
@@ -751,8 +769,9 @@ $('tv-more').addEventListener('click', (e) => {
   $('tv-more').setAttribute('aria-expanded', String(ctxTaskId === id));
 });
 $('tm-stop').onclick = async () => {
-  if (!curTask() || !await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return;
-  try { await post(`/api/tasks/${curTask()}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
+  const id = curTask();
+  if (!id || !await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return;
+  try { await post(`/api/tasks/${id}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
   pollTask(); refresh();
 };
 composerAttach($('tm-text'), sendTaskMessage);
@@ -884,6 +903,8 @@ async function showChanges(round) {
   } catch (e) { setHTML('ch-body', `<span class="error-msg">${esc(e.message)}</span>`); }
 }
 
+// cardShown is the message id of the newest plan on the page: the controller refuses an approval of an older one.
+function cardShown(kind) { const m = ((taskDetail && taskDetail.messages) || []).filter((x) => x.kind === kind && !x.superseded).pop(); return m ? m.id : ''; }
 async function taskAction(act, el) {
   const id = curTask();
   try {
@@ -901,7 +922,7 @@ async function taskAction(act, el) {
       case 'task-adjust': planAdjust = planAdjust === id ? '' : id; renderTask(taskDetail); return;
       case 'task-approve': {
         const pm = planAdjust === id && pickModels.task === id && pickModels.on;
-        await post(`/api/tasks/${id}/approve`, { cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
+        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
         break;
       }
       case 'task-pick': await post(`/api/tasks/${id}/pick`, { page: el.dataset.page }); toast('Building from that variant'); break;
@@ -923,6 +944,7 @@ async function taskAction(act, el) {
       }
       case 'task-pe-cancel': planEdit = null; renderTask(taskDetail); return;
       case 'task-pe-add': case 'task-pe-up': case 'task-pe-down': case 'task-pe-del': {
+        if (!planEdit) return; // just saved: the editor is about to close
         readPlanEditor();
         const subs = planEdit.plan.subtasks, i = parseInt(el.dataset.i, 10);
         if (act === 'task-pe-add') {
@@ -935,13 +957,16 @@ async function taskAction(act, el) {
           const j = act === 'task-pe-up' ? i - 1 : i + 1;
           if (j >= 0 && j < subs.length) [subs[i], subs[j]] = [subs[j], subs[i]];
         }
+        planEdit.html = '';
         renderTask(taskDetail);
         return;
       }
       case 'task-pe-save': case 'task-pe-run': {
+        if (!planEdit) return;
         readPlanEditor();
         if (act === 'task-pe-run' && taskDetail.status !== 'awaiting_approval' && !await askConfirm('Put the files back as they were before the last run and run this plan from the start?')) return;
-        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
+        if (!planEdit) return; // saved already, by a second press
+        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
         planEdit = null;
         toast(act === 'task-pe-run' ? 'Running the edited plan' : 'Plan saved');
         break;
@@ -963,7 +988,7 @@ async function taskAction(act, el) {
       }
       case 'task-answer': {
         const answers = collectAnswers();
-        await post(`/api/tasks/${id}/answers`, { answers });
+        await post(`/api/tasks/${id}/answers`, { answers, seen: el.dataset.msg });
         Drafts.clearPrefix('ans:' + id + ':' + el.dataset.msg + ':');
         break;
       }
@@ -1032,12 +1057,14 @@ $('fb-edit').onclick = () => fbEditing(true);
 $('fb-preview').onclick = () => { closeModal('modal-files'); pvFile(fbPath, fbText); };
 $('fb-cancel').onclick = () => { fbEditing(false); $('fb-edit').classList.remove('hidden'); };
 $('fb-save').onclick = async () => {
-  const content = $('fb-editor').value;
+  const content = $('fb-editor').value, id = curTask(), path = fbPath;
   if (content === fbText) { $('fb-cancel').click(); return; }
   try {
-    await post(`/api/tasks/${curTask()}/file`, { path: fbPath, content });
+    await post(`/api/tasks/${id}/file`, { path, content });
     toast('Saved as your edit; Changes and Undo work on it');
-    await loadRounds(); viewFile(fbPath); pollTask();
+    await loadRounds();
+    if (curTask() === id && fbPath === path && !$('modal-files').classList.contains('hidden')) viewFile(path); // not if the person went on meanwhile
+    pollTask();
   } catch (e) { toast(e.message); }
 };
 $('fb-editor').addEventListener('keydown', (e) => {

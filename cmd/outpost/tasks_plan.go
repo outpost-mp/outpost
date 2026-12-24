@@ -57,6 +57,18 @@ const plannerIndexHelp = `
 
 This project is large, so you see an index (each file's path, size and top-level declarations) instead of the file contents. If you need to read some files before planning, answer once with only {"need_files": ["path/one", "path/two"]} (at most 12 paths) and they will be added. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
 
+// maxPlannerCrashes is how often planning waits for a planner's node that crashed or dropped out, as fix rounds do.
+const maxPlannerCrashes = 2
+
+// plannerMayReturn reports whether a planner's node that failed a call can be ready again by itself. A model server that
+// crashed keeps its model's name and starts again; with no model loaded, somebody has to load one first.
+func (c *Controller) plannerMayReturn(node string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hb := c.lastHB[node]
+	return c.conns[node] == nil || hb == nil || hb.LoadedModel != "" || c.restartingLocked(node, time.Now())
+}
+
 func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	mayAsk := !t.Asked && !t.Unattended
@@ -86,6 +98,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	testFirst := t.TestFirst && t.Round == 1 && !t.Seeded
 	t.mu.Unlock()
 	fetched, temp := false, 0.2
+	crashes := 0
+	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var lastErr error
 	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
@@ -115,6 +129,24 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
+		if err != nil && ctx.Err() == nil && !t.cloudPlanner() && isNodeProblem(err) {
+			// The task is pinned to this planner, so it has no other node to go to, as a chat has.
+			if crash == nil {
+				crash = err
+			}
+			t.mu.Lock()
+			node := strings.TrimPrefix(t.Planner, "node:")
+			t.mu.Unlock()
+			if crashes < maxPlannerCrashes && c.plannerMayReturn(node) {
+				crashes++
+				t.logf("warn", "%s stopped while planning (%s). Waiting for it to come back, then asking it again.", c.nodeLabel(node), withoutErrCode(err.Error()))
+				if c.waitNodeBack(ctx, node) {
+					attempt-- // not the model's fault
+					continue
+				}
+			}
+			err = crash // what went wrong, not "no model is loaded" while it still starts
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				c.failTask(t, err)
@@ -184,6 +216,10 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			}
 			if resp.Cut {
 				lastErr = &parseError{errors.New("it reached the length limit before the end; use fewer subtasks and shorter instructions")}
+				continue
+			}
+			if strings.TrimSpace(resp.Text) == "" {
+				lastErr = &parseError{errors.New("the answer was empty")}
 				continue
 			}
 			lastErr = &parseError{fmt.Errorf("not valid JSON (%v)", err)}
@@ -790,12 +826,13 @@ func (c *Controller) failTask(t *Task, err error) {
 	if errors.Is(err, errCancelled) {
 		return
 	}
+	said := withoutErrCode(err.Error())
 	t.mu.Lock()
-	t.Error = explainErr(err)
-	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "error", Text: err.Error()})
+	t.Error = advised(said)
+	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "error", Text: said})
 	t.mu.Unlock()
 	t.setStatus("failed")
-	c.notifyTask(t, "failed", err.Error())
+	c.notifyTask(t, "failed", said)
 	go c.taskFinishedToChat(t)
 	go c.chainNext(t)
 	t.logf("error", "%v", err)

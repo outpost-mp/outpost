@@ -237,3 +237,25 @@ func TestParseEmbeddingsAndNames(t *testing.T) {
 		t.Error("catalog entry")
 	}
 }
+
+// A call that panics while it holds a node's turn lets go of it: the web server recovers the request, and the node
+// would otherwise compute no more embeddings until a restart.
+func TestEmbedPanicLetsGoOfTheNode(t *testing.T) {
+	c, _, _ := embedController(t)
+	c.waiters = nil // sending the job panics
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the call did not panic: this test needs another way to make it")
+			}
+		}()
+		c.Embed(context.Background(), "", "query", []string{"t"})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	unlock, err := c.embedTurns.lock(ctx, "u", "n", true)
+	if err != nil {
+		t.Fatalf("the node's turn is still taken: %v", err)
+	}
+	unlock()
+}

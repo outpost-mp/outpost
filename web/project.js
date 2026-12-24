@@ -107,7 +107,7 @@ function projectRoute() {
   const fresh = pjRouteFor !== pageArg; // a fresh visit; opening or closing a task in the pane keeps the composer, the conversation and the panel
   if (pjDataFor !== pageArg) { pjData = null; pjCtx.mem = pjCtx.stash = null; }
   if (fresh) {
-    $('chat-text').value = ''; $('chat-text').style.height = '';
+    chatReset(); chatWant = ''; BoxKeep.park(pageArg); // until the list says which conversation it is, the box belongs to none
     if (typeof chatImg !== 'undefined') chatImg.clear();
     pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
@@ -247,20 +247,20 @@ async function pjStartTask(text) {
   if (linked) { toast(`${linked.name} came from a link, which only Ask can read. Remove it to start the task`, 6000); return; }
   $('chat-send').disabled = true;
   try {
-    const body = taskBody(text);
+    const body = taskBody(text), sent = $('chat-text').value, proj = chatProject;
     if (chatCur) {
       const id = chatCur.id;
-      const r0 = await taskPost(`/api/chats/${encodeURIComponent(id)}/task`, body);
+      const r0 = await taskPost(`/api/chats/${encodeURIComponent(id)}/task`, body, sendId($('chat-text'), chatSendMore()));
       toast('Task started');
-      $('chat-text').value = ''; $('chat-text').style.height = '';
+      chatBoxDone(sent, id, '', proj);
       tasksSeq++; await refresh();
       if (!chatShows(id)) return; // another chat is open now
       await chatLoad(id);
       if (chatShows(id) && !chatProject && r0.task && matchMedia('(min-width: 900px)').matches) location.hash = `#/chat/${id}/tasks/${r0.task}`; // show the plan beside the chat
     } else {
-      const r = await taskPost('/api/chats/task', body);
+      const r = await taskPost('/api/chats/task', body, sendId($('chat-text'), chatSendMore()));
       toast('Task started');
-      $('chat-text').value = ''; $('chat-text').style.height = '';
+      chatBoxDone(sent, '', r.chat, proj);
       tasksSeq++; await refresh();
       const pid = chatProject || body.project;
       location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
@@ -476,11 +476,20 @@ function pjLatestShot(id) {
 // Which tasks changed since this browser last had them open (kept per browser; tasks that
 // changed before the first visit with this feature count as seen).
 const pjSeen = (() => { try { const v = JSON.parse(localStorage.getItem('outpost.taskSeen') || 'null'); if (v && v.base) return v; } catch (e) { /* none yet */ } return { base: Date.now(), seen: {} }; })();
+// Another tab may have marked others meanwhile: both are kept.
+function pjSeenMerge(raw) {
+  try {
+    const v = JSON.parse(raw || 'null');
+    if (v && v.seen) for (const [k, at] of Object.entries(v.seen)) if (!(pjSeen.seen[k] >= at)) pjSeen.seen[k] = at;
+  } catch (e) { /* unreadable: this tab's own */ }
+}
+addEventListener('storage', (e) => { if (e.key === 'outpost.taskSeen') { pjSeenMerge(e.newValue); if (page === 'project') renderProjectPage(); } });
 function pjSeenSave() { try { localStorage.setItem('outpost.taskSeen', JSON.stringify(pjSeen)); } catch (e) { /* only for this visit */ } }
 const pjUnread = (t) => !t.resolved && new Date(t.updated).getTime() > Math.max(pjSeen.base, pjSeen.seen[t.id] || 0);
 function pjMarkSeen(id, updated) {
   const at = Math.max(Date.now(), new Date(updated || 0).getTime());
   if ((pjSeen.seen[id] || 0) >= at) return;
+  try { pjSeenMerge(localStorage.getItem('outpost.taskSeen')); } catch (e) { /* only for this visit */ }
   pjSeen.seen[id] = at;
   const keys = Object.keys(pjSeen.seen);
   if (keys.length > 500) keys.sort((a, b) => pjSeen.seen[a] - pjSeen.seen[b]).slice(0, keys.length - 500).forEach((k) => delete pjSeen.seen[k]);
@@ -860,6 +869,14 @@ function renderPjFiles(p) {
 }
 function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); openModal('modal-pj-files'); }
 
+let pjSetWas = null; // what the settings dialog showed when it was opened
+function pjSetFields(id) {
+  const f = (k) => $('pj-set-body').querySelector(`[data-pf=${k}]`);
+  const o = { instructions: $('pj-edit-instr').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+  if (f('git_push')) { o.git_push = f('git_push').checked; o.git_pr = f('git_pr').checked; }
+  if (pjIsOwner(projectById(id) || {})) Object.assign(o, { name: $('pj-edit-name').value.trim(), planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
+  return o;
+}
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
   const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
@@ -872,7 +889,7 @@ function openPjSettings(id = pageArg, focus) {
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
     <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
-    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
+    <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the planner"'}><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
@@ -915,6 +932,7 @@ function openPjSettings(id = pageArg, focus) {
     } catch (e) { note.textContent = e.message; }
     btn.disabled = false;
   };
+  pjSetWas = { ...pjSetFields(p.id), id: p.id, saved: p.instructions || '' };
   openModal('modal-pj-settings');
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
@@ -1001,11 +1019,12 @@ async function projectAction(act, el) {
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
     if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
-    const body = { instructions: $('pj-edit-instr').value, planner: f('planner').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
-    if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
-    if (pjIsOwner(projectById(id) || {})) Object.assign(body, { name, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
-    await post(`/api/projects/${id}`, body);
-    const pj = projectById(id); if (pj) { Object.assign(pj, body); }
+    const all = pjSetFields(id), was = pjSetWas && pjSetWas.id === id ? pjSetWas : { instructions: '' };
+    // Only what was changed here is sent: this dialog may have been open for an hour, and somebody else's changes stay.
+    const body = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== was[k]));
+    if ('instructions' in body) body.was_instructions = was.saved || '';
+    if (Object.keys(body).length && !await saveText(`/api/projects/${id}`, body, 'was_instructions')) return; // looks at the newer text first: the dialog stays
+    const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
     toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     await post(`/api/projects/${id}/suggestions/${encodeURIComponent(el.dataset.sid)}/${el.dataset.do}`, {});
@@ -1235,7 +1254,7 @@ async function runProjMenu(act, id) {
       case 'files': openPjFiles(); break;
       case 'stash': openPjStash(); break;
       case 'all': location.hash = '#/projects'; break;
-      case 'export': openModal('modal-chat-export'); break;
+      case 'export': chatExportOpen(); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }

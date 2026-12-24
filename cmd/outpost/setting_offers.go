@@ -503,6 +503,10 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, 404, map[string]string{"error": gone("chat")})
 			return
 		}
+		if c.projectLost(c.me(r).ID, c.itemProject("chat", s.chat.ID)) {
+			writeJSON(w, 403, map[string]string{"error": msgProjectLost})
+			return
+		}
 	case req.Project != "":
 		if s.project = c.getProject(req.Project); s.project == nil || c.projectAccess(c.me(r).ID, s.project) == "" {
 			writeJSON(w, 404, map[string]string{"error": gone("project")})

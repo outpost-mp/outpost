@@ -176,6 +176,7 @@ const (
 	msgBadRequest  = "Outpost could not read this request. In the web UI, reload the page and try again; in an API call, check the JSON and the field types"
 	msgNodeOffline = "node is offline: check that its machine is on, awake and connected, then try again"
 	msgAdminOnly   = "only an admin can do this: ask one, or sign in with an admin account"
+	msgNoPaid      = "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"
 	msgSignIn      = "login required: sign in again, or send a valid API token"
 	msgMismatch    = "; the node and the controller may run different Outpost versions: update both, then try again"
 )

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,6 +70,16 @@ func (c *Controller) heldPlanBlocked(r *http.Request) bool {
 	return false
 }
 
+// viaTokenOnly reports whether the request came with an API token and no signed-in browser session.
+func (c *Controller) viaTokenOnly(r *http.Request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
+		return false
+	}
+	return c.bearerAPIToken(r) >= 0
+}
+
 // heldPlanRefusal is what a token without the right is told.
 const heldPlanRefusal = "this plan is held for a click because text from outside was involved; approve it in the web UI, or use a full-access token created with \"May approve held plans\""
 
@@ -113,8 +124,8 @@ func (c *Controller) sweepAuthLocked(now time.Time) {
 // one person's failures from it, and attemptKey the failed setup and invite-link attempts.
 //
 // loginKeyLocked keys by the account the typed name means (the first admin for no name), so
-// spellings that reach the same account share one count; names that are nobody's share one
-// count per address, so typed text is never kept or shown. Must hold c.mu.
+// spellings that reach the same account share one count; a name that is nobody's is counted
+// under a short hash of itself, so typed text is never kept or shown. Must hold c.mu.
 func (c *Controller) loginKeyLocked(ip, name string) string {
 	var u *User
 	if strings.TrimSpace(name) == "" {
@@ -123,7 +134,11 @@ func (c *Controller) loginKeyLocked(ip, name string) string {
 		u = c.userByNameLocked(name)
 	}
 	if u == nil {
-		return ip + "\x00"
+		// Each name that is nobody's has its own count, as each account has: with one count for all of
+		// them, ten wrong guesses locked every made-up name while real names still had their password
+		// checked, which told a visitor which names exist. Only a short hash of the name is kept.
+		sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(name))))
+		return ip + "\x00?" + hex.EncodeToString(sum[:6])
 	}
 	return ip + "\x00" + u.ID
 }
@@ -199,6 +214,7 @@ func (c *Controller) lockoutStatus() (failures int, locked []string) {
 		}
 	}
 	sort.Strings(locked)
+	locked = slices.Compact(locked) // several unknown names at one address read the same
 	return
 }
 
@@ -257,6 +273,9 @@ func (c *Controller) authSession(h http.HandlerFunc) http.HandlerFunc {
 func (c *Controller) authRun(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if c.runTokenOK(r) {
+			if c.admitted(w, r) {
+				return
+			}
 			h(w, r)
 			return
 		}
@@ -292,6 +311,23 @@ func viaRunToken(r *http.Request) bool { v, _ := r.Context().Value(runTokenKey{}
 func (c *Controller) auth(h http.HandlerFunc) http.HandlerFunc { return c.authWith(h, true) }
 
 func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerFunc {
+	return c.authCheck(h, allowToken, false)
+}
+
+// admitted is asked by every sign-in wrapper at the point where it has let a request in. In a running
+// controller it says no and the handler runs. The access table test (access_table_test.go) sets admitHook, which
+// answers the request there instead: it asks "would this caller get in?" of every route without running one.
+func (c *Controller) admitted(w http.ResponseWriter, r *http.Request) bool {
+	if c.admitHook == nil {
+		return false
+	}
+	c.admitHook(w, r)
+	return true
+}
+
+// authCheck is the sign-in wrapper behind auth, authSession, authAdmin and authAdminToken: a browser session,
+// or with allowToken a Full access API token; with adminOnly the account must be an admin.
+func (c *Controller) authCheck(h http.HandlerFunc, allowToken, adminOnly bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		var who *User
@@ -317,6 +353,13 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 			return
 		}
 		c.withUser(r, who)
+		if adminOnly && !who.isAdmin() {
+			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
+			return
+		}
+		if c.admitted(w, r) {
+			return
+		}
 		h(w, r)
 	}
 }

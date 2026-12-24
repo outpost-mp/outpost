@@ -106,6 +106,7 @@ type TaskEvent struct {
 }
 
 type Task struct {
+	actMu        sync.Mutex      // one action of a person at a time (taskact.go); taken before every other lock
 	ID           string          `json:"id"`
 	Owner        string          `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Prompt       string          `json:"prompt"`

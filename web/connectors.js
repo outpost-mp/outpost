@@ -59,7 +59,7 @@ function cnRender() {
   for (const [k, id, v] of typed) { const i = cnBoxes(host, k).find((x) => x.dataset[k] === id); if (i) i.value = v; }
 }
 async function cnLoadAdmin() {
-  if (!$('cn-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
+  if (!$('cn-list') || !me.name || me.role !== 'admin') return;
   try {
     const [list, st] = await Promise.all([api('/api/connectors'), api('/api/settings')]);
     cnAdmin = list; cnOAuthOn = !!st.connector_oauth; cpOn = !!st.connector_programs;
@@ -130,7 +130,6 @@ if ($('cn-add')) {
     } catch (err) { toast(err.message, 5000); }
   });
   window.addEventListener('hashchange', () => { if ((location.hash || '').startsWith('#/settings')) cnLoadAdmin(); });
-  cnLoadAdmin();
 }
 
 // ---- Chat: the ＋ menu entry, the chip and the picker ----

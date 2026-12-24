@@ -38,7 +38,7 @@ function haRender() {
   host.querySelectorAll('details').forEach((d) => { if (open.has(d.dataset.haRow)) d.open = true; });
 }
 async function haLoad() {
-  if (!$('ha-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
+  if (!$('ha-list') || !me.name || me.role !== 'admin') return;
   try { haList = await api('/api/http-apis'); haRender(); } catch (e) { /* not an admin */ }
 }
 function haKeep(v) { const i = haList.findIndex((x) => x.id === v.id); if (i >= 0) haList[i] = v; else haList.push(v); haRender(); }
@@ -85,5 +85,4 @@ if ($('ha-add')) {
     } catch (err) { toast(err.message, 6000); haLoad(); }
   });
   window.addEventListener('hashchange', () => { if ((location.hash || '').startsWith('#/settings')) haLoad(); });
-  haLoad();
 }
