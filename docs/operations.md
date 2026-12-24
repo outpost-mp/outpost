@@ -160,6 +160,11 @@ roll back: the node just keeps waiting. Before updating a node the controller al
 the release size free, and refuses with the reason if not. The node's OS version and C library are not
 reported, so they are not checked.
 
+**On Windows, a version that cannot be started at all** (antivirus blocked the program, or the file was damaged by a power
+cut) is given up after three tries, about 15 seconds, and the node runs the next older version it has. It reports this
+like a failed update: the reason shows in the update bar's Details, and automatic installs skip that version. It tries
+the newest version again after the next update or restart.
+
 **Safe mode.** If the controller starts three times within five minutes it comes up with automatic resume
 and scheduled tasks switched off and says so in the banner at the top of the web UI, so one damaged task
 cannot keep it crash-looping. Restart it after fixing the cause (see the controller log) to leave safe mode.

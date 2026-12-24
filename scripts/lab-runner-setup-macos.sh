@@ -142,10 +142,14 @@ else
   echo "created $RUSER (uid $RID, group $RUSER), no password, not an admin"
 fi
 GROUP=$(id -gn "$RUSER")
-mkdir -p "$RHOME" "$RDIR/work" "$TOOLS"
-chown -R "$RUSER:$GROUP" "$RHOME"
+mkdir -p "$RHOME"
+chown "$RUSER:$GROUP" "$RHOME"
 chmod 700 "$RHOME"
+# Everything inside the runner's home is made, changed and run as the runner account, never as root: a job can put
+# a link or another program there, and root would follow or run it when this script is run again.
 as_runner() { (cd "$RHOME" && sudo -u "$RUSER" -H "$@"); }
+as_runner /bin/mkdir -p "$RDIR/work" "$TOOLS" \
+  || die "$RUSER cannot write in $RHOME (does it hold files of another account?); look at it, then run this again"
 
 # ---- what the runner account must not read ---------------------------------------------------------
 step "folders the runner account must not read"
@@ -181,8 +185,8 @@ trap 'rm -rf "$TMP"' EXIT
 chmod 755 "$TMP"
 
 step "Go (runner account only)"
-if [ -x "$TOOLS/go/bin/go" ] && [ $UPDATE_TOOLS = 0 ]; then
-  echo "already there: $("$TOOLS/go/bin/go" version)"
+if as_runner /bin/test -x "$TOOLS/go/bin/go" && [ $UPDATE_TOOLS = 0 ]; then
+  echo "already there" # not run to show its version: a job may have replaced it, and this is an admin's terminal
 else
   GOINFO=$(curl -fsSL 'https://go.dev/dl/?mode=json' | py -c '
 import json, sys
@@ -193,14 +197,15 @@ print(f["filename"], f["sha256"])' "$GOARCH") || die "could not read the Go rele
   set -- $GOINFO
   curl -fsSL -o "$TMP/$1" "https://go.dev/dl/$1" || die "download failed: https://go.dev/dl/$1"
   [ "$(shasum -a 256 "$TMP/$1" | awk '{print $1}')" = "$2" ] || die "checksum does not match for $1: not installing"
-  rm -rf "$TOOLS/go"
-  tar -xzf "$TMP/$1" -C "$TOOLS"
-  echo "installed $("$TOOLS/go/bin/go" version)"
+  chmod 644 "$TMP/$1" # the runner account unpacks it
+  as_runner /bin/rm -rf "$TOOLS/go"
+  as_runner /usr/bin/tar -xzf "$TMP/$1" -C "$TOOLS"
+  echo "installed $1"
 fi
 
 step "Node.js LTS (runner account only; the checkout action needs it)"
-if [ -x "$TOOLS/node/bin/node" ] && [ $UPDATE_TOOLS = 0 ]; then
-  echo "already there: node $("$TOOLS/node/bin/node" --version)"
+if as_runner /bin/test -x "$TOOLS/node/bin/node" && [ $UPDATE_TOOLS = 0 ]; then
+  echo "already there"
 else
   NV=$(curl -fsSL https://nodejs.org/dist/index.json | py -c '
 import json, sys
@@ -212,12 +217,12 @@ print([r for r in json.load(sys.stdin) if r.get("lts") and want in r.get("files"
   curl -fsSL -o "$TMP/SHASUMS256.txt" "https://nodejs.org/dist/$NV/SHASUMS256.txt" || die "checksum download failed for $NF"
   WANT=$(awk -v f="$NF" '$2 == f {print $1}' "$TMP/SHASUMS256.txt")
   [ -n "$WANT" ] && [ "$(shasum -a 256 "$TMP/$NF" | awk '{print $1}')" = "$WANT" ] || die "checksum does not match for $NF: not installing"
-  rm -rf "$TOOLS/node" "$TOOLS/node-$NV-darwin-$NODEARCH"
-  tar -xzf "$TMP/$NF" -C "$TOOLS"
-  mv "$TOOLS/node-$NV-darwin-$NODEARCH" "$TOOLS/node"
+  chmod 644 "$TMP/$NF"
+  as_runner /bin/rm -rf "$TOOLS/node" "$TOOLS/node-$NV-darwin-$NODEARCH"
+  as_runner /usr/bin/tar -xzf "$TMP/$NF" -C "$TOOLS"
+  as_runner /bin/mv "$TOOLS/node-$NV-darwin-$NODEARCH" "$TOOLS/node"
   echo "installed node $NV"
 fi
-chown -R "$RUSER:$GROUP" "$TOOLS"
 
 # ---- gitea-runner binary -----------------------------------------------------------------------------
 step "gitea-runner $VERSION"
@@ -242,17 +247,18 @@ fi
 
 # ---- config ---------------------------------------------------------------------------------------------
 step "config"
-if [ ! -f "$CONF" ]; then
+if ! as_runner /bin/test -f "$CONF"; then
   as_runner "$BIN" generate-config > "$TMP/config.yaml" 2>/dev/null || true
   if [ -s "$TMP/config.yaml" ]; then
-    install -m 0600 -o "$RUSER" -g "$GROUP" "$TMP/config.yaml" "$CONF"
+    chmod 644 "$TMP/config.yaml"
+    as_runner /usr/bin/install -m 0600 "$TMP/config.yaml" "$CONF"
   else
     as_runner "$BIN" config init -c "$CONF" >/dev/null 2>&1 \
       || die "could not create the runner config (this gitea-runner has neither 'generate-config' nor 'config init')"
   fi
 fi
 # Host jobs keep their folders under the runner folder (checked on every run, so a rerun repairs an older setup).
-py - "$CONF" "$RDIR/work" <<'EOF'
+as_runner /usr/bin/python3 -I - "$CONF" "$RDIR/work" <<'EOF'
 import re, sys
 path, work = sys.argv[1], sys.argv[2]
 text = open(path).read()
@@ -269,13 +275,12 @@ if new != text:
 else:
     print("host.workdir_parent is " + work)
 EOF
-chown "$RUSER:$GROUP" "$CONF"
-chmod 600 "$CONF"
+as_runner /bin/chmod 600 "$CONF"
 echo "config: $CONF"
 
 # ---- registration ---------------------------------------------------------------------------------------
 step "registration"
-if [ -f "$RDIR/.runner" ]; then
+if as_runner /bin/test -f "$RDIR/.runner"; then
   echo "already registered ($RDIR/.runner exists); delete that file and the runner in Gitea to register again"
 else
   [ -n "$INSTANCE" ] || die "--instance is needed to register (for example https://gitea.example.local)"
@@ -297,8 +302,8 @@ else
       --instance "$INSTANCE" --token-file "$TF" --name "$NAME" --labels "$LABELS") \
     || die "registration failed (check the address is reachable from this Mac and the token is current)"
   rm -f "$TF"
-  [ -f "$RDIR/.runner" ] || die "registration said OK but $RDIR/.runner is missing"
-  chmod 600 "$RDIR/.runner"
+  as_runner /bin/test -f "$RDIR/.runner" || die "registration said OK but $RDIR/.runner is missing"
+  as_runner /bin/chmod 600 "$RDIR/.runner"
 fi
 
 # ---- LaunchDaemon ----------------------------------------------------------------------------------------
@@ -332,14 +337,14 @@ EOF
 plutil -lint "$TMP/plist" >/dev/null || die "the LaunchDaemon file is not valid (plutil -lint)"
 launchctl bootout "system/$PLIST_LABEL" 2>/dev/null || true
 install -m 0644 -o root -g wheel "$TMP/plist" "$PLIST"
-: > "$RDIR/runner.log"
-chown "$RUSER:$GROUP" "$RDIR/runner.log"
+as_runner /bin/sh -c ': > "$1"' sh "$RDIR/runner.log"
 launchctl enable "system/$PLIST_LABEL" 2>/dev/null || true
 launchctl bootstrap system "$PLIST" || die "launchctl bootstrap failed; see $RDIR/runner.log"
 sleep 10
 launchctl print "system/$PLIST_LABEL" 2>/dev/null | grep -q 'state = running' \
   || die "the runner is not running; see $RDIR/runner.log and 'sudo launchctl print system/$PLIST_LABEL'"
-if grep -qiE 'no route to host|network is unreachable' "$RDIR/runner.log"; then
+as_runner /bin/cat "$RDIR/runner.log" > "$TMP/runner.log" 2>/dev/null || true
+if grep -qiE 'no route to host|network is unreachable' "$TMP/runner.log"; then
   die "the runner cannot reach Gitea (see $RDIR/runner.log); if Gitea is on this network, check System Settings > Privacy & Security > Local Network"
 fi
 echo "running; log: $RDIR/runner.log"
