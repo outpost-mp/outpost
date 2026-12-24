@@ -504,7 +504,7 @@ func TestWarmingTheRightNode(t *testing.T) {
 	if c.warmTarget("auto", "") != "a" {
 		t.Error("an offline node counts as answering")
 	}
-	c.warmed = map[string]time.Time{"a": time.Now().Add(-warmCooldown - time.Second)}
+	c.liveLocked("a").warmed = time.Now().Add(-warmCooldown - time.Second)
 	if c.warmTarget("a", "") != "a" {
 		t.Error("still held back after the pause")
 	}
@@ -540,7 +540,7 @@ func TestTypingWarmsTheNode(t *testing.T) {
 		t.Errorf("her chat's node: %s", out)
 	}
 	c.mu.Lock()
-	c.warmed, c.conns["b"] = nil, &nodeConn{}
+	c.lives, c.conns["b"] = nil, &nodeConn{}
 	c.mu.Unlock()
 	if out := g.want(t, 200, "POST", "/api/chats/warm", `{"node":"b"}`, "sB"); !strings.Contains(out, `"warming":false`) {
 		t.Errorf("the message could not be sent: %s", out)

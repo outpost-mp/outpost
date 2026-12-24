@@ -18,5 +18,10 @@ var chatNow = time.Now
 // chatBase is chatBaseText plus today's date. Local models do not know it. The date
 // changes once a day, so a node's cached prompt start stays valid within a day.
 func chatBase() string {
-	return chatBaseText + "\nToday's date is " + chatNow().Format("Monday, 2 January 2006") + "."
+	return chatBaseText + todayLine()
+}
+
+// todayLine tells a model the date, which it cannot know.
+func todayLine() string {
+	return "\nToday's date is " + chatNow().Format("Monday, 2 January 2006") + "."
 }

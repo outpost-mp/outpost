@@ -689,7 +689,7 @@ func (c *Controller) poolLoaded(main string, pool []string, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.nodes[main]
-	if err != nil || n == nil || !slices.Equal(n.Pool, pool) || !c.poolStale[main].IsZero() {
+	if err != nil || n == nil || !slices.Equal(n.Pool, pool) || !c.peekLiveLocked(main).poolStale.IsZero() {
 		return
 	}
 	for _, h := range pool {
@@ -751,7 +751,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		hb := c.lastHB[id]
-		stale := !c.poolStale[id].IsZero() && c.poolStale[id].After(last[id])
+		stale := !c.peekLiveLocked(id).poolStale.IsZero() && c.peekLiveLocked(id).poolStale.After(last[id])
 		if !stale && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") {
 			continue // running or starting
 		}
@@ -773,7 +773,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id)
-		delete(c.poolStale, id)
+		c.peekLiveLocked(id).poolStale = time.Time{}
 		last[id] = time.Now()
 		ctx, cancel := context.WithCancel(context.Background())
 		p := newPipeline(cancel)

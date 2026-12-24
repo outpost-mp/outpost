@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,9 @@ var catalogHidden = map[string]bool{}
 // sandbox on re-execute this binary, so without this they would re-run the
 // whole suite instead of the child.
 func TestMain(m *testing.M) {
+	resultPageFetch = func(context.Context, string) (webPage, error) { // web_grade_test.go puts it back
+		return webPage{}, errors.New("tests open no pages of the real web")
+	}
 	diskKeep = func(string) uint64 { return 0 } // tests set tiny disks; diskroom_test.go puts it back
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-child" {
 		runSandboxChild(os.Args[2:])
@@ -61,6 +66,9 @@ func TestMain(m *testing.M) {
 	// still being written in the background would break that, so tests write
 	// in place. asyncwrite_test.go tests the background writer directly.
 	asyncStateWrites = false
+	// The first node a test starts would measure the memory speed in the background: 512 MB read by every processor, which
+	// under the race detector stops all of this process's tests for up to 2 seconds, long past the limits some of them check.
+	memBWOnce.Do(func() {})
 	pbkdf2Iter = 1000   // sign-in tests hash hundreds of passwords; pbkdf2_rounds_test.go checks the real number
 	autoTitleOff = true // chat tests count the model calls; chat_title_test.go turns it on
 	// The fit and placement tests use the small Qwen2.5-Coder models as stand-ins for "a coding model that

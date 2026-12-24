@@ -74,7 +74,7 @@ func (c *Controller) renderMetrics() string {
 		r := row{id: id, name: displayName(n), online: on, hb: c.lastHB[id]}
 		r.seen, _ = c.lastSeenOfLocked(id)
 		r.asleep = n.AsleepSince != nil
-		r.skew, r.hasSkew = c.clockSkew[id]
+		r.skew, r.hasSkew = c.peekLiveLocked(id).skew()
 		if n.Hello != nil {
 			r.version, r.platform = n.Hello.AgentVersion, n.Hello.OS+"/"+n.Hello.Arch
 		}

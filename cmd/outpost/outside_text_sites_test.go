@@ -17,24 +17,26 @@ import (
 // paths one by one; this test fails when a new fetch call or fetch helper appears that nobody marked.
 
 // fetchers return outside text to their caller.
-var outsideFetchers = []string{"fetchPageText", "chatPageFetch", "fetchURLDoc", "fetchYouTubeDoc", "webContext", "webSearch"}
+var outsideFetchers = []string{"fetchPageText", "fetchWebPage", "fetchWebPageMax", "chatPageFetch", "resultPageFetch", "fetchURLDoc", "fetchYouTubeDoc", "webContext", "webSearch"}
 
 // A caller must contain one of these (the mark, the plan hold, or the "web" flag sent to the page).
 var outsideMarks = []string{".taint()", "plannerWebHold", `"web": true`}
 
 // Callers that are fine without a mark, each with the reason.
 var outsideCallerAllow = map[string]string{
-	"fetchURLDoc":   "helper chain: its caller, handleChatDocURL, sends web:true",
-	"webContext":    "helper chain: calls fetchPageText for its own callers, which mark",
-	"cadFetch":      "3D page: the page text only reaches a model that writes OpenSCAD, run by the render sandbox; no tool calls or plans",
-	"cadSearch":     "3D page, as cadFetch",
-	"fetchPageText": "defined here",
+	"fetchURLDoc":         "helper chain: its caller, handleChatDocURL, sends web:true",
+	"webContext":          "helper chain: calls fetchPageText for its own callers, which mark",
+	"cadFetch":            "3D page: the page text only reaches a model that writes OpenSCAD, run by the render sandbox; no tool calls or plans",
+	"cadSearch":           "3D page, as cadFetch",
+	"fetchWebPage":        "helper chain: fetchWebPageMax with the usual limits",
+	"realResultPageFetch": "what resultPageFetch is; readResults marks",
+	"fetchPageText":       "helper chain: hands the page of fetchWebPage to its own callers, which mark",
 }
 
 // Functions that open a connection to an outside address. A new one must be added here after its
 // callers are checked above.
 var outsideNetFuncs = map[string]bool{
-	"fetchPageText": true, "fetchURLDoc": true, "fetchYouTubeDoc": true, "ytGet": true,
+	"fetchWebPageMax": true, "fetchURLDoc": true, "fetchYouTubeDoc": true, "ytGet": true,
 	"searxSearch": true, "mojeekSearch": true, "ddgSearch": true, "braveSearch": true, // callers of webSearch
 	"searchClient": true, "webClient": true, // make the client only
 }
@@ -55,7 +57,7 @@ func TestOutsideTextFetchSitesAreMarked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		netFile := f == "weblookup.go" || f == "chat_docs_url.go" || f == "chat_docs_youtube.go" ||
+		netFile := f == "weblookup.go" || f == "web_page.go" || f == "chat_docs_url.go" || f == "chat_docs_youtube.go" ||
 			f == "websearch.go" || f == "cad_lookup.go"
 		for _, d := range file.Decls {
 			fn, ok := d.(*ast.FuncDecl)

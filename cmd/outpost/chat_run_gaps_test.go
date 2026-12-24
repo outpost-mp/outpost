@@ -405,17 +405,17 @@ func TestSearchQueryLeavesDocumentsOut(t *testing.T) {
 	if !strings.Contains(h[2].Content, "confidential") || !strings.Contains(h[2].Content, "salary") {
 		t.Fatalf("the model is not told: %q", h[2].Content)
 	}
-	h2, st := c.searchOnce(t.Context(), h)
+	h2, st := c.searchOnce(t.Context(), h, 0)
 	if len(asked) != 1 || asked[0] != "is this normal?" {
 		t.Fatalf("sent to the search engine: %q", asked)
 	}
 	if !st.tainted() || h2[2].Content == h[2].Content || !strings.HasPrefix(h2[2].Content, h[2].Content) {
 		t.Errorf("results: %q", h2[2].Content)
 	}
-	if h2, _ = c.searchOnce(t.Context(), []ChatMessage{{Role: "system", Content: "s"}}); len(asked) != 1 || len(h2) != 1 {
+	if h2, _ = c.searchOnce(t.Context(), []ChatMessage{{Role: "system", Content: "s"}}, 0); len(asked) != 1 || len(h2) != 1 {
 		t.Error("searched for nothing")
 	}
-	c.searchOnce(t.Context(), hist(strings.Repeat("word ", 100)))
+	c.searchOnce(t.Context(), hist(strings.Repeat("word ", 100)), 0)
 	if len(asked[1]) > 210 {
 		t.Errorf("%d characters sent", len(asked[1]))
 	}
@@ -571,7 +571,11 @@ func TestToolLoopWhenThingsGoWrong(t *testing.T) {
 	for i := range many {
 		many[i] = "web_search"
 	}
-	_, st, _, seen := loopWith(t, c, bg, web, hist("q"), nil, call(many...), &InferenceOutput{Text: "ok"})
+	calls := call(many...)
+	for i := range calls.ToolCalls { // the same search twice would only be answered once
+		calls.ToolCalls[i].Function.Arguments = fmt.Sprintf(`{"query":"q%d"}`, i)
+	}
+	_, st, _, seen := loopWith(t, c, bg, web, hist("q"), nil, calls, &InferenceOutput{Text: "ok"})
 	m := seen[1].Messages
 	if st.searches != maxChatToolCalls || len(m) != 3+len(many) || !strings.HasPrefix(m[len(m)-1].Content, "Error: only ") || m[len(m)-1].ToolCallID != fmt.Sprint("c", maxChatToolCalls) {
 		t.Errorf("%d searches, last result %q", st.searches, m[len(m)-1].Content)

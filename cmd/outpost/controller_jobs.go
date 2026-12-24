@@ -158,8 +158,8 @@ func (c *Controller) restBroken(node string, e *ErrInfo) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if until := time.Now().Add(brokenRest); c.cooldown[node].Before(until) {
-		c.cooldown[node] = until
+	if until := time.Now().Add(brokenRest); c.peekLiveLocked(node).cooldown.Before(until) {
+		c.liveLocked(node).cooldown = until
 	}
 }
 

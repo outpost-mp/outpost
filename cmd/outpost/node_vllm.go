@@ -744,7 +744,17 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	}
 	// One engine holds the GPU: llama-server's model goes, unless a llama.cpp request that
 	// arrived after this one already acted, in which case this load is the stale one.
-	if _, ok := n.llama.stopIf(llamaTicket); !ok {
+	// A request that began while the folder was checked is not cut off: the look at the top is minutes old by now.
+	if v.busyNow() > 0 {
+		fail("the model is answering a request: try again when the node is idle")
+		return
+	}
+	_, ok, busyNow := n.llama.stopForLoad(llamaTicket)
+	if busyNow {
+		fail("the model is answering a request: try again when the node is idle")
+		return
+	}
+	if !ok {
 		log.Printf("load %s (vLLM): a newer llama.cpp request came first", ml.Name)
 		n.opStatus(op, ml.Name, "failed", 0, 0, opReplaced)
 		return

@@ -21,7 +21,6 @@ func hubController(t *testing.T) (*Controller, string) {
 		conns:   map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
 		jobs: map[string]*JobRec{}, updates: map[string]*UpdateStatus{}, waiters: map[string]chan *JobResult{},
 		nodeOps: map[string]*nodeOpView{}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
-		cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
 	}
 	return c, key
 }
@@ -101,7 +100,7 @@ func TestUpdateRestartIsNotADisconnect(t *testing.T) {
 	c, key = hubController(t)
 	connectAndDrop(t, c, key, func(*websocket.Conn) {
 		c.mu.Lock()
-		c.restarts["n1"] = time.Now() // what handleRestartNode does
+		c.liveLocked("n1").restarts = time.Now() // what handleRestartNode does
 		c.mu.Unlock()
 	}, 0)
 	if s := healthScore(c); s != 0 {

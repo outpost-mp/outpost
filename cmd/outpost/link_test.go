@@ -408,7 +408,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	same := r.n.conn == first
 	r.n.connMu.Unlock()
 	if !same || r.job("big") != "succeeded" {
-		t.Errorf("the connection was replaced (%v) or the job is %s", !same, r.job("big"))
+		t.Fatalf("the connection was replaced (%v) or the job is %s", !same, r.job("big"))
 	}
 
 	r.c.mu.Lock()

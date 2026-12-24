@@ -15,7 +15,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 	for _, tc := range []struct{ name, pref string }{{"image", "auto"}, {"model choice", chatModelPref + "m"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := chatController(t)
-			c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
+			c.lives, c.updates = nil, map[string]*UpdateStatus{}
 			c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 			c.models["m"] = &ModelRec{HFFiles: []string{"m-Q4_K_M.gguf", "mmproj-F16.gguf"}}
 			silentNode(t, c, "n")
@@ -31,7 +31,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			go func() { done <- c.answerChatRun(context.Background(), "c1", tc.pref, hist, false, nil, func() {}) }()
 			time.Sleep(200 * time.Millisecond)
 			c.mu.Lock()
-			c.restarts["n"] = time.Now()
+			c.liveLocked("n").restarts = time.Now()
 			c.lastHB["n"] = &Heartbeat{}
 			delete(c.conns, "n")
 			c.mu.Unlock()
@@ -45,7 +45,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			var mu sync.Mutex
 			fakeInferNode(t, c, "n", &specs, &mu)
 			c.mu.Lock()
-			delete(c.restarts, "n")
+			c.peekLiveLocked("n").restarts = time.Time{}
 			c.lastHB["n"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 			c.mu.Unlock()
 			select {
@@ -58,7 +58,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			}
 			// A node that is coming back with another model, or one that cannot read images, is still not waited for.
 			c.mu.Lock()
-			c.restarts["n"] = time.Now()
+			c.liveLocked("n").restarts = time.Now()
 			c.lastHB["n"] = &Heartbeat{}
 			delete(c.conns, "n")
 			c.nodes["n"].LoadPrefs.Name = "other"

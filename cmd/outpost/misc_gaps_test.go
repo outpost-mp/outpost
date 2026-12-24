@@ -789,9 +789,7 @@ func TestSpeechThatFails(t *testing.T) {
 		{JobResult{Status: "succeeded", Output: json.RawMessage(`[]`)}, 502, "error"},
 		{jobDone(TranscribeOutput{Text: "hello"}), 200, `"model":"my-whisper","text":"hello"`},
 	} {
-		c.mu.Lock()
-		c.cooldown = map[string]time.Time{}
-		c.mu.Unlock()
+		clearCooldowns(c)
 		res.Store(x.res)
 		if w := say(context.Background()); w.Code != x.code || !strings.Contains(w.Body.String(), x.want) {
 			t.Errorf("%+v: %d %s", x.res, w.Code, w.Body)

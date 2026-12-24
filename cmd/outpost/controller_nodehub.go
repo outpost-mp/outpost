@@ -173,11 +173,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	_, seenBefore := c.lastSeen[n.ID]
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
-	delete(c.restarts, n.ID)
+	c.peekLiveLocked(n.ID).restarts = time.Time{}
 	// A chat that lost this node mid-answer cooled it down so the retry went
 	// elsewhere. A fresh connection is a new start: a one-node cluster must not
 	// make chats wait out the rest of that time after a node restart.
-	delete(c.cooldown, n.ID)
+	c.peekLiveLocked(n.ID).cooldown = time.Time{}
 	// Its last heartbeat is from before it went away. After a crash that one says
 	// the model is ready, while the node is still loading it again: a chat sent
 	// before the first new heartbeat was refused with "no model is loaded". A copy,
@@ -188,7 +188,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.lastHB[n.ID] = &hb
 	}
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
-		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
+		c.liveLocked(n.ID).poolStale = time.Now() // a pooled main node came back: re-form now
 	}
 	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun || c.nodes[main].PoolDue) {
 		// A helper came back: the main node's llama-server lost its connection
@@ -196,7 +196,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		// is the controller that was away and the helper's program ran on: the two
 		// nodes are connected to each other directly, and loading a large pooled
 		// model again after every controller restart takes many minutes.
-		c.poolStale[main] = time.Now()
+		c.liveLocked(main).poolStale = time.Now()
 	}
 	// Only on the switch to "done": its time marks when the update finished
 	// (the card's "updated" tag and plannedRestartLocked go by it), so a later
@@ -286,7 +286,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			delete(c.conns, n.ID)
 			c.saveLastSeenLocked(n.ID, 0)
 		}
-		planned := plannedRestartLocked(c.updates[n.ID], c.restarts[n.ID], websocket.CloseStatus(readErr), time.Now())
+		planned := plannedRestartLocked(c.updates[n.ID], c.peekLiveLocked(n.ID).restarts, websocket.CloseStatus(readErr), time.Now())
 		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil
 		c.markDropLocked(n.ID, nc, dropClosed, time.Now())
 		drop, name := nc.drop, nodeInLog(displayName(n), n.ID)
@@ -431,10 +431,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			c.noteTroubleLocked(nodeID, &hb)
 			if !env.TS.IsZero() {
-				if c.clockSkew == nil {
-					c.clockSkew = map[string]time.Duration{}
-				}
-				c.clockSkew[nodeID] = time.Until(env.TS)
+				c.liveLocked(nodeID).setSkew(time.Until(env.TS))
 			}
 			c.nudgeResume()
 			if n := c.nodes[nodeID]; hb.Engine != "" && !hb.EngineManaged && n != nil && (len(n.Pool) > 0 || n.LoadPrefs != nil) {
@@ -689,13 +686,10 @@ const updateNoteEvery = 10 * time.Minute
 
 // updateNoteDueLocked says whether a failed update of this node may be notified now, and notes that it was. c.mu held.
 func (c *Controller) updateNoteDueLocked(id string, now time.Time) bool {
-	if t, ok := c.updateTold[id]; ok && now.Sub(t) < updateNoteEvery {
+	if t := c.peekLiveLocked(id).updateTold; !t.IsZero() && now.Sub(t) < updateNoteEvery {
 		return false
 	}
-	if c.updateTold == nil {
-		c.updateTold = map[string]time.Time{}
-	}
-	c.updateTold[id] = now
+	c.liveLocked(id).updateTold = now
 	return true
 }
 

@@ -26,7 +26,7 @@ func (c *Controller) warmTarget(pref, last string) string {
 	defer c.mu.Unlock()
 	cold := func(id string) bool {
 		hb := c.lastHB[id]
-		return c.conns[id] != nil && hb != nil && hb.IdleUnloaded && !hb.GPUYielding && time.Since(c.warmed[id]) > warmCooldown
+		return c.conns[id] != nil && hb != nil && hb.IdleUnloaded && !hb.GPUYielding && time.Since(c.peekLiveLocked(id).warmed) > warmCooldown
 	}
 	warm := func(id string, model string) bool {
 		hb := c.lastHB[id]
@@ -91,10 +91,7 @@ func (c *Controller) handleChatWarm(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	nc := c.conns[id]
-	if c.warmed == nil {
-		c.warmed = map[string]time.Time{}
-	}
-	c.warmed[id] = time.Now()
+	c.liveLocked(id).warmed = time.Now()
 	c.mu.Unlock()
 	if nc == nil || nc.send("model.wake", struct{}{}) != nil {
 		writeJSON(w, 200, map[string]any{"warming": false})

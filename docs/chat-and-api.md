@@ -222,13 +222,15 @@ Nothing switches Run code on for you: an attached document or picture can steer 
 question that needs looking up. The strongest free node splits it into 3 to 6 sub-questions; each one runs
 as a lane on whichever node is free (with one node they run one after another), searching the web with
 `web_search` and reading pages with `read_page`, and writes findings with their source URLs. Then a free
-node writes a Markdown report with a short answer and numbered sources, streamed like any answer. While
+node writes a Markdown report with a short answer, streamed like any answer. The numbered list of sources under it
+is written by Outpost, not by the model: it holds only pages the lanes found, says which of them were *not opened*
+(known only from the search results), and a finding whose address was in nothing the lane read counts as having no source. While
 it works the chat shows the lanes (waiting, working, done, with node and search counts); afterwards the
 **Research** card above the report lists each sub-question with its findings, the note under it counts
 lanes, nodes, searches and pages, and **Open report** opens it in the preview panel to download or save to
 a project. The project conversation can start the same research and saves the report to the project's
 Artifacts (using-tasks.md, *Research from the project*). **Stop** cancels every lane. Searches use the same built-in engines as chat (below), whatever the chat web-search setting says. Models of about 3B and smaller, or without tool
-calling, get one search per lane instead. Each answer can take a while (up to 45 minutes before it gives
+calling, get one search per lane instead, with the first four pages opened for them. Each answer can take a while (up to 45 minutes before it gives
 up). Reports from local models are drafts: check the sources. Untested: live DuckDuckGo with several lanes
 (rate limits), real models, and more than one node running lanes at once.
 
@@ -360,13 +362,26 @@ picks how chats get the web:
   (Settings → API keys → Web search; the server must allow the json format), DuckDuckGo's HTML page (spaced 1.5 seconds
   apart; no key, but unofficial, and often refused from server or VPN addresses), **Mojeek**'s page (no
   key), then **Brave Search** if a key is saved. DuckDuckGo is skipped for 10 minutes after it blocked
-  us. If every engine fails, the chat note names each failure and the fix: Settings, Web search. `read_page` fetches a page and reads it as text (1 MB, 15 s, about 8,000 characters per page, less
-  with a small context: at 8k about 4,000), and
-  always refuses loopback, LAN and other internal addresses, whatever the pasted-links setting says.
+  us. If every engine fails, the chat note names each failure and the fix: Settings, Web search. `read_page` fetches a page and reads it as text (4 MB, 15 s, about 8,000 characters at a time, less
+  with a small context: at 8k about 7,000), and
+  always refuses loopback, LAN and other internal addresses, whatever the pasted-links setting says. It also reads
+  PDF, Word, Excel, PowerPoint and OpenDocument files (15 MB). The model gets the page's title and date with the text; table cells stay
+  apart, and a crossed-out price is marked as crossed out. Of a page that is too long it gets the parts that match your
+  question first, then the start, and it can read on from any place. A robot check, a sign-in, a "page not found" or a page
+  that shows nothing without JavaScript counts as not read, and the model is told to use another result; of an
+  article behind a paywall it is told that the rest is missing.
+  With each search Outpost itself opens the first four results at the same time (6 seconds at most) and gives the model what they
+  say about your question, because small models often answer from the search results alone. A search that was already made is not
+  made twice. If the answer leaves out where it comes from, and the pages that were read hold its figures and names, Outpost adds
+  a **Source** line. The note under the answer counts the pages that were read. It also names any address in the answer that was
+  in none of the results or pages, and any figure that is on none of the pages read (the model worked it out, or it is wrong):
+  check those before you use them.
+  An answer to a first question that holds such a figure, or that gives a date in the past for "when is the next …?", goes back to the
+  model once to be corrected before you see the final version. A sum or a difference of two figures in the answer is not questioned.
   At most 3 tool calls run per round; older results are cut so the request fits the model's context.
   Models that cannot call tools reliably get "search once, then answer": a server that refuses tools, tool
   calls that keep failing, or a model whose file name says 3B or smaller (for example `qwen2.5-3b`, `llama-3.2-1b`). The search
-  is on the chat's latest message and the results go in front of it. If every search fails the chat is still
+  is on the chat's latest message; the results go with it, and so does what the first four pages say about it. If every search fails the chat is still
   answered, with a note. When a very small model gives no answer with the results in front of it, the question is
   asked once more without them, and the note says so.
 - **Claude** or **OpenRouter** (paid). With this on each chat message first asks a cloud model with web search to

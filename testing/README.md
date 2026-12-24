@@ -343,6 +343,8 @@ in the kernel or a graphics driver, or disk wear.
 
 `testing/chat_memory/` grades what a chat still gets right once it has grown past the model's context: eight conversations, 96 questions, a real model on a llama-server, no cluster needed. How to run it and how to read the result: [chat_memory/README.md](chat_memory/README.md). Every `go test` checks the files themselves.
 
+`testing/grade_web.py` marks answers to 38 questions over a small saved web (`testing/web_grade/`): is the fact right, does the answer name the page that says it, and what happens with old, conflicting, missing and blocked pages. What `read_page` gives is checked with the unit tests (`TestWebGradeReading`); the answers of a real model by hand: [web_grade/README.md](web_grade/README.md).
+
 `testing/grade_answers.py` grades answers from documents: 133 questions with known answers over a folder of 20 documents
 (`testing/kb_grade/`), with search faults and model faults counted apart. The search half runs in every `go test`
 (`TestStashGradeWords`); with real models, on a cluster or on one machine: [kb_grade/README.md](kb_grade/README.md).

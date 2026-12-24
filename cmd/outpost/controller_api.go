@@ -280,7 +280,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 			v.Health, v.HealthNote = col, note
 		}
 		v.CanWake = !v.Online && n.Hello != nil && len(n.Hello.MACs) > 0
-		_, v.Waking = c.wakeTry[id]
+		v.Waking = !c.peekLiveLocked(id).wakeTry.IsZero()
 		if rel := c.updateCandidateLocked(n); rel != nil {
 			v.UpdateTo = rel.Version
 		}
@@ -294,7 +294,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 				v.PoolNames = append(v.PoolNames, displayName(hn))
 			}
 		}
-		if t, ok := c.restarts[id]; ok && time.Since(t) < 3*time.Minute {
+		if t := c.peekLiveLocked(id).restarts; !t.IsZero() && time.Since(t) < 3*time.Minute {
 			v.Restarting = true
 		}
 		nodes = append(nodes, v)
@@ -612,6 +612,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	nc := c.conns[id]
 	delete(c.nodes, id)
+	delete(c.lives, id) // everything in its nodeLive record at once
 	delete(c.opFinal, id)
 	delete(c.conns, id)
 	for _, other := range c.nodes {
@@ -626,23 +627,13 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	delete(c.lastHB, id)
 	delete(c.why, id)
 	delete(c.mail, id)
-	delete(c.decideRan, id)
 	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored
 	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).
 	delete(c.updates, id)
-	delete(c.updateTold, id)
 	delete(c.hist, id)
-	delete(c.restarts, id)
-	delete(c.cooldown, id)
-	delete(c.clockSkew, id)
 	delete(c.nodeOps, id)
 	delete(c.tunes, id)
-	delete(c.warmed, id)
-	delete(c.woken, id)
-	delete(c.wakeTry, id)
-	delete(c.poolStale, id)
-	delete(c.peerBad, id)
 	c.nt.mu.Lock()
 	delete(c.nt.offlined, id)
 	c.nt.mu.Unlock()
