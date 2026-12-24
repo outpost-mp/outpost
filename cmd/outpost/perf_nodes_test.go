@@ -361,7 +361,7 @@ func runManyNodes(t *testing.T, n int, dur time.Duration) string {
 			t.Errorf("%d nodes took %v to reconnect, want under 10 s", n, rejoin)
 		}
 	}
-	if growth > 50<<20 {
+	if growth > max(50<<20, int64(n)*50<<10) {
 		t.Errorf("heap grew by %d MB", growth>>20)
 	}
 	if goAfter > goBefore+5 {

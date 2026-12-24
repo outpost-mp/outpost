@@ -5,7 +5,7 @@
 #   sh testing/run_all.sh fast     gofmt check, go vet, unit tests, JavaScript syntax check, cross-build of all five platforms
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
-#   sh testing/run_all.sh perf     the controller under 10 to 200 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
+#   sh testing/run_all.sh perf     the controller under 10 to 1,000 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
 #   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
@@ -63,7 +63,7 @@ fast() {
 
 perf() {
 	step "controller with many simulated nodes (go test -tags perf)"
-	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
+	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200,1000}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
 	step "controller with years of data (go test -tags perf)"
 	go test -tags perf -count=1 -timeout 10m -run TestControllerWithYearsOfData -v ./cmd/outpost
 }

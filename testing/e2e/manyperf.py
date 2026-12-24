@@ -10,7 +10,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
-SIZES = [int(x) for x in os.environ.get("SIZES", "1,50,100,200").split(",")]
+SIZES = [int(x) for x in os.environ.get("SIZES", "1,50,100,200,1000").split(",")]
 RUNS = int(os.environ.get("RUNS", "12"))
 LIMIT_MS = 250
 pw = open(E + "pw.txt").read().strip()
@@ -62,6 +62,23 @@ async def main():
                 print(rows[-1], flush=True)
                 if n <= 100 and r["p95"] > LIMIT_MS:
                     failed.append(f"{name} with {n} nodes: p95 {r['p95']:.0f} ms, want under {LIMIT_MS}")
+        # A long list draws its first 100 rows; the counts and "select all" go by all of them.
+        count["n"] = 250
+        await pg.goto(U + "/#/nodes"); await pg.evaluate("refresh()"); await pg.wait_for_timeout(500)
+        rows = pg.locator('#nodes .nv-row[data-id]')
+        online = await pg.evaluate("state.nodes.filter((n) => n.online).length")
+        assert online > 200, online
+        before = await rows.count()
+        assert before < 250, f"{before} rows drawn of 250"
+        assert await pg.locator('#nodes [data-act="node-more"]').count() >= 1, "no Show more"
+        await pg.locator('#nodes [data-act="node-more"]').first.click(); await pg.wait_for_timeout(200)
+        assert await rows.count() > before, "Show more added no rows"
+        await pg.locator('#nodes .nk-box').first.check(); await pg.click('[data-nk="all"]')
+        assert await pg.evaluate("nkPicked.size") == 250, "select all left out the rows that are not drawn"
+        await pg.click('[data-nk="clear"]')
+        await pg.click('[data-node-view="settings"]'); await pg.wait_for_timeout(300)
+        drawn = await pg.locator('#nodes table.nst tbody tr').count()
+        assert drawn == 100, f"{drawn} rows in the settings table, want 100"
         await b.close()
         assert not errs, errs
         assert not failed, failed
