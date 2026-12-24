@@ -21,11 +21,7 @@ import (
 // Tests for an outage: the internet is gone, the machines and their network are not.
 
 // deadURL is an address where nothing listens.
-func deadURL() string {
-	srv := httptest.NewServer(nil)
-	srv.Close()
-	return srv.URL
-}
+func deadURL() string { return "http://127.0.0.1:1" }
 
 func TestOutsideErrorsInPlainWords(t *testing.T) {
 	const gh = `Get "https://api.github.com/repos/a/b/releases?per_page=20": `
