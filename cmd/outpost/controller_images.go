@@ -133,7 +133,8 @@ type genStore struct {
 	busy     map[string]bool  // nodes running a picture now
 	prep     map[string]*sync.Mutex
 	kick     chan struct{}
-	saveMu   sync.Mutex // one meta.json write at a time, so the newest state is always the one left on disk
+	saveMu   sync.Mutex     // one meta.json write at a time, so the newest state is always the one left on disk
+	making   sync.WaitGroup // pictures being made; one still writes its record after its status says done
 	hf       map[string]hfCacheEntry
 	sdRel    runtimeCache
 	prepStub func(ctx context.Context, nodeID string, d *ImageModelDef) error // tests: stands in for the runtime install and model download
@@ -666,7 +667,7 @@ func (c *Controller) dispatchGens() {
 	c.gens.mu.Unlock()
 	c.mu.Unlock()
 	for _, t := range start {
-		go c.runGenItem(t.rec, t.it, t.node, t.def)
+		c.gens.making.Go(func() { c.runGenItem(t.rec, t.it, t.node, t.def) })
 	}
 }
 

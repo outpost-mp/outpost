@@ -1023,6 +1023,9 @@ func TestOldPasswordStopsWorkingAtOnce(t *testing.T) {
 // Checking a password is slow on purpose, so a made-up link must be refused before that.
 func TestMadeUpInviteLinkCostsLittle(t *testing.T) {
 	g := newAccountsRig(t)
+	few := pbkdf2Iter
+	pbkdf2Iter = realPBKDF2Iter // the comparison needs the real cost
+	t.Cleanup(func() { pbkdf2Iter = few })
 	start := time.Now()
 	hashPassword("long enough", "s", pbkdf2Iter)
 	hash := time.Since(start)
