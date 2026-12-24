@@ -24,17 +24,22 @@ token = call("/api/apitokens", {"name": "client libraries", "scope": "chat"})["t
 
 crt = E_ + "ctl/tls.crt"  # the libraries check the certificate, as an app would
 env = {**os.environ, "PYTHONPATH": pydir, "SSL_CERT_FILE": crt, "NODE_EXTRA_CA_CERTS": crt, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+node = call("/api/state")["nodes"][0]["id"]
 def model(): return call("/api/state")["nodes"][0]["heartbeat"]["loaded_model"]
 failed = 0
 # One after the other: the checks measure whether the one node is free again. Each starts with no model loaded, so the
 # first request also loads the model by name.
 for cmd in ([sys.executable, HERE + "clients.py"], ["node", jsdir + "/clients.mjs"]):
-    call(f"/api/nodes/{call('/api/state')['nodes'][0]['id']}/unload", {})
+    call(f"/api/nodes/{node}/unload", {})
     for _ in range(60):
         if not model(): break
         time.sleep(0.5)
     assert not model(), "the model did not unload"
     failed += subprocess.run([*cmd, U, token], env=env).returncode != 0
     assert model() == "tiny-test", "the request did not load the model it named"
+call(f"/api/nodes/{node}/load", {"name": "tiny-test", "ctx": 4096})  # as run.sh loaded it, for the scripts after this one
+for _ in range(60):
+    if any(m["id"] == "tiny-test" and m.get("context_length") == 4096 for m in json.load(op.open(urllib.request.Request(U + "/v1/models", headers={"Authorization": "Bearer " + token})))["data"]): break
+    time.sleep(0.5)
 assert not failed, "a library does not get what it expects from Outpost (FAIL lines above)"
 print("CLIENTLIBS OK")
