@@ -351,7 +351,9 @@ def chat_idle(cid, op=None):
 
 def new_chat(text, op=None, **more):
     cid = call("/api/chats", {"text": text, "node": "auto", **more}, op=op)["id"]
-    wait("the chat's answer", lambda: chat_idle(cid, op), 120)
+    # A picture makes the rig fetch a vision model for its node, the first time (3.2 GB from Hugging Face where the
+    # rig has the internet): two minutes were too few for that on a slower line.
+    wait("the chat's answer", lambda: chat_idle(cid, op), 900 if more.get("images") else 120)
     return cid
 
 
