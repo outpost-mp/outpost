@@ -201,10 +201,10 @@ func TestRunAgainIsAsked(t *testing.T) {
 		runs   int
 		asked  int
 	}{
-		{"it runs after all", []*InferenceOutput{{Text: "The code printed NONET URLError again."}, {Text: "A"}, {Text: "Now it printed NET 200."}}, "Now it printed NET 200.", 1, 1},
-		{"it runs with a change", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "B."}, call, {Text: "NET 200"}}, "NET 200", 1, 2},
-		{"it says B and calls nothing", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "B"}, {Text: "hm"}}, "It printed NONET URLError.", 0, 2},
-		{"the person only asked about it", []*InferenceOutput{{Text: "NONET URLError means the network is off."}, {Text: "C"}}, "NONET URLError means the network is off.", 0, 1},
+		{"it runs after all", []*InferenceOutput{{Text: "The code printed NONET URLError again."}, {Text: "A"}, {Text: "A"}, {Text: "Now it printed NET 200."}}, "Now it printed NET 200.", 1, 2},
+		{"it runs with a change", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "A"}, {Text: "B."}, call, {Text: "NET 200"}}, "NET 200", 1, 3},
+		{"it wants a change and calls nothing", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "A"}, {Text: "B"}, {Text: "hm"}}, "It printed NONET URLError.", 0, 3},
+		{"the person only asked about it", []*InferenceOutput{{Text: "NONET URLError means the network is off."}, {Text: "B"}}, "NONET URLError means the network is off.", 0, 1},
 		{"an answer about something else", []*InferenceOutput{{Text: "Paris."}}, "Paris.", 0, 0},
 		{"it ran at once", []*InferenceOutput{call, {Text: "NONET URLError"}}, "NONET URLError", 1, 0},
 	} {
@@ -233,7 +233,7 @@ func TestRunAgainIsAsked(t *testing.T) {
 }
 
 func TestReplyLetter(t *testing.T) {
-	for s, want := range map[string]byte{"A": 'A', " B.": 'B', "**A**": 'A', "C: no run": 'C', "A\n": 'A', "D": 0, "": 0, "An answer": 0, "A question": 0, "Again": 0, "a": 0} {
+	for s, want := range map[string]byte{"A": 'A', " B.": 'B', "**A**": 'A', "C: no run": 0, "A\n": 'A', "D": 0, "": 0, "An answer": 0, "A question": 0, "Again": 0, "a": 0} {
 		if got := replyLetter(s); got != want {
 			t.Errorf("replyLetter(%q) = %q", s, got)
 		}

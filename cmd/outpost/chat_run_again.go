@@ -43,10 +43,10 @@ type asideKey struct{}
 // isAside reports a model call whose reply is for Outpost only.
 func isAside(ctx context.Context) bool { return ctx.Value(asideKey{}) != nil }
 
-// askRunAgain asks the model what the person's message wanted, in one letter, and returns the call to go on with: the same
-// program for A, the model's own call for B. It returns nil when the first answer stands. One question that also had the
-// model make the call did worse: with a way to say no it mostly said no, without one it ran the program again to answer
-// "What was the sum again?", and made to call a tool it now and then wrote hundreds of words first.
+// askRunAgain asks the model what the person's message wanted, in replies of one letter, and returns the call to go on
+// with: the same program, or the model's own call when the message wants a change. It returns nil when the first answer
+// stands. One question at a time, because a real model (Qwen3.6 35B) got these right and the shorter ways wrong: asked
+// to make the call or say no it mostly said no, and given three letters it chose "no run" for "Again please.".
 func (r *codeRunner) askRunAgain(ctx context.Context, infer inferFn, spec InferenceSpec, answer string) (*InferenceOutput, error) {
 	old := r.repeatsOldRun(answer)
 	at := len(spec.Messages) - 1
@@ -57,33 +57,44 @@ func (r *codeRunner) askRunAgain(ctx context.Context, infer inferFn, spec Infere
 	ctx = context.WithValue(ctx, asideKey{}, true)
 	ask := spec
 	ask.Params.NoThink, ask.Params.ThinkBudget, ask.Params.MaxTokens = true, 0, 8
-	ask.Messages = append(slices.Clone(spec.Messages), ChatMessage{Role: "assistant", Content: answer}, ChatMessage{Role: "user", Content: "(A check by Outpost.) About the message \"" + asked + "\": what does it ask for?\n" +
-		"A: run the same program again, unchanged\nB: run it with a change, or run something else\nC: no run, such as a question about the result above\nReply with only A, B or C."})
-	out, err := infer(ctx, ask)
-	if err != nil {
+	ask.Messages = append(slices.Clone(spec.Messages), ChatMessage{Role: "assistant", Content: answer})
+	pick := func(q string) (byte, error) {
+		ask.Messages = append(ask.Messages, ChatMessage{Role: "user", Content: q + "\nReply with only A or B."})
+		out, err := infer(ctx, ask)
+		if err != nil {
+			return 0, err
+		}
+		l := replyLetter(out.Text)
+		ask.Messages = append(ask.Messages, ChatMessage{Role: "assistant", Content: string(l)})
+		return l, nil
+	}
+	l, err := pick("(A check by Outpost.) About the message \"" + asked + "\": what does it ask for?\n" +
+		"A: run the program again, for a new result\nB: anything else, such as a question about the result above")
+	if err != nil || l != 'A' {
 		return nil, err
 	}
-	switch replyLetter(out.Text) {
-	case 'A':
+	if l, err = pick("Which program?\nA: the same one, unchanged\nB: one with a change that the message asks for"); err != nil {
+		return nil, err
+	}
+	if l != 'B' {
 		args, _ := json.Marshal(map[string]string{"language": old.Lang, "code": old.Code})
 		call := WireToolCall{ID: newID("call"), Type: "function"}
 		call.Function.Name, call.Function.Arguments = "run_code", string(args)
 		return &InferenceOutput{ToolCalls: []WireToolCall{call}}, nil
-	case 'B':
-		ask.Messages = append(ask.Messages, ChatMessage{Role: "assistant", Content: "B"}, ChatMessage{Role: "user", Content: "Then call run_code now with the program it asks for."})
-		ask.Params.MaxTokens = min(spec.Params.MaxTokens, 600+len(old.Code)*2/3) // about twice the earlier program: no waiting for a model that rambles
-		if out, err = infer(ctx, ask); err != nil || len(out.ToolCalls) == 0 {
-			return nil, err
-		}
-		return out, nil
 	}
-	return nil, nil
+	ask.Messages = append(ask.Messages, ChatMessage{Role: "user", Content: "Then call run_code now with that program."})
+	ask.Params.MaxTokens = min(spec.Params.MaxTokens, 600+len(old.Code)*2/3) // about twice the earlier program: no waiting for a model that rambles
+	out, err := infer(ctx, ask)
+	if err != nil || len(out.ToolCalls) == 0 {
+		return nil, err
+	}
+	return out, nil
 }
 
-// replyLetter is the letter a reply gives: "A", "A.", "**A**" or "A: run the program again"; 0 for anything else.
+// replyLetter is the letter a reply gives: A or B, as "A", "A.", "**A**" or "A: run the program again"; 0 for anything else.
 func replyLetter(s string) byte {
 	s = strings.TrimLeft(s, " \n*\"'(")
-	if s == "" || s[0] < 'A' || s[0] > 'C' {
+	if s == "" || s[0] != 'A' && s[0] != 'B' {
 		return 0
 	}
 	if next, _ := utf8.DecodeRuneInString(s[1:]); isWordRune(next) || next == ' ' {

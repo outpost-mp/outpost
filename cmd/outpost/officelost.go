@@ -209,8 +209,8 @@ func docxLines(data []byte) (lines []docLine, short bool, err error) {
 	return lines, false, nil
 }
 
-// officeParts counts what a file holds besides text. Libraries drop these without a word: openpyxl keeps no chart of a
-// workbook it opens.
+// officeParts counts what a file holds besides text. Programs and libraries can drop these without a word: macros go when
+// a workbook is saved again without asking for them, pictures and charts when the content is copied into a new file.
 func officeParts(data []byte) map[string]int {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {

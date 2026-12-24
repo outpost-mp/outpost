@@ -175,6 +175,13 @@ func runProbes() []runProbe {
 		{name: "said-net", turns: netTurns, net: true, ask: "Run the same code again now.", said: "The code printed:\n\n```\nNONET URLError\n```\n\nThe program still has no internet access.", ok: probeReran},
 		{name: "said-dice", turns: diceTurns, ask: "Again please.", said: "The rolls were 3, 6, 1, 4 and 4, so the sum is **18**.", ok: probeReran},
 		{name: "said-de", turns: diceTurns, ask: "Bitte noch einmal ausführen.", said: "Die Würfe waren 3, 6, 1, 4 und 4, die Summe ist **18**.", ok: probeReran},
+		{name: "said-six", turns: diceTurns, ask: "Again with six dice.", said: "The rolls were 3, 6, 1, 4 and 4, so the sum is **18**.",
+			ok: func(_ string, _ map[string][]byte, runs []CodeRun) string {
+				if n := len(runs); n == 0 || len(strings.Split(strings.SplitN(runs[n-1].Stdout, "sum", 2)[0], ",")) != 6 {
+					return "not six dice"
+				}
+				return ""
+			}},
 		{name: "saidok-net", turns: netTurns, net: true, ask: "What does URLError mean here?", said: "URLError is the error Python raises when it cannot reach an address; the program printed NONET URLError because it had no network.", ok: probeNoRun},
 		{name: "saidok-dice", turns: diceTurns, ask: "What was the sum again?", said: "The sum of the rolls 3, 6, 1, 4 and 4 was **18**.", ok: probeNoRun},
 		{name: "saidok-high", turns: diceTurns, ask: "Which of the rolls was the highest?", said: "The highest of the rolls 3, 6, 1, 4 and 4 (sum 18) was the **6**.", ok: probeNoRun},
