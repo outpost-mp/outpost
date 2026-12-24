@@ -68,8 +68,11 @@ func nodeRefusedBuild(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if errors.Is(err, errNodeAway) { // by what it is, not by its text: the reasons it gives differ (goneLocked)
+		return false
+	}
 	m := err.Error()
-	return m != "node went offline" && !strings.HasPrefix(m, "timed out waiting") &&
+	return !strings.HasPrefix(m, "timed out waiting") &&
 		!strings.Contains(m, "download:") && !strings.Contains(m, "extract:")
 }
 
@@ -193,6 +196,12 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		}
 		// Mark the install as started before asking for it: the wait below would otherwise read the
 		// result of an earlier install of this variant (another build) as this one's.
+		// The connection is looked up only now: fetching the build above can take minutes, and the node may have
+		// connected again since. One that is just back sends what it kept first (nodeConnSoon), so that a report of an
+		// earlier install is not wiped by the mark and then taken for this one's.
+		if nc, err = c.nodeConnSoon(ctx, id); err != nil {
+			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)
+		}
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "downloading", BytesTotal: rt.Bytes})
 		c.setServe(id, rt)
 		if err := nc.send("runtime.install", RuntimeInstall{Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
@@ -557,8 +566,15 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 	if err := c.installRuntimeOn(ctx, h, build); err != nil {
 		return "", nil, err
 	}
+	// A helper that is just back sends what it kept first: an old "failed" or "ready" must not answer this start.
+	hc, err := c.nodeConnSoon(ctx, h)
+	if err := ctx.Err(); err != nil {
+		return "", nil, err // cancelled by an unload: send nothing more
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", c.nodeLabel(h))
+	}
 	c.mu.Lock()
-	hc := c.conns[h]
 	threads := 0
 	var helperHello *Hello
 	if n := c.nodes[h]; n != nil && n.Hello != nil {
@@ -566,12 +582,6 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 		helperHello = n.Hello
 	}
 	c.mu.Unlock()
-	if hc == nil {
-		return "", nil, fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", c.nodeLabel(h))
-	}
-	if err := ctx.Err(); err != nil {
-		return "", nil, err // cancelled by an unload: send nothing more
-	}
 	c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
 	if !poolTLSOK(mainHello, helperHello) {
 		return "", nil, fmt.Errorf("%s runs an older Outpost that cannot pool memory: update it on the Nodes page first", c.nodeLabel(h))
