@@ -47,8 +47,10 @@ a fork, create the environment and add your own key the same way; a repository-w
 on any branch.
 
 The same key signs the compatible llama.cpp builds (`llama-compat.yml`, `SHA256SUMS` and `SHA256SUMS.sig` next to the
-archives of each `llama-compat-<tag>` release). For a release made before that, run the workflow by hand on `main` with
-**sign_only** and the llama.cpp tag.
+archives of each `llama-compat-<tag>` release). Its `publish` job signs only the archives that the same run built: the
+`upload` job hands it their checksums and the draft's id, and `.github/sign-llama-compat.sh` refuses a draft that holds
+anything else. Nothing signs a release that exists already; to sign an older one, build it again (run the workflow by
+hand with its tag and **force**).
 
 **Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable
 `OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
