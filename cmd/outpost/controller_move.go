@@ -71,7 +71,7 @@ func (c *Controller) rejoinLocked(req JoinRequest) *NodeRec {
 	}
 	// A machine that was cloned with its node's data folder has the same key. While the node is connected, whatever
 	// joins with its identity is not that node moving: it becomes a new node, as every second join did before.
-	if c.conns[n.ID] != nil {
+	if c.peekLiveLocked(n.ID).conn != nil {
 		return nil
 	}
 	return n

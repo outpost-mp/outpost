@@ -67,7 +67,7 @@ func TestPauseNowFromWebCancelsAsRetryable(t *testing.T) {
 func TestPauseHandlerChecksNode(t *testing.T) {
 	c := &Controller{
 		nodes: map[string]*NodeRec{"old": {ID: "old", Hello: &Hello{}}, "new": {ID: "new", Hello: &Hello{Features: nodeFeatures}}},
-		conns: map[string]*nodeConn{"old": {}},
+		lives: withConns(nil, map[string]*nodeConn{"old": {}}),
 	}
 	call := func(id, body string) (int, string) {
 		r := httptest.NewRequest("POST", "/api/nodes/"+id+"/pause", strings.NewReader(body))

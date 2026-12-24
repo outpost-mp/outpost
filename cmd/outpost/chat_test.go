@@ -31,7 +31,7 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -101,7 +101,7 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 	}()
 	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle: the race job on a busy runner stalls for seconds
 		c.mu.Lock()
-		ok := c.conns[id] != nil
+		ok := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if ok {
 			return
@@ -113,8 +113,8 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 
 func chatController(t *testing.T) *Controller {
 	c := &Controller{dataDir: t.TempDir(),
-		conns: map[string]*nodeConn{}, lives: hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
-		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, pipelines: map[string]*pipeline{},
+		lives: hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
+		jobs:  map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, pipelines: map[string]*pipeline{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
 		chats: map[string]*Chat{}, models: map[string]*ModelRec{}}
 	c.settings.MemorySuggestOff = true    // tests that count calls; memory_test.go turns it on

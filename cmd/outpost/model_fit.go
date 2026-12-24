@@ -167,7 +167,7 @@ func (c *Controller) nodeFitsLocked(need memNeed) []NodeFit {
 	lenders := c.lendersLocked()
 	for id, n := range c.nodes {
 		vram, ram, ok := n.loadableMemory()
-		online := c.conns[id] != nil
+		online := c.peekLiveLocked(id).conn != nil
 		fit := fitNo
 		if ok {
 			fit = n.fitFor(need, vram, ram)

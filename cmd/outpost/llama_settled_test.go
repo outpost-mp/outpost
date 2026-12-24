@@ -89,7 +89,7 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 	defer gone.Close()
 	t.Setenv("OUTPOST_GITHUB_API", gone.URL)
 	newC := func() *Controller {
-		c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, conns: map[string]*nodeConn{"a": {}},
+		c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, lives: withConns(nil, map[string]*nodeConn{"a": {}}),
 			runtimes: map[string]*RuntimeRec{},
 			rtCache: &runtimeCache{releases: []ghRelease{}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
 				locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}}

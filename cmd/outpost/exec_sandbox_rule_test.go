@@ -17,7 +17,7 @@ func TestExecNodesPlainUserNeedsFileSandbox(t *testing.T) {
 		"open": {ID: "open", ExecEnabled: true, Hello: winlike, OpenExec: true},
 		"off":  {ID: "off", ExecEnabled: true, Hello: linux, Sandbox: "off"},
 	}
-	c.conns = map[string]*nodeConn{"lin": {}, "win": {}, "open": {}, "off": {}}
+	setConns(c, map[string]*nodeConn{"lin": {}, "win": {}, "open": {}, "off": {}})
 	setHB(c, map[string]*Heartbeat{"lin": {}, "win": {}, "open": {}, "off": {}})
 	c.settings.Sandbox = "basic"
 	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser}}
@@ -40,9 +40,9 @@ func TestExecNodesPlainUserNeedsFileSandbox(t *testing.T) {
 	delete(c.nodes, "lin")
 	delete(c.nodes, "off")
 	delete(c.nodes, "open")
-	delete(c.conns, "lin")
-	delete(c.conns, "off")
-	delete(c.conns, "open")
+	c.peekLiveLocked("lin").conn = nil
+	c.peekLiveLocked("off").conn = nil
+	c.peekLiveLocked("open").conn = nil
 	if got := c.execNodesFor(plain); len(got) != 0 {
 		t.Fatalf("plain on win only: %v", got)
 	}

@@ -316,7 +316,7 @@ func (c *Controller) restartingLocked(id string, now time.Time) bool {
 		if now.Sub(t) >= plannedRestartWindow {
 			return false
 		}
-		nc := c.conns[id]
+		nc := c.peekLiveLocked(id).conn
 		if nc == nil {
 			return true // away: restarting
 		}
@@ -338,7 +338,10 @@ func (c *Controller) workerNodes() []string {
 	defer c.mu.Unlock()
 	var out []string
 	now := time.Now()
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		hb := c.peekLiveLocked(id).hb
 		if hb == nil || hb.Paused || !hb.InferenceRdy || hb.LoadedModel == "" || c.pipelines[id] != nil {
 			continue
@@ -448,7 +451,10 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	lenders := c.lendersLocked()
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		hb := c.peekLiveLocked(id).hb
 		if hb != nil && hb.Paused {
 			continue

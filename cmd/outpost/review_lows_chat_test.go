@@ -59,7 +59,7 @@ func TestStoppedRetryClaimsNoAnswer(t *testing.T) {
 	go func() {
 		time.Sleep(200 * time.Millisecond)
 		c.mu.Lock()
-		delete(c.conns, "n")
+		c.peekLiveLocked("n").conn = nil
 		c.mu.Unlock()
 		time.Sleep(1200 * time.Millisecond)
 		cancel()

@@ -11,7 +11,7 @@ import (
 
 func TestModelCleanupPreview(t *testing.T) {
 	c := chatController(t) // node "n" has "m" loaded and set to load again
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["off"] = &NodeRec{ID: "off", Name: "offline", Hello: &Hello{Models: []ModelInfo{{Name: "old", Bytes: 9}}}}
 	c.nodes["n"].Hello = &Hello{Models: []ModelInfo{{Name: "m", Bytes: 10}, {Name: "old", Bytes: 20}, {Name: "pinned", Bytes: 30},
 		{Name: "found", Bytes: 40}, {Name: "fresh", Bytes: 50}, {Name: "stray", Bytes: 60}}}
@@ -83,7 +83,7 @@ func cleanupNames(places []cleanupPlace) string {
 func oldCleanupRig(t *testing.T, recs []*ModelRec, onNode ...string) (*Controller, *modelUseStore) {
 	t.Helper()
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	long := time.Now().Add(-100 * 24 * time.Hour)
 	u := loadModelUse(filepath.Join(c.dataDir, "model_use.json"))
 	u.Since = long

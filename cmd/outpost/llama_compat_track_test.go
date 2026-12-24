@@ -289,7 +289,7 @@ func TestCompatNodeOnItsBuildFetchesNothing(t *testing.T) {
 	defer gone.Close()
 	t.Setenv("OUTPOST_GITHUB_API", gone.URL)
 	c := compatCluster(t, map[string]string{"mac": "v1.1.0"})
-	c.conns = map[string]*nodeConn{"mac": {}}
+	setConns(c, map[string]*nodeConn{"mac": {}})
 	clearOps(c)
 	if err := c.installRuntimeOn(context.Background(), "mac", ""); err != nil || len(c.opsViewLocked()) != 0 {
 		t.Errorf("%v, operations %v", err, c.opsViewLocked())

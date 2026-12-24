@@ -66,7 +66,7 @@ func (c *Controller) plannerMayReturn(node string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	hb := c.peekLiveLocked(node).hb
-	return c.conns[node] == nil || hb == nil || hb.LoadedModel != "" || c.restartingLocked(node, time.Now())
+	return c.peekLiveLocked(node).conn == nil || hb == nil || hb.LoadedModel != "" || c.restartingLocked(node, time.Now())
 }
 
 func (c *Controller) planTask(ctx context.Context, t *Task) {

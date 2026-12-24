@@ -148,7 +148,7 @@ func (c *Controller) mcpNodes() []mcpNodeView {
 			v.Why = "Never on the controller"
 		case h.OS != "linux":
 			v.Why = "Linux only"
-		case c.conns[id] == nil:
+		case c.peekLiveLocked(id).conn == nil:
 			v.Why = "Offline"
 		case !slices.Contains(h.Features, "mcp.run"):
 			v.Why = "Needs a newer Outpost version"
@@ -211,13 +211,13 @@ func (c *Controller) mcpNodeName(id string) string {
 func (c *Controller) mcpNodeLink(node string) *nodeConn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conns[node]
+	return c.peekLiveLocked(node).conn
 }
 
 // mcpSendTo sends a message to a node that may run programs.
 func (c *Controller) mcpSendTo(node, typ string, body any) error {
 	c.mu.Lock()
-	n, nc, on := c.nodes[node], c.conns[node], c.settings.MCPPrograms
+	n, nc, on := c.nodes[node], c.peekLiveLocked(node).conn, c.settings.MCPPrograms
 	name := "the node"
 	if n != nil {
 		name = displayName(n)

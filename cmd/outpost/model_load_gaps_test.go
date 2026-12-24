@@ -50,7 +50,7 @@ func playNode(t *testing.T, c *Controller, id string) *loadNode {
 	}
 	ws.SetReadLimit(1 << 20)
 	c.mu.Lock()
-	c.conns[id] = &nodeConn{conn: <-conns, addr: "192.0.2.1:1"}
+	c.liveLocked(id).conn = &nodeConn{conn: <-conns, addr: "192.0.2.1:1"}
 	c.mu.Unlock()
 
 	stores := func(op string) func(json.RawMessage) {
@@ -244,7 +244,7 @@ func TestLoadStopsAtTheFirstFailure(t *testing.T) {
 			"there is no llama.cpp build for linux/mips", nil},
 		{"model removed", func(c *Controller, g *loadNode) { delete(c.models, "m") }, ModelLoad{Name: "m"},
 			"no longer in the library", nil},
-		{"node gone", func(c *Controller, g *loadNode) { delete(c.conns, "a") }, ModelLoad{Name: "m"},
+		{"node gone", func(c *Controller, g *loadNode) { c.liveLocked("a").conn = nil }, ModelLoad{Name: "m"},
 			"the node is not connected", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -266,7 +266,7 @@ func TestLoadEndsWhenTheNodeGoesAway(t *testing.T) {
 	g.mu.Lock()
 	g.answer["model.push"] = func(json.RawMessage) {
 		c.mu.Lock()
-		delete(c.conns, "a")
+		c.peekLiveLocked("a").conn = nil
 		c.mu.Unlock()
 	}
 	g.mu.Unlock()
@@ -483,7 +483,7 @@ func TestLoadRequest(t *testing.T) {
 		{"not JSON", `{`, nil, 400, "give the model's name"},
 		{"unknown model", `{"name":"x"}`, nil, 409, "not ready in the library"},
 		{"still downloading", `{"name":"m"}`, func() { c.models["m"].Status = "downloading" }, 409, "not ready in the library"},
-		{"offline", `{"name":"m"}`, func() { delete(c.conns, "a") }, 409, msgNodeOffline},
+		{"offline", `{"name":"m"}`, func() { c.liveLocked("a").conn = nil }, 409, msgNodeOffline},
 		{"bad cache type", `{"name":"m","cache_type":"q2"}`, nil, 400, "unknown cache type"},
 		{"bad experts", `{"name":"m","cpu_moe":"some"}`, nil, 400, "experts in RAM"},
 		{"bad split", `{"name":"m","split_mode":"diagonal"}`, nil, 400, "split across GPUs"},
@@ -602,12 +602,12 @@ func TestUnloadPauseRemoveAndCleanUp(t *testing.T) {
 	wantTold(t, "all of it", g, "model.unload", "model.fetch.stop m", "model.fetch.stop m", "model.remove m", "model.cleanup", "model.cleanup")
 
 	g.c.mu.Lock()
-	c.conns["a"] = &nodeConn{} // a connection that is closing
+	c.liveLocked("a").conn = &nodeConn{} // a connection that is closing
 	g.c.mu.Unlock()
 	if w := do(c.handleRemoveNodeModel, ""); w.Code != 502 {
 		t.Errorf("a message that could not be sent: %d", w.Code)
 	}
-	delete(c.conns, "a")
+	c.peekLiveLocked("a").conn = nil
 	if w := do(c.handleRemoveNodeModel, ""); w.Code != 409 {
 		t.Errorf("offline: %d", w.Code)
 	}

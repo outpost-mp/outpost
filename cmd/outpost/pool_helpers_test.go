@@ -28,7 +28,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 	for _, id := range []string{"main", "h1", "h2"} {
 		c.nodes[id] = &NodeRec{ID: id, Hello: hello()}
 	}
-	c.conns["main"] = &nodeConn{addr: "192.0.2.1:1"}
+	c.liveLocked("main").conn = &nodeConn{addr: "192.0.2.1:1"}
 	got1, got2 := recordingNode(t, c, "h1"), recordingNode(t, c, "h2")
 
 	type result struct {
@@ -87,7 +87,7 @@ func TestPoolHelperFailureStopsOthers(t *testing.T) {
 	for _, id := range []string{"main", "h1", "h2"} {
 		c.nodes[id] = &NodeRec{ID: id, Hello: hello()}
 	}
-	c.conns["main"] = &nodeConn{addr: "192.0.2.1:1"}
+	c.liveLocked("main").conn = &nodeConn{addr: "192.0.2.1:1"}
 	got1, got2 := recordingNode(t, c, "h1"), recordingNode(t, c, "h2")
 	done := make(chan error, 1)
 	go func() {

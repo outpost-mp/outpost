@@ -137,7 +137,7 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 	var cands []pickCand
 	labels := map[string]string{}
 	for id, n := range c.nodes {
-		if c.conns[id] == nil || (label != "" && !hasLabel(n.Labels, label)) {
+		if c.peekLiveLocked(id).conn == nil || (label != "" && !hasLabel(n.Labels, label)) {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
@@ -397,7 +397,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	n := c.nodes[id]
 	m := c.models[ml.Name]
 	switch {
-	case n == nil || c.conns[id] == nil:
+	case n == nil || c.peekLiveLocked(id).conn == nil:
 		c.mu.Unlock()
 		cancel()
 		return errors.New(msgNodeOffline)
@@ -441,7 +441,7 @@ func (c *Controller) unloadForTask(id string) error {
 		}
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	if n := c.nodes[id]; n != nil {
 		n.LoadPrefs = nil
 		c.saveNodesLocked()

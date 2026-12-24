@@ -37,7 +37,7 @@ func gapPool(t *testing.T) *Controller {
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	for _, id := range []string{"a", "b", "d"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: gapPoolHello()}
-		c.conns[id] = &nodeConn{addr: "192.0.2.1:1"}
+		c.liveLocked(id).conn = &nodeConn{addr: "192.0.2.1:1"}
 	}
 	c.nodes["a"].Pool = []string{"b"}
 	c.nodes["a"].LoadPrefs = &ModelLoad{Name: "m"}
@@ -56,7 +56,7 @@ func gapPoolHello() *Hello {
 func recordPoolNode(t *testing.T, c *Controller, id string) func() []string {
 	t.Helper()
 	c.mu.Lock()
-	delete(c.conns, id) // recordingNode waits until there is one
+	c.peekLiveLocked(id).conn = nil // recordingNode waits until there is one
 	c.mu.Unlock()
 	return recordingNode(t, c, id)
 }
@@ -91,9 +91,9 @@ func TestPoolKeeperDecides(t *testing.T) {
 		{"pooling is off", func(c *Controller) { off := false; c.settings.PoolingEnabled = &off }, longAgo, false},
 		{"no pool", func(c *Controller) { c.nodes["a"].Pool = nil }, longAgo, false},
 		{"nothing to load", func(c *Controller) { c.nodes["a"].LoadPrefs = nil }, longAgo, false},
-		{"the main node is offline", func(c *Controller) { delete(c.conns, "a") }, longAgo, false},
-		{"the helper is offline", func(c *Controller) { delete(c.conns, "b") }, longAgo, false},
-		{"stale, but the helper is offline", func(c *Controller) { c.liveLocked("a").poolStale = time.Now(); delete(c.conns, "b") }, longAgo, false},
+		{"the main node is offline", func(c *Controller) { c.liveLocked("a").conn = nil }, longAgo, false},
+		{"the helper is offline", func(c *Controller) { c.liveLocked("b").conn = nil }, longAgo, false},
+		{"stale, but the helper is offline", func(c *Controller) { c.liveLocked("a").poolStale = time.Now(); c.peekLiveLocked("b").conn = nil }, longAgo, false},
 		{"a load is already going", func(c *Controller) { c.pipelines["a"] = newPipeline(func() {}) }, longAgo, false},
 	} {
 		c := gapPool(t)
@@ -174,7 +174,7 @@ func TestCheckPoolRefusals(t *testing.T) {
 		{"itself", "a", []string{"a"}, nil, "cannot be the main node"},
 		{"one twice", "a", []string{"d", "d"}, nil, "listed once"},
 		{"one that is not there", "a", []string{"x"}, nil, "unknown node x"},
-		{"one that is offline", "a", []string{"d"}, func(c *Controller) { delete(c.conns, "d") }, "node-d is offline"},
+		{"one that is offline", "a", []string{"d"}, func(c *Controller) { c.liveLocked("d").conn = nil }, "node-d is offline"},
 		{"a node that runs a pool", "d", []string{"a"}, nil, "node-a runs its own pool"},
 		{"a helper of another", "d", []string{"b"}, nil, "node-b already lends its memory to node-a"},
 		{"a main node that lends", "b", nil, nil, "this node lends its memory to node-a"},
@@ -300,8 +300,8 @@ func TestStartHelpersRefusals(t *testing.T) {
 		set  func(c *Controller)
 		want string
 	}{
-		"main offline":    {func(c *Controller) { delete(c.conns, "a") }, "main node is offline"},
-		"helper offline":  {func(c *Controller) { delete(c.conns, "b") }, "node-b is offline"},
+		"main offline":    {func(c *Controller) { c.peekLiveLocked("a").conn = nil }, "main node is offline"},
+		"helper offline":  {func(c *Controller) { c.peekLiveLocked("b").conn = nil }, "node-b is offline"},
 		"helper too old":  {func(c *Controller) { c.nodes["b"].Hello.Peer = nil }, "node-b runs an older Outpost"},
 		"main is too old": {func(c *Controller) { c.nodes["a"].Hello.Peer = nil }, "node-a runs an older Outpost"},
 	} {
@@ -361,7 +361,7 @@ func TestHelpersAreReleased(t *testing.T) {
 		<-ctx.Done()
 		time.Sleep(300 * time.Millisecond)
 		c.mu.Lock()
-		nc := c.conns["a"]
+		nc := c.peekLiveLocked("a").conn
 		c.mu.Unlock()
 		nc.send("model.load", ModelLoad{Name: "m"}) // the running load's last message
 		c.endPipeline("a", p)
@@ -635,7 +635,7 @@ func TestPickPeersOrderAndLimits(t *testing.T) {
 		id := fmt.Sprintf("n%d", i)
 		c.nodes[id] = peerNode("m")
 		c.nodes[id].ID = id
-		c.conns[id] = &nodeConn{addr: "192.0.2.1:1"}
+		c.liveLocked(id).conn = &nodeConn{addr: "192.0.2.1:1"}
 	}
 	names := func() (out []string) {
 		for _, p := range c.pickPeers("self", "m") {

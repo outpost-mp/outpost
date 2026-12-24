@@ -404,7 +404,7 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 		if c.nt.offlined == nil {
 			c.nt.offlined = map[string]bool{}
 		}
-		_, online := c.conns[id]
+		online := c.peekLiveLocked(id).conn != nil
 		switch {
 		case online:
 			if c.nt.offlined[id] { // back after being reported offline: an event trigger may start a saved task

@@ -514,7 +514,7 @@ func TestWhichNodeCanReadAPicture(t *testing.T) {
 	if !c.models["see"].hasVision() {
 		t.Fatal("the test's model reads no pictures")
 	}
-	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("n").conn, c.liveLocked("n2").conn = &nodeConn{}, &nodeConn{}
 	c.peekLiveLocked("n2").hb.LoadedModel = "see"
 	for pref, want := range map[string]bool{"": true, "auto": true, "n": false, "n2": true, "model:see": true, "model:m": false, "model:gone": false} {
 		if c.anyVisionNode(pref) != want {

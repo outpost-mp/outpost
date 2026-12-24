@@ -47,7 +47,7 @@ func TestWelcomeIsTheFirstMessageToANode(t *testing.T) {
 				default:
 				}
 				c.mu.Lock()
-				nc := c.conns["b"]
+				nc := c.peekLiveLocked("b").conn
 				c.mu.Unlock()
 				if nc != nil && nc != last {
 					last = nc

@@ -42,7 +42,7 @@ func TestDigestText(t *testing.T) {
 			"d": {ID: "d", Title: "Needs answers", Status: "awaiting_answers", Created: recent},
 		},
 		nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "gpu-box"}, "n2": {ID: "n2", Name: "cpu"}},
-		conns: map[string]*nodeConn{"n2": {}},
+		lives: withConns(nil, map[string]*nodeConn{"n2": {}}),
 	}
 	txt := c.digestText(now.Add(-24 * time.Hour))
 	for _, want := range []string{"Finished (1): Dice roller", "Failed (1): Parser", "Waiting for you (1): Needs answers", "Offline nodes: gpu-box"} {

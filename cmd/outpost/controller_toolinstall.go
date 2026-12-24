@@ -234,7 +234,7 @@ func (c *Controller) toolRecsLocked() []toolRec {
 		return nil
 	}
 	for id, n := range c.nodes {
-		if !n.ExecEnabled || n.Hello == nil || n.Hello.Shell == "" || c.conns[id] == nil {
+		if !n.ExecEnabled || n.Hello == nil || n.Hello.Shell == "" || c.peekLiveLocked(id).conn == nil {
 			continue
 		}
 		cd := cand{id: id, name: displayName(n), linux: n.Hello.OS == "linux", always: n.Hours == nil}
@@ -279,7 +279,7 @@ func (c *Controller) toolRecsLocked() []toolRec {
 // removeToolchainOn asks a node to delete a tool Outpost installed there.
 func (c *Controller) removeToolchainOn(id, tool string) error {
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))

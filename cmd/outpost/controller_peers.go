@@ -36,7 +36,7 @@ func (c *Controller) pickPeers(self, model string) []PeerSource {
 	var cs []cand
 	c.mu.Lock()
 	for id, n := range c.nodes {
-		nc := c.conns[id]
+		nc := c.peekLiveLocked(id).conn
 		if id == self || nc == nil || n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Fingerprint == "" {
 			continue
 		}
@@ -85,7 +85,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 		return nil
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return nil
@@ -99,7 +99,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	defer func() { // the token is good for this transfer only
 		for _, pid := range granted {
 			c.mu.Lock()
-			pc := c.conns[pid]
+			pc := c.peekLiveLocked(pid).conn
 			c.mu.Unlock()
 			if pc != nil {
 				_ = pc.send("peer.grant", PeerGrant{Token: token})
@@ -108,7 +108,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	}()
 	for _, p := range peers {
 		c.mu.Lock()
-		pc := c.conns[p.Name]
+		pc := c.peekLiveLocked(p.Name).conn
 		c.mu.Unlock()
 		if pc == nil {
 			continue

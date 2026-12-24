@@ -388,7 +388,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
 		hello = *n.Hello
 	}
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))
@@ -490,7 +490,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 	var out []GenNode
 	lenders := c.lendersLocked()
 	for id, n := range c.nodes {
-		gn := GenNode{ID: id, Name: displayName(n), Online: c.conns[id] != nil, Fit: fitNo}
+		gn := GenNode{ID: id, Name: displayName(n), Online: c.peekLiveLocked(id).conn != nil, Fit: fitNo}
 		hello := n.Hello
 		if hello == nil {
 			gn.Why = "no hardware report yet"

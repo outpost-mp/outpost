@@ -26,7 +26,7 @@ func TestChatOnlyNodeDropsOut(t *testing.T) {
 	go func() {
 		<-gotJob
 		c.mu.Lock()
-		delete(c.conns, "n")
+		c.peekLiveLocked("n").conn = nil
 		c.mu.Unlock()
 	}()
 	msg := c.answerChatRun(context.Background(), "c1", "auto", chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hello"}}, nil, nil), false, nil, func() {})
@@ -50,15 +50,15 @@ func TestChatOnlyNodeDropsOut(t *testing.T) {
 func TestCoolDownLostOnlyOnTheSameConnection(t *testing.T) {
 	c := chatController(t)
 	a := &nodeConn{}
-	c.conns["n"] = a
+	c.liveLocked("n").conn = a
 	c.coolDownLost("n", a)
 	if c.peekLiveLocked("n").cooldown.IsZero() {
 		t.Fatal("same connection: not cooled down")
 	}
 	c.peekLiveLocked("n").cooldown = time.Time{}
-	c.conns["n"] = &nodeConn{} // it reconnected while the answer was failing
+	c.liveLocked("n").conn = &nodeConn{} // it reconnected while the answer was failing
 	c.coolDownLost("n", a)
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	c.coolDownLost("n", a) // and offline
 	if !c.peekLiveLocked("n").cooldown.IsZero() {
 		t.Fatal("a node on a new connection was cooled down")
@@ -121,7 +121,7 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	c := chatController(t)
 	clearRestartsAndUpdates(c)
 	now := time.Now()
-	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
+	c.liveLocked("n").conn = &nodeConn{since: now.Add(-time.Hour)}
 	if ids := c.workerNodes(); len(ids) != 1 {
 		t.Fatalf("before: %v", ids)
 	}
@@ -129,7 +129,7 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	if ids := c.workerNodes(); len(ids) != 0 {
 		t.Fatalf("restarting node offered work: %v", ids)
 	}
-	delete(c.conns, "n")                // it went away to restart,
+	c.peekLiveLocked("n").conn = nil    // it went away to restart,
 	c.liveLocked("n").hb = &Heartbeat{} // after a last heartbeat with its model stopped
 	if !c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a restarting node is not waited for")
@@ -143,7 +143,7 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	c.liveLocked("n").update = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: now}
 	c.mu.Lock()
 	r := c.restartingLocked("n", now)
-	c.conns["n"] = &nodeConn{since: now.Add(time.Second)} // back (an update that failed and went back keeps "restarting")
+	c.liveLocked("n").conn = &nodeConn{since: now.Add(time.Second)} // back (an update that failed and went back keeps "restarting")
 	back := c.restartingLocked("n", now.Add(2*time.Second))
 	c.mu.Unlock()
 	if !r || back {
@@ -180,7 +180,7 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 	c.mu.Lock()
 	c.liveLocked("n").restarts = time.Now() // Restart pressed on the Nodes page;
 	c.liveLocked("n").hb = &Heartbeat{}     // the node stopped its model
-	delete(c.conns, "n")                    // and went away to restart
+	c.peekLiveLocked("n").conn = nil        // and went away to restart
 	c.mu.Unlock()
 	time.Sleep(time.Second) // past the grace: the answer is cut off and waits
 	select {
@@ -232,7 +232,7 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	c := chatController(t)
 	clearRestartsAndUpdates(c)
 	now := time.Now()
-	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
+	c.liveLocked("n").conn = &nodeConn{since: now.Add(-time.Hour)}
 	c.liveLocked("n").restarts = now.Add(-restartNeverCame - time.Second)
 	if ids := c.workerNodes(); len(ids) != 1 {
 		t.Fatalf("a node whose restart never came is still left out: %v", ids)
@@ -240,11 +240,11 @@ func TestChaosReviewFollowUps(t *testing.T) {
 
 	c.peekLiveLocked("n").restarts = time.Time{}
 	c.liveLocked("n").hb = &Heartbeat{} // connected again, model not loaded back yet
-	c.conns["n"] = &nodeConn{since: now}
+	c.liveLocked("n").conn = &nodeConn{since: now}
 	if !c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a node loading its model back after a reconnect is not waited for")
 	}
-	c.conns["n"] = &nodeConn{since: now.Add(-modelBackWait - time.Second)}
+	c.liveLocked("n").conn = &nodeConn{since: now.Add(-modelBackWait - time.Second)}
 	if c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a node with no model is waited for long after it connected")
 	}

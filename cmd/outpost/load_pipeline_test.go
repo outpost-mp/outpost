@@ -28,7 +28,7 @@ func recordingNode(t *testing.T, c *Controller, id string) func() []string {
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn, addr: "127.0.0.1:1"}
+		c.liveLocked(id).conn = &nodeConn{conn: conn, addr: "127.0.0.1:1"}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -56,7 +56,7 @@ func recordingNode(t *testing.T, c *Controller, id string) func() []string {
 	waitUntil(t, "the node's connection", func() bool { // the real one, not a stand-in the test put there before
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.conns[id] != nil && c.conns[id].conn != nil
+		return c.peekLiveLocked(id).conn != nil && c.peekLiveLocked(id).conn.conn != nil
 	})
 	return func() []string {
 		mu.Lock()
@@ -81,7 +81,7 @@ func loadTestController(t *testing.T) *Controller {
 	c.models["m"] = &ModelRec{Name: "m", Status: "ready"}
 	for _, id := range []string{"a", "b", "h"} {
 		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{Peer: &PeerInfo{Stream: true, Fingerprint: "ab", Port: 1}}}
-		c.conns[id] = &nodeConn{}
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	return c
 }
@@ -196,7 +196,7 @@ func TestExecNodesSkipConfiguredHelper(t *testing.T) {
 		"main":   {ID: "main", ExecEnabled: true, Pool: []string{"helper"}, Sandbox: "strict"},
 		"helper": {ID: "helper", ExecEnabled: true},
 	}
-	c.conns = map[string]*nodeConn{"main": {}, "helper": {}}
+	setConns(c, map[string]*nodeConn{"main": {}, "helper": {}})
 	setHB(c, map[string]*Heartbeat{"main": {}}) // the helper has not reported RPCEndpoint yet
 	c.settings.Sandbox = "basic"
 	got, pooled := c.execNodesSplit()
@@ -315,7 +315,7 @@ func TestNodeRemovalClearsOpFinal(t *testing.T) {
 	c := loadTestController(t)
 	clearOps(c)
 	c.mu.Lock()
-	delete(c.conns, "b") // no live connection: handleNodeDelete would close it later
+	c.peekLiveLocked("b").conn = nil // no live connection: handleNodeDelete would close it later
 	c.mu.Unlock()
 	c.setNodeOp("b", OpStatus{Op: "runtime", Target: "v", State: "done"})
 	c.mu.Lock()

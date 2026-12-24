@@ -46,7 +46,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	}
 	recommended := map[string]LoadOption{}
 	for id := range c.nodes {
-		if c.conns[id] == nil {
+		if c.peekLiveLocked(id).conn == nil {
 			continue
 		}
 		if opts, _ := c.loadOptionsFor(id, 1); len(opts) > 0 && opts[0].Rank == 1 {
@@ -406,7 +406,7 @@ func (c *Controller) pickReleaseNode(m *ModelRec, want string) (id string, pushN
 	var best string
 	var bestFree uint64
 	for nid, n := range c.nodes {
-		if c.conns[nid] == nil || n.Hello == nil || (want != "" && nid != want) {
+		if c.peekLiveLocked(nid).conn == nil || n.Hello == nil || (want != "" && nid != want) {
 			continue
 		}
 		for _, h := range n.Hello.Models {
@@ -461,7 +461,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	nodeName := id
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
 		nodeName = n.Hello.Hostname

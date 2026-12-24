@@ -376,7 +376,7 @@ func TestUploadReadyOnLastChunk(t *testing.T) {
 func TestWaitEndsOnPausedDownload(t *testing.T) {
 	c := chatController(t)
 	clearOps(c)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.setNodeOp("n", OpStatus{Op: "model.fetch", Target: "m", State: "downloading"})
 	go func() {
 		time.Sleep(100 * time.Millisecond)

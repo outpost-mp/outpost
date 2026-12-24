@@ -12,7 +12,7 @@ import (
 func poolTestController(t *testing.T) *Controller {
 	t.Helper()
 	return &Controller{
-		dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
+		dataDir: t.TempDir(), nodes: map[string]*NodeRec{},
 		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{},
 	}
 }
@@ -55,7 +55,7 @@ func TestPoolingGatesLoadModel(t *testing.T) {
 	c.models["m"] = &ModelRec{Name: "m", Status: "ready"}
 	c.nodes["a"] = &NodeRec{ID: "a"}
 	c.nodes["b"] = &NodeRec{ID: "b"}
-	c.conns["a"], c.conns["b"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("a").conn, c.liveLocked("b").conn = &nodeConn{}, &nodeConn{}
 	req := httptest.NewRequest("POST", "/api/nodes/a/model/load", bytes.NewBufferString(`{"name":"m","pool":["b"]}`))
 	req.SetPathValue("id", "a")
 	w := httptest.NewRecorder()

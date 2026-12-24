@@ -27,12 +27,12 @@ func TestPickPeers(t *testing.T) {
 			"nomodel": peerNode("other"), "offline": peerNode("m"), "bad": peerNode("m"),
 			"nopeer": {Hello: &Hello{Models: []ModelInfo{{Name: "m"}}}},
 		},
-		conns:     map[string]*nodeConn{},
+
 		pipelines: map[string]*pipeline{},
 		lives:     map[string]*nodeLive{"bad": {peerBad: time.Now().Add(time.Hour)}},
 	}
 	for _, id := range []string{"self", "idle", "busy", "nomodel", "bad", "nopeer"} {
-		c.conns[id] = &nodeConn{addr: "192.0.2.5:5555"}
+		c.liveLocked(id).conn = &nodeConn{addr: "192.0.2.5:5555"}
 	}
 	c.pipelines["busy"] = &pipeline{}
 	got := c.pickPeers("self", "m")
@@ -70,7 +70,7 @@ func TestCopyFromPeersNeedsHashes(t *testing.T) {
 		markers++
 		// Messages arrive in order: once the marker is seen, every earlier one was counted.
 		c.mu.Lock()
-		pc := c.conns["b"]
+		pc := c.peekLiveLocked("b").conn
 		c.mu.Unlock()
 		if err := pc.send("test.marker", struct{}{}); err != nil {
 			t.Fatal(err)

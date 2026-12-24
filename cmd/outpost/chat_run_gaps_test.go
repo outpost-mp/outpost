@@ -61,7 +61,7 @@ func execNodeRig(t *testing.T, c *Controller, id string, answer func(JobDispatch
 	}
 	ws.SetReadLimit(64 << 20)
 	c.mu.Lock()
-	c.conns[id] = &nodeConn{conn: <-conns}
+	c.liveLocked(id).conn = &nodeConn{conn: <-conns}
 	c.mu.Unlock()
 	go func() {
 		for {
@@ -103,7 +103,7 @@ func runCtl(t *testing.T) (*Controller, *Chat) {
 	t.Helper()
 	c := chatController(t)
 	delete(c.nodes, "n")
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	c.users = []*User{{ID: adminID, Role: roleAdmin}, {ID: "u1", Role: roleUser}}
 	py := []ToolInfo{{Name: "python", Cmd: "python3", Path: "/opt/python3"}, {Name: "go", Cmd: "go"}}
 	c.nodes["lin"] = &NodeRec{ID: "lin", Name: "lin", ExecEnabled: true, Hello: &Hello{OS: "linux", Shell: shellSh, Tools: append(slices.Clone(py), ToolInfo{Name: "uv"}), SandboxLayers: []string{"landlock v4"}}}
@@ -304,7 +304,7 @@ func TestFilesAProgramCanOpen(t *testing.T) {
 		t.Errorf("told of %v", r.names)
 	}
 	tool, _ := r.tool()
-	c.conns["lin"] = &nodeConn{}
+	c.liveLocked("lin").conn = &nodeConn{}
 	if tool, _ = r.tool(); !strings.Contains(tool.Description, "Languages available now: go, python, sh.") || !strings.Contains(tool.Description, "attached files are at: files/my_plan.docx, files/my_plan.docx.txt, files/t.csv, files/n.txt") || strings.Contains(tool.Description, "openpyxl") {
 		t.Errorf("%s", tool.Description)
 	}

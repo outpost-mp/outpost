@@ -85,7 +85,7 @@ func (c *Controller) startEverything() (nodes int, controller bool, canary strin
 	}
 	var ids []string
 	for id, n := range c.nodes {
-		if c.conns[id] != nil && c.updateCandidateLocked(n) != nil {
+		if c.peekLiveLocked(id).conn != nil && c.updateCandidateLocked(n) != nil {
 			ids = append(ids, id)
 		}
 	}

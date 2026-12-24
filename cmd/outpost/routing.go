@@ -471,7 +471,10 @@ func (c *Controller) benchLoop() {
 	for range time.Tick(20 * time.Second) {
 		var todo []string
 		c.mu.Lock()
-		for id := range c.conns {
+		for id, lv := range c.lives {
+			if lv.conn == nil {
+				continue
+			}
 			hb := c.peekLiveLocked(id).hb
 			if hb == nil || hb.LoadedModel == "" {
 				continue
@@ -500,7 +503,7 @@ func (c *Controller) benchLoop() {
 func (c *Controller) benchBlockedLocked(id string) string {
 	hb := c.peekLiveLocked(id).hb
 	switch {
-	case c.conns[id] == nil || hb == nil:
+	case c.peekLiveLocked(id).conn == nil || hb == nil:
 		return "the node is offline"
 	case hb.Paused:
 		return "the node is paused"
@@ -636,7 +639,7 @@ func (c *Controller) handleBenchmarkNode(w http.ResponseWriter, r *http.Request)
 // handleGPURecheck makes a node forget its GPU speed check; it runs again on the next load.
 func (c *Controller) handleGPURecheck(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	nc := c.conns[r.PathValue("id")]
+	nc := c.peekLiveLocked(r.PathValue("id")).conn
 	c.mu.Unlock()
 	if nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})

@@ -614,7 +614,7 @@ func (c *Controller) findOnlineNode(name string) (string, string) {
 	var all []cand
 	c.mu.Lock()
 	for id, n := range c.nodes {
-		if c.conns[id] != nil {
+		if c.peekLiveLocked(id).conn != nil {
 			all = append(all, cand{id, displayName(n)})
 		}
 	}
@@ -708,7 +708,7 @@ func (c *Controller) listReadyModels() string {
 		if hb == nil {
 			continue
 		}
-		if hb != nil && hb.LoadedModel != "" && c.conns[id] != nil {
+		if hb != nil && hb.LoadedModel != "" && c.peekLiveLocked(id).conn != nil {
 			if n := c.nodes[id]; n != nil {
 				on[hb.LoadedModel] = append(on[hb.LoadedModel], displayName(n))
 			}

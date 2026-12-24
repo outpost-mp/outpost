@@ -118,7 +118,7 @@ func TestFirstNodeThatDoesNotComeBackHoldsTheVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.mu.Lock()
-		c.peekLiveLocked("a").update.State, c.peekLiveLocked("a").update.Error = state, "1 job still running; try again when the node is idle"
+		c.liveLocked("a").update.State, c.liveLocked("a").update.Error = state, "1 job still running; try again when the node is idle"
 		c.mu.Unlock()
 		if r := waitRollout(t, c); r.State != "failed" {
 			t.Fatalf("rollout %+v", r)

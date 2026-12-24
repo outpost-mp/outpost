@@ -64,7 +64,7 @@ type netUnlocked struct {
 func (c *Controller) netUnlockedLocked() (online int, cant []netUnlocked) {
 	cant = []netUnlocked{}
 	for id, n := range c.nodes {
-		if c.conns[id] == nil {
+		if c.peekLiveLocked(id).conn == nil {
 			continue
 		}
 		online++

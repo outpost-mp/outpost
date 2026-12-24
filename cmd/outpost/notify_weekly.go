@@ -28,7 +28,7 @@ func (c *Controller) weeklyText(now time.Time) string {
 	names := map[string]string{}
 	for id, n := range c.nodes {
 		names[id] = displayName(n)
-		if _, ok := c.conns[id]; !ok {
+		if ok := c.peekLiveLocked(id).conn != nil; !ok {
 			offline = append(offline, displayName(n))
 		}
 	}

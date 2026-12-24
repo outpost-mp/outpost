@@ -233,8 +233,8 @@ func TestMCPProgramFlow(t *testing.T) {
 	m.api(t, "POST", "/api/connectors/"+id, map[string]any{"env": map[string]string{"PATH": "/x"}}, 400, nil)
 	// Failing right after the start must not leave a copy that is begun twice, and a removed node ends its runs.
 	m.mu.Lock()
-	nc := m.conns["box"]
-	delete(m.conns, "box") // as the removal of a node or the offline check does, before the link is closed
+	nc := m.peekLiveLocked("box").conn
+	m.peekLiveLocked("box").conn = nil // as the removal of a node or the offline check does, before the link is closed
 	m.mu.Unlock()
 	nc.conn.CloseNow()
 	m.until(t, "no run outlives its link", func() bool { m.mcp.mu.Lock(); defer m.mcp.mu.Unlock(); return len(m.mcp.runs) == 0 })

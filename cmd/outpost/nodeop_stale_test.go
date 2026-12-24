@@ -18,7 +18,7 @@ import (
 // the same operation as its own: starting the operation clears the old result.
 func TestWaitNodeOpIgnoresEarlierRun(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	clearOps(c)
 	c.setNodeOp("n", OpStatus{Op: "runtime", Target: "linux-x64", State: "done"})
 	c.setNodeOp("n", OpStatus{Op: "model.load", Target: "m", State: "ready"}) // another operation since

@@ -116,7 +116,7 @@ func fakeTranscribeNode(t *testing.T, c *Controller, id string, specs *[]Transcr
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -153,7 +153,7 @@ func fakeTranscribeNode(t *testing.T, c *Controller, id string, specs *[]Transcr
 	}()
 	for i := 0; i < 100; i++ {
 		c.mu.Lock()
-		ok := c.conns[id] != nil
+		ok := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if ok {
 			return

@@ -156,7 +156,7 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	nc := c.conns[fm.Node]
+	nc := c.peekLiveLocked(fm.Node).conn
 	c.mu.Unlock()
 	if nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})

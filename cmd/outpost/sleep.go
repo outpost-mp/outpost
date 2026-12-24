@@ -62,7 +62,7 @@ func sleepAfterOf(n *NodeRec) time.Duration {
 // asleepLocked reports a node that is asleep on purpose and has not failed a wake.
 func (c *Controller) asleepLocked(id string) bool {
 	n := c.nodes[id]
-	return n != nil && n.AsleepSince != nil && !n.WakeFailed && c.conns[id] == nil
+	return n != nil && n.AsleepSince != nil && !n.WakeFailed && c.peekLiveLocked(id).conn == nil
 }
 
 // sleepRefusalLocked is why the node may not sleep right now ("" = it may).
@@ -132,7 +132,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 	fills := func(node string, cfg RoleCfg, need string) bool {
 		hb := c.peekLiveLocked(node).hb
-		if c.conns[node] == nil || hb == nil || hb.LoadedModel == "" {
+		if c.peekLiveLocked(node).conn == nil || hb == nil || hb.LoadedModel == "" {
 			return false
 		}
 		ok, _ := c.roleServesLocked(cfg, need, hb.LoadedModel) // a loaded fallback fills the role too
@@ -144,7 +144,10 @@ func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 			continue
 		}
 		others := false
-		for other := range c.conns {
+		for other, lv := range c.lives {
+			if lv.conn == nil {
+				continue
+			}
 			if other != id && fills(other, cfg, need) {
 				others = true
 				break
@@ -167,7 +170,10 @@ func (c *Controller) onlyExecNodeLocked(id string) bool {
 		return false
 	}
 	now := time.Now()
-	for other := range c.conns {
+	for other, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		o := c.nodes[other]
 		if other == id || o == nil || !o.ExecEnabled {
 			continue
@@ -182,13 +188,13 @@ func (c *Controller) onlyExecNodeLocked(id string) bool {
 }
 
 // sleepRequestLocked answers a node that asks to sleep. On yes the node is
-// marked asleep and taken out of c.conns before c.mu is released, so nothing
+// marked asleep and taken offline (its record's conn cleared) before c.mu is released, so nothing
 // can be dispatched to it between the check and its suspend; its socket stays
 // open a little longer only so the answer (and the node's last heartbeat)
 // can pass.
 func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) {
 	n := c.nodes[id]
-	if n == nil || nc == nil || c.conns[id] != nc {
+	if n == nil || nc == nil || c.peekLiveLocked(id).conn != nc {
 		return
 	}
 	if why := c.sleepRefusalLocked(n, now); why != "" {
@@ -197,7 +203,7 @@ func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) 
 	}
 	n.AsleepSince, n.WakeFailed = &now, false
 	c.recordNodeEvent(id, "sleep", "Went to sleep (idle)", "")
-	delete(c.conns, id)
+	c.peekLiveLocked(id).conn = nil
 	c.peekLiveLocked(id).woken = time.Time{}
 	c.peekLiveLocked(id).wakeTry = time.Time{}
 	n.LastSeenAt = &now
@@ -232,7 +238,7 @@ func (c *Controller) nodeAwakeLocked(n *NodeRec, now time.Time) {
 // before a fresh try.
 func (c *Controller) wakeTryLocked(id string, now time.Time) {
 	n := c.nodes[id]
-	if n == nil || n.AsleepSince == nil || c.conns[id] != nil {
+	if n == nil || n.AsleepSince == nil || c.peekLiveLocked(id).conn != nil {
 		return
 	}
 	if c.peekLiveLocked(id).wakeTry.IsZero() {
@@ -254,7 +260,7 @@ func (c *Controller) sweepSleepLocked(now time.Time) {
 			continue
 		}
 		n := c.nodes[id]
-		if n == nil || c.conns[id] != nil || n.AsleepSince == nil {
+		if n == nil || c.peekLiveLocked(id).conn != nil || n.AsleepSince == nil {
 			lv.wakeTry = time.Time{}
 			continue
 		}
@@ -375,7 +381,10 @@ func (c *Controller) wakeForTyping(pref string) {
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
 	c.mu.Lock()
 	served := false
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		hb := c.peekLiveLocked(id).hb
 		if hb == nil || hb.Paused || hb.LoadedModel == "" {
 			continue

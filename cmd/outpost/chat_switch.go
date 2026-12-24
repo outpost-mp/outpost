@@ -307,7 +307,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 		why = "no online node can load a model for this"
 	}
 	for id, n := range c.nodes {
-		if (!n.chatSwitchOn() && !ignoreOptIn) || c.conns[id] == nil || n.Hello == nil {
+		if (!n.chatSwitchOn() && !ignoreOptIn) || c.peekLiveLocked(id).conn == nil || n.Hello == nil {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
@@ -749,12 +749,12 @@ func (c *Controller) setChatSwitch(id string) {
 	var send []*nodeConn
 	var settings []NodeSettings
 	for nid, n := range c.nodes {
-		if (id != "" && nid != id) || (id == "" && c.conns[nid] == nil) {
+		if (id != "" && nid != id) || (id == "" && c.peekLiveLocked(nid).conn == nil) {
 			continue
 		}
 		t := true
 		n.ChatSwitch = &t
-		if nc := c.conns[nid]; nc != nil {
+		if nc := c.peekLiveLocked(nid).conn; nc != nil {
 			send = append(send, nc)
 			settings = append(settings, c.nodeSettingsLocked(n))
 		}
@@ -833,7 +833,7 @@ func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) erro
 	for _, r := range plan.Removals {
 		c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "removing"})
 		c.mu.Lock()
-		nc := c.conns[plan.Node]
+		nc := c.peekLiveLocked(plan.Node).conn
 		c.mu.Unlock()
 		if nc == nil {
 			return errors.New(msgNodeOffline)
@@ -919,7 +919,7 @@ func (c *Controller) anySwitchNode() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, n := range c.nodes {
-		if n.chatSwitchOn() && c.conns[id] != nil {
+		if n.chatSwitchOn() && c.peekLiveLocked(id).conn != nil {
 			return true
 		}
 	}

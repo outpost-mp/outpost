@@ -26,7 +26,7 @@ func copyRig(t *testing.T) (*Controller, *atomic.Int32) {
 func addNode(c *Controller, id, loaded string) {
 	h := *c.nodes["n"].Hello
 	c.nodes[id] = &NodeRec{ID: id, Name: id, Hello: &h}
-	c.conns[id] = c.conns["n"]
+	c.liveLocked(id).conn = c.peekLiveLocked("n").conn
 	c.liveLocked(id).hb = &Heartbeat{LoadedModel: loaded, InferenceRdy: loaded != ""}
 }
 
@@ -114,7 +114,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 	const other = "qwen2.5-coder-7b-q4km"
 	idle := func(c *Controller) { // n2's own model was stopped for idleness
 		libModel(c, other, false)
-		c.peekLiveLocked("n2").hb.LoadedModel, c.peekLiveLocked("n2").hb.InferenceRdy, c.peekLiveLocked("n2").hb.IdleUnloaded = other, true, true
+		c.liveLocked("n2").hb.LoadedModel, c.liveLocked("n2").hb.InferenceRdy, c.liveLocked("n2").hb.IdleUnloaded = other, true, true
 	}
 	both := func(c *Controller) { idle(c); addNode(c, "n3", other) } // and n3 has that model too
 	for name, tc := range map[string]struct {
@@ -138,14 +138,14 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			setPlacing(c, map[string]*placing{"x": {model: byNameModel, done: make(chan struct{})}})
 		}, "", 0},
 		"manual":    {func(c *Controller) { c.nodes["n2"].setModelControl("manual") }, "", 0},
-		"offline":   {func(c *Controller) { delete(c.conns, "n2") }, "", 0},
+		"offline":   {func(c *Controller) { c.peekLiveLocked("n2").conn = nil }, "", 0},
 		"paused":    {func(c *Controller) { c.peekLiveLocked("n2").hb.Paused = true }, "", 0},
 		"busy":      {func(c *Controller) { c.liveLocked("n2").reserved = 1 }, "", 0},
 		"claimed":   {func(c *Controller) { setPlacing(c, map[string]*placing{"n2": {model: "x"}}) }, "", 0},
 		"in a pool": {func(c *Controller) { c.nodes["n"].Pool = []string{"n2"} }, "", 0},
 		"loading its model back": {func(c *Controller) {
 			c.nodes["n2"].LoadPrefs = &ModelLoad{Name: other}
-			c.conns["n2"] = &nodeConn{since: time.Now()}
+			c.liveLocked("n2").conn = &nodeConn{since: time.Now()}
 		}, "", 0},
 		"too little memory":            {func(c *Controller) { c.nodes["n2"].Hello.RAMBytes = 1 * tgb }, "", 0},
 		"memory in use":                {func(c *Controller) { c.peekLiveLocked("n2").hb.RAMUsedBytes = 126 * tgb }, "", 0},
@@ -155,13 +155,13 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		"it has the only copy":         {idle, "", 0},
 		"its idle model is elsewhere":  {both, "n2", 0},
 		"the other holder is changing": {func(c *Controller) { both(c); setPlacing(c, map[string]*placing{"n3": {model: "x"}}) }, "", 0},
-		"the other holder is offline":  {func(c *Controller) { both(c); delete(c.conns, "n3") }, "", 0},
+		"the other holder is offline":  {func(c *Controller) { both(c); c.peekLiveLocked("n3").conn = nil }, "", 0},
 		"a chat is waking its model":   {func(c *Controller) { both(c); c.liveLocked("n2").warmed = time.Now() }, "", 0},
 		"a holder is restarting": {func(c *Controller) {
 			addNode(c, "n3", "")
 			c.nodes["n3"].LoadPrefs = &ModelLoad{Name: byNameModel}
 			c.liveLocked("n3").restarts = time.Now()
-			delete(c.conns, "n3")
+			c.peekLiveLocked("n3").conn = nil
 		}, "", 0},
 		"it changed models just now": {func(c *Controller) { both(c); c.chatSw.noteSwitch("n2") }, "", 0},
 		"an empty node goes first":   {func(c *Controller) { both(c); addNode(c, "n4", "") }, "n4", 0},
@@ -175,7 +175,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			addNode(c, "n3", byNameModel)
 			c.nodes["n3"].AsleepSince = &at
 			c.nodes["n3"].Hello.MACs = []string{"02:00:00:00:00:01"}
-			delete(c.conns, "n3")
+			c.peekLiveLocked("n3").conn = nil
 			c.liveLocked("n3").woken = at
 			c.liveLocked("n3").wakeTry = at.Add(-copyWakeWait)
 		}, "n2", 0},
@@ -184,7 +184,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			addNode(c, "n3", byNameModel)
 			c.nodes["n3"].AsleepSince = &at
 			c.nodes["n3"].Hello.MACs = []string{"02:00:00:00:00:01"}
-			delete(c.conns, "n3")
+			c.peekLiveLocked("n3").conn = nil
 		}, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {

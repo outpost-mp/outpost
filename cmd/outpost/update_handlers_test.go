@@ -39,7 +39,7 @@ func TestStartNodeUpdateRefusals(t *testing.T) {
 	if err := c.startNodeUpdate("n"); err == nil || !strings.Contains(err.Error(), "offline") {
 		t.Fatalf("offline node: %v", err)
 	}
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].Hello = &Hello{OS: "linux", Arch: "amd64", AgentVersion: "1.0.0"}
 	if err := c.startNodeUpdate("n"); err == nil || !strings.Contains(err.Error(), "no newer release") {
 		t.Fatalf("no release uploaded: %v", err)

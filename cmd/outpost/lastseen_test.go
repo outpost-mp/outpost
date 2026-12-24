@@ -9,8 +9,7 @@ import (
 // A node that disconnected keeps its last-seen time through a controller restart.
 func TestLastSeenSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"n1": {ID: "n1"}, "n2": {ID: "n2"}},
-		conns: map[string]*nodeConn{}}
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"n1": {ID: "n1"}, "n2": {ID: "n2"}}}
 	seen := time.Now().Add(-time.Hour).Truncate(time.Second)
 
 	c.mu.Lock()
@@ -45,15 +44,18 @@ func TestLastSeenSurvivesRestart(t *testing.T) {
 // node list again for every node in turn, day and night.
 func TestLastSeenTimesAreSavedTogether(t *testing.T) {
 	now := time.Now()
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, jobs: map[string]*JobRec{}}
 	for i := range 10 {
 		id, at := fmt.Sprint("n", i), now.Add(-time.Duration(i)*30*time.Second)
-		c.nodes[id], c.conns[id] = &NodeRec{ID: id, LastSeenAt: &at}, &nodeConn{}
+		c.nodes[id], c.liveLocked(id).conn = &NodeRec{ID: id, LastSeenAt: &at}, &nodeConn{}
 	}
 	saves, last := 0, *c.nodes["n0"].LastSeenAt
 	for s := 0; s < 3600; s += 5 {
 		at := now.Add(time.Duration(s) * time.Second)
-		for id := range c.conns {
+		for id, lv := range c.lives {
+			if lv.conn == nil {
+				continue
+			}
 			c.liveLocked(id).lastSeen = at
 		}
 		c.sweepOnce(at)

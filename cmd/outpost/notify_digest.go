@@ -23,7 +23,7 @@ func (c *Controller) digestText(since time.Time) string {
 	}
 	var offline []string
 	for id, n := range c.nodes {
-		if _, ok := c.conns[id]; !ok {
+		if ok := c.peekLiveLocked(id).conn != nil; !ok {
 			offline = append(offline, displayName(n))
 		}
 	}

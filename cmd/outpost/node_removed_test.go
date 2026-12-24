@@ -29,7 +29,7 @@ func deleteNode(t *testing.T, c *Controller, id string) {
 func TestNodeRemovedBeforeItsHelloIsNotRegistered(t *testing.T) {
 	c := loadTestController(t)
 	c.mu.Lock()
-	delete(c.conns, "b")
+	c.peekLiveLocked("b").conn = nil
 	c.nodes["b"].KeyHash = hashSecret("node", "key-b")
 	clearLastSeen(c)
 	c.mu.Unlock()
@@ -61,7 +61,7 @@ func TestNodeRemovedBeforeItsHelloIsNotRegistered(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conns["b"] != nil {
+	if c.peekLiveLocked("b").conn != nil {
 		t.Error("a removed node was registered as connected")
 	}
 	if ok := !c.peekLiveLocked("b").lastSeen.IsZero(); ok {

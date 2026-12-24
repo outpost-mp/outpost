@@ -10,10 +10,10 @@ func TestWarmTarget(t *testing.T) {
 	// Two nodes: "a" answers now, "b" unloaded its model for idleness.
 	c.nodes["a"] = &NodeRec{ID: "a", Name: "a"}
 	c.nodes["b"] = &NodeRec{ID: "b", Name: "b"}
-	c.conns["a"], c.conns["b"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("a").conn, c.liveLocked("b").conn = &nodeConn{}, &nodeConn{}
 	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
 	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "m2", InferenceRdy: true, IdleUnloaded: true}
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	c.peekLiveLocked("n").hb = nil
 
 	if got := c.warmTarget("auto", ""); got != "" {

@@ -27,7 +27,11 @@ func cacheScopeOf(ctx context.Context) string {
 func (c *Controller) closeCacheScope(scope string) {
 	c.mu.Lock()
 	var conns []*nodeConn
-	for id, nc := range c.conns {
+	for id, lv := range c.lives {
+		nc := lv.conn
+		if nc == nil {
+			continue
+		}
 		if n := c.nodes[id]; n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, "cache.scope") {
 			conns = append(conns, nc)
 		}
@@ -42,7 +46,7 @@ func (c *Controller) closeCacheScope(scope string) {
 func (c *Controller) handleClearPackageStore(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
-	n, nc := c.nodes[id], c.conns[id]
+	n, nc := c.nodes[id], c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if n == nil || nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})

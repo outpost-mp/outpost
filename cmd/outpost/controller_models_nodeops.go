@@ -254,7 +254,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	m := c.models[req.Name]
 	n := c.nodes[id]
-	online := c.conns[id] != nil
+	online := c.peekLiveLocked(id).conn != nil
 	busy := c.pipelines[id] != nil
 	gpuN := 0
 	if n != nil && n.Hello != nil {
@@ -347,7 +347,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case c.models[req.Name] == nil || c.models[req.Name].Status != "ready":
 		refused = "that model is not ready in the library yet: check its download on the Models page"
-	case c.nodes[id] == nil || c.conns[id] == nil:
+	case c.nodes[id] == nil || c.peekLiveLocked(id).conn == nil:
 		refused = msgNodeOffline
 	case c.pipelines[id] != nil:
 		refused = "this node is already setting up a model: wait until it has finished, then try again"
@@ -403,7 +403,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	c.mu.Lock()
 	n := c.nodes[id]
 	m := c.models[ml.Name]
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	attached := c.attachedLocked(id)
 	c.mu.Unlock()
 	if attached {
@@ -637,7 +637,7 @@ func totalBytes(fs []ModelFile) int64 {
 
 func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any) {
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})

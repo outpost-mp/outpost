@@ -140,7 +140,7 @@ func TestCutTailCapsVersions(t *testing.T) {
 // restart note.
 func TestRegenerateThenRestartKeepsTheOldAnswer(t *testing.T) {
 	c := chatController(t)
-	c.conns = map[string]*nodeConn{} // no node answers: the chat stays busy
+	setConns(c, nil) // no node answers: the chat stays busy
 	setHB(c, map[string]*Heartbeat{})
 	ch := &Chat{ID: "chat_r", Title: "t", dir: c.chatsDir(), Messages: []ChatMsg{
 		{ID: "u1", Role: "user", Text: "question"}, {ID: "a1", Role: "assistant", Text: "the old answer"}}}

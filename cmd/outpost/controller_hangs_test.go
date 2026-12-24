@@ -31,7 +31,7 @@ func quietNode(t *testing.T, c *Controller, id string) <-chan string {
 		}
 		defer conn.CloseNow()
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.liveLocked(id).lastSeen = time.Now()
 		c.mu.Unlock()
 		holdConn(conn)
@@ -61,7 +61,7 @@ func quietNode(t *testing.T, c *Controller, id string) <-chan string {
 	waitUntil(t, "the quiet node to connect", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.conns[id] != nil
+		return c.peekLiveLocked(id).conn != nil
 	})
 	return got
 }
@@ -129,7 +129,7 @@ func TestJobTheNodeNeverReportsIsGivenUp(t *testing.T) {
 	}
 	c.mu.Lock()
 	status, waiting := job.Status, len(c.waiters)
-	_, online := c.conns["n"]
+	online := c.peekLiveLocked("n").conn != nil
 	c.mu.Unlock()
 	if status != "lost" || waiting != 0 || !online {
 		t.Errorf("job %q, %d waiting, node connected %v; want lost, 0, true", status, waiting, online)

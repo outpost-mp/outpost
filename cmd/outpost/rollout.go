@@ -377,7 +377,7 @@ func (c *Controller) waitCanaryBack(id, version string) (tried bool, err error) 
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
 		n := c.nodes[id]
-		online := c.conns[id] != nil
+		online := c.peekLiveLocked(id).conn != nil
 		u := c.peekLiveLocked(id).update
 		ver, failed, failMsg := "", false, "" // read under the lock: a reconnect replaces Hello and the update status
 		if n != nil && n.Hello != nil {
@@ -486,7 +486,7 @@ func (c *Controller) checkCanaryExec(id string) error {
 func (c *Controller) rollBackCanary(id, version string) string {
 	c.mu.Lock()
 	n := c.nodes[id]
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	to := ""
 	if n != nil && n.Hello != nil {
 		to = n.Hello.RollbackTo

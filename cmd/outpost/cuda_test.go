@@ -154,7 +154,7 @@ func TestCUDAFallbackKeepsTheRequestedBuild(t *testing.T) {
 		URL    string `json:"browser_download_url"`
 		Digest string `json:"digest"`
 	}{Name: "llama-b300-bin-win-vulkan-x64.zip", Size: 10, URL: gone.URL + "/download/b300-vulkan.zip"})
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, conns: map[string]*nodeConn{"a": {}},
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, lives: withConns(nil, map[string]*nodeConn{"a": {}}),
 		runtimes: map[string]*RuntimeRec{vk: {Build: "b200", Variant: vk}},
 		rtCache: &runtimeCache{releases: []ghRelease{newer}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
 			locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}}

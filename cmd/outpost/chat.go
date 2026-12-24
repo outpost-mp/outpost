@@ -1093,7 +1093,7 @@ const notAnsweredAgain = "It was not answered again on its own: this answer had 
 func (c *Controller) nodeConnOf(node string) *nodeConn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conns[node]
+	return c.peekLiveLocked(node).conn
 }
 
 // coolDownLost keeps other chats off a node that could not finish an answer
@@ -1460,7 +1460,7 @@ func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
 	if c.restartingLocked(id, now) {
 		return n.LoadPrefs.Name
 	}
-	if nc := c.conns[id]; nc != nil && now.Sub(nc.since) < modelBackWait {
+	if nc := c.peekLiveLocked(id).conn; nc != nil && now.Sub(nc.since) < modelBackWait {
 		return n.LoadPrefs.Name
 	}
 	return ""
@@ -1518,7 +1518,7 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 		if hb == nil || hb.Paused || (hb.LoadedModel == "" && !restarting) {
 			continue
 		}
-		if _, online := c.conns[id]; !online && !restarting {
+		if online := c.peekLiveLocked(id).conn != nil; !online && !restarting {
 			continue
 		}
 		if pref != "" && pref != "auto" && id != pref {

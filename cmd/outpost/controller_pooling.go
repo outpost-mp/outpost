@@ -64,7 +64,7 @@ func (c *Controller) disablePooling() {
 			}
 			n.Pool, n.LoadPrefs = nil, nil
 		}
-		if nc := c.conns[id]; nc != nil {
+		if nc := c.peekLiveLocked(id).conn; nc != nil {
 			todo = append(todo, target{nc, pooled})
 		}
 	}

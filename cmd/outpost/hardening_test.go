@@ -284,7 +284,7 @@ func TestSetTLSCertificate(t *testing.T) {
 	}
 	c.cert, c.fingerprint = cert, fp
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1"}}
-	c.conns = map[string]*nodeConn{}
+	setConns(c, nil)
 
 	other := t.TempDir()
 	_, fp2, _ := loadOrCreateCert(other)
@@ -331,7 +331,7 @@ func TestSetTLSCertificateSaveFailureKeepsOld(t *testing.T) {
 	}
 	c.cert, c.fingerprint = cert, fp
 	c.nodes = map[string]*NodeRec{}
-	c.conns = map[string]*nodeConn{}
+	setConns(c, nil)
 	oldCrt, _ := os.ReadFile(filepath.Join(c.dataDir, "tls.crt"))
 
 	// Make the key path unwritable in a way that also holds for root: a non-empty folder.

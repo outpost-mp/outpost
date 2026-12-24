@@ -597,11 +597,11 @@ func (c *Controller) autoInstall() {
 	proven, own := false, c.releases[thisPlatform()]
 	for id, n := range c.nodes {
 		same := n.Hello != nil && platformKey(n.Hello.OS, n.Hello.Arch) == thisPlatform()
-		if rel := c.updateCandidateLocked(n); rel != nil && c.conns[id] != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) {
+		if rel := c.updateCandidateLocked(n); rel != nil && c.peekLiveLocked(id).conn != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) {
 			ids = append(ids, id)
 			sameSystem = sameSystem || same
 		}
-		proven = proven || same && !n.Local && c.conns[id] != nil && own != nil && n.Hello.AgentVersion == own.Version
+		proven = proven || same && !n.Local && c.peekLiveLocked(id).conn != nil && own != nil && n.Hello.AgentVersion == own.Version
 	}
 	c.mu.Unlock()
 	sort.Strings(ids)

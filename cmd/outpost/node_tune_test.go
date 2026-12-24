@@ -188,13 +188,13 @@ func TestSlotLimit(t *testing.T) {
 func TestTuneBlocked(t *testing.T) {
 	free := func() *Controller {
 		return &Controller{
-			conns: map[string]*nodeConn{"n": {}}, pipelines: map[string]*pipeline{},
-			nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
-			lives: hbLives(map[string]*Heartbeat{"n": {}}),
+			pipelines: map[string]*pipeline{},
+			nodes:     map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
+			lives:     withConns(hbLives(map[string]*Heartbeat{"n": {}}), map[string]*nodeConn{"n": {}}),
 		}
 	}
 	cases := map[string]func(c *Controller){
-		"offline":                 func(c *Controller) { delete(c.conns, "n") },
+		"offline":                 func(c *Controller) { c.peekLiveLocked("n").conn = nil },
 		"paused":                  func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true },
 		"older Outpost":           func(c *Controller) { c.nodes["n"].Hello.Features = nil },
 		"already going":           func(c *Controller) { c.nodes["n"].Benching = true },

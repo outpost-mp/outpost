@@ -149,7 +149,7 @@ func TestUnattendedNeedsSandbox(t *testing.T) {
 		"b": {ID: "b", ExecEnabled: true},
 		"c": {ID: "c", ExecEnabled: true, Sandbox: "strict"},
 	}
-	c.conns = map[string]*nodeConn{"a": {}, "b": {}, "c": {}}
+	setConns(c, map[string]*nodeConn{"a": {}, "b": {}, "c": {}})
 	setHB(c, map[string]*Heartbeat{"a": {}, "b": {}, "c": {}})
 	c.settings.Sandbox = "basic"
 	attended, unattended := &Task{}, &Task{Unattended: true}

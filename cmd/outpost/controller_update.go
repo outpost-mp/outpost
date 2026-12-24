@@ -213,7 +213,7 @@ func (c *Controller) startNodeUpdate(id string) error { return c.startNodeUpdate
 func (c *Controller) startNodeUpdateTo(id, sum string) error {
 	c.mu.Lock()
 	n, ok := c.nodes[id]
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	if !ok || nc == nil {
 		c.mu.Unlock()
 		return errors.New(msgNodeOffline)
@@ -272,7 +272,7 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 		switch {
 		case n == nil:
 			skipped = append(skipped, skip{id, "no such node"})
-		case c.conns[id] == nil:
+		case c.peekLiveLocked(id).conn == nil:
 			skipped = append(skipped, skip{id, "offline"})
 		case c.updateCandidateLocked(n) == nil:
 			skipped = append(skipped, skip{id, "already up to date or no release for it"})
@@ -343,7 +343,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	id := r.PathValue("id")
 	c.mu.Lock()
 	n := c.nodes[id]
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	var to string
 	if n != nil && n.Hello != nil {
 		to = n.Hello.RollbackTo
@@ -405,7 +405,7 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	if nc != nil {
 		c.liveLocked(id).restarts = time.Now()
 	}
@@ -458,7 +458,7 @@ func (c *Controller) handlePauseNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	has := c.nodeHasLocked(id, "node.pause")
 	c.mu.Unlock()
 	switch {

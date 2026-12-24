@@ -53,7 +53,7 @@ func TestChatAffinity(t *testing.T) {
 	chatAffinityWait = 2 * time.Second // far from "no wait at all", so a stalled box cannot confuse the two
 	defer func() { chatAffinityWait = old }()
 	c := twoNodeChat(t)
-	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("n").conn, c.liveLocked("n2").conn = &nodeConn{}, &nodeConn{}
 	ch := &Chat{ID: "c1"}
 	c.chats["c1"] = ch
 	ctx := context.Background()
@@ -100,7 +100,7 @@ func TestChatAffinity(t *testing.T) {
 	}
 	c.releaseNode(id)
 	c.peekLiveLocked("n2").hb.LoadedModel = "m"
-	delete(c.conns, "n2")
+	c.peekLiveLocked("n2").conn = nil
 	id, _ = c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
 	if id != "n" {
 		t.Fatalf("node gone: %q", id)
@@ -108,7 +108,7 @@ func TestChatAffinity(t *testing.T) {
 	c.releaseNode(id)
 
 	// A pinned node is never overridden.
-	c.conns["n2"] = &nodeConn{}
+	c.liveLocked("n2").conn = &nodeConn{}
 	id, _ = c.acquireChatNode(ctx, "c1", "n", nil, nil, time.Second)
 	if id != "n" {
 		t.Fatalf("pinned: %q", id)
@@ -125,7 +125,7 @@ func silentNode(t *testing.T, c *Controller, id string) <-chan struct{} {
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -151,7 +151,7 @@ func silentNode(t *testing.T, c *Controller, id string) <-chan struct{} {
 	}()
 	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 		c.mu.Lock()
-		_, ok := c.conns[id]
+		ok := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if ok {
 			return gotJob
@@ -175,7 +175,7 @@ func TestChatNodeDropsMidReply(t *testing.T) {
 	go func() { // the first node's connection drops while it works
 		<-gotJob
 		c.mu.Lock()
-		delete(c.conns, "n")
+		c.peekLiveLocked("n").conn = nil
 		c.mu.Unlock()
 	}()
 	start := time.Now()

@@ -132,7 +132,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 		if back := c.modelComingBackLocked(id, now); back != "" && (model == "" || back == model) && (hb == nil || !hb.Paused && hb.LoadedModel == "") && n.Hours.open(now) {
 			return nil // restarting, or loading the model back: it can answer in a moment
 		}
-		if c.conns[id] == nil || hb == nil || hb.Paused || hb.LoadedModel == "" || !hb.InferenceRdy || !n.Hours.open(now) {
+		if c.peekLiveLocked(id).conn == nil || hb == nil || hb.Paused || hb.LoadedModel == "" || !hb.InferenceRdy || !n.Hours.open(now) {
 			continue
 		}
 		if model != "" && hb.LoadedModel != model {
@@ -167,7 +167,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 	}
 	ctx := m.Ctx
 	for id := range c.nodes {
-		if n, hb := c.nodes[id], c.peekLiveLocked(id).hb; c.conns[id] != nil && hb != nil && hb.LoadedModel == name && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
+		if n, hb := c.nodes[id], c.peekLiveLocked(id).hb; c.peekLiveLocked(id).conn != nil && hb != nil && hb.LoadedModel == name && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
 			ctx = max(ctx, n.LoadPrefs.Ctx)
 		}
 	}
@@ -240,7 +240,7 @@ func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) boo
 func (c *Controller) servedElsewhereLocked(not, model string, now time.Time) bool {
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
-		if id != not && c.conns[id] != nil && hb != nil && !hb.Paused && hb.InferenceRdy && hb.LoadedModel == model && n.Hours.open(now) &&
+		if id != not && c.peekLiveLocked(id).conn != nil && hb != nil && !hb.Paused && hb.InferenceRdy && hb.LoadedModel == model && n.Hours.open(now) &&
 			c.pipelines[id] == nil && !c.claimedLocked(id) {
 			return true
 		}

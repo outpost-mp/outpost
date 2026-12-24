@@ -49,7 +49,7 @@ func answeringNode(t *testing.T, c *Controller, id string, answer func(JobDispat
 	}
 	t.Cleanup(func() { conn.CloseNow() })
 	c.mu.Lock()
-	c.conns[id] = &nodeConn{conn: conn, addr: "192.0.2.10:5000"}
+	c.liveLocked(id).conn = &nodeConn{conn: conn, addr: "192.0.2.10:5000"}
 	c.mu.Unlock()
 }
 
@@ -211,11 +211,11 @@ func TestRollBackOfAFirstNode(t *testing.T) {
 	if s := c.rollBackCanary("b", "9.9.9"); !strings.Contains(s, "could not be rolled back automatically") || c.peekLiveLocked("b").update != nil {
 		t.Errorf("no older version: %q, %+v", s, c.peekLiveLocked("b").update)
 	}
-	c.conns["c"].conn.CloseNow()
+	c.peekLiveLocked("c").conn.conn.CloseNow()
 	if s := c.rollBackCanary("c", "9.9.9"); !strings.Contains(s, "Rolling it back failed") {
 		t.Errorf("a dead connection: %q", s)
 	}
-	delete(c.conns, "a")
+	c.peekLiveLocked("a").conn = nil
 	if s := c.rollBackCanary("a", "9.9.9"); !strings.Contains(s, "could not be rolled back automatically") {
 		t.Errorf("offline: %q", s)
 	}
@@ -240,7 +240,7 @@ func TestWaitForTheFirstNode(t *testing.T) {
 		t.Errorf("removed: %v", err)
 	}
 	c.nodes["b"].Hello.AgentVersion = "9.9.9"
-	delete(c.conns, "b")
+	c.peekLiveLocked("b").conn = nil
 	if _, err := c.waitCanaryBack("b", "9.9.9"); err == nil {
 		t.Error("a node that is not connected counts as back")
 	}

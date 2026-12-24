@@ -343,7 +343,7 @@ func (c *Controller) installToolchainOn(ctx context.Context, id, tool string, li
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
 		hello = *n.Hello
 	}
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))
@@ -377,7 +377,7 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	c.mu.Lock()
-	n, nc := c.nodes[id], c.conns[id]
+	n, nc := c.nodes[id], c.peekLiveLocked(id).conn
 	exec := n != nil && n.ExecEnabled
 	c.mu.Unlock()
 	switch {

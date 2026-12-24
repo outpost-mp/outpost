@@ -60,7 +60,8 @@ func TestControllerUnderManyNodes(t *testing.T) {
 
 func perfController(t *testing.T) *Controller {
 	c := authTestController(t)
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	setHB(c, nil)
 	clearLastSeen(c)
 	c.jobs = map[string]*JobRec{}
@@ -323,7 +324,7 @@ func runManyNodes(t *testing.T, n int, dur time.Duration) string {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
-		left := len(c.conns)
+		left := c.onlineCountLocked()
 		c.mu.Unlock()
 		if left == 0 {
 			break

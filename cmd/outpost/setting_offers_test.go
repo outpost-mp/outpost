@@ -134,7 +134,7 @@ func TestOfferPrompt(t *testing.T) {
 	}
 	// Run code off in the chat: offered, and with a node that allows commands the card has the plain hint.
 	ch.RunCode = false
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].ExecEnabled = true
 	if p := c.offerPrompt(offerScope{chat: ch}); !strings.Contains(p, "- run_code:") {
 		t.Fatalf("run_code missing: %q", p)

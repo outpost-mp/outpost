@@ -246,7 +246,7 @@ func TestSDGenerateCancel(t *testing.T) {
 func genController(t *testing.T) *Controller {
 	c := chatController(t)
 	c.runtimes = map[string]*RuntimeRec{}
-	c.conns["n"] = &nodeConn{} // online; fakeGenNode swaps in a live connection
+	c.liveLocked("n").conn = &nodeConn{} // online; fakeGenNode swaps in a live connection
 	c.loadGens()
 	c.gens.prepStub = func(context.Context, string, *ImageModelDef) error { return nil }
 	c.gens.argsStub = func(d *ImageModelDef) []GenArg {
@@ -270,7 +270,7 @@ func fakeGenNode(t *testing.T, c *Controller, id string, png []byte, specs *[]Ge
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -319,7 +319,7 @@ func fakeGenNode(t *testing.T, c *Controller, id string, png []byte, specs *[]Ge
 	}()
 	for i := 0; i < 100; i++ {
 		c.mu.Lock()
-		ok := c.conns[id] != nil
+		ok := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if ok {
 			return
@@ -516,11 +516,11 @@ func TestGenerationRefusals(t *testing.T) {
 		t.Fatalf("after accepting: %v", err)
 	}
 	// No node can run it: offline, too small, or too old.
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "x"}, "web"); err == nil {
 		t.Fatal("offline node")
 	}
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].Hello.Features = nil
 	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "x"}, "web"); err == nil {
 		t.Fatal("old node")

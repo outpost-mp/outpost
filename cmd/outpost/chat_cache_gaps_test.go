@@ -620,7 +620,7 @@ func TestKVReconcileWhenOff(t *testing.T) {
 		t.Errorf("keys left in the file: %s", b)
 	}
 	// Dropping works for a node the controller has just forgotten or that has not said hello.
-	c.conns["ghost"], c.conns["new"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("ghost").conn, c.liveLocked("new").conn = &nodeConn{}, &nodeConn{}
 	c.nodes["new"] = &NodeRec{ID: "new"}
 	if got := c.kvNodes(); len(got) != 1 {
 		t.Errorf("%d nodes with chat caches, want 1", len(got))

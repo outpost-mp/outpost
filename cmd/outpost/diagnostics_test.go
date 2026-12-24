@@ -76,10 +76,10 @@ func fakeNodeServer(t *testing.T, c *Controller, n *Node, answer bool) *nodeConn
 }
 
 func TestAskLogTailRoundTrip(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{}}
+	c := &Controller{}
 	n := &Node{dataDir: t.TempDir(), llama: &llamaMgr{}}
 	nodeLog.Write([]byte("line one\nline two\nline three\n"))
-	c.conns["n1"] = fakeNodeServer(t, c, n, true)
+	c.liveLocked("n1").conn = fakeNodeServer(t, c, n, true)
 
 	var lt LogTail
 	if err := c.ask("n1", "log.tail", LogTailArgs{Source: "node", Lines: 2}, 5*time.Second, &lt); err != nil {
@@ -103,8 +103,8 @@ func TestAskLogTailRoundTrip(t *testing.T) {
 }
 
 func TestAskTimesOut(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{}}
-	c.conns["old"] = fakeNodeServer(t, c, nil, false)
+	c := &Controller{}
+	c.liveLocked("old").conn = fakeNodeServer(t, c, nil, false)
 	if err := c.ask("old", "log.tail", LogTailArgs{}, 200*time.Millisecond, nil); err != errAskTimeout {
 		t.Fatalf("err = %v, want errAskTimeout", err)
 	}
@@ -124,9 +124,8 @@ func TestRingLogKeepsWholeLines(t *testing.T) {
 func TestClusterCheckOfflineAndVersion(t *testing.T) {
 	c := &Controller{
 		nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}, "b": {ID: "b", Name: "beta", Hello: &Hello{AgentVersion: "0.0.1", ModelsFreeBytes: 1 << 30, OS: "linux"}}},
-		conns: map[string]*nodeConn{"b": {}},
 
-		lives: map[string]*nodeLive{"a": {lastSeen: time.Date(2026, 1, 2, 3, 4, 0, 0, time.Local)}, "b": {clockSkew: 2 * time.Minute, hasSkew: true}},
+		lives: withConns(map[string]*nodeLive{"a": {lastSeen: time.Date(2026, 1, 2, 3, 4, 0, 0, time.Local)}, "b": {clockSkew: 2 * time.Minute, hasSkew: true}}, map[string]*nodeConn{"b": {}}),
 	}
 	rows := c.checkRowsInit()
 	if len(rows) != 2 || rows[0].Name != "beta" || !rows[0].Online || rows[1].Online || !strings.Contains(rows[1].Offline, "Jan 2 03:04") {
@@ -151,7 +150,7 @@ func TestClusterCheckOfflineAndVersion(t *testing.T) {
 }
 
 func TestDiagnosticsZip(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}}, conns: map[string]*nodeConn{},
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}},
 		models: map[string]*ModelRec{}, tasks: map[string]*Task{},
 	}
 	c.settings.AnthropicKeyEnc = "sekrit-value"
@@ -208,7 +207,7 @@ func TestToolVersionLine(t *testing.T) {
 // notification events map at the wrong moment stops the controller). Run with -race.
 func TestDiagnosticsZipBesideChanges(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha", Hello: &Hello{AgentVersion: "1.0.0"}}},
-		conns:  map[string]*nodeConn{},
+
 		models: map[string]*ModelRec{"m": {Name: "m"}}, tasks: map[string]*Task{}}
 	c.settings.Notify.Events = map[string]bool{"question": true}
 	stop := make(chan struct{})

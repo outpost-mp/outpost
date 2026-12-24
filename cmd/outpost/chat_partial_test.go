@@ -22,7 +22,7 @@ func brokenNode(t *testing.T, c *Controller, id string, answer func(spec Inferen
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -62,7 +62,7 @@ func brokenNode(t *testing.T, c *Controller, id string, answer func(spec Inferen
 	waitUntil(t, "the node to connect", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.conns[id] != nil
+		return c.peekLiveLocked(id).conn != nil
 	})
 }
 

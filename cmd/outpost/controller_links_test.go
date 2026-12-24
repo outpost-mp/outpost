@@ -16,9 +16,9 @@ func linkRig() *Controller {
 		return &NodeRec{ID: id, Hello: &Hello{Features: []string{"link.test"}, Peer: &PeerInfo{Port: 8444, Fingerprint: strings.Repeat("a", 64)}}}
 	}
 	return &Controller{
-		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{},
-		nodes: map[string]*NodeRec{"a": node("a"), "b": node("b")},
-		lives: hbLives(map[string]*Heartbeat{"a": {}, "b": {}}),
+		pipelines: map[string]*pipeline{},
+		nodes:     map[string]*NodeRec{"a": node("a"), "b": node("b")},
+		lives:     withConns(hbLives(map[string]*Heartbeat{"a": {}, "b": {}}), map[string]*nodeConn{"a": {}, "b": {}}),
 	}
 }
 
@@ -27,7 +27,7 @@ func TestLinkBlocked(t *testing.T) {
 		t.Fatalf("a free node: %s", why)
 	}
 	cases := map[string]func(c *Controller){
-		"offline":       func(c *Controller) { delete(c.conns, "a") },
+		"offline":       func(c *Controller) { c.peekLiveLocked("a").conn = nil },
 		"not sharing":   func(c *Controller) { c.nodes["a"].Hello.Peer = nil },
 		"older Outpost": func(c *Controller) { c.nodes["a"].Hello.Features = nil },
 		"serves a pool": func(c *Controller) { c.nodes["a"].Pool = []string{"b"} },
@@ -70,7 +70,7 @@ func TestTestLinkRecordsRefusals(t *testing.T) {
 
 func TestAllLinkPairsAndHandlers(t *testing.T) {
 	c := linkRig()
-	c.conns["c"] = &nodeConn{}
+	c.liveLocked("c").conn = &nodeConn{}
 	c.nodes["c"] = &NodeRec{ID: "c", Hello: &Hello{Features: []string{"link.test"}, Peer: &PeerInfo{Port: 8444, Fingerprint: strings.Repeat("a", 64)}}}
 	c.liveLocked("c").hb = &Heartbeat{}
 	pairs := c.allLinkPairs()

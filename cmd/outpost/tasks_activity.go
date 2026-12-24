@@ -140,7 +140,7 @@ func (c *Controller) activityFor(t *Task) *actDetail {
 	}
 	if nodeID != "" {
 		c.mu.Lock()
-		_, online := c.conns[nodeID]
+		online := c.peekLiveLocked(nodeID).conn != nil
 		hb := c.peekLiveLocked(nodeID).hb
 		c.mu.Unlock()
 		name := c.nodeLabel(nodeID)

@@ -221,7 +221,7 @@ func TestSharedProjectCountsAsItsLeastTrustedMember(t *testing.T) {
 		t.Errorf("the admin's task in an ordinary account's project may use %v", got)
 	}
 	c.mu.Lock()
-	c.conns = map[string]*nodeConn{"open": {}}
+	setConns(c, map[string]*nodeConn{"open": {}})
 	c.mu.Unlock()
 	if note := c.noExecNote(c.tasks["tA"], "tests are skipped"); !strings.Contains(note, "safely for this account") {
 		t.Errorf("the reason given: %q", note)
