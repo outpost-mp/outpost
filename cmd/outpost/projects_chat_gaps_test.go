@@ -193,7 +193,7 @@ func TestProjectChatHandlers(t *testing.T) {
 		{400, "/api/chats/" + ch.ID + "/task", `{"text":" "}`, "write a message"},
 		{400, "/api/chats/" + ch.ID + "/task", `{`, "bad request"},
 		{400, "/api/chats/" + ch.ID + "/task", `{"text":"` + long + `y"}`, "too long"},
-		{404, "/api/chats/chat_none/task", `{"text":"x"}`, "chat"},
+		{404, "/api/chats/chat_none/task", `{"text":"x"}`, "not found"}, // the gate's answer, the same as for somebody else's chat
 		{400, "/api/projects/proj_a/chat", `{"text":" "}`, "write a message"},
 		{400, "/api/projects/proj_a/chat", `{`, ""},
 		{400, "/api/projects/proj_a/chat", `{"text":"` + long + `y"}`, "too long"},

@@ -364,7 +364,7 @@ func (c *Controller) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if project != "" {
-		c.projectEvent(c.getProject(project), "memory", "Remembered a fact for this project") // not the fact itself: the project's activity list outlives a memory that is deleted
+		c.projectEvent(c.getProject(project), "memory", "A memory was saved for this project.") // not its text: memory is per person, everyone with the project reads its events, and they outlive a deleted memory
 	}
 	writeJSON(w, 200, x)
 }
@@ -447,6 +447,10 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		ch := c.getChat(req.Chat)
 		if ch == nil || !owns(c.me(r).ID, ch.Owner) {
 			writeJSON(w, 404, map[string]string{"error": gone("chat")})
+			return
+		}
+		if c.projectLost(c.me(r).ID, c.itemProject("chat", ch.ID)) { // the fact would be kept for a project they can no longer open
+			writeJSON(w, 403, map[string]string{"error": msgProjectLost})
 			return
 		}
 		rulesChat = ch

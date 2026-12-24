@@ -220,7 +220,8 @@ type Controller struct {
 	updates     map[string]*UpdateStatus
 
 	settings      Settings
-	settingsSaved []byte // the settings as they were last saved (saveSettingsLocked)
+	settingsSaved []byte                                   // the settings as they were last saved (saveSettingsLocked)
+	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
 	waiters       map[string]chan *JobResult
 	models        map[string]*ModelRec
@@ -479,7 +480,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /licenses", handleLicenses)
 	previewRoutes(mux) // preview.go: the sandboxed live-preview frame
 	mux.HandleFunc("GET /healthz", c.handleHealth)
-	mux.HandleFunc("GET /metrics", c.auth(c.handleMetrics)) // admin only: metrics.go
+	mux.HandleFunc("GET /metrics", c.authAdminToken(c.handleMetrics)) // metrics.go
 	mux.HandleFunc("POST /api/login", c.handleLogin)
 	mux.HandleFunc("GET /api/setup", c.handleSetupStatus)
 	mux.HandleFunc("POST /api/setup", c.handleSetup)

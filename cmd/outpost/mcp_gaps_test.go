@@ -368,7 +368,7 @@ func TestMCPServerTaskTools(t *testing.T) {
 	}
 	d.projects["p1"] = &Project{ID: "p1", Name: "Shed"}
 	for in, want := range map[string]string{"p1": "p1", "shed": "p1", "barn": ""} {
-		if got := d.projectIDByName(in); got != want {
+		if got := d.projectIDByName(in, adminID); got != want {
 			t.Errorf("project %q: %q", in, got)
 		}
 	}

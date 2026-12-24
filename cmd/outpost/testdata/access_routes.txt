@@ -1,0 +1,410 @@
+# Who may call each route of the controller. One line per registered route: the rule, then the route.
+# TestAccessTable (access_table_test.go) reads this file. It fails when a registered route has no line here or
+# a line names a route that is gone, and it calls every route as every kind of caller (signed out, a
+# switched-off account, an ordinary account on its own and on somebody else's things, people a project is
+# shared with, an admin, every kind of API token, a node) and compares what happens with the rule. So a new
+# route needs a line, written on purpose, and the code must do what the line says. docs/access.md explains
+# the callers and the rules in full sentences.
+#
+# Rules:
+#   public            answers anyone; nothing in it belongs to a person
+#   link              no sign-in; the code in the address (or the request) is the proof, and a wrong one gets nothing
+#   node              a joined node's key
+#   api               the model APIs: a browser session, or a Chat only, Chat and pictures or Full access token
+#   api-images        a browser session, or a Chat and pictures or Full access token while the image API is on
+#   mcp               an admin: browser session, MCP only token or Full access token
+#   account           any signed-in account: browser session or Full access token
+#   admin             an admin: browser session or Full access token
+#   own:KIND          the item's owner (an admin too, by its address); anyone else gets the same 404 as for an id nobody has
+#   own:KIND+run      as own:KIND, and also a saved-task token of the owner (or of an admin)
+#   project:LEVEL     the least access to the project: use (Can use), edit (Can edit) or owner
+# Endings:
+#   /session          a browser session only: no API token of any kind
+#   ,edit  ,owner     for a task in a shared project, the access to that project this route takes on top
+#   ,lost             still allowed when the task's or conversation's owner can no longer open its project
+#                     (every other route of such a task or conversation is refused)
+# An API token that is not Full access is nobody on /api/ routes (401), whoever owns it.
+account/session          DELETE /api/apitokens/{id}  # own tokens; an admin may end anyone's
+own:cad                  DELETE /api/cad/{id}
+own:chat,lost            DELETE /api/chats/{id}
+account                  DELETE /api/compare/{id}  # own only, checked by the handler
+admin/session            DELETE /api/connectors/{id}
+own:group                DELETE /api/groups/{id}
+admin/session            DELETE /api/http-apis/{id}
+own:gen                  DELETE /api/images/{id}
+own:memory               DELETE /api/memory/{id}
+admin                    DELETE /api/model-shares
+admin                    DELETE /api/models/{name}
+admin                    DELETE /api/nodes/{id}
+admin                    DELETE /api/nodes/{id}/attach
+admin                    DELETE /api/nodes/{id}/engine/{engine}
+admin                    DELETE /api/nodes/{id}/models/{name}
+admin                    DELETE /api/nodes/{id}/profiles/{name}
+admin                    DELETE /api/nodes/{id}/toolchain/{tool}
+project:owner            DELETE /api/projects/{id}
+project:edit             DELETE /api/projects/{id}/artifacts
+project:use              DELETE /api/projects/{id}/chat
+project:owner            DELETE /api/projects/{id}/share/{uid}
+admin                    DELETE /api/releases/{platform}
+account/session          DELETE /api/sessions/{id}  # own sign-ins only
+own:skill                DELETE /api/skills/{id}
+admin/session            DELETE /api/ssh-servers/{id}
+own:stash/session        DELETE /api/stash/{id}
+own:stash/session        DELETE /api/stash/{id}/resources/{rid}
+own:task,lost            DELETE /api/tasks/{id}
+own:task                 DELETE /api/tasks/{id}/artifact
+own:task                 DELETE /api/tasks/{id}/queued/{note}
+own:task/session         DELETE /api/tasks/{id}/shares/{sid}
+own:template             DELETE /api/templates/{id}
+account                  DELETE /api/tryouts/{id}  # own only, checked by the handler
+admin/session            DELETE /api/users/{id}  # with all it owns; never yourself, never the first admin
+public                   DELETE /mcp  # a fixed answer
+public                   DELETE /ollama/api/delete
+public                   GET /
+link                     GET /act/{token}
+api                      GET /anthropic/v1/models
+api                      GET /anthropic/v1/models/{id...}
+account/session          GET /api/apitokens
+admin/session            GET /api/audit
+admin                    GET /api/background-skills
+account                  GET /api/cad
+own:cad                  GET /api/cad/{id}
+own:cad                  GET /api/cad/{id}/{file}
+admin/session            GET /api/calls
+admin/session            GET /api/calls/{id}
+account                  GET /api/chats
+own:chat,lost            GET /api/chats/{id}
+own:chat                 GET /api/chats/{id}/doc
+own:chat/session         GET /api/chats/{id}/events
+own:chat                 GET /api/chats/{id}/image
+own:chat                 GET /api/chats/{id}/run-file
+account                  GET /api/cluster/check
+account                  GET /api/compare/{id}  # own only, checked by the handler
+admin/session            GET /api/config/export
+admin/session            GET /api/connectors
+link                     GET /api/connectors/oauth/callback
+admin                    GET /api/github-updates/branches
+account                  GET /api/groups
+admin                    GET /api/hf/files
+admin/session            GET /api/http-apis
+account                  GET /api/images
+account                  GET /api/images/models
+account                  GET /api/images/settings
+own:gen                  GET /api/images/{id}
+own:gen                  GET /api/images/{id}/files/{index}
+link                     GET /api/invite/{token}
+admin                    GET /api/jobs/{id}
+admin                    GET /api/links
+admin/session            GET /api/mcp/nodes
+account                  GET /api/me
+account                  GET /api/me/connectors
+account                  GET /api/memory
+admin                    GET /api/model-cleanup
+admin                    GET /api/model-shares
+account                  GET /api/models
+account                  GET /api/node-history
+admin                    GET /api/nodes/{id}/events
+admin                    GET /api/nodes/{id}/load-options
+admin                    GET /api/nodes/{id}/logs
+admin                    GET /api/nodes/{id}/tune
+account                  GET /api/notifications
+account                  GET /api/openrouter/models
+account                  GET /api/placement
+admin                    GET /api/placement/best-all
+account                  GET /api/projects
+project:use              GET /api/projects/{id}/artifacts
+project:use              GET /api/projects/{id}/artifacts/file
+project:use              GET /api/projects/{id}/download
+project:use              GET /api/projects/{id}/file
+project:use              GET /api/projects/{id}/overview
+project:owner            GET /api/projects/{id}/share
+account                  GET /api/scorecard
+account                  GET /api/search
+account/session          GET /api/sessions
+account                  GET /api/settings
+public                   GET /api/setup
+account                  GET /api/skills
+account                  GET /api/skills/{id}  # own, shared and built-in skills
+account                  GET /api/skills/{id}/download  # own, shared and built-in skills
+account                  GET /api/spending
+admin                    GET /api/ssh-servers
+account                  GET /api/stash
+own:stash                GET /api/stash/{id}
+own:stash                GET /api/stash/{id}/passages/{n}
+own:stash                GET /api/stash/{id}/resources/{rid}/file
+account                  GET /api/state
+account/session          GET /api/state/events
+admin                    GET /api/storage
+admin                    GET /api/storage/chats
+account                  GET /api/tasks
+own:task,lost            GET /api/tasks/{id}
+own:task                 GET /api/tasks/{id}/artifact
+own:task                 GET /api/tasks/{id}/artifacts.zip
+own:task                 GET /api/tasks/{id}/changes
+own:task                 GET /api/tasks/{id}/download
+own:task                 GET /api/tasks/{id}/events
+own:task                 GET /api/tasks/{id}/file
+own:task                 GET /api/tasks/{id}/handoff
+own:task                 GET /api/tasks/{id}/image
+own:task                 GET /api/tasks/{id}/model-plan
+own:task                 GET /api/tasks/{id}/patch
+own:task                 GET /api/tasks/{id}/rounds
+own:task                 GET /api/tasks/{id}/shares
+own:task                 GET /api/tasks/{id}/shot
+own:task                 GET /api/tasks/{id}/subtasks/{sid}/bestof
+account                  GET /api/templates
+own:template+run         GET /api/templates/{id}/status
+admin/session            GET /api/tls
+admin                    GET /api/tokens/{id}
+account                  GET /api/tryouts/{id}  # own only, checked by the handler
+admin/session            GET /api/users
+admin/session            GET /api/users/{id}/data  # counts of what the account owns, for the delete dialog
+account                  GET /api/users/names
+public                   GET /healthz  # says only how many nodes are on and how many tasks run
+link                     GET /install.ps1
+link                     GET /install.sh
+link                     GET /install/bin/{platform}
+link                     GET /install/sha256/{platform}
+public                   GET /licenses
+public                   GET /mcp  # a fixed answer
+admin                    GET /metrics
+api                      GET /ollama/api/ps
+api                      GET /ollama/api/tags
+public                   GET /ollama/api/version  # a fixed answer that clients probe for
+api                      GET /ollama/v1/models
+api                      GET /ollama/v1/models/{id...}
+public                   GET /ollama/{$}  # a fixed answer that clients probe for
+public                   GET /preview/boot.js
+public                   GET /preview/frame
+public                   GET /preview/mermaid.js
+link                     GET /share/{token}
+link                     GET /share/{token}/download
+link                     GET /share/{token}/file
+api-images               GET /v1/images/files/{id}/{index}
+node                     GET /v1/jobs/{id}/inputs
+api                      GET /v1/models
+api                      GET /v1/models/{id...}
+node                     GET /v1/models/{name}/files/{index}
+node                     GET /v1/node/ws
+node                     GET /v1/releases/{platform}
+node                     GET /v1/runtime/{variant}
+node                     GET /v1/toolchain/{tool}/{file}
+link                     POST /act/{token}
+api                      POST /anthropic/v1/messages
+api                      POST /anthropic/v1/messages/count_tokens
+account/session          POST /api/apitokens
+admin                    POST /api/background-skills/{name}
+admin/session            POST /api/backup
+admin/session            POST /api/backup/schedule
+account                  POST /api/cad
+own:cad                  POST /api/cad/{id}/ask
+own:cad                  POST /api/cad/{id}/keep
+own:cad                  POST /api/cad/{id}/params
+own:cad                  POST /api/cad/{id}/stop
+account                  POST /api/chats
+account                  POST /api/chats/archive-older
+account                  POST /api/chats/doc-url
+account                  POST /api/chats/task
+account                  POST /api/chats/warm
+own:chat                 POST /api/chats/{id}/branch
+own:chat                 POST /api/chats/{id}/command
+own:chat                 POST /api/chats/{id}/connectors
+own:chat                 POST /api/chats/{id}/edit
+own:chat                 POST /api/chats/{id}/instructions
+own:chat                 POST /api/chats/{id}/messages
+own:chat                 POST /api/chats/{id}/meta
+own:chat                 POST /api/chats/{id}/netopen
+own:chat                 POST /api/chats/{id}/prompt  # a token may only answer no to an action card
+own:chat                 POST /api/chats/{id}/react
+own:chat                 POST /api/chats/{id}/regenerate
+own:chat                 POST /api/chats/{id}/runcode
+own:chat                 POST /api/chats/{id}/stash
+own:chat,lost            POST /api/chats/{id}/stop
+own:chat                 POST /api/chats/{id}/task
+own:chat                 POST /api/chats/{id}/version
+admin                    POST /api/cluster/check
+account                  POST /api/compare
+admin/session            POST /api/config/import
+admin/session            POST /api/connectors
+admin/session            POST /api/connectors/{id}
+admin/session            POST /api/connectors/{id}/oauth/signout
+admin/session            POST /api/connectors/{id}/oauth/start
+admin/session            POST /api/connectors/{id}/refresh
+admin                    POST /api/controller/restart-hold
+admin                    POST /api/controller/rollback
+admin                    POST /api/controller/update
+admin/session            POST /api/diagnostics
+admin                    POST /api/engines/{engine}/check
+admin                    POST /api/github-updates/channel
+admin                    POST /api/github-updates/check
+admin                    POST /api/github-updates/hold
+admin                    POST /api/github-updates/test
+account                  POST /api/groups
+own:group                POST /api/groups/{id}
+admin/session            POST /api/http-apis
+admin/session            POST /api/http-apis/{id}
+admin/session            POST /api/http-apis/{id}/check
+admin/session            POST /api/http-apis/{id}/test
+admin/session            POST /api/http-apis/{id}/trust
+account                  POST /api/images
+admin                    POST /api/images/models/{id}/accept
+admin                    POST /api/images/models/{id}/install
+admin                    POST /api/images/settings
+own:gen                  POST /api/images/{id}/cancel
+own:gen                  POST /api/images/{id}/keep
+own:gen                  POST /api/images/{id}/retry
+link                     POST /api/invite/{token}
+admin                    POST /api/jobs/{id}/cancel
+admin                    POST /api/links/test
+public                   POST /api/login
+public                   POST /api/logout  # signing out needs no proof
+admin/session            POST /api/mcp/install
+admin/session            POST /api/mcp/look
+admin/session            POST /api/mcp/{id}/stop
+account                  POST /api/me/prefs
+account                  POST /api/memory
+account                  POST /api/memory/suggestion
+own:memory               POST /api/memory/{id}
+admin                    POST /api/model-cleanup
+admin                    POST /api/model-shares
+admin                    POST /api/model-shares/rescan
+admin                    POST /api/model-shares/{id}
+admin                    POST /api/model-shares/{id}/test
+admin                    POST /api/models
+admin                    POST /api/models/adopt
+admin                    POST /api/models/upload
+admin                    POST /api/models/url-check
+admin                    POST /api/models/{name}/pause
+admin                    POST /api/models/{name}/pin
+admin                    POST /api/models/{name}/release
+admin                    POST /api/models/{name}/resume
+admin                    POST /api/models/{name}/retry
+admin                    POST /api/models/{name}/sampling
+admin                    POST /api/models/{name}/store
+admin                    POST /api/models/{name}/tier
+admin                    POST /api/models/{name}/unstore
+admin                    POST /api/nodes/update
+admin                    POST /api/nodes/{id}/attach
+admin                    POST /api/nodes/{id}/benchmark
+admin                    POST /api/nodes/{id}/engine
+admin                    POST /api/nodes/{id}/gpu-recheck
+admin                    POST /api/nodes/{id}/health/reset
+admin                    POST /api/nodes/{id}/jobs
+admin                    POST /api/nodes/{id}/load
+admin                    POST /api/nodes/{id}/models/cleanup
+admin                    POST /api/nodes/{id}/package-store/clear
+admin                    POST /api/nodes/{id}/pause
+admin                    POST /api/nodes/{id}/pause-download
+admin                    POST /api/nodes/{id}/profiles
+admin                    POST /api/nodes/{id}/restart
+admin                    POST /api/nodes/{id}/rollback
+admin                    POST /api/nodes/{id}/settings
+admin                    POST /api/nodes/{id}/toolchain
+admin                    POST /api/nodes/{id}/tune
+admin                    POST /api/nodes/{id}/tune/cancel
+admin                    POST /api/nodes/{id}/unload
+admin                    POST /api/nodes/{id}/update
+admin                    POST /api/nodes/{id}/wake
+admin                    POST /api/notifications/test
+account                  POST /api/password
+admin/session            POST /api/placement
+admin/session            POST /api/placement/best-all
+admin/session            POST /api/placement/undo
+account                  POST /api/projects
+project:edit             POST /api/projects/{id}  # name, pin, git, planner, test, format and Agent commands settings: the owner only
+project:edit             POST /api/projects/{id}/artifacts
+project:use              POST /api/projects/{id}/chat
+project:use              POST /api/projects/{id}/chat/stop
+project:edit             POST /api/projects/{id}/draft-instructions
+project:owner            POST /api/projects/{id}/duplicate
+project:edit             POST /api/projects/{id}/file
+project:owner            POST /api/projects/{id}/git
+project:owner            POST /api/projects/{id}/pr-review
+project:owner            POST /api/projects/{id}/pr-review/post
+project:owner            POST /api/projects/{id}/share
+project:edit             POST /api/projects/{id}/stash
+project:edit             POST /api/projects/{id}/suggestions/{sid}/{act}
+admin                    POST /api/recovered/dismiss
+admin                    POST /api/releases
+admin                    POST /api/runtime/check
+admin                    POST /api/schedules/pause
+account/session          POST /api/sessions/logout-all
+account                  POST /api/setting-offer
+admin                    POST /api/settings
+public                   POST /api/setup
+account                  POST /api/skills
+account                  POST /api/skills/upload
+own:skill                POST /api/skills/{id}
+account                  POST /api/skills/{id}/duplicate  # own, shared and built-in skills
+account                  POST /api/skills/{id}/enabled  # own, shared and built-in skills
+account                  POST /api/speech/transcribe
+admin/session            POST /api/spending/cap
+admin/session            POST /api/spending/power-price
+admin/session            POST /api/ssh-servers
+admin/session            POST /api/ssh-servers/{id}
+admin                    POST /api/ssh-servers/{id}/run
+admin/session            POST /api/ssh-servers/{id}/scan
+admin/session            POST /api/ssh-servers/{id}/test
+admin/session            POST /api/ssh-servers/{id}/trust
+account/session          POST /api/stash
+own:stash/session        POST /api/stash/{id}
+own:stash/session        POST /api/stash/{id}/reindex
+own:stash/session        POST /api/stash/{id}/resources
+own:stash                POST /api/stash/{id}/search
+admin/session            POST /api/storage
+admin/session            POST /api/storage/chats/clear-runs
+account                  POST /api/tasks
+own:task                 POST /api/tasks/{id}/agent-answer
+own:task                 POST /api/tasks/{id}/answers
+own:task                 POST /api/tasks/{id}/approve  # a plan held for a click: a browser, or a token made with "May approve held plans"
+own:task,lost            POST /api/tasks/{id}/cancel
+own:task                 POST /api/tasks/{id}/difficulty
+own:task,edit/session    POST /api/tasks/{id}/file
+own:task                 POST /api/tasks/{id}/messages
+own:task                 POST /api/tasks/{id}/messages/{msg}/edit
+own:task                 POST /api/tasks/{id}/meta
+own:task                 POST /api/tasks/{id}/pick
+own:task                 POST /api/tasks/{id}/plan/edit  # deleting or moving files in a shared project takes Can edit; a held plan as for approve
+own:task                 POST /api/tasks/{id}/project
+admin                    POST /api/tasks/{id}/publish  # replaces the stored Outpost release
+own:task                 POST /api/tasks/{id}/replan
+own:task                 POST /api/tasks/{id}/rerun
+own:task                 POST /api/tasks/{id}/resume
+own:task                 POST /api/tasks/{id}/rewind
+own:task                 POST /api/tasks/{id}/send-now
+own:task,owner/session   POST /api/tasks/{id}/shares
+own:task                 POST /api/tasks/{id}/subtasks/{sid}/bestof
+own:task                 POST /api/tasks/{id}/subtasks/{sid}/redo
+own:task                 POST /api/tasks/{id}/undo
+own:task                 POST /api/tasks/{id}/zip
+account                  POST /api/templates
+own:template             POST /api/templates/{id}
+own:template+run         POST /api/templates/{id}/run
+admin/session            POST /api/tls
+admin                    POST /api/tokens
+account                  POST /api/tryouts
+admin                    POST /api/update-everything
+admin/session            POST /api/users
+admin/session            POST /api/users/{id}
+admin/session            POST /api/users/{id}/invite
+mcp                      POST /mcp
+api                      POST /ollama/api/chat
+public                   POST /ollama/api/copy
+public                   POST /ollama/api/create
+api                      POST /ollama/api/embed
+api                      POST /ollama/api/embeddings
+api                      POST /ollama/api/generate
+api                      POST /ollama/api/pull
+public                   POST /ollama/api/push
+api                      POST /ollama/api/show
+api                      POST /ollama/v1/chat/completions
+api                      POST /ollama/v1/embeddings
+api                      POST /ollama/v1/responses
+api                      POST /v1/chat/completions
+api                      POST /v1/embeddings
+api-images               POST /v1/images/generations
+api                      POST /v1/messages
+api                      POST /v1/messages/count_tokens
+link                     POST /v1/node/join
+api                      POST /v1/responses
+admin                    PUT /api/models/{name}/upload/{index}

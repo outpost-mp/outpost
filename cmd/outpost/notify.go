@@ -331,11 +331,11 @@ func (c *Controller) handleNotifications(w http.ResponseWriter, r *http.Request)
 	if r.Host != "" && admin {
 		c.nt.host = r.Host
 	}
-	last := c.nt.seq
+	me := c.me(r).ID
+	last := c.nt.lastForLocked(me)
 	out := []Notification{}
 	if s := r.URL.Query().Get("since"); s != "" {
 		since, _ := strconv.Atoi(s)
-		me := c.me(r).ID
 		for _, n := range c.nt.recent {
 			if n.ID > since && owns(me, n.Owner) {
 				out = append(out, n)
@@ -344,6 +344,17 @@ func (c *Controller) handleNotifications(w http.ResponseWriter, r *http.Request)
 	}
 	c.nt.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"last": last, "notifications": out})
+}
+
+// lastForLocked is the newest notification of the person's own that is still kept (0 for none): the cluster's
+// counter would tell everyone when other people's tasks raise one. nt.mu must be held.
+func (nt *notifier) lastForLocked(uid string) int {
+	for i := len(nt.recent) - 1; i >= 0; i-- {
+		if owns(uid, nt.recent[i].Owner) {
+			return nt.recent[i].ID
+		}
+	}
+	return 0
 }
 
 func (c *Controller) handleNotifyTest(w http.ResponseWriter, r *http.Request) {

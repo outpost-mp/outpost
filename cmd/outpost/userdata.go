@@ -232,6 +232,15 @@ func pathParam(pattern, path, name string) string {
 	return ""
 }
 
+// msgNotFound is the gate's one answer for an item that is somebody else's and for an id that is nobody's.
+const msgNotFound = "not found: it may have been deleted, or the link is wrong"
+
+// gateLeavesMissing names the ids that are no saved item and still mean something to a handler, so the gate
+// lets them through: a built-in skill (it cannot be edited, and the handler says so).
+func gateLeavesMissing(kind, id string) bool {
+	return kind == "skill" && builtinSkillByID(id) != nil
+}
+
 // scopeGate wraps the router: it applies scopeRule to every /api/ request from a plain user before any handler runs.
 func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +252,9 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 		u := c.identifyAPI(r, pat)
 		if u != nil && r.Method == http.MethodPost {
 			c.noteChatSender(mux, r, u) // recall.go: whose turn the next answer is
+		}
+		if u != nil && u.isAdmin() && !c.lostTaskForAdmin(w, r, pat) {
+			return
 		}
 		if u == nil || u.isAdmin() {
 			mux.ServeHTTP(w, r)
@@ -264,9 +276,17 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 				mux.ServeHTTP(w, r)
 				return
 			}
-			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.EscapedPath(), "id"))
-			if ok && !owns(u.ID, owner) {
-				writeJSON(w, 404, map[string]string{"error": "not found: it may have been deleted, or the link is wrong"})
+			id := pathParam(pat, r.URL.EscapedPath(), "id")
+			owner, ok := c.ownerOfItem(s.owned, id)
+			// An id that is nobody's gets the same answer as somebody else's item, word for word: each handler
+			// has its own text for "no such item", and the difference told a person which ids exist.
+			if (!ok && !gateLeavesMissing(s.owned, id)) || (ok && !owns(u.ID, owner)) {
+				writeJSON(w, 404, map[string]string{"error": msgNotFound})
+				return
+			}
+			// A task or conversation in a project stays the person's own, but the project's files, instructions
+			// and searchable files are only theirs to reach while the project is: see projectLost.
+			if ok && !c.lostProjectGate(w, u, pat, s.owned, id) {
 				return
 			}
 		}
