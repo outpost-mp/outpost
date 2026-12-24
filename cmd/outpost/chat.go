@@ -48,7 +48,10 @@ type ChatMsg struct {
 	Think  string   `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
 	ThinkS int      `json:"think_s,omitempty"`       // about how many seconds it thought
 	Error  string   `json:"error,omitempty"`
-	Note   string   `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	// Partial is what the answer had written when it was stopped or failed (Error says which). It is shown above the
+	// error, and the model sees it as its own words in the next turn.
+	Partial string `json:"partial,omitempty"`
+	Note    string `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -837,7 +840,7 @@ func quoteReply(msgs []ChatMsg, id string) string {
 }
 
 // chatHistoryDocs turns the stored messages into the model's conversation.
-// Failed answers are left out. It attaches saved images (read through load) to
+// Of a failed answer only what it had written stays. It attaches saved images (read through load) to
 // the newest messages that have some, at most chatHistoryImages in all (older
 // images are left out of the call but stay in the chat), and puts each
 // message's documents (read through doc) after its text.
@@ -857,7 +860,10 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		}
 	}
 	for i, m := range msgs {
-		if m.Error != "" || (m.Text == "" && len(m.Images) == 0) {
+		if m.Error != "" {
+			m.Text, m.Images = m.Partial, nil // "" leaves it out
+		}
+		if m.Text == "" && len(m.Images) == 0 {
 			continue
 		}
 		text := strings.TrimSuffix(m.Text, cutOffMark)
@@ -971,6 +977,7 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 	var dropped []string // labels of the nodes that dropped out, in order
 	restarted := map[string]bool{}
 	firstErr := "" // why the first node could not finish, when one dropped out
+	partial := ""  // what a node that dropped out had written, for when no other can answer either
 	for attempt := 0; ; attempt++ {
 		msg, lost := c.answerChatOnce(ctx, chatID, pref, hist, askMem, run, started, skip)
 		if lost != "" && acted.get() && ctx.Err() == nil {
@@ -978,6 +985,10 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 			// the command run twice on the server. So this one is not answered again without the person.
 			msg.Error = strings.TrimRight(withoutErrCode(msg.Error), ". ") + ". " + notAnsweredAgain
 			return msg
+		}
+		if msg.Error != "" {
+			msg.Partial = firstNonEmpty(msg.Partial, partial)
+			partial = msg.Partial
 		}
 		if lost == "" || attempt >= chatNodeRetries || ctx.Err() != nil {
 			if msg.Error != "" && firstErr != "" && msg.Error != "stopped" {
@@ -1115,6 +1126,9 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	node, err := c.acquireChatNode(ctx, chatID, pref, want, noneErr, chatWait)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ChatMsg{Role: "assistant", Error: "stopped"}, ""
+		}
 		return ChatMsg{Role: "assistant", Error: explainErr(err)}, ""
 	}
 	defer c.releaseNode(node)
@@ -1132,13 +1146,20 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	// memory question to carry on from.
 	var sent InferenceSpec
 	var sentOut *InferenceOutput
+	var partial string // what a call that failed had written
 	infer := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 		if run != nil && run.onRun != nil {
 			run.onRun("") // back to answering after a run
 		}
 		live := taskLive.begin("chat_"+chatID, "", "Chat", name, false)
 		defer live.End()
-		out, err := c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
+		call := withPartial(func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+			return c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
+		}, live, &partial)
+		out, err := withRepeatStop(call, live)(ctx, spec)
+		if err == nil {
+			partial = ""
+		}
 		if err == nil && out != nil {
 			sent, sentOut = spec, out
 		}
@@ -1227,7 +1248,10 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	note = joinNotes(note, sumNote)
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
-		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Runs: run.done(), Reads: readsOf(pj, ct)}, ""
+		if err == nil && out != nil { // stopped while the answer was being carried on: the first part is whole
+			partial = strings.TrimSpace(plainText(out.Text) + partial)
+		}
+		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Partial: partial, Runs: run.done(), Reads: readsOf(pj, ct)}, ""
 	case err != nil:
 		if isNodeProblem(err) {
 			lost = node
@@ -1243,10 +1267,13 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		if ei := (*ErrInfo)(nil); errors.As(err, &ei) && ei.Message != "" {
 			shown = ei.Message
 		}
-		return ChatMsg{Role: "assistant", Node: name, Error: shown, Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
+		return ChatMsg{Role: "assistant", Node: name, Error: shown, Partial: partial, Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
 	}
-	text := out.Text
-	if out.FinishReason == "length" {
+	text := plainText(out.Text)
+	if out.FinishReason == repeatFinish {
+		note = joinNotes(note, repeatNote)
+	}
+	if out.FinishReason == "length" && (strings.TrimSpace(text) != "" || strings.TrimSpace(out.Reasoning) != "") {
 		text = cutOffText(text)
 	}
 	cut := out.FinishReason == "length" && strings.TrimSpace(out.Text) != ""
@@ -1255,12 +1282,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if run != nil {
 		msg.Runs = run.done()
 	}
-	if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(msg.Think) == "" && len(msg.Runs) == 0 && len(msg.Reads) == 0 {
+	if strings.TrimSpace(msg.Text) == "" && len(msg.Runs) == 0 {
 		// Nothing to show: say so rather than save a blank answer the person cannot tell from a hang.
-		msg.Error = emptyAnswerError
+		msg.Text, msg.Error = "", blankAnswerError(out, len(msg.Reads) > 0)
 		return msg, ""
 	}
-	if askMem {
+	if askMem && out.FinishReason != repeatFinish {
 		var owner []string
 		for _, m := range hist {
 			if m.Role == "user" {

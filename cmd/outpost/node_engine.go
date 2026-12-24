@@ -504,7 +504,8 @@ func engineChat(outer context.Context, cfg *engineConfig, key, model string, spe
 		if ctx.Err() != nil {
 			return nil, nil // cancelled or timed out; the caller sets the status
 		}
-		return nil, errf("inference_unavailable", true, "%s: %v", cfg.Label, err)
+		log.Printf("%s took no request or gave no answer: %v", cfg.Label, err)
+		return nil, errf("inference_unavailable", true, "%s closed the connection without answering, or does not run", cfg.Label)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -516,9 +517,16 @@ func engineChat(outer context.Context, cfg *engineConfig, key, model string, spe
 			cancelReq()
 			return engineChat(outer, cfg, key, model, spec, false, emit, prog, tool)
 		}
-		return nil, errf("inference_failed", resp.StatusCode >= 500, "%s %s: %s", cfg.Label, resp.Status, text)
+		return nil, refusedErr(cfg.Label, resp.Status, resp.StatusCode, msg)
 	}
-	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, start: start}, emit, prog, tool)
+	quiet := watchStall(ctx, cancelReq)
+	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, maxTokens: spec.Params.MaxTokens, start: start, alive: quiet.alive,
+		hung: func() *ErrInfo {
+			if quiet.stalled.Load() {
+				return stalledErr()
+			}
+			return nil
+		}}, emit, prog, tool)
 }
 
 // ---- attach from the web UI (an admin, through the controller) ----

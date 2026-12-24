@@ -394,7 +394,7 @@ func chatPayload(msgs []ChatMessage) []any {
 		if len(m.Images) == 0 {
 			msg := map[string]any{"role": m.Role, "content": m.Content}
 			if len(m.ToolCalls) > 0 { // agent mode
-				msg["tool_calls"] = m.ToolCalls
+				msg["tool_calls"] = sendableCalls(m.ToolCalls)
 			}
 			if m.ToolCallID != "" {
 				msg["tool_call_id"] = m.ToolCallID

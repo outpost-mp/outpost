@@ -19,7 +19,7 @@ const chatTitleAsk = "Give this conversation a title of 3 to 6 words that says w
 
 // cleanChatTitle turns a model's reply into a title, or "" when it is not usable.
 func cleanChatTitle(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(plainText(s))
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = strings.TrimSpace(s[:i])
 	}
