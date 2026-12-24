@@ -270,7 +270,7 @@ text and asks.
 
 **Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.
 
-**Reactions.** Right-click an answer (long-press on a phone) for a menu with 👍 ❤️ 🎉 (good) and 👎 😕 (bad), plus **Copy message** and **Copy message as Markdown**. Your reaction shows beside the answer's model line; click it to remove it. A bad reaction opens a small box with a few quick reasons and a free note; both are optional. The marks are saved with the chat on the controller (never on a node), and the next answers in that chat are told about the latest few, with the note, so the model avoids what you disliked and keeps what you liked. A note also offers a suggestion under the answer so the lesson sticks: in a project conversation the main button is **Add to project instructions** (the planner of the project's tasks reads them too) with **Remember** as the other choice; in a plain chat it is **Remember** (a Memory fact every chat reads) with **Add to chat instructions** beside it. A rule that does not fit in full instructions is refused with a message, not cut, and changing a shared project's instructions takes *Can edit*. Nothing is saved without a click, and memory suggestions must be on. Reactions in one chat do not reach other chats unless you add them to memory.
+**Reactions.** Right-click an answer (long-press on a phone) for a menu with 👍 ❤️ 🎉 (good) and 👎 😕 (bad), plus **Copy message** and **Details**. Your reaction shows beside the answer's model line; click it to remove it. A bad reaction opens a small box with a few quick reasons and a free note; both are optional. The marks are saved with the chat on the controller (never on a node), and the next answers in that chat are told about the latest few, with the note, so the model avoids what you disliked and keeps what you liked. A note also offers a suggestion under the answer so the lesson sticks: in a project conversation the main button is **Add to project instructions** (the planner of the project's tasks reads them too) with **Remember** as the other choice; in a plain chat it is **Remember** (a Memory fact every chat reads) with **Add to chat instructions** beside it. A rule that does not fit in full instructions is refused with a message, not cut, and changing a shared project's instructions takes *Can edit*. Nothing is saved without a click, and memory suggestions must be on. Reactions in one chat do not reach other chats unless you add them to memory.
 
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
 code first.", added to the system prompt of every message in it (up to 4,000 characters) and shown as a
@@ -483,7 +483,7 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 Node.js, and so most JavaScript apps, gives up when nothing arrives for 5 minutes; loading a big model or reading a long
 prompt on a slow node can take longer. So Outpost sends signs of life that the client libraries skip:
 
-- **Streamed answers** open 2 seconds after the model starts on them, and then send something at least every 30 seconds.
+- **Streamed answers** open 2 seconds after the model starts on them, and then send something at least every 15 seconds.
 - **Answers in one piece**, and streams still waiting for a model, open after 4 minutes. From then on the answer has the status 200, so if it
   fails after all, an answer in one piece ends as a dropped connection instead of an error text. Most libraries then try again by
   themselves, and a model that could not be loaded gives its reason at once.
@@ -590,7 +590,7 @@ llama.cpp (preferring one that already has the model, then the one with the most
 model there if needed, and starts a second llama-server on the CPU just for embeddings, so the chat model
 keeps the GPU. That server stops after 5 minutes without a request; nothing is kept on the node but the
 model file. With no embedding model in the library the API answers 404 and says what to add. The catalog
-files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use *Add a model from Hugging Face* instead.
+files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use the **Hugging Face** tab of *Add a model* instead.
 
 ### Artifacts: files your chats can search
 
@@ -963,7 +963,7 @@ What a script can and cannot do:
 - A tool that asks first still asks. A call from a script takes the same path as a direct call: the same card with the same details and the same **Always allow** rules. When you say no, that call is not made and the script stops there; the model is told which calls had already run. Once an answer has read outside text, the stricter rules for it apply to the rest of the script too, and what comes back from the script (what it printed, or its error) is handed to the model marked as outside text.
 - A person's script has the tools that person's chat has, no others.
 - A script written as plain text in an answer is never run; only a real tool call is.
-- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts run at a time on the controller; a third waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
+- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts of one person run at a time, and eight on the controller in all; one more waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
 
 The language is Python's basics: variables, `if`, `for`, `while`, functions, lists and dicts, string methods, f-strings (not raw ones, `rf"..."`), `json.loads` and `json.dumps`. A tool's result is text (`"timeout" in page`, `page[:500]`), and when the text is JSON it can be used as data straight away (`issue["title"]`, `for i in list_issues()`). There is no `import`, `try`/`except`, `class` or file access; the model is told what to write instead when it tries one.
 
@@ -1112,7 +1112,7 @@ cost on the page, marked *deleted*, so the month's total stays right. The first 
 this page starts, it fills the ledger from the tasks on disk, counting each task's whole cost on the day
 it was created (earlier per-call times were never recorded), so days before the update are approximate.
 The ledger keeps 24 months, is part of backups, and is in the controller's time zone.
-The **Local models (free)** and **Local answers** tiles count what your own nodes answered this month (tokens in and out, how many prompt tokens were reused from cache, answers, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
+The **Local models (free)** and **Local answers** tiles count what your own nodes answered this month (tokens in and out, how many prompt tokens were reused from cache, answers, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 400 days and is also part of backups. It starts empty when you update, so earlier answers are not counted.
 - The key is stored encrypted on the controller and never sent to nodes.
 
 **Electricity (estimate)** (admins only, at the bottom of the page). Each node reports the draw of the parts that have a power sensor in its heartbeat: NVIDIA cards (through `nvidia-smi`), AMD and Intel cards that expose it on Linux, and the CPU package through the kernel's RAPL counters on Linux (a node installed as a service is root and can read them). The controller adds up watts times time per node per day and shows the month's kWh and a per-node table. Enter the price of one kWh (in dollars) to see a cost next to it; empty shows kWh only. It is an estimate and a floor: it leaves out the board, memory, disks, fans and the power supply's losses, and nodes with no readable sensor (Macs, Windows without an NVIDIA card, a CPU whose counters are not readable) are named as not measured. There is no per-task figure. The numbers are kept per day for 400 days in `energy.json` and are not part of backups.
@@ -1120,7 +1120,7 @@ The **Local models (free)** and **Local answers** tiles count what your own node
 ### Web lookups
 
 - **Pasted links:** http(s) links in your messages (up to 5 per round) are fetched by the controller
-  as plain text (1 MB read, 12,000 characters kept, 15 s limit) and given to the planner as reference
+  as plain text (4 MB of a page read, 15 MB of a PDF or office file, 12,000 characters kept, 15 s limit) and given to the planner as reference
   material. Links to loopback, LAN, link-local and other internal addresses are refused, including
   through redirects, unless you tick **Let admins' pasted links reach internal addresses** in Settings → Chat; that setting only applies to admins' links.
 - **Planner web search (off by default):** tick *Let the planner search the web* in Settings → Tasks.

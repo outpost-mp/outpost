@@ -73,8 +73,9 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a
   LaunchDaemon (root system service) on macOS, because macOS blocks login items from the local network.
   The macOS menu bar item has not been confirmed on a real Mac.
-- Files over 1 MiB travel between the controller and exec nodes through the node's file-sharing port
-  (8444), which the controller must be able to reach. A failed build does not start fix rounds.
+- A file over 1 MiB that a command produced is fetched by the controller through the node's file-sharing port
+  (8444), which the controller must be able to reach. Task files over 1 MiB going to a node are downloaded by the node
+  from the controller's own port. A failed build does not start fix rounds.
 - Agent fix rounds cost more per round than the old single request, because the conversation is sent
   again on every step.
 - **DeepSeek V4.1 Flash** (three Unsloth quants in the model catalog, marked *Special build*) is huge (233 to 395 GB to download) and, going by Unsloth's guide, needs a llama.cpp build with DeepSeek V4.1 support (the guide uses pull request #30817) and the extra Load arguments `--load-mode mmap --lazy-mode on`; whether the llama.cpp build Outpost downloads can load it is unconfirmed. Outpost sizes it by what stays in memory (122 to 234 GB), not by the whole download, with its usual margin, so a 128 GB machine will not show it as fitting. It is never suggested or placed automatically. Untested on any real machine.

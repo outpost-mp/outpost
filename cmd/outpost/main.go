@@ -31,6 +31,7 @@ func usage() {
 
 Set up as a service that starts at boot (Linux, systemd; run with sudo):
   outpost install controller [--listen :8443] [--data DIR] [--advertise URL, optional]
+                             [--allow-write DIR]   (a folder outside the data folder that the service may write, such as a backup folder)
   outpost install node --join TOKEN [--user USER] [--data DIR] [--name NAME]
   outpost install node                  (machine already joined; reuse its config)
   outpost uninstall controller|node     (removes the service, keeps data)
