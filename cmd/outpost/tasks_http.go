@@ -702,6 +702,7 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		AutoModels bool    `json:"auto_models"` // pick models for each node (tasks_models.go)
 		KeepModels bool    `json:"keep_models"` // do not put the previous models back
 		ModelCapGB float64 `json:"model_cap_gb"`
+		Seen       string  `json:"seen"` // the message id of the plan on the person's screen
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
@@ -710,6 +711,10 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ModelCapGB < 0 || req.ModelCapGB > 1<<20 {
 		writeJSON(w, 400, map[string]string{"error": "the download cap must be 0 or more GB"})
+		return
+	}
+	if t.staleCard("plan", req.Seen) {
+		writeJSON(w, 409, map[string]string{"error": msgPlanChanged})
 		return
 	}
 	code, msg := c.approvePlan(t, approveOpts{CapUSD: req.CapUSD, AutoModels: req.AutoModels, KeepModels: req.KeepModels, ModelCapGB: req.ModelCapGB,

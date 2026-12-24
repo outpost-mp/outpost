@@ -429,6 +429,8 @@ func (c *Controller) handleActDo(w http.ResponseWriter, r *http.Request) {
 	if l == nil {
 		return
 	}
+	t.actMu.Lock() // as taskAct: not beside somebody's click in the web UI
+	defer t.actMu.Unlock()
 	t.mu.Lock()
 	title := firstLine(t.Title, sharePageTitleLimit)
 	t.mu.Unlock()

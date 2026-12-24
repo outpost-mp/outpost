@@ -235,6 +235,8 @@ $('sc-ctx').addEventListener('keydown', (e) => {
 
 // ---------- edit the saved request ----------
 let editTpl = null;
+let tplWas = {}; // what the dialog showed when it was opened
+const tplFields = () => ({ name: $('tpl-edit-name').value, prompt: $('tpl-edit-prompt').value, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
 function openTplEdit(id) {
   editTpl = (state.templates || []).find((t) => t.id === id);
   if (!editTpl) return;
@@ -245,13 +247,17 @@ function openTplEdit(id) {
   $('tpl-edit-when').value = editTpl.then_when || 'passed';
   ensureTrigSection();
   drawTrigRows((editTpl.triggers || []).map((x) => ({ ...x })));
+  tplWas = tplFields();
   $('tpl-edit-err').classList.add('hidden');
   openModal('modal-tpl-edit');
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
   try {
-    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
+    // Only what was changed here is sent, so that a change made elsewhere while this was open stays.
+    const now = tplFields(), body = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(tplWas[k])));
+    if ('prompt' in body) { body.request = { ...((state.templates || []).find((t) => t.id === editTpl.id) || editTpl).request, prompt: body.prompt }; delete body.prompt; }
+    if (Object.keys(body).length) await post(`/api/templates/${editTpl.id}`, body);
     closeModal('modal-tpl-edit'); toast('Saved'); refresh();
   } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };

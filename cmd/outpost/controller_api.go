@@ -315,7 +315,8 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		ctlUpdate = r.Version
 	}
 	return map[string]any{
-		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
+		"settings_rev": textRev(c.settingsSaved), // open Settings pages load again when it changes
+		"version":      Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": disk.rollbackTo,
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
