@@ -42,6 +42,11 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   in Artifacts with 200,000 passages, the most it takes, is searched in 50 ms; the first search after the controller
   starts takes about 7 seconds. Reading 16 big Word files at once took 1.5 GB of memory. A node with an older Outpost
   gets the files of a big project one by one, which is slow: update it.
+  everything in a quarter of a second and makes a 316 MB backup in 9 seconds. With less than 1 GB for the controller it still
+  works, down to about 640 MB, but backups take ten times as long.
+- Small machines: the sizes in [How small a machine can be](install.md#how-small-a-machine-can-be) were measured on a cloud
+  machine held to that much memory, processor and disk speed. No Raspberry Pi or other board has been tried. The Arm version of
+  the controller was started under emulation, which shows that it runs, not how fast.
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

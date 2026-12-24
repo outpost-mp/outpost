@@ -14,7 +14,7 @@ You need one **controller** and at least one **node**. They can be the same mach
 
 | Role | What it does | Runs on | Size |
 | --- | --- | --- | --- |
-| Controller (exactly one) | Web UI, plans, keeps your chats, tasks and files, hands out work | Linux with systemd, 64-bit Intel/AMD or Arm (as a service). macOS and Windows only in the foreground (`outpost controller`), with no service | A small machine or VM is enough: it does not run models unless you ask it to. Give it disk for your work, and for models only if you choose to store them on it |
+| Controller (exactly one) | Web UI, plans, keeps your chats, tasks and files, hands out work | Linux with systemd, 64-bit Intel/AMD or Arm (as a service). macOS and Windows only in the foreground (`outpost controller`), with no service | A small machine or VM is enough (1 GB of RAM, see [How small a machine can be](install.md#how-small-a-machine-can-be)): it does not run models unless you ask it to. Give it disk for your work, and for models only if you choose to store them on it |
 | Node (as many as you like) | Runs the models and, if you allow it, commands such as tests | Linux (amd64, arm64), Windows 10/11 (amd64), macOS (Apple Silicon or Intel) | The more memory the better: GPU memory on a GPU, RAM on a CPU machine, unified memory on an Apple Silicon Mac. Free disk for models (a small model is 1 to 5 GB, big ones 20 GB and more) |
 
 **One machine only?** Install the controller and turn on **Use this controller** in step 4: the controller then

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -250,12 +251,18 @@ func (g *yearsGen) write(sz yearsSize) {
 }
 
 // TestWriteYearsFolder writes the folder to OUTPOST_YEARS_DIR, to start a real controller on it by hand.
+// OUTPOST_YEARS_PART=5 writes a fifth of it (about one year).
 func TestWriteYearsFolder(t *testing.T) {
 	dir := os.Getenv("OUTPOST_YEARS_DIR")
 	if dir == "" {
 		t.Skip("OUTPOST_YEARS_DIR is not set")
 	}
-	newYearsGen(t, dir).write(yearsFull)
+	sz := yearsFull
+	if part, _ := strconv.Atoi(os.Getenv("OUTPOST_YEARS_PART")); part > 1 {
+		sz.Chats, sz.Tasks, sz.Projects, sz.Stashes = sz.Chats/part, sz.Tasks/part, max(1, sz.Projects/part), max(1, sz.Stashes/part)
+		sz.LongChats, sz.LongMsgs = 1, sz.LongMsgs/part
+	}
+	newYearsGen(t, dir).write(sz)
 }
 
 // TestControllerWithYearsOfData loads such a folder and times what a person waits for. The limits are about five times

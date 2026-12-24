@@ -159,7 +159,11 @@ const nvidiaPreStart = "ExecStartPre=+-/usr/bin/nvidia-modprobe -u -c=0\n"
 // nodeGroups gives the node its own part of the cgroup tree, so that it can limit the memory and the number of
 // processes of a program in a sealed space (internal/sandbox, sealed_cgroup_linux.go). OOMPolicy keeps the node
 // running when the kernel ends such a program; without it systemd would stop the whole service.
-const nodeGroups = "Delegate=memory pids cpu\nDelegateSubgroup=node\nOOMPolicy=continue\n"
+const nodeGroups = "Delegate=memory pids cpu\nDelegateSubgroup=node\n" + oomContinue
+
+// oomContinue is in the controller's unit for the same reason: when the built-in node's model server or a file
+// reader runs the machine out of memory and the kernel ends it, systemd would by default stop the controller too.
+const oomContinue = "OOMPolicy=continue\n"
 
 // unitOpts are the parts of a unit that are not the same for every install.
 type unitOpts struct {
@@ -214,8 +218,11 @@ func unitTextWith(role, description, userName, home string, execArgs []string, o
 		}
 		b.WriteString(nvidiaPreStart)
 	}
-	if role == "node" {
+	switch role {
+	case "node":
 		b.WriteString(nodeGroups)
+	case "controller":
+		b.WriteString(oomContinue)
 	}
 	// Exit code 75 is a deliberate quit from the tray icon: stay stopped.
 	fmt.Fprintf(&b, "ExecStart=%s\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=%d\n\n[Install]\nWantedBy=multi-user.target\n", strings.Join(parts, " "), exitQuit)
