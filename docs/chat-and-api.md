@@ -291,7 +291,7 @@ to the start of every chat and project conversation ("Prefers Go and plain JavaS
 hand, or take a suggestion: after an answer from a local model, the same node is asked once whether
 your messages state a lasting fact; if so a card under the answer offers **Remember**, **Edit first**
 or **Not this**. Nothing is saved without your click, a conversation gets at most one open suggestion
-and stops asking after 3 answers, and paid planners never make suggestions. Facts can be edited,
+and stops asking after 3 answers, and paid planners never make suggestions. An answer that read outside text (the web, a link, a connector, another machine) makes no suggestion, and the question only counts what you typed as your words, not an attached document. Facts can be edited,
 moved between everywhere and a project, or forgotten; the list shows about how many tokens it adds
 to each message. Up to 100 facts of 300 characters for each person, kept in `memory.json` on the controller and in
 backups. When Claude or OpenRouter answers a project conversation, that project's facts and the
@@ -415,7 +415,7 @@ model:     auto   (or a model's name, from GET /v1/models)
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
+for thinking models (send `reasoning_effort: "none"`, or `chat_template_kwargs: {"enable_thinking": false}` as llama.cpp takes it, to ask a thinking model not to think). `stream_options: {"include_usage": true}` adds the token counts at the end of a stream. A model from your library that no node has loaded is loaded for the request, see
 [Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits for a free slot and returns 503 when the line has not moved for 2 minutes (8 minutes at most). Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/`, `/anthropic` and `/ollama` and nothing else (not on the image API, `/mcp` or `/api/`). The controller's certificate is
@@ -432,8 +432,8 @@ never for a Chat only one. A model that is loaded but busy is waited for, and ma
 one whose node is paused, offline or outside its working hours can be loaded on another node.
 
 - **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
-  Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
-  goes on and the next request finds the model. Requests for the same model share one load.
+  If the app gives up, the load goes on and the next request finds the model. Requests for the same model share one
+  load. See [Long waits](#long-waits) for what the app sees meanwhile.
 - **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
   are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
   download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
@@ -443,6 +443,25 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
+
+### Long waits
+
+Node.js, and so most JavaScript apps, gives up when nothing arrives for 5 minutes; loading a big model or reading a long
+prompt on a slow node can take longer. So Outpost sends signs of life that the client libraries skip:
+
+- **Streamed answers** open 2 seconds after the model starts on them, and then send something at least every 30 seconds.
+- **Answers in one piece**, and streams still waiting for a model, open after 4 minutes. From then on the answer has the status 200, so if it
+  fails after all, an answer in one piece ends as a dropped connection instead of an error text. Most libraries then try again by
+  themselves, and a model that could not be loaded gives its reason at once.
+
+An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take 15 minutes.
+
+### Errors
+
+Each API answers in its own shape, so the libraries raise their usual exceptions. A request that can never work gets a
+4xx status, which the libraries do not repeat: a prompt longer than the model's context is 400 with the code
+`context_length_exceeded` (OpenAI) or the text `prompt is too long` (Anthropic), and an unknown model is 404 with the code
+`model_not_found` or the type `not_found_error`. When a node fails, the status is 5xx and trying again can help.
 
 ### A second copy of a busy model
 
@@ -523,8 +542,9 @@ before exposing it. Not tested against Hermes or the real cluster.
 
 `POST /v1/embeddings` works like OpenAI's: `{"model": "auto", "input": "text" or ["text", ...]}` returns one
 vector per input, scaled to length 1, with `usage`. `encoding_format` may be `float` (default) or `base64`
-(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each; token
-arrays and `dimensions` are refused. A **Chat only** token works here. `GET /v1/models` lists the ready
+(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
+trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
+numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
 embedding models with `"capabilities": ["embedding"]`.
 
 Embedding models are small models that turn text into vectors for search. Add one on the **Models** page
@@ -596,8 +616,10 @@ ANTHROPIC_BASE_URL=https://192.0.2.10:8443/anthropic ANTHROPIC_AUTH_TOKEN=<token
 ```
 
 Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`), `stop_sequences`,
-`temperature`, `top_p` and streaming (Anthropic's server-sent events) are translated to the same
-inference call as the OpenAI API. Thinking text from reasoning models is left out of the reply, server
+`temperature`, `top_p`, `top_k`, structured output (`output_config.format`), `thinking: {"type": "disabled"}`,
+`system` messages inside the conversation (they join the system prompt) and streaming (Anthropic's server-sent events) are translated to the same
+inference call as the OpenAI API. Message threads are refused in the way the libraries' tool runners expect, so they send the whole
+conversation instead. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry. Node.js tools such as Claude Code
@@ -623,18 +645,19 @@ file id are replaced by a short note, and there is no `GET` or `DELETE` of a sto
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
-and stop, `format` for JSON output, images and tools), `/api/tags` (loaded and loadable models plus `auto`, see [Models by name](#models-by-name)),
+and stop, top_k, min_p and the penalties, `format` for JSON output, `think`, images and tools), `/api/embed` and `/api/embeddings` ([embedding models](#embeddings)), `/api/tags` (loaded and loadable models, embedding models and `auto`, see [Models by name](#models-by-name)),
 `/api/ps` (only loaded ones), `/api/show` and `/api/version`. A `:latest` suffix is ignored. A request without a
-prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull`, `push`, `create`, `copy`
-and `delete` are refused, because models are managed on the Models page. The app must be able to send
+prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull` answers
+success for a model that is already here; other names, and `push`, `create`, `copy`
+and `delete`, are refused, because models are managed on the Models page. The OpenAI API is at `/ollama/v1` too, where apps made for Ollama look for it. The app must be able to send
 `Authorization: Bearer <token>`; Ollama itself has no sign-in, so apps that cannot add a header cannot use it.
 
 **Browser tools (CORS).** Tools that run in a browser tab need their origin listed under Connect a tool
 (for example `http://localhost:3000`, one per line, at most 20). Listed origins get CORS headers on
 `/v1`, `/anthropic` and `/ollama`; nothing else on the controller changes.
 
-**Untested:** real Claude Code, real Codex, real Ollama clients and real models with these APIs; tested only
-against the fake node in the unit tests.
+**Tested** with the official OpenAI, Anthropic and Ollama libraries for Python and JavaScript (`testing/e2e/clientlibs.py`)
+on a test cluster. **Untested:** real Claude Code, real Codex, and the libraries on a real cluster.
 
 ### Outpost as an MCP server (Claude Code, Claude Desktop)
 
@@ -746,7 +769,7 @@ have changed in your version; the server side is the same `/mcp` and `/v1` endpo
 Chat can check and act on the cluster, the same way the MCP server does for Claude Code (**Settings → Chat → Let chats use cluster tools**, on by default; models of about 3B parameters and smaller get no tools).
 
 - **Runs at once**, shown as a chip under the answer: `cluster_status`, `list_models`, `list_tasks`, `task_status`, `task_files`, `estimate_speed` (see below). Everyone sees only their **own** tasks, admins included (the node and model lists are cluster-wide, as in the Nodes page).
-- **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**. The card shows anyway, whatever Always allow says, in an answer that used web search, read a page, or has a document added from a link: that text could have been written by a stranger. In a chat with a connector switched on, Always allow does not apply to these cards at all. After outside text is in an answer, the web page tool opens only addresses you wrote or its own search returned, and otherwise asks you to paste the address. The mark lasts for your next two requests too, because the answer that read the text stays in the conversation, and it also applies after a connector reply, a cloud search summary, or reading a task whose plan was held because it read outside text.
+- **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**. The card shows anyway, whatever Always allow says, in an answer that used web search, read a page, or has a document added from a link: that text could have been written by a stranger. In a chat with a connector switched on, Always allow does not apply to these cards at all. After outside text is in an answer, the web page tool opens only addresses you wrote or its own search returned, and otherwise asks you to paste the address. The same address rule holds in a conversation with a document or picture you attached, with passages from your Artifacts, or after a project file was read: that text is yours, so cards and Always allow work as usual, but you may not have read every line of it, and a line hidden in it could tell the model to open an address with your private text put into it. Addresses that stand in the document itself still open, and web search still works (a search query in such an answer is cut to 200 characters). The mark lasts for your next two requests too, because the answer that read the text stays in the conversation, and it also applies after a connector reply, a cloud search summary, or reading a task whose plan was held because it read outside text.
 - **`estimate_speed`** works out how fast a model generates (tokens/s) and whether it fits, from code instead of the model's memory: decode speed is memory bandwidth x efficiency / bytes read per token, and a mixture-of-experts model counts only its active experts (from its GGUF header, or the `35B-A3B` in its name when the header is not read yet), so a 35B-A3B comes out faster than a dense 27B. There is no table of chips. For a cluster node the bandwidth comes from the node itself: the speed its benchmark measured (scaled to the asked model) or, on a CPU node, its measured memory read. For hardware that is not in the cluster the model passes `bandwidth_gbs` and `memory_gb` (from you or a web look-up) and the answer states the figure it assumed so you can correct it. Answers are a range and cover generating, not reading a long prompt.
 - **Admins only:** `load_model` and `unload_model` are not even offered to other people. They never touch the node that is answering the chat, and refuse a node that is busy with a task. `load_model` takes a ready library model first and otherwise a model from the built-in catalog, which is added to the library (nodes download it from Hugging Face). When the node's disk is short it may remove older models by the same rules as Auto in chat (never one in use or used in the last day, never the last of its kind, at most two). The card lists what is removed, and **Always allow** does not apply to a load that removes files. If nothing can go, the load is refused with the reason.
 - A model that writes its call as text still runs it: `[cluster_status][/cluster_status]`, `<tool_call>{"name": …}</tool_call>` (the arguments may be called `parameters`), Qwen's `<function=name><parameter=key>…</parameter></function>`, an answer that is only a `{"name": …, "arguments": …}` object, or `name(key="value")` alone on a line. Only tools offered in that chat count, and never inside a code block or quote. In a project chat, the action blocks (`[start task]`, `[start thread]`, `[to thread]`, `[start research]`) are read with the spelling variants small models write (`[start_task]`, `[Start Task]`, `<start_task>`); a `[start task]` or `[start thread]` at the start of a line that is never closed at the end of the answer still counts.
@@ -804,7 +827,7 @@ Background skills are short instructions that Outpost adds to a chat **by itself
 **Untested:** real local models following the notes, how often the word triggers fire on real messages (the word lists are a first guess), and the guide excerpts chosen for real questions.
 
 ### Connectors (MCP servers in chat)
-An admin adds outside MCP servers under **Settings → Connections → Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only; a server that is started as a program (stdio) can run on one of your nodes, see [Programs as connectors](#programs-as-connectors), or behind [a bridge](integrations.md#mcp-servers-that-run-as-a-program) you run yourself. Untested against real third-party servers.
+An admin adds outside MCP servers under **Settings → Connections → Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. Two more cases ask whatever Always says: a call with a web address in its arguments that nobody gave (not you, not a result earlier in the answer, word for word) once the answer holds outside text or the conversation holds a document or picture you attached, because a tool that only fetches pages can still carry text out inside an address; and a tool the server does not mark read-only in a conversation with an attached document or picture. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only; a server that is started as a program (stdio) can run on one of your nodes, see [Programs as connectors](#programs-as-connectors), or behind [a bridge](integrations.md#mcp-servers-that-run-as-a-program) you run yourself. Untested against real third-party servers.
 
 Outpost speaks MCP versions 2024-11-05 to 2025-11-25 and 2026-07-28. It starts with the older handshake and changes to the newer version when the server does not know it. A server that wants to ask you something in the middle of a call is told no.
 

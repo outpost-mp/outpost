@@ -527,7 +527,7 @@ func TestKVKeysFileDamaged(t *testing.T) {
 		if second == nil || second.ID == first.ID || bytes.Equal(second.Key, first.Key) {
 			t.Fatalf("%s: %+v after %+v", name, second, first)
 		}
-		if d := drops(); len(d) != 1 || !d[0].All {
+		if d := drops(1); len(d) != 1 || !d[0].All {
 			t.Errorf("%s: the nodes were told %+v, want one drop of everything", name, d)
 		}
 	}
@@ -609,7 +609,7 @@ func TestKVReconcileWhenOff(t *testing.T) {
 	c.settings.KVCache = kvModeOff // while a request was under way
 	c.kvRecs = nil
 	c.kvReconcile()
-	if d := drops(); len(d) != 1 || !d[0].All {
+	if d := drops(1); len(d) != 1 || !d[0].All {
 		t.Errorf("told the nodes %+v, want one drop of everything", d)
 	}
 	c.kvReconcile()
