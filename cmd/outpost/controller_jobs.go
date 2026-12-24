@@ -7,13 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 )
 
 // dispatchJob sends a job to a node and records it for the UI. The returned
 // channel receives the result once (or a "lost"/"failed" result if the node
 // disappears).
-func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string) (<-chan *JobResult, error) {
+func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string, item ...string) (<-chan *JobResult, error) {
 	c.mu.Lock()
 	n, ok := c.nodes[nodeID]
 	nc := c.conns[nodeID]
@@ -25,6 +26,11 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 		job.JobID = newID("job")
 	}
 	rec := &JobRec{ID: job.JobID, NodeID: nodeID, NodeName: displayName(n), Kind: job.Kind, Command: command, Status: "dispatched", Created: time.Now()}
+	rec.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
+	if len(item) > 0 {
+		rec.item = item[0] // what the job is for, so that deleting it drops this record (forget.go)
+		_, rec.dropped = c.forgotten[rec.item]
+	}
 	c.addJobLocked(rec)
 	ch := make(chan *JobResult, 1)
 	c.waiters[job.JobID] = ch
@@ -37,6 +43,43 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 		return nil, err
 	}
 	return ch, nil
+}
+
+// jobLateGrace is how long after a job's own time limit the controller still waits for the node's report. The node ends
+// the job at the limit by itself and then reports; the grace covers what comes after the limit there (hashing and sending
+// the files a command left, a minute away with the report kept for later) and a slow link.
+var jobLateGrace = 10 * time.Minute
+
+// jobNoLimit is the limit a node gives a job that was sent without one (acceptJob in node.go).
+const jobNoLimit = 10 * time.Minute
+
+// jobDueAfter is how long the controller waits for a job with this time limit before it takes it for lost. A node keeps
+// the limit by itself, so this only ends the wait for a job the node never reports: its program for the job hangs where no
+// limit reaches, or the node lost track of the job, while its heartbeats still arrive. Without it whoever waited for the
+// result waited for good, with the node's turn, the task's place in its project or the "indexing" mark held.
+func jobDueAfter(timeoutS int) time.Duration {
+	limit := time.Duration(timeoutS) * time.Second
+	if limit <= 0 {
+		limit = jobNoLimit
+	}
+	return limit + jobLateGrace
+}
+
+// sweepOverdueJobsLocked ends the jobs whose node is connected but has not reported their end in time (jobDueAfter), and
+// returns what to tell the nodes afterwards, outside the lock: the node may still be able to stop the job. c.mu held.
+func (c *Controller) sweepOverdueJobsLocked() (tell []func()) {
+	now := monoNow()
+	for _, j := range c.jobs {
+		if (j.Status != "dispatched" && j.Status != "running") || j.due == 0 || now < j.due {
+			continue
+		}
+		log.Printf("job %s (%s) on %s: no report of its end %s after its time limit; given up as lost", j.ID, j.Kind, nodeInLog(j.NodeName, j.NodeID), jobLateGrace)
+		if nc, id := c.conns[j.NodeID], j.ID; nc != nil {
+			tell = append(tell, func() { _ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "no report in time"}) })
+		}
+		c.finishJobLocked(j, "lost", errf("lost", true, "the node did not report the end of this job in time: it may be stuck on it, so restart the node if this happens again"))
+	}
+	return tell
 }
 
 // notifyWaiterLocked delivers a job's result to whoever dispatched it.
@@ -75,7 +118,7 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 		job.JobID = newID("job")
 		live.bindJob(job.JobID)
 	}
-	ch, err := c.dispatchJob(nodeID, job, label)
+	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +167,7 @@ func (c *Controller) restBroken(node string, e *ErrInfo) {
 func (c *Controller) runExecJob(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, label string, timeout time.Duration) (*ExecOutput, string, error) {
 	spec, _ := json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: execNetwork(argv)})
 	job := &JobDispatch{Kind: "exec", TimeoutS: int(timeout.Seconds()), Inputs: inputs, Spec: spec, CacheScope: cacheScopeOf(ctx)}
-	ch, err := c.dispatchJob(nodeID, job, label)
+	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
 	if err != nil {
 		return nil, "", err
 	}

@@ -456,5 +456,12 @@ class TaskGrades(unittest.TestCase):
         self.assertEqual(zipfile.ZipFile(io.BytesIO(z)).read("a/b.txt"), b"hi")
 
 
+class UpdateVersions(unittest.TestCase):
+    def test_dev_builds_are_told_apart(self):
+        order = ["1.5.9", "1.5.16-dev.99", "1.5.16-dev.436", "1.5.16", "1.5.17-dev.1"]
+        for a, b in zip(order, order[1:]):
+            self.assertEqual((lab_update._cmp(a, b), lab_update._cmp(b, "v" + a), lab_update._cmp(a, a)), (-1, 1, 0), (a, b))
+
+
 if __name__ == "__main__":
     unittest.main()

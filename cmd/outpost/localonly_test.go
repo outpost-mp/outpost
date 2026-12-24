@@ -21,6 +21,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/clustercheck.go":     "dials a node's peer port from the controller (own network)",
 	"cmd/outpost/connectors_oauth.go": "OAuth sign-in for connectors: its dialer is wrapped with netguard.DialContext, so local-only mode refuses outside sign-in services",
 	"cmd/outpost/doctor.go":           "checks the controller the user names (own network)",
+	"cmd/outpost/node_move.go":        "repin --controller: one pinned TLS handshake with the controller the user names (own network)",
 	"cmd/outpost/node.go":             "node to controller link, pinned to the controller; strict sandbox network off via localOnlyNet",
 	"cmd/outpost/node_engine.go":      "a model server the node's owner attached, this machine unless --allow-remote: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/node_llama.go":       "talks to the node's own llama-server (127.0.0.1)",

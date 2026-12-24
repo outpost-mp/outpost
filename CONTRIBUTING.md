@@ -37,7 +37,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `controller_auth.go`, `sessions.go`, `users.go`, `userdata.go`, `trustedproxy.go` | Sign-in, lockout, sessions, API tokens, accounts and roles. `userdata.go` decides which route a plain user may call (`scopeRule`); anything not listed there is refused |
 | `tasks*.go`, `agent*.go`, `routing.go`, `bestofn*.go` | Tasks: model, planner (`tasks_plan.go`), dispatch loop (`tasks_dispatch.go`), review, test and fix rounds, the agent tool loop, routing by node speed and model |
 | `chat*.go`, `cluster_tools.go`, `ssh_servers.go`, `ssh_chat.go`, `openai_*.go`, `anthropic_api.go`, `ollama_api.go`, `mcp_server.go` | Chat, its tools and commands, and the OpenAI, Anthropic, Ollama and MCP endpoints |
-| `projects*.go`, `project_*.go`, `attachments.go`, `stash*.go`, `memory.go` | Projects, their conversations and threads, git export, artifacts and documents, memory |
+| `projects*.go`, `project_*.go`, `attachments.go`, `stash*.go`, `memory.go` | Projects, their conversations and threads, git export, Artifacts (called stash in the code, its data folder and `/api/stash`), memory |
 | `node.go`, `node_*.go`, `hw*.go` | The node: connection, jobs, command execution, llama-server and stable-diffusion supervision, model files, peer copies, storage, hardware detection |
 | `install*.go`, `service_windows.go`, `relaunch_*.go`, `tray*.go`, `update*.go` | Services (systemd, Windows service, macOS LaunchDaemon), tray icons, self-update and rollback |
 | `backup.go`, `internal/store` | Encrypted backups, safe file writes. For new code: `createTemp` and `renameSynced` for a file, `syncTree` and `SwapDir` for a folder, `removeForGood` to delete one, and `settle` (`asyncwrite.go`) before answering when the write runs in the background; to read state, `loadItem`, `loadItems` and `loadList` (`state_read.go`: second copy, notice, `.bad`), never a bare `os.ReadFile` whose error is dropped, and `keepNoOld` or `writeFileAtomicTwice` for a list where a removed entry must not come back; `testing/crash_drill.py` tests it |
@@ -81,6 +81,12 @@ standing preferences. It is checked into the repository and worth a read.
   `TestLockOrder` (`lockcheck_test.go`) reads the source and fails on a violation.
 - `exec.Cmd.Wait` may only be called once. Supervisors own an `exited` channel that `watch()` closes
   after `Wait`; `stop()` waits on it.
+- Code on a node that starts a server program asks `n.leavingErr()` before it starts it and again in the
+  locked step that makes the process known to its manager: a node that is being updated or restarted
+  has stopped its servers, and one started after that outlives the process.
+- A fault that needs two things in one order is tested by making that order happen, not by waiting
+  for it: stop the code at a named point (`llamaMgr.at`, nil outside tests) and let the other thing
+  happen there, as `node_timing_test.go` does.
 - Anything a plain user can reach needs a line in `scopeRule` (`userdata.go`); check the owner of
   the item, not only that the person is signed in.
 - On Windows a running exe cannot be replaced. Never run the node's child loop inside the process

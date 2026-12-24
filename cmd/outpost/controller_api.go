@@ -329,6 +329,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"pooling_enabled":       c.poolingOnLocked(),
 		"github_updates":        c.ghViewLocked(),
 		"recovered":             c.recoveredList(),
+		"notices":               c.moveNotesLocked(),
 		"disk_warning":          disk.warning,
 		"clock_warning":         clockWarning,
 		"rollout":               c.rollout,
@@ -686,6 +687,11 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "this node does not allow commands: turn on Allow commands in its details on the Nodes page first"})
 		return
 	}
+	if n.Local && !c.nodeConfinesLocked(n) {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "the built-in node runs commands only when its sandbox keeps them out of the controller's files (Linux with Landlock, sandbox not off): run the command on another node"})
+		return
+	}
 	if c.runningLocked(id) >= c.effectiveMaxLocked(n) {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "the node is busy (at its job limit): try again when a job ends, or raise the limit in its details"})
@@ -711,6 +717,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job.Spec, _ = json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: "allow"}) // typed by the owner: trusted
 	rec := &JobRec{ID: job.JobID, NodeID: id, NodeName: displayName(n), Kind: "exec", Command: req.Command, Status: "dispatched", Created: time.Now()}
+	rec.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
 	c.addJobLocked(rec)
 	c.mu.Unlock()
 

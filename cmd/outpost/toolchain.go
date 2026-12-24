@@ -268,7 +268,13 @@ func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
 func toolVersion(path string, spec toolSpec) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, path, spec.versionArg...).CombinedOutput()
+	probe := exec.CommandContext(ctx, path, spec.versionArg...)
+	probe.Env = envNoSecrets(os.Environ())
+	probe.WaitDelay = time.Second // a version command that leaves a child with its output must not hold the check
+	b, err := probe.CombinedOutput()
+	if err == exec.ErrWaitDelay {
+		err = nil // the command itself ended well; only a child of it still held the output
+	}
 	if err != nil {
 		return "", false
 	}
@@ -284,7 +290,7 @@ func toolVersion(path string, spec toolSpec) (string, bool) {
 // execEnv is the environment for exec jobs: the process environment plus the Go
 // that Outpost installed on PATH, and cache folders when the service has no HOME.
 func (n *Node) execEnv() []string {
-	env := os.Environ()
+	env := envNoSecrets(os.Environ()) // a command without a sandbox still does not get the owner's tokens and keys
 	var dirs []string
 	for _, d := range n.managedToolDirs() {
 		if st, err := os.Stat(d); err == nil && st.IsDir() {

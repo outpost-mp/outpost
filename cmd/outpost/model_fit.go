@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -97,19 +98,51 @@ func loadableMemory(h *Hello) (vram, ram int64, ok bool) {
 
 // fitOnNode classifies a model needing `need` bytes on a node with the given
 // memory. Headroom is left for the OS and the desktop.
-func fitOnNode(need, vram, ram int64) string {
+func fitOnNode(need memNeed, vram, ram int64) string {
 	return fitWith(need, vram, vram*92/100, ram*75/100)
+}
+
+// memNeed is what a loaded model takes: Total, of which RAMOnly stays in system RAM on a node with a GPU
+// (the token embedding and lookup tables). OnDisk is a lookup table that llama.cpp reads from disk, not in Total.
+type memNeed struct{ Total, RAMOnly, OnDisk int64 }
+
+// on is the need on one node. With only integrated graphics and a GPU build, llama.cpp cannot map model files,
+// so the whole lookup table is read into RAM (llama-model.cpp turns its lazy mode off).
+func (m memNeed) on(h *Hello) memNeed {
+	if m.OnDisk == 0 || h == nil || len(h.IntegratedGPUs) == 0 || slices.ContainsFunc(h.GPUs, func(g GPUInfo) bool { return g.Vendor != "apple" }) {
+		return m
+	}
+	if v, _ := nodeVariant(h); strings.Contains(v, "cpu") {
+		return m
+	}
+	return memNeed{Total: m.Total + m.OnDisk, RAMOnly: m.RAMOnly + m.OnDisk}
+}
+
+// needOf is the memory a model takes when loaded with a ctx-token context. bytes is its size on disk;
+// without a header (shape) the context's share is a rule of thumb.
+func needOf(name string, bytes int64, ctx int, shape *ModelShape) memNeed {
+	disk := shape.OnDiskBytes()
+	if disk >= bytes {
+		disk = 0 // a header that claims more than the file holds
+	}
+	resident := min(memBytes(name, bytes), bytes-disk)
+	if shape == nil || ctx <= 0 {
+		return memNeed{Total: estimateModelBytes(resident, ctx), OnDisk: disk}
+	}
+	return memNeed{Total: resident + shape.KVBytes(ctx) + overheadFor(resident), RAMOnly: min(shape.RAMOnlyBytes(), resident), OnDisk: disk}
 }
 
 // fitWith is fitOnNode with the usable amounts given, so the ranking can pass
 // what is free right now instead of the node's totals.
-func fitWith(need, vram, usableVRAM, usableRAM int64) string {
+func fitWith(need memNeed, vram, usableVRAM, usableRAM int64) string {
 	switch {
-	case vram > 0 && need <= usableVRAM:
+	case vram > 0 && need.RAMOnly > usableRAM:
+		return fitNo
+	case vram > 0 && need.Total-need.RAMOnly <= usableVRAM:
 		return fitVRAM
-	case vram > 0 && need <= usableVRAM+usableRAM:
+	case vram > 0 && need.Total <= usableVRAM+usableRAM:
 		return fitSplit
-	case vram == 0 && need <= usableRAM:
+	case vram == 0 && need.Total <= usableRAM:
 		return fitRAM
 	}
 	return fitNo
@@ -128,9 +161,8 @@ func fitRank(f string) int {
 	return 3
 }
 
-// nodeFitsLocked estimates one model (weights in bytes) on every node. c.mu must be held.
-func (c *Controller) nodeFitsLocked(weights int64, ctx int) []NodeFit {
-	need := estimateModelBytes(weights, ctx)
+// nodeFitsLocked estimates one model on every node. c.mu must be held.
+func (c *Controller) nodeFitsLocked(need memNeed) []NodeFit {
 	out := []NodeFit{}
 	lenders := c.lendersLocked()
 	for id, n := range c.nodes {
@@ -141,7 +173,7 @@ func (c *Controller) nodeFitsLocked(weights int64, ctx int) []NodeFit {
 			fit = n.fitFor(need, vram, ram)
 		}
 		out = append(out, NodeFit{
-			NodeID: id, Name: displayName(n), Fit: fit, Online: online, Need: need,
+			NodeID: id, Name: displayName(n), Fit: fit, Online: online, Need: need.Total,
 			CanLoad: online && n.Hello != nil && c.pipelines[id] == nil && lenders[id] == "",
 		})
 	}

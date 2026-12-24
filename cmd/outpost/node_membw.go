@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 )
 
 // The node measures how fast it can read memory, so the controller can
@@ -63,14 +64,14 @@ func measureMemBandwidth(ramBytes uint64) float64 {
 	if size == 0 {
 		return 0
 	}
-	// Go would keep the buffer for minutes (537 MB on an idle node), just when the node loads its model again.
-	defer debug.FreeOSMemory()
 	workers := runtime.NumCPU()
 	if workers > 64 {
 		workers = 64
 	}
 	words := int(size / 8)
 	buf := make([]uint64, words)
+	// Go would keep the buffer for minutes (537 MB on an idle node), just when the node loads its model again.
+	defer giveBack(weak.Make(&buf[0]))
 	per := words / workers
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ { // touch every page so it is really in RAM
@@ -111,4 +112,16 @@ func measureMemBandwidth(ramBytes uint64) float64 {
 	runtime.KeepAlive(buf)
 	buf = nil
 	return best
+}
+
+// giveBack returns memory that is no longer used to the system. One collection is not always enough: a goroutine that was
+// interrupted in the middle of its work can still look like a user of it, so it tries again while p is there.
+func giveBack(p weak.Pointer[uint64]) {
+	for try := 0; ; try++ {
+		debug.FreeOSMemory()
+		if p.Value() == nil || try == 10 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

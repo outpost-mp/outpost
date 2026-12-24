@@ -70,7 +70,7 @@ async def main():
             assert any(n.startswith("Research - How does the Hermes") for n in names), names
             # The Stash link opens the project's stash.
             await pg.click(".pj-rs-saved a")
-            await pg.wait_for_function("() => location.hash.startsWith('#/stash/')", timeout=10000)
+            await pg.wait_for_function("() => location.hash.startsWith('#/artifacts/')", timeout=10000)
             for scheme, vp, name in [("dark", {"width": 1280, "height": 900}, "report-dark.png"), ("light", {"width": 390, "height": 844}, "phone-light.png")]:
                 c2 = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme=scheme, device_scale_factor=2)
                 for ck in await ctx.cookies(): await c2.add_cookies([ck])

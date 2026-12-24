@@ -772,7 +772,11 @@ function Test-Processes {
     $versions = @(Get-AgentVersions)   # one agent comes back as a single object, which has no Count under strict mode
     if ($versions.Count -gt 0) {
         $newest = $versions[0]
-        $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path })
+        # an outpost.exe of the same version runs the node itself instead of starting the copy in agent
+        $exe = Join-Path $DataDir 'outpost.exe'
+        $same = $false
+        try { $same = (([string](& $exe version | Select-Object -First 1)) -split ' ')[1] -eq $newest.Version } catch { }
+        $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path -or ($same -and $_.ExecutablePath -eq $exe -and $_.CommandLine -match '\snode(\s|$)') })
         if ($running.Count -gt 0) { Add-Result 'PASS' ('Newest agent ' + $newest.Version + ' is the one running') }
         else { Add-Result 'WARN' 'Newest agent is running' ('newest on disk is ' + $newest.Name + ' but it is not running; the node may be mid-update') }
         Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version }) -join ', '))

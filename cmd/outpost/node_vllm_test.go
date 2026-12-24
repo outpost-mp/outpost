@@ -125,6 +125,12 @@ func runFakeVLLM(args []string) {
 }
 
 // vllmNode is a node with a stand-in uv among its tools and hardware that passes the check.
+// setVLLMEligible stands in for the hardware check.
+func setVLLMEligible(ok bool, why string) {
+	f := func() (bool, string) { return ok, why }
+	vllmEligibleHook.Store(&f)
+}
+
 func vllmNode(t *testing.T) *Node {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -141,12 +147,13 @@ func vllmNode(t *testing.T) *Node {
 	if err := os.Symlink(os.Args[0], filepath.Join(uvDir, "uv")); err != nil {
 		t.Skip("cannot symlink the test binary:", err)
 	}
-	vllmEligibleHook = func() (bool, string) { return true, "" }
+	setVLLMEligible(true, "")
 	old := vllmPollEvery
 	vllmPollEvery = 20 * time.Millisecond
 	t.Cleanup(func() {
 		n.vllm.stop()
-		vllmEligibleHook, vllmPollEvery = nil, old
+		vllmEligibleHook.Store(nil)
+		vllmPollEvery = old
 	})
 	return n
 }
@@ -372,12 +379,12 @@ func TestVLLMInstallRefusals(t *testing.T) {
 		t.Errorf("a failed install counts as installed: %+v", rec)
 	}
 	t.Setenv("FAKE_UV_FAIL", "")
-	vllmEligibleHook = func() (bool, string) { return false, "vLLM needs an NVIDIA graphics card" }
+	setVLLMEligible(false, "vLLM needs an NVIDIA graphics card")
 	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err == nil || !strings.Contains(err.Error(), "NVIDIA") {
 		t.Errorf("hardware that cannot run it: %v", err)
 	}
 	// Without uv and without a way to get it, the install says so.
-	vllmEligibleHook = func() (bool, string) { return true, "" }
+	setVLLMEligible(true, "")
 	os.RemoveAll(filepath.Join(n.toolchainDir(), "uv"))
 	t.Setenv("PATH", t.TempDir())
 	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err == nil || !strings.Contains(err.Error(), "uv is not on this node") {

@@ -68,7 +68,7 @@ func (c *Controller) apiLoadableLocked(name string) bool {
 		return false
 	}
 	limit := placementAutoBytes(c.settings)
-	need := loadNeed(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name]))
+	need := needOf(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name]))
 	helpers := c.helperNodesLocked()
 	for id, n := range c.nodes {
 		if !c.apiMayLoadOnLocked(id, n, helpers) {

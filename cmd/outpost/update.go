@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -251,7 +252,10 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmp, "version").CombinedOutput()
+	check := exec.CommandContext(ctx, tmp, "version")
+	check.WaitDelay = time.Second
+	check.Env = envNoSecrets(os.Environ())
+	out, err := check.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Outpost "+version) {
 		os.Remove(tmp)
 		return "", fmt.Errorf("new binary failed its self-check (output %q, err %v)", strings.TrimSpace(string(out)), err)
@@ -515,20 +519,32 @@ func prepareRollback(agentDir, version string) (agentCopy, error) {
 	if err := os.MkdirAll(heldDir(agentDir), 0o755); err != nil {
 		return agentCopy{}, err
 	}
+	var moved [][2]string // from, to
+	putBack := func() {   // or the next start would run an older version although the rollback was refused
+		for _, m := range moved {
+			if err := os.Rename(m[1], m[0]); err != nil {
+				log.Printf("rollback to %s failed, and %s could not be put back: %v", version, m[0], explainErr(err))
+			}
+		}
+	}
 	for _, c := range copies {
 		// Held: every copy the target would see as newer than itself. The target may be a build that
 		// still orders branch builds by name; a copy it ranks above its pin would make it drop the pin,
 		// delete held/ and start that copy instead.
 		if compareVersions(c.version, version) > 0 || compareVersionsByName(c.version, version) > 0 {
-			if err := os.Rename(c.path, heldName(agentDir, c.path)); err != nil {
+			held := heldName(agentDir, c.path)
+			if err := os.Rename(c.path, held); err != nil {
+				putBack()
 				return agentCopy{}, err
 			}
+			moved = append(moved, [2]string{c.path, held})
 		}
 	}
-	os.Remove(trialPath(agentDir)) // a deliberate rollback ends any trial
 	if err := writeFileAtomic(pinPath(agentDir), []byte(version+"\n"), 0o644); err != nil {
+		putBack()
 		return agentCopy{}, err
 	}
+	os.Remove(trialPath(agentDir)) // a deliberate rollback ends any trial
 	return *target, nil
 }
 

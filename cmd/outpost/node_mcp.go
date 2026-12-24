@@ -129,7 +129,7 @@ func (n *Node) mcpState() string {
 // mcpAllowed checks the settings that can change while the node runs.
 func (n *Node) mcpAllowed() error {
 	n.mu.Lock()
-	exec, mode, paused, leaving := n.execEnabled, n.sandbox, n.paused, n.updating
+	exec, mode, paused, leaving := n.execEnabled, n.sandbox, n.paused, n.updating || n.leaving.Load()
 	n.mu.Unlock()
 	switch {
 	case !n.mcp.isOn():
@@ -684,7 +684,9 @@ func (n *Node) mcpRuntime(registry string) (*mcpRT, error) {
 		py, v := find("python")
 		if !strings.HasPrefix(py, "/usr/") || strings.HasPrefix(py, "/usr/local/") { // another one comes first in PATH
 			if p, err := filepath.EvalSymlinks("/usr/bin/python3"); err == nil {
-				if b, err := exec.Command(p, "-I", "--version").Output(); err == nil {
+				probe := exec.Command(p, "-I", "--version")
+				probe.Env = envNoSecrets(os.Environ())
+				if b, err := probe.Output(); err == nil {
 					py, v = p, string(b)
 				}
 			}

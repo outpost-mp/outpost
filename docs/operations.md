@@ -42,7 +42,7 @@ things: online nodes that can update now, plus the controller. Your own binaries
 (folded away; dropping files anywhere on the page opens it). The chain is not saved across a controller restart, which
 is fine because the restart is its last step. Tried on a real cluster; a Windows node as the first node is untested.
 
-**Transfers hold the controller restart.** A controller restart cuts off whatever it is moving, so **Update controller** and **Update everything** first wait until none of these is running: model downloads to the controller or to a network folder (Hugging Face, Download from URL, Store all on controller), uploads from the Models page or of release files, files nodes are copying from the controller (models, update binaries, llama.cpp builds, task inputs), and model downloads or copies running on nodes (the load that waits for them would be lost). While it waits, the update bar says what it is waiting for and has **Restart now** (cuts them off) and **Cancel** (the controller keeps its version). There is no time limit: a transfer that receives nothing for 2 minutes already stops by itself. Automatic install never waits and never cuts anything off: it skips the controller and tries again at the next check. A **Roll back** of the controller does not wait, since it is the way out of a broken version; its confirm box names what it would cut off. Downloads to the controller that a planned restart cuts off (Restart now, a rollback, a service stop) continue by themselves once it is back; after a crash they wait for **Resume**, as before. An upload continues when you choose the same file again, and a copy to a node continues from its partial file the next time the model is loaded. `GET /api/state` lists the running transfers under `transfers` and the waiting restart under `restart_hold`; `POST /api/controller/restart-hold` with `{"action":"now"}` or `{"action":"cancel"}` is the two buttons.
+**Transfers hold the controller restart.** A controller restart cuts off whatever it is moving, so **Update controller** and **Update everything** first wait until none of these is running: model downloads to the controller or to a network folder (Hugging Face, Download from URL, Store all on controller), uploads from the Models page or of release files, files nodes are copying from the controller (models, update binaries, llama.cpp builds, task inputs), and model downloads or copies running on nodes (the load that waits for them would be lost). While it waits, the update bar says what it is waiting for and has **Restart now** (cuts them off) and **Cancel** (the controller keeps its version). There is no time limit: a transfer that receives nothing for 2 minutes already stops by itself, and a file the controller is sending is given up when its reader has taken nothing for ten minutes (a node whose own disk hangs, a download paused in a browser, a frozen tab). Automatic install never waits and never cuts anything off: it skips the controller and tries again at the next check. A **Roll back** of the controller does not wait, since it is the way out of a broken version; its confirm box names what it would cut off. Downloads to the controller that a planned restart cuts off (Restart now, a rollback, a service stop) continue by themselves once it is back; after a crash they wait for **Resume**, as before. An upload continues when you choose the same file again, and a copy to a node continues from its partial file the next time the model is loaded. `GET /api/state` lists the running transfers under `transfers` and the waiting restart under `restart_hold`; `POST /api/controller/restart-hold` with `{"action":"now"}` or `{"action":"cancel"}` is the two buttons.
 
 **Dev builds and the nightly promotion.** Pull requests merge into the `dev` branch, and every push to `dev` is built as a prerelease (below). Once a night (02:30 Indianapolis) the *Promote dev to main* workflow moves `main` up to the newest `dev` commit whose CI passed (`check`, `race` and `staticcheck`) at least three hours ago, even while newer commits are still being tested; a commit a later dev commit reverted is held back; that is what publishes the stable release the install command and automatic updates follow. A promotion that changes only documentation publishes nothing, and a commit that changes files under `.github/` waits for a person (older commits before it still go through). It does not run the lab update test, which only the owner's network can reach: run it against the dev build the day before a release you care about. To follow dev yourself, pick it under **Update channel** below.
 
@@ -256,19 +256,24 @@ sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 
 (On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
 
+**A backup holds what was there when it was made, also what you deleted since.** Deleting a chat, a project or an account does not reach
+into backups: a downloaded `.opb` file holds it until you delete the file, and a nightly copy until seven newer ones have replaced it
+(a week, when the controller runs every day). Restoring a backup brings back what was deleted after it was made. To be rid of something
+for good, also delete the backups made while it existed, or make a new one and remove the older files.
+
 **A damaged backup** is refused, and the message tells a wrong passphrase from a file that is damaged or cut off (a backup under about
 1 MB cannot tell the two apart). Try another copy first. Without one, add `--partial`: it restores everything before the
 damage and names the last file it could read. Accounts, keys, the certificate, nodes and settings come first in a backup, then chats, projects and tasks,
 so a cut-off one usually still brings back the cluster itself. A backup made before this version has them in alphabetical order.
 
-(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
+(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup, or on Windows, macOS and machines without systemd, where it needs no administrator rights; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
 first, and whatever was there (including files that were deleted after the backup) is moved to
 `.before-restore-<time>/` inside the data folder, not deleted; remove it once you are happy. A normal backup keeps
 each model's record (which repository, which files) but not the model files: after a restore those models show as
 failed with "click Retry" and download again. A backup is not a point-in-time snapshot: something written while it
-runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own when the new machine has the old one's address, or the DNS name they were joined with, because the node keys and certificate come back unchanged. If the address is different, run the **Add node** command once on each node.
+runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own when the new machine has the old one's address, or the DNS name they were joined with, because the node keys and certificate come back unchanged. If the address is different, run `outpost repin --controller https://NEW-ADDRESS:PORT` on each node, or the **Add node** command again; either way the node stays the node it was. The restore prints the port and address the old controller had. A file that could be run (a script in a project) can be run after the restore too. [Moving the controller](moving.md) has every step, and what to do with the old controller.
 
 **Before each controller update** the controller copies its small state files (settings, accounts, tokens, node
 list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update
@@ -292,6 +297,36 @@ right after it is written (decrypted and unpacked in memory, nothing restored), 
 "read back and verified (N files)" or why it failed. A failed or unreadable copy also sends a *Backup failed*
 notification (once per distinct failure). A file that cannot be read does not stop the backup: the card and the
 notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away.
+
+## What deleting removes
+
+Delete means gone from the controller and the nodes, not hidden. `testing/e2e/gone.py` puts a marker text into every place a person
+can type or upload something, deletes it each way the app offers, and then reads every file of the controller and the node (also inside
+compressed files) and everything the app still serves; it runs nightly and fails when a marker is left.
+
+- **A chat**: its messages and their earlier versions, pictures, documents, files a run made, its search index, its title, the key of its
+  cache on the nodes (the nodes delete the cache file itself), and in the controller's memory the kept model calls and job records of its answers.
+- **A task**: its folder (request, plan, files, attachments, rounds, screenshots, outputs, zip), its share links and its notifications. Its
+  cost stays on the Spending page as "Deleted task", without the title.
+- **A project**: all of the above for every task and conversation in it (also other people's), its files, uploads, instructions, git
+  token and its searchable files. **Keep in archive** is the one way to keep something: the uploads and task outputs move to
+  `archive/projects/<name>-<id>/` in the controller's data folder and the searchable files stay under Artifacts as "Archived: name".
+  Nothing in the web UI deletes that archive folder later: remove it by hand.
+- **Artifacts, memories, skills, saved tasks, groups, pictures, 3D models**: the item and its files.
+- **An SSH server, an HTTP API, a connector, an API token, a cloud key**: the record with its encrypted secret. Clearing a key in Settings
+  also removes it from the second copy of the settings file.
+- **An account**: everything it owns ([Users](users.md)).
+
+**What stays, on purpose.** The audit log (`audit.log`, 5 MB and one older file) keeps its lines: who added or removed which server,
+API, connector, token or account, by name, and the commands run on SSH servers. It never holds a chat, a file, a prompt or a secret.
+Backups made earlier (above). A node that was offline when a chat was deleted still has that chat's cache file, which nothing can read
+any more because its key is gone, and deletes it when it is next told to or after 30 days unused. What a model answered may have gone
+into things you kept: a memory you accepted, a file a task wrote into a project, a quote from a searchable file in another chat. The
+controller's log (journald on Linux) names items only by id; with **Keep model calls** on, the calls of a chat are dropped with the chat.
+Commands an admin ran on a node from the Nodes page stay listed, with their output, until the controller restarts.
+
+**What this does not do.** Files are deleted, not overwritten: on a disk that is not encrypted, forensic tools may recover deleted
+data until the space is reused, as with any program. Use an encrypted disk for the controller if that matters to you.
 
 ## Notifications
 
@@ -448,6 +483,13 @@ download links for those files go) and **Delete** (the whole chat, after a confi
 code in chats not used for N days** does the same for every older chat in one go. A chat that is answering
 is skipped.
 
+**Work a node never reports.** A node ends each piece of work at its time limit by itself and reports that. If no
+report of the end has come 10 minutes after the limit while the node is still connected (its program for that work is
+stuck where no limit reaches), the controller stops waiting: the work shows as **lost** under Recent jobs, the node
+is told to stop it, and a task tries again or goes to another node as it does when a node drops out. Before, a task waited
+until somebody pressed Stop, and an Artifacts folder stayed on "indexing". If it happens again on the same node, restart
+that node.
+
 **Hung model watchdog.** While a node runs a model call, it watches llama-server: if nothing has come back
 for 3 minutes and llama-server's health check then fails twice, the call is stopped, llama-server is
 restarted, and the subtask goes back in the queue for another node. A model that is merely slow (a long
@@ -480,7 +522,7 @@ each node's History (`node-history.txt`) and the current metrics (`metrics.txt`)
 if ticked, the node, llama-server and tray logs of every online node. Task prompts are left out unless you tick
 that box. Nothing is sent anywhere.
 
-**Nothing phones home on its own.** Outpost downloads models, engines and packages itself, when someone asks. The programs it starts are told not to contact anyone by themselves, on every platform and with no setting: llama-server and its tools, the picture, speech and embedding servers and vLLM start with `DO_NOT_TRACK=1`, `LLAMA_ARG_OFFLINE=1` (llama.cpp's offline switch; older builds ignore it), and the Hugging Face Hub, Ray and OpenTelemetry reporting off (vLLM's usage statistics and Hub downloads were already off). A node refuses a model whose extra arguments would make llama-server download a model (`-hf`, `--model-url`, `--docker-repo`, the `-default` presets) or open its own tool runner or web proxy (`--tools`, `--webui-mcp-proxy`), with a message naming the argument: download the model on the Models page instead. Commands that tasks and chats run get the published opt-outs of common tools (npm, pip, Go, .NET, Next.js and others: no usage reporting, no update checks); a task that sets one of those variables itself keeps its own value. The agent's browser starts without component updates, sync and metrics. None of this stops a download a command asks for, web search, connectors or anything else you start. What it does not cover: a model server you attached yourself (Outpost does not start it, so check that program's own settings), and code that deliberately opens a connection (see the sandbox modes and Local-only mode). **Untested:** against a real llama-server, vLLM and Chromium with a packet capture.
+**Nothing phones home on its own.** Outpost downloads models, engines and packages itself, when someone asks. The programs it starts are told not to contact anyone by themselves, on every platform and with no setting: llama-server and its tools, the picture, speech and embedding servers and vLLM start with `DO_NOT_TRACK=1`, `LLAMA_ARG_OFFLINE=1` (llama.cpp's offline switch; older builds ignore it), and the Hugging Face Hub, Ray and OpenTelemetry reporting off (vLLM's usage statistics and Hub downloads were already off). A node refuses a model whose extra arguments would make llama-server download a model (`-hf`, `--model-url`, `--docker-repo`, the `-default` presets) or open its own tool runner or web proxy (`--tools`, `--webui-mcp-proxy`), with a message naming the argument: download the model on the Models page instead. It also refuses extra arguments that would make llama-server write prompts to the node's log or disk, or replace the key Outpost gives it (`--verbose`, `-v`, `--log-file`, `--log-prompts-dir`, `--api-key`, `--api-key-file`, and a `--verbosity` above 3). Commands that tasks and chats run get the published opt-outs of common tools (npm, pip, Go, .NET, Next.js and others: no usage reporting, no update checks); a task that sets one of those variables itself keeps its own value. The agent's browser starts without component updates, sync and metrics. None of this stops a download a command asks for, web search, connectors or anything else you start. What it does not cover: a model server you attached yourself (Outpost does not start it, so check that program's own settings), and code that deliberately opens a connection (see the sandbox modes and Local-only mode). **Untested:** against a real llama-server, vLLM and Chromium with a packet capture.
 
 **Phoning home.** Settings → Security and tokens has one choice on top of those opt-outs, **Off**, **On** or **Per chat** (the default):
 

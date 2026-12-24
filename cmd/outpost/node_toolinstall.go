@@ -53,7 +53,9 @@ func missingLibs(path string) []string {
 	out, _ := exec.Command("ldd", path).CombinedOutput()
 	libs := parseMissingLibs(string(out))
 	if len(libs) == 0 { // no ldd: the loader names the first one it misses when the program starts
-		b, _ := exec.Command(path, "--version").CombinedOutput()
+		probe := exec.Command(path, "--version")
+		probe.Env = envNoSecrets(os.Environ())
+		b, _ := probe.CombinedOutput()
 		if m := loaderMissingRe.FindStringSubmatch(string(b)); m != nil {
 			libs = append(libs, m[1])
 		}

@@ -121,7 +121,7 @@ func (c *Controller) migrateProjectChat(p *Project, fresh bool) *Chat {
 	p.ConvChatID = id
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save the conversation link: %v", p.Name, explainErr(err))
+		log.Printf("project %s: could not save the conversation link: %v", p.ID, explainErr(err))
 	}
 	return ch
 }
@@ -191,7 +191,7 @@ func (c *Controller) projectConvChatFor(p *Project, uid string, create bool) *Ch
 	p.MemberChats[uid] = ch.ID
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save a member's conversation link: %v", p.Name, explainErr(err))
+		log.Printf("project %s: could not save a member's conversation link: %v", p.ID, explainErr(err))
 	}
 	return ch
 }
@@ -246,6 +246,8 @@ func (c *Controller) removeChat(id string) bool {
 		ch.cancel()
 	}
 	ch.mu.Unlock()
+	c.forgetJobs(id)   // the job records of its answers hold them too (forget.go)
+	c.dropCaptures(id) // the kept model calls of its answers hold the whole conversation (callcapture.go)
 	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	// The chat itself goes last: cut off before that, it is still listed and can be deleted again, while pictures and
 	// documents without a chat would stay on the disk with nothing to show them.
@@ -270,15 +272,18 @@ func (c *Controller) removeChat(id string) bool {
 // removeProjectChats deletes the conversations of a project that is being deleted.
 func (c *Controller) removeProjectChats(projectID string) {
 	c.chatMu.Lock()
-	var ids []string
-	for id, ch := range c.chats {
-		if ch.ProjectID == projectID {
-			ids = append(ids, id)
-		}
+	all := make([]*Chat, 0, len(c.chats))
+	for _, ch := range c.chats {
+		all = append(all, ch)
 	}
 	c.chatMu.Unlock()
-	for _, id := range ids {
-		c.removeChat(id)
+	for _, ch := range all {
+		ch.mu.Lock() // ProjectID is written under the chat's own lock (a conversation can be moved out)
+		id, in := ch.ID, ch.ProjectID == projectID
+		ch.mu.Unlock()
+		if in {
+			c.removeChat(id)
+		}
 	}
 }
 

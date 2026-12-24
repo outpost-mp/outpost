@@ -154,13 +154,18 @@ const pill = (s, text) => `<span class="pill st-${esc(s)}">${esc(text || label(s
 let selForce = 0;
 document.addEventListener('pointerdown', (e) => { if (e.target.closest && e.target.closest('button, a, summary, select, textarea, input, [data-act]')) selForce = Date.now(); }, true);
 document.addEventListener('keydown', () => { selForce = Date.now(); }, true);
+let selNone = false; // nothing is selected, as far as the last look went; selectionchange says when to look again
 function selectionIn(el) {
+  // Asking the browser what is selected makes it lay the page out first. Every setHTML asks, so one redraw of a page
+  // did that many times over, which was most of the wait for a page on a slow device.
+  if (selNone) return false;
   const s = window.getSelection && getSelection();
-  if (!s || s.isCollapsed || !s.rangeCount) return false;
+  if (!s || s.isCollapsed || !s.rangeCount) { selNone = true; return false; }
   return el.contains(s.anchorNode) || el.contains(s.focusNode);
 }
 const selWaiting = new Set();
 document.addEventListener('selectionchange', () => {
+  selNone = false;
   if (!selWaiting.size) return;
   for (const el of [...selWaiting]) if (!selectionIn(el)) { selWaiting.delete(el); if (el._pend !== undefined && el._h !== el._pend) { swapHTML(el, el._pend); el._h = el._pend; } el._pend = undefined; }
 });
@@ -199,13 +204,42 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('click', () => { pressedOn = null; setTimeout(pressEnd, 0); }, true); // its own handlers may redraw
 document.addEventListener('pointerup', () => setTimeout(pressEnd, 80), true);
 document.addEventListener('pointercancel', pressEnd, true);
-function setHTML(el, html) {
+function setHTML(el, html, parts) { // parts: the same HTML in pieces, for a long list of which little changes (drawParts)
   if (typeof el === 'string') el = $(el);
   if (el._h === html) { el._pend = el._late = undefined; return; }
   if (pressHolds(el)) { el._late = html; pressWaiting.add(el); return; }
   el._late = undefined;
   if (Date.now() - selForce > 1500 && selectionIn(el)) { el._pend = html; selWaiting.add(el); return; }
-  swapHTML(el, html); el._h = html; el._pend = undefined; selWaiting.delete(el);
+  swapHTML(el, html, parts); el._h = html; el._pend = undefined; selWaiting.delete(el);
+}
+// drawParts puts a list in el and draws again only the pieces that are different from the last time. A chat of a hundred
+// answers was drawn whole each time a message was sent or an answer ended, a third of a second on a slow laptop.
+function drawParts(el, parts) {
+  let was = el._parts || [];
+  const there = was.flatMap((p) => p.nodes);
+  if (!there.length || there.length !== el.childNodes.length || there.some((n, i) => n !== el.childNodes[i])) { el.textContent = ''; was = []; } // drawn by something else
+  let a = 0, b = 0;
+  const least = Math.min(was.length, parts.length);
+  while (a < least && was[a].h === parts[a]) a++;
+  while (b < least - a && was[was.length - 1 - b].h === parts[parts.length - 1 - b]) b++;
+  const shift = was.length - parts.length, same = !shift; // the ones after the change have moved by this much
+  const kept = new Set();
+  const now = parts.map((h, i) => {
+    const p = i < a ? was[i] : i >= parts.length - b ? was[i + shift] : same && was[i].h === h ? was[i] : null;
+    if (p) { kept.add(p); return p; }
+    const t = document.createElement('template'); t.innerHTML = h;
+    return { h, nodes: [...t.content.childNodes] };
+  });
+  was.forEach((p) => { if (!kept.has(p)) p.nodes.forEach((n) => n.remove()); });
+  let next = null;
+  for (let i = now.length - 1; i >= 0; i--) {
+    for (let k = now[i].nodes.length - 1; k >= 0; k--) {
+      const n = now[i].nodes[k];
+      if (n.parentNode !== el || n.nextSibling !== next) el.insertBefore(n, next);
+      next = n;
+    }
+  }
+  el._parts = now;
 }
 // Redraws keep what the user was doing in a table: its sideways scroll and any menu or list opened in it
 // (a details with data-keep). Polling redraws a table whenever a row changes, such as a download's progress.
@@ -233,11 +267,11 @@ function focusBack(root, m) {
   const x = focusFind(root, m);
   if (x) x.focus({ preventScroll: true });
 }
-function swapHTML(el, html) {
+function swapHTML(el, html, parts) {
   const mark = focusMark(el);
   const wraps = el.querySelectorAll('.table-wrap'), scroll = [...wraps].map((w) => w.scrollLeft);
   const open = [...el.querySelectorAll('details[open][data-keep]')].map((d) => d.dataset.keep);
-  el.innerHTML = html;
+  if (parts) drawParts(el, parts); else { el.innerHTML = html; el._parts = null; }
   initColResize(el);
   if (scroll.some((x) => x)) el.querySelectorAll('.table-wrap').forEach((w, i) => { if (scroll[i]) w.scrollLeft = scroll[i]; });
   if (open.length) el.querySelectorAll('details[data-keep]').forEach((d) => { if (open.includes(d.dataset.keep)) d.open = true; });
@@ -320,12 +354,12 @@ function showLogin() {
     $(st.needed ? 'su-new' : 'pw').focus();
   });
 }
-function showApp() {
+function showApp(first) { // first: the state, when it was just read
   signIns++; BoxKeep.on();
   if (/^#\/invite\//.test(location.hash)) history.replaceState(null, '', '#/');
   loadMe();
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
-  refresh(); startStateStream();
+  refresh(first); startStateStream();
   if (typeof wizMaybe === 'function') wizMaybe(); // the first-run setup wizard, once (wizard.js)
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
@@ -519,7 +553,8 @@ function route() {
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
   if (m[1] === 'new') { location.replace('#/chat'); setTimeout(() => openTaskForm({ project: m[2] || '' }), 0); return; } // the New task page is gone: Task mode in Chat (#/new/<project> opens it in that project)
   if (m[1] === 'inbox' || (m[1] === 'projects' && m[2] === 'inbox')) { location.replace('#/chat'); return; } // the Inbox is gone: Chat and Projects remain
-  if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
+  if (m[1] === 'stash') history.replaceState(null, '', '#/artifacts' + (m[2] ? '/' + m[2] : '')); // the old name of Artifacts: links made before the change keep working
+  if (m[1] === 'artifacts') m[1] = 'stash'; // the page's name inside the code, as in its routes and saved data
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
   // #/tasks/<id> is a task in its project's page (#/projects/<project>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
   if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 900px)').matches) { taskToProject(m[2]); return; }
@@ -635,7 +670,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.q
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
-  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a')) p.classList.add('clamp'); });
+  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a') && !p.hasAttribute('role')) p.classList.add('clamp'); }); // role: a line that changes (a result), shown whole
   document.querySelectorAll('.clamp:not([data-cl])').forEach((el) => {
     if (!el.offsetParent) return; // hidden page or section: measure when it shows
     el.dataset.cl = '1';
@@ -652,38 +687,45 @@ function renderDiskWarning() {
 }
 function renderRecovered() {
   const notes = (state && state.recovered) || [];
-  $('recovered-banner').classList.toggle('hidden', !notes.length);
-  setHTML('recovered-banner', notes.length ? `<b>${notes.length === 1 ? 'A saved file was damaged' : notes.length + ' saved files were damaged'} when the controller started.</b>
-    <ul class="recovered-list">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+  const moved = (state && state.notices) || []; // a moved controller, a certificate near its end (controller_move.go)
+  const list = (a) => `<ul class="recovered-list">${a.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
+  $('recovered-banner').classList.toggle('hidden', !notes.length && !moved.length);
+  setHTML('recovered-banner', notes.length || moved.length ? `${notes.length ? `<b>${notes.length === 1 ? 'A saved file was damaged' : notes.length + ' saved files were damaged'} when the controller started.</b>${list(notes)}` : ''}
+    ${moved.length ? `<b>For you to check:</b>${list(moved)}` : ''}
     <button class="small" id="recovered-dismiss">Dismiss</button>` : '');
 }
 $('recovered-banner').addEventListener('click', async (e) => {
   if (e.target.id !== 'recovered-dismiss') return;
   try { await post('/api/recovered/dismiss'); } catch (x) { return; }
-  if (state) state.recovered = [];
+  if (state) { state.recovered = []; state.notices = []; }
   renderRecovered(); renderDiskWarning();
 });
 
 // ---------- polling ----------
 let failures = 0;
-async function refresh() {
+async function refresh(first) {
   // A reply cut off mid-body (Safari cancels fetches as the page reloads) parses as null; keep the last state.
-  try { const s = await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; stateRevs(s); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
+  try { const s = first || await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; stateRevs(s); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
   catch (e) {
     if (e.message === SIGNED_OUT) return;
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');
     return;
   }
-  const needModels = ['nodes', 'models'].includes(page) || !models;
+  const showsModels = ['nodes', 'models'].includes(page);
+  if (showsModels || !models) modelsAt = Date.now(); // asked for now: a push that comes meanwhile need not
+  const gotModels = showsModels || !models ? api('/api/models', { had: modelsHad }).then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null;
+  if (gotModels && !showsModels) gotModels.then(() => { if (models && state) renderAll(); }); // the page does not wait for a list it does not show
+  if (tasksHad.seq !== tasksSeq) tasksHad = { seq: tasksSeq }; // an edit here changed the list that was kept
   await Promise.all([
-    needModels ? api('/api/models', { had: modelsHad }).then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null,
-    (() => { const seq = tasksSeq; return api('/api/tasks').then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
+    showsModels ? gotModels : null,
+    (() => { const seq = tasksSeq; return api('/api/tasks', { had: tasksHad }).then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
     api('/api/projects').then((p) => { setProjects(p); }).catch(() => {}),
   ]);
   renderAll();
   refreshGroups();
 }
 const modelsHad = {}; // the last model list and its tag: megabytes in a big cluster, and the same for hours while nothing happens
+let tasksHad = {}; // and the last task list, asked for again on every change of page
 let modelsAt = 0, pushSeq = 0, tasksPushSeq = 0, sidePushSeq = 0; // the edit counts (tasksSeq, sideSeq) at the last pushed list
 // applyPushed takes one pushed payload: state, plus each list that changed.
 // The model list is not pushed; on the pages that show it, it is fetched at most every 5 s.

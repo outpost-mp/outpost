@@ -171,7 +171,7 @@ func (c *Controller) loadSavedCatalog() {
 }
 
 // updateCatalog fetches catalog.json from a release when it is newer than the one in use.
-func (c *Controller) updateCatalog(ctx context.Context, src updSource, rel ghLatest, latest string, sums map[string]string, token string) error {
+func (c *Controller) updateCatalog(ctx context.Context, run int, src updSource, rel ghLatest, latest string, sums map[string]string, token string) error {
 	c.mu.Lock()
 	have := c.ghState.Catalog
 	c.mu.Unlock()
@@ -205,6 +205,9 @@ func (c *Controller) updateCatalog(ctx context.Context, src updSource, rel ghLat
 	}
 	if sha256Hex(b) != want {
 		return errors.New("catalog.json does not match SHA256SUMS; ignored")
+	}
+	if !c.setGH(run, func(*ghUpdateState) {}) {
+		return errSourceChanged
 	}
 	_, err = c.applyCatalog(b, true)
 	return err
