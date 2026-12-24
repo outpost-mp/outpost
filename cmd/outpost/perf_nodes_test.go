@@ -34,8 +34,7 @@ import (
 //
 // Pass, at 100 nodes and below, steady: p95 of /api/state under 150 ms, p95 of /api/models under 300 ms, p99 wait for the
 // main lock under 50 ms. When all of them drop at once and reconnect: back within 10 s, main lock never held 1 s or more.
-// Always: heap growth under
-// 50 MB, and no goroutines left once the nodes are gone (tolerance 5). 200 nodes is measured and reported only.
+// Always: heap growth under 50 MB (50 KB a node on more than 1,000), and no goroutines left once the nodes are gone (tolerance 5). More than 100 nodes are measured and reported only.
 func TestControllerUnderManyNodes(t *testing.T) {
 	sizes := []int{10, 25, 50, 100, 200}
 	if s := os.Getenv("OUTPOST_PERF_NODES"); s != "" {
