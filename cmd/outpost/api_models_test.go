@@ -143,10 +143,10 @@ func TestLoadByNameRefusals(t *testing.T) {
 		code   int
 		say    string
 	}{
-		"busy":          {func(c *Controller) { c.reserved["n"] = 1 }, 503, "busy"},
+		"busy":          {func(c *Controller) { c.liveLocked("n").reserved = 1 }, 503, "busy"},
 		"paused":        {func(c *Controller) { c.lastHB["n"].Paused = true }, 503, "paused"},
 		"claimed":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"other": {node: "n"}} }, 503, "busy"},
-		"chat loading":  {func(c *Controller) { c.placing = map[string]*placing{"n": {model: "other"}} }, 503, "busy"},
+		"chat loading":  {func(c *Controller) { setPlacing(c, map[string]*placing{"n": {model: "other"}}) }, 503, "busy"},
 		"just switched": {func(c *Controller) { c.chatSw.noteSwitch("n") }, 503, "minutes ago"},
 		"manual":        {func(c *Controller) { c.nodes["n"].setModelControl("manual") }, 404, "change its model"},
 		"ask first":     {func(c *Controller) { c.settings.Placement = placeAsk }, 404, "Placement"},

@@ -234,7 +234,6 @@ type Controller struct {
 	links         linkBook                     // measured speed and delay between nodes (controller_links.go), in memory only
 	pipelines     map[string]*pipeline         // model setups in progress; cancel stops one
 	jobBlobs      map[string]map[string]string // job -> input path -> file on the controller, for nodes to download
-	peerCopies    map[string][]string          // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
 	move          moveState            // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes       // damaged state files found at start-up (recovered.go)
@@ -259,7 +258,6 @@ type Controller struct {
 	apiLoads      map[string]*apiLoad  // loads API requests started, by model (api_models.go)
 	apiFails      map[string]apiFail   // models whose load just failed for an API request
 	copies        copyState            // second copies of busy models (api_copies.go)
-	placing       map[string]*placing  // automatic loads under way, by node (chat_switch.go)
 	chatMu        sync.Mutex
 	recallIx      recallIndex       // chat vectors for meaning search (recall_index.go)
 	memRide       memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)
@@ -272,10 +270,9 @@ type Controller struct {
 	groupMu       sync.Mutex
 	// resumeWake wakes autoResumeInterrupted on node heartbeats (nudgeResume).
 	resumeWake chan struct{}
-	reserved   map[string]int // calls holding a node (see slotsLocked)
-	templates  []*Template    // saved tasks and schedules (templates.go), guarded by mu
-	trig       triggerHub     // event triggers for saved tasks (triggers.go), its own lock
-	health     *healthLog     // node health score (node_health.go)
+	templates  []*Template // saved tasks and schedules (templates.go), guarded by mu
+	trig       triggerHub  // event triggers for saved tasks (triggers.go), its own lock
+	health     *healthLog  // node health score (node_health.go)
 	healthOnce sync.Once
 	nodeEv     *nodeEvents // node history timeline (node_events.go)
 	eventsOnce sync.Once
@@ -333,8 +330,8 @@ func runController(args []string) error {
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{},
 		waiters:       map[string]chan *JobResult{},
-		pipelines:     map[string]*pipeline{}, reserved: map[string]int{},
-		resumeWake: make(chan struct{}, 1),
+		pipelines:     map[string]*pipeline{},
+		resumeWake:    make(chan struct{}, 1),
 	}
 	for _, n := range keyNotes {
 		c.noteRecovered(n)

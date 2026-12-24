@@ -339,7 +339,7 @@ func TestSlowNodeAsksForAMemoryAfterTheAnswer(t *testing.T) {
 		t.Fatalf("saved %+v", first)
 	}
 	c.mu.Lock()
-	held := c.reserved["n"]
+	held := c.peekLiveLocked("n").reserved
 	c.mu.Unlock()
 	if held != 0 {
 		t.Error("the node is still held for the finished answer")

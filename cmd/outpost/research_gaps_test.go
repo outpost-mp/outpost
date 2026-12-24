@@ -198,7 +198,7 @@ func TestResearchFromPlanToReport(t *testing.T) {
 	if p := r.spec("report"); p.Messages[1].Content != want || p.Params.MaxTokens != 2048 {
 		t.Errorf("%d %q", p.Params.MaxTokens, p.Messages[1].Content)
 	}
-	if n := r.c.reserved["n"]; n != 0 {
+	if n := r.c.peekLiveLocked("n").reserved; n != 0 {
 		t.Errorf("%d places on the node are still taken", n)
 	}
 }
@@ -254,7 +254,7 @@ func TestResearchThatFails(t *testing.T) {
 		if !strings.Contains(msg.Error, x.want) || msg.Text != "" || msg.Research.Stage != x.stage {
 			t.Errorf("%s: %+v %+v", x.name, msg, msg.Research)
 		}
-		if n := r.c.reserved["n"]; n != 0 {
+		if n := r.c.peekLiveLocked("n").reserved; n != 0 {
 			t.Errorf("%s: %d places on the node are still taken", x.name, n)
 		}
 	}

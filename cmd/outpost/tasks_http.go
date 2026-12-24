@@ -333,7 +333,7 @@ func (c *Controller) calmest(w []string) string {
 		if _, col, _ := c.healthOf(id); i > 0 && (model(id) != model(w[0]) || slow[id] || col == "red") {
 			continue
 		}
-		same, load[id] = append(same, id), float64(c.reserved[id])
+		same, load[id] = append(same, id), float64(c.peekLiveLocked(id).reserved)
 		slots[id] = c.slotsLocked(id)
 	}
 	c.mu.Unlock()

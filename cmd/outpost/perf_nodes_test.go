@@ -65,7 +65,8 @@ func perfController(t *testing.T) *Controller {
 	c.jobs = map[string]*JobRec{}
 	clearUpdates(c)
 	clearOps(c)
-	c.pipelines, c.reserved = map[string]*pipeline{}, map[string]int{}
+	c.pipelines = map[string]*pipeline{}
+	clearReserved(c)
 	c.usedTok, c.tokens = map[string]usedToken{}, map[string]time.Time{}
 	c.resumeWake = make(chan struct{}, 1)
 	c.loadModels()

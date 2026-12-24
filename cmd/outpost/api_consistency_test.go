@@ -35,7 +35,8 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	c.jobs, c.waiters = map[string]*JobRec{}, map[string]chan *JobResult{}
 	clearUpdates(c)
 	clearOps(c)
-	c.pipelines, c.reserved = map[string]*pipeline{}, map[string]int{}
+	c.pipelines = map[string]*pipeline{}
+	clearReserved(c)
 	c.resumeWake = make(chan struct{}, 1)
 	c.loadReleases()
 	c.loadSettings()

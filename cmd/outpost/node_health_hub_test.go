@@ -20,7 +20,7 @@ func hubController(t *testing.T) (*Controller, string) {
 		nodes:   map[string]*NodeRec{"n1": {ID: "n1", KeyHash: hashSecret("node", key), Name: "n1"}},
 		conns:   map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
 		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
-		pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+		pipelines: map[string]*pipeline{},
 	}
 	return c, key
 }

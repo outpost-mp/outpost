@@ -32,6 +32,16 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   (`lastSeen`). The copy that survives a restart is `last_seen_at` in `nodes.json`, written as before. Checked
   both ways with the code of 1.5.16: each reads the node list the other wrote and finds the same time.
   `TestLastSeenSurvivesRestart` holds the save and load.
+- **Step 4: slots, copies, automatic loads, and the guard.** The calls holding a node (`reserved`), the nodes it
+  copies a model from (`peerCopies`) and an automatic load under way on it (`placing`) move into the record.
+  `TestNoNewMapByNodeOnTheController` reads the `Controller` and fails on a new map with a string key until its
+  key is written down, and on one keyed by node id: that is a field of `nodeLive`. Left as maps on purpose:
+  `pipelines` (a model setup under way, cancelled and waited for through its own helpers) and `repinAcks` (it
+  belongs to one certificate swap and is made and dropped with it).
+- **The one change in behaviour, in step 4.** Removing a node did not clear these three before; a call still
+  running on the removed node kept its slot count until it ended. Now the count goes with the node. A call that
+  ends later finds nothing to give back and does nothing, and a removed node's id is not used again, so no count
+  can be lost or given back twice.
 - **A hidden fault in a test, found by step 2.** `TestTypedLoadAsksWhenItDownloadsOrReplaces` started a real
   load in the background on a controller without the list of operations. The load crashed inside the main lock
   and then waited for that lock for ever, so the crash never showed. With the record there is no list to forget,

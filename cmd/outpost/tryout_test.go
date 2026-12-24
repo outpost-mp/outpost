@@ -75,8 +75,8 @@ func TestTryoutReplaysOnlyOwnPlainChats(t *testing.T) {
 	if len(specs) != 1 || len(specs[0].Messages) != 2 {
 		t.Fatalf("only the one question is sent, not the history: %+v", specs)
 	}
-	if c.reserved["n"] != 0 {
-		t.Fatalf("slot not released: %v", c.reserved)
+	if c.peekLiveLocked("n").reserved != 0 {
+		t.Fatalf("slot not released: %v", reservedView(c))
 	}
 	// somebody else cannot read or stop it
 	c.tryouts().mu.Lock()

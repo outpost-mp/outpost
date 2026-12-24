@@ -168,19 +168,19 @@ func TestLightBench(t *testing.T) {
 func TestBenchBlocked(t *testing.T) {
 	c := &Controller{
 		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n"}},
-		lastHB:   map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
-		reserved: map[string]int{}, pipelines: map[string]*pipeline{},
+		lastHB:    map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
+		pipelines: map[string]*pipeline{},
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if why := c.benchBlockedLocked("n"); why != "" {
 		t.Fatalf("idle ready node blocked: %s", why)
 	}
-	c.reserved["n"] = 1
+	c.liveLocked("n").reserved = 1
 	if c.benchBlockedLocked("n") == "" {
 		t.Error("a reserved node should be busy")
 	}
-	delete(c.reserved, "n")
+	c.peekLiveLocked("n").reserved = 0
 	c.nodes["n"].Benching = true
 	if c.benchBlockedLocked("n") == "" {
 		t.Error("a running benchmark should block another")

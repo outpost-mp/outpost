@@ -467,10 +467,10 @@ func TestMCPServerClusterStatus(t *testing.T) {
 	d.lastHB["n"].InferenceBusy = 1
 	status("m (busy)")
 	d.lastHB["n"].InferenceBusy = 0
-	d.reserved["n"] = 1
+	d.liveLocked("n").reserved = 1
 	status("m (busy)")
 	d.says("list_models", nil, "busy)")
-	delete(d.reserved, "n")
+	d.peekLiveLocked("n").reserved = 0
 	d.lastHB["n"].LoadedModel = ""
 	status("1 node(s) online.\n- gpu-box: no model loaded (free)\nTasks") // it takes no work, but it is online
 	d.lastHB["n"].Paused = true
