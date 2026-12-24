@@ -202,17 +202,18 @@ func llamaServerEnvForTest() []string {
 // through envNoSecrets (or a list of names of its own). A new os.Environ() fails this until it is decided.
 func TestEveryChildEnvironmentIsDecided(t *testing.T) {
 	ok := map[string]string{
-		"cli_launch.go":       "launchEnv removes Outpost's other tokens; the tool is the person's own, started by them in their shell",
-		"node.go":             "HostEnv of the sandbox policy, which passes a short list of names (internal/sandbox/policy.go)",
-		"node_toolinstall.go": "the system's package manager, run as the node's own account",
-		"share_mount.go":      "the system's package manager, run as the controller's own account",
-		"projects_git.go":     "gitEnv passes a short list of names",
-		"relaunch_unix.go":    "the same program, started again",
-		"relaunch_windows.go": "the same program, started again",
-		"service_windows.go":  "the same program, as the service's child",
-		"tray_darwin.go":      "the same program: the tray starts its node",
-		"tray_linux.go":       "the same program: the tray starts its node",
-		"tray_windows.go":     "the same program: the tray starts its node",
+		"cli_launch.go":          "launchEnv removes Outpost's other tokens; the tool is the person's own, started by them in their shell",
+		"node.go":                "HostEnv of the sandbox policy, which passes a short list of names (internal/sandbox/policy.go)",
+		"node_toolinstall.go":    "the system's package manager, run as the node's own account",
+		"share_mount.go":         "the system's package manager, run as the controller's own account",
+		"projects_git.go":        "gitEnv passes a short list of names",
+		"relaunch_unix.go":       "the same program, started again",
+		"relaunch_windows.go":    "the same program, started again",
+		"service_windows.go":     "the same program, as the service's child",
+		"tray_darwin.go":         "the same program: the tray starts its node",
+		"tray_linux.go":          "the same program: the tray starts its node",
+		"tray_newest_windows.go": "the same program: the tray starts its newest version",
+		"tray_windows.go":        "the same program: the tray starts its node",
 	}
 	files, _ := filepath.Glob("*.go")
 	use := regexp.MustCompile(`os\.Environ\(\)`)
