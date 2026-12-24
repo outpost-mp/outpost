@@ -135,7 +135,15 @@ func (c *Controller) notifyTask(t *Task, event, message string) {
 	if strings.TrimSpace(title) == "" {
 		title = "Task"
 	}
-	go c.deliverNotification(event, title, message, id)
+	go c.deliverTaskNotice(event, title, message, id)
+}
+
+// deliverTaskNotice is deliverNotification for a task that may have been deleted since the notice was made: then
+// nothing is delivered, or the title would come back in the admin's list and could go out to a phone.
+func (c *Controller) deliverTaskNotice(event, title, message, taskID string) {
+	if _, ok := c.ownerOfItem("task", taskID); ok {
+		c.deliverNotification(event, title, message, taskID)
+	}
 }
 
 // notifyNodeOffline says a node is gone and, when known, what was seen as it went (nodeWhy.lastDrop).
@@ -150,10 +158,7 @@ func (c *Controller) notifyNodeOffline(name, why string) {
 func (c *Controller) deliverNotification(event, title, message, taskID string) {
 	owner := ""
 	if taskID != "" {
-		var ok bool
-		if owner, ok = c.ownerOfItem("task", taskID); !ok {
-			return // deleted meanwhile: its title must not come back in the admin's list or go out to a phone
-		}
+		owner, _ = c.ownerOfItem("task", taskID)
 	}
 	c.deliverNotificationTo(owner, event, title, message, taskID)
 }

@@ -277,7 +277,7 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 	if len(c.gens.recs) != 0 || len(c.cad.recs) != 0 {
 		t.Errorf("left: %d pictures, %d 3D models", len(c.gens.recs), len(c.cad.recs))
 	}
-	c.deliverNotification("done", goneMark+"task", "a notice that was on its way when the task went", taskID)
+	c.deliverTaskNotice("done", goneMark+"task", "a notice that was on its way when the task went", taskID)
 	if n := len(c.captures.list); n != 0 {
 		t.Errorf("%d kept model calls left", n)
 	}
