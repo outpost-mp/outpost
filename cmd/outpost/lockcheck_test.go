@@ -439,7 +439,12 @@ func endsFlow(list []ast.Stmt) bool {
 			return false
 		}
 		for _, c := range x.Body.List {
-			if cc, ok := c.(*ast.CommClause); !ok || !endsFlow(cc.Body) {
+			cc, ok := c.(*ast.CommClause)
+			if !ok || !endsFlow(cc.Body) {
+				return false
+			}
+			// A break with no label leaves only the select: what follows the select still runs.
+			if b, ok := cc.Body[len(cc.Body)-1].(*ast.BranchStmt); ok && b.Tok == token.BREAK && b.Label == nil {
 				return false
 			}
 		}

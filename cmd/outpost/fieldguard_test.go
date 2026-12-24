@@ -14,15 +14,17 @@ package main
 //
 // The scan reads source without types, so it sees only what the source says: a method on the Controller whose
 // receiver is used directly (c.jobs, c.settings.X). It does not follow a pointer that was read under the lock and
-// used after it, and it does not look inside callbacks, which may or may not run under their caller's lock; the
-// bodies of `go func() {...}()` and time.AfterFunc are looked at, because those never do. A function that is only
-// called with the lock held, or before the controller serves anyone, goes in fieldGuardCalledHeld with the reason.
+// used after it, nor a call that is deferred, and it does not look inside callbacks, which may or may not run under
+// their caller's lock; the bodies of `go func() {...}()` and time.AfterFunc are looked at, because those never do.
+// A function that is only called with the lock held goes in fieldGuardHeldByCaller, one that only runs before the
+// controller serves anyone in fieldGuardStartOnly.
 
 import (
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"sort"
 	"strings"
 	"testing"
@@ -51,7 +53,7 @@ var controllerFieldGuard = map[string]string{
 
 	// Set before the controller serves anyone.
 	"dataDir": gStart, "listen": gStart, "catShapesKick": gStart, "resumeWake": gStart, "safeMode": gStart,
-	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gStart,
+	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gMu,
 	// Tests only.
 	"nodeGone": gStart, "inferStub": gStart, "loadStub": gStart, "execStub": gStart, "restartHook": gStart,
 	"admitHook": gStart,
@@ -62,11 +64,11 @@ var controllerFieldGuard = map[string]string{
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
 	"nt": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
 	"stash": gOwn, "serving": gOwn, "relUploads": gOwn, "clk": gOwn, "chatSw": gOwn, "place": gOwn,
-	"copies": gOwn, "recallIx": gOwn, "memRide": gOwn, "mcpMuxV": gOwn, "trig": gOwn, "health": gOwn,
+	"recallIx": gOwn, "memRide": gOwn, "mcpMuxV": gOwn, "trig": gOwn, "health": gOwn,
 	"nodeEv": gOwn, "card": gOwn, "stateHub": gOwn, "files": gOwn, "hb": gOwn, "modelUse": gOwn,
 
 	// c.mu.
-	"catShapes": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
+	"catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
 	"admin": gMu, "users": gMu, "nodes": gMu, "conns": gMu, "lastHB": gMu, "energy": gMu, "hist": gMu,
 	"lastSeen": gMu, "decideRan": gMu, "tokens": gMu, "usedTok": gMu, "sessions": gMu, "sessMeta": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
@@ -89,7 +91,8 @@ var controllerFieldGuard = map[string]string{
 
 // fieldGuardHeldByCaller lists functions that are called with a lock of the Controller held and do not say so
 // with a name that ends in "Locked" (or whose "Locked" means another lock than c.mu): "Type.name" -> the lock.
-// The scan walks each with that lock held, and fails on a call to one from a place where it is not.
+// The scan walks each with that lock held until the function lets it go, and fails on a call to one from a place
+// where the lock is not held.
 var fieldGuardHeldByCaller = map[string]string{
 	"Controller.usableNow":         gMu, // "c.mu must be held"
 	"Controller.storageRoom":       gMu, // "c.mu must be held"
@@ -117,6 +120,7 @@ var fieldGuardHeldByCaller = map[string]string{
 // that serves nobody), so they use guarded fields with no lock: "Type.name" -> why. The scan fails on a call to
 // one from a function that is not on this list.
 var fieldGuardStartOnly = map[string]string{
+	"main":                          "the program's entry: it picks the command to run",
 	"runController":                 "sets the controller up before it listens",
 	"runResetPassword":              "the reset-password command: no server runs in this process",
 	"Controller.loadNodes":          "start-up",
@@ -199,20 +203,46 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 	// needMu is the Controller's "...Locked" methods that use a c.mu field themselves. "Locked" names a dozen
 	// different locks in this package (a store's, a chat's), so the name alone does not say that c.mu is meant.
 	needMu := map[*lockFunc]bool{}
-	for _, lf := range funcs {
-		if lf.recv != "Controller" || !strings.HasSuffix(lf.name, "Locked") || heldByCaller["Controller."+lf.name] != "" ||
-			lockedGuard["Controller."+lf.name] != "" || len(lf.decl.Recv.List[0].Names) == 0 {
-			continue
-		}
-		recv := lf.decl.Recv.List[0].Names[0].Name
-		ast.Inspect(lf.decl.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == recv && guard[sel.Sel.Name] == gMu {
-					needMu[lf] = true
-				}
+	isHelper := func(lf *lockFunc) bool {
+		return lf.recv == "Controller" && strings.HasSuffix(lf.name, "Locked") && heldByCaller["Controller."+lf.name] == "" &&
+			lockedGuard["Controller."+lf.name] == "" && len(lf.decl.Recv.List[0].Names) == 1
+	}
+	for changed := true; changed; { // until nothing changes: a helper that needs c.mu only through another helper needs it too
+		changed = false
+		for _, lf := range funcs {
+			if !isHelper(lf) || needMu[lf] {
+				continue
 			}
-			return !needMu[lf]
-		})
+			recv := lf.decl.Recv.List[0].Names[0].Name
+			vt := varTypes(lf.decl)
+			ast.Inspect(lf.decl.Body, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.FuncLit:
+					return false
+				case *ast.SelectorExpr:
+					if id, ok := x.X.(*ast.Ident); ok && id.Name == recv && guard[x.Sel.Name] == gMu {
+						needMu[lf] = true
+					}
+				case *ast.CallExpr:
+					if c := s.callee(vt, x); c != nil && needMu[c] {
+						needMu[lf] = true
+					}
+				}
+				return !needMu[lf]
+			})
+			changed = changed || needMu[lf]
+		}
+	}
+	// What the walk has seen each caller-held function do with its lock: let it go, or (for a "Locked" method
+	// that means another lock than c.mu) take c.mu itself.
+	type callerHeld struct{ released, tookMu bool }
+	state := map[*lockFunc]*callerHeld{}
+	// calleeOf also finds a plain function of the package, such as tplName(c, id).
+	calleeOf := func(vt map[string]string, call *ast.CallExpr) *lockFunc {
+		if id, ok := call.Fun.(*ast.Ident); ok {
+			return s.funcs["."+id.Name]
+		}
+		return s.callee(vt, call)
 	}
 	lits := map[*lockFunc][]litRange{}
 	var out []string
@@ -222,14 +252,53 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 		if startOnly[name] != "" || notFollowed[name] != "" {
 			return
 		}
-		if g := heldByCaller[name]; g != "" && !held["Controller."+g] {
-			held = held.clone()
-			held["Controller."+g] = true
-		}
 		lr, ok := lits[lf]
 		if !ok {
 			lr = litRanges(lf.decl)
 			lits[lf] = lr
+		}
+		if g := heldByCaller[name]; g != "" {
+			// The walk starts every "...Locked" method with c.mu held. Here the lock the list names is held instead,
+			// from the first statement until the function lets it go, and never inside a literal of its own.
+			cs := state[lf]
+			if cs == nil {
+				cs = &callerHeld{}
+				state[lf] = cs
+			}
+			if es, ok := st.(*ast.ExprStmt); ok {
+				if call, ok := es.X.(*ast.CallExpr); ok {
+					if root, field, op, ok := lockCall(call); ok && vt[root] == "Controller" {
+						if field == g {
+							cs.released = op == "Unlock"
+						}
+						if field == "mu" && op == "Lock" {
+							cs.tookMu = true
+						}
+					}
+				}
+			}
+			held = held.clone()
+			if g != gMu && !cs.tookMu {
+				delete(held, "Controller.mu")
+			}
+			if !cs.released && innermost(lr, st.Pos()) == nil {
+				held["Controller."+g] = true
+			}
+		}
+		if gs, ok := st.(*ast.GoStmt); ok { // go c.dropLocked(): the call runs later, with nothing held
+			if c := calleeOf(vt, gs.Call); c != nil {
+				cn := c.recv + "." + c.name
+				if g := heldByCaller[cn]; g != "" || needMu[c] {
+					if g == "" {
+						g = gMu
+					}
+					key := fmt.Sprintf("%s: %s: calls %s() without c.%s", lf.file, name, c.name, g)
+					if !seen[key] {
+						seen[key] = true
+						out = append(out, fmt.Sprintf("%s (line %d)", key, s.fset.Position(gs.Pos()).Line))
+					}
+				}
+			}
 		}
 		for _, e := range ownExprs(st) {
 			ast.Inspect(e, func(n ast.Node) bool {
@@ -237,8 +306,8 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 					return false // walked as statements of its own
 				}
 				if call, ok := n.(*ast.CallExpr); ok {
-					if c := s.callee(vt, call); c != nil {
-						cn := c.recv + "." + c.name
+					if c := calleeOf(vt, call); c != nil {
+						cn := strings.TrimPrefix(c.recv+"."+c.name, ".")
 						why := ""
 						if startOnly[cn] != "" {
 							why = "calls " + c.name + "(), which is only for the start"
@@ -358,6 +427,14 @@ func ownExprs(st ast.Stmt) []ast.Node {
 				add(cc.List...)
 			}
 		}
+	case *ast.TypeSwitchStmt:
+		out = append(out, x.Assign)
+	case *ast.SelectStmt:
+		for _, c := range x.Body.List {
+			if cc, ok := c.(*ast.CommClause); ok && cc.Comm != nil {
+				out = append(out, cc.Comm)
+			}
+		}
 	case *ast.DeferStmt:
 		if _, lit := x.Call.Fun.(*ast.FuncLit); !lit {
 			add(x.Call.Args...) // the arguments are evaluated now, the call later
@@ -412,9 +489,11 @@ type fairLine struct{}
 func (c *Controller) dropLocked(id string) { delete(c.jobs, id) }
 func (c *Controller) peek(id string) int { return c.jobs[id] }
 func (c *Controller) load() { c.jobs = map[string]int{} }
+func (c *Controller) dropTwoLocked(id string) { c.dropLocked(id) }
+func nameOf(c *Controller, id string) int { return c.jobs[id] }
 `
 	guard := map[string]string{"mu": gIsLock, "chatMu": gIsLock, "jobs": gMu, "settings": gMu, "chats": gChat, "dataDir": gStart, "line": gOwn}
-	held := map[string]string{"Controller.peek": gMu}
+	held := map[string]string{"Controller.peek": gMu, "nameOf": gMu}
 	start := map[string]string{"Controller.load": "start-up"}
 	for _, x := range []struct{ name, src, want string }{
 		{"a read with no lock", `func (c *Controller) f(id string) int { return c.jobs[id] }`, "uses c.jobs without c.mu"},
@@ -429,6 +508,25 @@ func (c *Controller) load() { c.jobs = map[string]int{} }
 		{"a Locked helper called with no lock", `func (c *Controller) f() { c.dropLocked("a") }`, "calls dropLocked() without c.mu"},
 		{"a caller-held helper called with no lock", `func (c *Controller) f() int { return c.peek("a") }`, "calls peek() without c.mu"},
 		{"a start-only function called later", `func (c *Controller) f() { c.load() }`, "calls load(), which is only for the start"},
+		{"a helper that needs the lock through another helper", `func (c *Controller) f() { c.dropTwoLocked("a") }`, "calls dropTwoLocked() without c.mu"},
+		{"a plain function that is called with the lock held", `func (c *Controller) f() int { return nameOf(c, "a") }`, "calls nameOf() without c.mu"},
+		{"a helper started on a goroutine", `func (c *Controller) f() { c.mu.Lock(); defer c.mu.Unlock(); go c.dropLocked("a") }`, "calls dropLocked() without c.mu"},
+		{"a caller-held function after it lets the lock go", `func (c *Controller) peek2() { c.mu.Unlock(); c.jobs["a"] = 1; c.mu.Lock() }`, "uses c.jobs without c.mu"},
+		{"a goroutine in a caller-held function", `func (c *Controller) peek2() { go func() { c.jobs["a"] = 1 }() }`, "uses c.jobs without c.mu"},
+		{"a select left by a break", `func (c *Controller) f(a, b chan int) {
+	c.mu.Lock()
+	if a != nil {
+		c.mu.Unlock()
+		select {
+		case <-a:
+			break
+		case <-b:
+			return
+		}
+	}
+	c.jobs["a"] = 1
+}`, "uses c.jobs without c.mu"},
+		{"in a select case", `func (c *Controller) f(ch chan int) { select { case ch <- c.jobs["a"]: default: } }`, "uses c.jobs without c.mu"},
 		{"under the lock", `func (c *Controller) f(id string) int { c.mu.Lock(); defer c.mu.Unlock(); c.dropLocked(id); return c.jobs[id] + c.peek(id) }`, ""},
 		{"between lock and unlock", `func (c *Controller) f() string { c.mu.Lock(); n := c.settings.Name; c.mu.Unlock(); return n }`, ""},
 		{"in a Locked helper", `func (c *Controller) fLocked() int { return len(c.jobs) }`, ""},
@@ -456,7 +554,9 @@ func (c *Controller) load() { c.jobs = map[string]int{} }
 		if err := s.add("f.go", []byte("package main\n"+types+x.src)); err != nil {
 			t.Fatal(err)
 		}
-		got := strings.Join(fieldGuardScan(s, guard, held, start, nil), "\n")
+		heldHere := maps.Clone(held)
+		heldHere["Controller.peek2"] = gMu
+		got := strings.Join(fieldGuardScan(s, guard, heldHere, start, nil), "\n")
 		if (x.want == "") != (got == "") || !strings.Contains(got, x.want) {
 			t.Errorf("%s: the scan said %q, want %q", x.name, got, x.want)
 		}

@@ -33,9 +33,16 @@ that path. This is the first step of that review's plan; it moves no code.
 ## Limits
 
 The scan reads source without types. It sees a field used through the controller itself (`c.jobs`), not a record
-that was read under the lock and used after it. It does not look inside callbacks, which may or may not run under
-their caller's lock; the bodies of `go func() {...}()` and `time.AfterFunc` are looked at. Two functions whose
-locking it cannot follow are named in `fieldGuardNotFollowed` and were read by hand. A pass is not proof.
+that was read under the lock and used after it, and not a call that is deferred. It does not look inside
+callbacks, which may or may not run under their caller's lock; the bodies of `go func() {...}()` and
+`time.AfterFunc` are looked at. Like `TestLockOrder`, it does not follow a `break` out of a loop or a switch with a
+lock held. Two functions whose locking it cannot follow are named in `fieldGuardNotFollowed` and were read by
+hand. A pass is not proof.
+
+The review of the finished diff (a fresh Opus reader) found two wrong lines in the table (`copies` and
+`localNode` are guarded by the main lock), a `select` left by `break` that the walk took for the end of the
+function, and four ways the scan could miss a use inside a helper that is called with the lock held. Each is
+closed and has a case in `TestGuardedFieldScanSeesMistakes`.
 
 ## Found and left
 
