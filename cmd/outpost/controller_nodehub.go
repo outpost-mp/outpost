@@ -237,6 +237,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			why := "%s restarted and no longer had this job"
 			if sameRun {
 				why = "the connection to %s was lost, and with it this job"
+			} else if hello.RunID == "" { // too old to say which it was
+				why = "%s lost its connection or restarted, and with it this job"
 			}
 			c.finishJobLocked(j, "lost", errf("lost", true, why, displayName(n)))
 		}

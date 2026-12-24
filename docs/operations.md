@@ -36,7 +36,7 @@ the controller included. While it runs, the bar fills with the share of machines
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
 tasks, then stops and says so) and no transfer is running (below). The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
-machine and per platform group (when a machine has nothing newer, its button is greyed out as **Up to date**, so the
+machine and per platform group (when a machine has nothing newer, its button is greyed out as **Up to date**, or as **No update** when it is older than the controller and nothing newer is stored for it, so the
 column never empties), and **Roll back** stays on every row. The sidebar badge and the button count the same
 things: online nodes that can update now, plus the controller. Your own binaries go under **Upload your own builds**
 (folded away; dropping files anywhere on the page opens it). The chain is not saved across a controller restart, which
@@ -169,6 +169,22 @@ the newest version again after the next update or restart.
 and scheduled tasks switched off and says so in the banner at the top of the web UI, so one damaged task
 cannot keep it crash-looping. Restart it after fixing the cause (see the controller log) to leave safe mode.
 
+## Nodes and controllers on different versions
+
+A cluster need not be on one version. While you update node by node, or leave a machine behind for a while, the rest goes on working. A node on a newer version than the controller works too; update the controller all the same.
+
+| What | Oldest version it works with |
+| --- | --- |
+| Loading a model, chats, commands, copying models between nodes and from the controller, updating from the Nodes page | Nodes from 0.8.8, the oldest release still published |
+| Service logs of a node | Nodes from 0.11.0 |
+| Memory pooling | Nodes from 1.3.0, and a controller from 1.3.0. Members may be on different Outpost versions; llama.cpp must be the same build |
+| Embeddings, and with them searching by meaning | Nodes from 0.19.6 (an older one is passed over) |
+| A chat or command that goes on after the connection was away for longer than a moment | Nodes newer than 1.5.15; an older one loses the work it had |
+
+An old node ignores a setting it does not know. The Nodes page then marks it **Old version** and names what is set and not obeyed there: the sandbox (nodes before 0.9.12 run commands without one), Local-only mode (before 1.5.0), the memory to keep free (before 1.5.2), the storage limit, and the top-k and min-p of the loaded model. Things it cannot do at all, such as a tensor split or pausing a download, are refused with the reason. An old node that has nothing to ignore shows **Older version** when no newer version is stored for it, and **Update** when one is.
+
+`testing/e2e/mixed_drill.py` runs such clusters every night, on Linux and with a stand-in for llama.cpp. Windows and macOS nodes on old versions have not been tried.
+
 ## Passwords
 
 - More than one person? See [Users and permissions](users.md). `outpost reset-password --user NAME` resets one user.
@@ -264,7 +280,7 @@ A nightly drill (`testing/e2e/upgrade_drill.py`, workflow *Upgrade drill*) updat
 1.0.19, 1.3.18, 1.5.0 and the newest one to a build of `dev`, rolls them back and updates again, and checks that
 settings, accounts, API tokens, saved keys and secrets, chats, saved servers, the node and the TLS certificate come
 through each step, including data written by the newer version before the rollback. (Rolling back to a version from before
-sign-ins were stored hashed signs browsers out; see *Sign-in security*.)
+sign-ins were stored hashed signs browsers out; see *Sign-in security*.) It then runs clusters of mixed versions (*Nodes and controllers on different versions*).
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
