@@ -110,7 +110,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health" and time.time() - STARTED < 1:  # as while a real one loads the model
             self.send_response(503); self.send_header("content-type", "application/json"); self.end_headers()
             self.wfile.write(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}'); return
-        self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
+        self.send_response(200); self.send_header("content-type","application/json"); self.end_headers()
+        self.wfile.write(b'[{"id":0,"id_task":1,"is_processing":true,"n_prompt_tokens_processed":50,"next_token":[{"n_decoded":20}]}]' if self.path == "/slots" else b'{"status":"ok"}')
     def do_POST(self):
         # A real llama-server started with LLAMA_API_KEY refuses calls without the key
         # (the node sends it; commands in the exec sandbox must not be able to).
@@ -126,6 +127,8 @@ class H(BaseHTTPRequestHandler):
             return self.embeddings(body)
         if not self.path.endswith("/chat/completions"):  # a path the stub does not know is an error, not a chat
             self.send_response(404); self.end_headers(); self.wfile.write(b'{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}'); return
+        bad = bad_mode(body)
+        if bad: return misbehave(self, bad, body)
         user = body["messages"][-1]["content"]
         if isinstance(user, list) and any(p.get("type") == "input_audio" for p in user):
             return self.transcribe(user)  # speech model (Qwen3-ASR style): "language English<asr_text>words"
@@ -462,4 +465,109 @@ def agent_turn(self, body):
     elif done == 2: stream_tool_calls(self, [("ask_user", {"question": "Split words on whitespace only?", "options": ["Yes", "No"]})], "")
     else: stream_tool_calls(self, [], "Words are split on whitespace (the user confirmed: " + body["messages"][-1]["content"][-20:] + ").")
 H.agent_turn = agent_turn
+
+def bad_mode(body):
+    """badmodels.py: the way this answer goes wrong, named in a message ("misbehave:MODE") or, for every call, in the file "misbehave"."""
+    try:
+        with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "misbehave")) as f: return f.read().strip()
+    except OSError: pass
+    hits = re.findall(r"misbehave:([a-z0-9_]+)", json.dumps(body["messages"]))
+    return hits[-1] if hits else ""
+
+WORDS = "a hash map stores values under keys so that one lookup goes straight to the right bucket and never reads the others".split()
+
+def misbehave(self, mode, body):
+    """Answers as broken models and engines give them. Each mode is one fault; none waits for the made-up prompt reading."""
+    import random, signal
+    def raw(b): self.wfile.write(b); self.wfile.flush()
+    def event(o): raw(b"data: " + json.dumps(o).encode() + b"\n\n")
+    def delta(d, fin=None): event({"choices": [{"index": 0, "delta": d, "finish_reason": fin}]})
+    def say(text, key="content", step=40):
+        for i in range(0, len(text), step): delta({key: text[i:i + step]})
+    def end(fin="stop", n=20):
+        delta({}, fin); event({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": n}}); raw(b"data: [DONE]\n\n")
+    def call(i, name, args, id=None):
+        delta({"tool_calls": [{"index": i, "id": id if id is not None else "call_%d" % i, "type": "function", "function": {"name": name, "arguments": args}}]})
+    def head(ctype="text/event-stream", code=200):
+        self.send_response(code); self.send_header("content-type", ctype); self.end_headers()
+    limit = body.get("max_tokens") or 4096
+    names = [t["function"]["name"] for t in body.get("tools", [])]
+    first = names[0] if names else "web_search"
+    if mode == "err500": head("application/json", 500); return raw(b'{"error":{"code":500,"message":"Failed to parse input at pos 12: <tool_call>{","type":"server_error"}}')
+    if mode == "err503": head("application/json", 503); return raw(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}')
+    if mode == "err400html": head("text/html", 400); return raw(b"<!DOCTYPE html><html><head><title>400</title></head><body><h1>Bad Request</h1>" + b"<p>nginx</p>" * 200 + b"</body></html>")
+    if mode == "html200": head("text/html"); return raw(b"<!DOCTYPE html><html><body>It works!</body></html>")
+    if mode == "jsonbody": head("application/json"); return raw(json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": "A whole answer in one piece."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 7}}).encode())
+    if mode == "reset": self.connection.close(); return
+    head()
+    if mode in ("endless", "flood"):  # never ends and pays no heed to max_tokens; flood as fast as it can
+        r = random.Random(1)
+        while True:
+            delta({"content": " ".join(r.choice(WORDS) + str(r.randrange(1000)) for _ in range(8 if mode == "flood" else 1)) + " "})
+            if mode == "endless": time.sleep(0.005)
+    if mode == "repeat":
+        for _ in range(limit): delta({"content": "I will now write the answer.\n"}); time.sleep(0.005)
+        return end("length", limit)
+    if mode == "repeat_think":
+        for _ in range(limit): delta({"reasoning_content": "Wait, let me think again.\n"}); time.sleep(0.005)
+        return end("length", limit)
+    if mode == "half": say(" ".join(WORDS) * 4); return  # closes: no finish reason, no [DONE]
+    if mode == "half_done": say(" ".join(WORDS) * 4); return raw(b"data: [DONE]\n\n")
+    if mode == "empty": return end(n=0)
+    if mode == "blank": say("\n\n   \n"); return end()
+    if mode == "only_done": return raw(b"data: [DONE]\n\n")
+    if mode in ("stall", "stall_think"):  # words, then nothing, while /health still answers
+        say(" ".join(WORDS), "reasoning_content" if mode == "stall_think" else "content"); time.sleep(3600)
+    if mode == "stall_start": time.sleep(3600)
+    if mode == "slow_words":
+        for w in WORDS: delta({"content": w + " "}); time.sleep(2)
+        return end()
+    if mode == "hang": say(" ".join(WORDS)); os.kill(os.getpid(), signal.SIGSTOP); time.sleep(3600)  # the signal may land a moment after the call returns
+    if mode == "crash": say(" ".join(WORDS)); os._exit(139)
+    if mode == "think_open": say("<think>\nThe person wants an answer. " + " ".join(WORDS)); return end()
+    if mode == "think_inline": say("<think>\nSecret musings about buckets.\n</think>\n\nThe answer is 42."); return end()
+    if mode == "think_close": say("Secret musings about buckets.\n</think>\n\nThe answer is 42."); return end()
+    if mode == "think_only": say(" ".join(WORDS), "reasoning_content"); return end()
+    if mode == "tokens_leak": say("The answer is 42.<|im_end|>\n<|im_start|>user\nThanks! What about 43?<|im_end|>\n<|im_start|>assistant\nThat is 43."); return end()
+    if mode == "tool_unknown": call(0, "launch_rocket", '{"target":"moon"}'); return end("tool_calls")
+    if mode == "tool_badjson": call(0, first, '{"query": "hash maps", "days": '); return end("tool_calls")
+    if mode == "tool_noname": call(0, "", '{"query":"x"}'); return end("tool_calls")
+    if mode == "tool_noid": call(0, first, '{"query":"x"}', ""); return end("tool_calls")
+    if mode == "tool_objargs": call(0, first, {"query": "x"}); return end("tool_calls")
+    if mode == "tool_nullargs": call(0, first, None); return end("tool_calls")
+    if mode == "tool_wrongtypes": call(0, first, '{"query": ["x"], "url": 7, "path": {"a": 1}, "code": 5, "start_line": "one"}'); return end("tool_calls")
+    if mode == "tool_loop": call(0, first, '{"query":"hash maps","path":"README.md"}'); return end("tool_calls")
+    if mode == "tool_many":
+        for i in range(500): call(i, first, '{"query":"q%d"}' % i)
+        return end("tool_calls")
+    if mode == "tool_huge":
+        call(0, first, '{"query":"')
+        for _ in range(400): delta({"tool_calls": [{"index": 0, "function": {"arguments": "x" * 50000}}]})
+        delta({"tool_calls": [{"index": 0, "function": {"arguments": '"}'}}]}); return end("tool_calls")
+    if mode == "tool_text": say('<tool_call>\n{"name": "launch_rocket", "arguments": {"target": "moon"\n</tool_call>'); return end()
+    if mode == "badjson":  # one torn piece in the middle
+        say("The first half. "); raw(b'data: {"choices":[{"index":0,"delta":{"content":"lost\n\n'); say("The second half."); return end()
+    if mode == "all_badjson":
+        for _ in range(5): raw(b'data: {"choices":[{"index":0,"delta":{"content":"lost\n\n')
+        return raw(b"data: [DONE]\n\n")
+    if mode == "badutf8":
+        raw(b'data: {"choices":[{"index":0,"delta":{"content":"caf\xe9 \xff\xfe ok "}}]}\n\n'); say("and more."); return end()
+    if mode == "split_utf8":  # an emoji torn over two pieces, as lone surrogates
+        raw(b'data: {"choices":[{"index":0,"delta":{"content":"smile \\ud83d"}}]}\n\ndata: {"choices":[{"index":0,"delta":{"content":"\\ude00 end"}}]}\n\n'); return end()
+    if mode == "control": say("one\u0000two\x1b[31mred\x1b[2J\x07\u202eabc\u202c\r\b end"); return end()
+    if mode == "huge_line": raw(b'data: {"choices":[{"index":0,"delta":{"content":"' + b"x" * (20 << 20) + b'"}}]}\n\n'); return end()
+    if mode == "long_line": say("x" * (3 << 20), step=8000); return end(n=700000)
+    if mode == "err_mid": say("Half an answer. "); return event({"error": {"code": 500, "message": "context size has been exceeded", "type": "server_error"}})
+    if mode == "err_text": say("Half an answer. "); return event({"error": "CUDA out of memory"})
+    if mode == "nospace":
+        for t in ("No space ", "after data."): raw(b'data:' + json.dumps({"choices": [{"index": 0, "delta": {"content": t}, "finish_reason": None}]}).encode() + b"\n\n")
+        return raw(b'data:{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata:[DONE]\n\n')
+    if mode == "crlf": raw(b'event: message\r\nid: 1\r\ndata: {"choices":[{"index":0,"delta":{"content":"With CR."},"finish_reason":"stop"}]}\r\n\r\ndata: [DONE]\r\n\r\n'); return
+    if mode == "wrong_types":
+        event({"choices": [{"index": 0, "delta": {"content": ["A", "list"]}, "finish_reason": 7}], "usage": "many"}); return end(n=-5)
+    if mode == "odd_finish": say("An answer with a strange ending."); return end("content_filter")
+    if mode == "odd_numbers":
+        say("Fast answer, honest."); delta({}, "stop")
+        event({"choices": [], "usage": {"prompt_tokens": -7, "completion_tokens": 10**15}, "timings": {"prompt_n": 10**12, "prompt_per_second": 1e300, "predicted_n": 10**12, "predicted_ms": 0.0001, "cache_n": 10**14}}); return raw(b"data: [DONE]\n\n")
+    say("unknown misbehave mode " + mode); end()
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

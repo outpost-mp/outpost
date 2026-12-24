@@ -253,6 +253,8 @@ elsewhere closes with a notice. Every chat keeps its own unsent text, per tab, a
 Instructions and memory facts that were changed elsewhere since you opened them are not overwritten: the page shows the newer
 text and asks.
 
+**When an answer goes wrong.** What was written before you pressed **Stop**, or before the model's server failed, stays in the chat above the message that says what happened. **Copy** takes it, and the model sees it as its own words in the next turn, so "go on" works. An answer that keeps repeating the same lines is stopped after about 5,000 characters of it, with a note (inside a code block after 25,000, because a table may rightly repeat a line). A model that only thinks, or only keeps asking for tools, gives a message that says so instead of an empty bubble.
+
 **Queue a message while an answer runs.** While an answer is streaming, **Send** becomes **Queue**: type your next message and press it, and it waits above the box (one message at a time, **✕** cancels it) and is sent by itself the moment the answer ends. Pressing **Stop** ends the answer early and sends it too. The queue lives in your browser tab (session storage, one message per chat): a reload or opening another chat and coming back keeps it while the answer still runs; if the answer has ended by then, the text returns to the box instead of being sent unasked. Closing the tab drops it, and a message that cannot be sent comes back into the box.
 
 **Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.
