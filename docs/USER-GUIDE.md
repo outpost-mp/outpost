@@ -19,6 +19,7 @@ short overview.
 | [Updating, security and operations](operations.md) | Updates and rollback, passwords, sign-in security, backups, notifications, where files live, logs, diagnostics |
 | [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n and Home Assistant with the cluster, and MCP servers that run as a program |
 | [Users and permissions](users.md) | Admins and users, adding someone with a one-time link, disabling, the activity list, resetting a password |
+| [Who can do what](access.md) | What each kind of caller may do: accounts, project members, API tokens, links, nodes, MCP; the table a test holds the code to |
 | [Security notes](security.md) | Who can reach what, what the multi-user gate rests on, known gaps |
 | [Threat model](threat-model.md) | What is protected, from whom, what holds each boundary, accepted risks |
 | [Known limits](known-limits.md) | What is not done yet and what is untested |

@@ -61,6 +61,7 @@ func TestStateStreamPushesChanges(t *testing.T) {
 	// A new browser notification is announced, so tabs know to fetch it.
 	c.nt.mu.Lock()
 	c.nt.seq++
+	c.nt.recent = append(c.nt.recent, Notification{ID: c.nt.seq}) // the viewer's own: the counter is per person
 	c.nt.mu.Unlock()
 	if third := next(); !strings.Contains(third, `"notify_last":1`) {
 		t.Fatalf("notification not announced: %.300s", third)
