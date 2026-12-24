@@ -162,6 +162,8 @@ async def silent_stream_while_idle(a, b, ph):
     await b.evaluate("() => { chatES.close(); chatESAt = Date.now() - 60000; }")
     await call(a, "POST", f"/api/chats/{cid}/messages", {"text": "while you slept"}); await idle(a, cid)
     await shows(b, "the missed message", "() => chatCur.messages.length === 4 && !chatCur.busy", 12)
+    await go(b, f"#/chat/{cid}/research"); await asyncio.sleep(0.5)  # a pane beside the chat: the live stream goes on
+    need(await b.evaluate("() => !!chatES && chatES.readyState < 2"), "opening a pane ended the live stream")
 
 @check
 async def offline_and_back(a, b, ph):
@@ -180,7 +182,10 @@ async def edit_survives_and_versions_agree(a, b, ph):
     await call(ph, "POST", f"/api/chats/{cid}/react", {"msg_id": (await call(a, "GET", f"/api/chats/{cid}"))["messages"][1]["id"], "react": "👍"})
     await asyncio.sleep(1)
     need(await a.input_value("#chat-edit-text") == "edit from a", "the open edit was lost when the chat changed")
-    await asyncio.gather(a.click("[data-edit-send]"), b.click("[data-edit-send]"))
+    async def press(p):
+        try: await p.click("[data-edit-send]", timeout=3000)
+        except Exception: pass  # the other edit was there a moment before: this one has moved to the box
+    await asyncio.gather(press(a), press(b))
     await asyncio.sleep(1); c = await idle(a, cid)
     need(len(c["messages"]) == 2 and len(c["messages"][0]["alts"]) == 1, f"one edit should win: {users(c)}")
     loser = b if users(c) == ["edit from a"] else a
@@ -217,6 +222,21 @@ async def each_chat_has_its_own_draft(a, b, ph):
     await b.fill("#chat-text", ""); await b.unroute_all(behavior="ignoreErrors")
     c = await idle(b, two); need(users(c)[1:] == ["for chat two", "and more"], f"{users(c)}")
     await open_chat(b, two); need(await b.input_value("#chat-text") == "", "a sent text came back")
+
+@check
+async def project_opened_on_a_slow_link(a, b, ph):
+    cid = await chat(a); await idle(a, cid); await open_chat(b, cid); await b.fill("#chat-text", "for the plain chat")
+    pid = (await call(a, "POST", "/api/projects", {"name": "Slow " + RUN}))["id"]
+    await shows(b, "the project", "(id) => !!projectById(id)", arg=pid)
+    async def slow(route): await asyncio.sleep(2); await route.continue_()
+    await b.route("**/api/chats?project=*", slow)
+    await go(b, "#/projects/" + pid); await asyncio.sleep(0.3)
+    need(await b.input_value("#chat-text") == "", "another chat's text is in the project's box")
+    await b.fill("#chat-text", "for the project"); await asyncio.sleep(3)
+    need(await b.input_value("#chat-text") == "for the project", "what was typed early is gone")
+    await b.unroute_all(behavior="ignoreErrors"); await open_chat(b, cid)
+    need(await b.input_value("#chat-text") == "for the plain chat", "the plain chat's text is gone")
+    await b.fill("#chat-text", ""); await call(a, "DELETE", f"/api/projects/{pid}")
 
 @check
 async def instructions_from_two_sides(a, b, ph):

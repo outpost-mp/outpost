@@ -82,8 +82,10 @@ const BoxKeep = (() => {
   function open() {
     const to = where();
     if (at === to) return;
+    const early = at === null ? box().value : ''; // typed before the chat was open
     save(); at = to;
-    const k = all.boxes[to];
+    let k = all.boxes[to];
+    if (early.trim()) k = { v: k ? k.v.trimEnd() + '\n\n' + early : early, send: null };
     box().value = k ? k.v : ''; box()._send = k ? k.send : null;
     box().style.height = '';
     if (k) { box().style.height = 'auto'; box().style.height = Math.min(box().scrollHeight, innerHeight * 0.4) + 'px'; }
@@ -91,13 +93,22 @@ const BoxKeep = (() => {
   // take gives the text in the box and forgets it here, for a chat that is going away.
   function take() { const v = box().value.trim(); box().value = ''; save(); return v; }
   function move(to) { save(); if (at !== null && all.boxes[at]) { all.boxes[to] = all.boxes[at]; delete all.boxes[at]; } at = to; write(); }
-  function sent(id, text) { for (const k of Object.keys(all.boxes)) if (k.endsWith('/' + id) && all.boxes[k].v.startsWith(text)) { all.boxes[k].v = all.boxes[k].v.slice(text.length).trimStart(); all.boxes[k].send = null; if (!all.boxes[k].v) delete all.boxes[k]; } write(); } // a message of a chat that is not open any more has gone out
+  // park empties the box while it is not known yet which chat comes next; what is typed meanwhile goes to that chat.
+  function park() { save(); at = null; box().value = ''; box()._send = null; }
+  // sent: a message of a chat that is not open any more has gone out.
+  function sent(chat, text) {
+    const k = all.boxes[chat];
+    if (!k || !k.v.startsWith(text)) return;
+    k.v = k.v.slice(text.length).trimStart(); k.send = null;
+    if (!k.v) delete all.boxes[chat];
+    write();
+  }
   function drop() { off = true; clearTimeout(timer); all = { boxes: {} }; box().value = ''; try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } }
   function owner(id) { if (whose && whose !== id) { all = { boxes: {} }; box().value = ''; } if (whose !== id) { whose = id; save(); } } // signed in as somebody else
   $('chat-text').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 300); });
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
-  return { save, open, sent, take, move, drop, owner, on() { off = false; } };
+  return { save, open, park, sent, take, move, drop, owner, on() { off = false; } };
 })();
 
 // ---------- settings changed elsewhere ----------

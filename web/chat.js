@@ -173,6 +173,7 @@ async function chatLoad(id) {
   let c;
   const seq = ++chatLoadSeq;
   try { c = await api('/api/chats/' + id); } catch (e) {
+    if (e.message === SIGNED_OUT) return; // the sign-in page is up
     if (e.status === 404 && chatShows(id) && chatCur && chatCur.id === id) { chatGone(); return; }
     if (e.message === NO_ANSWER && chatShows(id)) { clearTimeout(chatAgain); chatAgain = setTimeout(() => { if (chatShows(id)) chatLoad(id); }, 3000); } // the news that brought us here comes only once
     if (chatShows(id)) { if (chatCur && chatCur.id === id) { if (!chatLoadBad || e.message !== NO_ANSWER) toast(e.message); chatLoadBad = true; } else setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); } // a conversation that is on screen stays there
@@ -209,9 +210,9 @@ function chatBoxAdd(text) {
 // chatBoxDone empties the box once its text was taken. text is what was sent, from chat id; the answer can take a while, so
 // what was typed after it stays, and so does the box of another chat opened meanwhile. made is the chat that a message in a
 // new one started: what was typed after it belongs there.
-function chatBoxDone(text, id, made) {
+function chatBoxDone(text, id, made, proj = chatProject) {
   const box = $('chat-text');
-  if (id !== undefined && (chatWant || '') !== id) { BoxKeep.sent(id, text); return; }
+  if (id !== undefined && ((chatWant || '') !== id || chatProject !== proj)) { BoxKeep.sent(proj + '/' + id, text); return; }
   if (text !== undefined && box.value.startsWith(text)) box.value = box.value.slice(text.length).trimStart();
   else if (text === undefined) box.value = '';
   box.style.height = ''; sendIdDone(box);
@@ -666,7 +667,7 @@ $('chat-msgs').addEventListener('click', (e) => { const s = e.target.closest && 
 setInterval(() => { if (chatVisible() && chatCur && chatCur.busy) chatRenderLive(); }, 1000);
 // A stream that went quiet without an error (a proxy dropped it) leaves the page stuck on an old answer: silence for 45 s opens a fresh stream and reloads the chat. Also while nothing is being written: a laptop that slept missed what was sent from another device. A stream the browser gave up on is opened again too.
 setInterval(() => {
-  if (!chatES || !chatVisible() || !chatCur || chatESId !== chatCur.id || Date.now() - chatESAt < (chatES.readyState === 2 ? 5000 : 45000)) return;
+  if (!chatES || $('app').classList.contains('hidden') || !chatVisible() || !chatCur || chatESId !== chatCur.id || Date.now() - chatESAt < (chatES.readyState === 2 ? 5000 : 45000)) return;
   const id = chatESId; chatES.close(); chatES = null; chatLive = {}; chatStream(id); chatLoadSoon(id);
 }, 5000);
 function liveHTML(html) {
@@ -848,6 +849,7 @@ async function chatSendNow(accepted) {
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast(chatNothingReadyText(), 6000); return; } // nothing could answer; don't queue
   if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
+  if (page === 'project' && !chatProject) { toast('The project is still loading, so nothing was sent. Try again in a moment.', 4000); return; }
   if (!chatCur && chatWant) { // the chat on this page has not loaded: never start another one instead
     await chatLoad(chatWant);
     if (!chatCur) { toast('This chat has not loaded yet, so nothing was sent. Try again in a moment.', 4000); return; }
@@ -870,7 +872,7 @@ async function chatSendNow(accepted) {
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await postOnce('/api/chats', body, once); accepted();
       if (typeof cadChatOnlyMade === 'function') cadChatOnlyMade(r.id);
-      chatBoxDone(typed, from, r.id); chatImg.clear();
+      chatBoxDone(typed, from, r.id, proj); chatImg.clear();
       if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
       if (!chatVisible() || (chatWant || '') !== from || chatProject !== proj) { toast('The new chat has started. It is in the list.', 4000); chatListChanged(); return; } // something else was opened meanwhile
       if (chatProject) chatSentAt = srvNow();
@@ -880,7 +882,7 @@ async function chatSendNow(accepted) {
     }
     const id = chatCur.id;
     await postOnce(`/api/chats/${id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }, once); accepted();
-    chatBoxDone(typed, id);
+    chatBoxDone(typed, id, '', proj);
     if (!chatShows(id)) return; // another chat was opened meanwhile: its box, quote and attachments are its own
     chatReplySet('');
     if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);

@@ -107,6 +107,7 @@ function projectRoute() {
   const fresh = pjRouteFor !== pageArg; // a fresh visit; opening or closing a task in the pane keeps the composer, the conversation and the panel
   if (pjDataFor !== pageArg) { pjData = null; pjCtx.mem = pjCtx.stash = null; }
   if (fresh) {
+    chatReset(); chatWant = ''; BoxKeep.park(); // until the list says which conversation it is, the box belongs to none
     if (typeof chatImg !== 'undefined') chatImg.clear();
     pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
@@ -246,12 +247,12 @@ async function pjStartTask(text) {
   if (linked) { toast(`${linked.name} came from a link, which only Ask can read. Remove it to start the task`, 6000); return; }
   $('chat-send').disabled = true;
   try {
-    const body = taskBody(text), sent = $('chat-text').value;
+    const body = taskBody(text), sent = $('chat-text').value, proj = chatProject;
     if (chatCur) {
       const id = chatCur.id;
       const r0 = await taskPost(`/api/chats/${encodeURIComponent(id)}/task`, body, sendId($('chat-text'), chatSendMore()));
       toast('Task started');
-      chatBoxDone(sent, id);
+      chatBoxDone(sent, id, '', proj);
       tasksSeq++; await refresh();
       if (!chatShows(id)) return; // another chat is open now
       await chatLoad(id);
@@ -259,7 +260,7 @@ async function pjStartTask(text) {
     } else {
       const r = await taskPost('/api/chats/task', body, sendId($('chat-text'), chatSendMore()));
       toast('Task started');
-      chatBoxDone(sent, '', r.chat);
+      chatBoxDone(sent, '', r.chat, proj);
       tasksSeq++; await refresh();
       const pid = chatProject || body.project;
       location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');

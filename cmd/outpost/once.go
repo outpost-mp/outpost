@@ -92,7 +92,7 @@ func (s *onceStore) claim(key string, now time.Time) (*onceEntry, bool) {
 	for len(s.order) > 0 {
 		k := s.order[0]
 		if e := s.m[k]; e != nil {
-			if len(s.order) <= onceMax && now.Sub(e.at) < onceKeep {
+			if len(s.m) <= onceMax && len(s.order) <= 4*onceMax && now.Sub(e.at) < onceKeep {
 				break
 			}
 			delete(s.m, k)

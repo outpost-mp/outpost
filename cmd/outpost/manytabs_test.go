@@ -93,7 +93,7 @@ func TestOnceStoreStaysSmall(t *testing.T) {
 		e, _ := s.claim(fmt.Sprint(i), now)
 		s.finish(fmt.Sprint(i), e, &onceRecorder{ResponseWriter: httptest.NewRecorder(), code: 200})
 	}
-	if len(s.m) > onceMax+1 || len(s.order) > onceMax+1 {
+	if len(s.m) > onceMax+1 || len(s.order) > 4*onceMax+1 {
 		t.Fatalf("%d ids kept", len(s.m))
 	}
 	s.claim("late", now.Add(onceKeep+time.Minute))

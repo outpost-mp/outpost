@@ -522,6 +522,7 @@ function route() {
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
   if (page === 'chat' && !(chatCur && chatWant === pageArg && !chatProject && pageArg)) chatOpen(pageArg); // moving between a chat's tasks does not reload the chat
+  else if (page === 'chat') chatStream(chatCur.id); // but liveClose above ended its live stream
   if (page === 'stash') stashRoute();
   if (page === 'skills') skillsRoute();
   if (page === 'project') projectRoute();
