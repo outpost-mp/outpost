@@ -234,7 +234,7 @@ func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c.mu.Lock()
-	if hb := c.lastHB[id]; hb != nil && hb.EngineManaged {
+	if hb := c.peekLiveLocked(id).hb; hb != nil && hb.EngineManaged {
 		n.LoadPrefs = nil // the vLLM model goes with the engine
 		c.saveNodesLocked()
 	}

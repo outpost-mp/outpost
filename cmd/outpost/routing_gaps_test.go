@@ -103,7 +103,7 @@ func TestWhatRoutingKnowsOfANode(t *testing.T) {
 	c := testController(t)
 	c.dataDir = t.TempDir()
 	c.models = map[string]*ModelRec{"set-1b": {Name: "set-1b", Tier: "Large"}, "auto-1b": {Name: "auto-1b"}}
-	c.lastHB = map[string]*Heartbeat{"a": {LoadedModel: "set-1b"}, "b": {LoadedModel: "auto-1b"}, "c": {LoadedModel: "gone-3b"}, "d": {}, "e": {LoadedModel: "mystery"}}
+	setHB(c, map[string]*Heartbeat{"a": {LoadedModel: "set-1b"}, "b": {LoadedModel: "auto-1b"}, "c": {LoadedModel: "gone-3b"}, "d": {}, "e": {LoadedModel: "mystery"}})
 	c.nodes = map[string]*NodeRec{"a": {ID: "a", Bench: &NodeBench{Model: "set-1b", TokPerSec: 9}}, "b": {ID: "b", Bench: &NodeBench{Model: "other", TokPerSec: 9}}}
 	setReserved(c, map[string]int{"b": exclusive})
 	card := c.cardLog()

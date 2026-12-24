@@ -46,7 +46,7 @@ func TestExecNodesSkipPoolingNodes(t *testing.T) {
 		"picsS":   {ID: "picsS", ExecEnabled: true, Sandbox: "strict"},
 	}
 	c.conns = map[string]*nodeConn{"plain": {}, "lender": {}, "main": {}, "strict": {}, "lenderS": {}, "pics": {}, "picsS": {}}
-	c.lastHB = map[string]*Heartbeat{"plain": {}, "lender": {RPCEndpoint: "192.0.2.5:50052"}, "main": {}, "strict": {}, "lenderS": {RPCEndpoint: "192.0.2.6:50052"}, "pics": {ImageServer: true}, "picsS": {ImageServer: true}}
+	setHB(c, map[string]*Heartbeat{"plain": {}, "lender": {RPCEndpoint: "192.0.2.5:50052"}, "main": {}, "strict": {}, "lenderS": {RPCEndpoint: "192.0.2.6:50052"}, "pics": {ImageServer: true}, "picsS": {ImageServer: true}})
 	c.settings.Sandbox = "basic"
 	got, pooled := c.execNodesSplit()
 	if strings.Join(got, ",") != "lenderS,picsS,plain,strict" {

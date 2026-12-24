@@ -321,7 +321,7 @@ func (c *Controller) autoPlanner() (string, error) {
 func (c *Controller) calmest(w []string) string {
 	c.mu.Lock()
 	model := func(id string) string {
-		if hb := c.lastHB[id]; hb != nil {
+		if hb := c.peekLiveLocked(id).hb; hb != nil {
 			return hb.LoadedModel
 		}
 		return ""

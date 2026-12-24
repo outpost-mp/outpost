@@ -42,7 +42,7 @@ func tuneFixture(t *testing.T) (*Controller, *loadNode, chan AskAnswer) {
 		h.Models = []ModelInfo{{Name: "m"}}
 		h.Features = append(h.Features, "node.ask", "model.tune")
 	})
-	c.lastHB["a"] = &Heartbeat{}
+	c.liveLocked("a").hb = &Heartbeat{}
 	clearReserved(c)
 	answers := make(chan AskAnswer, 1)
 	g.answer["node.ask"] = func(b json.RawMessage) {
@@ -270,7 +270,7 @@ func TestInstallAndRemoveVLLM(t *testing.T) {
 	for _, managed := range []bool{false, true} {
 		c.mu.Lock()
 		c.nodes["a"].LoadPrefs = &ModelLoad{Name: "x"}
-		c.lastHB["a"] = &Heartbeat{LoadedModel: "x", EngineManaged: managed}
+		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "x", EngineManaged: managed}
 		c.mu.Unlock()
 		wantReply(t, "remove", askNodeRoute(c.handleRemoveEngine, "DELETE", "a", ""), 202, "ok")
 		c.mu.Lock()
@@ -384,7 +384,7 @@ func trialFixture(t *testing.T, answer *JobResult) *Controller {
 	c, g := loadFixture(t)
 	c.waiters, c.jobs = map[string]chan *JobResult{}, map[string]*JobRec{}
 	g.hello(func(h *Hello) { h.Runtime = &RuntimeInfo{Build: "b300", Variant: h.Runtime.Variant} })
-	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	c.rtCache.stLoaded = true
 	c.rtCache.st = settledState{Build: "b200", Since: time.Now(), Trial: "b300", TrialNode: "a", TrialStart: time.Now()}
 	g.answer["job.dispatch"] = func(b json.RawMessage) {
@@ -393,7 +393,7 @@ func trialFixture(t *testing.T, answer *JobResult) *Controller {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if answer.Status == "unloaded" {
-			c.lastHB["a"] = &Heartbeat{}
+			c.liveLocked("a").hb = &Heartbeat{}
 		}
 		if ch := c.waiters[job.JobID]; ch != nil {
 			ch <- answer
@@ -440,7 +440,7 @@ func TestTrialIsProvenByAnAnswer(t *testing.T) {
 
 	for name, set := range map[string]func(c *Controller){
 		"the node is on another build":     func(c *Controller) { c.nodes["a"].Hello.Runtime.Build = "b200" },
-		"another model server answers":     func(c *Controller) { c.lastHB["a"].Engine = "vLLM" },
+		"another model server answers":     func(c *Controller) { c.peekLiveLocked("a").hb.Engine = "vLLM" },
 		"the model was unloaded meanwhile": func(c *Controller) { bad.Status = "unloaded" },
 	} {
 		c = trialFixture(t, bad)

@@ -38,8 +38,8 @@ func sleepController(t *testing.T) *Controller {
 		nodes: map[string]*NodeRec{
 			"a": {ID: "a", SleepAfter: "30m", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}},
 			"b": {ID: "b", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}}},
-		lastHB:    map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
-		lives:     map[string]*nodeLive{"a": {lastSeen: seen}, "b": {lastSeen: seen}},
+		lives: map[string]*nodeLive{"a": {lastSeen: seen, hb: &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}},
+			"b": {lastSeen: seen, hb: &Heartbeat{}}},
 		jobs:      map[string]*JobRec{},
 		pipelines: map[string]*pipeline{}}
 }
@@ -56,7 +56,7 @@ func TestSleepRefusals(t *testing.T) {
 		"holding":      func(c *Controller) { c.liveLocked("a").reserved = 1 },
 		"speed test":   func(c *Controller) { c.nodes["a"].Benching = true },
 		"memory pool":  func(c *Controller) { c.nodes["b"].Pool = []string{"a"} },
-		"pool":         func(c *Controller) { c.lastHB["a"].RPCEndpoint = "192.0.2.17:50052" },
+		"pool":         func(c *Controller) { c.peekLiveLocked("a").hb.RPCEndpoint = "192.0.2.17:50052" },
 		"set up":       func(c *Controller) { c.pipelines["a"] = &pipeline{} },
 		"restart":      func(c *Controller) { c.liveLocked("a").restarts = now },
 		"update is":    func(c *Controller) { c.liveLocked("a").update = &UpdateStatus{State: "downloading", Updated: now} },
@@ -131,10 +131,10 @@ func TestSleepPausedExecNodeDoesNotCount(t *testing.T) {
 	c.nodes["a"].ExecEnabled, c.nodes["b"].ExecEnabled = true, true
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	hb := c.lastHB["b"]
+	hb := c.peekLiveLocked("b").hb
 	if hb == nil {
 		hb = &Heartbeat{}
-		c.lastHB["b"] = hb
+		c.liveLocked("b").hb = hb
 	}
 	hb.Paused = true
 	c.sleepRequestLocked("a", c.conns["a"], time.Now())
@@ -161,7 +161,7 @@ func TestSleepAlwaysReadyRole(t *testing.T) {
 	if got := c.sleepRefusalLocked(c.nodes["a"], time.Now()); !strings.Contains(got, "Always ready") {
 		t.Fatalf("the only node for an Always ready role may sleep: %q", got)
 	}
-	c.lastHB["b"] = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
 	if got := c.sleepRefusalLocked(c.nodes["a"], time.Now()); got != "" {
 		t.Fatalf("refused although another node fills the role: %q", got)
 	}
@@ -333,7 +333,7 @@ func TestChatWaitsForSleepingNode(t *testing.T) {
 		c.mu.Lock()
 		c.nodeAwakeLocked(c.nodes["a"], time.Now())
 		c.conns["a"] = &nodeConn{}
-		c.lastHB["a"] = &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}
+		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}
 		c.mu.Unlock()
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -361,7 +361,7 @@ func TestWakeForTyping(t *testing.T) {
 	sent := stubWake(t)
 	c := asleepController(t)
 	c.mu.Lock()
-	c.lastHB["b"] = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
 	c.mu.Unlock()
 	c.wakeForTyping("auto")               // b can answer
 	c.wakeForTyping(chatModelPref + "m2") // b has it

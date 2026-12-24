@@ -122,7 +122,7 @@ func TestProjectPlannerChoice(t *testing.T) {
 	if pl, _, _, _, _ := c.projectPlanner(p, adminID); pl != "node:m" {
 		t.Errorf("the project's own planner is ignored: %q", pl)
 	}
-	delete(c.lastHB, "n")
+	c.peekLiveLocked("n").hb = nil
 	p.Planner = "auto"
 	if _, _, _, _, err := c.projectPlanner(p, adminID); err == nil || !strings.Contains(err.Error(), "found no node") {
 		t.Errorf("auto with no node: %v", err)

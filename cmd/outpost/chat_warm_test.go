@@ -11,10 +11,10 @@ func TestWarmTarget(t *testing.T) {
 	c.nodes["a"] = &NodeRec{ID: "a", Name: "a"}
 	c.nodes["b"] = &NodeRec{ID: "b", Name: "b"}
 	c.conns["a"], c.conns["b"] = &nodeConn{}, &nodeConn{}
-	c.lastHB["a"] = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
-	c.lastHB["b"] = &Heartbeat{LoadedModel: "m2", InferenceRdy: true, IdleUnloaded: true}
+	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "m2", InferenceRdy: true, IdleUnloaded: true}
 	delete(c.conns, "n")
-	delete(c.lastHB, "n")
+	c.peekLiveLocked("n").hb = nil
 
 	if got := c.warmTarget("auto", ""); got != "" {
 		t.Errorf("another node answers right now: warmed %q", got)
@@ -35,7 +35,7 @@ func TestWarmTarget(t *testing.T) {
 		t.Errorf("planner chats are not warmed: got %q", got)
 	}
 	// Nothing loaded anywhere: wake the idle one.
-	c.lastHB["a"].IdleUnloaded = true
+	c.peekLiveLocked("a").hb.IdleUnloaded = true
 	if got := c.warmTarget("auto", ""); got != "a" {
 		t.Errorf("all idle: want the first, got %q", got)
 	}
@@ -44,21 +44,21 @@ func TestWarmTarget(t *testing.T) {
 		t.Errorf("chat's last node: got %q", got)
 	}
 	// A paused node is left alone, whether the chat is pinned to it or it answered last.
-	c.lastHB["b"].Paused = true
+	c.peekLiveLocked("b").hb.Paused = true
 	if got := c.warmTarget("b", ""); got != "" {
 		t.Errorf("pinned to a paused node: got %q", got)
 	}
 	if got := c.warmTarget("auto", "b"); got == "b" {
 		t.Error("the paused node answered last and was warmed")
 	}
-	c.lastHB["b"].Paused = false
+	c.peekLiveLocked("b").hb.Paused = false
 	// A node that was just asked is left alone for a while.
 	c.liveLocked("b").warmed = time.Now()
 	if got := c.warmTarget("b", ""); got != "" {
 		t.Errorf("cooldown: got %q", got)
 	}
 	// A node that yields its GPU to a game is not woken.
-	c.lastHB["a"].GPUYielding = true
+	c.peekLiveLocked("a").hb.GPUYielding = true
 	if got := c.warmTarget("a", ""); got != "" {
 		t.Errorf("yielding: got %q", got)
 	}

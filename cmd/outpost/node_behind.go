@@ -64,7 +64,7 @@ func (c *Controller) versionGapLocked(n *NodeRec) *versionGap {
 	if n.StorageLimitGB > 0 && !hasFeature(h.Features, "storage.limit") {
 		g.Ignored = append(g.Ignored, "the storage limit")
 	}
-	if hb := c.lastHB[n.ID]; hb != nil {
+	if hb := c.peekLiveLocked(n.ID).hb; hb != nil {
 		m := c.models[hb.LoadedModel]
 		ignored(m != nil && m.Sampling != nil && (m.Sampling.TopK != nil || m.Sampling.MinP != nil), sinceSampling, "the top-k and min-p set for "+hb.LoadedModel)
 	}

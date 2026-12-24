@@ -55,7 +55,7 @@ func (c *Controller) chatSpeed(id string) float64 {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, hb := c.nodes[id], c.lastHB[id]
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
 	if n == nil || n.Hello == nil || hb == nil || len(n.Hello.GPUs) > 0 || isAppleSilicon(n.Hello) {
 		return 0
 	}

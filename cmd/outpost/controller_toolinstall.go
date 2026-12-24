@@ -238,7 +238,7 @@ func (c *Controller) toolRecsLocked() []toolRec {
 			continue
 		}
 		cd := cand{id: id, name: displayName(n), linux: n.Hello.OS == "linux", always: n.Hours == nil}
-		if hb := c.lastHB[id]; hb != nil && hb.Storage != nil {
+		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.Storage != nil {
 			cd.free = hb.Storage.DiskFree
 		}
 		if toolPlatformOK("chromium", n.Hello.OS, n.Hello.Arch) != nil {

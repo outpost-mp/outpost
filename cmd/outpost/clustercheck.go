@@ -140,7 +140,7 @@ func (c *Controller) runClusterCheck() {
 func (c *Controller) checkNode(row *checkRow) {
 	c.mu.Lock()
 	n := c.nodes[row.ID]
-	hb := c.lastHB[row.ID]
+	hb := c.peekLiveLocked(row.ID).hb
 	nc := c.conns[row.ID]
 	skew, haveSkew := c.peekLiveLocked(row.ID).skew()
 	var hello Hello

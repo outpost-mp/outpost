@@ -12,7 +12,7 @@ func TestBrowseToolOfferedOnlyWithCapableNode(t *testing.T) {
 	hello := &Hello{Shell: shellSh, OS: "linux", Tools: tools, Features: []string{"exec.self"}}
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", ExecEnabled: true, Hello: hello}}
 	c.conns = map[string]*nodeConn{"n1": {}}
-	c.lastHB = map[string]*Heartbeat{"n1": {}}
+	setHB(c, map[string]*Heartbeat{"n1": {}})
 	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser}}
 	admin, plain := &Task{Owner: "u1"}, &Task{Owner: "u2"}
 	names := func(t *Task) string { return clusterNames(c.withBrowseTool(t, []agentTool{toolRun})) }
@@ -83,7 +83,7 @@ func TestBrowseAppTargetSkipsStrictNodeWithoutNetns(t *testing.T) {
 	hello := &Hello{Shell: shellSh, OS: "linux", Tools: tools, Features: []string{"exec.self"}, SandboxLayers: []string{"env", "landlock-v7", "tcp-rules", "seccomp"}}
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", ExecEnabled: true, Sandbox: "strict", Hello: hello}}
 	c.conns = map[string]*nodeConn{"n1": {}}
-	c.lastHB = map[string]*Heartbeat{"n1": {}}
+	setHB(c, map[string]*Heartbeat{"n1": {}})
 	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}}
 	task := &Task{Owner: "u1", Plan: &Plan{PreviewCommand: "npm start", PreviewURL: "http://localhost:3000/"}}
 	if _, _, ok := c.browseNodeForTarget(task, false); !ok {

@@ -67,13 +67,13 @@ func TestResolveFolderModelPicksOnlyWhatVLLMReads(t *testing.T) {
 }
 
 func TestFolderModelsStayOutOfAutomaticChoices(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}, nodes: map[string]*NodeRec{}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}, nodes: map[string]*NodeRec{}}
 	files := []ModelFile{{Path: "config.json", Bytes: 20}, {Path: "model.safetensors", Bytes: 8 << 30}}
 	c.models["coder"] = &ModelRec{Name: "coder", Label: "acme/coder", Repo: "acme/coder", Storage: "direct", Format: modelFormatHF, Status: "ready", Files: files, BytesTotal: 8 << 30, Ctx: 8192}
 	gpus := []GPUInfo{{Name: "RTX", Vendor: "nvidia", VRAMBytes: 24 << 30}}
 	c.nodes["a"] = &NodeRec{ID: "a", Hello: &Hello{OS: "linux", GPUs: gpus, Engines: []EngineInfo{{Name: engineVLLM, Version: vllmVersion}}}}
 	c.nodes["b"] = &NodeRec{ID: "b", Hello: &Hello{OS: "linux", GPUs: gpus}}
-	c.lastHB["a"], c.lastHB["b"] = &Heartbeat{}, &Heartbeat{}
+	c.liveLocked("a").hb, c.liveLocked("b").hb = &Heartbeat{}, &Heartbeat{}
 
 	for _, id := range []string{"a", "b"} {
 		opts, _ := c.loadOptionsFor(id, 0)

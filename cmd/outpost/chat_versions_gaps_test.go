@@ -466,13 +466,13 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 func TestWarmingTheRightNode(t *testing.T) {
 	c := chatController(t)
 	delete(c.conns, "n")
-	delete(c.lastHB, "n")
+	c.peekLiveLocked("n").hb = nil
 	idle := func(model string) *Heartbeat {
 		return &Heartbeat{LoadedModel: model, InferenceRdy: true, IdleUnloaded: true}
 	}
 	for i, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: id}
-		c.conns[id], c.lastHB[id] = &nodeConn{}, idle(fmt.Sprint("m", i))
+		c.conns[id], c.liveLocked(id).hb = &nodeConn{}, idle(fmt.Sprint("m", i))
 	}
 	for _, tc := range []struct{ pref, last, want string }{
 		{"auto", "", "a"}, {"", "b", "b"}, {chatModelPref + "m1", "", "b"}, {chatModelPref + "m1", "b", "b"},
@@ -483,7 +483,7 @@ func TestWarmingTheRightNode(t *testing.T) {
 			t.Errorf("%q after %q: %q, want %q", tc.pref, tc.last, got, tc.want)
 		}
 	}
-	c.lastHB["c"] = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
+	c.liveLocked("c").hb = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
 	if got := c.warmTarget("auto", ""); got != "" {
 		t.Errorf("c answers right now, but %q would load", got)
 	}
@@ -491,11 +491,11 @@ func TestWarmingTheRightNode(t *testing.T) {
 		t.Errorf("c holds another model: %q", got)
 	}
 	for what, hb := range map[string]*Heartbeat{"not ready": {LoadedModel: "m2"}, "yielding": {LoadedModel: "m2", InferenceRdy: true, GPUYielding: true}, "idle": idle("m2")} {
-		if c.lastHB["c"] = hb; c.warmTarget("auto", "") != "a" {
+		if c.liveLocked("c").hb = hb; c.warmTarget("auto", "") != "a" {
 			t.Errorf("%s counts as answering", what)
 		}
 	}
-	c.lastHB["c"] = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
+	c.liveLocked("c").hb = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
 	delete(c.conns, "c")
 	if c.warmTarget("auto", "") != "a" {
 		t.Error("an offline node counts as answering")
@@ -520,8 +520,8 @@ func TestTypingWarmsTheNode(t *testing.T) {
 	c.mu.Lock()
 	c.nodes["b"] = &NodeRec{ID: "b", Name: "big"}
 	c.conns["b"] = c.conns["n"] // its messages go somewhere
-	c.lastHB["n"].IdleUnloaded, c.lastHB["n"].InferenceRdy = true, true
-	c.lastHB["b"] = &Heartbeat{LoadedModel: "x", InferenceRdy: true, IdleUnloaded: true}
+	c.peekLiveLocked("n").hb.IdleUnloaded, c.peekLiveLocked("n").hb.InferenceRdy = true, true
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "x", InferenceRdy: true, IdleUnloaded: true}
 	c.mu.Unlock()
 	putChat(c, &Chat{ID: "mine", Owner: "uB", aff: chatAff{node: "n"}})
 	putChat(c, &Chat{ID: "cals", Owner: "uC", aff: chatAff{node: "n"}})
@@ -536,7 +536,10 @@ func TestTypingWarmsTheNode(t *testing.T) {
 		t.Errorf("her chat's node: %s", out)
 	}
 	c.mu.Lock()
-	c.lives, c.conns["b"] = nil, &nodeConn{}
+	c.conns["b"] = &nodeConn{}
+	for _, lv := range c.lives {
+		lv.warmed = time.Time{}
+	}
 	c.mu.Unlock()
 	if out := g.want(t, 200, "POST", "/api/chats/warm", `{"node":"b"}`, "sB"); !strings.Contains(out, `"warming":false`) {
 		t.Errorf("the message could not be sent: %s", out)

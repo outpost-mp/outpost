@@ -388,7 +388,7 @@ func TestDecideWaitsForTheNodeThatHasTheModel(t *testing.T) {
 	m := &ModelRec{Name: "nemotron-3.5-decision-8b-q4", Files: []ModelFile{{Bytes: 6 * gb}}}
 	add := func(id string, used uint64, models ...ModelInfo) {
 		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{RAMBytes: 32 * gb, Features: []string{"job.decide"}, Runtime: &RuntimeInfo{Build: "b13600"}, Models: models}}
-		c.lastHB[id] = &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: used}
+		c.liveLocked(id).hb = &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: used}
 		c.conns[id] = nil
 	}
 	add("has", 30*gb, ModelInfo{Name: m.Name})
@@ -404,7 +404,7 @@ func TestDecideWaitsForTheNodeThatHasTheModel(t *testing.T) {
 		t.Errorf("its server is still up there: %q, %v", id, err)
 	}
 	c.peekLiveLocked("has").decideRan = time.Time{}
-	c.lastHB["has"].RAMUsedBytes = 4 * gb
+	c.peekLiveLocked("has").hb.RAMUsedBytes = 4 * gb
 	if id, err := c.auxNode(m, "job.decide"); id != "has" || err != nil {
 		t.Errorf("room again: %q, %v", id, err)
 	}

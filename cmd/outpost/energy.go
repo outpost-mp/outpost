@@ -159,7 +159,7 @@ func (c *Controller) energyViewFor(month string) *energyView {
 	sort.Slice(v.Nodes, func(i, j int) bool { return v.Nodes[i].KWh > v.Nodes[j].KWh })
 	v.Cost = v.KWh * v.Price
 	for id, n := range c.nodes {
-		if c.conns[id] != nil && (c.lastHB[id] == nil || c.lastHB[id].PowerW <= 0) {
+		if c.conns[id] != nil && (c.peekLiveLocked(id).hb == nil || c.peekLiveLocked(id).hb.PowerW <= 0) {
 			v.NoSensor = append(v.NoSensor, displayName(n))
 		}
 	}

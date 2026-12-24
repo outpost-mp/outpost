@@ -85,13 +85,13 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 		if c.runningLocked(id) == 0 {
 			s += 4
 		}
-		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
+		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" {
 			s += 2
 		}
 		if n.ExecEnabled {
 			s++
 		}
-		if hb := c.lastHB[id]; hb != nil && hb.Paused {
+		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.Paused {
 			s -= 8 // a paused node takes no work, so the checks cannot run on it: first only when no other node can be
 		}
 		cs = append(cs, cand{id, s, displayName(n)})
@@ -174,7 +174,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 			if n != nil {
 				rel = c.updateCandidateLocked(n)
 			}
-			hb := c.lastHB[id]
+			hb := c.peekLiveLocked(id).hb
 			info := canaryInfo{id: id, platform: k, hadModel: hb != nil && hb.LoadedModel != ""}
 			if n != nil {
 				info.name, info.exec = displayName(n), n.ExecEnabled
@@ -408,7 +408,7 @@ func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time
 	// A paused node refuses every job, the checks' included. That says nothing about the build, so a
 	// paused first node (the only node of its system, say) passes by coming back on the new version.
 	c.mu.Lock()
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	paused := hb != nil && hb.Paused
 	c.mu.Unlock()
 	if paused {
@@ -446,7 +446,7 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	deadline := start.Add(rolloutModelWait)
 	for {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		c.mu.Unlock()
 		if hb != nil && hb.recv.After(since) && hb.InferenceRdy && hb.LoadedModel != "" {
 			break

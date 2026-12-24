@@ -299,7 +299,10 @@ func TestSchedulesOverSummerTime(t *testing.T) {
 
 func TestClockWarnings(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
+	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	for _, lv := range c.lives {
+		lv.clockSkew, lv.hasSkew = 0, false
+	}
 	node := func(id string, off time.Duration) {
 		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(off)
@@ -321,7 +324,10 @@ func TestClockWarnings(t *testing.T) {
 
 func TestNodesConfirmOrDoubtTheClock(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
+	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	for _, lv := range c.lives {
+		lv.clockSkew, lv.hasSkew = 0, false
+	}
 	node := func(id string, off time.Duration) {
 		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(off)
@@ -512,7 +518,10 @@ func TestTidyFutureDatesOfOldTasks(t *testing.T) {
 func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
 	c := testController(t)
 	c.loadSettings()
-	c.nodes, c.conns, c.lives = map[string]*NodeRec{}, map[string]*nodeConn{}, nil
+	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	for _, lv := range c.lives {
+		lv.clockSkew, lv.hasSkew = 0, false
+	}
 	for _, id := range []string{"a", "b"} { // both say that the controller is three years ahead
 		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(-3 * 365 * 24 * time.Hour)

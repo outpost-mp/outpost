@@ -115,7 +115,7 @@ func TestFinishedComparisonsDoNotCount(t *testing.T) {
 		id := newID("cmp")
 		s.m[id] = &Compare{ID: id, Created: time.Now(), Done: true}
 	}
-	c.lastHB["m"] = &Heartbeat{LoadedModel: "x", InferenceRdy: true}
+	c.liveLocked("m").hb = &Heartbeat{LoadedModel: "x", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "m"}
 	c.conns["m"], c.conns["n"] = &nodeConn{}, &nodeConn{}
 	rec := httptest.NewRecorder()

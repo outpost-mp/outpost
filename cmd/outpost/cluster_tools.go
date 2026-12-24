@@ -703,7 +703,11 @@ func (c *Controller) listReadyModels() string {
 		}
 	}
 	on := map[string][]string{} // model file -> nodes that have it loaded
-	for id, hb := range c.lastHB {
+	for id, lv := range c.lives {
+		hb := lv.hb
+		if hb == nil {
+			continue
+		}
 		if hb != nil && hb.LoadedModel != "" && c.conns[id] != nil {
 			if n := c.nodes[id]; n != nil {
 				on[hb.LoadedModel] = append(on[hb.LoadedModel], displayName(n))
@@ -765,9 +769,10 @@ func (ct *clusterTools) nodeBlocked(id string) string {
 }
 
 func (ct *clusterTools) loadedOn(id string) string {
-	ct.c.mu.Lock()
-	defer ct.c.mu.Unlock()
-	if hb := ct.c.lastHB[id]; hb != nil {
+	c := ct.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if hb := c.peekLiveLocked(id).hb; hb != nil {
 		return hb.LoadedModel
 	}
 	return ""
@@ -830,7 +835,7 @@ func (c *Controller) findLoadModel(name string) (*loadPick, string) {
 func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, hb := c.nodes[id], c.lastHB[id]
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
 	if n == nil || n.Hello == nil || hb == nil {
 		return nil, "that node has not reported in yet; try again in a moment"
 	}

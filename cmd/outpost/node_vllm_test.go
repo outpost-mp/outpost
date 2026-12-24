@@ -853,7 +853,7 @@ func TestControllerLoadsFolderModelsOnlyWhereVLLMIs(t *testing.T) {
 func TestControllerTreatsAManagedVLLMNodeAsItsOwn(t *testing.T) {
 	c := bestAllCtl()
 	c.dataDir = t.TempDir()
-	c.lastHB["a"].LoadedModel, c.lastHB["a"].Engine, c.lastHB["a"].EngineManaged = "folder-model", "vLLM", true
+	c.peekLiveLocked("a").hb.LoadedModel, c.peekLiveLocked("a").hb.Engine, c.peekLiveLocked("a").hb.EngineManaged = "folder-model", "vLLM", true
 	c.mu.Lock()
 	if c.attachedLocked("a") {
 		t.Error("a vLLM that Outpost runs is not an attached server: loads and unloads are allowed")

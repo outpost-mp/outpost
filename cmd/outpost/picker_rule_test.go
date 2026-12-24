@@ -14,7 +14,7 @@ func TestToolPickersFollowPlainUserRule(t *testing.T) {
 		"win": {ID: "win", ExecEnabled: true, Hello: &Hello{Shell: shellSh, Tools: tools}},
 	}
 	c.conns = map[string]*nodeConn{"win": {}}
-	c.lastHB = map[string]*Heartbeat{"win": {}}
+	setHB(c, map[string]*Heartbeat{"win": {}})
 	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser}}
 	admin, plain := &Task{Owner: "u1"}, &Task{Owner: "u2"}
 

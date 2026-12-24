@@ -26,7 +26,7 @@ func byNameMux(t *testing.T) (*Controller, *http.ServeMux, *atomic.Int32) {
 	c.loadStub = func(_ context.Context, p *chatLoadPlan) error {
 		loads.Add(1)
 		c.mu.Lock()
-		c.lastHB[p.Node] = &Heartbeat{LoadedModel: p.Model, InferenceRdy: true}
+		c.liveLocked(p.Node).hb = &Heartbeat{LoadedModel: p.Model, InferenceRdy: true}
 		c.mu.Unlock()
 		return nil
 	}
@@ -144,7 +144,7 @@ func TestLoadByNameRefusals(t *testing.T) {
 		say    string
 	}{
 		"busy":          {func(c *Controller) { c.liveLocked("n").reserved = 1 }, 503, "busy"},
-		"paused":        {func(c *Controller) { c.lastHB["n"].Paused = true }, 503, "paused"},
+		"paused":        {func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true }, 503, "paused"},
 		"claimed":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"other": {node: "n"}} }, 503, "busy"},
 		"chat loading":  {func(c *Controller) { setPlacing(c, map[string]*placing{"n": {model: "other"}}) }, 503, "busy"},
 		"just switched": {func(c *Controller) { c.chatSw.noteSwitch("n") }, 503, "minutes ago"},
@@ -191,7 +191,7 @@ func TestLoadByNameIsSharedAndOutlivesTheClient(t *testing.T) {
 	c.mu.Lock()
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "second", Hello: c.nodes["n"].Hello}
 	c.conns["n2"] = c.conns["n"]
-	c.lastHB["n2"] = &Heartbeat{LoadedModel: "", InferenceRdy: false}
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "", InferenceRdy: false}
 	c.mu.Unlock()
 	mark := c.loadStub
 	started, release := make(chan string, 4), make(chan struct{})
@@ -243,7 +243,7 @@ func TestLoadByNameWaitsForAnotherLoad(t *testing.T) {
 	c.mu.Lock()
 	c.pipelines["n"] = p
 	c.nodes["n"].LoadPrefs = &ModelLoad{Name: byNameModel}
-	c.lastHB["n"] = &Heartbeat{LoadedModel: byNameModel} // named by the heartbeat before it is ready
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: byNameModel} // named by the heartbeat before it is ready
 	c.mu.Unlock()
 	got := make(chan error, 1)
 	go func() { got <- c.ensureModelReady(context.Background(), byNameModel, true) }()
@@ -263,7 +263,7 @@ func TestLoadByNameIgnoresAnOfflineHolder(t *testing.T) {
 	c, _, loads := byNameMux(t)
 	c.mu.Lock()
 	c.nodes["dead"] = &NodeRec{ID: "dead", Name: "dead"}
-	c.lastHB["dead"] = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
+	c.liveLocked("dead").hb = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
 	c.mu.Unlock()
 	if err := c.ensureModelReady(context.Background(), byNameModel, true); err != nil || loads.Load() != 1 {
 		t.Fatalf("%v, %d loads", err, loads.Load())

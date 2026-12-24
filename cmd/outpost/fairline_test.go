@@ -183,7 +183,7 @@ func TestManyCallsOnManyNodes(t *testing.T) {
 	c := chatController(t)
 	for i := range 1000 {
 		id := fmt.Sprintf("n%04d", i)
-		c.nodes[id], c.conns[id], c.lastHB[id] = &NodeRec{ID: id}, &nodeConn{}, &Heartbeat{InferenceRdy: true, LoadedModel: "tiny"}
+		c.nodes[id], c.conns[id], c.liveLocked(id).hb = &NodeRec{ID: id}, &nodeConn{}, &Heartbeat{InferenceRdy: true, LoadedModel: "tiny"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()

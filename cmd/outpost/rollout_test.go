@@ -12,14 +12,14 @@ func rolloutRig(t *testing.T) *Controller {
 	p, b, w := rolloutPoll, rolloutBackWait, rolloutCallWait
 	rolloutPoll, rolloutBackWait, rolloutCallWait = 10*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	t.Cleanup(func() { rolloutPoll, rolloutBackWait, rolloutCallWait = p, b, w })
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, jobs: map[string]*JobRec{},
+	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{},
 		waiters: map[string]chan *JobResult{}, releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
 		nodes: map[string]*NodeRec{}}
 	for _, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
 		c.conns[id] = fakeNodeServer(t, c, nil, false)
 	}
-	c.lastHB["b"] = &Heartbeat{LoadedModel: ""}
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: ""}
 	// The controller updates itself from the release for the platform it runs on, which is not linux-amd64
 	// when the tests run on Windows or a Mac.
 	if p := thisPlatform(); c.releases[p] == nil {
@@ -222,7 +222,7 @@ func TestCheckCanaryModelNeedsFreshReport(t *testing.T) {
 	back := time.Now()
 	set := func(hb *Heartbeat) {
 		c.mu.Lock()
-		c.lastHB["a"] = hb
+		c.liveLocked("a").hb = hb
 		c.mu.Unlock()
 	}
 	// Ready, but received before the node came back: waits, then reports the model did not load.
@@ -260,7 +260,7 @@ func TestRolloutPausedFirstNode(t *testing.T) {
 	t.Cleanup(func() { rolloutModelWait = w })
 	c.mu.Lock()
 	c.nodes["a"].ExecEnabled = true
-	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true, Paused: true, recv: time.Now()}
+	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true, Paused: true, recv: time.Now()}
 	if got := c.rankCanariesLocked([]string{"a", "b", "c"}); got[len(got)-1] != "a" {
 		c.mu.Unlock()
 		t.Fatalf("paused node is not last: %v", got)
@@ -271,7 +271,7 @@ func TestRolloutPausedFirstNode(t *testing.T) {
 		t.Fatalf("paused first node failed its check: %v", err)
 	}
 	c.mu.Lock()
-	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
+	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
 	c.mu.Unlock()
 	if err := c.checkCanary("a", true, true, time.Now().Add(-time.Minute)); err == nil {
 		t.Fatal("a node that is not paused must still be checked")

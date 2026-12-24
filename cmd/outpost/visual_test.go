@@ -101,7 +101,7 @@ func TestChromeArgs(t *testing.T) {
 }
 
 func TestNoChromiumNode(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{"a": {}}, lastHB: map[string]*Heartbeat{},
+	c := &Controller{conns: map[string]*nodeConn{"a": {}},
 		nodes: map[string]*NodeRec{"a": {ID: "a", ExecEnabled: true, Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "go"}}}}}}
 	if _, _, ok := c.chromiumNodeFor(nil); ok {
 		t.Fatal("a node without Chromium must not be chosen")
@@ -205,7 +205,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 
 func newShotController(bin string) *Controller {
 	return &Controller{
-		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
+		conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "n", ExecEnabled: true,
 			Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "chromium", Cmd: "chromium", Path: bin}}}}},
 	}

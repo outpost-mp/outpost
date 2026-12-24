@@ -66,7 +66,7 @@ func (c *Controller) anyVisionNode(pref string) bool {
 	for _, id := range c.workerNodes() {
 		if byModel {
 			c.mu.Lock()
-			hb := c.lastHB[id]
+			hb := c.peekLiveLocked(id).hb
 			c.mu.Unlock()
 			if hb == nil || hb.LoadedModel != model {
 				continue

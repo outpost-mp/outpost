@@ -128,7 +128,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 	}
 	size := map[string]int64{}
 	for id, n := range c.nodes {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if back := c.modelComingBackLocked(id, now); back != "" && (model == "" || back == model) && (hb == nil || !hb.Paused && hb.LoadedModel == "") && n.Hours.open(now) {
 			return nil // restarting, or loading the model back: it can answer in a moment
 		}
@@ -167,7 +167,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 	}
 	ctx := m.Ctx
 	for id := range c.nodes {
-		if n, hb := c.nodes[id], c.lastHB[id]; c.conns[id] != nil && hb != nil && hb.LoadedModel == name && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
+		if n, hb := c.nodes[id], c.peekLiveLocked(id).hb; c.conns[id] != nil && hb != nil && hb.LoadedModel == name && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
 			ctx = max(ctx, n.LoadPrefs.Ctx)
 		}
 	}
@@ -198,7 +198,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 			continue // too slow to be worth sending requests to
 		}
 		p := &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: name, Label: firstNonEmpty(m.Label, name), Bytes: m.BytesTotal,
-			Download: !o.OnNode, Prev: c.lastHB[id].LoadedModel, Ctx: ctx}
+			Download: !o.OnNode, Prev: c.peekLiveLocked(id).hb.LoadedModel, Ctx: ctx}
 		if best == nil || betterCopy(p, best, o, bestOpt) {
 			best, bestOpt = p, o
 		}
@@ -224,7 +224,7 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 // idleForCopyLocked: nothing uses the node and nothing would miss its model. It has none, or its model was stopped
 // for idleness and another node has it too. A node that is loading its model back is not empty. c.mu must be held.
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
 		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
 		now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
@@ -239,7 +239,7 @@ func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) boo
 // servedElsewhereLocked: another online node has the model and is not about to change it. c.mu must be held.
 func (c *Controller) servedElsewhereLocked(not, model string, now time.Time) bool {
 	for id, n := range c.nodes {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if id != not && c.conns[id] != nil && hb != nil && !hb.Paused && hb.InferenceRdy && hb.LoadedModel == model && n.Hours.open(now) &&
 			c.pipelines[id] == nil && !c.claimedLocked(id) {
 			return true

@@ -403,7 +403,7 @@ func TestBuildEndings(t *testing.T) {
 	}
 	c := newShotController("")
 	c.dataDir = t.TempDir()
-	c.lastHB["n"], c.liveLocked("n").lastSeen = &Heartbeat{}, time.Now()
+	c.liveLocked("n").hb, c.liveLocked("n").lastSeen = &Heartbeat{}, time.Now()
 	fakeExecNode(t, c, "n")
 	dir := t.TempDir()
 	task := &Task{ID: "t1", Title: "app", dir: dir, repo: filepath.Join(dir, "repo")}

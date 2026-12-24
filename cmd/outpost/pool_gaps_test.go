@@ -33,7 +33,7 @@ func gapPool(t *testing.T) *Controller {
 	on := true
 	c.settings.PoolingEnabled = &on
 	clearOps(c)
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	for _, id := range []string{"a", "b", "d"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: gapPoolHello()}
@@ -65,7 +65,7 @@ func recordPoolNode(t *testing.T, c *Controller, id string) func() []string {
 // so a try ends at once with "no longer in the library" and shows as a failed load.
 func TestPoolKeeperDecides(t *testing.T) {
 	running := func(c *Controller) {
-		c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	}
 	longAgo := time.Now().Add(-time.Hour)
 	for _, tc := range []struct {
@@ -78,12 +78,12 @@ func TestPoolKeeperDecides(t *testing.T) {
 		{"nothing loaded, tried an hour ago", func(c *Controller) {}, longAgo, true},
 		{"tried a minute ago", func(c *Controller) {}, time.Now().Add(-time.Minute), false},
 		{"running", running, longAgo, false},
-		{"still starting", func(c *Controller) { c.lastHB["a"] = &Heartbeat{LoadedModel: "m"} }, longAgo, false},
+		{"still starting", func(c *Controller) { c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m"} }, longAgo, false},
 		{"stopped with an error", func(c *Controller) {
-			c.lastHB["a"] = &Heartbeat{LoadedModel: "m", LlamaError: "out of memory"}
+			c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", LlamaError: "out of memory"}
 		}, longAgo, true},
 		{"another model runs", func(c *Controller) {
-			c.lastHB["a"] = &Heartbeat{LoadedModel: "other", InferenceRdy: true}
+			c.liveLocked("a").hb = &Heartbeat{LoadedModel: "other", InferenceRdy: true}
 		}, longAgo, true},
 		{"running, but a helper came back since", func(c *Controller) { running(c); c.liveLocked("a").poolStale = time.Now() }, longAgo, true},
 		{"a helper came back right after the last try", func(c *Controller) { running(c); c.liveLocked("a").poolStale = time.Now() }, time.Now().Add(-time.Second), true},

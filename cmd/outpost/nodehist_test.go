@@ -46,7 +46,7 @@ func TestHistSample(t *testing.T) {
 }
 
 func TestNodeHistoryHandler(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	c.mu.Lock()
 	c.recordHistLocked("a", &Heartbeat{CPUPct: 12}, time.Now())
 	c.recordHistLocked("gone", &Heartbeat{CPUPct: 1}, time.Now())
@@ -100,7 +100,7 @@ func TestNodeHistCoarseRingAveragesAndKeepsSevenDays(t *testing.T) {
 }
 
 func TestNodeHistoryRanges(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	now := time.Now()
 	c.mu.Lock()
 	for i := 0; i < 600; i++ { // 50 hours of 5 minute points
@@ -136,7 +136,7 @@ func TestNodeHistoryRanges(t *testing.T) {
 
 func TestNodeHistSaveAndLoad(t *testing.T) {
 	dir := t.TempDir()
-	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	now := time.Now()
 	c.mu.Lock()
 	c.recordHistLocked("a", &Heartbeat{CPUPct: 33}, now)
@@ -183,7 +183,7 @@ func TestReadChatStreamMeasuresFirstTokenAndPromptSpeed(t *testing.T) {
 }
 
 func TestCallSpeedKeepsItsOwnAverage(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	now := time.Unix(1_800_000_000, 0).Truncate(histDayStep).Add(time.Hour)
 	c.mu.Lock()
 	for i := 0; i < 20; i++ { // many heartbeats first: they must not dilute the call averages
@@ -208,7 +208,7 @@ func TestCallSpeedKeepsItsOwnAverage(t *testing.T) {
 
 func TestNodeHistDailyRingKeeps90DaysAndSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	now := time.Now()
 	c.mu.Lock()
 	for d := 120; d >= 0; d-- {

@@ -788,7 +788,7 @@ func (c *Controller) handleListCad(w http.ResponseWriter, r *http.Request) {
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		model := ""
-		if hb := c.lastHB[id]; hb != nil {
+		if hb := c.peekLiveLocked(id).hb; hb != nil {
 			model = hb.LoadedModel
 		}
 		c.mu.Unlock()

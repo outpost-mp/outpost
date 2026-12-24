@@ -27,9 +27,10 @@ type nodeLive struct {
 	why     *nodeWhy            // its drops, crashes and job results (node_why.go)
 	mail    *mailBox            // which of its reports have arrived (link.go)
 
-	reserved   int      // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
-	peerCopies []string // while it copies a model from other nodes: those nodes (sleep.go)
-	placing    *placing // an automatic load under way on it (chat_switch.go)
+	hb         *Heartbeat // its last heartbeat; nil until one came in this run of the controller
+	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
+	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
+	placing    *placing   // an automatic load under way on it (chat_switch.go)
 
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come

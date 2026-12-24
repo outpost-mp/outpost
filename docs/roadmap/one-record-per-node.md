@@ -1,6 +1,6 @@
 ---
 title: One record per node for what the controller knows while it runs
-status: Steps 1, 2 and the first half of 3 built; the rest of 3 and step 4 follow; untested on the real cluster
+status: Built but for the connections (the last part of step 3); untested on the real cluster
 size: M
 manual: Nothing to see in the web UI; no behaviour changes. On a cluster, the things to watch after an update are the ones these facts drive: a sleeping node is woken once and not flooded with packets, a node rests after a failed job, a restart asked from the Nodes page shows "restarting", a pool re-forms after a helper reconnects, and a removed node leaves nothing behind (remove a node, add it again, and it starts clean)
 ---
@@ -32,6 +32,8 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   (`lastSeen`). The copy that survives a restart is `last_seen_at` in `nodes.json`, written as before. Checked
   both ways with the code of 1.5.16: each reads the node list the other wrote and finds the same time.
   `TestLastSeenSurvivesRestart` holds the save and load.
+- **Step 3, second half: the last heartbeat.** `c.lastHB` becomes the field `hb` of the record. It is read in
+  about ninety places and set in two (a node's hello and its heartbeat). Not saved to disk.
 - **Step 4: slots, copies, automatic loads, and the guard.** The calls holding a node (`reserved`), the nodes it
   copies a model from (`peerCopies`) and an automatic load under way on it (`placing`) move into the record.
   `TestNoNewMapByNodeOnTheController` reads the `Controller` and fails on a new map with a string key until its
@@ -50,9 +52,7 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
 - **Kept as it was on purpose.** A fact can still be set for an id that is not in the node list, as with the maps.
   Refusing that is left to step 4, after every map has moved, so that this step changes no behaviour.
 
-Steps to come: 3) heartbeats and
-connections (the node link, the riskiest); 4) the rest, removal as one delete, and a test that fails on a new map
-keyed by node id.
+Still to come: the connections (`c.conns`), the last map of the node link.
 
 Untested: the real cluster, real Windows and real Macs. Checked here: the full fast test set, the affected tests
 under the race detector, and the tests that read the source for lock use (`TestGuardedFieldsAreUsedUnderTheirLock`,

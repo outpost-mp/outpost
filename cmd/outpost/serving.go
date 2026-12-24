@@ -65,7 +65,7 @@ func (c *Controller) slotsLocked(id string) int {
 	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Parallel <= 1 {
 		return 1
 	}
-	if hb := c.lastHB[id]; hb == nil || hb.LoadedModel != n.LoadPrefs.Name {
+	if hb := c.peekLiveLocked(id).hb; hb == nil || hb.LoadedModel != n.LoadPrefs.Name {
 		return 1
 	}
 	return min(n.LoadPrefs.Parallel, maxSlots)

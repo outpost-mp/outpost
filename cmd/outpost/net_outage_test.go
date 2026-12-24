@@ -490,7 +490,7 @@ func TestRestingNodesAreNotCalledMissing(t *testing.T) {
 	c := newShotController("")
 	c.dataDir = t.TempDir()
 	c.nodes["n"] = &NodeRec{ID: "n", Hello: &Hello{RAMBytes: 32 << 30, Runtime: &RuntimeInfo{Build: "b1"}}}
-	c.lastHB["n"], c.conns["n"] = &Heartbeat{RAMTotalBytes: 32 << 30}, nil
+	c.liveLocked("n").hb, c.conns["n"] = &Heartbeat{RAMTotalBytes: 32 << 30}, nil
 	c.liveLocked("n").cooldown = time.Now().Add(time.Minute)
 	if _, err := c.auxNode(&ModelRec{Name: "e"}, ""); err == nil || !strings.Contains(err.Error(), "resting") {
 		t.Errorf("%v", err)

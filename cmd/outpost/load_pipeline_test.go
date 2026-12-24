@@ -197,7 +197,7 @@ func TestExecNodesSkipConfiguredHelper(t *testing.T) {
 		"helper": {ID: "helper", ExecEnabled: true},
 	}
 	c.conns = map[string]*nodeConn{"main": {}, "helper": {}}
-	c.lastHB = map[string]*Heartbeat{"main": {}} // the helper has not reported RPCEndpoint yet
+	setHB(c, map[string]*Heartbeat{"main": {}}) // the helper has not reported RPCEndpoint yet
 	c.settings.Sandbox = "basic"
 	got, pooled := c.execNodesSplit()
 	if strings.Join(got, ",") != "main" || strings.Join(pooled, ",") != "helper" {

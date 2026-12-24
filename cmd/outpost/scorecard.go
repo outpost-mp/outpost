@@ -139,7 +139,7 @@ func (c *Controller) handleScorecard(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) loadedModelName(node string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if hb := c.lastHB[node]; hb != nil {
+	if hb := c.peekLiveLocked(node).hb; hb != nil {
 		return hb.LoadedModel
 	}
 	return ""

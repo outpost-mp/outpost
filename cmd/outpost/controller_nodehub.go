@@ -182,10 +182,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// the model is ready, while the node is still loading it again: a chat sent
 	// before the first new heartbeat was refused with "no model is loaded". A copy,
 	// because others may hold the old one.
-	if old := c.lastHB[n.ID]; old != nil && old.InferenceRdy {
+	if old := c.peekLiveLocked(n.ID).hb; old != nil && old.InferenceRdy {
 		hb := *old
 		hb.InferenceRdy = false
-		c.lastHB[n.ID] = &hb
+		c.liveLocked(n.ID).hb = &hb
 	}
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.liveLocked(n.ID).poolStale = time.Now() // a pooled main node came back: re-form now
@@ -425,7 +425,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &hb) == nil {
 			hb.clean() // another machine's numbers: brought into range once, here (nodemsg_clean.go)
 			hb.recv = time.Now()
-			c.lastHB[nodeID] = &hb
+			c.liveLocked(nodeID).hb = &hb
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
 			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())

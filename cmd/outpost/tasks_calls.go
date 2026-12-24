@@ -339,7 +339,7 @@ func (c *Controller) workerNodes() []string {
 	var out []string
 	now := time.Now()
 	for id := range c.conns {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if hb == nil || hb.Paused || !hb.InferenceRdy || hb.LoadedModel == "" || c.pipelines[id] != nil {
 			continue
 		}
@@ -388,7 +388,7 @@ func (c *Controller) workerNodes() []string {
 // loadedModelBytesLocked is the size of the model a node has loaded, a rough
 // measure of how capable it is. 0 if unknown. c.mu must be held.
 func (c *Controller) loadedModelBytesLocked(id string) int64 {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb == nil || hb.LoadedModel == "" {
 		return 0
 	}
@@ -449,7 +449,7 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 	defer c.mu.Unlock()
 	lenders := c.lendersLocked()
 	for id := range c.conns {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if hb != nil && hb.Paused {
 			continue
 		}

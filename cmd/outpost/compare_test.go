@@ -12,7 +12,7 @@ import (
 
 func TestCompareTwoNodes(t *testing.T) {
 	c := chatController(t)
-	c.lastHB["m"] = &Heartbeat{LoadedModel: "other-model", InferenceRdy: true}
+	c.liveLocked("m").hb = &Heartbeat{LoadedModel: "other-model", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "big-ram", LoadPrefs: &ModelLoad{Name: "other-model", Ctx: 4096}}
 	var specs []InferenceSpec
 	var mu sync.Mutex

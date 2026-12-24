@@ -308,7 +308,7 @@ func TestWhyANodeDroppedOut(t *testing.T) {
 	now := time.Now()
 	rig := func(hello *Hello) (*Controller, *nodeConn) {
 		return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: hello}},
-			lastHB: map[string]*Heartbeat{"n": {RAMUsedBytes: 95, RAMTotalBytes: 100, recv: now.Add(-7 * time.Second)}}}, &nodeConn{since: now.Add(-time.Hour)}
+			lives: hbLives(map[string]*Heartbeat{"n": {RAMUsedBytes: 95, RAMTotalBytes: 100, recv: now.Add(-7 * time.Second)}})}, &nodeConn{since: now.Add(-time.Hour)}
 	}
 	for os, full := range map[string]bool{"linux": true, "darwin": false} {
 		c, nc := rig(&Hello{OS: os})
@@ -319,7 +319,7 @@ func TestWhyANodeDroppedOut(t *testing.T) {
 	}
 	c, nc := rig(nil)
 	delete(c.nodes, "n")
-	c.lastHB["n"].RAMUsedBytes = 94
+	c.peekLiveLocked("n").hb.RAMUsedBytes = 94
 	c.markDropLocked("n", nc, dropReplaced, now)
 	if strings.Contains(nc.drop.text, "memory") || !nc.drop.at.Equal(now) {
 		t.Errorf("not full, never seen: %+v", nc.drop)

@@ -14,7 +14,7 @@ func TestStopDuringToolInstallStaysCancelled(t *testing.T) {
 	c := chatController(t)
 	c.nodes = map[string]*NodeRec{"a": {ID: "a", ExecEnabled: true, Hello: &Hello{Shell: "sh", OS: "plan9", Arch: "none"}}}
 	c.conns = map[string]*nodeConn{"a": {}}
-	c.lastHB = map[string]*Heartbeat{"a": {}}
+	setHB(c, map[string]*Heartbeat{"a": {}})
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")
 	os.MkdirAll(repo, 0o755)

@@ -38,7 +38,7 @@ func TestNodeBefore(t *testing.T) {
 func TestVersionGap(t *testing.T) {
 	c := newShotController("")
 	c.dataDir = t.TempDir()
-	c.lastHB["n"] = &Heartbeat{LoadedModel: "m"}
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: "m"}
 	k := 40
 	c.models = map[string]*ModelRec{"m": {Name: "m", Sampling: &Sampler{TopK: &k}}}
 	gap := func(n *NodeRec) *versionGap { return c.versionGapLocked(n) }
@@ -127,7 +127,7 @@ func TestEmbeddingsSkipOldNodes(t *testing.T) {
 	m := &ModelRec{Name: "embed", Files: []ModelFile{{Bytes: gb / 4}}}
 	add := func(id, version string, cores int) {
 		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{AgentVersion: version, RAMBytes: 32 * gb, CPU: CPUInfo{Cores: cores}, Runtime: &RuntimeInfo{Build: "b13600"}, Models: []ModelInfo{{Name: "embed"}}}}
-		c.lastHB[id] = &Heartbeat{RAMTotalBytes: 32 * gb}
+		c.liveLocked(id).hb = &Heartbeat{RAMTotalBytes: 32 * gb}
 		c.conns[id] = nil
 	}
 	add("old", "0.18.0", 64)

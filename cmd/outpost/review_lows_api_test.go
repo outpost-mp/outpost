@@ -177,7 +177,7 @@ func TestAutoContextIsTheSmallest(t *testing.T) {
 	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "n2", Hello: c.nodes["n"].Hello}
 	for id, ctx := range map[string]int{"n": 131072, "n2": 16384} {
-		c.lastHB[id] = &Heartbeat{LoadedModel: "m-" + id, InferenceRdy: true}
+		c.liveLocked(id).hb = &Heartbeat{LoadedModel: "m-" + id, InferenceRdy: true}
 		c.nodes[id].LoadPrefs = &ModelLoad{Ctx: ctx}
 	}
 	w := httptest.NewRecorder()

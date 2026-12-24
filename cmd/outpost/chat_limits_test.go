@@ -57,7 +57,7 @@ func TestChatThinkBudgetOnSlowNodes(t *testing.T) {
 			t.Errorf("chatThinkBudget(%d, %v) = %d, want %d", tc.maxOut, tc.tps, got, tc.want)
 		}
 	}
-	c := &Controller{nodes: map[string]*NodeRec{"a": {Hello: &Hello{MemBWGBs: 20}}}, lastHB: map[string]*Heartbeat{"a": {LoadedModel: "m"}},
+	c := &Controller{nodes: map[string]*NodeRec{"a": {Hello: &Hello{MemBWGBs: 20}}}, lives: hbLives(map[string]*Heartbeat{"a": {LoadedModel: "m"}}),
 		models: map[string]*ModelRec{"m": {Name: "m", BytesTotal: 2e9}}}
 	if got := c.chatSpeed("a"); got < 5 || got > 7 { // 20 GB/s x 0.6 / 2 GB
 		t.Errorf("speed expected of an unmeasured CPU node = %v", got)

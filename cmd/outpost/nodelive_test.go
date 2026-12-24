@@ -149,6 +149,32 @@ func setPeerCopies(c *Controller, copies map[string][]string) {
 	}
 }
 
+// hbLives makes the records of nodes from their last heartbeats, for a Controller literal in a test.
+func hbLives(hbs map[string]*Heartbeat) map[string]*nodeLive {
+	out := map[string]*nodeLive{}
+	for id, hb := range hbs {
+		out[id] = &nodeLive{hb: hb}
+	}
+	return out
+}
+
+// setHB makes hbs the only heartbeats, as `c.lastHB = map...{...}` did.
+func setHB(c *Controller, hbs map[string]*Heartbeat) {
+	for _, lv := range c.lives {
+		lv.hb = nil
+	}
+	for id, hb := range hbs {
+		c.liveLocked(id).hb = hb
+	}
+}
+
+// clearRestartsAndUpdates forgets every asked restart and every update status, and nothing else.
+func clearRestartsAndUpdates(c *Controller) {
+	for _, lv := range c.lives {
+		lv.restarts, lv.update = time.Time{}, nil
+	}
+}
+
 // clearCooldowns ends every node's rest after a failed job, as tests do between cases.
 func clearCooldowns(c *Controller) {
 	c.mu.Lock()
@@ -162,8 +188,8 @@ func clearCooldowns(c *Controller) {
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
 	set := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
-	tuple := regexp.MustCompile(`^[^=]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]* = `)                          // not the last name on the left of a = with several
-	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\.\w+(?:\+\+|--)|\s*$)`) // set through a method, or kept in a variable to set later
+	tuple := regexp.MustCompile(`^[^=]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]* = |^(?:[^=()]|\([^()]*\))*,(?:[^=()]|\([^()]*\))*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:,[^=]*)? = `) // one of several names on the left of a =
+	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\.\w+(?:\+\+|--)|\s*$)`)                                                                                 // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
 		t.Fatalf("read %d files (%v); the test is not reading the package", len(files), err)
@@ -247,7 +273,7 @@ func TestNodeHistFileKeepsItsShape(t *testing.T) {
 // list itself and those not moved yet, and no new one may join them.
 var controllerMapKeys = map[string]string{
 	"nodes": "node", "lives": "node",
-	"conns": "node", "lastHB": "node", // the node link: to move (docs/roadmap/one-record-per-node.md)
+	"conns":     "node", // the node link: to move (docs/roadmap/one-record-per-node.md)
 	"pipelines": "node", // a model setup under way: cancelled and waited for through its own helpers
 	"repinAcks": "node", // belongs to one certificate swap, made and dropped with it (controller_tls.go)
 
@@ -257,7 +283,7 @@ var controllerMapKeys = map[string]string{
 	"apiLoads": "model", "apiFails": "model", "kvRecs": "chat",
 }
 
-var controllerNodeMapsAllowed = []string{"nodes", "lives", "conns", "lastHB", "pipelines", "repinAcks"}
+var controllerNodeMapsAllowed = []string{"nodes", "lives", "conns", "pipelines", "repinAcks"}
 
 func TestNoNewMapByNodeOnTheController(t *testing.T) {
 	fset := token.NewFileSet()

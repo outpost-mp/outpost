@@ -108,7 +108,7 @@ func runCtl(t *testing.T) (*Controller, *Chat) {
 	py := []ToolInfo{{Name: "python", Cmd: "python3", Path: "/opt/python3"}, {Name: "go", Cmd: "go"}}
 	c.nodes["lin"] = &NodeRec{ID: "lin", Name: "lin", ExecEnabled: true, Hello: &Hello{OS: "linux", Shell: shellSh, Tools: append(slices.Clone(py), ToolInfo{Name: "uv"}), SandboxLayers: []string{"landlock v4"}}}
 	c.nodes["win"] = &NodeRec{ID: "win", Name: "win", ExecEnabled: true, Hello: &Hello{OS: "windows", Shell: "powershell", Tools: py}}
-	c.lastHB["lin"], c.lastHB["win"] = &Heartbeat{}, &Heartbeat{}
+	c.liveLocked("lin").hb, c.liveLocked("win").hb = &Heartbeat{}, &Heartbeat{}
 	ch := putChat(c, &Chat{ID: "chat_r", Owner: adminID, RunCode: true})
 	return c, ch
 }

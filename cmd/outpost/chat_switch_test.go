@@ -95,7 +95,7 @@ func TestPickEvictions(t *testing.T) {
 
 func switchCtl(h *Hello, loaded string) *Controller {
 	c := loadOptsCtl(map[string]*Hello{"n": h})
-	c.lastHB = map[string]*Heartbeat{"n": {LoadedModel: loaded, InferenceRdy: true}}
+	setHB(c, map[string]*Heartbeat{"n": {LoadedModel: loaded, InferenceRdy: true}})
 	c.catShapes = fakeCatalogShapes()
 	c.nodes["n"].ChatSwitch = bp(true)
 	c.settings.Placement = placeAsk // these tests cover the prompts; placement_test.go covers automatic mode
@@ -142,7 +142,7 @@ func TestPlanChatLoad(t *testing.T) {
 		t.Errorf("planned on a busy node")
 	}
 	clearReserved(c)
-	c.lastHB["n"].LoadedModel = "something"
+	c.peekLiveLocked("n").hb.LoadedModel = "something"
 	c.chatSw.noteSwitch("n")
 	if p, _ := c.planChatLoadWith(needCoding, false); p != nil {
 		t.Errorf("planned inside the cooldown")

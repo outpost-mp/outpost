@@ -142,7 +142,7 @@ var errNoVisionLocal = errors.New("this planner's model cannot read images. Load
 func (c *Controller) nodeVision(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb == nil || hb.LoadedModel == "" {
 		return false
 	}

@@ -17,8 +17,8 @@ func linkRig() *Controller {
 	}
 	return &Controller{
 		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{},
-		nodes:  map[string]*NodeRec{"a": node("a"), "b": node("b")},
-		lastHB: map[string]*Heartbeat{"a": {}, "b": {}},
+		nodes: map[string]*NodeRec{"a": node("a"), "b": node("b")},
+		lives: hbLives(map[string]*Heartbeat{"a": {}, "b": {}}),
 	}
 }
 
@@ -72,7 +72,7 @@ func TestAllLinkPairsAndHandlers(t *testing.T) {
 	c := linkRig()
 	c.conns["c"] = &nodeConn{}
 	c.nodes["c"] = &NodeRec{ID: "c", Hello: &Hello{Features: []string{"link.test"}, Peer: &PeerInfo{Port: 8444, Fingerprint: strings.Repeat("a", 64)}}}
-	c.lastHB["c"] = &Heartbeat{}
+	c.liveLocked("c").hb = &Heartbeat{}
 	pairs := c.allLinkPairs()
 	if len(pairs) != 3 || pairs[0] != (linkPair{"a", "b"}) || pairs[2] != (linkPair{"b", "c"}) {
 		t.Fatalf("%+v", pairs)

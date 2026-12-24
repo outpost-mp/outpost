@@ -136,7 +136,7 @@ func (c *Controller) compareReady(id string) bool {
 func (c *Controller) loadedModelOf(id string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if hb := c.lastHB[id]; hb != nil {
+	if hb := c.peekLiveLocked(id).hb; hb != nil {
 		return hb.LoadedModel
 	}
 	return ""

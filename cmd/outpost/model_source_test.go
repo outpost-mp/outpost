@@ -75,7 +75,7 @@ func TestSamplerFillAndHandler(t *testing.T) {
 	if *p.Temperature != 1.0 || *p.TopP != 0.9 || *p.TopK != 40 || *p.MinP != 0.05 {
 		t.Fatalf("request value must win and the rest be filled: %+v", p)
 	}
-	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{"m": {Name: "m", Status: "ready"}}, lastHB: map[string]*Heartbeat{"n1": {LoadedModel: "m"}}}
+	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{"m": {Name: "m", Status: "ready"}}, lives: hbLives(map[string]*Heartbeat{"n1": {LoadedModel: "m"}})}
 	post := func(body string) int {
 		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		r.SetPathValue("name", "m")
