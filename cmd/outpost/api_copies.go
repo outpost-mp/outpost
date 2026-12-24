@@ -184,12 +184,13 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 		if !buildOK {
 			continue
 		}
-		o := LoadOption{Name: name, Bytes: m.BytesTotal, Ctx: ctx, OnNode: nodeHasModel(n, name), Need: loadNeed(name, m.BytesTotal, ctx, shape), shape: shape}
+		need := needOf(name, m.BytesTotal, ctx, shape)
+		o := LoadOption{Name: name, Bytes: m.BytesTotal, Ctx: ctx, OnNode: nodeHasModel(n, name), Need: need.Total, ramOnly: need.RAMOnly, shape: shape}
 		if !o.OnNode && (!mayDownload || o.Bytes > placementAutoBytes(c.settings) || o.Bytes > c.freeForModelsLocked(id, n)) {
 			continue
 		}
 		uv, ur, _, _ := c.usableNow(id, n, nil, vram, ram) // no model of the node's own is in memory
-		if o.Fit = fitWith(o.Need, vram, uv, ur); o.Fit == fitNo {
+		if o.Fit = fitWith(need, vram, uv, ur); o.Fit == fitNo {
 			continue
 		}
 		n.estimateSpeed(&o, uv, isAppleSilicon(n.Hello) && vram == 0, c.benchCostLocked(n))

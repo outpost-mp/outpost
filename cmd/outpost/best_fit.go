@@ -2,13 +2,15 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 )
 
 // The "best model for this node" ranking behind Recommended and Pick best.
 //
-// The pick is the biggest coding model that should still run fast on the node:
+// The pick is the biggest coding model that should still run fast on the node (worth and tiny below say what
+// counts for less than its size):
 //
 //   - A model that fits fully in GPU memory counts as fast.
 //   - A model split between GPU memory and system RAM gets a speed estimate, so
@@ -28,6 +30,44 @@ const (
 	appleGPUFactor   = 1.5 // Apple Silicon GPU over the CPU bandwidth estimate; a guess, not measured
 	otherMemHeadroom = 4   // percent of a memory kept free on top of what other programs hold
 )
+
+// The order the ranking takes models in: comfortably fast, usable, fast but tiny, slow.
+const (
+	tierTiny = 2
+	tierSlow = 3
+
+	splitWorth  = 0.8 // a model that fits the GPU beats a split one up to a quarter bigger: faster, and it leaves the RAM free
+	oneBitWorth = 0.7 // what a 1-bit build loses, against the 3 and 4-bit builds of the other models
+)
+
+var oneBitRe = regexp.MustCompile(`(?i)\biq1`)
+
+// worth is how good the ranking takes a model to be: its size, less for a split and for a 1-bit build.
+func (o *LoadOption) worth() float64 {
+	w := float64(o.size())
+	if o.Fit == fitSplit {
+		w *= splitWorth
+	}
+	if oneBitRe.MatchString(o.Name) {
+		w *= oneBitWorth
+	}
+	return w
+}
+
+// gpuWeights is the part of the weights that a GPU run puts on the GPU.
+func (o *LoadOption) gpuWeights() int64 {
+	if o.shape == nil {
+		return o.size()
+	}
+	return o.size() - o.shape.EmbedBytes
+}
+
+// tiny says the model is too small to write project files usefully (tinyParams): it is a pick only when
+// nothing bigger runs at a usable speed.
+func (o *LoadOption) tiny() bool {
+	p := guessParams(o.Name, o.Bytes)
+	return p > 0 && p < tinyParams
+}
 
 func isAppleSilicon(h *Hello) bool { return h != nil && h.OS == "darwin" && h.Arch == "arm64" }
 
@@ -58,10 +98,7 @@ func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, r
 			}
 			own = opts[i].Need
 			if lp := n.LoadPrefs; lp != nil && lp.Name == hb.LoadedModel && lp.Ctx > 0 && lp.Ctx != opts[i].Ctx {
-				own = estimateModelBytes(opts[i].Bytes, lp.Ctx)
-				if opts[i].shape != nil {
-					own = opts[i].Bytes + opts[i].shape.KVBytes(lp.Ctx) + overheadFor(opts[i].Bytes)
-				}
+				own = needOf(opts[i].Name, opts[i].Bytes, lp.Ctx, opts[i].shape).Total
 			}
 		}
 		if own < 0 {
@@ -128,9 +165,10 @@ func (n *NodeRec) estimateSpeed(o *LoadOption, uv int64, apple bool, benchCost *
 		// The share in VRAM runs fast and the rest at the CPU's pace. A benchmark of
 		// this very model on this node replaces the estimate.
 		cpu := estimateCPUTokPerSec(h, cost)
-		inV := float64(uv) / float64(o.Need)
+		inV := min(float64(uv)/float64(o.Need-o.ramOnly), 1)
 		o.EstTPS, o.SpeedSrc = cpu/((1-inV)+inV/gpuSpeedup(h)), "split"
-		if t, ok := moeExpertsInRAMTPS(cpu, gpuSpeedup(h), o.Bytes, o.shape, uv); ok && cost.Sparse {
+		weights := o.gpuWeights()
+		if t, ok := moeSplitTPS(cpu, gpuSpeedup(h), cost.Active, weights, o.shape, uv-(o.Need-o.ramOnly-weights)); ok {
 			o.EstTPS, o.ExpertsInRAM = t, true
 		}
 		if b := n.Bench; b != nil && b.Model == o.Name && max(b.GenTPS, b.TokPerSec) > 0 {
@@ -160,7 +198,7 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 		if !o.Coding || o.Fit == fitNo {
 			continue
 		}
-		fit := fitWith(o.Need, vram, uv, ur)
+		fit := fitWith(o.need(), vram, uv, ur)
 		if fit == fitNo {
 			continue // fits the machine, but not beside what other programs hold right now
 		}
@@ -187,21 +225,28 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 		cand = slices.DeleteFunc(cand, func(i int) bool { return opts[i].EstTPS > 0 && opts[i].EstTPS < floor })
 	}
 	tier := func(o LoadOption) int {
-		if o.Fit == fitVRAM || o.EstTPS <= 0 {
-			return 0
+		t := 0
+		if o.Fit != fitVRAM && o.EstTPS > 0 {
+			if t = speedTier(o.EstTPS, target); t == 2 {
+				t = tierSlow
+			}
 		}
-		return speedTier(o.EstTPS, target)
+		if t < tierSlow && o.tiny() {
+			return tierTiny
+		}
+		return t
 	}
 	sort.SliceStable(cand, func(a, b int) bool {
 		oa, ob := opts[cand[a]], opts[cand[b]]
-		if ta, tb := tier(oa), tier(ob); ta != tb {
+		ta, tb := tier(oa), tier(ob)
+		if ta != tb {
 			return ta < tb
 		}
-		if tier(oa) == 2 && oa.EstTPS != ob.EstTPS { // nothing is usable: the fastest wins
+		if ta == tierSlow && oa.EstTPS != ob.EstTPS { // nothing is usable: the fastest wins
 			return oa.EstTPS > ob.EstTPS
 		}
-		if oa.Bytes != ob.Bytes {
-			return oa.Bytes > ob.Bytes
+		if wa, wb := oa.worth(), ob.worth(); wa != wb {
+			return wa > wb
 		}
 		if ra, rb := fitRank(oa.Fit), fitRank(ob.Fit); ra != rb {
 			return ra < rb
@@ -231,24 +276,24 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 }
 
 // bestFitReason is the one-line "why this one" of a ranked pick. Only the top
-// pick may be called the biggest or the fastest.
+// pick may be called the best or the fastest.
 func bestFitReason(o *LoadOption, top bool, vram, ram, usableVRAM int64, apple bool) string {
 	need := humanBytes(o.Need)
 	switch o.Fit {
 	case fitVRAM:
-		s := fmt.Sprintf("Fits in this node's %s of VRAM (needs about %s)", humanBytes(vram), need)
+		s := fmt.Sprintf("Fits in this node's %s of VRAM (needs about %s)", humanBytes(vram), humanBytes(o.Need-o.ramOnly))
 		if top {
 			s += ", best coding pick that fits"
 		}
 		return s
 	case fitSplit:
-		how := fmt.Sprintf("(needs about %s: %s in VRAM, the rest in system RAM)", need, humanBytes(min(usableVRAM, o.Need)))
+		how := fmt.Sprintf("(needs about %s: %s in VRAM, the rest in system RAM)", need, humanBytes(min(usableVRAM, o.Need-o.ramOnly)))
 		if o.ExpertsInRAM {
-			how = fmt.Sprintf("(needs about %s: the shared parts in VRAM, the experts in system RAM, only a few of them are read per token)", need)
+			how = fmt.Sprintf("(needs about %s: the shared parts and what fits of the experts in VRAM, the other experts in system RAM, where only a few are read per token)", need)
 		}
 		switch {
 		case top && !o.SpeedLow:
-			return "Biggest coding model that should stay fast on this node with part of it in system RAM " + how
+			return "Best coding model that should stay fast on this node with part of it in system RAM " + how
 		case top:
 			return "Fastest coding model that fits this node, and only by spilling into system RAM " + how
 		case !o.SpeedLow:
@@ -262,7 +307,7 @@ func bestFitReason(o *LoadOption, top bool, vram, ram, usableVRAM int64, apple b
 	}
 	switch {
 	case top && !o.SpeedLow:
-		return fmt.Sprintf("Biggest coding model that should run at a usable speed on %s %s", where, mem)
+		return fmt.Sprintf("Best coding model that should run at a usable speed on %s %s", where, mem)
 	case top:
 		return fmt.Sprintf("Fastest coding model that fits %s %s", where, mem)
 	case !o.SpeedLow:
@@ -320,21 +365,22 @@ func gpuSpeedup(h *Hello) float64 {
 	return splitGPUSpeedup
 }
 
-// moeExpertsInRAMTPS estimates a mixture-of-experts model run with its experts in system RAM
-// and everything else on the GPU (what the node does when the model is too big for the card):
-// each token reads its few active experts at the CPU's pace and the shared parts at the GPU's.
-// cpuTPS is the speed of reading the model's active bytes on the CPU alone. ok is false for a
-// dense model or one whose shared parts do not fit the card.
-func moeExpertsInRAMTPS(cpuTPS, speedup float64, fileBytes int64, s *ModelShape, usableVRAM int64) (float64, bool) {
+// moeSplitTPS estimates a mixture-of-experts model that is too big for the card. The node keeps the shared
+// parts on the GPU with as many experts as fit, and the rest of the experts in system RAM (autoMoEFree): each
+// token reads its few active experts at the CPU's pace or the GPU's, by where they are, and the shared parts at
+// the GPU's. cpuTPS is the speed of reading the model's active bytes on the CPU alone, weights the model's bytes
+// that a GPU run puts on the GPU, and room the GPU memory left for them. ok is false for a dense model or one
+// whose shared parts do not fit.
+func moeSplitTPS(cpuTPS, speedup float64, active, weights int64, s *ModelShape, room int64) (float64, bool) {
 	if s == nil || s.ExpertBytes <= 0 || cpuTPS <= 0 || speedup <= 0 {
 		return 0, false
 	}
-	nonExpert := fileBytes - s.ExpertBytes
-	if nonExpert <= 0 || float64(nonExpert)*1.15 > float64(usableVRAM) {
+	shared := weights - s.ExpertBytes
+	if shared <= 0 || shared > room {
 		return 0, false
 	}
-	active := s.ActiveBytes(fileBytes)
-	activeExp := float64(max(active-nonExpert, active/10))
+	onGPU := min(float64(room-shared)/float64(s.ExpertBytes), 1)
+	activeExp := float64(max(active-shared, active/10))
 	bw := cpuTPS * float64(active) // bytes a second the CPU reads
-	return 1 / (activeExp/bw + float64(nonExpert)/(bw*speedup)), true
+	return 1 / (activeExp*(1-onGPU)/bw + (float64(shared)+activeExp*onGPU)/(bw*speedup)), true
 }

@@ -3,6 +3,9 @@ package gguf
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -131,7 +134,7 @@ func TestGGUFShapeHybridAndSWA(t *testing.T) {
 		t.Fatalf("per-layer %+v %v", s, err)
 	}
 
-	// sliding window: 3 of 4 layers keep only 1024 tokens
+	// sliding window: 3 of 4 layers keep only 1024 tokens and one prompt batch
 	g = &ggufBuilder{}
 	g.str("general.architecture", "gemma3")
 	g.u32("gemma3.block_count", 4)
@@ -146,7 +149,7 @@ func TestGGUFShapeHybridAndSWA(t *testing.T) {
 		t.Fatal(err)
 	}
 	per := int64(4 * 256 * 2)
-	if s.FullBytesPerToken != per || s.SWABytesPerToken != 3*per || s.KVBytes(8192) != per*8192+3*per*1024 {
+	if s.FullBytesPerToken != per || s.SWABytesPerToken != 3*per || s.KVBytes(8192) != per*8192+3*per*1536 {
 		t.Fatalf("swa %+v", s)
 	}
 }
@@ -189,13 +192,13 @@ func TestGGUFActiveFraction(t *testing.T) {
 	if s.ExpertBytes != 2304000 {
 		t.Errorf("ExpertBytes = %d", s.ExpertBytes)
 	}
-	if (&Shape{ActiveFrac: 0.98, SamplerRead: true}).NeedsHeaderRefresh() {
+	if (&Shape{ActiveFrac: 0.98, SamplerRead: true, Rules: ShapeRules}).NeedsHeaderRefresh() {
 		t.Error("a dense model with its own output layer would be read again at every start")
 	}
 	if s.NeedsHeaderRefresh() || !(&Shape{ActiveFrac: 0.2}).NeedsHeaderRefresh() {
 		t.Error("NeedsHeaderRefresh")
 	}
-	// An unknown tensor type leaves the fraction unknown but keeps the KV shape.
+	// A table with nothing but an unknown tensor type leaves the fraction unknown but keeps the KV shape.
 	g2 := &ggufBuilder{}
 	g2.str("general.architecture", "qwen3moe")
 	g2.u32("qwen3moe.block_count", 2)
@@ -304,5 +307,152 @@ func TestGGUFSamplerFromHeader(t *testing.T) {
 	old := &Shape{ActiveFrac: 1} // saved before the sampler was read
 	if !old.NeedsHeaderRefresh() {
 		t.Fatal("a shape saved before the sampler keys were read must be read again")
+	}
+}
+
+// at gives the last tensor added its place in the file.
+func (g *ggufBuilder) at(offset uint64) {
+	b := g.tb.Bytes()
+	binary.LittleEndian.PutUint64(b[len(b)-8:], offset)
+}
+
+func moeHeader(arch string, layers uint32) *ggufBuilder {
+	g := &ggufBuilder{}
+	g.str("general.architecture", arch)
+	g.u32(arch+".block_count", layers)
+	g.u32(arch+".embedding_length", 256)
+	g.u32(arch+".attention.head_count", 4)
+	g.u32(arch+".attention.head_count_kv", 2)
+	g.u32(arch+".expert_count", 128)
+	g.u32(arch+".expert_used_count", 8)
+	return g
+}
+
+func mustShape(t *testing.T, g *ggufBuilder) *Shape {
+	t.Helper()
+	s, err := ReadShape(bytes.NewReader(g.bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// The first file of a split model often lists no tensors at all, so every file is read.
+func TestReadShapeFileReadsEveryPart(t *testing.T) {
+	dir := t.TempDir()
+	part := func(i int) string { return filepath.Join(dir, fmt.Sprintf("m-%05d-of-00003.gguf", i)) }
+	first, second, third := moeHeader("qwen3moe", 2), &ggufBuilder{}, &ggufBuilder{}
+	second.tensor("output.weight", 12, 256*1000)
+	second.tensor("blk.0.ffn_down_exps.weight", 12, 256*16000)
+	third.tensor("blk.1.ffn_down_exps.weight", 12, 256*16000)
+	for i, g := range []*ggufBuilder{first, second, third} {
+		if err := os.WriteFile(part(i+1), g.bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := ReadShapeFile(part(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ExpertBytes != 2*2304000 || s.WeightBytes != 2*2304000+144000 || s.ActiveFrac <= 0 || s.ActiveFrac > 0.1 || len(s.ExpertLayerBytes) != 2 {
+		t.Errorf("%+v", s)
+	}
+	if err := os.Remove(part(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadShapeFile(part(1)); err == nil {
+		t.Error("a missing part was not noticed")
+	}
+}
+
+func TestParts(t *testing.T) {
+	if got := Parts("a/m-00001-of-00002.gguf"); len(got) != 2 || got[1] != "a/m-00002-of-00002.gguf" {
+		t.Error(got)
+	}
+	for _, one := range []string{"m.gguf", "m-00002-of-00003.gguf", "m-00001-of-00001.gguf", "m-00001-of-99999.gguf"} {
+		if got := Parts(one); len(got) != 1 || got[0] != one {
+			t.Errorf("%s: %v", one, got)
+		}
+	}
+}
+
+// A tensor type this code does not know yet is sized from where the next tensor starts.
+func TestUnknownTensorTypesAreSized(t *testing.T) {
+	g := moeHeader("qwen3moe", 1)
+	g.tensor("output.weight", 12, 256*1000)
+	g.tensor("blk.0.ffn_down_exps.weight", 9999, 256*16000)
+	g.at(144000)
+	g.tensor("blk.0.attn_q.weight", 12, 256*1000)
+	g.at(144000 + 2000000)
+	if s := mustShape(t, g); s.ExpertBytes != 2000000 || s.WeightBytes != 2288000 {
+		t.Errorf("in the middle: %+v", s)
+	}
+	g = moeHeader("qwen3moe", 1)
+	g.tensor("output.weight", 12, 256*1000)
+	g.tensor("blk.0.ffn_down_exps.weight", 9999, 256*2000)
+	g.at(144000)
+	if s := mustShape(t, g); s.ExpertBytes != 288000 { // the last one: as many bytes per element as the others
+		t.Errorf("at the end: %+v", s)
+	}
+	g = moeHeader("gpt-oss", 1)
+	g.tensor("blk.0.ffn_down_exps.weight", 39, 32*1000)
+	if s := mustShape(t, g); s.ExpertBytes != 17000 {
+		t.Errorf("MXFP4: %+v", s)
+	}
+}
+
+// The per-layer lookup table and the token embedding take no GPU memory, and a token reads a few rows of them.
+func TestLookupTables(t *testing.T) {
+	g := moeHeader("gemma4", 1)
+	g.tensor("per_layer_token_embd.weight", 12, 256*3000)
+	g.tensor("token_embd.weight", 12, 256*1000)
+	g.tensor("output.weight", 12, 256*1000)
+	s := mustShape(t, g)
+	if s.LookupBytes != 432000 || s.EmbedBytes != 144000 || s.RAMOnlyBytes() != 576000 || s.OnDiskBytes() != 0 || s.ActiveBytes(s.WeightBytes) != 144000 {
+		t.Errorf("%+v", s)
+	}
+	big := &Shape{LookupBytes: 5 << 30, EmbedBytes: 1 << 20}
+	if big.OnDiskBytes() != 5<<30 || big.RAMOnlyBytes() != 1<<20 {
+		t.Error("a table over 4 GiB stays on the disk")
+	}
+	if (*Shape)(nil).OnDiskBytes() != 0 || (*Shape)(nil).RAMOnlyBytes() != 0 {
+		t.Error("nil shape")
+	}
+}
+
+// Caches that are not simply "every layer, every token". One full layer here takes 2 heads x (64+64) x 2 = 512 bytes.
+func TestCacheRules(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		arch      string
+		set       func(g *ggufBuilder)
+		full, swa int64
+	}{
+		{"plain", "qwen3moe", func(*ggufBuilder) {}, 4 * 512, 0},
+		{"gpt-oss slides every second layer", "gpt-oss", func(g *ggufBuilder) { g.u32("gpt-oss.attention.sliding_window", 128) }, 2 * 512, 2 * 512},
+		{"Gemma 4: own sizes for sliding layers, last layer shares", "gemma4", func(g *ggufBuilder) {
+			g.u32("gemma4.attention.sliding_window", 512)
+			g.arrBool("gemma4.attention.sliding_window_pattern", []bool{true, true, false, true})
+			g.u32("gemma4.attention.key_length_swa", 32)
+			g.u32("gemma4.attention.value_length_swa", 32)
+			g.u32("gemma4.attention.shared_kv_layers", 1)
+		}, 512, 2 * 256},
+		{"Inkling 2 runs layers 1 and 2 three times", "inkling2", func(g *ggufBuilder) {
+			g.u32("inkling2.loop.count", 3)
+			g.u32("inkling2.loop.start", 1)
+			g.u32("inkling2.loop.end", 3)
+		}, 8 * 512, 0},
+		{"index keys", "qwen4exp", func(g *ggufBuilder) { g.u32("qwen4exp.attention.indexer.key_length", 32) }, 4 * 640, 0},
+		{"index keys with latent attention", "glm-dsa", func(g *ggufBuilder) {
+			g.u32("glm-dsa.attention.indexer.key_length", 32)
+			g.u32("glm-dsa.attention.kv_lora_rank", 32)
+		}, 4 * 512, 0},
+		{"two layers hold the cache for all", "deepseek41", func(g *ggufBuilder) { g.arrU32("deepseek41.attention.kv_source_layers", []uint32{0, 2}) }, 2 * 512, 0},
+	} {
+		g := moeHeader(c.arch, 4)
+		c.set(g)
+		if s := mustShape(t, g); s.FullBytesPerToken != c.full || s.SWABytesPerToken != c.swa {
+			t.Errorf("%s: %d and %d sliding, want %d and %d", c.name, s.FullBytesPerToken, s.SWABytesPerToken, c.full, c.swa)
+		}
 	}
 }

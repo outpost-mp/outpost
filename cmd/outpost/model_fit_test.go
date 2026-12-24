@@ -17,7 +17,7 @@ func TestFitOnNode(t *testing.T) {
 		{"small card, small ram", 4 * gb, 4 * gb, fitNo},
 	}
 	for _, c := range cases {
-		if got := fitOnNode(need, c.vram, c.ram); got != c.want {
+		if got := fitOnNode(memNeed{Total: need}, c.vram, c.ram); got != c.want {
 			t.Errorf("%s: got %s want %s", c.name, got, c.want)
 		}
 	}
@@ -86,10 +86,10 @@ func TestResidentBytesShrinkTheFit(t *testing.T) {
 	}
 	const gib = 1 << 30
 	need := estimateModelBytes(memBytes(e.ID, e.Bytes), e.Ctx)
-	if fitOnNode(need, 0, 256*gib) != fitRAM || fitOnNode(need, 0, 96*gib) != fitNo {
+	if fitOnNode(memNeed{Total: need}, 0, 256*gib) != fitRAM || fitOnNode(memNeed{Total: need}, 0, 96*gib) != fitNo {
 		t.Error("the 1-bit build should fit a 256 GiB machine but not a 96 GiB one")
 	}
-	if fitOnNode(estimateModelBytes(e.Bytes, e.Ctx), 0, 256*gib) != fitNo {
+	if fitOnNode(memNeed{Total: estimateModelBytes(e.Bytes, e.Ctx)}, 0, 256*gib) != fitNo {
 		t.Error("by file size alone it would not fit, which is what resident bytes corrects")
 	}
 }

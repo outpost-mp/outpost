@@ -63,7 +63,9 @@ keeps its place when a download's progress updates or a **⋯** menu opens.
 
 Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
 **split VRAM + RAM (slower)**, **runs on CPU** (node without a GPU) or **does not fit**. It is an
-estimate: the weights plus a rough KV cache at the suggested context size, not read from the file.
+estimate: the weights plus the context cache at the suggested context size, worked out from the model file's own header
+(a rough figure until the header has been read). Parts of a model that never go to a graphics card (the word table, and the big lookup tables of
+Qwen4, DeepSeek V4.1 and the small Gemma 4 models) are counted as system RAM, or not at all when llama.cpp reads them from disk.
 With more than 6 nodes the badges become one per kind ("fits in VRAM on 5"; hover for the names), a model
 held by more than 3 nodes shows "N nodes ▾" with the list, and a library row keeps **Load on…** and folds
 the other buttons into **⋯**. Long help paragraphs show two lines with a **More** link.
@@ -120,9 +122,13 @@ node takes that one, so the cluster holds different models (useful for peer revi
 Offline, paused, Manual, outside-hours and pooled nodes, and any node running a job or setting up a model, are
 left alone and listed under "left alone"; the check is repeated when you confirm, so nothing running is
 interrupted. Each change shows up in the Ready models log with **Undo**.
-The node's details show **Recommended**: the biggest coding model that should still run fast on that
-node, with the reason and a one-click **Load**. How it is chosen:
+The node's details show **Recommended**: the best coding model that should still run fast on that
+node (the biggest one, with the exceptions below), with the reason and a one-click **Load**. How it is chosen:
 - A model that fits fully in GPU memory counts as fast.
+- A model that fits in GPU memory goes before a split one that is up to a quarter bigger, and a 1-bit build
+  counts for less than its size, because it answers worse than a 4-bit build of a smaller model.
+- Models under 3B (Qwen3.5 2B, Qwen2.5-Coder 0.5B) are only picked where nothing bigger reaches half the target speed:
+  they are too weak for project files.
 - A model split between GPU memory and system RAM gets a speed estimate from the share that stays
   in VRAM. A mixture-of-experts model reads only a few percent of its weights per token, so a big
   one split this way can beat a smaller model that fits in VRAM; a dense model that would crawl
@@ -138,12 +144,12 @@ node, with the reason and a one-click **Load**. How it is chosen:
   no pick; the models stay in the Load dialog with a slow warning. A target below 5 lowers both limits.
 - **Target speed.** A slider beside *Context size* in the Load dialog (and one at the top of the Pick
   best dialog) sets the tok/s you want from this node, 2 to 32 or any number from 1 to 100. The
-  default is 8. The pick is the biggest coding model estimated at or above the target; if none
-  reaches it, the biggest at half the target or better, then the fastest. It is saved per node and
+  default is 8. The pick is the best coding model estimated at or above the target; if none
+  reaches it, the best at half the target or better, then the fastest. It is saved per node and
   applies to CPU machines, split GPU + RAM picks and Macs. A model that fits fully in VRAM has no speed
-  estimate, so the target never rules it out. The estimates behind it (memory speed x 0.6 on CPU,
-  x 0.7 more for mixture-of-experts, VRAM part 8x faster when split, x 1.5 on Apple Silicon) are
-  untuned guesses until compared with real hardware.
+  estimate, so the target never rules it out. The estimates behind it (memory speed x 0.7 on CPU,
+  x 0.85 more for mixture-of-experts, VRAM part 8x faster when split, x 1.5 on Apple Silicon) are
+  on the careful side: six models timed on one CPU machine ran 10 to 70% faster. The GPU and Mac figures are guesses.
 - The pick shows **~N tok/s** where there is an estimate; under half the target (4 tok/s by default)
   it is marked slow in orange. At or above the target (8 by default) counts as fast. A benchmark of a model on the node replaces the estimate for that
   model (and, on CPU machines and Macs, rescales the others).
