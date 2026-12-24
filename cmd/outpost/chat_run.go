@@ -48,6 +48,8 @@ type RunFile struct {
 	Bytes int64  `json:"bytes"`
 	// Lost is what the document it was made from holds and this one does not (chat_run_files.go).
 	Lost []string `json:"lost,omitempty"`
+	// Totals are sums in it that an edit left as they were (officetotal.go).
+	Totals []string `json:"totals,omitempty"`
 	// Broken is a file Word, Excel or PowerPoint would call damaged (officecheck.go).
 	Broken bool `json:"broken,omitempty"`
 }
@@ -410,11 +412,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			if broken != "" {
 				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, broken))
 			}
-			lost, tell := r.checkLost(name, data)
-			if tell != "" {
-				problems = append(problems, tell)
-			}
-			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data)), Lost: lost, Broken: broken != ""}
+			lost, totals, tell := r.checkEdit(name, data)
+			problems = append(problems, tell...)
+			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data)), Lost: lost, Totals: totals, Broken: broken != ""}
 			if os.MkdirAll(r.ch.runsDir(), 0o700) == nil && writeFileAtomic(filepath.Join(r.ch.runsDir(), rf.File), data, 0o600) == nil {
 				run.Files = append(run.Files, rf)
 			}

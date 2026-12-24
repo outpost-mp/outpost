@@ -121,25 +121,28 @@ func (f *chatFiles) sourceOf(name string, now docContent) *runSource {
 	return best
 }
 
-// checkLost compares a file a run wrote with the document it was made from. lost goes on the file, tell to the model.
-func (r *codeRunner) checkLost(name string, data []byte) (lost []string, tell string) {
+// checkEdit compares a file a run wrote with the document it was made from. lost and totals go on the file, tell to the model.
+func (r *codeRunner) checkEdit(name string, data []byte) (lost, totals, tell []string) {
 	if len(r.sources) == 0 || !lostKinds[docKind(name)] {
-		return nil, ""
+		return nil, nil, nil
 	}
 	now, ok := readDocContent(name, data)
 	if !ok {
-		return nil, ""
+		return nil, nil, nil
 	}
 	src := r.sourceOf(name, now)
 	if src == nil {
-		return nil, ""
+		return nil, nil, nil
 	}
 	was, ok := src.content()
 	if !ok {
-		return nil, ""
+		return nil, nil, nil
+	}
+	if totals = staleTotals(was, now); len(totals) > 0 {
+		tell = append(tell, fmt.Sprintf("in out/%s %s. Fix the program now and write the file again; a formula such as =SUM(B2:B9) cannot go wrong like this.", name, strings.Join(totals, "; ")))
 	}
 	if lost = docLost(was, now); len(lost) == 0 {
-		return nil, ""
+		return nil, totals, tell
 	}
 	at := "files/" + src.name
 	if src.made { // out/ holds the new version now
@@ -153,8 +156,8 @@ func (r *codeRunner) checkLost(name string, data []byte) (lost []string, tell st
 			r.mu.Unlock()
 		}
 	}
-	return lost, fmt.Sprintf("out/%s no longer has everything that %s has. Missing: %s. Unless the user asked to remove that, fix the program now and write the file again, starting from %s.",
-		name, at, strings.Join(lost, "; "), at)
+	return lost, totals, append(tell, fmt.Sprintf("out/%s no longer has everything that %s has. Missing: %s. Unless the user asked to remove that, fix the program now and write the file again, starting from %s.",
+		name, at, strings.Join(lost, "; "), at))
 }
 
 // earlierFiles are out/ and before/ as earlier answers and runs left them; r.mu is held.
@@ -179,7 +182,7 @@ func onlyNewest(runs []CodeRun) []CodeRun {
 		files := slices.Clone(runs[i].Files)
 		for k := range files {
 			if seen[files[k].Name] {
-				files[k].Lost, files[k].Broken = nil, false
+				files[k].Lost, files[k].Totals, files[k].Broken = nil, nil, false
 			}
 			seen[files[k].Name] = true
 		}

@@ -288,6 +288,9 @@ func TestRunCodeProbe(t *testing.T) {
 					if f.Broken {
 						t.Logf("    the person is told %s may not open", f.Name)
 					}
+					if len(f.Totals) > 0 {
+						t.Logf("    the person is told about %s: %s", f.Name, strings.Join(f.Totals, "; "))
+					}
 					if len(f.Lost) > 0 {
 						t.Logf("    the person is told %s lacks %s", f.Name, strings.Join(f.Lost, "; "))
 					}
