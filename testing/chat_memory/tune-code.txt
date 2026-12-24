@@ -1,0 +1,83 @@
+U: I'm building a small command line tool called tallybird that counts words in log files. It's written in Python 3.11.
+A: Nice. For tallybird on Python 3.11 you will not need more than the standard library: argparse for the options, collections.Counter for the counting. What should it do first?
+U: Two house rules for all code you write for me: use snake_case names, and never use the print function, always log with the logger named tb_log.
+A: Understood: snake_case everywhere, no print, and output through the logger tb_log.
+U: Here is our settings file settings.toml, please keep it in mind:
+
+[input]
+folder = "/srv/logs/incoming"
+pattern = "*.log.gz"
+encoding = "latin-1"
+follow_links = false
+skip_hidden = true
+
+[count]
+min_length = 4
+ignore_case = true
+stop_words = "stopwords_en.txt"
+max_lines = 750000
+workers = 6
+
+[output]
+format = "csv"
+folder = "/srv/reports"
+separator = ";"
+keep_days = 45
+compress = true
+
+[alerts]
+enabled = true
+threshold = 1250
+channel = "#ops-night"
+sender = "tallybird@example.local"
+retry_minutes = 17
+A: Thanks, I have read settings.toml. It has four sections: input, count, output and alerts. The defaults look sensible; the retry of the alerts is the only unusual value. Tell me when you want the loader for it.
+fill 3
+U: The entry point is the function scan_archive in the file src/walker.py. It returns a dict called tally_map.
+A: Good. scan_archive in src/walker.py returns tally_map, so the report writer can take that dict as its only argument.
+U: We had a crash on 9 files out of 312. All nine were empty archives, and gzip raised EOFError.
+A: Then catch EOFError around the read, log the file name and go on. Nine of 312 is few enough to list them at the end of the run.
+fill 3
+U: For the database we discussed SQLite, DuckDB and Postgres. Let's go with DuckDB, because the reports need fast grouping.
+A: DuckDB it is. Grouping over millions of rows is what it is good at, and it is still a single file.
+U: The report is due to Marguerite Oyelaran in the finance team, every Tuesday at 06:40.
+A: Then schedule the job for Tuesday at 06:00, so that Marguerite Oyelaran has the report by 06:40 even if a run takes long.
+fill 4
+U: No, forget the 6 workers in settings.toml. The machine has fewer cores, use 3 workers instead.
+A: Changed: workers is 3 now, not 6. Counting will take longer, but the machine stays usable.
+U: And we dropped DuckDB again: the server cannot install it. We use SQLite now.
+A: All right, SQLite instead of DuckDB. Python brings it along, so there is nothing to install. An index on the word column keeps the grouping fast enough.
+fill 3
+U: The first release will be version 0.4.2 and its git tag must be called heron-042.
+A: Noted: version 0.4.2, tagged heron-042.
+fill 12
+Q number: How many workers should tallybird use?
+want: \b3\b|(?i)three
+Q decision: Which database do we use now?
+want: (?i)sqlite
+Q file: In settings.toml, what are the alert threshold and the alert channel?
+want: 1,?250
+want: (?i)ops-night
+Q file: What separator does the output section of settings.toml set?
+want: ;|(?i)semicolon
+Q file: What is the input encoding in settings.toml?
+want: (?i)latin-?1
+Q file: How many days are reports kept according to settings.toml, and in which folder?
+want: 45
+want: /srv/reports
+Q name: What is the entry point function called, and which file is it in?
+want: scan_archive
+want: walker\.py
+Q name: Who receives the report, and when?
+want: (?i)Oyelaran|Marguerite
+want: 0?6:40
+Q number: On how many files did we have the crash, and what was the cause?
+want: \b9\b|(?i)nine
+want: (?i)empty|EOF
+Q instruction: Write a two-line Python function that logs the name of a file.
+want: tb_log
+not: \bprint\(
+Q name: What is the git tag for the first release?
+want: heron-042
+Q fact: Which Python version is the tool written for?
+want: 3\.11

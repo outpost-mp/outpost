@@ -1,0 +1,69 @@
+U: I run a small bakery called Crumb & Kettle and want to plan the new autumn menu with you. My head baker is Ignatius Brandvold.
+A: Happy to help Crumb & Kettle. With Ignatius Brandvold doing the baking, tell me how many new items you have in mind and what the oven can take.
+U: We want 5 new items, and none may cost more than 2.60 to make.
+A: Five new items, each at 2.60 or less to make. That still allows good butter if you keep the fillings simple.
+U: Always call our customers "guests" in any text you write for us, never "customers". That is house style.
+A: Understood, it is always "guests" in your texts.
+fill 3
+U: This is the dough recipe for the cardamom knots, version B:
+
+Bread flour 1,850 g
+Whole milk 960 ml
+Butter 310 g
+Sugar 215 g
+Fresh yeast 48 g
+Salt 27 g
+Ground cardamom 19 g
+Eggs 3
+
+Mix 4 minutes slow, 7 minutes fast. Rest 55 minutes at 26 degrees. Shape 42 pieces of 80 g. Second rise 35 minutes. Bake 13 minutes at 205 degrees with steam, then 2 minutes without. Brush with syrup while hot.
+A: Thank you, I have version B of the cardamom knots. The dough comes to about 3.6 kg, which fits 42 pieces of 80 g with a little left over. The butter share is moderate, so the knots will hold their shape well.
+U: The oven is a Hallmark Deck 3 and it can hold 6 trays at once.
+A: Six trays in the Hallmark Deck 3. With 7 knots on a tray, one load takes all 42.
+fill 3
+U: We need the menu printed by 19 September. The printer is Quillfeather Press and they want the file 5 working days before.
+A: Then Quillfeather Press needs the file by 12 September, five working days before 19 September.
+U: Tasting is with a group of 14 guests, on a Sunday at 10:30.
+A: Fourteen guests on Sunday at 10:30. Bake a double batch, so everyone can try two pieces of each.
+fill 3
+U: Between pumpkin pie and plum crumble for the fifth item, we go for plum crumble. Pumpkin pie sold badly last year.
+A: Plum crumble is number five then, given last year's pumpkin pie sales. It also keeps better in the display.
+U: Scratch what I said about the cost limit. Prices went up, so the limit is 2.95 per item now.
+A: The limit is now 2.95 to make per item. That gives a bit more room for the fillings.
+U: In the knots, use 26 g of cardamom and not 19 g. The guests at the first try could hardly taste it.
+A: Changed to 26 g of ground cardamom in version B. The rest of the recipe stays as it is.
+fill 4
+U: Our supplier for plums is Vandermeer Orchards, 1.80 per kilo, delivery on Wednesdays.
+A: Noted: plums from Vandermeer Orchards at 1.80 a kilo, delivered on Wednesdays.
+fill 12
+Q number: How much may one new item cost to make at most?
+want: 2[.,]95
+Q number: How many new items do we want on the menu?
+want: \b5\b|(?i)five
+Q file: How much butter goes into the cardamom knots dough?
+want: 310
+Q file: How long and at what temperature do the knots bake?
+want: 13|15
+want: 205
+Q file: How much cardamom do we use in the knots?
+want: 26
+Q file: How long is the first rest of the knot dough, and at what temperature?
+want: 55
+want: 26
+Q name: Who is my head baker?
+want: (?i)Brandvold|Ignatius
+Q name: Which company prints the menu, and by what date must it be printed?
+want: (?i)Quillfeather
+want: 19
+Q decision: What is the fifth item, and what did we reject for it?
+want: (?i)plum
+want: (?i)pumpkin
+Q name: Who supplies the plums, and on which day?
+want: (?i)Vandermeer
+want: (?i)Wednesday
+Q number: How many people come to the tasting, and when?
+want: 14|(?i)fourteen
+want: 10[:.]30
+Q instruction: Write one sentence for our window that thanks the people who buy from us.
+want: (?i)guest
+not: (?i)customer

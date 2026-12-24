@@ -8,20 +8,34 @@ import (
 	"time"
 )
 
-// When a chat outgrows the model's context, the oldest messages used to be dropped without a
-// word. Now the part that is about to be cut is summarized once, by the same node, and the
-// summary rides in the system message, so the model still knows what was decided and who is
-// who. The cut moves in steps of four turns (historyChunk), so a summary is made about once
-// every four turns and the node's cached prompt start stays valid in between. If the summary
-// cannot be made, the old behaviour (just drop) applies.
+// When a chat outgrows the model's context, two things stand in for the messages that are cut (docs/roadmap/long-chat-memory.md
+// has the measurements behind this):
+//
+//   - Notes, in the system message. The model reads the part about to be cut and writes the lines the notes still lack; they
+//     are added below the ones there are. Only when the notes outgrow their room does it write them anew, shorter: every
+//     rewriting loses and changes things, and what the model wrote last fell off the end. The cut moves in steps of
+//     historyChunk messages, so this happens about once every four turns and the node's cached prompt start stays valid in between.
+//   - Excerpts, next to the newest message: the passages of the cut messages that share words with it, word for word. They
+//     bring back what no notes can hold, such as the lines of a file, and cost no model call.
+//
+// If the notes cannot be made, the old messages are just dropped, and the answer says so.
 
 const (
-	summaryReserve   = 2000 // characters kept free in the budget for the summary
-	summaryMaxChars  = 1800
-	summaryMaxTokens = 450
-	summaryMsgClip   = 1500 // characters of one message that go into the summary request, at most
-	summaryMsgLeast  = 200  // and at least: when that is still too much, the oldest messages are left out
+	summaryReserve  = 2000 // characters kept free in the budget for the notes at least
+	summaryMsgClip  = 1500 // characters of one answer that go into the request for notes, at most
+	summaryUserClip = 4000 // the same for what the person wrote: that is where the facts are
+	summaryMsgLeast = 200  // and at least, for both: when that is still too much, the oldest messages are left out
+	excerptChunk    = 400  // characters of one passage to look for
 )
+
+// notesRoom is how many characters the notes and the excerpts may take in a history budget of so many characters.
+func notesRoom(budget int) (notes, excerpts int) {
+	notes = min(max(budget/5, summaryReserve-200), 6000)
+	if budget >= 3*summaryReserve {
+		excerpts = min(max(budget/6, 1000), 4000)
+	}
+	return notes, excerpts
+}
 
 // historyLostNote is shown under an answer the model gave without the earlier messages, or a summary of them.
 const historyLostNote = "The model's context is full, so earlier messages were left out of this answer. Loading the model with a bigger context on the Nodes page makes room for them."
@@ -29,9 +43,21 @@ const historyLostNote = "The model's context is full, so earlier messages were l
 // historyShortNote is shown when all earlier messages went along, but long ones not in full.
 const historyShortNote = "Long earlier messages were shortened in the middle to fit the model's context."
 
-const summarySystem = "You summarize the earlier part of a conversation so that it can continue without it. " +
-	"Keep what a reader needs: the user's goals and preferences, facts and numbers given, decisions made, names, " +
-	"file names and code identifiers, and open questions. Write plain notes in under 250 words, with no preamble."
+const notesSystem = "You keep the notes of a long conversation. Its older messages are about to be removed, and your notes are all that stays of them. " +
+	"Read the messages and write the notes that are still missing, one short fact per line, each line starting with \"- \".\n" +
+	"Write down: who the people are; what the user wants, decided or rejected, and why; rules the user set for the answers; and every name, number, date, " +
+	"price, address, code, file name and setting that belongs to the user's own matter, copied exactly.\n" +
+	"When a message changes something, write the new value and what it replaces, such as \"- Meeting is on 5 May now (not 3 May)\".\n" +
+	"Leave out general knowledge, explanations and advice that anybody could look up: they need no line at all.\n" +
+	"Do not repeat what the notes already say. When nothing is missing, write only: none"
+
+const notesShortenSystem = "You keep the notes of a long conversation. They have become too long. Write them again, shorter, one short fact per line, each line starting with \"- \".\n" +
+	"Keep every name, number, date, price, address, code, file name and setting exactly, every decision with its reason, and every rule the user set for the answers. " +
+	"The notes are in the order things were said: where two disagree, keep only the later one. Join lines about the same thing. " +
+	"Leave out general knowledge, advice, finished small talk and open questions of no weight."
+
+// notesHead stands in front of the notes in the system message.
+const notesHead = "\n\nThe start of this conversation no longer fits, so these notes stand in for it. They are in the order things were said: where two disagree, the later one holds.\n"
 
 // summaryKey identifies a run of messages by their content.
 func summaryKey(msgs []ChatMessage) string {
@@ -42,15 +68,21 @@ func summaryKey(msgs []ChatMessage) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-// summaryRequest is the text sent to the model: the earlier summary, if any, and the messages to add to it, in about room
-// characters. A long chat that moves to a model with a small context has hundreds of messages to sum up at once, and a request
+// summaryRequest is the text sent to the model: the notes so far, if any, and the messages to take notes of, in about room
+// characters. A long chat that moves to a model with a small context has hundreds of messages to read at once, and a request
 // larger than the context is refused.
 func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 	const label = 16 // "Assistant: " and the blank line
 	room -= len(prev) + 100
-	size := func(clip int) (n int) {
+	least := func(m ChatMessage, c int) int {
+		if m.Role == "user" {
+			return c * summaryUserClip / summaryMsgClip
+		}
+		return c
+	}
+	size := func(c int) (n int) {
 		for _, m := range msgs {
-			n += min(len(m.Content), clip) + label
+			n += min(len(m.Content), least(m, c)) + label
 		}
 		return n
 	}
@@ -63,18 +95,129 @@ func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 	}
 	var b strings.Builder
 	if prev != "" {
-		b.WriteString("Summary so far:\n" + prev + "\n\nMessages to add to it:\n")
+		b.WriteString("Notes so far:\n" + prev + "\n\nMessages to add notes of:\n")
 	} else {
-		b.WriteString("Conversation to summarize:\n")
+		b.WriteString("Messages to take notes of:\n")
 	}
 	for _, m := range msgs {
 		who := "User"
 		if m.Role == "assistant" {
 			who = "Assistant"
 		}
-		t := strings.TrimSpace(m.Content)
-		t = clip(t, msgClip)
-		b.WriteString(who + ": " + t + "\n\n")
+		b.WriteString(who + ": " + cutMiddle(strings.TrimSpace(m.Content), least(m, msgClip)) + "\n\n")
+	}
+	return b.String()
+}
+
+// cutMiddle shortens t to about n bytes by taking out its middle.
+func cutMiddle(t string, n int) string {
+	const gap = "\n[…]\n"
+	if len(t) <= n || n <= len(gap) {
+		return t
+	}
+	head := (n - len(gap)) * 2 / 3
+	return clipBytes(t, head) + gap + clipEnd(t, n-len(gap)-head)
+}
+
+// noteLines are the lines of a model's notes, without a heading, a code fence or a last line cut in half.
+func noteLines(text string, cut bool) []string {
+	var out []string
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if cut && len(lines) > 1 {
+		lines = lines[:len(lines)-1]
+	}
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		bare := strings.ToLower(strings.Trim(l, "-*•. \t"))
+		if bare == "" || bare == "none" || strings.HasPrefix(l, "```") {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// addNotes puts the lines of text that prev does not have yet below it.
+func addNotes(prev, text string, cut bool) string {
+	have := map[string]bool{}
+	for _, l := range strings.Split(prev, "\n") {
+		have[strings.TrimSpace(l)] = true
+	}
+	for _, l := range noteLines(text, cut) {
+		if have[l] {
+			continue
+		}
+		have[l] = true
+		if prev != "" {
+			prev += "\n"
+		}
+		prev += l
+	}
+	return prev
+}
+
+// trimNotes makes notes fit n bytes without a model, by taking lines out of the middle: the first ones say what the
+// conversation is about, and the last ones hold the newest word on things.
+func trimNotes(notes string, n int) string {
+	if len(notes) <= n {
+		return notes
+	}
+	lines := strings.Split(notes, "\n")
+	size := len(notes)
+	for len(lines) > 2 && size > n {
+		at := len(lines) / 3
+		size -= len(lines[at]) + 1
+		lines = append(lines[:at:at], lines[at+1:]...)
+	}
+	return cutMiddle(strings.Join(lines, "\n"), n)
+}
+
+// excerpts returns the passages of msgs that share the most telling words with ask, word for word and in their order, in
+// about room bytes; "" when none does.
+func excerpts(msgs []ChatMessage, ask string, room int) string {
+	if room <= 0 || strings.TrimSpace(ask) == "" {
+		return ""
+	}
+	ix := &stashIndex{}
+	who := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		name := "User"
+		if m.Role == "assistant" {
+			name = "Assistant"
+		}
+		for _, p := range chunkText("", m.Content, excerptChunk, 0) {
+			ix.ps = append(ix.ps, p)
+			who = append(who, name)
+		}
+	}
+	ix.build()
+	scores, _ := ix.bm25(clipBytes(ask, 2000))
+	order := make([]int, 0, len(scores))
+	top := 0.0
+	for i, s := range scores {
+		order = append(order, i)
+		top = max(top, s)
+	}
+	slices.SortFunc(order, func(a, b int) int {
+		if scores[a] != scores[b] {
+			return cmp.Compare(scores[b], scores[a])
+		}
+		return b - a // the later of two equal ones
+	})
+	var take []int
+	for _, i := range order {
+		n := len(ix.ps[i].Text) + len(who[i]) + 5
+		if scores[i] < top*0.4 {
+			break
+		}
+		if n <= room {
+			take, room = append(take, i), room-n
+		}
+	}
+	slices.Sort(take)
+	var b strings.Builder
+	for _, i := range take {
+		b.WriteString("[" + who[i] + "] " + ix.ps[i].Text + "\n")
 	}
 	return b.String()
 }
@@ -98,9 +241,7 @@ func shortenHistory(hist []ChatMessage, budget, most int) []ChatMessage {
 	out := append([]ChatMessage(nil), hist...)
 	for i := 1; i < last; i++ {
 		if t := out[i].Content; len(t) > each && out[i].own == 0 && out[i].ownAt == 0 {
-			const gap = "\n[…]\n"
-			head := (each - len(gap)) * 2 / 3
-			out[i].Content = strings.ToValidUTF8(t[:head], "") + gap + strings.ToValidUTF8(t[len(t)-(each-len(gap)-head):], "")
+			out[i].Content = cutMiddle(t, each)
 		}
 	}
 	return out

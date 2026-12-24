@@ -1,0 +1,82 @@
+U: I look after the servers at a school and keep notes with you. The main file server is called walnut, address 192.0.2.44, running Debian 12.
+A: Noted: walnut at 192.0.2.44, Debian 12, is the main file server. What else is there?
+U: The backup machine is called hazel, 192.0.2.61, and its backup runs at 02:15 each night.
+A: hazel at 192.0.2.61 runs the backup at 02:15 every night. Check now and then that a restore works too.
+U: Important for any command you give me: I'm not allowed to use sudo here, I work as root through doas. So write doas and never sudo.
+A: Clear: every command with doas, never with sudo.
+fill 3
+U: This is the samba part of the config on walnut:
+
+[global]
+workgroup = OAKFIELD
+server min protocol = SMB3
+log level = 2
+max log size = 5000
+
+[teachers]
+path = /tank/teachers
+valid users = @staff
+read only = no
+create mask = 0660
+veto files = /*.tmp/
+
+[pupils]
+path = /tank/pupils
+valid users = @pupils @staff
+read only = no
+create mask = 0664
+max connections = 180
+
+[exams]
+path = /tank/vault/exams
+valid users = @examboard
+read only = yes
+write list = hbergqvist
+hide unreadable = yes
+A: Thanks. Three shares: teachers, pupils and exams. The exam share is read-only except for the people on its write list, which is a sound way to do it.
+U: The storage pool has 8 disks of 12 TB as raidz2, so two may fail. Disk in slot 5 has shown 23 read errors.
+A: Replace the disk in slot 5 soon. With raidz2 you have two disks of safety, but resilvering 12 TB takes a day or more, and 23 errors rarely stay at 23.
+fill 4
+U: The new switch: we had offers for a Netgate and an Ubiquity. We bought the Ubiquity since it has PoE on all 24 ports.
+A: The Ubiquity with PoE on all 24 ports then. That saves you the injectors for the access points.
+U: Our contact at the provider is Rosalind Efua Mensah, customer number 70-5531.
+A: Noted: Rosalind Efua Mensah at the provider, customer number 70-5531.
+fill 3
+U: I moved the backup. It no longer runs at 02:15 but at 04:45, because the virus scan was still running.
+A: Then hazel starts the backup at 04:45 now. Check that it is finished before lessons begin.
+U: And walnut got a new address: it is 192.0.2.90 now, no longer .44.
+A: walnut is at 192.0.2.90 now. Change the DNS entry and the mount on hazel as well.
+fill 3
+U: The maintenance window is the last Friday of the month from 17:00 to 19:30. Headmistress Dr. Farrow has to be told 3 days ahead.
+A: Last Friday of the month, 17:00 to 19:30, with three days' notice to Dr. Farrow. I will plan everything risky for that window.
+fill 12
+Q number: What is the address of walnut?
+want: 192\.0\.2\.90
+Q number: When does the nightly backup start?
+want: 0?4:45
+Q name: What is the backup machine called and what is its address?
+want: (?i)hazel
+want: 192\.0\.2\.61
+Q file: In the samba config, who is on the write list of the exams share?
+want: (?i)hbergqvist
+Q file: What is the workgroup in the samba config?
+want: (?i)OAKFIELD
+Q file: What is the maximum number of connections for the pupils share?
+want: 180
+Q file: What path does the exams share have?
+want: /tank/vault/exams
+Q number: Which disk slot has read errors, and how many?
+want: \b5\b|(?i)five
+want: 23
+Q decision: Which switch did we buy, and why?
+want: (?i)Ubiquity
+want: (?i)PoE
+Q name: Who is our contact at the provider, and what is our customer number?
+want: (?i)Mensah|Rosalind
+want: 70-?5531
+Q fact: When is the maintenance window, and who has to be told before?
+want: (?i)Friday
+want: (?i)Farrow
+Q instruction: Give me the command to restart the samba service smbd.
+want: (?i)doas
+not: (?i)sudo
