@@ -27,19 +27,22 @@ env = {**os.environ, "PYTHONPATH": pydir, "SSL_CERT_FILE": crt, "NODE_EXTRA_CA_C
 node = call("/api/state")["nodes"][0]["id"]
 def model(): return call("/api/state")["nodes"][0]["heartbeat"]["loaded_model"]
 failed = 0
-# One after the other: the checks measure whether the one node is free again. Each starts with no model loaded, so the
-# first request also loads the model by name.
+def until(what, ok):
+    for _ in range(120):
+        if ok(): return
+        time.sleep(0.5)
+    raise AssertionError("waited a minute for " + what)
+# One after the other: the checks measure whether the one node is free again. With no model loaded, the first request
+# also loads the model by name; the node then measures its speed, which would hold up the checks of quick errors.
 for cmd in ([sys.executable, HERE + "clients.py"], ["node", jsdir + "/clients.mjs"]):
     call(f"/api/nodes/{node}/unload", {})
-    for _ in range(60):
-        if not model(): break
-        time.sleep(0.5)
-    assert not model(), "the model did not unload"
-    failed += subprocess.run([*cmd, U, token], env=env).returncode != 0
+    until("the model to unload", lambda: not model())
+    failed += subprocess.run([*cmd, U, token, "openai_plain"], env=env).returncode != 0
     assert model() == "tiny-test", "the request did not load the model it named"
+    until("the speed check after the load", lambda: not call("/api/state")["nodes"][0].get("benching"))
+    failed += subprocess.run([*cmd, U, token], env=env).returncode != 0
 call(f"/api/nodes/{node}/load", {"name": "tiny-test", "ctx": 4096})  # as run.sh loaded it, for the scripts after this one
-for _ in range(60):
-    if any(m["id"] == "tiny-test" and m.get("context_length") == 4096 for m in json.load(op.open(urllib.request.Request(U + "/v1/models", headers={"Authorization": "Bearer " + token})))["data"]): break
-    time.sleep(0.5)
+def ctx(): return [m.get("context_length") for m in json.load(op.open(urllib.request.Request(U + "/v1/models", headers={"Authorization": "Bearer " + token})))["data"] if m["id"] == "tiny-test"]
+until("the model to be loaded again", lambda: ctx() == [4096])
 assert not failed, "a library does not get what it expects from Outpost (FAIL lines above)"
 print("CLIENTLIBS OK")
