@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"os/exec"
@@ -108,6 +109,16 @@ func TestModelServerOutOfMemory(t *testing.T) {
 		t.Skip("Linux only")
 	}
 	l, rt, pids := fakeLlamaProc(t)
+	sent := recordNodeSends(t, l.n)
+	failed := func() (n int) {
+		for _, env := range sent() {
+			var st OpStatus
+			if env.Type == "node.op_status" && json.Unmarshal(env.Body, &st) == nil && st.State == "failed" {
+				n++
+			}
+		}
+		return n
+	}
 	var kills atomic.Uint64
 	old := oomKills
 	oomKills = func() uint64 { return kills.Load() }
@@ -140,8 +151,8 @@ func TestModelServerOutOfMemory(t *testing.T) {
 	if p := fakeAlive(t, pids); len(p) != 0 {
 		t.Fatalf("a load without room was tried again: %v", p)
 	}
-	if _, err := l.chatT(context.Background(), InferenceSpec{}, func(bool, string) {}, nil, nil); err == nil || !strings.Contains(err.Message, noRAMText) {
-		t.Fatalf("a request after it says %v", err)
+	if n := failed(); n != 0 { // the load itself reports, once its other settings failed too
+		t.Fatalf("%d failures reported while the load may still go on", n)
 	}
 
 	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e); err != nil {
@@ -150,6 +161,22 @@ func TestModelServerOutOfMemory(t *testing.T) {
 	if err := l.waitReady(e, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
+	up := func() bool { _, ready, _, _ := l.status(); return ready }
 	kill()
-	waitFor(t, func() bool { _, ready, _, _ := l.status(); return ready })
+	waitFor(t, up)
+
+	// Killed by the watchdog, long after another program ran out of memory: that is no reason to stay down.
+	kills.Add(1)
+	l.killHung()
+	waitFor(t, up)
+
+	// The try to start it again has no room either: it stays down, says so once, and tells whoever asks.
+	l.mu.Lock()
+	l.ready = false
+	l.mu.Unlock()
+	kill()
+	waitFor(t, func() bool { return failed() == 1 })
+	if _, err := l.chatT(context.Background(), InferenceSpec{}, func(bool, string) {}, nil, nil); err == nil || !strings.Contains(err.Message, noRAMText) {
+		t.Fatalf("a request after it says %v", err)
+	}
 }

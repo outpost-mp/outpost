@@ -17,10 +17,15 @@ Qwen models, 150 MB set aside for the system on the pretend boards, no swap.
 | About one year (1,600 chats, 1,000 tasks) | 256 MB | 128 MB |
 | Five years (8,000 chats, 5,000 tasks) | 1 GB | 640 MB, slow; 1 GB comfortably |
 
-CPUTEXT
+Processor and disk, with a year of data: half a core changes nothing a person notices; a tenth of a core starts in 4 s and
+loads the page in 3 s; empty, a twentieth still works. An SD card (40 MB/s read, 10 MB/s written) starts in 10 s and backs up in
+19 s, a very slow one (10 and 4 MB/s, 50 writes a second) in 29 s and 67 s. Five years on the first card: 25 s and 78 s. HDDTEXT
 
 **A node** itself takes about 10 MB; the model is everything else. Most RAM in use, context 8,192, four different prompts of
-1,600 tokens: Qwen3.5 0.8B 0.9 to 1.2 GB, 2B 1.7 GB, 4B 3.6 GB. NODETEXT
+1,600 tokens: Qwen3.5 0.8B 0.9 to 1.2 GB, 2B 1.7 GB, 4B 3.6 GB.
+On 1 GB the 0.8B loads and is then killed at the first long prompt; Qwen2.5-Coder 0.5B stays under 0.5 GB and works. Outpost's own
+"does it fit" check agrees, always on the careful side: it does not suggest the 0.5B on 1 GB, the 2B on 2 GB or the 4B on 4 GB, which all
+just worked. The "as both" column in the table is that check's answer, not a run. NODETEXT
 
 **Fixed:**
 
@@ -30,8 +35,8 @@ CPUTEXT
 - **The controller read each uploaded Outpost program whole** to find its version: 100 MB for five. It reads 1 MB at a time.
 - **The controller lets go of memory earlier when RAM is short** (`memlimit.go`: a soft limit of 60% of the machine's RAM).
   Go otherwise grows to twice what the data takes. `GOMEMLIMIT` in the service's environment overrides it.
-- **When memory runs out, the model server goes first**, not the node or the controller (`oom_score_adj`). A load without
-  room fails at once with that reason instead of being tried four times.
+- **When memory runs out, the model server goes first**, not the node or the controller (`oom_score_adj`). A failed load
+  says that this was the reason (it said "signal: killed"), and a model that has no room to come back is not tried again.
 - **Out of memory on a one-machine cluster stopped the controller too**: systemd by default ends a service when the kernel ends any
   program in it. New installs, and running `install controller` again, set `OOMPolicy=continue`, as nodes have.
 - **A very slow node waited two minutes longer at every load** for a speed check it can never finish. It now notes that and

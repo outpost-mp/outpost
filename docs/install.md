@@ -33,7 +33,7 @@ turn them on.
 | RAM | As the controller | As a node (no GPU) | As both (**Use this controller**) |
 | --- | --- | --- | --- |
 | 512 MB | Yes, for a few people and about a year of chats and tasks | No model fits | No |
-| 1 GB | Yes, for years of normal use | No model fits with room for a long chat | No |
+| 1 GB | Yes, for years of normal use | Only Qwen2.5-Coder 0.5B, which Outpost does not suggest there; the 0.8B loads and then runs out | No |
 | 2 GB | Yes, also with five years of heavy use | Qwen3.5 0.8B | No model is suggested |
 | 4 GB | More than enough | Qwen3.5 2B; the 4B loads but leaves almost nothing free | Qwen3.5 0.8B |
 | 8 GB | More than enough | Qwen3.5 4B | Qwen3.5 4B |

@@ -228,6 +228,7 @@ type llamaMgr struct {
 	logTail *tailBuf
 	gen     int           // bumps on every start/stop so stale watchers exit
 	oomAt   uint64        // oomKills when this process started
+	noRoom  bool          // it ran out of memory, and so did the try to start it again: nothing more is tried
 	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
 	seq     int           // tickets handed out by begin, in arrival order
 	acted   int           // the newest ticket that stopped the server: older tickets are stale
@@ -926,7 +927,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
-	l.oomAt = oomAt
+	l.oomAt, l.noRoom = oomAt, false
 	oldFwds := l.fwds
 	l.fwds = fwds
 	oldKV := l.kv // a server that crashed: its caches went with it
@@ -976,7 +977,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
-	noRAM := killedForMemory(err, l.oomAt)
+	noRAM := !hung && killedForMemory(err, l.oomAt) // a hung server was killed by the watchdog, whatever the count says
 	if noRAM {
 		lastErr = noRAMText
 	}
@@ -1005,7 +1006,16 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		log.Printf("%s", lastErr)
 		l.n.resendHello()
 	}
-	if restarts >= 3 || noRAM && !wasUp { // a load the machine has no room for ends the same way each time
+	if noRAM && !wasUp { // no room: trying the same again ends the same way
+		if restarts == 0 {
+			return // the load is waiting for this server: it tries other settings, or reports the failure itself
+		}
+		l.mu.Lock()
+		l.noRoom = l.gen == gen
+		l.mu.Unlock()
+		restarts = 3
+	}
+	if restarts >= 3 {
 		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
 		return
 	}
@@ -1159,9 +1169,9 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	}
 	l.mu.Lock()
 	if l.cmd == nil || !l.ready {
-		noRAM := l.cmd == nil && l.model != "" && l.lastErr == noRAMText // a crash keeps the name, an unload does not
+		noRoom := l.noRoom && l.model != "" // a crash keeps the name, an unload does not
 		l.mu.Unlock()
-		if noRAM {
+		if noRoom {
 			return nil, errf("inference_unavailable", true, "no model is loaded any more: %s", noRAMText)
 		}
 		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node: load one from the Nodes page")
