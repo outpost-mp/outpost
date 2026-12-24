@@ -314,11 +314,15 @@ func runController(args []string) error {
 		return err
 	}
 	log.SetOutput(io.MultiWriter(log.Writer(), ctlLog)) // keep the log's end for Download diagnostics
+	keyNotes := healKeyFiles(*data)                     // key_copies.go
 	cert, fp, err := loadOrCreateCert(*data)
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
 	}
 	if err := checkSecretKey(*data); err != nil {
+		return err
+	}
+	if err := checkDataFolders(*data); err != nil {
 		return err
 	}
 	c := &Controller{
@@ -331,6 +335,9 @@ func runController(args []string) error {
 		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
 		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
 		resumeWake: make(chan struct{}, 1),
+	}
+	for _, n := range keyNotes {
+		c.noteRecovered(n)
 	}
 	c.mcpTestBuild()
 	checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
@@ -364,6 +371,7 @@ func runController(args []string) error {
 	c.loadGroups()
 	c.loadTemplates()
 	c.loadSavedCatalog()
+	c.loadLazyLists()
 	c.checkSafeMode()
 	c.loadTasks()
 	c.spendLedger() // load spend.json, or start it from the tasks on disk

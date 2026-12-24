@@ -50,11 +50,11 @@ func TestSearchTasksAndChats(t *testing.T) {
 
 func TestSnippetAround(t *testing.T) {
 	long := strings.Repeat("alpha beta ", 30) + "NEEDLE" + strings.Repeat(" gamma delta", 30)
-	s := snippetAround(long, strings.ToLower(long), strings.Index(long, "NEEDLE"), 6)
+	s := snippetAround(long, strings.Index(long, "NEEDLE"), 6)
 	if !strings.HasPrefix(s, "…") || !strings.HasSuffix(s, "…") || !strings.Contains(s, "NEEDLE") || len(s) > 2*searchSnippet+20 {
 		t.Fatalf("snippet %q", s)
 	}
-	if s := snippetAround("short text", "short text", 0, 5); s != "short text" {
+	if s := snippetAround("short text", 0, 5); s != "short text" {
 		t.Fatalf("short %q", s)
 	}
 }

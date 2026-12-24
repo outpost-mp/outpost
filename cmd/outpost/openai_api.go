@@ -10,7 +10,6 @@ package main
 // task work.
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,11 +21,13 @@ import (
 var apiWait = 2 * time.Minute
 
 func (c *Controller) openAIRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/models", c.apiCORS(c.authAPI(c.handleV1Models)))
-	mux.HandleFunc("GET /v1/models/{id...}", c.apiCORS(c.authAPI(c.handleV1Model)))
-	mux.HandleFunc("POST /v1/chat/completions", c.apiCORS(c.authAPI(c.handleV1Chat)))
-	mux.HandleFunc("POST /v1/responses", c.apiCORS(c.authAPI(c.handleV1Responses))) // openai_responses.go
-	mux.HandleFunc("POST /v1/embeddings", c.apiCORS(c.authAPI(c.handleV1Embeddings)))
+	for _, pre := range []string{"", "/ollama"} { // Ollama has the OpenAI API at the same address, and its apps use both
+		mux.HandleFunc("GET "+pre+"/v1/models", c.apiCORS(c.authAPI(c.handleV1Models)))
+		mux.HandleFunc("GET "+pre+"/v1/models/{id...}", c.apiCORS(c.authAPI(c.handleV1Model)))
+		mux.HandleFunc("POST "+pre+"/v1/chat/completions", c.apiCORS(c.authAPI(c.handleV1Chat)))
+		mux.HandleFunc("POST "+pre+"/v1/responses", c.apiCORS(c.authAPI(c.handleV1Responses))) // openai_responses.go
+		mux.HandleFunc("POST "+pre+"/v1/embeddings", c.apiCORS(c.authAPI(c.handleV1Embeddings)))
+	}
 	mux.HandleFunc("OPTIONS /v1/", c.apiCORS(func(w http.ResponseWriter, r *http.Request) {}))
 	c.openAIImageRoutes(mux)
 	c.anthropicRoutes(mux)
@@ -35,7 +36,21 @@ func (c *Controller) openAIRoutes(mux *http.ServeMux) {
 
 // oaiError writes an error in the OpenAI shape.
 func oaiError(w http.ResponseWriter, status int, typ, msg string) {
-	writeJSON(w, status, map[string]any{"error": map[string]any{"message": advised(msg), "type": typ, "code": nil}})
+	writeJSON(w, status, map[string]any{"error": oaiErr(typ, nil, msg)})
+}
+
+// oaiErr is the error object itself. The official libraries hand code to the app, which acts on some of them
+// (context_length_exceeded, model_not_found); nil when there is none.
+func oaiErr(typ string, code any, msg string) map[string]any {
+	return map[string]any{"message": advised(msg), "type": typ, "param": nil, "code": code}
+}
+
+// oaiModelErr is the error for a request whose model could not be had (apiAcquire).
+func oaiModelErr(status int, err error) map[string]any {
+	if status == http.StatusNotFound {
+		return oaiErr("invalid_request_error", "model_not_found", err.Error())
+	}
+	return oaiErr("server_error", nil, err.Error())
 }
 
 // authAPI accepts a signed-in browser session or any API token, including chat-only ones.
@@ -59,7 +74,7 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if !ok {
-			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → Security and tokens)")
+			apiAuthError(w, r)
 			return
 		}
 		c.withUser(r, who) // whose turn it is when nodes are busy (fairline.go)
@@ -68,18 +83,18 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
+	if forAnthropic(r) {
+		c.handleAnthropicModels(w, r)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"object": "list", "data": c.v1Models()})
+}
+
+// v1Models is every model the OpenAI APIs take: chat, embedding and picture models.
+func (c *Controller) v1Models() []map[string]any {
 	var data []map[string]any
 	now := time.Now().Unix()
-	// context_length is the largest context a node serves the model with, so tools such as `outpost launch` can
-	// warn when it is too small for them. For "auto" it is the smallest one loaded: any of those nodes may answer.
-	// Other clients ignore the extra field.
-	ctx := map[string]int{}
-	for _, m := range c.loadedModels() {
-		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
-		if m.Ctx > 0 && (ctx["auto"] == 0 || m.Ctx < ctx["auto"]) {
-			ctx["auto"] = m.Ctx
-		}
-	}
+	ctx := c.apiContexts() // context_length: tools such as `outpost launch` read it, other clients ignore the extra field
 	// "loaded" says whether a node has the model ready now; a request naming one that is not loads it first.
 	for _, m := range c.apiModels() {
 		e := map[string]any{"id": m.ID, "object": "model", "created": now, "owned_by": "outpost"}
@@ -102,19 +117,36 @@ func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 			data = append(data, map[string]any{"id": imageCatalog[i].ID, "object": "model", "created": now, "owned_by": "outpost", "capabilities": []string{"image"}})
 		}
 	}
-	writeJSON(w, 200, map[string]any{"object": "list", "data": data})
+	return data
+}
+
+// apiContexts is the largest context a node serves each loaded model with, so a client can warn when it is too small.
+// For "auto" it is the smallest one loaded: any of those nodes may answer.
+func (c *Controller) apiContexts() map[string]int {
+	ctx := map[string]int{}
+	for _, m := range c.loadedModels() {
+		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
+		if m.Ctx > 0 && (ctx["auto"] == 0 || m.Ctx < ctx["auto"]) {
+			ctx["auto"] = m.Ctx
+		}
+	}
+	return ctx
 }
 
 // handleV1Model answers GET /v1/models/{id} (some clients probe a model before using it).
 func (c *Controller) handleV1Model(w http.ResponseWriter, r *http.Request) {
+	if forAnthropic(r) {
+		c.handleAnthropicModel(w, r)
+		return
+	}
 	id := r.PathValue("id")
-	for _, m := range c.apiModels() {
-		if m.ID == id {
-			writeJSON(w, 200, map[string]any{"id": id, "object": "model", "created": time.Now().Unix(), "owned_by": "outpost"})
+	for _, m := range c.v1Models() {
+		if m["id"] == id {
+			writeJSON(w, 200, m)
 			return
 		}
 	}
-	oaiError(w, 404, "invalid_request_error", "no ready node has "+id+" loaded, and Outpost cannot load it from the library")
+	writeJSON(w, 404, map[string]any{"error": oaiModelErr(404, errors.New("no ready node has "+id+" loaded, and Outpost cannot load it from the library"))})
 }
 
 // v1Message accepts content as a string or as a list of parts (text only;
@@ -151,6 +183,7 @@ type v1Request struct {
 	StreamOptions  struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
+	ReasoningEffort    string `json:"reasoning_effort"`     // "none": answer without thinking
 	PreviousResponseID string `json:"previous_response_id"` // continue an earlier answer (openai_state.go)
 	Store              *bool  `json:"store"`                // false: do not keep this answer for continuing
 }
@@ -206,7 +239,7 @@ func (req *v1Request) spec() (InferenceSpec, error) {
 	spec.Params.TopP, spec.Params.Seed = req.TopP, req.Seed
 	spec.Params.TopK, spec.Params.MinP = req.TopK, req.MinP
 	spec.Params.PresencePenalty, spec.Params.FrequencyPenalty = req.PresencePenalty, req.FrequencyPenalty
-	if req.ChatTemplateKwargs.EnableThinking != nil && !*req.ChatTemplateKwargs.EnableThinking {
+	if req.ReasoningEffort == "none" || (req.ChatTemplateKwargs.EnableThinking != nil && !*req.ChatTemplateKwargs.EnableThinking) {
 		spec.Params.NoThink = true // a thinking model answers without thinking (builds that ignore it just think)
 	}
 	if len(req.Tools) > 0 && string(req.ToolChoice) != "null" {
@@ -267,159 +300,106 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
 		}
 	}
-	model := strings.TrimSpace(req.Model)
-	if model == "outpost" {
-		model = "auto"
-	}
-	want := model
-	if want == "auto" || want == "" {
-		want = ""
-	}
-	if err := c.ensureModelReady(r.Context(), want, c.apiMayRemove(r)); err != nil {
-		if r.Context().Err() == nil {
-			oaiError(w, loadErrCode(err), "server_error", err.Error())
+	id := "chatcmpl-" + randHex(12)
+	created := time.Now().Unix()
+	model := firstNonEmpty(strings.TrimSpace(req.Model), "auto")
+	hold := newAPIHold(w, r)
+	var st *apiStream
+	send := func(choices []any, extra string, v any) {
+		m := map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": choices}
+		if extra != "" {
+			m[extra] = v
 		}
-		return
+		b, _ := json.Marshal(m)
+		st.printf("data: %s\n\n", b)
 	}
-	node, err := c.acquireAPINode(r.Context(), want)
-	if err != nil {
+	chunk := func(delta map[string]any) {
+		send([]any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}}, "", nil)
+		st.flush()
+	}
+	if req.Stream {
+		st = hold.streamed("text/event-stream")
+		st.fill = func() { st.printf(": still working\n\n") } // a comment: clients skip it
+		st.open = func() { chunk(map[string]any{"role": "assistant", "content": ""}) }
+	}
+	fail := func(status int, e map[string]any) {
 		if r.Context().Err() != nil {
 			return
 		}
-		code := 503
-		if strings.Contains(err.Error(), "no ready node has") {
-			code = 404
+		if st == nil || !st.ready {
+			writeJSON(hold, status, map[string]any{"error": e})
+			return
 		}
-		oaiError(w, code, "server_error", err.Error())
+		b, _ := json.Marshal(map[string]any{"error": e})
+		st.printf("data: %s\n\ndata: [DONE]\n\n", b)
+		st.flush()
+	}
+	var run *apiRun
+	var code int
+	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r)) })
+	if err != nil {
+		fail(code, oaiModelErr(code, err))
 		return
 	}
-	defer c.releaseNode(node)
-	ctxTok := c.nodeCtx(node)
-	if spec.Params.MaxTokens <= 0 || spec.Params.MaxTokens > ctxTok {
-		spec.Params.MaxTokens = min(4096, ctxTok/2)
+	defer run.release()
+	model = run.model
+	usage := func(out *InferenceOutput) map[string]any {
+		return map[string]any{"prompt_tokens": out.PromptTokens, "completion_tokens": out.OutputTokens, "total_tokens": out.PromptTokens + out.OutputTokens,
+			"prompt_tokens_details": map[string]int{"cached_tokens": out.CachedTokens}}
 	}
-	id := "chatcmpl-" + randHex(12)
-	created := time.Now().Unix()
+	finishOf := func(out *InferenceOutput) string {
+		finish := firstNonEmpty(out.FinishReason, "stop")
+		if len(out.ToolCalls) > 0 && finish != "length" { // cut at the limit: the last call may be unfinished, and the client must know
+			finish = "tool_calls"
+		}
+		return finish
+	}
 	if !req.Stream {
-		out, err := c.runInferenceJob(r.Context(), node, spec, "API: chat", chatTimeout)
+		var out *InferenceOutput
+		hold.during(func() { out, err = c.apiInfer(r.Context(), run, spec, "API: chat", nil) })
 		if err != nil {
-			if r.Context().Err() == nil {
-				oaiError(w, 502, "server_error", err.Error())
-			}
+			f := apiFaultOf(err)
+			fail(f.status, f.openAI())
 			return
 		}
 		msg := map[string]any{"role": "assistant", "content": out.Text}
-		finish := firstNonEmpty(out.FinishReason, "stop")
+		if out.Reasoning != "" {
+			msg["reasoning_content"] = out.Reasoning
+		}
 		if len(out.ToolCalls) > 0 {
 			msg["tool_calls"] = out.ToolCalls
-			finish = "tool_calls"
+			if out.Text == "" {
+				msg["content"] = nil // as OpenAI does: apps test for it
+			}
 		}
 		keep(out, id)
-		writeJSON(w, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": out.Model, "timings": v1Timings(out),
-			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}},
-			"usage": map[string]any{"prompt_tokens": out.PromptTokens, "completion_tokens": out.OutputTokens, "total_tokens": out.PromptTokens + out.OutputTokens,
-				"prompt_tokens_details": map[string]int{"cached_tokens": out.CachedTokens}}})
+		writeJSON(hold, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": firstNonEmpty(out.Model, run.model), "timings": v1Timings(out),
+			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishOf(out)}}, "usage": usage(out)})
 		return
 	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		oaiError(w, 500, "server_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
+	out, err := c.apiInfer(r.Context(), run, spec, "API: chat", &apiSink{
+		delta: func(text string, reason bool) {
+			if reason {
+				chunk(map[string]any{"reasoning_content": text})
+			} else {
+				chunk(map[string]any{"content": text})
+			}
+		},
+		tool:  func(d *ToolDelta, first bool) { chunk(map[string]any{"tool_calls": []any{toolDeltaChunk(d, first)}}) },
+		quiet: st.quiet,
+	})
+	if err != nil {
+		f := apiFaultOf(err)
+		fail(f.status, f.openAI())
 		return
 	}
-	// The node's streamed text arrives through the live hub under a key of its own.
-	key := "api_" + id
-	live := taskLive.begin(key, "", "API", c.nodeLabel(node), false)
-	_, ch, cancel := taskLive.subscribe(key)
-	defer cancel()
-	type result struct {
-		out *InferenceOutput
-		err error
+	keep(out, id)
+	send([]any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finishOf(out)}}, "timings", v1Timings(out))
+	if req.StreamOptions.IncludeUsage {
+		send([]any{}, "usage", usage(out))
 	}
-	done := make(chan result, 1)
-	ctx, stop := context.WithCancel(r.Context())
-	defer stop()
-	spec.StreamTools = len(spec.Tools) > 0
-	go func() {
-		out, err := c.runInferenceJobLive(ctx, node, spec, "API: chat", chatTimeout, live)
-		live.End()
-		done <- result{out, err}
-	}()
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	modelName := firstNonEmpty(model, "auto")
-	c.mu.Lock()
-	if hb := c.lastHB[node]; hb != nil && hb.LoadedModel != "" {
-		modelName = hb.LoadedModel
-	}
-	c.mu.Unlock()
-	chunk := func(delta map[string]any, finish any) {
-		b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": modelName,
-			"choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
-		fmt.Fprintf(w, "data: %s\n\n", b)
-	}
-	chunk(map[string]any{"role": "assistant", "content": ""}, nil)
-	fl.Flush()
-	streamedTools := map[int]bool{} // tool-call indexes already announced to the client
-	forward := func(ev liveEvent) {
-		if ev.T == "tool" && ev.Tool != nil {
-			chunk(map[string]any{"tool_calls": []any{toolDeltaChunk(ev.Tool, !streamedTools[ev.Tool.Index])}}, nil)
-			streamedTools[ev.Tool.Index] = true
-			return
-		}
-		if ev.T != "delta" || ev.Text == "" {
-			return
-		}
-		if ev.Reason {
-			chunk(map[string]any{"reasoning_content": ev.Text}, nil)
-		} else {
-			chunk(map[string]any{"content": ev.Text}, nil)
-		}
-	}
-	for {
-		select {
-		case ev, ok := <-ch:
-			if !ok {
-				ch = nil
-				continue
-			}
-			forward(ev)
-			fl.Flush()
-		case res := <-done:
-			// Text still queued in the hub went out before the call ended.
-			for n := len(ch); ch != nil && n > 0; n-- {
-				forward(<-ch)
-			}
-			if res.err != nil {
-				if r.Context().Err() == nil {
-					b, _ := json.Marshal(map[string]any{"error": map[string]any{"message": res.err.Error(), "type": "server_error"}})
-					fmt.Fprintf(w, "data: %s\n\n", b)
-					fmt.Fprint(w, "data: [DONE]\n\n")
-					fl.Flush()
-				}
-				return
-			}
-			finish := firstNonEmpty(res.out.FinishReason, "stop")
-			if len(res.out.ToolCalls) > 0 {
-				if len(streamedTools) == 0 { // an older node: the calls only come with the final output
-					calls := make([]map[string]any, len(res.out.ToolCalls))
-					for i, tc := range res.out.ToolCalls {
-						calls[i] = map[string]any{"index": i, "id": tc.ID, "type": "function", "function": tc.Function}
-					}
-					chunk(map[string]any{"tool_calls": calls}, nil)
-				}
-				finish = "tool_calls"
-			}
-			keep(res.out, id)
-			b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": modelName,
-				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, "timings": v1Timings(res.out)})
-			fmt.Fprintf(w, "data: %s\n\n", b)
-			fmt.Fprint(w, "data: [DONE]\n\n")
-			fl.Flush()
-			return
-		case <-r.Context().Done():
-			return
-		}
-	}
+	st.printf("data: [DONE]\n\n")
+	st.flush()
 }
 
 // toolDeltaChunk is one entry of a streamed delta's tool_calls list. The first fragment of a call

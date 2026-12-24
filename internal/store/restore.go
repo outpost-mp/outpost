@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,16 @@ import (
 // the old copies went ("" when there was nothing to move aside). check, when set, runs on the unpacked backup
 // before anything in dir is touched; an error from it stops the restore and leaves dir exactly as it was.
 func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string) error) (int, string, error) {
+	return restoreStaged(r, dir, pass, check, false)
+}
+
+// RestoreStagedPartial does the same with a damaged backup, for as many files as can be read. The error is then a
+// *DamagedBackup, with everything before the damage in place.
+func RestoreStagedPartial(r io.Reader, dir, pass string, check func(stage string) error) (int, string, error) {
+	return restoreStaged(r, dir, pass, check, true)
+}
+
+func restoreStaged(r io.Reader, dir, pass string, check func(stage string) error, partial bool) (int, string, error) {
 	stamp := time.Now().Format("20060102-150405")
 	stage := filepath.Join(dir, ".restore-"+stamp)
 	if err := os.MkdirAll(stage, 0o700); err != nil {
@@ -24,7 +35,8 @@ func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string
 	}
 	defer os.RemoveAll(stage)
 	n, err := RestoreBackup(r, stage, pass)
-	if err != nil {
+	var damaged *DamagedBackup
+	if err != nil && (!partial || n == 0 || !errors.As(err, &damaged)) {
 		return 0, "", err
 	}
 	if check != nil {
@@ -32,6 +44,11 @@ func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string
 			return 0, "", err
 		}
 	}
+	// On the disk before the old state is moved away: a power cut right after a restore must not leave empty files.
+	if err := SyncTree(stage); err != nil {
+		return 0, "", err
+	}
+	defer SyncDir(dir)
 	aside := filepath.Join(dir, ".before-restore-"+stamp)
 	moved := false
 	move := func(from, toName string) error {
@@ -91,10 +108,10 @@ func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string
 			return n, kept(), fmt.Errorf("putting %s in place: %w", e.Name(), err)
 		}
 	}
-	if !moved {
-		aside = ""
+	if damaged != nil {
+		return n, kept(), damaged
 	}
-	return n, aside, nil
+	return n, kept(), nil
 }
 
 // mergeInto moves the files under src into dst, keeping what dst holds besides. rel is dst's path below the data

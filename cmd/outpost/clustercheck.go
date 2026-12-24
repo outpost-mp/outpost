@@ -290,7 +290,7 @@ func shortErr(err error) string {
 		s = s[i+2:]
 	}
 	if len(s) > 60 {
-		s = s[:57] + "..."
+		s = clipBytes(s, 57) + "..."
 	}
 	return s
 }

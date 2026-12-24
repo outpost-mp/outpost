@@ -250,7 +250,7 @@ func (t *Task) saveLocked() {
 	}
 	// Its own folder is made again when it is missing (a project task made before #665 never got one). A deleted task
 	// never gets here (t.deleted, under t.mu, which the delete takes before it removes the folder), so that is safe.
-	_ = keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, store.Kept{Backup: true, Folder: true})
+	_ = keepFile("task "+t.ID, filepath.Join(t.dir, "task.json"), b, 0o600, keepInFolder)
 }
 
 // retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so

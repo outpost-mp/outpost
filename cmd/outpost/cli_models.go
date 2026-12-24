@@ -148,7 +148,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 			sort.Strings(l)
 			where = strings.Join(l, ", ")
 		}
-		fmt.Fprintf(out, "%-44s %-12s %-9s %-10s %s\n", cliClip(m.Name, 44), status, cliSize(uint64(max(m.BytesTotal, 0))), modelKind(m), where)
+		fmt.Fprintf(out, "%s %-12s %-9s %-10s %s\n", cliCol(m.Name, 44), status, cliSize(uint64(max(m.BytesTotal, 0))), modelKind(m), where)
 	}
 	return cliOK
 }

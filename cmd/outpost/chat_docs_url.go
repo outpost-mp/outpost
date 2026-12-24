@@ -78,7 +78,7 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 	case docKind(path.Base(final.Path)) != "" && !strings.HasPrefix(ct, "text/html"):
 		return path.Base(final.Path), body, nil // docx, xlsx, pptx, odt, rtf, epub, zip, csv by name
 	case ct == "" || strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "xml"):
-		text := string(body)
+		text := pageText(body, resp.Header.Get("Content-Type"))
 		name := base
 		page := false
 		if strings.Contains(ct, "html") || (ct == "" && strings.Contains(text[:min(len(text), 512)], "<html")) {

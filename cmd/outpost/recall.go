@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 )
 
 const (
@@ -215,13 +214,13 @@ func chatOutsideLocked(ch *Chat) bool {
 func recallWords(q string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len([]rune(w)) < 3 || seen[w] || recallStop[w] {
-			continue
+	splitWords(q, func(w textWord) {
+		if seen[w.text] || recallStop[w.text] || w.piece && tellsNothing(w.text) || !w.piece && len([]rune(w.text)) < 3 {
+			return
 		}
-		seen[w] = true
-		out = append(out, w)
-	}
+		seen[w.text] = true
+		out = append(out, w.text)
+	})
 	return out
 }
 
@@ -241,7 +240,7 @@ type recallHit struct {
 // recallSnippet is a short piece of text around the first of the words it holds (the sidebar search's cut,
 // tasks_search.go), or its start when it holds none.
 func recallSnippet(text string, words []string) string {
-	low := strings.ToLower(text)
+	low := foldText(text)
 	at, n := -1, 0
 	for _, w := range words {
 		if i := strings.Index(low, w); i >= 0 && (at < 0 || i < at) {
@@ -251,7 +250,7 @@ func recallSnippet(text string, words []string) string {
 	if at < 0 {
 		return firstLine(strings.Join(strings.Fields(text), " "), recallSnippetLen)
 	}
-	return snippetAround(text, low, at, n)
+	return snippetAround(text, at, n)
 }
 
 func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query string, days, want int) string {
@@ -300,7 +299,7 @@ func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query strin
 		if list {
 			h.snippet = recallSnippet(firstUserText(ch.Messages), nil)
 		} else {
-			lowTitle := strings.ToLower(ch.Title)
+			lowTitle := foldText(ch.Title)
 			best := 0
 			for _, w := range words {
 				if strings.Contains(lowTitle, w) {
@@ -311,7 +310,7 @@ func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query strin
 				if m.Text == "" {
 					continue
 				}
-				low, n := strings.ToLower(m.Text), 0
+				low, n := foldText(m.Text), 0
 				for _, w := range words {
 					if strings.Contains(low, w) {
 						n++

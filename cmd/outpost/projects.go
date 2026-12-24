@@ -116,15 +116,24 @@ func (c *Controller) loadProjects() {
 	for _, e := range entries {
 		dir := filepath.Join(c.projectsDir(), e.Name())
 		p := &Project{}
-		usedBak, err := readWithBackup(filepath.Join(dir, "project.json"), func(b []byte) error { *p = Project{}; return json.Unmarshal(b, p) })
-		if err != nil || p.ID != e.Name() {
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				c.noteRecovered("project " + e.Name() + ": project.json could not be read (" + err.Error() + ")")
-			}
+		if !e.IsDir() || beingRemoved(e.Name()) {
 			continue
 		}
-		if usedBak {
-			c.noteRecovered("project " + p.Name + ": project.json was damaged; loaded the previous copy")
+		file := filepath.Join(dir, "project.json")
+		err := c.loadItem(func() string { return "project " + p.Name }, file, func(b []byte) error { *p = Project{}; return json.Unmarshal(b, p) })
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			// Its files, tasks and chats are all still there, and without a project nobody could get at them.
+			p = &Project{Schema: projectSchema, ID: e.Name(), Name: "Recovered project " + e.Name()[max(0, len(e.Name())-4):], Created: time.Now()}
+			if fi, err := os.Stat(file); err == nil {
+				p.Created = fi.ModTime()
+			}
+			c.noteLost("project "+e.Name(), file, err, "It is listed as \""+p.Name+"\" with its files, tasks and chats, and with default settings; only the admin sees it until it is shared again.")
+			p.dir = dir
+			if err := p.save(); err != nil {
+				log.Printf("project %s: %v", p.ID, explainErr(err))
+			}
+		} else if err != nil || p.ID != e.Name() {
+			continue
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
 		store.FinishSwap(p.repoDir())
@@ -768,10 +777,10 @@ func (c *Controller) handleDownloadProject(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	name := slug(p.Name)
+	name := titleFileName(p.Name)
 	if name == "" {
 		name = p.ID
 	}
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.zip"`)
+	setDownload(w, name+".zip")
 	http.ServeFile(w, r, zp)
 }

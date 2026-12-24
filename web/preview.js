@@ -12,7 +12,7 @@ let pvTab = 'preview';
 let pvSeq = 0;
 
 function pvSlug(s, fallback) {
-  const v = String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const t = String(s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-').replace(/^-+|-+$/g, ''), v = cut(t, 40, '');
   return v || fallback;
 }
 

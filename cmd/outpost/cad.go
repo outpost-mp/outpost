@@ -116,24 +116,12 @@ func (c *Controller) cadDir() string { return filepath.Join(c.dataDir, "cad") }
 func (c *Controller) loadCad() {
 	s := &cadStore{recs: map[string]*CadRec{}, cancels: map[string]context.CancelFunc{}}
 	c.cad = s
-	entries, _ := os.ReadDir(c.cadDir())
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(c.cadDir(), e.Name(), "meta.json"))
-		if err != nil {
-			continue
-		}
-		var rec CadRec
-		if json.Unmarshal(b, &rec) != nil || rec.ID != e.Name() {
-			continue
-		}
+	loadItems(c, "3D model", c.cadDir(), "meta.json", func(r *CadRec) string { return r.ID }, func(_ string, rec *CadRec) {
 		if rec.busy() {
 			rec.Status, rec.Stage, rec.Error = "failed", "", "interrupted by a controller restart; ask again to continue"
 		}
-		s.recs[rec.ID] = &rec
-	}
+		s.recs[rec.ID] = rec
+	})
 }
 
 // saveCadLocked writes meta.json; the caller holds c.cad.mu.
@@ -1020,11 +1008,11 @@ func (c *Controller) handleCadFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("download") == "1" {
-		base := slug(rec.Title)
+		base := titleFileName(rec.Title)
 		if base == "" {
 			base = "model"
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="`+base+filepath.Ext(name)+`"`)
+		setDownload(w, base+filepath.Ext(name))
 	}
 	w.Write(b)
 }

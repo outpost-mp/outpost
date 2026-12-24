@@ -7,11 +7,9 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -47,18 +45,8 @@ func (c *Controller) loadGroups() {
 	c.groupMu.Lock()
 	defer c.groupMu.Unlock()
 	c.groups = []Group{}
-	usedBak, err := readWithBackup(c.groupsFile(), func(b []byte) error {
-		var g []Group
-		if err := json.Unmarshal(b, &g); err != nil {
-			return err
-		}
-		c.groups = g
-		return nil
-	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		c.noteRecovered("sidebar groups: groups.json could not be read (" + err.Error() + ")")
-	} else if usedBak {
-		c.noteRecovered("sidebar groups: groups.json was damaged; loaded the previous copy")
+	if c.loadList("sidebar groups", c.groupsFile(), "", decodeInto(&c.groups)) != nil || c.groups == nil {
+		c.groups = []Group{}
 	}
 }
 
