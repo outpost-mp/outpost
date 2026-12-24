@@ -402,7 +402,7 @@ class Walker:
             if v:
                 await asyncio.sleep(r.choice([0.3, 1.2, 2.6]))
                 s = await self.js("() => __rb.typedStill()")
-                if s and not s["moved"] and s["now"] != s["was"] and (s["now"] or "").strip() != s["was"].strip():
+                if s and not s["moved"] and s["now"] != s["was"] and s["was"].strip() not in (s["now"] or ""):  # more text is late typing
                     await self.find("typing lost", f"{p['kind']} held {s['was'][:30]!r}, later {str(s['now'])[:30]!r}")
         elif act == "draft":  # what is written to a chat is still there after another page and after a reload
             box = pg.locator("#chat-text")

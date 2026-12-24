@@ -93,6 +93,17 @@ async def main():
         await pg.locator("#sc-list .sc-main", has_text="Robot saved " + NAME).click()
         t = await pg.locator("#sc-list .sc-detail").first.inner_text()
         assert "undefined" not in t and "Peer review" in t, t
+        async def slow(r):
+            await asyncio.sleep(1.5)
+            try: await r.continue_()
+            except Exception: pass
+        await pg.route("**/api/chats?project=*", slow)
+        await go(pg, f"#/projects/{proj}", "#chat-text"); await pg.fill("#chat-text", "typed before the chat was known")
+        await pg.evaluate("() => { location.hash = '#/chat'; }"); await pg.wait_for_timeout(600)
+        assert await pg.input_value("#chat-text") == "", "a project's text went along to another chat"
+        await pg.go_back(); await pg.wait_for_timeout(2500)
+        assert await pg.input_value("#chat-text") == "typed before the chat was known", "text typed while a project opens is gone after leaving it"
+        await pg.fill("#chat-text", ""); await pg.unroute("**/api/chats?project=*", slow)
         await go(pg, "#/chat", "#chat-text"); await pg.evaluate("() => { chatCur = null; openModal('modal-chat-export'); }")
         await pg.click("#exp-md"); await pg.wait_for_timeout(300)
         assert "nothing to export" in await pg.locator("#toast").inner_text() and not await pg.locator("#modal-chat-export").is_visible(), "export of no chat"

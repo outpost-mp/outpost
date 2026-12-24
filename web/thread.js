@@ -1057,12 +1057,14 @@ $('fb-edit').onclick = () => fbEditing(true);
 $('fb-preview').onclick = () => { closeModal('modal-files'); pvFile(fbPath, fbText); };
 $('fb-cancel').onclick = () => { fbEditing(false); $('fb-edit').classList.remove('hidden'); };
 $('fb-save').onclick = async () => {
-  const content = $('fb-editor').value;
+  const content = $('fb-editor').value, id = curTask(), path = fbPath;
   if (content === fbText) { $('fb-cancel').click(); return; }
   try {
-    await post(`/api/tasks/${curTask()}/file`, { path: fbPath, content });
+    await post(`/api/tasks/${id}/file`, { path, content });
     toast('Saved as your edit; Changes and Undo work on it');
-    await loadRounds(); viewFile(fbPath); pollTask();
+    await loadRounds();
+    if (curTask() === id && fbPath === path && !$('modal-files').classList.contains('hidden')) viewFile(path); // not if the person went on meanwhile
+    pollTask();
   } catch (e) { toast(e.message); }
 };
 $('fb-editor').addEventListener('keydown', (e) => {

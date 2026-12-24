@@ -60,7 +60,7 @@ addEventListener('storage', (e) => {
 // two tabs never fight over one. Attachments are not kept.
 const BoxKeep = (() => {
   const KEY = 'outpost.chatBox' + (EMBED ? '.pane' : ''), MAX = 200000, KEEP = 20;
-  let at = null, off = false, timer = 0, whose = ''; // at: the chat whose text is in the box; null before one is open
+  let at = null, parked = null, off = false, timer = 0, whose = ''; // at: the chat whose text is in the box; null before one is open
   let all = (() => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null') || {}; } catch (e) { return {}; } })(); // {who, boxes: {chat: {v, send}}}
   if (!all.boxes) all = { boxes: {} };
   whose = all.who || '';
@@ -71,10 +71,11 @@ const BoxKeep = (() => {
   }
   function save() {
     clearTimeout(timer);
-    if (off || at === null) return;
+    const to = at === null ? parked : at;
+    if (off || to === null) return;
     const v = box().value;
-    delete all.boxes[at]; // and in again at the end: the oldest go first
-    if (v.trim() && v.length <= MAX) all.boxes[at] = { v, send: box()._send || null };
+    delete all.boxes[to]; // and in again at the end: the oldest go first
+    if (v.trim() && v.length <= MAX) all.boxes[to] = { v, send: box()._send || null };
     Object.keys(all.boxes).slice(0, -KEEP).forEach((k) => { delete all.boxes[k]; });
     write();
   }
@@ -82,19 +83,26 @@ const BoxKeep = (() => {
   function open() {
     const to = where();
     if (at === to) return;
-    const early = at === null ? box().value : ''; // typed before the chat was open
-    save(); at = to;
+    const mine = at === null && (parked === null || parked === chatProject + '/?');
+    const early = mine ? box().value : ''; // typed before the chat was open
+    if (mine && parked !== null) delete all.boxes[parked]; else save(); // parked for another project: it stays with that one
+    at = to; parked = null;
     let k = all.boxes[to];
     if (early.trim()) k = { v: k ? k.v.trimEnd() + '\n\n' + early : early, send: null };
     box().value = k ? k.v : ''; box()._send = k ? k.send : null;
     box().style.height = '';
     if (k) { box().style.height = 'auto'; box().style.height = Math.min(box().scrollHeight, innerHeight * 0.4) + 'px'; }
+    if (early.trim()) save();
   }
   // take gives the text in the box and forgets it here, for a chat that is going away.
   function take() { const v = box().value.trim(); box().value = ''; save(); return v; }
   function move(to) { save(); if (at !== null && all.boxes[at]) { all.boxes[to] = all.boxes[at]; delete all.boxes[at]; } at = to; write(); }
   // park empties the box while it is not known yet which chat comes next; what is typed meanwhile goes to that chat.
-  function park() { save(); at = null; box().value = ''; box()._send = null; }
+  function park(project) {
+    save(); at = null; parked = project + '/?';
+    const k = all.boxes[parked]; // typed here before, and left again before the chat was known
+    box().value = k ? k.v : ''; box()._send = null;
+  }
   // sent: a message of a chat that is not open any more has gone out.
   function sent(chat, text) {
     const k = all.boxes[chat];
