@@ -87,21 +87,18 @@ func TestARiskyCommandWaitsForAYes(t *testing.T) {
 	r, a := agentRig(t, nil)
 	r.task.ProjectID = "p1"
 	r.c.projects = map[string]*Project{"p1": {ID: "p1", AgentCommands: "ask_risky"}}
-	if len(commandRisks("rm -rf build")) == 0 {
-		t.Skip("not a risky command any more")
-	}
 	for _, yes := range []bool{false, true} {
 		answer := map[bool]string{true: runOptionYes, false: runOptionNo}[yes]
 		ran := len(r.cmds)
 		done := make(chan string, 1)
-		go func() { done <- a.do("run", map[string]any{"command": "rm -rf build"}) }()
+		go func() { done <- a.do("run", map[string]any{"command": "sudo ls build"}) }()
 		var id string
 		for deadline := time.Now().Add(5 * time.Second); id == "" && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 			r.task.mu.Lock()
 			for _, m := range r.task.Messages {
 				if m.Pending {
 					id = m.ID
-					if !strings.Contains(m.Text, "rm -rf build") || !slices.Equal(m.Questions[0].Options, []string{runOptionYes, runOptionNo}) {
+					if !strings.Contains(m.Text, "sudo ls build") || !slices.Equal(m.Questions[0].Options, []string{runOptionYes, runOptionNo}) {
 						t.Errorf("%+v", m)
 					}
 				}
