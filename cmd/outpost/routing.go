@@ -576,7 +576,7 @@ func (c *Controller) benchmarkNode(ctx context.Context, id string) {
 		if n := c.nodes[id]; n != nil {
 			n.Benching = false
 			n.BenchFail = &BenchFail{Model: model, Error: msg, At: time.Now()}
-			c.saveNodesLocked()
+			c.saveNodesSoonLocked()
 		}
 		c.mu.Unlock()
 	}
@@ -604,7 +604,7 @@ func (c *Controller) benchmarkNode(ctx context.Context, id string) {
 	c.mu.Lock()
 	if n := c.nodes[id]; n != nil {
 		n.Bench, n.BenchFail, n.Benching = b, nil, false
-		c.saveNodesLocked()
+		c.saveNodesSoonLocked() // every node may be measured at the same time
 	}
 	c.mu.Unlock()
 }

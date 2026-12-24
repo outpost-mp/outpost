@@ -7,7 +7,7 @@
 #   BIN=/path/outpost python3 testing/idle_use.py   # another build (made with -tags e2e), to compare
 #   ONLY=node,page200 python3 testing/idle_use.py   # some of the clusters
 #
-# When a limit is passed, look for what now happens on a timer, or for something in the pushed state that changes by
+# A limit counts as passed when two measurements in a row are over it. Then look for what now happens on a timer, or for something in the pushed state that changes by
 # itself (every page gets each change). Raise a limit only for something that is worth it on every machine all day.
 # Linux only (it reads /proc). It does not see what a graphics driver, a real model server or Windows and macOS add.
 import http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, tarfile, hashlib, threading, time, urllib.request, zlib
@@ -15,7 +15,7 @@ import http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempf
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTLE, SECS, PORT, PW = float(os.environ.get("SETTLE", 30)), float(os.environ.get("SECS", 40)), int(os.environ.get("IDLE_PORT", 18520)), "idle-use-password"
 CTX = ssl._create_unverified_context()  # the clusters' own self-signed certificates
-WORK = tempfile.mkdtemp(prefix="outpost-idle-")
+WORK = tempfile.mkdtemp(prefix="outpost-idle-", dir="/var/tmp")  # /tmp may be in memory, where writes are not counted
 BIN, SIM = os.environ.get("BIN") or WORK + "/outpost", WORK + "/sim"
 
 # cluster: (its make-up, limits of the controller, limits of the node, limits of the page)
@@ -117,12 +117,13 @@ class Cluster:
             while d := r.read1(65536):
                 self.got[0] += len(d); self.got[1] += unzip.decompress(d).count(b"event: state\n")
             raise OSError("it ended")
-        except (OSError, ValueError) as e:
+        except Exception as e:
             self.error = self.error or AssertionError(f"the page's stream: {e}")
 
 
 def usage(pid):
     cpu = wakes = 0
+    with open(f"/proc/{pid}/schedstat") as f: assert f.read().split()[0] != "0", "this kernel does not count processor time"
     for t in os.listdir(f"/proc/{pid}/task"):
         try:
             with open(f"/proc/{pid}/task/{t}/schedstat") as f: cpu += int(f.read().split()[0]) / 1e6
@@ -144,6 +145,31 @@ def stop_leftovers():
             pass  # it has ended
 
 
+def measure(clusters):
+    """One look at all clusters. Returns what is over its limit."""
+    over = {}
+
+    def check(who, values, limits):
+        print(f"{who:20}" + "".join(f"{k} {v:.4g} (limit {limits[k]})".ljust(30) for k, v in values.items()))
+        over.update({(who, k): f"{who}: {k} is {v:.4g}, limit {limits[k]}" for k, v in values.items() if v > limits[k]})
+    watched = [(c, tag) for c in clusters for tag in ("controller", "node") if tag in c.procs]
+    before, sent, t0 = [usage(c.procs[tag].pid) for c, tag in watched], [list(c.got) for c in clusters], time.time()
+    time.sleep(SECS)
+    after, took = [usage(c.procs[tag].pid) for c, tag in watched], time.time() - t0
+    print(f"idle for {took:.0f} s; cpu in ms, wakes, disk and bytes per second")
+    for (c, tag), a, b in zip(watched, before, after):
+        assert b["cpu"] > a["cpu"] and b["wakes"] > a["wakes"] and (tag == "node" or a["disk"]), f"{c.name} {tag}: nothing was counted: {a} {b}"
+        check(f"{c.name} {tag}", {k: b[k] if k == "mb" else (b[k] - a[k]) / took for k in b}, CLUSTERS[c.name][1 if tag == "controller" else 2])
+    for c, a in zip(clusters, sent):
+        assert not c.error, f"{c.name}: {c.error}"
+        online = sum(bool(n.get("online")) for n in c.call("GET", "/api/state")["nodes"])
+        assert online == c.nodes + c.sim, f"{c.name}: {online} nodes online"
+        if c.page:
+            assert c.got[1] > a[1], f"{c.name}: the page got nothing"
+            check(f"{c.name} page", {"bytes": (c.got[0] - a[0]) / took, "pushes": (c.got[1] - a[1]) / took}, CLUSTERS[c.name][3])
+    return over
+
+
 def main():
     only = os.environ.get("ONLY")
     names = only.split(",") if only else list(CLUSTERS)
@@ -157,21 +183,10 @@ def main():
         for t in ups: t.join()
         for c in clusters: assert not c.error, f"{c.name}: {c.error}"
         time.sleep(SETTLE)
-        watched = [(c, tag) for c in clusters for tag in ("controller", "node") if tag in c.procs]
-        before, sent, t0 = [usage(c.procs[tag].pid) for c, tag in watched], [list(c.got) for c in clusters], time.time()
-        time.sleep(SECS)
-        after, took = [usage(c.procs[tag].pid) for c, tag in watched], time.time() - t0
-
-        def check(who, values, limits):
-            print(f"{who:20}" + "".join(f"{k} {v:.4g} (limit {limits[k]})".ljust(30) for k, v in values.items()))
-            failed.extend(f"{who}: {k} is {v:.4g}, limit {limits[k]}" for k, v in values.items() if v > limits[k])
-        print(f"idle for {took:.0f} s; cpu in ms, wakes, disk and bytes per second")
-        for (c, tag), a, b in zip(watched, before, after):
-            check(f"{c.name} {tag}", {k: b[k] if k == "mb" else (b[k] - a[k]) / took for k in b}, CLUSTERS[c.name][1 if tag == "controller" else 2])
-        for c, a in zip(clusters, sent):
-            assert not c.error, f"{c.name}: {c.error}"
-            if c.page:
-                check(f"{c.name} page", {"bytes": (c.got[0] - a[0]) / took, "pushes": (c.got[1] - a[1]) / took}, CLUSTERS[c.name][3])
+        if over := measure(clusters):
+            print("over a limit: measuring once more, in case the machine was busy")
+            again = measure(clusters)
+            failed = [again[k] for k in over if k in again]
     finally:
         procs = [p for c in clusters for p in reversed(c.procs.values())]
         for p in procs: p.terminate()

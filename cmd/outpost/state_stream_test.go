@@ -207,6 +207,30 @@ func TestQuietTabWaits(t *testing.T) {
 	}
 }
 
+// While nothing changes, a tab in the background is looked after every stateQuietEvery, not at every push.
+func TestQuietTabWaitsAlsoWhenNothingChanges(t *testing.T) {
+	oldPush, oldQuiet := statePushEvery, stateQuietEvery
+	statePushEvery, stateQuietEvery = 5*time.Millisecond, 50*time.Millisecond
+	defer func() { statePushEvery, stateQuietEvery = oldPush, oldQuiet }()
+	c := fuzzNodeController(t)
+	c.nodes = map[string]*NodeRec{}
+	s := &stateSub{user: &User{ID: adminID, Role: roleAdmin}, patch: true, quiet: true}
+	ch, end := c.stateHub.subscribeAs(c, s)
+	defer end()
+	takePayload(t, ch)
+	first := s.lookedAt
+	for i := 0; i < 400; i++ {
+		time.Sleep(5 * time.Millisecond)
+		c.stateHub.mu.Lock()
+		at := s.lookedAt
+		c.stateHub.mu.Unlock()
+		if at.After(first) {
+			return
+		}
+	}
+	t.Fatal("the tab stays due once its time has come, so the state is built again at every push")
+}
+
 // The model list a page already has is not sent again, whatever a compressing proxy did to its tag.
 func TestAnswerIsNotSentTwice(t *testing.T) {
 	ask := func(tag string, v any) *httptest.ResponseRecorder {

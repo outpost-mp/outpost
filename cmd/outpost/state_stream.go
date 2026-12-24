@@ -52,7 +52,7 @@ type stateSub struct {
 	user         *User
 	patch, quiet bool
 	sent         *stateParts
-	sentAt       time.Time
+	lookedAt     time.Time // when it was last given what is new, or there was nothing new
 }
 
 // stateLists are the parts sent only when they changed, in payload order.
@@ -244,7 +244,7 @@ func (h *stateHub) subscribeAs(c *Controller, s *stateSub) (chan []byte, func())
 	}
 	h.last[u.ID] = last
 	// The tab starts from what it is sent here; later payloads are diffed against it.
-	s.sent, s.sentAt = last, time.Now()
+	s.sent, s.lookedAt = last, time.Now()
 	h.subs[ch] = s
 	ch <- last.payload(nil, s.patch)
 	h.mu.Unlock()
@@ -271,7 +271,7 @@ func (h *stateHub) currentLocked(user string) *stateParts {
 
 // due reports whether this tab may be sent something now.
 func (s *stateSub) due(now time.Time, notifySeq int) bool {
-	return !s.quiet || s.sent.notifyLast != notifySeq || now.Sub(s.sentAt) >= stateQuietEvery
+	return !s.quiet || s.sent.notifyLast != notifySeq || now.Sub(s.lookedAt) >= stateQuietEvery
 }
 
 // closeAll ends every tab's stream. A stream never ends by itself, so on shutdown each open tab would
@@ -329,12 +329,16 @@ func (h *stateHub) run(c *Controller, every time.Duration) {
 				continue
 			}
 			p := parts[s.user.ID]
-			if p == nil || !s.due(now, seq) || p.equal(s.sent) {
+			if p == nil || !s.due(now, seq) {
+				continue
+			}
+			if p.equal(s.sent) {
+				s.lookedAt = now
 				continue
 			}
 			select {
 			case ch <- p.payload(s.sent, s.patch):
-				s.sent, s.sentAt = p, now
+				s.sent, s.lookedAt = p, now
 			default: // a slow tab gets the next one, with whatever it missed
 			}
 		}

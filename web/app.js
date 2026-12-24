@@ -396,6 +396,7 @@ function tabSetQuiet(on) {
   const waits = [...tabWaits]; tabWaits.clear(); waits.forEach((f) => f());
 }
 document.addEventListener('visibilitychange', tabShown);
+window.addEventListener('pageshow', tabShown); window.addEventListener('focus', tabShown); // should a browser leave that one out
 function statePoll() { if (!tabQuiet || ++pollSkip % 5 === 0) refresh(); }
 // pollLater is setTimeout for asking again for something that is only drawn here: in the background it waits for the tab to come back.
 function pollLater(f, ms) { return setTimeout(() => { if (tabQuiet) tabWaits.add(f); else f(); }, ms); }
@@ -655,7 +656,7 @@ function renderRecovered() {
 }
 $('recovered-banner').addEventListener('click', async (e) => {
   if (e.target.id !== 'recovered-dismiss') return;
-  await post('/api/recovered/dismiss').catch(() => {});
+  try { await post('/api/recovered/dismiss'); } catch (x) { return; }
   if (state) state.recovered = [];
   renderRecovered(); renderDiskWarning();
 });
