@@ -170,7 +170,8 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 	// core.symlinks=false: git writes a link in the repository as a small plain file holding the link's
 	// target, as it does on file systems without links. A link in a cloned repository could point at any
 	// file or folder of the controller, and everything that reads or copies the repository would follow it.
-	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}, {"core.symlinks", "false"}}
+	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}, {"core.symlinks", "false"},
+		{"core.fsync", "all"}, {"core.fsyncMethod", "batch"}} // also what git leaves to the system by default, such as the index: a power cut must not leave a repository git refuses. In a batch, thousands of new files cost one flush instead of one each
 	if token != "" {
 		if user == "" {
 			user = "x-access-token"

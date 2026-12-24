@@ -125,7 +125,7 @@ Linux can still be broken on Windows or macOS), side by side. It waits up to 15 
 a model loaded (after a status report from the restarted node says its model is loaded again, so a model still reloading is not mistaken for a failure) and an `echo` command if commands are on. A paused node takes no work, so it is a first node only when no other node of its system can be, and then it passes by coming back on the new version (its two checks are skipped). Only
 when every first node has passed are the other nodes updated. If a first node does not come back, or fails its check, it is rolled
 back to its previous version (the ones that passed stay updated), the rest are left alone, automatic install skips that version from then on,
-and an *Update failed* notification says why. A line above the table shows how far it got.
+and an *Update failed* notification says why. The other nodes get exactly the build that was tested: when a newer one arrives meanwhile, they are left as they are and the line says so; press Update again to test that one first. A line above the table shows how far it got.
 
 ### Suggested models between releases
 
@@ -363,6 +363,11 @@ never half of each. `settings.json`, `nodes.json`, `project.json`, `task.json` a
 previous save as `.bak`. If a file is damaged at start-up, the previous save is loaded instead; a task that cannot be read
 at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
 until you dismiss it.
+A new password, sign-in, API token, share link or node setting is answered only once it is on the disk, so what the web UI
+says is saved survives a crash or a power cut one moment later, and a token you revoked stays revoked. Uploads, models and
+programs are flushed before they get their final name. This relies on the disk telling the truth about flushing, which some
+cheap USB sticks and network shares do not. Leftovers of a save that was cut off are deleted at the next start. If Outpost was cut off in the middle of a deletion,
+start the same version once more before you go back to an older one, which would show the deleted item again.
 A damaged list of connectors is kept as `connectors.json.bad`. While that file is there, the nodes keep every connector
 program they have installed: repair it and put it back as `connectors.json`, or delete it, then restart the controller.
 

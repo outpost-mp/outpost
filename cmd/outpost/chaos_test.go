@@ -286,3 +286,19 @@ func TestReconnectedNodeNotReadyUntilItsHeartbeat(t *testing.T) {
 		t.Error("changed the old heartbeat in place")
 	}
 }
+
+// The program behind the stream may be one the node's owner attached, so its numbers are not trusted.
+func TestToolCallWithANonsenseIndex(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := `data: {"choices":[{"delta":{"tool_calls":[{"index":-1,"function":{"name":"a"}}]}}]}` + "\n\n" +
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":2000000000,"function":{"name":"b"}}]}}]}` + "\n\n" +
+		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"c"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+	out, err := readChatStream(ctx, ctx, cancel, strings.NewReader(body), chatStreamOpts{model: "m", start: time.Now()}, func(bool, string) {}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.ToolCalls) != 1 || out.ToolCalls[0].Function.Name != "c" {
+		t.Fatalf("%+v", out.ToolCalls)
+	}
+}

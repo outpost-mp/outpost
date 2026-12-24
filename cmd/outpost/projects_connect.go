@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"outpost/internal/store"
 )
 
 // handleConnectGit attaches a git repository to a project that was made as a plain folder.
@@ -71,13 +73,7 @@ func (c *Controller) handleConnectGit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	old := filepath.Join(tmp.dir, "old")
-	if err := os.Rename(p.repoDir(), old); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
-	}
-	if err := os.Rename(tmp.repoDir(), p.repoDir()); err != nil {
-		_ = os.Rename(old, p.repoDir()) // put the original back
+	if err := store.SwapDir(tmp.repoDir(), p.repoDir()); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

@@ -249,7 +249,7 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 		return "", fmt.Errorf("new binary failed its self-check (output %q, err %v)", strings.TrimSpace(string(out)), err)
 	}
 	dst := filepath.Join(agentDir, agentBinaryName(version))
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := renameSynced(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return "", err
 	}
@@ -272,6 +272,12 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	// On disk before the caller renames it into place: after a power cut a program that was renamed but not
+	// written is an empty file under the right name, and the service cannot start from it.
+	if err := out.Sync(); err != nil {
 		out.Close()
 		return err
 	}
@@ -431,7 +437,7 @@ func copyIntoAgentDir(src, agentDir, name string) {
 		os.Remove(tmp)
 		return
 	}
-	if err := os.Rename(tmp, filepath.Join(agentDir, name)); err != nil {
+	if err := renameSynced(tmp, filepath.Join(agentDir, name)); err != nil {
 		os.Remove(tmp)
 	}
 }

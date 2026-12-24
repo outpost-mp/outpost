@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -344,7 +345,7 @@ func (c *Controller) loadTasks() {
 	c.tasks = map[string]*Task{}
 	entries, _ := os.ReadDir(c.tasksDir())
 	for _, e := range entries {
-		if !e.IsDir() || e.Name() == damagedDir {
+		if !e.IsDir() || e.Name() == damagedDir || beingRemoved(e.Name()) {
 			continue
 		}
 		dir := filepath.Join(c.tasksDir(), e.Name())
@@ -359,6 +360,15 @@ func (c *Controller) loadTasks() {
 			}
 			return nil
 		})
+		if errors.Is(err, os.ErrNotExist) {
+			// Neither task.json nor its copy was ever there, or both are gone already: the controller was cut off while
+			// it made this task, before it told anybody about it, or while it deleted one. Nothing was lost, so there
+			// is nothing to warn about; what lies in the folder is kept all the same.
+			if dst, merr := c.quarantineTask(dir, e.Name()); merr == nil {
+				log.Printf("task %s was being made or deleted when the controller was cut off; what was left of it is in %s", e.Name(), dst)
+			}
+			continue
+		}
 		if err != nil {
 			// Never drop a task silently: move it aside and say so.
 			if dst, merr := c.quarantineTask(dir, e.Name()); merr == nil {
@@ -372,6 +382,7 @@ func (c *Controller) loadTasks() {
 			c.noteRecovered(fmt.Sprintf("Task %q: task.json was damaged; loaded the previous save, so the last few events may be missing.", firstNonEmpty(t.Title, t.ID)))
 		}
 		t.dir = dir
+		store.FinishSwap(t.artifactsDir())
 		if p := c.projects[t.ProjectID]; p != nil {
 			t.repo = p.repoDir()
 		} else {

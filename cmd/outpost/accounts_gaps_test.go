@@ -990,3 +990,47 @@ func TestAuditLogKeepsRecentAndRolls(t *testing.T) {
 		t.Error("wrote audit.log into the working folder")
 	}
 }
+
+// slowPw takes long enough to check that something can happen meanwhile.
+func slowPw(pw string) adminRecord {
+	r := adminRecord{Algo: "pbkdf2-sha256", Iter: 1500000, Salt: "s"}
+	r.Hash = hashPassword(pw, r.Salt, r.Iter)
+	return r
+}
+
+func TestOldPasswordStopsWorkingAtOnce(t *testing.T) {
+	g := newAccountsRig(t)
+	bea := g.c.users[1]
+	bea.Pw = slowPw("beas password")
+	signIn := func(pw string, meanwhile func()) *User {
+		got := make(chan *User)
+		go func() { got <- g.c.authenticate("Bea", pw) }()
+		time.Sleep(50 * time.Millisecond)
+		g.c.mu.Lock()
+		meanwhile()
+		g.c.mu.Unlock()
+		return <-got
+	}
+	if signIn("beas password", func() { bea.Pw = quickPw("a new password") }) != nil {
+		t.Error("the old password signed in after it was changed")
+	}
+	bea.Pw = slowPw("beas password")
+	if signIn("beas password", func() { bea.Pw = quickPw("beas password") }) == nil { // as when an old hash is upgraded
+		t.Error("the right password was refused")
+	}
+}
+
+// Checking a password is slow on purpose, so a made-up link must be refused before that.
+func TestMadeUpInviteLinkCostsLittle(t *testing.T) {
+	g := newAccountsRig(t)
+	start := time.Now()
+	hashPassword("long enough", "s", pbkdf2Iter)
+	hash := time.Since(start)
+	start = time.Now()
+	if w := g.call("POST", "/api/invite/0123", `{"password":"long enough"}`, ""); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	if took := time.Since(start); took > hash/2 {
+		t.Errorf("a made-up link took %s, a password check %s", took, hash)
+	}
+}

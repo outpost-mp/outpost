@@ -272,7 +272,7 @@ func copyChatImage(from, to string) {
 		return
 	}
 	if os.MkdirAll(filepath.Dir(to), 0o700) == nil {
-		os.WriteFile(to, b, 0o600)
+		_ = writeFileAtomic(to, b, 0o600)
 	}
 }
 

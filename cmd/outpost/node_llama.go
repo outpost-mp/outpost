@@ -112,7 +112,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		// Everything arrived earlier but the rename did not happen (the node was stopped just then).
 		// Asking for the rest would get "416 Range Not Satisfiable", so finish here.
 		if wantSHA == "" || strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
-			return os.Rename(part, dst)
+			return renameSynced(part, dst)
 		}
 		os.Remove(part) // whole but wrong: fetch it again from the start
 		h.Reset()
@@ -204,7 +204,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		os.Remove(part)
 		return errors.New("the copy is damaged (its SHA-256 differs) and was not kept: try again")
 	}
-	return os.Rename(part, dst)
+	return renameSynced(part, dst)
 }
 
 // ---------- llama-server supervision ----------
@@ -1098,6 +1098,9 @@ type promptProgress struct {
 	TimeMs    int64 `json:"time_ms"`
 }
 
+// maxToolCalls bounds the tool calls of one answer.
+const maxToolCalls = 128
+
 // maxThinkKeep caps how much thinking text is kept with an answer.
 const maxThinkKeep = 64 << 10
 
@@ -1421,6 +1424,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				emit(false, *c.Delta.Content)
 			}
 			for _, tc := range c.Delta.ToolCalls { // arrives in pieces, keyed by index
+				if tc.Index < 0 || tc.Index >= maxToolCalls {
+					continue // the server may be any program the node's owner attached: its number must not end this one
+				}
 				if tool != nil {
 					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
 				}

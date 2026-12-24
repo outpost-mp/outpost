@@ -79,5 +79,6 @@ func (c *Controller) disablePooling() {
 		}
 		_ = t.conn.send("rpc.stop", struct{}{})
 	}
+	c.nodesSavedNow()
 	log.Printf("pooling disabled: all pools dissolved")
 }

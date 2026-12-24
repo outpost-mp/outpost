@@ -374,7 +374,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.pipelines[id] = p
 	oldPool := n.Pool
 	n.LoadPrefs = &ml
-	n.Pool = append([]string(nil), req.Pool...)
+	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
 	for _, h := range req.Pool {
 		if hn := c.nodes[h]; hn != nil {
 			hn.LoadPrefs = nil // a helper lends memory instead of running its own model
@@ -393,6 +393,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err)})
 		}
 	}()
+	c.nodesSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -423,7 +424,14 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()
 	pool := append([]string(nil), n.Pool...)
+	if len(pool) > 0 && !n.PoolDue {
+		n.PoolDue = true
+		c.saveNodesSoonLocked()
+	}
 	c.mu.Unlock()
+	if len(pool) > 0 {
+		defer func() { c.poolLoaded(id, pool, err) }()
+	}
 	build := ""
 	if len(pool) > 0 {
 		var err error
@@ -651,6 +659,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	waitPipeline(p, 5*time.Second) // the setup may be mid-send: our stop must come after its last message
 	c.releaseHelpers(pool, nil)
+	c.nodesSavedNow()
 	c.sendToNode(w, id, "model.unload", struct{}{})
 }
 

@@ -189,7 +189,7 @@ func writeUpload(dst string, in io.Reader) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("a file of that name is in the way of its folder")
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".upload-*")
+	tmp, err := createTemp(filepath.Dir(dst), ".upload-*")
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func writeUpload(dst string, in io.Reader) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), dst)
+		err = renameSynced(tmp.Name(), dst)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
@@ -319,7 +319,9 @@ func removeUnder(root, rel string) (int, error) {
 		if os.Remove(d) != nil {
 			break
 		}
+		fp = d
 	}
+	syncDir(filepath.Dir(fp)) // or a power cut brings it back
 	return n, nil
 }
 
