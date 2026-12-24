@@ -8,5 +8,6 @@ One controller and three nodes ran for a simulated year without a restart, used 
 
 - **Every lost node connection stayed open.** When a node dropped out, the controller noticed but never closed its side: one open socket and about 20 KB for each, until the restart. A node on shaky Wi-Fi that drops 30 times a day would have left some 11,000 sockets and 200 MB after a year. `handleNodeWS` closes it now.
 - **One command that runs for days kept every later one in memory**, each with up to 1 MB of output, because clean-up of the job list stopped at the oldest one still running. It skips that one now.
+- **File counts of deleted projects and task folders** were never dropped (small: one line each). They are now.
 
 Tests: `testing/year_drill.py`, with a build by `testing/year_build.py` in which the whole program's time runs up to 5,000 times faster.

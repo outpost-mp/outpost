@@ -19,3 +19,18 @@ func TestFinishedJobsGoWhileAnOldOneRuns(t *testing.T) {
 		t.Fatal("the running job or the newest one was dropped")
 	}
 }
+
+// The file counts of folders that are no longer asked about are dropped.
+func TestOldFileCountsGo(t *testing.T) {
+	repoCounts.mu.Lock()
+	for i := range 500 {
+		repoCounts.m[fmt.Sprint("gone", i)] = repoCount{}
+	}
+	repoCounts.mu.Unlock()
+	countRepoFiles(t.TempDir())
+	repoCounts.mu.Lock()
+	defer repoCounts.mu.Unlock()
+	if _, ok := repoCounts.m["gone0"]; ok || len(repoCounts.m) > 200 {
+		t.Fatalf("%d counts kept", len(repoCounts.m))
+	}
+}
