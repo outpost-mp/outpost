@@ -334,6 +334,34 @@ class SoakJudging(unittest.TestCase):
         self.assertIn("run 9", lab_soak.others_waiting([job(7, "in_progress"), job(9, "queued")], "7"))
         self.assertEqual(lab_soak.others_waiting([job(9, "queued", "lab-windows")], "7"), "")
 
+    def test_next_break(self):
+        self.assertEqual(lab_soak.next_break("", {"nodes": [{}]}, 3), ("node-rollback", 4))
+        self.assertEqual(lab_soak.next_break("", None, 4), ("ctl-rollback", 5))
+        self.assertEqual(lab_soak.next_break("", {"nodes": [{"update_to": "1.2.0"}]}, 3), ("update", 3))
+        self.assertEqual(lab_soak.next_break("", {"controller_update_to": "1.2.0"}, 3), ("update", 3))
+        self.assertEqual(lab_soak.next_break("unload", {"controller_update_to": "1.2.0"}, 3), ("unload", 4))
+
+    def test_node_rollback_waits_without_new_work(self):
+        """The controller refuses while the node writes answers, so the load must pause (lab2, 2026-12-24)."""
+        with tempfile.TemporaryDirectory() as d:
+            said = []
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: said.append(a)))
+            s.pending, version, quiet = os.path.join(d, "p"), ["2.0.0"], []
+
+            def call(method, path, body=None, timeout=30):
+                if path == "/api/state":
+                    return 200, {"nodes": [{"id": "n", "online": True, "hello": {"agent_version": version[0]}}], "releases": [{"version": "2.0.0"}]}
+                if path == "/api/nodes/n/rollback":
+                    quiet.append(s.quiet)
+                    version[0] = "1.0.0"
+                elif path == "/api/nodes/n/update":
+                    version[0] = "2.0.0"
+                return 200, {}
+            s.call = call
+            self.assertTrue(s.switch_node("n", {"hello": {"agent_version": "2.0.0", "rollback_to": "1.0.0"}}))
+            self.assertEqual((quiet, s.quiet, version, s.failures, os.path.exists(s.pending)), ([True], False, ["2.0.0"], [], False))
+            self.assertFalse(s.switch_node("n", {"hello": {"agent_version": "2.0.0"}}))
+
     def test_upgrade_hours(self):
         day = 1_800_000_000 // 86400 * 86400
         self.assertEqual([h for h in range(24) if lab_soak.upgrade_hours(day + h * 3600 + 59)], [6, 7])
