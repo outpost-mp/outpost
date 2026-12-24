@@ -21,6 +21,7 @@ The web UI measured with the processor slowed down 4 and 6 times, on a link of 1
 - **Every redraw asked the browser what is selected**, which makes it lay the page out first, once per panel. It asks only after the selection changed (`selectionIn`).
 - **The message box** measured itself three times for each letter; once is enough while text is only added (`boxFit` in `composer.js`). A message is laid out by itself (`contain: layout`), so typing does not go through all the others.
 - **First load**: the page no longer reads the state twice, and the lists no longer wait for the list of models. The task list is not sent again on a change of page when it is the same.
+- **A switch in Settings could undo itself** (found while checking this work, not a matter of speed): cards that save themselves wait 0.3 s, and when the settings were read again in that moment, because of another save or another tab, the tick was lost. The read now waits until the tick is sent (`autosaves` in `settings.js`).
 
 Rules for new code: move things with `transform`, never with a margin, `left` or a width. What changes many times a second is drawn only where somebody can see it. What greys out a control in a message belongs in `data-idle`, not in the message's HTML. Nothing in a message may stick out over the next one: a menu is added to the page itself, as the right-click menu is.
 

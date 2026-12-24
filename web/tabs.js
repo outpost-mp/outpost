@@ -133,6 +133,7 @@ function revLoad() {
   if (page !== 'settings') return; // the page reads everything when it is opened
   const at = document.activeElement;
   if (at && at.matches('input:not([type=checkbox]):not([type=radio]), textarea, select') && at.closest('section[data-page="settings"]')) { revWaits = true; return; }
+  if (autosaves.size) { revWaits = true; return; } // autosaveCard calls again once the switch is sent
   revWaits = false;
   if (!SaveBar.saving()) loadSettings();
 }
