@@ -29,6 +29,10 @@ func TestMain(m *testing.M) {
 		runFakeLlamaServer(os.Args[1:]) // stands in for llama-server in node_llama_supersede_test.go
 		return
 	}
+	if filepath.Base(os.Args[0]) == "sd-server" {
+		runFakeSDServer(os.Args[1:]) // stands in for sd-server in node_sd_gaps_test.go
+		return
+	}
 	switch filepath.Base(os.Args[0]) { // stand-ins for uv and vllm in node_vllm_test.go
 	case "uv":
 		runFakeUV(os.Args[1:])

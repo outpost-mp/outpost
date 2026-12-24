@@ -819,7 +819,7 @@ func (c *Controller) handleListCad(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(list, func(i, j int) bool { return list[i].Created.After(list[j].Created) })
 	note := ""
 	if len(render) == 0 {
-		note = noOpenSCADNote
+		note = c.noOpenSCADFor(me)
 	}
 	writeJSON(w, 200, map[string]any{"models": list, "model_nodes": nodes, "render_nodes": render, "note": note})
 }
@@ -920,7 +920,7 @@ func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {
 	c.cad.mu.Lock()
 	if rec.busy() {
 		c.cad.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model is still being downloaded, copied or checked: try again when that has finished"})
+		writeJSON(w, 409, map[string]string{"error": "this 3D model is still being worked on: wait for it to finish, or stop it"})
 		return
 	}
 	rec.Asks = append(rec.Asks, CadTurn{Text: strings.TrimSpace(req.Text), At: time.Now()})
@@ -949,7 +949,7 @@ func (c *Controller) handleCadParams(w http.ResponseWriter, r *http.Request) {
 	c.cad.mu.Lock()
 	if rec.busy() {
 		c.cad.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model is still being downloaded, copied or checked: try again when that has finished"})
+		writeJSON(w, 409, map[string]string{"error": "this 3D model is still being worked on: wait for it to finish, or stop it"})
 		return
 	}
 	defs, err := cadOverrides(rec.Params, req.Values)
