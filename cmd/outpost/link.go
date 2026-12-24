@@ -500,8 +500,8 @@ func (c *Controller) openBoxLocked(node string, h *Hello) (got int64) {
 
 // hearLocked counts part of a big message on a slow link as a sign of life: the heartbeats wait behind it.
 func (c *Controller) hearLocked(node string, nc *nodeConn) {
-	if at := nc.link.heard(&nc.mu); at.After(c.lastSeen[node]) {
-		c.lastSeen[node] = at
+	if at := nc.link.heard(&nc.mu); at.After(c.peekLiveLocked(node).lastSeen) {
+		c.liveLocked(node).lastSeen = at
 	}
 }
 
@@ -566,7 +566,7 @@ func (c *Controller) runOfLocked(node string) string {
 func (c *Controller) nodeConnSoon(ctx context.Context, node string) (*nodeConn, error) {
 	for {
 		c.mu.Lock()
-		nc, run, seen := c.conns[node], c.runOfLocked(node), c.lastSeen[node]
+		nc, run, seen := c.conns[node], c.runOfLocked(node), c.peekLiveLocked(node).lastSeen
 		behind := nc != nil && nc.behind
 		c.mu.Unlock()
 		if nc != nil && !behind {

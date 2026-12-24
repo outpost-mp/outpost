@@ -259,8 +259,8 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if hb := c.lastHB["n1"]; hb.InferenceRdy || hb.LoadedModel != "m" {
 		t.Errorf("heartbeat from before it went away: %+v", hb)
 	}
-	if time.Since(c.lastSeen["n1"]) > time.Minute || n.LastSeenAt == nil || !strings.HasPrefix(n.LastAddr, "127.0.0.1:") {
-		t.Errorf("last seen %v, saved %v, from %q", c.lastSeen["n1"], n.LastSeenAt, n.LastAddr)
+	if time.Since(c.peekLiveLocked("n1").lastSeen) > time.Minute || n.LastSeenAt == nil || !strings.HasPrefix(n.LastAddr, "127.0.0.1:") {
+		t.Errorf("last seen %v, saved %v, from %q", c.peekLiveLocked("n1").lastSeen, n.LastSeenAt, n.LastAddr)
 	}
 	if u := c.peekLiveLocked("n1").update; u.State != "done" || u.Version != Version {
 		t.Errorf("update: %+v", u)
@@ -298,8 +298,8 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	g.eventually("disconnected", g.hasEvent("n1", "disconnected", "lost"))
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conns["n1"] != nil || !n.LastSeenAt.Equal(c.lastSeen["n1"]) {
-		t.Errorf("after the disconnect: connected %v, last seen saved as %v, was %v", c.conns["n1"] != nil, n.LastSeenAt, c.lastSeen["n1"])
+	if c.conns["n1"] != nil || !n.LastSeenAt.Equal(c.peekLiveLocked("n1").lastSeen) {
+		t.Errorf("after the disconnect: connected %v, last seen saved as %v, was %v", c.conns["n1"] != nil, n.LastSeenAt, c.peekLiveLocked("n1").lastSeen)
 	}
 }
 
@@ -356,7 +356,7 @@ func TestReconnectReformsPools(t *testing.T) {
 			pool(c)
 			c.nodes["n2"].Hello = &Hello{RunID: id}
 			if seen {
-				c.lastSeen["n2"] = time.Now()
+				c.liveLocked("n2").lastSeen = time.Now()
 			}
 		}
 	}
@@ -635,12 +635,12 @@ func TestStatusMessages(t *testing.T) {
 	raw := func(typ, body string, ts time.Time) {
 		c.handleNodeMessage("n", &Envelope{Type: typ, Body: json.RawMessage(body), TS: ts})
 	}
-	c.lastSeen["n"] = time.Now().Add(-time.Hour)
+	c.liveLocked("n").lastSeen = time.Now().Add(-time.Hour)
 	raw("node.heartbeat", `{"cpu_pct":12}`, time.Now().Add(90*time.Second))
 	if hb := c.lastHB["n"]; hb == nil || hb.CPUPct != 12 || time.Since(hb.recv) > time.Minute {
 		t.Fatalf("%+v", hb)
 	}
-	if time.Since(c.lastSeen["n"]) > time.Minute {
+	if time.Since(c.peekLiveLocked("n").lastSeen) > time.Minute {
 		t.Error("a message does not count as a sign of life")
 	}
 	if s := c.peekLiveLocked("n").clockSkew; s < 80*time.Second || s > 91*time.Second {
@@ -746,11 +746,11 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	quiet, alive := g.connect("k1", helloNow()), g.connect("k2", helloNow())
 	now := time.Now()
 	c.mu.Lock()
-	c.lastSeen["n1"] = now.Add(-3*heartbeatSeconds*time.Second - time.Millisecond)
-	c.lastSeen["n2"] = now.Add(-3 * heartbeatSeconds * time.Second)
+	c.liveLocked("n1").lastSeen = now.Add(-3*heartbeatSeconds*time.Second - time.Millisecond)
+	c.liveLocked("n2").lastSeen = now.Add(-3 * heartbeatSeconds * time.Second)
 	saved := now.Add(-10 * time.Minute)
 	c.nodes["n1"].LastSeenAt, c.nodes["n2"].LastSeenAt = &saved, &saved
-	c.lastSeen["away60"], c.lastSeen["away61"] = now.Add(-60*time.Second), now.Add(-61*time.Second)
+	c.liveLocked("away60").lastSeen, c.liveLocked("away61").lastSeen = now.Add(-60*time.Second), now.Add(-61*time.Second)
 	c.nodes["away60"], c.nodes["away61"] = &NodeRec{ID: "away60"}, &NodeRec{ID: "away61"}
 	c.jobs = map[string]*JobRec{
 		"on":   {ID: "on", NodeID: "n2", Status: "running"},
@@ -773,7 +773,7 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	if c.conns["n1"] != nil || c.conns["n2"] == nil {
 		t.Errorf("connected: n1 %v, n2 %v", c.conns["n1"] != nil, c.conns["n2"] != nil)
 	}
-	if !c.nodes["n1"].LastSeenAt.Equal(c.lastSeen["n1"]) || !c.nodes["n2"].LastSeenAt.Equal(c.lastSeen["n2"]) {
+	if !c.nodes["n1"].LastSeenAt.Equal(c.peekLiveLocked("n1").lastSeen) || !c.nodes["n2"].LastSeenAt.Equal(c.peekLiveLocked("n2").lastSeen) {
 		t.Error("the time a node was last seen is not saved")
 	}
 	got := map[string]string{}
@@ -792,24 +792,24 @@ func TestLastSeenIsSavedInSteps(t *testing.T) {
 	c := fuzzNodeController(t)
 	n, at := c.nodes["n"], time.Now()
 	c.saveLastSeenLocked("n", 0) // never seen: nothing to save
-	c.lastSeen["ghost"] = at
+	c.liveLocked("ghost").lastSeen = at
 	c.saveLastSeenLocked("ghost", 0) // removed: must not panic
 	if n.LastSeenAt != nil {
 		t.Fatal("saved a time for a node that never connected")
 	}
-	c.lastSeen["n"] = at
+	c.liveLocked("n").lastSeen = at
 	c.saveLastSeenLocked("n", time.Minute)
-	c.lastSeen["n"] = at.Add(59 * time.Second)
+	c.liveLocked("n").lastSeen = at.Add(59 * time.Second)
 	c.saveLastSeenLocked("n", time.Minute)
 	if !n.LastSeenAt.Equal(at) {
 		t.Error("saved again before the step had passed")
 	}
-	c.lastSeen["n"] = at.Add(time.Minute)
+	c.liveLocked("n").lastSeen = at.Add(time.Minute)
 	c.saveLastSeenLocked("n", time.Minute)
 	if !n.LastSeenAt.Equal(at.Add(time.Minute)) {
 		t.Error("not saved after the step had passed")
 	}
-	delete(c.lastSeen, "n")
+	c.peekLiveLocked("n").lastSeen = time.Time{}
 	if got, ok := c.lastSeenOfLocked("n"); !ok || !got.Equal(at.Add(time.Minute)) {
 		t.Errorf("after a restart: %v %v", got, ok)
 	}

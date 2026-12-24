@@ -10,15 +10,15 @@ import (
 func TestLastSeenSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"n1": {ID: "n1"}, "n2": {ID: "n2"}},
-		lastSeen: map[string]time.Time{}, conns: map[string]*nodeConn{}}
+		conns: map[string]*nodeConn{}}
 	seen := time.Now().Add(-time.Hour).Truncate(time.Second)
 
 	c.mu.Lock()
-	c.lastSeen["n1"] = seen
+	c.liveLocked("n1").lastSeen = seen
 	c.saveLastSeenLocked("n1", 0) // what a disconnect does
 	c.mu.Unlock()
 
-	c2 := &Controller{dataDir: dir, nodes: map[string]*NodeRec{}, lastSeen: map[string]time.Time{}}
+	c2 := &Controller{dataDir: dir, nodes: map[string]*NodeRec{}}
 	if err := c2.loadNodes(); err != nil {
 		t.Fatal(err)
 	}
@@ -30,12 +30,12 @@ func TestLastSeenSurvivesRestart(t *testing.T) {
 	if _, ok := c2.lastSeenOfLocked("n2"); ok {
 		t.Fatal("n2 never connected but has a last-seen time")
 	}
-	if len(c2.lastSeen) != 0 {
+	if len(c2.lives) != 0 {
 		t.Fatal("the in-memory map must stay empty so no offline alerts fire at start-up")
 	}
 	// A fresh connection in this run wins over the saved time.
 	now := time.Now()
-	c2.lastSeen["n1"] = now
+	c2.liveLocked("n1").lastSeen = now
 	if got, _ := c2.lastSeenOfLocked("n1"); !got.Equal(now) {
 		t.Fatal("this run's time should win")
 	}
@@ -45,7 +45,7 @@ func TestLastSeenSurvivesRestart(t *testing.T) {
 // node list again for every node in turn, day and night.
 func TestLastSeenTimesAreSavedTogether(t *testing.T) {
 	now := time.Now()
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, lastSeen: map[string]time.Time{}, conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{}}
 	for i := range 10 {
 		id, at := fmt.Sprint("n", i), now.Add(-time.Duration(i)*30*time.Second)
 		c.nodes[id], c.conns[id] = &NodeRec{ID: id, LastSeenAt: &at}, &nodeConn{}
@@ -54,7 +54,7 @@ func TestLastSeenTimesAreSavedTogether(t *testing.T) {
 	for s := 0; s < 3600; s += 5 {
 		at := now.Add(time.Duration(s) * time.Second)
 		for id := range c.conns {
-			c.lastSeen[id] = at
+			c.liveLocked(id).lastSeen = at
 		}
 		c.sweepOnce(at)
 		first := *c.nodes["n0"].LastSeenAt

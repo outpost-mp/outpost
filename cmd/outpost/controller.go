@@ -198,7 +198,6 @@ type Controller struct {
 	lastHB      map[string]*Heartbeat
 	energy      *energyLedger // see energy.go (guarded by mu)
 	captures    captureStore  // call captures (callcapture.go): memory only, admins only, off unless turned on
-	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
 	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
 	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
@@ -329,7 +328,7 @@ func runController(args []string) error {
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
-		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
+		lastHB: map[string]*Heartbeat{},
 		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{},

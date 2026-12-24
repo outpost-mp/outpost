@@ -1,6 +1,6 @@
 ---
 title: One record per node for what the controller knows while it runs
-status: Steps 1 and 2 built; steps 3 and 4 follow; untested on the real cluster
+status: Steps 1, 2 and the first half of 3 built; the rest of 3 and step 4 follow; untested on the real cluster
 size: M
 manual: Nothing to see in the web UI; no behaviour changes. On a cluster, the things to watch after an update are the ones these facts drive: a sleeping node is woken once and not flooded with packets, a node rests after a failed job, a restart asked from the Nodes page shows "restarting", a pool re-forms after a helper reconnects, and a removed node leaves nothing behind (remove a node, add it again, and it starts clean)
 ---
@@ -18,7 +18,7 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   one that nothing keeps, so looking at a node never makes a record. Setting a fact through it would be lost;
   `TestNothingIsSetThroughPeek` fails on the plain forms of that mistake (it reads lines, so it is not proof). A zero time means "never" or "not now"; the clock difference has
   `setSkew` and `skew()` because zero is a real value there.
-- **Step 2: seven more facts.** The update sent to a node and how far it got, the operation it reported last and
+- **Step 2 (PR 925): seven more facts.** The update sent to a node and how far it got, the operation it reported last and
   the final result of each operation, its last tuning run, its charts, its counts of drops and crashes, and which
   of its reports have arrived move into the record (`update`, `op`, `opFinal`, `tune`, `hist`, `why`, `mail`).
   The web UI still gets the operations as one list by node (`opsViewLocked`). A fact that is a pointer is cleared
@@ -27,8 +27,12 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   not change: the record is where the charts live in memory, not part of the file. Checked both ways with the
   code of the last stable version (1.5.16): it reads a file this version wrote, and this version reads a file it
   wrote, with no point lost. `TestNodeHistFileKeepsItsShape` holds the file's shape from now on. The other facts
-  were memory only and still are. Last seen (saved with the node list) moves in step 3 with the same check.
-- **A hidden fault in a test, found by this step.** `TestTypedLoadAsksWhenItDownloadsOrReplaces` started a real
+  were memory only and still are.
+- **Step 3, first half: last seen.** When a node was last heard from in this run moves into the record
+  (`lastSeen`). The copy that survives a restart is `last_seen_at` in `nodes.json`, written as before. Checked
+  both ways with the code of 1.5.16: each reads the node list the other wrote and finds the same time.
+  `TestLastSeenSurvivesRestart` holds the save and load.
+- **A hidden fault in a test, found by step 2.** `TestTypedLoadAsksWhenItDownloadsOrReplaces` started a real
   load in the background on a controller without the list of operations. The load crashed inside the main lock
   and then waited for that lock for ever, so the crash never showed. With the record there is no list to forget,
   the load ran on, and the test's half-made build cache showed. The test now has a whole one and waits for the
@@ -36,7 +40,7 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
 - **Kept as it was on purpose.** A fact can still be set for an id that is not in the node list, as with the maps.
   Refusing that is left to step 4, after every map has moved, so that this step changes no behaviour.
 
-Steps to come: 3) heartbeats, last seen and
+Steps to come: 3) heartbeats and
 connections (the node link, the riskiest); 4) the rest, removal as one delete, and a test that fails on a new map
 keyed by node id.
 

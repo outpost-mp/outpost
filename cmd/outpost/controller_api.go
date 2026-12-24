@@ -624,7 +624,6 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		other.Pool = kept
 	}
 	delete(c.lastHB, id)
-	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored
 	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).
 	c.nt.mu.Lock()

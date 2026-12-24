@@ -323,7 +323,7 @@ func TestCadStopAndRetention(t *testing.T) {
 }
 
 func TestCadNeedsOpenSCAD(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, lastHB: map[string]*Heartbeat{}, conns: map[string]*nodeConn{}, lastSeen: map[string]time.Time{}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, lastHB: map[string]*Heartbeat{}, conns: map[string]*nodeConn{}}
 	c.loadGens()
 	c.loadCad()
 	r := httptest.NewRequest("POST", "/api/cad", strings.NewReader(`{"prompt":"x"}`))

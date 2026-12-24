@@ -113,7 +113,7 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 
 func chatController(t *testing.T) *Controller {
 	c := &Controller{dataDir: t.TempDir(),
-		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}, lastSeen: map[string]time.Time{},
+		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
 		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, reserved: map[string]int{}, pipelines: map[string]*pipeline{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
 		chats: map[string]*Chat{}, models: map[string]*ModelRec{}}

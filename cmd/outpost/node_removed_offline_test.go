@@ -11,17 +11,17 @@ func TestRemovedNodeIsNotReportedOffline(t *testing.T) {
 	c := loadTestController(t)
 	c.mu.Lock()
 	delete(c.conns, "b") // no live connection: handleNodeDelete would close it later
-	c.lastSeen = map[string]time.Time{"b": time.Now()}
+	setLastSeen(c, map[string]time.Time{"b": time.Now()})
 	c.mu.Unlock()
 	deleteNode(t, c, "b")
 	c.mu.Lock()
-	if _, ok := c.lastSeen["b"]; ok {
+	if ok := !c.peekLiveLocked("b").lastSeen.IsZero(); ok {
 		t.Error("the removed node is still in the last-seen list")
 	}
 	// A message that was already on its way from the removed node puts the time back.
-	c.lastSeen["b"] = time.Now()
+	c.liveLocked("b").lastSeen = time.Now()
 	c.sweepOfflineNodes(time.Now().Add(nodeOfflineAfter + time.Minute))
-	_, kept := c.lastSeen["b"]
+	kept := !c.peekLiveLocked("b").lastSeen.IsZero()
 	c.mu.Unlock()
 	if kept {
 		t.Error("the sweep kept a node that has no record")

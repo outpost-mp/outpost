@@ -434,7 +434,7 @@ func TestSweepSeesBytesArriving(t *testing.T) {
 	moving := newMovingConn(nil)
 	c.mu.Lock()
 	c.conns["n"] = &nodeConn{link: moving}
-	c.lastSeen["n"] = now.Add(-5 * time.Minute)
+	c.liveLocked("n").lastSeen = now.Add(-5 * time.Minute)
 	c.mu.Unlock()
 	c.sweepOnce(now)
 	c.mu.Lock()
@@ -445,7 +445,7 @@ func TestSweepSeesBytesArriving(t *testing.T) {
 	}
 	// Its jobs have a minute from the last byte, not from the last whole message.
 	c.mu.Lock()
-	seen := c.lastSeen["n"]
+	seen := c.peekLiveLocked("n").lastSeen
 	c.mu.Unlock()
 	if now.Sub(seen) > time.Second {
 		t.Errorf("last seen %s ago", now.Sub(seen))
@@ -511,7 +511,7 @@ func TestNodeConnSoon(t *testing.T) {
 		c.mu.Lock()
 		delete(c.conns, "n")
 		c.liveLocked("n").mail = &mailBox{run: run}
-		c.lastSeen["n"] = time.Now().Add(-seen)
+		c.liveLocked("n").lastSeen = time.Now().Add(-seen)
 		c.mu.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), 600*time.Millisecond)
 		defer cancel()
