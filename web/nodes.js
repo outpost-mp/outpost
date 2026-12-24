@@ -923,6 +923,7 @@ function specCheckLines(h) {
   const rows = list.slice(0, 3).map((c) => {
     const gain = c.plain_tps > 0 ? Math.round((c.spec_tps / c.plain_tps - 1) * 100) : 0;
     const txt = c.keep ? `${kind(c.type)} drafting on for ${esc(c.model)} (${gain >= 0 ? '+' : ''}${gain}%)`
+      : c.note === 'too slow to check' ? `Too slow here to check ${kind(c.type)} drafting for ${esc(c.model)}`
       : c.note ? `${kind(c.type)} drafting did not start for ${esc(c.model)}` : `${kind(c.type)} drafting not faster for ${esc(c.model)}`;
     return `<div class="sub u15" title="${esc(tip)}">${txt}</div>`;
   });

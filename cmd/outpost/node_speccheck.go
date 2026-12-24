@@ -179,13 +179,16 @@ func (n *Node) savedSpecVerdict(key, build string) *specVerdict {
 	if !ok {
 		return nil
 	}
-	if !v.Keep && v.Note == specNoStart && v.Build != build {
+	if !v.Keep && (v.Note == specNoStart || v.Note == specTooSlow) && v.Build != build {
 		return nil
 	}
 	return &v
 }
 
-const specNoStart = "did not start"
+const (
+	specNoStart = "did not start"
+	specTooSlow = "too slow to check" // no answer within specBenchTimeout: without a verdict every load waited that long again
+)
 
 func (n *Node) saveSpecVerdict(key string, v specVerdict) {
 	n.specMu.Lock()
@@ -206,6 +209,13 @@ func (n *Node) saveSpecVerdict(key string, v specVerdict) {
 		log.Printf("speed check for faster replies: saving the result: %v", explainErr(err))
 	}
 	go n.resendHello()
+}
+
+// noteSpecTooSlow records a check that ended because an answer took longer than specBenchTimeout.
+func (n *Node) noteSpecTooSlow(err error, key, model, typ, build string) {
+	if os.IsTimeout(err) {
+		n.saveSpecVerdict(key, specVerdict{Model: model, Type: typ, Note: specTooSlow, Build: build, At: time.Now()})
+	}
 }
 
 // clearSpecVerdicts forgets every verdict, so the next loads check again.
@@ -287,6 +297,12 @@ func (l *llamaMgr) specBench(epoch int) ([]float64, error) {
 		l.authorize(req)
 		resp, err := client.Do(req)
 		if err != nil {
+			l.mu.Lock()
+			shared := l.busy > 0 || l.served != served
+			l.mu.Unlock()
+			if shared { // it may have waited behind a request: that says nothing about the node
+				return nil, errSpecInconclusive
+			}
 			return nil, err
 		}
 		var r struct {
@@ -319,7 +335,8 @@ func (l *llamaMgr) specBench(epoch int) ([]float64, error) {
 // server, restarts with drafting, times that, keeps the faster one and records the verdict.
 // It returns the load that is now running and its epoch. The error is errSuperseded when the
 // load was replaced, or the failure of a restart. Anything unclear (a request arrived, a timing
-// is missing) leaves the plain load running and records nothing, so the check is tried again.
+// is missing) leaves the plain load running and records nothing, so the check is tried again; a node too slow to
+// finish it in time is recorded.
 func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op string, epoch int, typ, key string) (ModelLoad, int, error) {
 	n := l.n
 	n.opStatus(op, plain.Name, "checking faster replies", 0, 0, "")
@@ -329,6 +346,7 @@ func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op s
 			return plain, epoch, err
 		}
 		log.Printf("load %s: speed check for faster replies skipped: %v", plain.Name, explainErr(err))
+		n.noteSpecTooSlow(err, key, plain.Name, typ, rt.Build)
 		return plain, epoch, nil
 	}
 	// back to the plain load, whatever happened
@@ -359,6 +377,7 @@ func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op s
 			return plain, epoch, err
 		}
 		log.Printf("load %s: speed check for faster replies stopped: %v", plain.Name, explainErr(err))
+		n.noteSpecTooSlow(err, key, plain.Name, typ, rt.Build)
 		return restorePlain(epoch)
 	}
 	v := specVerdict{Model: plain.Name, Type: typ, Keep: specKeep(plainTPS, specTPS), SpecTPS: mean(specTPS), PlainTPS: mean(plainTPS), Build: rt.Build, At: time.Now()}
