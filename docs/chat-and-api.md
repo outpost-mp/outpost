@@ -835,7 +835,7 @@ Many MCP servers have no address: their README tells you to start a program with
 
 **What does not work this way:** programs that need your files, a browser, Docker or a sign-in page, programs that must remember something between runs, packages from anywhere but npm and PyPI, and PyPI packages without a ready-made wheel. Use a [bridge](integrations.md#mcp-servers-that-run-as-a-program) for those. A folder of yours in the setup text, such as `/home/me/Documents`, does not exist for the program: `/tmp` is the only place it can write.
 
-**Tried on 2026-12-24** on one Debian 13 virtual machine: `mcp-server-time`, `@modelcontextprotocol/server-everything` and `@modelcontextprotocol/server-filesystem` (on `/tmp`) were installed, started and called from a chat. **Untested:** other published servers, a call to a real site with a real token, Arm nodes and a real cluster.
+**Tried on 2026-12-24** on one Debian 13 virtual machine: `mcp-server-time`, `@modelcontextprotocol/server-everything` and `@modelcontextprotocol/server-filesystem` (on `/tmp`) were installed, started and called from a chat, also after a restart of the machine; one fetched a file from a listed site. **Untested:** other published servers, a site that needs a token, Arm nodes and a real cluster.
 
 ### SSH servers: running commands on other machines
 
