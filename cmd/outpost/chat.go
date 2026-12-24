@@ -967,7 +967,9 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 }
 
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
-func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) ChatMsg {
+func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) (res ChatMsg) {
+	defer func() { run.endTries(&res) }()
+	ctx = withSearchOnce(ctx)
 	acted, _ := ctx.Value(actedKey{}).(*actedFlag)
 	if acted == nil {
 		acted = &actedFlag{}
@@ -979,6 +981,9 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 	firstErr := "" // why the first node could not finish, when one dropped out
 	partial := ""  // what a node that dropped out had written, for when no other can answer either
 	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			run.newTry()
+		}
 		msg, lost := c.answerChatOnce(ctx, chatID, pref, hist, askMem, run, started, skip)
 		if lost != "" && acted.get() && ctx.Err() == nil {
 			// A second try runs the whole answer again, tools included: the task would be started twice,
@@ -1601,7 +1606,7 @@ func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferF
 		if agent {
 			return ""
 		}
-		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
+		brief, n2 := c.searchBriefOnce(ctx, chatID, hist)
 		note = joinNotes(note, n2)
 		if brief != "" { // web text from a cloud search is in this answer (AT-6)
 			outsideFrom(ctx).set()

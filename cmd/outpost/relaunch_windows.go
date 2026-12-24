@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 // Windows cannot replace a running process, so the first process acts as a
@@ -29,20 +30,30 @@ func launchNewest(agentDir string, args []string) {
 }
 
 func runChildLoop(agentDir string, args []string) {
+	pick := newStartPicker(agentDir)
 	for {
-		path, _ := os.Executable()
-		if c, ok := newestCopy(agentDir); ok {
-			path = c.path
+		c, ok := pick.next()
+		if !ok {
+			log.Printf("launcher: no installed version could be started")
+			os.Exit(1)
 		}
-		log.Printf("launcher: starting %s", path)
-		cmd := exec.Command(path, stripJoin(args)...)
+		log.Printf("launcher: starting %s", c.path)
+		cmd := exec.Command(c.path, stripJoin(args)...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.Env = append(os.Environ(), "OUTPOST_CHILD=1")
-		err := cmd.Run()
+		if err := cmd.Start(); err != nil {
+			log.Printf("launcher: %s could not be started: %v", c.path, explainErr(err))
+			pick.failed(c)
+			time.Sleep(launchRetryWait)
+			continue
+		}
+		pick.started(c)
+		err := cmd.Wait()
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			switch childExitAction(ee.ExitCode()) {
 			case "relaunch":
+				pick.reset()
 				continue
 			case "quit":
 				os.Exit(exitQuit) // quit from the tray icon, or a start the child refused

@@ -90,13 +90,14 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 	if serviceLog != nil {
 		logf = serviceLog
 	}
+	pick := newStartPicker(agentDir)
 	for {
-		path, _ := os.Executable()
-		if c, ok := newestCopy(agentDir); ok {
-			path = c.path
+		c, ok := pick.next()
+		if !ok {
+			log.Printf("service: no installed version could be started; trying them all again")
 		}
-		log.Printf("service: starting %s node", path)
-		cmd := exec.Command(path, "node", "--data", s.data)
+		log.Printf("service: starting %s node", c.path)
+		cmd := exec.Command(c.path, "node", "--data", s.data)
 		cmd.Stdout, cmd.Stderr = logf, logf
 		cmd.Env = append(os.Environ(), "OUTPOST_CHILD=1", "OUTPOST_SERVICE=1", "OUTPOST_LOG_FILE=")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
@@ -104,7 +105,9 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 		if err := cmd.Start(); err != nil {
 			log.Printf("service: the node could not be started: %v", explainErr(err))
 			job.close() // nothing was started in it; without this each failed start kept a handle open
+			pick.failed(c)
 		} else {
+			pick.started(c)
 			job.add(cmd)
 			exited := make(chan error, 1)
 			go func() { exited <- cmd.Wait() }()
@@ -120,6 +123,7 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 					return
 				}
 				if errors.As(err, &ee) && ee.ExitCode() == relaunchExitCode {
+					pick.reset()
 					continue // an update was installed; start the newest copy
 				}
 				log.Printf("service: node exited: %v", explainErr(err))
@@ -128,7 +132,7 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
-		case <-time.After(5 * time.Second):
+		case <-time.After(launchRetryWait):
 		}
 	}
 }

@@ -112,7 +112,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 	}
 	if !rs.TLS {
 		// Plain lending (an open port that checked only the caller's address) is gone: no controller
-		// since 1.0 asks for it. Refused before anything is stopped, so the node's own model stays.
+		// since 1.3 asks for it. Refused before anything is stopped, so the node's own model stays.
 		fail("this controller asked to lend memory without TLS, which this node no longer does: update the controller")
 		return
 	}
