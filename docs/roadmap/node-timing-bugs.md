@@ -47,8 +47,8 @@ outside tests); where the two steps are separate calls, the test calls them in t
   cannot be fetched again. Now only wrong contents or a missing file delete it (`verifyModel` in `node_verify.go`).
 - The whole suite under the race detector showed one data race in the tests themselves: the stand-in for vLLM's
   hardware check was a plain variable that one test set while another test's node read it. It is atomic now.
-- `TestServerComesBackAfterAGoodRun` failed once under the race detector. The node was right: the test looked at
-  "ready" between the end of the process and the node noting it. The test now waits for the node to note it.
+- `TestServerComesBackAfterAGoodRun` failed once under the race detector (looked into here; another PR that merged meanwhile fixed the test the same way). The node was right: the test looked at
+  "ready" between the end of the process and the node noting it.
 
 ## Found and left
 
