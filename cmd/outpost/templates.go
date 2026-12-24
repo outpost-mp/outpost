@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -192,14 +191,8 @@ func (t *Template) nextSlot(now time.Time) time.Time {
 func (c *Controller) templatesPath() string { return filepath.Join(c.dataDir, "templates.json") }
 
 func (c *Controller) loadTemplates() {
-	b, err := os.ReadFile(c.templatesPath())
-	if err != nil {
-		return
-	}
 	var list []*Template
-	if err := json.Unmarshal(b, &list); err != nil {
-		log.Printf("no saved task runs until templates.json is restored from a backup")
-		keepDamaged("saved tasks", c.templatesPath(), b, err)
+	if c.loadList("saved tasks", c.templatesPath(), "No saved task runs until then.", decodeList(&list)) != nil {
 		return
 	}
 	now := time.Now()
@@ -232,7 +225,7 @@ func (c *Controller) loadTemplates() {
 
 func (c *Controller) saveTemplatesLocked() {
 	b, _ := json.MarshalIndent(c.templates, "", "  ")
-	_ = keepFile("the saved tasks", c.templatesPath(), b, 0o600, keepPlain)
+	_ = keepFile("the saved tasks", c.templatesPath(), b, 0o600, keepNoOld)
 }
 
 func (c *Controller) templateLocked(id string) *Template {

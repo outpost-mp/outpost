@@ -2,9 +2,11 @@
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'nodefilter.js'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'app.js'), 'utf8');
+const fold = /^function fold\(s\) \{[\s\S]*?^\}/m.exec(app)[0]; // the page's own: app.js loads first there
 const box = {};
 vm.createContext(box);
-vm.runInContext(src + '\nthis.api = { NODE_FILTER_MIN, NODE_CHIPS, nodeMatches, nodeChipCounts, nodeSorted };', box);
+vm.runInContext(fold + '\n' + src.replace("'use strict';", '') + '\nthis.api = { NODE_FILTER_MIN, NODE_CHIPS, nodeMatches, nodeChipCounts, nodeSorted };', box);
 const A = box.api;
 
 const mk = (name, o = {}) => ({ n: { id: name, name, online: o.online !== false, labels: o.labels || [], update_to: o.update_to || '', hello: { os: o.os || 'linux', arch: 'amd64', cpu: { model: 'Xeon' }, gpus: o.gpu ? [{ name: 'RX 9070 XT' }] : [] } }, f: { worst: o.worst || '', loaded: o.model === undefined ? 'qwen' : o.model, tps: o.tps || 0 } });

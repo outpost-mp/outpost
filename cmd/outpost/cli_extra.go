@@ -314,7 +314,7 @@ func cliProjects(args []string, out, errOut io.Writer) int {
 	}
 	fmt.Fprintf(out, "%-30s %-32s %-16s %s\n", "ID", "NAME", "PLANNER", "TESTS")
 	for _, p := range list {
-		fmt.Fprintf(out, "%-30s %-32s %-16s %s\n", p.ID, cliClip(p.Name, 32), cliClip(firstNonEmpty(p.Planner, "default"), 16), cliClip(firstNonEmpty(p.TestCommand, "-"), 40))
+		fmt.Fprintf(out, "%-30s %s %s %s\n", p.ID, cliCol(p.Name, 32), cliCol(firstNonEmpty(p.Planner, "default"), 16), cliClip(firstNonEmpty(p.TestCommand, "-"), 40))
 	}
 	return cliOK
 }

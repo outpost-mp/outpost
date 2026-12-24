@@ -73,7 +73,7 @@ function imgRender() {
     const run = its.find((i) => i.status === 'running'), prep = its.find((i) => i.status === 'preparing');
     const secs = run && run.started ? Math.max(0, Math.round((srvNow() - new Date(run.started)) / 1000)) : 0;
     const where = run ? (imgIsVideo(g) ? `${esc(run.node_name || 'a node')} · working for ${Math.floor(secs / 60)}m ${secs % 60}s (a clip takes minutes)` : `${esc(run.node_name || 'a node')} · step ${run.step || 0} of ${run.steps || '?'}`) : prep ? `Getting ${esc(prep.node_name || 'a node')} ready (download or load)…` : 'Waiting for a free node…';
-    return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt">${esc(g.prompt)}</b><span class="spacer"></span><button type="button" class="small" data-act="cancel" data-id="${esc(g.id)}">Stop</button></div>
+    return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt" dir="auto">${esc(g.prompt)}</b><span class="spacer"></span><button type="button" class="small" data-act="cancel" data-id="${esc(g.id)}">Stop</button></div>
       <div class="sub">${esc(g.label)} · ${g.width}×${g.height}${imgIsVideo(g) ? ' · ' + g.frames + ' frames' : ''} · ${done} of ${its.length} done · ${where}</div>${imgIsVideo(g) ? '' : bar(imgGenPct(g), 'good')}</div>`;
   }).join('') : '');
 
@@ -100,7 +100,7 @@ function imgCard(g) {
     return `<figure class="gen-shot wait"><div class="gen-fail">${i.status === 'failed' ? esc(i.error || 'failed') : esc(i.status)}</div></figure>`;
   }).join('');
   const failed = its.some((i) => i.status === 'failed' || i.status === 'cancelled');
-  return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt">${esc(g.prompt)}</b></div>
+  return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt" dir="auto">${esc(g.prompt)}</b></div>
     <div class="sub">${esc(g.label)} · ${g.width}×${g.height}${imgIsVideo(g) ? ' · ' + g.frames + ' frames at ' + g.fps + ' fps' : ''} · ${g.steps} steps · ${ago(g.created)}${g.source && g.source !== 'web' ? ' · ' + esc(g.source) : ''}</div>
     <div class="gen-grid${imgIsVideo(g) ? ' clips' : ''}">${shots}</div>
     <div class="card-actions">

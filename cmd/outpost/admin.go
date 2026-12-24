@@ -22,7 +22,9 @@ import (
 // persists across restarts, reboots and updates. Records from 0.1–0.2 (a plain
 // salted SHA-256) still verify and are upgraded on the next successful sign-in.
 
-const pbkdf2Iter = 600000
+// pbkdf2Iter is a variable only so that tests, which sign in hundreds of times, can use fewer rounds (TestMain).
+// Nothing else may change it; TestPasswordRoundsInTheRealProgram checks both.
+var pbkdf2Iter = 600000
 
 type adminRecord struct {
 	Algo string `json:"algo,omitempty"` // "" = legacy salted sha256

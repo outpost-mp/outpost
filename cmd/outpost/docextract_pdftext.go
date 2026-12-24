@@ -208,7 +208,11 @@ func pdfHexText(s string, add int) string {
 		u[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
 	}
 	u[len(u)-1] += uint16(add)
-	return strings.ReplaceAll(string(utf16.Decode(u)), "\x00", "")
+	text := strings.ReplaceAll(string(utf16.Decode(u)), "\x00", "")
+	if len(u) > 1 && hasRTL(text) {
+		return reversed(text) // one sign for two letters, such as Arabic lam-alef: from left to right, as the letters around it
+	}
+	return text
 }
 
 // codes splits a string into the font's codes.
@@ -269,8 +273,9 @@ type pdfState struct {
 }
 
 type pdfWalk struct {
-	out      strings.Builder
-	max      int // stop adding text at this length
+	done     strings.Builder // the lines written so far
+	out      strings.Builder // the line being written
+	max      int             // stop adding text at this length
 	forms    int
 	st       pdfState
 	tm, line pdfMatrix // where the next glyph goes, and where the line began
@@ -282,6 +287,9 @@ type pdfWalk struct {
 	endX, endY float64 // where the last run ended, on the page
 	dirX, dirY float64 // which way it ran
 	height     float64 // its letters' height on the page
+
+	runs           []pdfRun // the pieces of the line being written
+	rtl, asWritten bool     // it holds right-to-left text; and that is in reading order as it stands
 }
 
 var errPDFEnough = errors.New("enough text")
@@ -294,8 +302,9 @@ func pdfPageText(p pdf.Page, limit int) string {
 		defer func() { _ = recover() }() // the library reports a malformed file by panicking
 		w.stream(p.V.Key("Contents"), p.Resources(), 0)
 	}()
+	w.endLine()
 	var lines []string
-	for ln := range strings.SplitSeq(w.out.String(), "\n") {
+	for ln := range strings.SplitSeq(w.done.String(), "\n") {
 		if ln = strings.TrimSpace(ln); ln != "" {
 			lines = append(lines, ln)
 		}
@@ -440,7 +449,7 @@ func (w *pdfWalk) show(raw string) {
 	if f == nil || raw == "" {
 		return
 	}
-	if w.out.Len() >= w.max {
+	if w.done.Len()+w.out.Len() >= w.max {
 		panic(errPDFEnough) // the only way out of pdf.Interpret; caught in pdfPageText
 	}
 	codes := f.codes(raw)
@@ -460,6 +469,7 @@ func (w *pdfWalk) show(raw string) {
 		}
 		w.out.WriteString(text)
 	}
+	begin := at
 
 	move := 0.0
 	for _, code := range codes {
@@ -472,7 +482,39 @@ func (w *pdfWalk) show(raw string) {
 	if text != "" || w.actual != nil {
 		end := pdfMatrix{1, 0, 0, 1, 0, w.st.rise}.mul(w.tm).mul(w.st.ctm)
 		w.started, w.endX, w.endY, w.dirX, w.dirY, w.height = true, end[4], end[5], dirX, dirY, height
+		if text != "" {
+			w.keepRun(text, begin, end, dirX, dirY, height)
+		}
 	}
+}
+
+// keepRun remembers a piece of the line being written, for a line that turns out to hold right-to-left text.
+func (w *pdfWalk) keepRun(text string, begin, end pdfMatrix, dirX, dirY, height float64) {
+	if len(w.runs) >= pdfMaxRuns {
+		w.asWritten = true
+		return
+	}
+	if hasRTL(text) {
+		w.rtl = true
+		if w.actual != nil { // given beside the signs, in reading order
+			text = string(rightToLeft([]rune(text)))
+		}
+		if begin[0]*begin[3]-begin[1]*begin[2] < 0 { // mirrored, as the hidden text of a scan: in reading order already
+			w.asWritten = true
+		}
+	}
+	w.runs = append(w.runs, pdfRun{text, begin[4]*dirX + begin[5]*dirY, end[4]*dirX + end[5]*dirY, height})
+}
+
+// endLine puts the line just written in reading order if it holds right-to-left text.
+func (w *pdfWalk) endLine() {
+	if w.rtl && !w.asWritten {
+		w.done.WriteString(pdfLineText(w.runs))
+	} else {
+		w.done.WriteString(w.out.String())
+	}
+	w.out.Reset()
+	w.runs, w.rtl, w.asWritten = w.runs[:0], false, false
 }
 
 // gap writes the separator between the last run and text, which begins dx, dy away from its end.
@@ -481,7 +523,8 @@ func (w *pdfWalk) gap(text string, dx, dy, dirX, dirY, height float64) {
 	h := max(height, w.height)
 	switch {
 	case across > h/2 || dirX*w.dirX+dirY*w.dirY < 0.9: // more than a raised or lowered number, or turned text
-		w.out.WriteByte('\n')
+		w.endLine()
+		w.done.WriteByte('\n')
 	case along > 1.5*h: // the next cell of a table
 		w.out.WriteByte('\t')
 	case along > 0.15*h || along < -h:

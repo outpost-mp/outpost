@@ -129,13 +129,13 @@ func (c *Controller) handleTaskPatch(w http.ResponseWriter, r *http.Request) {
 		name += "-request-" + strconv.Itoa(round)
 	}
 	w.Header().Set("Content-Type", "text/x-diff; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.patch"`)
+	setDownload(w, name+".patch")
 	io.WriteString(w, patch)
 }
 
 func (t *Task) slugName() string {
 	t.mu.Lock()
-	name := slug(t.Title)
+	name := titleFileName(t.Title)
 	t.mu.Unlock()
 	if name == "" {
 		name = t.ID
@@ -309,7 +309,7 @@ func (c *Controller) handleTaskHandoff(w http.ResponseWriter, r *http.Request) {
 	}
 	name := t.slugName() + "-handoff"
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.zip"`)
+	setDownload(w, name+".zip")
 	zw := zip.NewWriter(w)
 	now := time.Now()
 	for _, it := range dirItems(repo, name+"/") {

@@ -76,10 +76,16 @@ func TestProjectsLoadAfterARestart(t *testing.T) {
 
 	again := &Controller{dataDir: c.dataDir}
 	again.loadProjects()
-	if len(again.projects) != 2 || again.projects["proj_good"] == nil || again.projects["proj_bak"] == nil {
+	if len(again.projects) != 3 || again.projects["proj_good"] == nil || again.projects["proj_bak"] == nil || again.projects["proj_bad"] == nil {
 		t.Fatalf("loaded projects: %v", again.projects)
 	}
 	good, bak := again.projects["proj_good"], again.projects["proj_bak"]
+	if bad := again.projects["proj_bad"]; bad.Name != "Recovered project _bad" || bad.Owner != "" || bad.dir == "" { // its files and chats stay within reach
+		t.Errorf("a project with nothing left of its record came back as %+v", bad)
+	}
+	if b, _ := os.ReadFile(filepath.Join(c.projectsDir(), "proj_bad", "project.json.bad")); string(b) != "{damaged" {
+		t.Errorf("the damaged record is not kept: %q", b)
+	}
 	if good.TestCommand != "make test" || good.Name != "Name proj_good" || good.dir == "" || cap(good.slot) != 1 {
 		t.Errorf("a good project came back as %+v", good)
 	}
@@ -87,7 +93,7 @@ func TestProjectsLoadAfterARestart(t *testing.T) {
 		t.Errorf("the previous copy came back as %q %q", bak.Name, bak.TestCommand)
 	}
 	notes := strings.Join(again.recoveredList(), "\n")
-	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy") ||
+	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy, so the last change may be missing. The damaged file is kept as projects/proj_bak/project.json.damaged.") ||
 		!strings.Contains(notes, "project proj_bad: project.json could not be read") {
 		t.Errorf("the recovery notes say:\n%s", notes)
 	}
@@ -308,14 +314,14 @@ func TestProjectDownloadIsNamedAfterIt(t *testing.T) {
 	p := testProjectIn(t, g.c, "proj_a", "Garden Shed")
 	p.Owner = "uB"
 	writeAt(t, filepath.Join(p.repoDir(), "plan.txt"), "four walls")
-	for name, want := range map[string]string{"Garden Shed": "garden-shed.zip", "日本": "proj_a.zip"} {
+	for name, want := range map[string]string{"Garden Shed": "garden-shed.zip", "日本": "download.zip\"; filename*=UTF-8''%E6%97%A5%E6%9C%AC.zip"} {
 		p.Name = name
 		w := g.call("GET", "/api/projects/proj_a/download", "", "sB")
 		zr, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
 		if err != nil || len(zr.File) != 1 || zr.File[0].Name != "plan.txt" {
 			t.Fatalf("the download is not the project's files: %v", err)
 		}
-		if got := w.Header().Get("Content-Disposition"); got != `attachment; filename="`+want+`"` {
+		if got := w.Header().Get("Content-Disposition"); got != strings.TrimSuffix(`attachment; filename="`+want, `"`)+`"` && got != `attachment; filename="`+want {
 			t.Errorf("%s is offered as %s", name, got)
 		}
 	}

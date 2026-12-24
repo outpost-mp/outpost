@@ -368,12 +368,12 @@ func TestNodeInstallsThePictureProgram(t *testing.T) {
 	}
 	good := pack("build/bin/sd-server", "#!/bin/sh\nexec "+real+" \"$@\"\n")
 	install("b1", good)
-	if current() != "b1" || dirs() != "b1-linux-x64-cpu current.json" {
+	if current() != "b1" || dirs() != "b1-linux-x64-cpu current.json current.json.bak" {
 		t.Fatalf("first install: %q, on disk %s", current(), dirs())
 	}
 	for what, zip := range map[string][]byte{"no server in it": pack("readme", "x"), "no zip": []byte("junk"), "does not run": pack("sd-server", "#!/bin/sh\necho broken\nexit 3\n")} {
 		install("b2", zip)
-		if current() != "b1" || dirs() != "b1-linux-x64-cpu current.json" {
+		if current() != "b1" || dirs() != "b1-linux-x64-cpu current.json current.json.bak" {
 			t.Errorf("%s: %q, on disk %s", what, current(), dirs())
 		}
 	}
@@ -388,7 +388,7 @@ func TestNodeInstallsThePictureProgram(t *testing.T) {
 	}
 	// A newer build takes the place of the old one.
 	install("b3", good)
-	if current() != "b3" || dirs() != "b3-linux-x64-cpu current.json" {
+	if current() != "b3" || dirs() != "b3-linux-x64-cpu current.json current.json.bak" {
 		t.Errorf("update: %q, on disk %s", current(), dirs())
 	}
 	if res, _ := runGenJob(t, n, fluxSpec()); res.Status != "succeeded" {
@@ -398,6 +398,7 @@ func TestNodeInstallsThePictureProgram(t *testing.T) {
 	// A record that cannot be used counts as nothing installed.
 	for _, rec := range []string{`{`, `{"build":"b3"}`, `{"build":"b3","server_path":"/nowhere/sd-server"}`} {
 		writeAt(t, filepath.Join(n.sdDir(), "current.json"), rec)
+		writeAt(t, filepath.Join(n.sdDir(), "current.json.bak"), rec)
 		if current() != "" {
 			t.Errorf("%s counts as installed", rec)
 		}

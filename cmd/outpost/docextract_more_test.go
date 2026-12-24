@@ -153,7 +153,7 @@ func TestExtractZip(t *testing.T) {
 	if err != nil || info.Kind != "zip" || info.Pages != 7 {
 		t.Fatalf("zip: %v %+v %q", err, info, text)
 	}
-	for _, want := range []string{"[contents]\nproj/README.md (16 B)", "proj/logo.png", "proj/.git/config", "[file proj/README.md]\n# Hello\nRead me.", "[file proj/main.go]\npackage main", "[file proj/spec.docx]\nInner doc text", "proj/latin.txt (not UTF-8 text)"} {
+	for _, want := range []string{"[contents]\nproj/README.md (16 B)", "proj/logo.png", "proj/.git/config", "[file proj/README.md]\n# Hello\nRead me.", "[file proj/main.go]\npackage main", "[file proj/spec.docx]\nInner doc text", "proj/latin.txt (4 B)", "[file proj/latin.txt]\ncafé"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("zip text lacks %q:\n%s", want, text)
 		}

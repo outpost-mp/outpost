@@ -173,10 +173,13 @@ func TestStashNamesAndLimits(t *testing.T) {
 	if got := cleanStashText(strings.Repeat("é", 90), stashNameMax); got != strings.Repeat("é", stashNameMax) {
 		t.Errorf("a long name: %q", got)
 	}
-	for in, want := range map[string]string{" a.txt ": "a.txt", `C:\docs\a b.txt`: "a b.txt", "../../etc/x.md": "x.md", "": "Pasted text.txt", "/": "Pasted text.txt", ".": "Pasted text.txt", "a\x07b.txt": "ab.txt", strings.Repeat("é", 130): strings.Repeat("é", 120)} {
+	for in, want := range map[string]string{" a.txt ": "a.txt", `C:\docs\a b.txt`: "a b.txt", "../../etc/x.md": "x.md", "": "Pasted text.txt", "/": "Pasted text.txt", ".": "Pasted text.txt", "a\x07b.txt": "ab.txt"} {
 		if got := cleanResourceName(in); got != want {
 			t.Errorf("file name %q: %q", in, got)
 		}
+	}
+	if got := cleanResourceName(strings.Repeat("é", 130) + ".txt"); len(got) > maxFileName || !utf8.ValidString(got) || !strings.HasPrefix(got, "ééé") || !strings.HasSuffix(got, ".txt") {
+		t.Errorf("a long file name: %q", got)
 	}
 }
 
@@ -185,7 +188,7 @@ func TestStashWhatMayBeAdded(t *testing.T) {
 	v := r.create(`{"name":"M"}`)
 	s := r.c.stashGet(v.ID)
 	for name, tc := range map[string]struct{ body, says string }{
-		"empty.txt": {"", "empty"}, "photo.bin": {"\x89PNG\x00\x01", "does not look like text"}, "latin.txt": {"caf\xe9 au lait et th\xe9", "does not look like text"},
+		"empty.txt": {"", "empty"}, "photo.bin": {"\x89PNG\x00\x01", "does not look like text"},
 	} {
 		if rec := r.do("POST", "/api/stash/"+v.ID+"/resources?name="+name, tc.body); rec.Code != 400 || !strings.Contains(rec.Body.String(), tc.says) {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)

@@ -260,8 +260,8 @@ func TestModelsGoOnAfterAnOutage(t *testing.T) {
 	names := []string{"direct", "controller"}
 	for _, st := range names {
 		m := &ModelRec{Name: st, Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: st}
-		c.models[st] = m
 		c.mu.Lock()
+		c.models[st] = m // under the lock: the work on the one before is already running
 		c.startModelWorkLocked(m)
 		c.mu.Unlock()
 	}

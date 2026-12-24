@@ -133,7 +133,8 @@ type genStore struct {
 	busy     map[string]bool  // nodes running a picture now
 	prep     map[string]*sync.Mutex
 	kick     chan struct{}
-	saveMu   sync.Mutex // one meta.json write at a time, so the newest state is always the one left on disk
+	saveMu   sync.Mutex     // one meta.json write at a time, so the newest state is always the one left on disk
+	making   sync.WaitGroup // pictures being made; one still writes its record after its status says done
 	hf       map[string]hfCacheEntry
 	sdRel    runtimeCache
 	prepStub func(ctx context.Context, nodeID string, d *ImageModelDef) error // tests: stands in for the runtime install and model download
@@ -152,30 +153,19 @@ func (c *Controller) loadGens() {
 		kick: make(chan struct{}, 1), hf: map[string]hfCacheEntry{}, settings: genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}}
 	g.sdRel.locks = map[string]*sync.Mutex{}
 	c.gens = g
-	if b, err := os.ReadFile(filepath.Join(c.genDir(), "settings.json")); err == nil {
-		_ = json.Unmarshal(b, &g.settings)
+	if c.loadList("image settings", filepath.Join(c.genDir(), "settings.json"), "The defaults are in use.", func(b []byte) error { return json.Unmarshal(b, &g.settings) }) != nil {
+		g.settings = genSettings{RetentionDays: genDefaultDays, MaxGB: genDefaultGB}
 	}
-	entries, _ := os.ReadDir(c.genDir())
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(c.genDir(), e.Name(), "meta.json"))
-		if err != nil {
-			continue
-		}
-		var rec GenRec
-		if json.Unmarshal(b, &rec) != nil || rec.ID != e.Name() {
-			continue
-		}
+	loadItems(c, "image", c.genDir(), "meta.json", func(r *GenRec) string { return r.ID }, func(_ string, rec *GenRec) {
+		rec.Items = slices.DeleteFunc(rec.Items, func(it *GenItem) bool { return it == nil })
 		for _, it := range rec.Items {
 			// What was running when the controller stopped did not finish; the owner can run it again.
 			if it.Status == "preparing" || it.Status == "running" || it.Status == "queued" {
 				it.Status, it.Error = "failed", "interrupted by a controller restart"
 			}
 		}
-		g.recs[rec.ID] = &rec
-	}
+		g.recs[rec.ID] = rec
+	})
 }
 
 func (c *Controller) saveGenSettingsLocked() {
@@ -688,7 +678,7 @@ func (c *Controller) dispatchGens() (waiting bool) {
 	c.gens.mu.Unlock()
 	c.mu.Unlock()
 	for _, t := range start {
-		go c.runGenItem(t.rec, t.it, t.node, t.def)
+		c.gens.making.Go(func() { c.runGenItem(t.rec, t.it, t.node, t.def) })
 	}
 	return waiting
 }

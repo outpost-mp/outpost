@@ -176,7 +176,7 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	_, crtErr := os.Stat(certPath)
 	_, keyErr := os.Stat(keyPath)
 	if !errors.Is(crtErr, os.ErrNotExist) || !errors.Is(keyErr, os.ErrNotExist) {
-		return tls.Certificate{}, "", fmt.Errorf("the certificate in %s and its key in %s could not be loaded (%v). They are left as they are: restore both from a backup, or delete both to make a new certificate (every node must then be given the new fingerprint with \"outpost repin\")", certPath, keyPath, loadErr)
+		return tls.Certificate{}, "", fmt.Errorf("the certificate in %s and its key in %s could not be loaded (%v). They are left as they are: restore both from a backup, or delete both, and their .bak copies, to make a new certificate (every node must then be given the new fingerprint with \"outpost repin\")", certPath, keyPath, loadErr)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

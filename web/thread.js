@@ -181,7 +181,7 @@ function renderTask(t) {
   if (!$('modal-activity').classList.contains('hidden')) renderActivity(t);
   if (!$('modal-files').classList.contains('hidden')) renderFiles(t);
 }
-const firstWords = (s) => { s = String(s || '').trim().split('\n')[0]; return s.length > 70 ? s.slice(0, 70) + '…' : s; };
+const firstWords = (s) => { s = String(s || '').trim().split('\n')[0]; return cut(s, 70); };
 
 function spendMeter(t) {
   const pct = t.cap_usd ? Math.min(100, 100 * t.cost_usd / t.cap_usd) : 0;
@@ -427,7 +427,7 @@ function planCard(t, m, live) {
   };
   const diffSel = (s) => live && planAdjust === t.id ? `<select class="small" data-diff="${esc(s.id)}" aria-label="Difficulty of ${esc(s.title)}" title="Hard subtasks go to the strongest model; easy ones to the fastest node">${['easy', 'normal', 'hard'].map((d) => `<option value="${d}" ${(s.difficulty || 'normal') === d ? 'selected' : ''}>${d}</option>`).join('')}</select>`
     : (s.difficulty && s.difficulty !== 'normal' ? `<span class="tag">${esc(s.difficulty)}</span>` : '');
-  const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? (s.edits ? 'works with tools, may change files' : 'investigates, writes no files') : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
+  const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title" dir="auto">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? (s.edits ? 'works with tools, may change files' : 'investigates, writes no files') : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
       <p class="st-ins">${esc(s.instructions)}</p>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map(esc).join(', ')}</p>` : ''}</details></li>`).join('');
   const facts = [p.language ? esc(p.language) : '', p.test_command ? `tests: <code>${esc(p.test_command)}</code>` : 'no automated tests', p.build_command ? `build: <code>${esc(p.build_command)}</code>` : '', p.fallback ? 'one agent task' : `${(p.subtasks || []).length} subtasks`,
     est ? `<span class="plan-est" title="${esc(`From each node's measured speed and the expected size of the files${est.rough ? '; some nodes have no measured speed yet, so this is rough' : ''}. Fix rounds after failing tests are not included.`)}">about ${estMin(est.seconds)} on ${est.nodes} node${est.nodes === 1 ? '' : 's'}${est.seconds - est.write_seconds > 1 ? ` (writing ${estMin(est.write_seconds)}, tests ${estMin(est.seconds - est.write_seconds)})` : ''}${est.rough ? ', rough' : ''}</span>` : ''].filter(Boolean).join(' · ');
@@ -497,7 +497,7 @@ function progressCard(t) {
     const idle = ['done', 'failed', 'cancelled'].includes(t.status) && s.kind !== 'investigate' && (x.status === 'done' || x.status === 'failed');
     const redo = idle ? `<button class="small p-redo" data-act="task-redo" data-sub="${esc(s.id)}" title="Write this subtask again on a node you pick, then re-run the tests">Redo…</button>` : '';
     const cmp = x.best_of_n > 1 && x.status === 'done' ? `<button class="small p-cmp" data-act="task-bestof" data-sub="${esc(s.id)}" title="See the versions side by side with the judge's reason, and use a different one">Compare ${x.best_of_n}</button>` : '';
-    return `<li class="p-${x.status}"><span class="p-ico" aria-hidden="true">${ST_ICON[x.status] || ''}</span><span class="p-title">${esc(s.title)}</span><span class="p-who">${who}</span>${cmp ? `<span class="p-redo p-acts">${cmp}${redo}</span>` : redo}${lives}</li>`;
+    return `<li class="p-${x.status}"><span class="p-ico" aria-hidden="true">${ST_ICON[x.status] || ''}</span><span class="p-title" dir="auto">${esc(s.title)}</span><span class="p-who">${who}</span>${cmp ? `<span class="p-redo p-acts">${cmp}${redo}</span>` : redo}${lives}</li>`;
   }).join('');
   let phase = '';
   if (t.activity) phase = '';   // the "Tests and fixes" card below says it in more detail
@@ -521,7 +521,7 @@ function activityCard(t) {
   const rows = (a.steps || []).map((x) => {
     const start = new Date(x.start).getTime() + skew;
     const dur = x.status === 'running' ? `<span data-since="${start}"></span>` : fmtDur((new Date(x.end).getTime() - new Date(x.start).getTime()) / 1000);
-    return `<li class="${ACT_CLS[x.status] || 'p-done'}"><span class="p-ico" aria-hidden="true">${ACT_ICO[x.status] || ''}</span><span class="p-title">${esc(x.text)}</span><span class="p-who">${dur}</span></li>`;
+    return `<li class="${ACT_CLS[x.status] || 'p-done'}"><span class="p-ico" aria-hidden="true">${ACT_ICO[x.status] || ''}</span><span class="p-title" dir="auto">${esc(x.text)}</span><span class="p-who">${dur}</span></li>`;
   }).join('');
   const round = t.status === 'fixing' || t.fix_rounds ? ` · fix round ${Math.min(a.round, a.max_rounds)} of ${a.max_rounds}` : '';
   return `<div class="card-msg progress activity"><div class="card-head">Tests and fixes${round}</div>

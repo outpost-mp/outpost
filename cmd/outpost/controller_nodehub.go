@@ -670,9 +670,7 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	if !ok || msg == "" || failedVer == "" {
 		return ""
 	}
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
+	msg = clipBytes(msg, 300)
 	c.updates[n.ID] = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
 	if compareVersions(failedVer, Version) <= 0 { // a node cannot hold back a version nobody has sent
 		c.holdAfterRollbackLocked(failedVer)

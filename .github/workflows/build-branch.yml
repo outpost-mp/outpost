@@ -59,7 +59,10 @@ jobs:
           echo "OUTPOST_SLUG=$SLUG" >> "$GITHUB_ENV"
           echo "Building Outpost $V"
       - name: Vet and test
-        run: go vet ./... && go test ./...
+        # On purpose the plain way, one process with every test in order, where CI splits them (testing/split_test.sh): a
+        # test that only fails after another one shows here, on dev, before a promotion. Go's default limit of 10 minutes
+        # is close to what it takes.
+        run: go vet ./... && go test -timeout 20m ./...
       - name: Build
         run: |
           V=$OUTPOST_VERSION
@@ -77,8 +80,13 @@ jobs:
               --target "$GITHUB_SHA" --title "Outpost $V (branch build)" \
               --notes "Branch build of $GITHUB_REF_NAME at $GITHUB_SHA. Untested code; for the Updates tab's branch channel only." \
               && break
-            gh release view "v$V" >/dev/null 2>&1 && break
+            # A re-run finds the release its first run published. Only a published one with every file counts: a
+            # failed upload can leave a draft, which no controller sees.
+            n=$(gh release view "v$V" --json isDraft,assets --jq 'if .isDraft then -1 else (.assets | length) end' 2>/dev/null || echo unknown)
+            [ "$n" = "$(ls "dist/outpost-$V/bin" | wc -l)" ] && break
             [ "$i" = 3 ] && exit 1
+            # "unknown" (none there, or GitHub did not answer) deletes nothing.
+            [ "$n" = unknown ] || gh release delete "v$V" --cleanup-tag --yes >/dev/null 2>&1 || true
             sleep $((i * 10))
           done
           # Keep the newest 3 builds of this branch; delete the rest with their tags.

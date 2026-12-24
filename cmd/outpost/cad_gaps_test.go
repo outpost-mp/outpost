@@ -179,8 +179,8 @@ func TestCadListAndFilesAreYours(t *testing.T) {
 		t.Errorf("download: %v", w.Header())
 	}
 	ct.c.cad.recs["cad_new"].Title = "日本"
-	if w := file("model.stl", "?download=1"); w.Header().Get("Content-Disposition") != `attachment; filename="model.stl"` {
-		t.Errorf("a title with no letters for a file name: %v", w.Header())
+	if w := file("model.stl", "?download=1"); w.Header().Get("Content-Disposition") != `attachment; filename="download.stl"; filename*=UTF-8''%E6%97%A5%E6%9C%AC.stl` {
+		t.Errorf("a title in Japanese: %v", w.Header())
 	}
 	if w := file("meta.json", ""); w.Code != 404 {
 		t.Errorf("another file of the folder: %d", w.Code)

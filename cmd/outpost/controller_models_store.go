@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"outpost/internal/netguard"
@@ -356,7 +357,7 @@ func (c *Controller) unstoreModel(name string, rel *ModelRec) error {
 		dir := filepath.Join(c.modelsStoreDir(), name)
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if e.Name() != "model.json" {
+			if !strings.HasPrefix(e.Name(), "model.json") { // and its second copy
 				os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}
