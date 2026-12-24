@@ -1,7 +1,7 @@
 # What the robot (robot.py) found on 2026-12-24, one check each, so a fix that breaks again is named at once: a plain
 # user cannot work the greyed-out controls with the keyboard or a label and is not offered what is refused, Claude is no
 # choice for someone who may not spend money, Back closes a dialog with its page, a task's bar fits a narrow pane, a
-# saved task has no "undefined" in it, there is nothing to export without a chat, and a
+# saved task has no "undefined" in it, there is nothing to export without a chat, the plan editor keeps what is typed, and a
 # file that has only just begun to be indexed says 0%. Run after `sh testing/e2e/run.sh up`.
 import asyncio, http.cookiejar, json, os, re, ssl, sys, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -113,6 +113,15 @@ async def main():
         await go(pg, f"#/projects/{proj}/tasks/task_wide", "#tv-more"); await pg.wait_for_timeout(700)
         m = await pg.evaluate("""() => { const r = (id) => document.getElementById(id).getBoundingClientRect(), s = r('tv-spend'), c = r('tv-status'), k = r('tv-more'); return { spend: s.left, chip: c.right, more: k.right, w: innerWidth }; }""")
         assert m["more"] <= m["w"] and m["spend"] >= m["chip"] - 1, f"the task's bar does not fit the pane: {m}"
+
+        plan = {"title": "A plan", "summary": "x", "language": "go", "subtasks": [{"id": "s1", "title": "One", "files": ["a.go"], "instructions": "do"}, {"id": "s2", "title": "Two", "files": ["b.go"], "instructions": "do"}]}
+        task.update(status="awaiting_approval", plan=plan, result_bytes=0, files=[], messages=[{"id": "m1", "role": "assistant", "kind": "plan", "plan": plan, "at": task["created"], "pending": True}])
+        await pg.evaluate("(t) => { taskDetail = t; renderTask(t); }", task); await pg.wait_for_timeout(300)
+        await pg.click("[data-act=task-pe-open]"); await pg.fill("#plan-edit .pe-s-files >> nth=0", "typed.go")
+        await pg.evaluate("(t) => { taskDetail = t; renderTask(t); }", {**task, "cost_usd": 0.5})
+        assert await pg.input_value("#plan-edit .pe-s-files >> nth=0") == "typed.go", "news about the task empties the plan editor"
+        await pg.click("#plan-edit [data-act=task-pe-down][data-i='0']")
+        assert await pg.input_value("#plan-edit .pe-s-files >> nth=1") == "typed.go", "moving a subtask takes what was typed along"
         await b.close()
     assert not errs, errs
     print("robotfinds: ok")

@@ -44,9 +44,7 @@ CTX = ssl._create_unverified_context()
 BLOCKED = re.compile(r"^(POST /api/(password|tls|setup|sessions/logout-all|users/[^/]+|users/[^/]+/invite|controller/(update|rollback)|update-everything|nodes/update|nodes/[^/]+/(update|rollback|restart))"
                      r"|DELETE /api/(sessions|users|nodes)/[^/]+)$")
 # Findings that are right as they are: (kind, words in it).
-FINE = [
-    ("typing lost", "a message not sent yet"), ("typing lost", "#chat-text held"),  # the chat box keeps no draft yet: fixed by the work on one page open in several places; take this line out with it
-]
+FINE = []  # (kind, words in it): findings that are known and not worth a failed run
 
 
 # ---------- the rig ----------

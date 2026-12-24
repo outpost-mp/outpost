@@ -316,7 +316,12 @@ const canEditPlan = (t, m) => {
   return t.status === 'awaiting_approval' || (t.approved && ['done', 'failed', 'cancelled'].includes(t.status));
 };
 function planEditor(t, m) {
-  const p = planEdit.plan, wait = t.status === 'awaiting_approval';
+  const wait = t.status === 'awaiting_approval';
+  // News about the task draws the thread again: the editor stays as it is, with what was typed in it, until its rows change.
+  if (planEdit.html && planEdit.wait === wait) return planEdit.html;
+  if (planEdit.html) readPlanEditor();
+  planEdit.wait = wait;
+  const p = planEdit.plan;
   const inp = (cls, v, label, ph) => `<label class="pe-f"><span>${label}</span><input class="${cls}" value="${esc(v || '')}" placeholder="${esc(ph || '')}"></label>`;
   const subs = (p.subtasks || []).map((s, i) => `<div class="pe-sub" data-i="${i}"><div class="pe-sub-head"><b>${i + 1}.</b>
       <input class="pe-s-title" value="${esc(s.title)}" aria-label="Subtask title" placeholder="Title">
@@ -327,7 +332,7 @@ function planEditor(t, m) {
       <label class="pe-f"><span>Files (comma separated)</span><input class="pe-s-files" value="${esc((s.files || []).join(', '))}" ${s.kind === 'investigate' ? 'placeholder="none: this subtask investigates"' : ''}></label>
       <label class="pe-f"><span>Starts after (subtask ids: ${esc(s.id)} is this one)</span><input class="pe-s-deps" value="${esc((s.depends_on || []).join(', '))}" placeholder="For example: s1, s2"></label>
       <label class="pe-f"><span>Instructions</span><textarea class="pe-s-ins" rows="3">${esc(s.instructions)}</textarea></label></div>`).join('');
-  return `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
+  return planEdit.html = `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
     ${inp('pe-title', p.title, 'Title')}<label class="pe-f"><span>Summary</span><textarea class="pe-summary" rows="2">${esc(p.summary)}</textarea></label>
     <div class="pe-row">${inp('pe-lang', p.language, 'Language')}${inp('pe-setup', p.setup_command, 'Setup command')}${inp('pe-test', p.test_command, 'Test command')}${inp('pe-build', p.build_command, 'Build command')}</div>
     ${inp('pe-arts', (p.artifacts || []).join(', '), 'Build outputs (comma separated)')}
@@ -937,6 +942,7 @@ async function taskAction(act, el) {
           const j = act === 'task-pe-up' ? i - 1 : i + 1;
           if (j >= 0 && j < subs.length) [subs[i], subs[j]] = [subs[j], subs[i]];
         }
+        planEdit.html = '';
         renderTask(taskDetail);
         return;
       }
