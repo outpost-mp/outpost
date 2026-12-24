@@ -54,8 +54,7 @@ var (
 
 var errNoBinary = errors.New("cannot find the node binary")
 
-// runNetLockProbe starts the helper that tries the rules on itself. timedOut: it was ended at its time
-// limit, which says nothing about the kernel. A variable for the tests.
+// runNetLockProbe starts the helper that tries the rules on itself. unanswered: see noAnswer. A variable for the tests.
 var runNetLockProbe = func() (out string, err error, timedOut bool) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -66,12 +65,12 @@ var runNetLockProbe = func() (out string, err error, timedOut bool) {
 	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", netLockProbe)
 	cmd.WaitDelay = time.Second
 	b, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(b)), err, err != nil && ctx.Err() != nil
+	return strings.TrimSpace(string(b)), err, noAnswer(ctx, err)
 }
 
 // NetLockAvailable reports whether this machine can lock a model program's network, and if not, why.
-// Like sandboxProbe it keeps the machine's answer, but not one that came from the probe's time limit:
-// that one stands for a minute and is then asked again, so a busy start does not leave the lock off for good.
+// Like sandboxProbe it keeps the machine's answer, but not "no answer": that one stands for a minute and the
+// next call after it asks again, so a busy start does not leave the lock off for good.
 func NetLockAvailable() (bool, string) {
 	netLockMu.Lock()
 	defer netLockMu.Unlock()
@@ -90,7 +89,7 @@ func NetLockAvailable() (bool, string) {
 	out, err, late := runNetLockProbe()
 	switch {
 	case late:
-		netLockOK, netLockWhy = false, "this machine was too busy to try the rules; it is asked again in a minute"
+		netLockOK, netLockWhy = false, "this machine was too busy to try the rules when the node asked; the node asks again when it next needs the lock"
 		netLockNext = time.Now().Add(probeAgain)
 	case err == errNoBinary:
 		netLockDone, netLockOK, netLockWhy = true, false, err.Error()

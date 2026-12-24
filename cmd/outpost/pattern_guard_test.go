@@ -137,13 +137,29 @@ func TestEveryProgramStartHasAWaitLimit(t *testing.T) {
 	_, files := guardSource(t)
 	seen, used := 0, map[string]bool{}
 	for _, f := range files {
+		// Functions, and functions kept in package variables (var runProbe = func...), by name.
+		bodies := map[string]*ast.BlockStmt{}
 		for _, d := range f.ast.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
+			switch v := d.(type) {
+			case *ast.FuncDecl:
+				if v.Body != nil {
+					bodies[v.Name.Name] = v.Body
+				}
+			case *ast.GenDecl:
+				for _, spec := range v.Specs {
+					if vs, ok := spec.(*ast.ValueSpec); ok {
+						for i, val := range vs.Values {
+							if fl, ok := val.(*ast.FuncLit); ok && i < len(vs.Names) {
+								bodies[vs.Names[i].Name] = fl.Body
+							}
+						}
+					}
+				}
 			}
+		}
+		for name, body := range bodies {
 			plain, limited, waitDelay := 0, 0, false
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
+			ast.Inspect(body, func(n ast.Node) bool {
 				switch v := n.(type) {
 				case *ast.CallExpr:
 					switch calleeName(v) {
@@ -163,7 +179,7 @@ func TestEveryProgramStartHasAWaitLimit(t *testing.T) {
 				continue
 			}
 			seen += plain + limited
-			key := f.name + ":" + fd.Name.Name
+			key := f.name + ":" + name
 			if plain == 0 && waitDelay {
 				continue
 			}
@@ -279,7 +295,7 @@ func TestErrorTextsLookedForAreStillWritten(t *testing.T) {
 	if len(wants) < 8 {
 		t.Fatalf("only %d texts found that code looks for in errors: is this test still reading the right folders?", len(wants))
 	}
-	// Every other string in the source: a text counts as written when a longer string holds it.
+	// Every other string in the source: a text counts as written when one of them holds it.
 	var written []string
 	for _, f := range files {
 		ast.Inspect(f.ast, func(n ast.Node) bool {
@@ -299,7 +315,7 @@ func TestErrorTextsLookedForAreStillWritten(t *testing.T) {
 		}
 		found := false
 		for _, s := range written {
-			if len(s) > len(w.text) && strings.Contains(s, w.text) {
+			if strings.Contains(s, w.text) {
 				found = true
 				break
 			}
@@ -383,13 +399,14 @@ var droppedReads = map[string]struct {
 	why string
 }{
 	"admin.go":                  {1, "the password record of versions before accounts; users.json is read by loadUsers"},
-	"agent.go":                  {2, "a project file the agent reads or adds to: a missing file is the usual case"},
+	"agent.go":                  {1, "a project file the agent shows to the model"},
+	"node_toolinstall.go":       {1, "apt-get's output, for an error message"},
 	"cad.go":                    {1, "shows a model's code; an empty answer when it is gone"},
 	"catalog_shapes.go":         {1, "a cache of model headers, read again from the source when missing"},
 	"clockwatch.go":             {1, "the last seen time; without it the clock counts as not checked"},
 	"codeindex.go":              {1, "a project's ignore file, which most projects do not have"},
 	"controller_move.go":        {2, "the machine's id and where the controller last ran: unknown means no notice"},
-	"controller_tls.go":         {1, "nodes still to be told of a new certificate; they are told again on request"},
+	"controller_tls.go":         {1, "nodes still to be told of a new certificate: repinDone, which may end the handoff, checks first that the list can be read"},
 	"controller_toolinstall.go": {1, "the checksum note of a download; without it the file is fetched again"},
 	"diagnostics.go":            {1, "freeze reports added to a diagnostics bundle"},
 	"doctor.go":                 {1, "outpost doctor reads node.json only to fill in what was not given"},

@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -68,20 +69,38 @@ type sandboxCaps struct {
 var (
 	capsMu   sync.Mutex
 	capsVal  sandboxCaps
-	capsDone bool      // capsVal is the machine's answer and is kept
-	capsNext time.Time // a probe ran into its time limit: capsVal is what is known so far, asked again from then on
+	capsDone [2]bool   // the answer of each probe (network namespace, private file tree) is the machine's and is kept
+	capsNext time.Time // a probe got no answer: capsVal is what is known so far, asked again from then on
 )
 
 // probeLimit bounds the helper processes that the probes start. They finish in milliseconds; the
 // limit is there so that a probe that never returns cannot hold a node's first job, or its start.
 const probeLimit = 10 * time.Second
 
-// probeAgain is how long an answer that came from a time limit stands before the machine is asked again.
+// probeAgain is how long "no answer" stands before the machine is asked again.
 const probeAgain = time.Minute
 
-// runProbe starts one probe helper. timedOut: it was ended at probeLimit, which says that the machine was
-// too busy to answer and nothing about what it can do. A variable for the tests.
-var runProbe = func(arg string, ns uintptr) (ok, timedOut bool) {
+// noAnswer says whether a probe helper failed for a reason that says the machine was too busy, and nothing about
+// what it can do: ended at its time limit, not started for lack of memory or processes, or killed (the kernel's
+// answer to a machine that is out of memory).
+func noAnswer(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if ctx.Err() != nil || errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.EAGAIN) {
+		return true
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL {
+			return true
+		}
+	}
+	return false
+}
+
+// runProbe starts one probe helper. unanswered: see noAnswer. A variable for the tests.
+var runProbe = func(arg string, ns uintptr) (ok, unanswered bool) {
 	exe, err := os.Executable()
 	if err != nil {
 		return false, false
@@ -92,28 +111,31 @@ var runProbe = func(arg string, ns uintptr) (ok, timedOut bool) {
 	cmd.WaitDelay = time.Second
 	setNS(cmd, ns)
 	err = cmd.Run()
-	return err == nil, err != nil && ctx.Err() != nil
+	return err == nil, noAnswer(ctx, err)
 }
 
-// sandboxProbe asks once what this machine can do and keeps the answer. An answer that came from a probe's
-// time limit is not kept: a node that started on a machine too busy to answer in ten seconds (out of memory,
-// a model loading) used to run every command without the layers it had not seen, and model programs
-// without the network lock, until it was restarted. Such an answer stands for a minute, then it is asked again.
+// sandboxProbe asks once what this machine can do and keeps the answer. A probe that got no answer is not
+// kept: a node that started on a machine too busy to answer in ten seconds (out of memory, a model loading)
+// used to run every command without the layers it had not seen, and model programs without the network
+// lock, until it was restarted. That probe counts as "no" for a minute, then it alone is asked again.
 func sandboxProbe() sandboxCaps {
 	capsMu.Lock()
 	defer capsMu.Unlock()
-	if capsDone || time.Now().Before(capsNext) {
+	if (capsDone[0] && capsDone[1]) || time.Now().Before(capsNext) {
 		return capsVal
 	}
 	capsVal.ABI = landlockABI()
 	capsVal.Seccomp = seccompArch != 0
-	netNS, late1 := runProbe("--probe", syscall.CLONE_NEWNET)
-	root, late2 := runProbe("--probe-root", syscall.CLONE_NEWNS)
-	capsVal.UserNetNS, capsVal.Root = netNS, root
-	if late1 || late2 {
+	if !capsDone[0] {
+		ok, unanswered := runProbe("--probe", syscall.CLONE_NEWNET)
+		capsVal.UserNetNS, capsDone[0] = ok, !unanswered
+	}
+	if !capsDone[1] {
+		ok, unanswered := runProbe("--probe-root", syscall.CLONE_NEWNS)
+		capsVal.Root, capsDone[1] = ok, !unanswered
+	}
+	if !capsDone[0] || !capsDone[1] {
 		capsNext = time.Now().Add(probeAgain)
-	} else {
-		capsDone = true
 	}
 	return capsVal
 }

@@ -3,6 +3,11 @@
 package sandbox
 
 import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -14,7 +19,7 @@ func freshProbes(t *testing.T) {
 	t.Helper()
 	capsMu.Lock()
 	oc, od, on := capsVal, capsDone, capsNext
-	capsVal, capsDone, capsNext = sandboxCaps{}, false, time.Time{}
+	capsVal, capsDone, capsNext = sandboxCaps{}, [2]bool{}, time.Time{}
 	capsMu.Unlock()
 	netLockMu.Lock()
 	nd, nn, nok, nw := netLockDone, netLockNext, netLockOK, netLockWhy
@@ -101,5 +106,59 @@ func TestNetLockProbeEndedAtItsLimitIsAskedAgain(t *testing.T) {
 	}
 	if NetLockAvailable(); asked != 2 {
 		t.Errorf("a real answer must be kept: asked %d times", asked)
+	}
+}
+
+// Only the probe that got no answer is asked again: an answer the machine already gave must not be lost to a
+// second busy moment.
+func TestProbeAnsweredOnceIsNotAskedAgain(t *testing.T) {
+	freshProbes(t)
+	var asked []string
+	rootBusy := true
+	runProbe = func(arg string, ns uintptr) (bool, bool) {
+		asked = append(asked, arg)
+		if arg == "--probe" {
+			return len(asked) == 1, len(asked) > 1 // yes the first time; busy if it were ever asked again
+		}
+		return !rootBusy, rootBusy
+	}
+	if c := sandboxProbe(); !c.UserNetNS || c.Root {
+		t.Fatalf("first round: %+v", c)
+	}
+	rootBusy = false
+	capsMu.Lock()
+	capsNext = time.Now().Add(-time.Second)
+	capsMu.Unlock()
+	if c := sandboxProbe(); !c.UserNetNS || !c.Root {
+		t.Fatalf("second round lost or missed an answer: %+v", c)
+	}
+	if len(asked) != 3 || asked[2] != "--probe-root" {
+		t.Errorf("probes run: %v, want --probe, --probe-root, --probe-root", asked)
+	}
+}
+
+func TestNoAnswerTellsBusyFromNo(t *testing.T) {
+	bg := context.Background()
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	killed := exec.Command("sh", "-c", "kill -9 $$").Run()
+	refused := exec.Command("sh", "-c", "exit 1").Run()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"worked", bg, nil, false},
+		{"time limit", gone, errors.New("signal: killed"), true},
+		{"no memory to start it", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.ENOMEM}, true},
+		{"no process to start it", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EAGAIN}, true},
+		{"killed while it ran", bg, killed, true},
+		{"the kernel said no", bg, refused, false},
+		{"not allowed", bg, &os.PathError{Op: "fork/exec", Path: "/x", Err: syscall.EPERM}, false},
+	} {
+		if got := noAnswer(tc.ctx, tc.err); got != tc.want {
+			t.Errorf("%s: noAnswer = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

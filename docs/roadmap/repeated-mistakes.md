@@ -21,7 +21,7 @@ eight faults fixed.
 | A program started and waited for with no limit | git | 110 starts | 16 |
 | A web request with no time limit | controller hangs | 70 | 1 |
 | An error told apart by its words, or made twice | node-away error | 23 and all named errors | 5 |
-| A file read with its error dropped, then saved over | damaged data | 50 | 2 |
+| A file read with its error dropped, then saved over | damaged data | 50 | 4 |
 
 ## Fixed
 
@@ -33,21 +33,23 @@ eight faults fixed.
   AppImage, for the checks that a llama.cpp or picture server starts at all, and for the questions to systemd before a
   node sleeps. The small tools around them (`ldd`, `apt-cache`, `dpkg-query`, `dpkg -x`, the browser's `--version`)
   had no time limit at all. All have one now, and a limit on the wait for the output (`toolCmd` and `childWaitDelay` in
-  `cmd/outpost/child_wait.go`).
+  `cmd/outpost/child_wait.go`). `apt-get install` writes to a file instead, so that dpkg can finish the package it is in.
 - **A downloaded AppImage was started with the node account's whole environment**, tokens and keys included. It now
   gets the environment without them, like every other program Outpost starts.
 - **A node that started on a very busy machine ran without parts of the sandbox until it was restarted.** The node
   asks the kernel once what it can do, with helper programs that have ten seconds. When the machine was too busy to
-  answer in time (out of memory, a model loading), the answer "no" was kept: commands ran without a network namespace
-  and a private file tree, or strict mode refused them, and model programs ran without the network lock of the "Phoning
-  home" setting. An answer that came from the time limit now stands for a minute and is then asked again
-  (`internal/sandbox/linux.go`, `netlock_linux.go`).
+  answer (the time limit, no memory to start the helper, the helper killed), the answer "no" was kept: commands ran
+  without a network namespace and a private file tree, or strict mode refused them, and model programs ran without the
+  network lock of the "Phoning home" setting. A question that got no answer now counts as "no" for a minute and is then
+  asked again, alone, the next time the answer is needed (`internal/sandbox/linux.go`, `netlock_linux.go`).
 - **The embedding server's health check had no time limit**: a server that took the connection and said nothing held
   every later request for embeddings on that node.
 - **Four places made their own "node went offline" error** instead of returning the one that code asks for, and one
   did the same with "the node stayed busy". Nothing depended on it yet.
-- **`outpost share mount` on a Mac and the command line client's list of trusted controllers** wrote their file
-  again with only the new entry when the old file could not be read. Both now stop with the error.
+- **Four places wrote a file again with only the new part in it when the old one could not be read**: `outpost share
+  mount` on a Mac, the command line client's list of trusted controllers, the agent's `append_file`, and the list of
+  nodes still waiting for a new certificate (an unreadable list counted as "every node has it", which ended the
+  handoff). Each now stops instead.
 - A connector program was refused for lack of room on a node whose free space could not be measured
   (`cmd/outpost/node_mcp.go`).
 
@@ -72,8 +74,9 @@ eight faults fixed.
 - A Windows node lists its graphics cards once (`windowsGPUList` in `hw_windows.go`). If the service starts before
   the graphics driver is ready, the node may show no card until it is restarted. Not known to happen; it needs a real
   Windows machine to see and to try a fix.
-- After a sandbox answer that came from a time limit is corrected, the Nodes page keeps showing the earlier reason for
-  "no network lock" until the node connects again.
+- A sandbox question that got no answer is asked again only when the answer is next needed (a command, a model
+  load, a new connection to the controller), not by a timer. Until then the Nodes page shows the earlier reason for "no
+  network lock", and a model that was started without the lock keeps running without it until it is loaded again.
 - Deleting a model that Outpost downloaded into a network folder, when the folder could not be moved aside: the check
   "is the name in the library again" and the delete are still two steps, moments apart.
 - `PowerShell` and `icacls` on Windows are started without a time limit at a node's start and at a launcher swap.

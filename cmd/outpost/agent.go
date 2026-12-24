@@ -232,7 +232,10 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		}
 		var prev []byte
 		if sp, err := safeJoin(repo, p); err == nil {
-			prev, _ = os.ReadFile(sp)
+			var rerr error
+			if prev, rerr = os.ReadFile(sp); rerr != nil && !os.IsNotExist(rerr) && call.Name == "append_file" {
+				return "error: " + p + " could not be read, so nothing was added to it" // not written again with only the new part in it
+			}
 		}
 		if call.Name == "append_file" && len(prev) > 0 {
 			if prev[len(prev)-1] != '\n' && !strings.HasPrefix(content, "\n") {

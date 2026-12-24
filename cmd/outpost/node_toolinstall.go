@@ -114,9 +114,18 @@ func installChromeLibs() error {
 	cmd := exec.CommandContext(ctx, apt, append([]string{"install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 	// Only apt-get itself is ended at the limit, not its group: dpkg is left to finish the package it is in the
-	// middle of. The wait for the output must still end, or the install shows as running for good.
+	// middle of. The output goes to a file, not a pipe: the wait then ends with apt-get, whatever its helpers still
+	// hold open, and dpkg can go on writing (a closed pipe would end it in the middle of a package).
+	logf, err := os.CreateTemp("", "outpost-apt-*.log")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(logf.Name())
+	defer logf.Close()
+	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.WaitDelay = childWaitDelay
-	if b, err := cmd.CombinedOutput(); err != nil {
+	if err := cmd.Run(); err != nil {
+		b, _ := os.ReadFile(logf.Name())
 		return fmt.Errorf("apt-get install failed: %v: %s", err, shortText(string(b), 400))
 	}
 	return nil
