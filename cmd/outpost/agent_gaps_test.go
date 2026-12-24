@@ -327,6 +327,9 @@ func TestAnInvestigation(t *testing.T) {
 	if err := r.c.investigate(shortCtx(t), r.task, solo, "n1"); err != nil || r.task.subtask("s1").Report != "Changed a.py." || r.file("a.py") != "x\n" {
 		t.Errorf("%v, %+v", err, r.task.subtask("s1"))
 	}
+	if b, _ := json.Marshal((*seen)[0].Tools); !strings.Contains(string(b), `"write_file"`) {
+		t.Error("it was not offered write_file")
+	}
 	if m := r.task.Messages[len(r.task.Messages)-1]; !strings.HasPrefix(m.Text, "Finished: Look around") {
 		t.Errorf("%+v", m)
 	}
