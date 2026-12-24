@@ -363,7 +363,7 @@ def do_chat(c):
 
 
 def forget_chat(c, i):
-    texts = [k for k in L.ok if k[0] in ("chat-text", "chat-answer") and k[1] == i]
+    texts = [k for kind in ("chat-text", "chat-answer") for k in L.of(kind, live=False) if k[1] == i]
     with L.mu:
         for k in texts:
             L.ok[k].add(GONE)
@@ -876,6 +876,9 @@ def main():
         # Nothing may stay stuck: every task ends, by itself or with Resume
         def tasks_end():
             do_task_steps(adm)
+            for t in adm.get("/api/tasks"):  # made just before a crash, which swallowed the answer with its id
+                if ("task", t["id"]) not in L.ok and t["status"] in ("interrupted", "awaiting_approval"):
+                    adm.raw("POST", f"/api/tasks/{t['id']}/" + ("resume" if t["status"] == "interrupted" else "approve"), {})
             return all(t["status"] in ("done", "failed", "cancelled") for t in adm.get("/api/tasks"))
         until("every task to end", tasks_end, 900)
     except (AssertionError, Lost) as e:
