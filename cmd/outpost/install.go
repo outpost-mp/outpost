@@ -298,6 +298,9 @@ func installController(args []string) error {
 	if _, err := parseSetupAllow(*setupFrom); err != nil {
 		return err
 	}
+	if restoreOnly(args) && !*noService {
+		return errors.New("--no-service was not read as a flag: put file names with spaces in quotes, and flags before anything else")
+	}
 	if *noService {
 		if *restore == "" {
 			return errors.New("--no-service goes with --restore")

@@ -54,10 +54,7 @@ func (n *Node) followAddress() {
 // every few seconds and reads it only when that changed.
 func (n *Node) watchAddress(done <-chan struct{}, hangUp func()) {
 	p := filepath.Join(n.dataDir, "node.json")
-	var seen time.Time
-	if fi, err := os.Stat(p); err == nil {
-		seen = fi.ModTime()
-	}
+	var seen time.Time // nothing seen yet: the first look reads the file, in case it changed while this connection was made
 	t := time.NewTicker(addressWatch)
 	defer t.Stop()
 	for {

@@ -3,7 +3,7 @@
 # self-hoster would try, and its certificate is replaced and left to expire, with nodes online and offline.
 #
 #   go build -tags e2e -o /tmp/outpost ./cmd/outpost
-#   python3 testing/move_drill.py /tmp/outpost                 every case, about 4 minutes
+#   python3 testing/move_drill.py /tmp/outpost                 every case, about 6 minutes
 #   python3 testing/move_drill.py /tmp/outpost --only address  the cases whose name contains this
 #   python3 testing/move_drill.py /tmp/outpost --other /tmp/outpost-arm64 --runner qemu-aarch64-static
 #                                                              also: the copied folder under a controller built for
@@ -211,6 +211,13 @@ def seed():
     m = json.load(open(rt + "/runtime.json")); b = open(f"{rt}/{arc}", "rb").read()
     m["sha256"], m["bytes"] = sha(b), len(b); json.dump(m, open(rt + "/runtime.json", "w"))
 
+    # For two hours after its first start a controller concludes nothing from which of its starts a node names
+    # (where.json began without the starts before it). The drill's cluster is older than that.
+    controller(data, OLD)
+    stop_all()
+    w = json.load(open(data + "/where.json"))
+    w["blind_until"] = "2026-01-01T00:00:00Z"
+    json.dump(w, open(data + "/where.json", "w"))
     controller(data, OLD)
     c = Client(OLD)
     c.ok("POST", "/api/setup", {"password": PW})
@@ -427,7 +434,7 @@ def case_older(keep):
     until("the three nodes the backup knows", lambda: c.online() == sorted(keep["ids"].values()), 60)
     same(c, keep)
     until("the notice about a node the backup does not know", lambda: any("does not know" in x and "Add node" in x for x in c.notices()), 30)
-    until("the notice that nodes knew a newer copy", lambda: any("newer than this one" in x for x in c.notices()), 30)
+    until("the notice that nodes knew another copy", lambda: any("another copy" in x for x in c.notices()), 30)
     check(node_cfg(case, "late") == late_cfg and os.path.isdir(case + "/late/models"), "the node the backup does not know lost its config")
     check("join it again" in late.text(), "the node's log does not say to join again: " + late.text()[-400:])
     late.stop()
@@ -462,7 +469,7 @@ def case_return(keep):
     code, out = outpost("repin", "--controller", url(OLD), "--data", case + "/spare")
     check(code == 0, out)
     until("the node at the old controller", lambda: keep["ids"]["spare"] in old.online(), 40)
-    until("the old controller to say that it is the older copy", lambda: any("newer than this one" in x and "spare" in x for x in old.notices()), 20)
+    until("the old controller to say that it is the older copy", lambda: any("another copy" in x and "spare" in x for x in old.notices()), 20)
     check(os.path.exists(case + "/spare/node.json") and len(old.nodes()) == 3, "the old controller removed or doubled the node")
     check(new.p.poll() is None, "the moved controller ended")
 

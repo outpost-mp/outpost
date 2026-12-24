@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"outpost/internal/platform"
 	"outpost/internal/store"
 )
 
@@ -57,6 +58,16 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 	stopped := false
 	if force {
 		stopped = stopControllerService() // a running controller would write its old state back over the restore
+	}
+	if _, err := os.Stat(filepath.Join(dir, "controller.lock")); err == nil {
+		// A controller that is run by hand (no service to stop) would write its old state back over the restore.
+		free, err := platform.LockFile(filepath.Join(dir, "controller.lock"), 2*time.Second)
+		if errors.Is(err, platform.ErrLocked) {
+			return fmt.Errorf("a controller is running on %s: stop it first, then restore", dir)
+		}
+		if err == nil {
+			free() // not held through the restore: Windows cannot move a file that is open
+		} // not held through the restore: Windows cannot move a file that is open
 	}
 	restore := restoreStaged
 	if partial {

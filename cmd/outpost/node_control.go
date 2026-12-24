@@ -569,6 +569,16 @@ func runRepin(args []string) error {
 			return err
 		}
 	}
+	// The check above can take seconds, and a running node saves a new fingerprint from the controller by itself:
+	// only what was asked for is changed in what the file says now.
+	if now, _, err := readNodeConfig(p); err == nil && now.NodeID == cfg.NodeID {
+		if f == "" {
+			cfg.Fingerprint = now.Fingerprint
+		}
+		if *ctl == "" {
+			cfg.Controller = now.Controller
+		}
+	}
 	if err := writeNodeConfig(p, cfg); err != nil {
 		return err
 	}

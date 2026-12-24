@@ -26,6 +26,8 @@ import (
 func TestJoinAgainKeepsTheNode(t *testing.T) {
 	c := fuzzNodeController(t)
 	c.nodes = map[string]*NodeRec{}
+	fp := strings.Repeat("ab", 32)
+	c.fingerprint = fp
 	join := func(req JoinRequest) JoinResponse {
 		t.Helper()
 		c.tokens[req.Secret] = time.Now().Add(time.Minute)
@@ -44,8 +46,8 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 	}
 	c.nodes[first.NodeID].ExecEnabled, c.nodes[first.NodeID].Pool = true, []string{"nd_helper"}
 
-	again := join(JoinRequest{Secret: "two", Hostname: "box", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "two", first.NodeID)})
-	if !again.Kept || again.NodeID != first.NodeID || again.NodeKey != "" || len(c.nodes) != 1 {
+	again := join(JoinRequest{Secret: "two", Hostname: "box", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "two", first.NodeID, strings.ToUpper(fp))})
+	if !again.Kept || again.NodeID != first.NodeID || again.NodeKey != "" || len(c.nodes) != 1 || again.Proof != keptProof(first.NodeKey, "two", first.NodeID, fp) {
 		t.Fatalf("joining again: %+v, %d nodes; want the same node and no key sent", again, len(c.nodes))
 	}
 	if n := c.nodes[first.NodeID]; !n.ExecEnabled || len(n.Pool) != 1 || n.KeyHash != hashSecret("node", first.NodeKey) {
@@ -56,14 +58,17 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 	}
 
 	for name, req := range map[string]JoinRequest{
-		"a proof made for another code":   {Secret: "three", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "two", first.NodeID)},
-		"a proof made with another key":   {Secret: "four", NodeID: first.NodeID, Proof: rejoinProof("guess", "four", first.NodeID)},
-		"a proof made with the key hash":  {Secret: "five", NodeID: first.NodeID, Proof: rejoinProof(hashSecret("node", first.NodeKey), "five", first.NodeID)},
-		"no proof":                        {Secret: "six", NodeID: first.NodeID},
-		"a node this controller has not":  {Secret: "seven", NodeID: "nd_other", Proof: rejoinProof(first.NodeKey, "seven", "nd_other")},
-		"the proof of another node's id":  {Secret: "eight", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "eight", "nd_other")},
-		"a proof that is not one at all":  {Secret: "nine", NodeID: first.NodeID, Proof: strings.Repeat("z", 64)},
-		"an empty key hash on the record": {Secret: "ten", NodeID: "nd_empty", Proof: rejoinProofOf("", "ten", "nd_empty")},
+		"a proof made for another code":       {Secret: "three", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "two", first.NodeID, fp)},
+		"a proof made with another key":       {Secret: "four", NodeID: first.NodeID, Proof: rejoinProof("guess", "four", first.NodeID, fp)},
+		"a proof made with the key hash":      {Secret: "five", NodeID: first.NodeID, Proof: rejoinProof(hashSecret("node", first.NodeKey), "five", first.NodeID, fp)},
+		"no proof":                            {Secret: "six", NodeID: first.NodeID},
+		"a node this controller has not":      {Secret: "seven", NodeID: "nd_other", Proof: rejoinProof(first.NodeKey, "seven", "nd_other", fp)},
+		"the proof of another node's id":      {Secret: "eight", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "eight", "nd_other", fp)},
+		"a proof that is not one at all":      {Secret: "nine", NodeID: first.NodeID, Proof: strings.Repeat("z", 64)},
+		"an empty key hash on the record":     {Secret: "ten", NodeID: "nd_empty", Proof: joinProofOf("outpost-rejoin", "", "ten", "nd_empty", fp)},
+		"a proof made for another controller": {Secret: "eleven", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "eleven", first.NodeID, strings.Repeat("cd", 32))},
+		"the controller's own kind of proof":  {Secret: "twelve", NodeID: first.NodeID, Proof: keptProof(first.NodeKey, "twelve", first.NodeID, fp)},
+		"a code with the separator in it":     {Secret: "thir:teen", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "thir:teen", first.NodeID, fp)},
 	} {
 		c.nodes["nd_empty"] = &NodeRec{ID: "nd_empty"}
 		before := len(c.nodes)
@@ -71,6 +76,12 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 		if got.Kept || got.NodeID == first.NodeID || got.NodeID == "nd_empty" || got.NodeKey == "" || len(c.nodes) != before+1 {
 			t.Errorf("%s: %+v; want a new node", name, got)
 		}
+	}
+	// While the node is connected, a second machine with its key (a clone) does not take its place.
+	c.conns[first.NodeID] = &nodeConn{}
+	clone := join(JoinRequest{Secret: "clone", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "clone", first.NodeID, fp)})
+	if clone.Kept || clone.NodeID == first.NodeID || clone.NodeKey == "" {
+		t.Errorf("a join with the identity of a connected node: %+v; want a new node", clone)
 	}
 }
 
@@ -83,23 +94,40 @@ func TestJoinAgainFromTheNode(t *testing.T) {
 	var seen JoinRequest
 	var raw string
 	answer := JoinResponse{NodeID: "nd_mine", Kept: true}
+	var fp string
+	honest := true // the controller the node belongs to: it holds the hash of the node's key
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var b bytes.Buffer
 		_, _ = b.ReadFrom(r.Body)
 		raw, seen = b.String(), JoinRequest{}
 		_ = json.Unmarshal(b.Bytes(), &seen)
-		_ = json.NewEncoder(w).Encode(answer)
+		a := answer
+		if a.Kept && honest {
+			a.Proof = joinProofOf("outpost-kept", hashSecret("node", "the-node-key"), "code", a.NodeID, fp)
+		}
+		_ = json.NewEncoder(w).Encode(a)
 	}))
 	defer srv.Close()
-	token := encodeJoinToken(srv.URL, certFingerprint(srv.Certificate().Raw), "code")
+	fp = certFingerprint(srv.Certificate().Raw)
+	token := encodeJoinToken(srv.URL, fp, "code")
 
 	cfg, err := doJoin(token, "box", was)
 	if err != nil || cfg.NodeID != "nd_mine" || cfg.NodeKey != "the-node-key" || cfg.Controller != srv.URL {
 		t.Fatalf("joining again: %+v %v", cfg, err)
 	}
-	if seen.NodeID != "nd_mine" || seen.Proof != rejoinProof("the-node-key", "code", "nd_mine") || strings.Contains(raw, "the-node-key") || strings.Contains(raw, hashSecret("node", "the-node-key")) {
+	if seen.NodeID != "nd_mine" || seen.Proof != rejoinProof("the-node-key", "code", "nd_mine", fp) || strings.Contains(raw, "the-node-key") || strings.Contains(raw, hashSecret("node", "the-node-key")) {
 		t.Errorf("what the node sent: %s", raw)
 	}
+	// A controller that is not the node's says "you are the node you were", to be brought the key: with no proof,
+	// with what the node itself sent, with a proof for another certificate.
+	honest = false
+	for _, proof := range []string{"", rejoinProof("the-node-key", "code", "nd_mine", fp), keptProof("the-node-key", "code", "nd_mine", strings.Repeat("cd", 32)), strings.Repeat("0", 64)} {
+		answer = JoinResponse{NodeID: "nd_mine", Kept: true, Proof: proof}
+		if cfg, err := doJoin(token, "box", was); err == nil || cfg.NodeKey != "" || !strings.Contains(err.Error(), "cannot prove") {
+			t.Errorf("a controller without the node's key hash kept the node (proof %q): %+v %v", proof, cfg, err)
+		}
+	}
+	honest = true
 	// A controller that does not know the node (or an older one) answers with a new id and key.
 	answer = JoinResponse{NodeID: "nd_new", NodeKey: "new-key"}
 	if cfg, err := doJoin(token, "box", was); err != nil || cfg.NodeID != "nd_new" || cfg.NodeKey != "new-key" {
@@ -237,26 +265,43 @@ func TestFollowAddress(t *testing.T) {
 	defer func() { addressWatch = old }()
 	writeNodeConfig(p, moved)
 	done, hung := make(chan struct{}), make(chan struct{})
-	go n.watchAddress(done, func() { close(hung) })
-	time.Sleep(30 * time.Millisecond)
 	pinned := moved
-	pinned.Fingerprint = "ee"
-	os.Chtimes(p, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+	pinned.Fingerprint = "ee" // a new fingerprint in the file, there before the watcher's first look
 	writeNodeConfig(p, pinned)
+	os.Chtimes(p, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
+	go n.watchAddress(done, func() { close(hung) })
 	select {
 	case <-hung:
 		t.Fatal("hung up for a new fingerprint")
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 	pinned.Controller = "https://192.0.2.9:8443"
 	writeNodeConfig(p, pinned)
-	os.Chtimes(p, time.Now().Add(2*time.Hour), time.Now().Add(2*time.Hour))
+	os.Chtimes(p, time.Now().Add(2*time.Hour), time.Now().Add(2*time.Hour)) // a date that differs for sure, whatever the disk's clock counts in
 	select {
 	case <-hung:
 	case <-time.After(5 * time.Second):
 		t.Fatal("did not hang up for a new address")
 	}
 	close(done)
+
+	// A repin written while the connection was being made is seen at the watcher's first look.
+	done, hung = make(chan struct{}), make(chan struct{})
+	defer close(done)
+	go n.watchAddress(done, func() { close(hung) })
+	select {
+	case <-hung:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an address that was already in the file when the watcher started was not seen")
+	}
+
+	// A new fingerprint from the controller is saved without undoing an address that repin wrote a moment ago.
+	if err := n.setPin("dd"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := readNodeConfig(p); got.Controller != "https://192.0.2.9:8443" || got.Fingerprint != "dd" {
+		t.Errorf("after a new pin: %+v", got)
+	}
 }
 
 func TestSawLine(t *testing.T) {
@@ -301,7 +346,7 @@ func TestNoteMoves(t *testing.T) {
 	first := c.startLine()
 	var w whereFile
 	b, _ := os.ReadFile(c.wherePath())
-	if json.Unmarshal(b, &w) != nil || w.Advertise != c.advertise || len(w.Starts) != 1 || w.Starts[0] != first || w.OS != runtime.GOOS {
+	if json.Unmarshal(b, &w) != nil || w.Advertise != c.advertise || len(w.Starts) != 1 || w.Starts[0] != first || !w.BlindUntil.After(time.Now()) || w.OS != runtime.GOOS {
 		t.Fatalf("where.json: %s", b)
 	}
 	if fi, _ := os.Stat(c.wherePath()); fi.Mode().Perm() != 0o600 {
@@ -370,6 +415,42 @@ func TestNoteMoves(t *testing.T) {
 	if n := c8.moveNotes(); len(n) != 0 || !c8.move.blind {
 		t.Fatalf("a damaged where.json: %v", n)
 	}
+
+	// An address worked out from the network that comes out as the stand-in for "no network" is not a new address,
+	// and the one on record stays. A second change replaces the notice of the first.
+	c9 := moveController(t)
+	c9.dataDir, c9.advertise, c9.advertiseAuto = c.dataDir, "https://127.0.0.1:8443", true
+	c9.noteMoves()
+	b, _ = os.ReadFile(c.wherePath())
+	_ = json.Unmarshal(b, &w)
+	if n := c9.moveNotes(); len(n) != 0 || w.Advertise != "https://192.0.2.10:8443" {
+		t.Fatalf("a start without a network: %v, on record %s", n, w.Advertise)
+	}
+	for _, addr := range []string{"https://192.0.2.40:8443", "https://192.0.2.50:8443"} {
+		cx := moveController(t)
+		cx.dataDir, cx.advertise = c.dataDir, addr
+		cx.noteMoves()
+		if n := cx.moveNotes(); len(n) != 1 || !strings.Contains(n[0], "to "+addr) {
+			t.Fatalf("the address changed to %s: %v", addr, n)
+		}
+	}
+}
+
+func TestSameMachineAddress(t *testing.T) {
+	for _, tc := range []struct {
+		was, now string
+		want     bool
+	}{
+		{"https://192.0.2.10:8443", "https://127.0.0.1:8443", true},
+		{"https://192.0.2.10:8443", "https://127.0.0.1:9443", false},
+		{"https://192.0.2.10:8443", "https://192.0.2.11:8443", false}, // 192.0.2.10 is not this machine's
+		{"https://127.0.0.1:8443", "https://192.0.2.11:8443", false},
+		{"", "https://192.0.2.11:8443", false},
+	} {
+		if got := sameMachineAddress(tc.was, tc.now); got != tc.want {
+			t.Errorf("%s -> %s: %v", tc.was, tc.now, got)
+		}
+	}
 }
 
 func TestMovedMachine(t *testing.T) {
@@ -407,6 +488,13 @@ func TestSawLineNotice(t *testing.T) {
 	if n := c.moveNotes(); len(n) != 0 {
 		t.Fatalf("with no where.json nothing is known about other starts: %v", n)
 	}
+	// Later, every start since is on record.
+	var w whereFile
+	b, _ := os.ReadFile(c.wherePath())
+	_ = json.Unmarshal(b, &w)
+	w.BlindUntil = time.Now().Add(-time.Minute)
+	b, _ = json.Marshal(w)
+	os.WriteFile(c.wherePath(), b, 0o600)
 	c2 := moveController(t)
 	c2.dataDir = c.dataDir
 	c2.noteMoves()
@@ -417,8 +505,26 @@ func TestSawLineNotice(t *testing.T) {
 	c2.sawLine("nd_1", "one", "a-start-nobody-knows")
 	c2.sawLine("nd_1", "one", "a-start-nobody-knows")
 	c2.sawLine("nd_1", "one", "another")
-	if n := c2.moveNotes(); len(n) != 1 || !strings.Contains(n[0], "Node one") || !strings.Contains(n[0], "newer than this one") {
+	if n := c2.moveNotes(); len(n) != 1 || !strings.Contains(n[0], "Node one") || !strings.Contains(n[0], "another copy") {
 		t.Fatalf("a start this data does not know: %v", n)
+	}
+	// The node now knows this start, so the next start would not find it out again: the notice is kept.
+	c3 := moveController(t)
+	c3.dataDir = c.dataDir
+	c3.noteMoves()
+	if n := c3.moveNotes(); len(n) != 1 || !strings.Contains(n[0], "another copy") {
+		t.Fatalf("after a restart: %v", n)
+	}
+	// A where.json that was lost: no start before it is known, in this run and in the ones after it.
+	os.Remove(c.wherePath())
+	for i := 0; i < 2; i++ {
+		c4 := moveController(t)
+		c4.dataDir = c.dataDir
+		c4.noteMoves()
+		c4.sawLine("nd_1", "one", "from-before-the-loss")
+		if n := c4.moveNotes(); len(n) != 0 {
+			t.Fatalf("start %d after where.json was lost: %v", i+1, n)
+		}
 	}
 }
 
@@ -513,6 +619,24 @@ func TestCertExpiryNote(t *testing.T) {
 	if n := c.moveNotes(); len(n) != 1 {
 		t.Fatalf("the next certificate: %v", n)
 	}
+	// Dismissed while it is ending, it is said again once it has ended; and a Dismiss of something else, while the
+	// certificate has time left, hides nothing later.
+	c.dismissMoveNotes()
+	use(make(-1))
+	if n := c.moveNotes(); len(n) != 1 || !strings.Contains(n[0], "expired on") {
+		t.Fatalf("ended after its warning was dismissed: %v", n)
+	}
+	far := make(300)
+	use(far)
+	c.dismissMoveNotes()
+	c.mu.Lock()
+	x, _ := x509.ParseCertificate(far)
+	note := certExpiryNote(x, time.Now().AddDate(0, 0, 290))
+	seen := c.move.certSeen == certSeenKey(c.fingerprint, note)
+	c.mu.Unlock()
+	if note == "" || seen {
+		t.Fatalf("a Dismiss months before hides the warning: %q", note)
+	}
 	use(make(300))
 	if n := c.moveNotes(); len(n) != 0 {
 		t.Fatalf("a certificate with time left: %v", n)
@@ -577,7 +701,7 @@ func TestGitEnvNamesItsFolderSafe(t *testing.T) {
 		t.Fatal(out)
 	}
 	filepath.Walk(repo, func(p string, _ os.FileInfo, _ error) error { return os.Chown(p, 65534, 65534) })
-	if out, err := run(false, "status"); err == nil || !strings.Contains(out, "dubious") {
+	if out, err := run(false, "status"); err == nil || (!strings.Contains(out, "dubious") && !strings.Contains(out, "unsafe repository")) {
 		t.Skipf("this git does not refuse a folder of another account: %s", out)
 	}
 	if out, err := run(true, "status"); err != nil {

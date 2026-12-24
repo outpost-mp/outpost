@@ -45,9 +45,10 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if old := c.rejoinLocked(req); old != nil {
 		// The node it already was: its record, settings, pools and history stay, and so does its key.
 		c.recordNodeEvent(old.ID, "joined", "Joined again with a new code and kept its identity", "")
+		proof := joinProofOf("outpost-kept", old.KeyHash, req.Secret, old.ID, c.fingerprint)
 		c.mu.Unlock()
 		log.Printf("node %s (%s) joined again from %s and keeps its identity", old.ID, req.Hostname, r.RemoteAddr)
-		writeJSON(w, 200, JoinResponse{NodeID: old.ID, Kept: true})
+		writeJSON(w, 200, JoinResponse{NodeID: old.ID, Kept: true, Proof: proof})
 		return
 	}
 	key := randHex(32)

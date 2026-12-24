@@ -442,7 +442,8 @@ type JoinRequest struct {
 type JoinResponse struct {
 	NodeID  string `json:"node_id"`
 	NodeKey string `json:"node_key"`
-	Kept    bool   `json:"kept,omitempty"` // the node is the one it was: it goes on with the key it has, and none is sent
+	Kept    bool   `json:"kept,omitempty"`  // the node is the one it was: it goes on with the key it has, and none is sent
+	Proof   string `json:"proof,omitempty"` // with Kept: the controller holds this node's key hash too (keptProof)
 }
 
 // ---- self-update ----

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -495,7 +496,7 @@ func doJoin(token, name string, was *NodeConfig) (NodeConfig, error) {
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: pinnedTLS(jt.Fingerprint)}}
 	jreq := JoinRequest{Secret: jt.Secret, Hostname: name}
 	if was != nil {
-		jreq.NodeID, jreq.Proof = was.NodeID, rejoinProof(was.NodeKey, jt.Secret, was.NodeID)
+		jreq.NodeID, jreq.Proof = was.NodeID, rejoinProof(was.NodeKey, jt.Secret, was.NodeID, jt.Fingerprint)
 	}
 	body, _ := json.Marshal(jreq)
 	var resp *http.Response
@@ -526,8 +527,10 @@ func doJoin(token, name string, was *NodeConfig) (NodeConfig, error) {
 		return NodeConfig{}, err
 	}
 	if jr.Kept {
-		if was == nil || jr.NodeID != was.NodeID {
-			return NodeConfig{}, errors.New("the controller's answer to the join was not the expected one: update the controller and this node to the same version")
+		// Only the controller this node belongs to can make that proof. Any other that says "you are the node you
+		// were" is after the node's key, which the node would bring along.
+		if was == nil || jr.NodeID != was.NodeID || !hmac.Equal([]byte(strings.ToLower(jr.Proof)), []byte(keptProof(was.NodeKey, jt.Secret, was.NodeID, jt.Fingerprint))) {
+			return NodeConfig{}, errors.New("the controller says this node is already its own but cannot prove it, so nothing was changed. The join code is not from the controller this node belongs to, and whatever answered must not be trusted")
 		}
 		jr.NodeKey = was.NodeKey
 		log.Printf("this node is already known to the controller: it keeps its name, settings and pools")
@@ -553,7 +556,12 @@ func (n *Node) setPin(fp string) error {
 	n.fpMu.Lock()
 	defer n.fpMu.Unlock()
 	n.cfg.Fingerprint = fp
-	return writeNodeConfig(filepath.Join(n.dataDir, "node.json"), n.cfg)
+	save := n.cfg
+	// An address that `outpost repin --controller` wrote a moment ago is not this run's yet: it stays in the file.
+	if disk, _, err := readNodeConfig(filepath.Join(n.dataDir, "node.json")); err == nil && disk.NodeID == save.NodeID && disk.NodeKey == save.NodeKey {
+		save.Controller = disk.Controller
+	}
+	return writeNodeConfig(filepath.Join(n.dataDir, "node.json"), save)
 }
 
 func (n *Node) send(typ string, body any) error {

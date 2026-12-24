@@ -174,10 +174,14 @@ func gitEnv(base []string, dir, user, token, keyFile string, work ...string) []s
 		{"core.fsync", "all"}, {"core.fsyncMethod", "batch"}} // also what git leaves to the system by default, such as the index: a power cut must not leave a repository git refuses. In a batch, thousands of new files cost one flush instead of one each
 	// A data folder that was copied to this machine by another account (a move, a restore by hand) has repositories
 	// git calls unsafe and refuses to open. They are the controller's own, inside its data folder, so the one this
-	// call works in is named as safe; nothing else is.
+	// call works in is named as safe; nothing else is. (git 2.38 and newer read this from here; older ones only from
+	// the account's own settings, which Outpost keeps away from git.)
 	for _, w := range work {
 		if abs, err := filepath.Abs(w); err == nil && w != "" {
 			cfg = append(cfg, [2]string{"safe.directory", filepath.ToSlash(abs)})
+			if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs { // git goes by the folder's real path
+				cfg = append(cfg, [2]string{"safe.directory", filepath.ToSlash(real)})
+			}
 		}
 	}
 	if token != "" {

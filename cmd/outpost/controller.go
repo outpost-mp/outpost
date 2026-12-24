@@ -177,6 +177,7 @@ type Controller struct {
 	catShapesKick chan struct{}          // tells catalogShapeLoop that the catalog changed
 	catShapes     map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
 	advertise     string
+	advertiseAuto bool // no --advertise was given: the address is this machine's first one (controller_move.go)
 	listen        string        // address the controller listens on (the built-in node connects to it)
 	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
 	fingerprint   string
@@ -394,6 +395,7 @@ func runController(args []string) error {
 	c.advertise = *advertise
 	c.listen = *listen
 	if c.advertise == "" {
+		c.advertiseAuto = true
 		_, port, _ := net.SplitHostPort(*listen)
 		host := "127.0.0.1"
 		if ips := localIPs(); len(ips) > 0 {

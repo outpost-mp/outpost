@@ -23,7 +23,7 @@ On Windows, macOS or a machine without systemd, where the controller is run by h
 **The address.** When the new machine takes over the old one's address, or the DNS name the nodes were joined with now leads to it, every node is back within seconds, with its settings and pools. When the address or the port is different, the web UI says so at the top after the first start, and each node needs one of these, once:
 
 - `outpost repin --controller https://NEW-ADDRESS:PORT` on the node, as the account the node runs as (on a Linux node that is your own account, so without `sudo`), or with `--data DIR` naming its data folder. The node checks that the controller it trusts answers there, saves the address, and connects, also while it is running. If nothing answers there, or something with another certificate does, nothing is changed.
-- or the **Add node** command again. A node that joins again at the controller it already belongs to stays the node it was: same name, settings, pool and history, no second entry in the list. (Before this version a second join made a new node and left the old one offline in the list.)
+- or the **Add node** command again. A node that joins again at the controller it already belongs to stays the node it was: same name, settings, pool and history, no second entry in the list. (Before this version a second join made a new node and left the old one offline in the list.) Node and controller each prove to the other that they are the ones they were; a join code from any other controller makes the node a new node there, as before. A machine cloned together with its node's data folder becomes a new node too when it joins while the original is connected.
 
 The same goes for a controller that stays where it is and gets a new address or port: change `--listen` or `--advertise` with `sudo outpost install controller --listen … --advertise …`, then point the nodes at it.
 
@@ -31,7 +31,7 @@ The same goes for a controller that stays where it is and gets a new address or 
 
 Stop it for good before the new one starts, or right after. Two controllers with the same data both run saved and scheduled tasks, send notifications, and write nightly backups (into the same folder, when that is a network share, where each also deletes the other's older copies). Nodes are not at risk from it: a node goes only to the address it was given, so no node returns to the old controller by itself.
 
-If nodes can still reach it (the old machine comes up again under the old address or DNS name), it treats them as its own, with the settings it remembers. What it does not know from the time since, it cannot keep: jobs it did not start are cancelled, and connector programs installed on nodes later are removed. A controller that meets a node which has since been connected to a newer copy of its data says so at the top of the web UI; shut down the copy you do not mean to keep.
+If nodes can still reach it (the old machine comes up again under the old address or DNS name), it treats them as its own, with the settings it remembers. What it does not know from the time since, it cannot keep: jobs it did not start are cancelled, and connector programs installed on nodes later are removed. A controller that meets a node which was last connected to another copy of its data says so at the top of the web UI; shut down the copy you do not mean to keep. It can tell only when the other copy has been restarted since the two parted, so do not count on the notice.
 
 ## An older backup, or a rolled-back snapshot
 
@@ -49,6 +49,8 @@ Restoring a backup that is older than what the nodes have lived through works, w
 - **Join codes** last an hour, work once, and are forgotten when the controller restarts: make a new one after an update or a move.
 - **Sign-ins and API tokens** move with the data. Sign-ins end after their usual time; a browser that is still signed in at the old address has to sign in at the new one.
 - **The backup passphrase** cannot be recovered, and neither can `secret.key`, which encrypts the saved keys in the settings: both are reasons to keep a backup you have tried.
+
+Project repositories in a data folder that another account copied need git 2.38 or newer on the controller; with an older git, give the folder to the account the controller runs as (`chown -R`).
 
 ## Trying it
 
