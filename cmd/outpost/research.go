@@ -105,10 +105,10 @@ func (c *Controller) answerResearch(ctx context.Context, ch *Chat, hist []ChatMe
 // runResearch plans, runs the lanes and writes the report for the last user
 // message in hist (hist[0] is the system message, skipped as context).
 func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []ChatMessage, started func()) ChatMsg {
-	question := ""
+	question, asked := "", "" // asked is without attached documents: it can reach a search engine
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {
-			question = hist[i].Content
+			question, asked = hist[i].Content, firstNonEmpty(hist[i].typed, hist[i].Content)
 			break
 		}
 	}
@@ -153,7 +153,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 		if err != nil {
 			return err
 		}
-		qs = parseSubQuestions(out.Text, question)
+		qs = parseSubQuestions(out.Text, asked)
 		return nil
 	})
 	if err != nil {
@@ -180,7 +180,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 			err := c.withChatNode(ctx, func(node string, ctxTok int) error {
 				name := c.nodeLabel(node)
 				st.update(func(r *ResearchRun) { r.Lanes[i].Status, r.Lanes[i].Node = "working", name })
-				text, ws, err := c.researchLane(ctx, node, ctxTok, question, q)
+				text, ws, err := c.researchLane(ctx, node, ctxTok, asked, q)
 				st.update(func(r *ResearchRun) {
 					l := &r.Lanes[i]
 					if ws != nil {

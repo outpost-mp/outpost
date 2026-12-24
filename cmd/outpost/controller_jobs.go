@@ -114,7 +114,7 @@ func (c *Controller) runExecJob(ctx context.Context, nodeID string, argv []strin
 			if res.Error != nil {
 				return nil, res.Status, res.Error
 			}
-			return nil, res.Status, errors.New("job " + res.Status)
+			return nil, res.Status, jobEndedErr(res.Status)
 		}
 		var out ExecOutput
 		_ = json.Unmarshal(res.Output, &out)

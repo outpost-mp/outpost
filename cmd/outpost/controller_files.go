@@ -151,7 +151,7 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 			if res.Error != nil {
 				return nil, res, res.Error
 			}
-			return nil, res, errors.New("job " + res.Status)
+			return nil, res, jobEndedErr(res.Status)
 		}
 		var out ExecOutput
 		_ = json.Unmarshal(res.Output, &out)
@@ -160,6 +160,14 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 		c.cancelJob(job.JobID)
 		return nil, nil, ctx.Err()
 	}
+}
+
+// jobEndedErr is the reason for a job that did not succeed and that the node gave no reason for.
+func jobEndedErr(status string) error {
+	if status == "timed_out" {
+		return errors.New("it ran past its time limit and was stopped (timed out)")
+	}
+	return errors.New("job " + status)
 }
 
 // releaseJobFiles tells the node to delete a job's workspace when the job

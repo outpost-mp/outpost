@@ -1,0 +1,459 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime/multipart"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Tests for what a person hands to a task (files, a zip of code), for the kept model calls and for the hardware
+// advice, that mutation testing (testing/mutate) showed were missing.
+
+// zipPairs makes an archive from name, text pairs, in that order.
+func zipPairs(t *testing.T, pairs ...string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	zw := zip.NewWriter(&b)
+	for i := 0; i < len(pairs); i += 2 {
+		w, err := zw.Create(pairs[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(w, pairs[i+1])
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// treeOf is the files below dir with their text, as "path=text" lines in order.
+func treeOf(t *testing.T, dir string) string {
+	t.Helper()
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, filepath.ToSlash(rel)+"="+string(b))
+		}
+		return nil
+	})
+	return strings.Join(out, " ")
+}
+
+func TestAttachedZipLaysOutTheCode(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"one folder around everything is taken off", []string{"app-main/", "", "app-main/a.txt", "1", "app-main/src/b.txt", "2"}, "a.txt=1 src/b.txt=2"},
+		{"files at the top stay where they are", []string{"src/b.txt", "2", "a.txt", "1"}, "a.txt=1 src/b.txt=2"},
+		{"two folders are both kept", []string{"web/x", "1", "api/y", "2", "web/z", "3"}, "api/y=2 web/x=1 web/z=3"},
+		{"folders that only start alike", []string{"app/x", "1", "app2/y", "2"}, "app/x=1 app2/y=2"},
+		{"one file at the top", []string{"a.txt", "1"}, "a.txt=1"},
+		{"made on Windows", []string{`app\a.txt`, "1", `app\src\b.txt`, "2"}, "a.txt=1 src/b.txt=2"},
+		{"with ./ in front", []string{"./app/a.txt", "1", "./app/b.txt", "2"}, "a.txt=1 b.txt=2"},
+		{"what a Mac adds does not count", []string{"app/a.txt", "1", "__MACOSX/app/._a.txt", "x", "app/.DS_Store", "x", "app/.git/hooks/pre-commit", "x", "app/sub/GIT~1/config", "x"}, "a.txt=1"},
+		{"names that only look like git's", []string{"git~/a", "1", "git~x/b", "2", ".gitignore", "3", "git~12a/c", "4"}, ".gitignore=3 git~/a=1 git~12a/c=4 git~x/b=2"},
+		{"nothing in it", nil, ""},
+	} {
+		dir := t.TempDir()
+		n, err := unpackAttachedZip(zipPairs(t, tc.files...), dir)
+		if got := treeOf(t, dir); err != nil || got != tc.want || n != strings.Count(got, "=") {
+			t.Errorf("%s: %d files, %v\n got %s\nwant %s", tc.name, n, err, got, tc.want)
+		}
+	}
+	if _, err := unpackAttachedZip([]byte("PK but not a zip"), t.TempDir()); err == nil || !strings.Contains(err.Error(), "not a valid zip") {
+		t.Errorf("a damaged archive: %v", err)
+	}
+	out := t.TempDir()
+	if _, err := unpackAttachedZip(zipPairs(t, "a/../../x", "1", "b", "2"), filepath.Join(out, "repo")); err == nil || !strings.Contains(err.Error(), "unsafe path") {
+		t.Errorf("a path that leaves the folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "x")); err == nil {
+		t.Error("a file was written outside the folder")
+	}
+	// The folder cannot be written: an error, not a task that starts without its code.
+	blocked := filepath.Join(t.TempDir(), "file")
+	_ = os.WriteFile(blocked, nil, 0o600)
+	if n, err := unpackAttachedZip(zipPairs(t, "a", "1"), blocked); err == nil || n != 0 {
+		t.Errorf("into something that is no folder: %d %v", n, err)
+	}
+	taken := t.TempDir()
+	_ = os.Mkdir(filepath.Join(taken, "a"), 0o755)
+	if n, err := unpackAttachedZip(zipPairs(t, "a", "1", "b", "2"), taken); err == nil || n != 0 {
+		t.Errorf("over a folder of the same name: %d %v", n, err)
+	}
+	// A file whose checksum is wrong was damaged on the way.
+	bad := zipPairs(t, "a.txt", "some words that are stored and then damaged in the archive")
+	i := bytes.Index(bad, []byte("a.txt")) + len("a.txt") + 4
+	bad[i] ^= 0x55
+	if _, err := unpackAttachedZip(bad, t.TempDir()); err == nil {
+		t.Error("a file with a wrong checksum was accepted")
+	}
+}
+
+func TestAttachedZipWithTooManyFiles(t *testing.T) {
+	many := func(n int) []byte {
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		for i := range n {
+			_, _ = zw.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf(".git/%d", i)}) // left out when unpacked, so the test writes nothing
+		}
+		_ = zw.Close()
+		return b.Bytes()
+	}
+	if _, err := unpackAttachedZip(many(maxZipEntries), t.TempDir()); err != nil {
+		t.Errorf("exactly the limit: %v", err)
+	}
+	if _, err := unpackAttachedZip(many(maxZipEntries+1), t.TempDir()); err == nil || !strings.Contains(err.Error(), "20000 entries") {
+		t.Errorf("one more than the limit: %v", err)
+	}
+}
+
+func attachTask(t *testing.T) *Task { return &Task{ID: "t1", dir: t.TempDir()} }
+
+func TestAttachmentsAreKeptUnderTheirNames(t *testing.T) {
+	c := &Controller{}
+	task := attachTask(t)
+	csv := []byte("a,b\n1,2\n")
+	files := []attachedFile{{"notes.txt", []byte("one")}, {"notes.txt", []byte("two")}, {"notes.txt", []byte("three")}, {"data.csv", csv},
+		{"code.ZIP", zipPairs(t, "x/a.go", "package a")}}
+	if err := c.applyAttachments(task, files); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := treeOf(t, filepath.Join(task.dir, "attachments")), "2-notes.txt=two 3-notes.txt=three data.csv=a,b\n1,2\n notes.txt=one"; got != want {
+		t.Errorf("kept %q, want %q", got, want)
+	}
+	if got := treeOf(t, task.repoDir()); got != "a.go=package a" || !task.Seeded {
+		t.Errorf("starting files %q, marked %v", got, task.Seeded)
+	}
+	var list []string
+	for _, a := range task.Attachments {
+		list = append(list, fmt.Sprintf("%s/%s/%d/%d", a.Name, a.Kind, a.Bytes, a.Files))
+	}
+	if got := strings.Join(list, " "); got != fmt.Sprintf("notes.txt/text/3/0 2-notes.txt/text/3/0 3-notes.txt/text/5/0 data.csv/text/8/0 code.ZIP/zip/%d/1", len(files[4].Data)) {
+		t.Errorf("listed %s", got)
+	}
+
+	empty := attachTask(t)
+	if err := c.applyAttachments(empty, []attachedFile{{"e.zip", zipPairs(t, ".git/x", "1")}}); err != nil || empty.Seeded {
+		t.Errorf("an archive with nothing to use: %v, marked as starting files %v", err, empty.Seeded)
+	}
+	full := bytes.Repeat([]byte("x"), maxTextAttachment)
+	if err := c.applyAttachments(attachTask(t), []attachedFile{{"big.txt", full}}); err != nil {
+		t.Errorf("exactly 1 MB: %v", err)
+	}
+	for name, f := range map[string]attachedFile{
+		"larger than 1 MB":     {"big.txt", append(full, 'x')},
+		"is not a text file":   {"photo.raw", []byte{0xff, 0xfe, 'a'}},
+		"is not a text file. ": {"tool.bin", []byte("text\x00more")},
+		"code.zip: not a":      {"code.zip", []byte("nope")},
+	} {
+		task := attachTask(t)
+		err := c.applyAttachments(task, []attachedFile{{"first.txt", []byte("1")}, f})
+		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), f.Name) {
+			t.Errorf("%s: %v", f.Name, err)
+		}
+		if got := treeOf(t, task.dir); f.Name != "code.zip" && got != "" {
+			t.Errorf("%s was refused, but the file before it was kept: %s", f.Name, got)
+		}
+	}
+	// Nowhere to put them: the person hears of it, instead of a task that never saw the file.
+	for name, block := range map[string]string{"attachments": "attachments", "a file": "attachments/x.txt"} {
+		task := attachTask(t)
+		p := filepath.Join(task.dir, block)
+		if name == "attachments" {
+			_ = os.WriteFile(p, nil, 0o600)
+		} else {
+			_ = os.MkdirAll(p, 0o755)
+		}
+		if err := c.applyAttachments(task, []attachedFile{{"x.txt", []byte("1")}}); err == nil || len(task.Attachments) != 0 {
+			t.Errorf("%s cannot be saved: %v, listed %v", name, err, task.Attachments)
+		}
+	}
+}
+
+func TestAttachedDocumentsAreKeptAsText(t *testing.T) {
+	c := &Controller{}
+	doc := []byte(`{\rtf1 Quarterly figures}`)
+	task := attachTask(t)
+	if err := c.applyAttachments(task, []attachedFile{{"q.rtf", doc}, {"q.rtf", doc}, {"q.rtf.txt", []byte("typed")}}); err != nil {
+		t.Fatal(err)
+	}
+	got := treeOf(t, filepath.Join(task.dir, "attachments"))
+	if !strings.Contains(got, "2-q.rtf.txt=Quarterly figures") || !strings.Contains(got, " q.rtf.txt=Quarterly figures") || !strings.Contains(got, "2-q.rtf.txt.txt=") && strings.Count(got, "typed") != 1 {
+		t.Errorf("kept %q", got)
+	}
+	if a := task.Attachments[0]; a.Kind != "doc" || a.Words != 2 || a.Bytes != int64(len(doc)) {
+		t.Errorf("listed as %+v", a)
+	}
+	for _, block := range []string{"attachments", "attachments/q.rtf.txt"} {
+		task := attachTask(t)
+		if block == "attachments" {
+			_ = os.WriteFile(filepath.Join(task.dir, block), nil, 0o600)
+		} else {
+			_ = os.MkdirAll(filepath.Join(task.dir, block), 0o755)
+		}
+		if err := c.applyAttachments(task, []attachedFile{{"q.rtf", doc}}); err == nil || len(task.Attachments) != 0 {
+			t.Errorf("a document that cannot be saved: %v", err)
+		}
+	}
+	if err := c.applyAttachments(attachTask(t), []attachedFile{{"q.docx", []byte("no document")}}); err == nil {
+		t.Error("a damaged document was accepted")
+	}
+}
+
+func TestAttachmentsInThePlannersPrompt(t *testing.T) {
+	c := &Controller{}
+	if got := attachmentContext(attachTask(t), 1000); got != "" {
+		t.Errorf("no files: %q", got)
+	}
+	task := attachTask(t)
+	if err := c.applyAttachments(task, []attachedFile{{"code.zip", zipPairs(t, "a.go", "package secret")}, {"a.txt", []byte("alpha")}, {"q.rtf", []byte(`{\rtf1 Quarterly figures}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(task.dir, "attachments", "gone.txt"))
+	task.Attachments = append(task.Attachments, Attachment{Name: "gone.txt", Kind: "text"})
+	got := attachmentContext(task, 1000)
+	if !strings.HasPrefix(got, "Attached files for context:\n<<<FILE a.txt>>>\nalpha\n<<<END>>>\n") || strings.Count(got, "Attached files") != 1 ||
+		!strings.Contains(got, "Quarterly figures") || strings.Contains(got, "secret") || strings.Contains(got, "gone") || strings.Contains(got, "code.zip") || !strings.HasSuffix(got, "\n\n") {
+		t.Errorf("the prompt:\n%s", got)
+	}
+	// The exact room a file needs, and one byte less.
+	one := attachTask(t)
+	_ = c.applyAttachments(one, []attachedFile{{"a.txt", []byte("alpha")}})
+	if got := attachmentContext(one, 45); !strings.Contains(got, "alpha") {
+		t.Errorf("just enough room: %s", got)
+	}
+	if got := attachmentContext(one, 44); strings.Contains(got, "alpha") || !strings.Contains(got, "a.txt>>>\n(left out: too long") || !strings.HasPrefix(got, "Attached files") {
+		t.Errorf("one byte short: %s", got)
+	}
+	doc := attachTask(t)
+	_ = c.applyAttachments(doc, []attachedFile{{"q.rtf", []byte(`{\rtf1 Quarterly figures}`)}, {"r.rtf", []byte(`{\rtf1 Second}`)}})
+	if got := attachmentContext(doc, 17+80+6+80); strings.Count(got, "Attached files") != 1 || !strings.Contains(got, "Quarterly") || !strings.Contains(got, "Second") {
+		t.Errorf("two documents with just enough room:\n%s", got)
+	}
+	if got := attachmentContext(doc, 96); !strings.HasPrefix(got, "Attached files") || strings.Contains(got, "Quarterly") || !strings.Contains(got, "document q.rtf: left out") {
+		t.Errorf("a document that is too long:\n%s", got)
+	}
+}
+
+// formBody is a new-task form with its JSON part and files as name, text pairs.
+func formBody(t *testing.T, payload string, files ...string) (body *bytes.Buffer, ctype string) {
+	t.Helper()
+	body = &bytes.Buffer{}
+	mw := multipart.NewWriter(body)
+	if payload != "" {
+		_ = mw.WriteField("payload", payload)
+	}
+	for i := 0; i < len(files); i += 2 {
+		w, err := mw.CreateFormFile("files", files[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprint(w, files[i+1])
+	}
+	_ = mw.Close()
+	return body, mw.FormDataContentType()
+}
+
+func TestNewTaskFormIsRead(t *testing.T) {
+	read := func(body *bytes.Buffer, ctype string) (createReq, []attachedFile, error) {
+		r := httptest.NewRequest("POST", "/api/tasks", body)
+		r.Header.Set("Content-Type", ctype)
+		return readCreateRequest(httptest.NewRecorder(), r)
+	}
+	req, files, err := read(bytes.NewBufferString(`{"prompt":"make it"}`), "application/json")
+	if err != nil || req.Prompt != "make it" || files != nil {
+		t.Errorf("plain: %+v %v %v", req, files, err)
+	}
+	if _, _, err := read(bytes.NewBufferString(`{"prompt":`), "application/json"); err == nil {
+		t.Error("half a request was accepted")
+	}
+	b, ct := formBody(t, `{"prompt":"make it","cap_usd":1.5}`, `C:\work\notes.txt`, "one", "dir/b.txt", "two", "/", "skipped")
+	req, files, err = read(b, ct)
+	if err != nil || req.Prompt != "make it" || req.CapUSD != 1.5 || len(files) != 2 || files[0].Name != "notes.txt" || files[1].Name != "b.txt" || string(files[1].Data) != "two" {
+		t.Errorf("a form: %+v %v %v", req, files, err)
+	}
+	if b, ct := formBody(t, `{"prompt":`); true {
+		if _, _, err := read(b, ct); err == nil || !strings.Contains(err.Error(), "write what the task") {
+			t.Errorf("a form with half a request: %v", err)
+		}
+	}
+	if _, _, err := read(bytes.NewBufferString("x"), "multipart/form-data"); err == nil {
+		t.Error("a form with no boundary was accepted")
+	}
+	b, ct = formBody(t, `{"prompt":"x"}`, "a.txt", "some text")
+	b.Truncate(b.Len() - 30)
+	if _, _, err := read(b, ct); err == nil {
+		t.Error("a form that broke off was accepted")
+	}
+}
+
+func TestTaskAttachmentsLimitIsForAllTogether(t *testing.T) {
+	half := strings.Repeat("x", maxAttachBytes/2)
+	for extra, ok := range map[string]bool{"": true, "y": false} {
+		b, ct := formBody(t, `{"prompt":"x"}`, "a.txt", half, "b.txt", half+extra)
+		r := httptest.NewRequest("POST", "/api/tasks", b)
+		r.Header.Set("Content-Type", ct)
+		_, files, err := readCreateRequest(httptest.NewRecorder(), r)
+		if (err == nil) != ok || ok && (len(files) != 2 || len(files[1].Data) != len(half)) || !ok && !strings.Contains(err.Error(), "larger than 50 MB") {
+			t.Errorf("%d bytes over the limit: %d files, %v", len(extra), len(files), err)
+		}
+	}
+}
+
+// ---------- kept model calls ----------
+
+func TestKeptCallsFitTheirRoom(t *testing.T) {
+	c := stubController(t, "", "", "")
+	keepOne := func(req, text, think string) *callCapture {
+		c.settings.KeepCalls = 10
+		c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: req, Images: []string{strings.Repeat("A", 4096)}}, {Role: "user", Content: "no picture"}}}, &InferenceOutput{Text: text, Reasoning: think}, nil)
+		return c.captures.list[len(c.captures.list)-1]
+	}
+	cp := keepOne("hello", "answer", "thought")
+	if cp.Cut || cp.Reply.Text != "answer" || cp.Reply.Reasoning != "thought" || !strings.Contains(string(cp.Request), "[picture, 4 KB, not kept]") || strings.Count(string(cp.Request), "images") != 1 {
+		t.Errorf("a short call: %s %+v", cp.Request, cp.Reply)
+	}
+	room := captureMaxBytes - len(cp.Request)
+	if cp := keepOne("hello", strings.Repeat("t", room-10), strings.Repeat("r", 10)); cp.Cut || len(cp.Reply.Text) != room-10 {
+		t.Error("a reply that just fits was cut")
+	}
+	cp = keepOne("hello", strings.Repeat("t", room), strings.Repeat("r", room))
+	if !cp.Cut || !strings.Contains(cp.Reply.Reasoning, "[… cut") || !strings.Contains(cp.Reply.Text, "[… cut") {
+		t.Fatalf("a long reply is not marked as cut: %v", cp.Cut)
+	}
+	if n := strings.Count(cp.Reply.Reasoning, "r"); n < room/4 || n > room/4+10 {
+		t.Errorf("%d characters of thinking kept, of room for %d", n, room/4)
+	}
+	if n := len(cp.Reply.Text) + len(cp.Reply.Reasoning); n < room || n > room+200 {
+		t.Errorf("%d bytes kept in room for %d", n, room)
+	}
+	// Quotes are written twice: the text is cut until that fits too, and as little as possible.
+	cp = keepOne(strings.Repeat(`"`, captureMaxBytes), "answer", "")
+	if n := len(cp.Request); !cp.Cut || !json.Valid(cp.Request) || n > captureMaxBytes*3/4 || n < captureMaxBytes/3 || cp.Reply.Text != "answer" {
+		t.Errorf("a request full of quotes: %d bytes, cut %v", n, cp.Cut)
+	}
+}
+
+func TestKeptCallsCanBeReadOnceKept(t *testing.T) {
+	g := newAccountsRig(t)
+	g.c.settings.KeepCalls = 10
+	for _, text := range []string{"first", "second", "third"} {
+		g.c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{}, &InferenceOutput{Text: text, Model: "m"}, errors.New("late"))
+	}
+	ids := []string{}
+	for _, cp := range g.c.captures.list {
+		ids = append(ids, cp.ID)
+	}
+	w := g.call("GET", "/api/calls/"+ids[1], "", "sA")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"second"`) || !strings.Contains(w.Body.String(), "late") {
+		t.Errorf("one call: %d %s", w.Code, w.Body)
+	}
+	if log := auditText(g.c); !strings.Contains(log, "calls.view") || !strings.Contains(log, ids[1]) {
+		t.Errorf("reading a kept call is not in the audit log: %s", log)
+	}
+	for _, cp := range g.c.captures.list[:2] {
+		cp.At = time.Now().Add(-captureLife - time.Second)
+	}
+	if w := g.call("GET", "/api/calls/"+ids[1], "", "sA"); w.Code != 404 || !strings.Contains(w.Body.String(), "no longer kept") {
+		t.Errorf("one that is a day old: %d %s", w.Code, w.Body)
+	}
+	if n := len(g.c.captures.list); n != 1 {
+		t.Errorf("%d kept", n)
+	}
+	g.c.clearCaptures()
+	if w := g.call("GET", "/api/calls", "", "sA"); w.Code != 200 || !strings.Contains(w.Body.String(), `"calls":[]`) {
+		t.Errorf("after clearing: %d %s", w.Code, w.Body)
+	}
+	// Never for an answer that nobody would be told about.
+	g.c.recordCapture(withoutCapture(chatCtx()), "n", "Chat", InferenceSpec{}, nil, nil)
+	g.c.settings.KeepCalls = 0
+	g.c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{}, nil, nil)
+	if n := len(g.c.captures.list); n != 0 {
+		t.Errorf("%d calls kept that must not be", n)
+	}
+}
+
+// ---------- hardware advice ----------
+
+func TestAdviceNamesTheCheapestChange(t *testing.T) {
+	const gb = int64(1) << 30
+	cat := []CatalogEntry{{ID: "big", Label: "Big", Bytes: 60 * gb, Ctx: 4096}, {ID: "mid", Label: "Mid", Bytes: 20 * gb, Ctx: 4096}, {ID: "small", Label: "Small", Bytes: 4 * gb, Ctx: 4096},
+		{ID: "tiny", Label: "Tiny", Bytes: 1 * gb, Ctx: 4096}, {ID: "pick", Label: "Pick", Bytes: 19 * gb, Ctx: 4096, Decision: true}, {ID: "newer", Label: "Newer", Bytes: 19 * gb, Ctx: 4096, NeedsBuild: "b9999"}}
+	need := func(b int64) int64 { return estimateModelBytes(b, 4096) }
+	card := advisorNode{Name: "card", VRAM: 8 * gb, RAM: 32 * gb, CanGPU: true, HasCard: true}
+	box := advisorNode{Name: "box", RAM: 24 * gb, CanGPU: true}
+	mac := advisorNode{Name: "mac", RAM: 64 * gb}
+
+	got := adviceFor(cat, []advisorNode{box, card}, 0)
+	if len(got) != 2 || got[0].ID != "mid" || got[1].ID != "big" {
+		t.Fatalf("the nearest step up comes first, without what cannot run at all: %+v", got)
+	}
+	vram := ceilGB(need(20*gb)*100/92 - 8*gb)
+	if a := got[0]; a.Fit != fitSplit || a.Node != "card" || a.VNode != "card" || a.AddVRAM != vram || a.AddRAM != 0 ||
+		a.Text != fmt.Sprintf("Runs on card only by spilling from the GPU into RAM, which is slow. About %d GB of GPU memory in card would run it fully on a GPU.", vram) {
+		t.Errorf("mid: %+v", a)
+	}
+	ram := ceilGB((need(60*gb)-8*gb*92/100)*100/75 - 32*gb)
+	if a := got[1]; a.Fit != fitNo || a.Node != "card" || a.AddRAM != ram || !strings.HasPrefix(a.Text, fmt.Sprintf("Fits no node today. About %d GB more RAM in card would let it run, slowly, from memory. ", ram)) {
+		t.Errorf("big, wants %d GB: %+v", ram, a)
+	}
+	if got := adviceFor(cat, []advisorNode{box, card}, 1); len(got) != 1 {
+		t.Errorf("asked for one: %d", len(got))
+	}
+	// Without a card anywhere, what runs from RAM is fine, and a card would be a new one.
+	got = adviceFor(cat, []advisorNode{box}, 0)
+	if len(got) == 0 || got[0].ID != "mid" || got[0].Node != "box" || got[0].VNode != "box (a new card)" || got[0].AddRAM != ceilGB(need(20*gb)*100/75-24*gb) {
+		t.Errorf("one plain computer: %+v", got)
+	}
+	// A Mac shares its memory: no card to add, and it runs from RAM what fits there.
+	got = adviceFor(cat, []advisorNode{card, mac}, 0)
+	last := got[len(got)-1]
+	if last.ID != "big" || last.VNode != "card" {
+		t.Errorf("a Mac and a card: %+v", got)
+	}
+	if got := adviceFor(cat[2:4], []advisorNode{card}, 0); got == nil || len(got) != 0 {
+		t.Errorf("everything runs well: %#v", got)
+	}
+	ramOnly := advisorNode{Name: "ram", RAM: 200 * gb, CanGPU: true}
+	got = adviceFor(cat, []advisorNode{card, ramOnly}, 0)
+	if last := got[len(got)-1]; last.Fit != fitRAM || last.Node != "ram" || !strings.HasPrefix(last.Text, "Runs on ram from RAM on the CPU, which is slow.") {
+		t.Errorf("runs from RAM elsewhere: %+v", last)
+	}
+	for b, want := range map[int64]int{1: 1, gb: 1, gb + 1: 2, 0: 1} {
+		if got := ceilGB(b); got != want {
+			t.Errorf("%d bytes: %d GB", b, got)
+		}
+	}
+}
+
+func TestAdviceReadsTheNodes(t *testing.T) {
+	const gb = 1 << 30
+	c := &Controller{nodes: map[string]*NodeRec{
+		"z": {ID: "z", Name: "zeta", Hello: &Hello{OS: "linux", Arch: "amd64", VulkanAvailable: true, RAMBytes: 32 * gb, GPUs: []GPUInfo{{Vendor: "nvidia", VRAMBytes: 8 * gb}}}},
+		"a": {ID: "a", Name: "Alpha", Hello: &Hello{OS: "darwin", Arch: "arm64", RAMBytes: 16 * gb, GPUs: []GPUInfo{{Vendor: "apple", VRAMBytes: 12 * gb}}}},
+		"b": {ID: "b", Name: "beta", Hello: &Hello{OS: "linux", Arch: "amd64", VulkanAvailable: true, RAMBytes: 8 * gb}},
+		"n": {ID: "n", Name: "new"},
+	}}
+	got := c.advisorNodesLocked()
+	if len(got) != 3 || got[0].Name != "Alpha" || got[1].Name != "beta" || got[2].Name != "zeta" {
+		t.Fatalf("nodes: %+v", got)
+	}
+	if a, b, z := got[0], got[1], got[2]; a.CanGPU || a.HasCard || !b.CanGPU || b.HasCard || !z.CanGPU || !z.HasCard || z.VRAM <= 0 || z.VRAM > 8*gb || a.VRAM != 0 {
+		t.Errorf("what can be added: %+v", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -102,7 +103,7 @@ func cleanSuggestion(s string) string {
 			return ""
 		}
 		if len(l) > 300 {
-			l = l[:300]
+			l = strings.ToValidUTF8(l[:300], "")
 		}
 		return l
 	}
@@ -142,24 +143,32 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p.mu.Lock()
-	found := false
-	for i, s := range p.Suggestions {
-		if s.ID != sid {
-			continue
-		}
-		found = true
-		if act == "add" {
-			p.Instructions = clipInstructions(strings.TrimSpace(strings.TrimSpace(p.Instructions) + "\n" + s.Text))
-		}
-		p.Suggestions = append(p.Suggestions[:i:i], p.Suggestions[i+1:]...)
-		break
-	}
-	p.mu.Unlock()
-	if !found {
+	oldInstr := p.Instructions
+	i := slices.IndexFunc(p.Suggestions, func(s ProjectSuggestion) bool { return s.ID == sid })
+	if i < 0 {
+		p.mu.Unlock()
 		writeJSON(w, 404, map[string]string{"error": gone("suggestion")})
 		return
 	}
+	if act == "add" {
+		text := strings.TrimSpace(strings.TrimSpace(p.Instructions) + "\n" + p.Suggestions[i].Text)
+		if clipInstructions(text) != text {
+			p.mu.Unlock()
+			writeJSON(w, 400, map[string]string{"error": "the instructions are full, so the rule does not fit: shorten them first"})
+			return
+		}
+		p.Instructions = text
+	}
+	card, newInstr := p.Suggestions[i], p.Instructions
+	p.Suggestions = append(p.Suggestions[:i:i], p.Suggestions[i+1:]...)
+	p.mu.Unlock()
 	if err := p.save(); err != nil {
+		p.mu.Lock() // the card stays up, so a second press must not add the rule twice
+		if p.Instructions == newInstr {
+			p.Instructions = oldInstr
+		}
+		p.Suggestions = slices.Insert(slices.Clone(p.Suggestions), min(i, len(p.Suggestions)), card)
+		p.mu.Unlock()
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

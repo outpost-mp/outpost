@@ -154,7 +154,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		}
 		if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
 			n, err := unpackAttachedZip(f.Data, t.repoDir())
-			if err == nil {
+			if err == nil && n > 0 { // with nothing to use there may be no folder yet
 				err = syncTree(t.repoDir())
 			}
 			if err != nil {
