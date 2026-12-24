@@ -55,6 +55,8 @@ async def main():
         pg = await opened(NAME, "robs password", "#/settings")
         await go(pg, f"#/nodes/{nid}/settings", "#nset-body .nset-row")
         await pg.locator("#nset-body label.nset-sw").first.click()  # the label of a greyed-out switch
+        live = await pg.evaluate("() => [...document.querySelectorAll('#nset-body :is(button, a[data-act], input, select, summary)')].filter((e) => getComputedStyle(e).pointerEvents !== 'none').map((e) => e.dataset.act || e.tagName)")
+        assert not set(live) - {"SUMMARY"}, f"controls of a node's settings that a plain user can press: {sorted(set(live))}"
         sw = pg.locator("#nset-body :is(input, button, select):not([data-act^='nset-'])").first
         await sw.focus(); await pg.keyboard.press("Space"); await pg.keyboard.press("Enter"); await pg.keyboard.press("ArrowDown")
         await pg.wait_for_timeout(500)

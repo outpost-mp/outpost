@@ -64,7 +64,11 @@ function chatPrint() {
   setTimeout(() => window.print(), 50);
 }
 
-$('chat-export-btn').onclick = () => openModal('modal-chat-export');
+function chatExportOpen() {
+  if (!chatCur) { toast('No chat is open here, so there is nothing to export.'); return; } // a new chat, or one that was deleted
+  openModal('modal-chat-export');
+}
+$('chat-export-btn').onclick = chatExportOpen;
 $('exp-md').onclick = () => { chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
 $('exp-txt').onclick = () => { chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
 $('exp-pdf').onclick = () => { closeModal('modal-chat-export'); chatPrint(); };

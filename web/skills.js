@@ -24,11 +24,13 @@ What to do, step by step:
 
 async function skillsRoute() {
   skState = { ...skState, sel: pageArg || null, detail: null, edit: null, newDraft: false, ver: 0, tab: 'overview', file: 'SKILL.md' };
+  const st = skState;
   $('sk-root')._h = null;
   await skLoadList();
+  if (st !== skState) return; // another skill was opened meanwhile, and draws the page itself
   if (!skState.sel && skState.list && skState.list.length && matchMedia('(min-width: 761px)').matches) skState.sel = skState.list[0].id; // a phone shows the list first
   if (skState.sel) await skLoadDetail();
-  skRender();
+  if (st === skState) skRender();
 }
 
 async function skLoadList() {
@@ -41,12 +43,14 @@ async function skLoadList() {
 }
 
 async function skLoadDetail() {
+  const st = skState; // another skill may be opened before the answer is there: it goes to the one that was asked for
   try {
-    skState.detail = await api('/api/skills/' + encodeURIComponent(skState.sel) + (skState.ver ? '?v=' + skState.ver : ''));
-    if (skState.detail.files[skState.file] === undefined) skState.file = 'SKILL.md';
+    st.detail = await api('/api/skills/' + encodeURIComponent(st.sel) + (st.ver ? '?v=' + st.ver : ''));
+    if (st.detail.files[st.file] === undefined) st.file = 'SKILL.md';
   } catch (e) {
-    skState.detail = null;
-    if (/no such skill/.test(e.message)) { skState.sel = null; history.replaceState(null, '', '#/skills'); } else toast(e.message);
+    st.detail = null;
+    if (st !== skState) return;
+    if (/no such skill/.test(e.message)) { st.sel = null; history.replaceState(null, '', '#/skills'); } else toast(e.message);
   }
 }
 

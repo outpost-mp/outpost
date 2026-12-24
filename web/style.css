@@ -1990,7 +1990,8 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .sh-score i { display: block; height: 100%; background: var(--accent); }
 .sh-adv { margin-top: 12px; }
 .sh-adv summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
-.sh-adv .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; font-size: 12.5px; }
+.sh-adv .opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; font-size: 12.5px; }
+.sh-adv .opts select { max-width: 100%; }
 .sh-pass { white-space: pre-wrap; font-size: 13px; max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
 .sh-pass .ctx { color: var(--muted); }
 .sh-src { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; font-size: 12px; color: var(--muted); align-items: center; }
@@ -2070,7 +2071,8 @@ body.is-user [data-admin] { display: none !important; }
 /* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
    and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
 body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer, #modal-nset) :is(button, select, input, textarea, summary, a[data-act]):not([data-act^="nset-"]):not(#nset-q):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search):not(#nf-q):not(#nf-sort):not(#nf-chips *):not([data-act="node-view"]):not([data-act="node-clear"]):not([data-act="node-hist-more"]):not([data-hist-range]):not(.jobs-sel):not(#jobs-bg):not([data-act="jobs-more"]):not([data-act="more"]):not([data-act="goto"]):not([data-act="upd-more"]):not(summary:not(.menu > summary, .split-more > summary)) { pointer-events: none; opacity: .45; }
-body.is-user [data-act="nset-reset"], body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all, body.is-user #model-add-btn { display: none; }
+body.is-user :is([data-act="nset-reset"], [data-act="nset-tps"]) { pointer-events: none; opacity: .45; }
+body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all, body.is-user #model-add-btn { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 

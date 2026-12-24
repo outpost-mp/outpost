@@ -235,6 +235,7 @@ async function pollNotifications() {
 }
 async function loadSecurity() {
   try {
+    if (!me.name) await loadMe(); // opened at Settings: who is signed in is not known yet
     const admin = me.role === 'admin';
     const [ss, tk, tl] = await Promise.all([api('/api/sessions'), api('/api/apitokens'), admin ? api('/api/tls') : Promise.resolve({})]);
     const lk = settings ? settings.locked_ips || [] : [];

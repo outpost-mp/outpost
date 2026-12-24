@@ -1235,7 +1235,7 @@ async function runProjMenu(act, id) {
       case 'files': openPjFiles(); break;
       case 'stash': openPjStash(); break;
       case 'all': location.hash = '#/projects'; break;
-      case 'export': openModal('modal-chat-export'); break;
+      case 'export': chatExportOpen(); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }

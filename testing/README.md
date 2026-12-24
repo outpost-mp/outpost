@@ -211,6 +211,8 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Retakes the eight README screenshots (dark, 1280x800 at 2.5x, 3200x2000 files) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
+| `robot.py` | A robot that uses the web UI at random for 4 minutes, as an admin and a plain user on computer and phone sizes, on a controller of its own filled with months of data (see *A robot in the web UI*). Nightly only (`E2E_FULL=1`), a new seed each night. |
+| `robotfinds.py` | One check for each fault the robot found on 2026-12-24: greyed-out controls and the keyboard, what a plain user is offered, Back with a dialog open, a task's bar in a narrow pane, a file whose indexing has just begun. |
 | `damage.py` | The short damage drill, no browser: every state file of a controller and every file of a node is damaged in turn, and damaged backups are restored onto fresh folders. It runs `testing/damage_drill.py` (see *Damaged data*); about 3 minutes, Linux. Nightly only (`E2E_FULL=1`). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
@@ -235,6 +237,28 @@ another engine leaves out the scripts that open no browser (`soak.py`, `backup_r
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.
+
+## A robot in the web UI
+
+`testing/e2e/robot.py` clicks, types, drags, resizes, scrolls, goes back and forward, reloads and changes pages at random,
+with four people at once (admin and plain user, computer and phone) while other work goes on in the cluster. After each
+step it looks for script errors, answers of 500, things a plain user is offered but refused, requests for `null`, blank
+and frozen pages, dialogs that do not close, lost typing, controls that stay greyed out, "undefined" or "NaN" on the page,
+typed HTML that runs, and pages wider than the screen. It needs the rig's program (`run.sh up`) and Go (to make the data), and
+uses its own controller, node, ports (19500 to 19599) and folder.
+
+```sh
+export OUTPOST_E2E_DIR=$PWD/testing/e2e/run
+python3 testing/e2e/robot.py                                        # the nightly run: 4 minutes, today's date as the seed
+python3 testing/e2e/robot.py --minutes 15 --rounds 8 --seed 100     # two hours, seeds 100 to 107, fresh data each round
+python3 testing/e2e/robot.py --minutes 30 --no-reload               # never reloads and prints the page's memory each minute
+python3 testing/e2e/robot.py --replay FILE --only admin-phone       # the steps of an earlier run again, from its steps-admin-phone.jsonl
+```
+
+`--port 19600` runs a second one beside it, and `--base FOLDER` keeps the made-up data between runs. A finding is printed with
+its seed, walker and last steps; the picture, all steps and the logs are in `$OUTPOST_E2E_DIR/robot/`. The seed fixes the
+choices, but what is on the page also depends on timing, so use `--replay` to see a fault again. What the robot may not do for real
+(change the password, remove a node, update) is the `BLOCKED` list at its top; a finding that is right as it is goes in `FINE`.
 
 ## Screenshots (visual.go)
 `TestRenderShotsWithBrowser` and `TestVisualCheckFixesWhatItSees` run a fake node over a real
