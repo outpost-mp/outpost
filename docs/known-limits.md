@@ -35,6 +35,13 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
   everything in a quarter of a second and makes a 316 MB backup in 9 seconds. Not measured on a small board or a slow
   disk.
+- Big work (made-up data, simulated nodes and a stand-in model on a 4-core machine; `testing/e2e/worklimits.py`): a
+  project of 100,000 files (272 MB) opens in a third of a second and its tests run on a node, but copying it there takes
+  about 10 seconds each time and a task spends up to 7 seconds between steps listing the files. 1,000 tasks started at
+  once were done in 4 minutes on four nodes, and 100 scheduled for the same minute all started within 2 seconds. A folder
+  in Artifacts with 200,000 passages, the most it takes, is searched in 50 ms; the first search after the controller
+  starts takes about 7 seconds. Reading 16 big Word files at once took 1.5 GB of memory. A node with an older Outpost
+  gets the files of a big project one by one, which is slow: update it.
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

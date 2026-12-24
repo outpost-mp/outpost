@@ -189,3 +189,16 @@ func TestUploadTooBigIsSaidAtOnce(t *testing.T) {
 		t.Error("change the limit in web/new-task.js too")
 	}
 }
+
+// Deleting a task that is at work, or in line for a node, does not take the two seconds a cancel may need.
+func TestDeletedTaskEndsAtOnce(t *testing.T) {
+	c := chatController(t)
+	tk := &Task{ID: "t1", dir: t.TempDir(), Status: "running", deleted: true, Plan: &Plan{}, Subtasks: []*SubtaskState{{ID: "a", Status: "pending"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	c.runWithTaskModels(ctx, tk)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("it took %v", d)
+	}
+}

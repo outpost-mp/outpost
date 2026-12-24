@@ -66,6 +66,8 @@ perf() {
 	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200,1000}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
 	step "controller with years of data (go test -tags perf)"
 	go test -tags perf -count=1 -timeout 10m -run TestControllerWithYearsOfData -v ./cmd/outpost
+	step "a very big Artifacts folder (go test -tags perf)"
+	go test -tags perf -count=1 -timeout 10m -run TestPerfStash -v ./cmd/outpost
 }
 
 # fuzz runs every Go fuzz test in turn (go test can only fuzz one at a time). A failure stops the run; go
@@ -109,7 +111,7 @@ e2e() {
 	# only ran by hand, so they had gone stale unseen
 	# (TestE2EScriptsAreRun fails for a script in no list). shots.py is a screenshot helper, not a test, and stays out.
 	if [ "${E2E_FULL:-}" = 1 ]; then
-		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py safariphone.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py"
+		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py safariphone.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py worklimits.py"
 		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py errorwords.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py labbench.py"
 		scripts="$scripts flow.py soak.py chaos.py crash.py"
 	fi

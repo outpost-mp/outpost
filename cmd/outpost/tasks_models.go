@@ -514,13 +514,17 @@ func modelFromCatalog(ce *CatalogEntry, storage string) *ModelRec {
 func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
 	c.prepareTaskModels(ctx, t)
 	c.executeTask(ctx, t)
-	if ctx.Err() != nil {
-		time.Sleep(2 * time.Second) // let a cancel mark the task cancelled first
+	over := func() bool {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return taskEnded(t.Status) || t.deleted // a deleted task keeps the status it had
 	}
-	t.mu.Lock()
-	over := taskEnded(t.Status) || t.deleted // a deleted task keeps the status it had
-	t.mu.Unlock()
-	if over {
+	if ctx.Err() != nil { // a cancel may mark the task cancelled a moment later; a delete waits for this to return
+		for end := time.Now().Add(2 * time.Second); !over() && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if over() {
 		go c.restoreTaskModels(t)
 	}
 }
