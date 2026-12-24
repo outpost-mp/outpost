@@ -172,14 +172,14 @@ func (r *codeRunner) earlierFiles() []FileEntry {
 	return in
 }
 
-// onlyNewest leaves the missing parts noted on the last version of each file only: an earlier one was replaced.
+// onlyNewest leaves the faults noted on the last version of each file only: an earlier one was replaced.
 func onlyNewest(runs []CodeRun) []CodeRun {
 	seen := map[string]bool{}
 	for i := len(runs) - 1; i >= 0; i-- {
 		files := slices.Clone(runs[i].Files)
 		for k := range files {
 			if seen[files[k].Name] {
-				files[k].Lost = nil
+				files[k].Lost, files[k].Broken = nil, false
 			}
 			seen[files[k].Name] = true
 		}

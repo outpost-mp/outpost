@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,13 @@ func TestRunTellsWhatAnEditLost(t *testing.T) {
 	runs := r.done()
 	if runs[0].Files[0].Lost != nil || runs[3].Files[0].Lost != nil || runs[1].Files[0].Lost == nil {
 		t.Fatalf("lost after the fix: %+v", runs)
+	}
+	// A damaged file is marked for the person too, until a sound one replaces it.
+	for i, data := range [][]byte{[]byte("not a workbook"), good} {
+		run("e"+strconv.Itoa(i), map[string][]byte{"budget.xlsx": data})
+		if runs = r.done(); runs[len(runs)-1].Files[0].Broken != (i == 0) || runs[4].Files[0].Broken != (i == 0) {
+			t.Fatalf("damaged, step %d: %+v", i, runs)
+		}
 	}
 }
 

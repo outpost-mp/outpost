@@ -16,4 +16,6 @@ Two faults the live lab runs of 2026-12-23 found in chats that run code.
 
 MEASURED
 
+**A changed sheet written beside the old one.** Found while measuring: without the Excel package, a program copied every part of the workbook and then added the new sheet, so the file held it twice, and Excel calls such a file damaged. The structure check now says so to the model (`officecheck.go`), and a file that still has any structure fault in its last version has a line under it, not only a note to the model.
+
 `TestRunCodeProbe` (`chat_run_probe_test.go`) measures both with a real model and is skipped without one. Not covered: a wrong edit that loses nothing (a wrong total, a row in the wrong place).
