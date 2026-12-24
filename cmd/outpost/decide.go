@@ -220,10 +220,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 		return nil, err
 	}
 	c.mu.Lock() // now, not on success: a slow start leaves the server running too
-	if c.decideRan == nil {
-		c.decideRan = map[string]time.Time{}
-	}
-	c.decideRan[id] = time.Now()
+	c.liveLocked(id).decideRan = time.Now()
 	c.mu.Unlock()
 	select {
 	case res := <-ch:

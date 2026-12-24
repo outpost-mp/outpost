@@ -5,12 +5,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func newGenTestController(t *testing.T) *Controller {
 	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
-		lastHB: map[string]*Heartbeat{}, pipelines: map[string]*pipeline{}, cooldown: map[string]time.Time{}, models: map[string]*ModelRec{}}
+		lastHB: map[string]*Heartbeat{}, pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	c.gens = &genStore{recs: map[string]*GenRec{}, busy: map[string]bool{}, prep: map[string]*sync.Mutex{}, kick: make(chan struct{}, 1)}
 	return c
 }

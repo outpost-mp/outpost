@@ -53,7 +53,7 @@ func TestWarmTarget(t *testing.T) {
 	}
 	c.lastHB["b"].Paused = false
 	// A node that was just asked is left alone for a while.
-	c.warmed = map[string]time.Time{"b": time.Now()}
+	c.liveLocked("b").warmed = time.Now()
 	if got := c.warmTarget("b", ""); got != "" {
 		t.Errorf("cooldown: got %q", got)
 	}

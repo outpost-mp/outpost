@@ -91,7 +91,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 	case c.rollout.running() || c.everything.running():
 		return "an update run is in progress"
 	}
-	if _, ok := c.restarts[id]; ok {
+	if !c.peekLiveLocked(id).restarts.IsZero() {
 		return "a restart is in progress"
 	}
 	if u := c.updates[id]; u != nil && u.State != "done" && u.State != "failed" && now.Sub(u.Updated) < opStaleAfter {
@@ -193,8 +193,8 @@ func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) 
 	n.AsleepSince, n.WakeFailed = &now, false
 	c.recordNodeEvent(id, "sleep", "Went to sleep (idle)", "")
 	delete(c.conns, id)
-	delete(c.woken, id)
-	delete(c.wakeTry, id)
+	c.peekLiveLocked(id).woken = time.Time{}
+	c.peekLiveLocked(id).wakeTry = time.Time{}
 	n.LastSeenAt = &now
 	c.saveNodesLocked()
 	log.Printf("node %s (%s) is idle and going to sleep; it is woken with Wake-on-LAN when it is needed", id, displayName(n))
@@ -219,7 +219,7 @@ func (c *Controller) nodeAwakeLocked(n *NodeRec, now time.Time) {
 		log.Printf("node %s (%s) is awake again after %s asleep", n.ID, displayName(n), now.Sub(*n.AsleepSince).Round(time.Second))
 	}
 	n.AsleepSince, n.WakeFailed = nil, false
-	delete(c.wakeTry, n.ID)
+	c.peekLiveLocked(n.ID).wakeTry = time.Time{}
 }
 
 // wakeTryLocked notes that a wake packet went to a sleeping node, starting the
@@ -230,11 +230,8 @@ func (c *Controller) wakeTryLocked(id string, now time.Time) {
 	if n == nil || n.AsleepSince == nil || c.conns[id] != nil {
 		return
 	}
-	if c.wakeTry == nil {
-		c.wakeTry = map[string]time.Time{}
-	}
-	if _, ok := c.wakeTry[id]; !ok {
-		c.wakeTry[id] = now
+	if c.peekLiveLocked(id).wakeTry.IsZero() {
+		c.liveLocked(id).wakeTry = now
 		if n.WakeFailed {
 			n.WakeFailed = false
 			c.saveNodesLocked()
@@ -246,16 +243,20 @@ func (c *Controller) wakeTryLocked(id string, now time.Time) {
 // wake packet and has not connected within wakeGrace is marked "did not wake"
 // and reported once, in place of the plain offline notification.
 func (c *Controller) sweepSleepLocked(now time.Time) {
-	for id, start := range c.wakeTry {
+	for id, lv := range c.lives {
+		start := lv.wakeTry
+		if start.IsZero() {
+			continue
+		}
 		n := c.nodes[id]
 		if n == nil || c.conns[id] != nil || n.AsleepSince == nil {
-			delete(c.wakeTry, id)
+			lv.wakeTry = time.Time{}
 			continue
 		}
 		if now.Sub(start) <= wakeGrace {
 			continue
 		}
-		delete(c.wakeTry, id)
+		lv.wakeTry = time.Time{}
 		n.WakeFailed = true
 		c.recordNodeEvent(id, "wake_failed", "Did not wake", "No answer to Wake-on-LAN in time")
 		c.saveNodesLocked()
@@ -285,7 +286,7 @@ func (c *Controller) wakeAsleep(ids []string) bool {
 			continue
 		}
 		pending = true
-		if t, ok := c.woken[id]; !ok || now.Sub(t) >= wakeResend {
+		if t := c.peekLiveLocked(id).woken; t.IsZero() || now.Sub(t) >= wakeResend {
 			send = append(send, id)
 		}
 	}
@@ -297,10 +298,7 @@ func (c *Controller) wakeAsleep(ids []string) bool {
 			log.Printf("waking sleeping node %s: %v", id, explainErr(err))
 			c.mu.Lock()
 			c.wakeTryLocked(id, now) // the wait still ends after wakeGrace, with "did not wake"
-			if c.woken == nil {
-				c.woken = map[string]time.Time{}
-			}
-			c.woken[id] = now
+			c.liveLocked(id).woken = now
 			c.mu.Unlock()
 		default:
 			log.Printf("sent a Wake-on-LAN packet to sleeping node %s: a request needs it", id)
@@ -353,7 +351,7 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 	one := ids[:1]
 	c.mu.Lock()
 	for _, id := range ids {
-		if _, trying := c.wakeTry[id]; trying { // stay with a node already on its way up
+		if !c.peekLiveLocked(id).wakeTry.IsZero() { // stay with a node already on its way up
 			one = []string{id}
 			break
 		}

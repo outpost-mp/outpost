@@ -325,7 +325,7 @@ func (c *Controller) restartingLocked(id string, now time.Time) bool {
 		// happened (the node ignored it mid-update), so it may work again.
 		return !nc.since.After(t) && now.Sub(t) < restartNeverCame
 	}
-	if t, ok := c.restarts[id]; ok && asked(t) {
+	if t := c.peekLiveLocked(id).restarts; !t.IsZero() && asked(t) {
 		return true
 	}
 	u := c.updates[id]
@@ -346,7 +346,7 @@ func (c *Controller) workerNodes() []string {
 		if n := c.nodes[id]; n != nil && !n.Hours.open(now) {
 			continue
 		}
-		if until, ok := c.cooldown[id]; ok && time.Now().Before(until) {
+		if until := c.peekLiveLocked(id).cooldown; !until.IsZero() && time.Now().Before(until) {
 			continue
 		}
 		if c.restartingLocked(id, now) {
@@ -429,7 +429,7 @@ func isNodeProblem(err error) bool {
 func (c *Controller) coolDown(node string, d time.Duration) {
 	c.recordHealth(node, "problem")
 	c.mu.Lock()
-	c.cooldown[node] = time.Now().Add(d)
+	c.liveLocked(node).cooldown = time.Now().Add(d)
 	c.mu.Unlock()
 }
 

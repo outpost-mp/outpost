@@ -41,7 +41,7 @@ func fuzzAPIMux() (*http.ServeMux, error) {
 		c := &Controller{dataDir: dir,
 			conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}, lastSeen: map[string]time.Time{},
 			jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, reserved: map[string]int{}, pipelines: map[string]*pipeline{},
-			cooldown: map[string]time.Time{}, nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
+			nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
 			chats: map[string]*Chat{}, models: map[string]*ModelRec{}, sessions: map[sessKey]time.Time{}}
 		c.settings.MemorySuggestOff, c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = true, true, true
 		c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("tok"), Scope: "chat"}}

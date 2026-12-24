@@ -399,11 +399,11 @@ func TestDecideWaitsForTheNodeThatHasTheModel(t *testing.T) {
 	if id, err := c.auxNode(m, "job.decide"); !errors.Is(err, errDecideNoRoom) {
 		t.Errorf("picked %q (%v) while the node with the model is full", id, err)
 	}
-	c.decideRan = map[string]time.Time{"has": time.Now()}
+	c.liveLocked("has").decideRan = time.Now()
 	if id, err := c.auxNode(m, "job.decide"); id != "has" || err != nil {
 		t.Errorf("its server is still up there: %q, %v", id, err)
 	}
-	c.decideRan = nil
+	c.peekLiveLocked("has").decideRan = time.Time{}
 	c.lastHB["has"].RAMUsedBytes = 4 * gb
 	if id, err := c.auxNode(m, "job.decide"); id != "has" || err != nil {
 		t.Errorf("room again: %q, %v", id, err)

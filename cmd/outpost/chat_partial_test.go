@@ -224,7 +224,7 @@ func TestABrokenNodeDoesNotTakeTheNextCall(t *testing.T) {
 	rests := func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return time.Now().Before(c.cooldown["n"])
+		return time.Now().Before(c.peekLiveLocked("n").cooldown)
 	}
 	for _, x := range []struct {
 		code string
@@ -237,9 +237,9 @@ func TestABrokenNodeDoesNotTakeTheNextCall(t *testing.T) {
 		}
 	}
 	long := time.Now().Add(time.Hour)
-	c.cooldown["n"] = long
+	c.liveLocked("n").cooldown = long
 	c.restBroken("n", errf("model_hung", true, "no"))
-	if !c.cooldown["n"].Equal(long) {
+	if !c.peekLiveLocked("n").cooldown.Equal(long) {
 		t.Error("a longer rest was cut short")
 	}
 }

@@ -7,14 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func poolTestController(t *testing.T) *Controller {
 	t.Helper()
 	return &Controller{
 		dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
-		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}, poolStale: map[string]time.Time{},
+		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{},
 	}
 }
 

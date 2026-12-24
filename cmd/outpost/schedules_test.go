@@ -60,7 +60,7 @@ func TestWorkerNodesRespectHoursAndLabels(t *testing.T) {
 	c := &Controller{conns: map[string]*nodeConn{"a": {}, "b": {}, "c": {}},
 		lastHB:    map[string]*Heartbeat{"a": {InferenceRdy: true, LoadedModel: "m"}, "b": {InferenceRdy: true, LoadedModel: "m"}, "c": {InferenceRdy: true, LoadedModel: "m"}},
 		nodes:     map[string]*NodeRec{"a": {ID: "a", Labels: []string{"gpu"}}, "b": {ID: "b", Labels: []string{"gpu"}, Hours: closed}, "c": {ID: "c"}},
-		pipelines: map[string]*pipeline{}, cooldown: map[string]time.Time{}, models: map[string]*ModelRec{}}
+		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	if w := c.workerNodes(); len(w) != 2 {
 		t.Fatalf("off-hours node should be left out: %v", w)
 	}

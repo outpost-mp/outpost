@@ -41,7 +41,7 @@ func sleepController(t *testing.T) *Controller {
 		lastHB:   map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
 		lastSeen: map[string]time.Time{"a": seen, "b": seen},
 		jobs:     map[string]*JobRec{}, reserved: map[string]int{}, updates: map[string]*UpdateStatus{},
-		restarts: map[string]time.Time{}, pipelines: map[string]*pipeline{}, nodeOps: map[string]*nodeOpView{}}
+		pipelines: map[string]*pipeline{}, nodeOps: map[string]*nodeOpView{}}
 }
 
 // The controller says no while it has anything for the node, and each reason
@@ -58,7 +58,7 @@ func TestSleepRefusals(t *testing.T) {
 		"memory pool":  func(c *Controller) { c.nodes["b"].Pool = []string{"a"} },
 		"pool":         func(c *Controller) { c.lastHB["a"].RPCEndpoint = "192.0.2.17:50052" },
 		"set up":       func(c *Controller) { c.pipelines["a"] = &pipeline{} },
-		"restart":      func(c *Controller) { c.restarts["a"] = now },
+		"restart":      func(c *Controller) { c.liveLocked("a").restarts = now },
 		"update is":    func(c *Controller) { c.updates["a"] = &UpdateStatus{State: "downloading", Updated: now} },
 		"update run":   func(c *Controller) { c.everything = &everythingState{State: "nodes"} },
 		"operation": func(c *Controller) {
@@ -267,8 +267,8 @@ func TestWakeSleepersFor(t *testing.T) {
 		t.Fatalf("a repeat inside wakeResend must wait without sending again: %d packets", sent())
 	}
 	c.mu.Lock()
-	_, trying := c.wakeTry["a"]
-	c.woken["a"] = time.Now().Add(-wakeResend)
+	trying := !c.peekLiveLocked("a").wakeTry.IsZero()
+	c.liveLocked("a").woken = time.Now().Add(-wakeResend)
 	c.mu.Unlock()
 	if !trying {
 		t.Fatal("no wake try noted")
@@ -298,7 +298,7 @@ func TestWakeSleepersFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
-	_, trying = c.wakeTry["a"]
+	trying = !c.peekLiveLocked("a").wakeTry.IsZero()
 	failed = c.nodes["a"].WakeFailed
 	c.mu.Unlock()
 	if !trying || failed {
