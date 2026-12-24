@@ -245,6 +245,12 @@ about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testin
 results, model copies and a big file come through: `go build -tags e2e -o /tmp/outpost ./cmd/outpost && go build -o /tmp/badnet
 ./testing/badnet && sudo python3 testing/badnet_drill.py /tmp/outpost /tmp/badnet`.
 
+## A very small machine
+`testing/small_machine.py` (by hand, Linux, as root, about 5 seconds) runs a controller in a control group with 64 MB of memory and does
+what costs memory: page loads, chats, five uploads of an Outpost program, a backup. The kernel must not end it.
+`go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/small_machine.py /tmp/outpost`; it also takes a size in MB and a
+data folder made with `OUTPOST_YEARS_DIR` (`OUTPOST_YEARS_PART=5` makes a fifth, about one year).
+
 ## Crashes and power cuts
 `testing/crash_drill.py` starts a controller and two nodes of its own, keeps them busy, kills one or all of them at random moments
 (half of them right after an answer that confirmed something), starts them again and compares everything with a ledger of what was confirmed.

@@ -269,6 +269,8 @@ type llamaMgr struct {
 	lastErr string
 	logTail *tailBuf
 	gen     int           // bumps on every start/stop so stale watchers exit
+	oomAt   uint64        // oomKills when this process started
+	noRoom  bool          // it ran out of memory, and so did the try to start it again: nothing more is tried
 	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
 	seq     int           // tickets handed out by begin, in arrival order
 	acted   int           // the newest ticket that stopped the server: older tickets are stale
@@ -945,11 +947,13 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second                          // don't hang on output pipes a stray child keeps open
 	locked := l.n.lockEngineNet(cmd, addrPorts(rpcAddrs)...) // it may still reach the pooling helpers
+	oomAt := oomKills()
 	if err := cmd.Start(); err != nil {
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)
 		return err
 	}
+	endFirstWhenOutOfMemory(cmd.Process.Pid)
 	exited := make(chan struct{})
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.mu.Lock()
@@ -965,6 +969,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
+	l.oomAt, l.noRoom = oomAt, false
 	oldFwds := l.fwds
 	l.fwds = fwds
 	oldKV := l.kv // a server that crashed: its caches went with it
@@ -1014,6 +1019,10 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
+	noRAM := !hung && killedForMemory(err, l.oomAt) // a hung server was killed by the watchdog, whatever the count says
+	if noRAM {
+		lastErr = noRAMText
+	}
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
@@ -1041,6 +1050,15 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		l.mu.Unlock()
 		log.Printf("%s", lastErr)
 		l.n.resendHello()
+	}
+	if noRAM && !wasUp { // no room: trying the same again ends the same way
+		if restarts == 0 {
+			return // the load is waiting for this server: it tries other settings, or reports the failure itself
+		}
+		l.mu.Lock()
+		l.noRoom = l.gen == gen
+		l.mu.Unlock()
+		restarts = 3
 	}
 	if restarts >= 3 {
 		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
@@ -1099,9 +1117,12 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			l.mu.Unlock()
 			return errSuperseded
 		}
-		running, tail, port := l.cmd != nil, l.logTail, l.port
+		running, tail, port, lastErr := l.cmd != nil, l.logTail, l.port, l.lastErr
 		l.mu.Unlock()
 		if !running {
+			if lastErr == noRAMText {
+				return errors.New(noRAMText)
+			}
 			msg := "llama-server stopped while loading"
 			if tail != nil {
 				msg += ": " + lastLines(tail.String(), 4)
@@ -1196,7 +1217,11 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	}
 	l.mu.Lock()
 	if l.cmd == nil || !l.ready {
+		noRoom := l.noRoom && l.model != "" // a crash keeps the name, an unload does not
 		l.mu.Unlock()
+		if noRoom {
+			return nil, errf("inference_unavailable", true, "no model is loaded any more: %s", noRAMText)
+		}
 		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node: load one from the Nodes page")
 	}
 	if spec.Model != "" && spec.Model != l.model {

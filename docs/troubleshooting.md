@@ -167,7 +167,7 @@ offline. Under the time it happened you see:
 | **back after ...: the machine restarted** | A crash, a power cut or an update of its system. Look at its system log from before the restart (`journalctl -b -1 -e` on Linux) |
 | **back after ...: Outpost restarted there** | Outpost stopped and its service started it again. The node log says why; with an *out of memory* entry beside it, the system stopped it |
 | **back after ...: Outpost kept running there** | The network between them, or a machine that froze or slept for a while. The line below it says how the node saw the break |
-| **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host |
+| **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host. The model server is the first to go, so the node itself stays online; load a smaller model, or this one with a smaller context ([what fits on which machine](install.md#how-small-a-machine-can-be)) |
 | **... the connection to X, which lends this model memory, was lost** | The link between two pooled nodes broke, or the helper stopped. The model is loaded again by itself |
 | **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest |
 
@@ -278,6 +278,10 @@ there being room, but a restart before that loses it. *Settings → Storage and 
 
 **`stopped before the disk was full`.** A download or copy would have used the last 2% of that machine's disk
 (at most 512 MB). Free space and start it again; a model download goes on from where it stopped.
+
+**`the machine ran out of memory and its system killed the model server`.** The model needs more RAM than is free on that
+node. Load a smaller model, or this one with a smaller context; what fits on which machine is in
+[How small a machine can be](install.md#how-small-a-machine-can-be).
 
 **The load fails with `glibc too old`, or on a Jetson or Ubuntu 22.04 Arm machine.** Nothing to do: the controller
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu

@@ -11,16 +11,17 @@ import "outpost/internal/platform"
 const peerFirewallRule = platform.PeerFirewallRule
 
 var (
-	diskFree               = platform.DiskFree
-	diskTotal              = platform.DiskTotal
-	setProcGroup           = platform.SetProcGroup
-	killProcGroup          = platform.KillProcGroup
-	termProcGroup          = platform.TermProcGroup
-	osInterrupt            = platform.OSInterrupt
-	windowsRAM             = platform.WindowsRAM
-	acquireNodeLock        = platform.AcquireNodeLock
-	peerFirewallAddArgs    = platform.PeerFirewallAddArgs
-	peerFirewallPowerShell = platform.PeerFirewallPowerShell
-	peerFirewallDeleteArgs = platform.PeerFirewallDeleteArgs
-	peerRuleNeedsMigration = platform.PeerRuleNeedsMigration
+	diskFree                = platform.DiskFree
+	endFirstWhenOutOfMemory = platform.EndFirstWhenOutOfMemory
+	diskTotal               = platform.DiskTotal
+	setProcGroup            = platform.SetProcGroup
+	killProcGroup           = platform.KillProcGroup
+	termProcGroup           = platform.TermProcGroup
+	osInterrupt             = platform.OSInterrupt
+	windowsRAM              = platform.WindowsRAM
+	acquireNodeLock         = platform.AcquireNodeLock
+	peerFirewallAddArgs     = platform.PeerFirewallAddArgs
+	peerFirewallPowerShell  = platform.PeerFirewallPowerShell
+	peerFirewallDeleteArgs  = platform.PeerFirewallDeleteArgs
+	peerRuleNeedsMigration  = platform.PeerRuleNeedsMigration
 )

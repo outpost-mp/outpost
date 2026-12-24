@@ -36,8 +36,11 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   command that still runs when its node has been cut off for a minute is stopped.
 - Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
   controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
-  everything in a quarter of a second and makes a 316 MB backup in 9 seconds. Not measured on a small board or a slow
-  disk.
+  everything in a quarter of a second and makes a 316 MB backup in 9 seconds. With less than 1 GB for the controller it still
+  works, down to about 640 MB, but backups take ten times as long.
+- Small machines: the sizes in [How small a machine can be](install.md#how-small-a-machine-can-be) were measured on a cloud
+  machine held to that much memory, processor and disk speed. No Raspberry Pi or other board has been tried. The Arm version of
+  the controller was started under emulation, which shows that it runs, not how fast.
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

@@ -196,7 +196,7 @@ func execStartArgs(unit string) ([]string, bool) {
 
 // oldUnitLine matches every line an installer from before the confinement could have written for the
 // controller, other than ExecStart= (checked by writing it again and comparing).
-var oldUnitLine = regexp.MustCompile(`^(\[Unit\]|\[Service\]|\[Install\]|Description=Outpost controller|After=network(-online)?\.target|Wants=network-online\.target|Type=simple|Restart=(always|on-failure)|RestartSec=\d+|RestartPreventExitStatus=\d+|WantedBy=multi-user\.target)$`)
+var oldUnitLine = regexp.MustCompile(`^(\[Unit\]|\[Service\]|\[Install\]|Description=Outpost controller|After=network(-online)?\.target|Wants=network-online\.target|Type=simple|Restart=(always|on-failure)|RestartSec=\d+|RestartPreventExitStatus=\d+|OOMPolicy=continue|WantedBy=multi-user\.target)$`)
 
 // oldControllerUnitArgs reports whether unit is an unconfined controller unit exactly as an older
 // installer wrote it, and returns the controller's arguments from it. A comment, an extra setting, a
@@ -239,7 +239,7 @@ func confinementProps(unit string) []string {
 			continue
 		}
 		switch k {
-		case "Description", "After", "Wants", "Type", "ExecStart", "ExecStartPre", "Restart", "RestartSec", "RestartPreventExitStatus", "WantedBy":
+		case "Description", "After", "Wants", "Type", "ExecStart", "ExecStartPre", "Restart", "RestartSec", "RestartPreventExitStatus", "OOMPolicy", "WantedBy":
 			continue
 		}
 		out = append(out, "--property="+line)
