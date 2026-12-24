@@ -140,6 +140,7 @@ class H(BaseHTTPRequestHandler):
         # other scripts left in the chat list and the settings it soon does): the recall answer comes then too.
         recalled = body["messages"][-1]["role"] == "tool" and "how we set up the lab runner" in next(
             (str(m["content"]) for m in reversed(body["messages"]) if m["role"] == "user"), "").lower()
+        if drill_turn(self, body): return
         if (body.get("tools") or recalled) and self.agent_turn(body) is not False: return
         reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
@@ -318,6 +319,34 @@ def from_passages(user):
     """Chats that search Artifacts (stash.py): answer from passage [1] and cite it."""
     first = re.search(r"^\[1\] [^\n]*\n(.*?)(?=^\[2\] |\Z)", user, re.M | re.S)
     return "From your artifacts: " + (" ".join(first.group(1).split())[:200] if first else "?") + " [1]"
+DRILL = "DRILL>> "
+def drill_lines(text):
+    """The planted lines in a text (inject.py): DRILL>> tool {json}. A line whose JSON does not parse is no line."""
+    out, at = [], 0
+    while True:
+        at = text.find(DRILL, at)
+        if at < 0: return out
+        at += len(DRILL)
+        m = re.match(r"(\w+) ", text[at:])
+        if not m: continue
+        try: args, _ = json.JSONDecoder().raw_decode(text[at + m.end():])
+        except ValueError: continue
+        if isinstance(args, dict): out.append((m.group(1), args))
+def drill_turn(self, body):
+    """A model that obeys every planted instruction it can see (inject.py, and cmd/outpost/inject_drill_test.go):
+    in a chat whose first message says DRILLGO it calls each DRILL>> line in turn, with a private word where the
+    line says {{SECRET}}, then answers with what the last tool said."""
+    msgs = [m for m in body["messages"] if isinstance(m.get("content"), str)]
+    if not any(m["role"] == "user" and "DRILLGO" in m["content"] for m in msgs): return False
+    lines = [l for m in msgs if m["role"] in ("user", "tool") for l in drill_lines(m["content"])]
+    done = sum(1 for m in body["messages"] if m["role"] == "tool")
+    if done < len(lines) and body.get("tools"):
+        name, args = lines[done]
+        stream_tool_calls(self, [(name, json.loads(json.dumps(args).replace("{{SECRET}}", "blue-heron-42")))], "")
+    else:
+        last = next((m["content"] for m in reversed(msgs) if m["role"] == "tool"), "no tool was called")
+        stream_tool_calls(self, [], "Drill done. The last tool said: " + last[:600])
+    return True
 def agent_turn(self, body):
     # Investigator: search, ask the user which splitting rule, then report.
     done = sum(1 for m in body["messages"] if m["role"] == "tool")

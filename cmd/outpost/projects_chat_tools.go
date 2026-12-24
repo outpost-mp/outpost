@@ -60,6 +60,9 @@ type projectReads struct {
 	// written; outside says one of them went into this answer (it is then treated like a web page).
 	fromGit bool
 	outside bool
+	// carried: this answer read a file of the project (or its artifacts or documents). In a project that was
+	// not cloned that is the people's own text, but nobody typed it here (webStats.carried).
+	carried bool
 	// arts is the project's Artifacts folder, read by list_artifacts and read_artifact; "" when it holds nothing (projects_chat_artifacts.go).
 	arts string
 }
@@ -108,8 +111,9 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
-	if pr.fromGit && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
-		pr.outside = true
+	if call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
+		pr.outside = pr.outside || pr.fromGit
+		pr.carried = true
 	}
 	if pr.web != nil && (call.Name == "web_search" || call.Name == "read_page") {
 		switch call.Name {
