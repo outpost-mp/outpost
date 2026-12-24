@@ -168,6 +168,7 @@ def check_stopped():
     """A server that freezes in the middle: Stop works at once, keeps the text, and the server is started again for the next person."""
     nid = sorted(nodes())[-1]
     cid = call("POST", "/api/chats", {"text": "Please answer. misbehave:hang", "node": nid})["id"]; made.append("/api/chats/" + cid)
+    until("the frozen chat's turn", lambda: call("GET", f"/api/chats/{cid}").get("busy") == "answering", 60)
     time.sleep(6)  # a stop after 3 quiet seconds makes the node look at its server
     t = time.time(); call("POST", f"/api/chats/{cid}/stop", {})
     until("a stopped chat to end", lambda: not call("GET", f"/api/chats/{cid}").get("busy"), 20)
