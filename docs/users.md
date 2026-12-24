@@ -12,7 +12,7 @@ with the password it always had; nothing changes until you add someone.
 
 ## Adding someone
 
-**Users** (sidebar, admins only) → name, role → **Add user**. You get a one-time link (valid 24 hours). Send it to
+**Users** (account menu at the bottom of the sidebar, admins only) → name, role → **Add user**. You get a one-time link (valid 24 hours). Send it to
 them; opening it lets them choose their own password and signs them in. The same page has **New link** or **Reset
 password** (a fresh link; their old password stops working when it is used), **Disable** (signs them out everywhere,
 removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
@@ -79,5 +79,5 @@ Each person can have 20 comparisons and 2 scripts running at once.
 ## Where plain users' commands run
 Tasks, chat code runs, task screenshots and 3D renders started by a non-admin account only use exec nodes whose sandbox confines
 files (Linux with Landlock). Windows and macOS nodes have no file sandbox yet, so they only run admins' commands.
-An admin can allow everyone's commands on such a node with the **everyone's commands** box in its footer on the
-Nodes page. If no node qualifies, the task log says so and the tests are skipped.
+An admin can allow everyone's commands on such a node with **Everyone's commands** under
+**All settings…** in the node's details. If no node qualifies, the task log says so and the tests are skipped.

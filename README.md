@@ -73,9 +73,9 @@ The [Getting started guide](docs/getting-started.md) walks through each step wit
 - **Use the cluster from other tools.** An OpenAI-compatible `/v1` API, plus Anthropic Messages and Ollama APIs (with a CORS allow-list for browser tools), and Outpost as an MCP server for Claude Code and Claude Desktop. **Connect a tool** in the UI shows the settings to paste.
 - **Command line.** The same binary is a client for the controller: `outpost status`, `outpost task run "..." --wait`, saved tasks, nodes, models and `outpost ask`, with an API token, for terminals and CI jobs.
 - **Accounts.** Admins and plain users, invite links, per-person chats, projects (which can be shared) and API tokens, and an audit log.
-- **Skills.** Folders of instructions, laid out like Claude's skills, that a chat loads when they fit: two built in (image generation and 3D modelling), your own written by hand, uploaded or made by asking in a chat, with versions, download and sharing.
+- **Skills.** Folders of instructions, laid out like Claude's skills, that a chat loads when they fit: 17 built in (such as writing documents, diagrams, web pages, pictures and 3D models), your own written by hand, uploaded or made by asking in a chat, with versions, download and sharing.
 - **3D models.** A chat model writes an OpenSCAD file, an exec node with OpenSCAD installed renders it, and you view it in the browser and download the STL.
-- **Hands-off operation.** Saved and scheduled tasks (with a Scheduled page and catch-up after a restart) and tasks that start when something happens (a task finishes, a file is uploaded, a node goes offline), working hours, Wake-on-LAN, notifications, a spending cap per task and per month for cloud planners (with a Spending page), and tasks that resume after a controller restart.
+- **Hands-off operation.** Saved and scheduled tasks (with a Scheduled page and catch-up after a restart) and tasks that start when something happens (a task finishes, a file is uploaded, a node goes offline), working hours, Wake-on-LAN, notifications, a spending cap per task and per month for cloud planners (with a Usage page), and tasks that resume after a controller restart.
 - **Safe to run.** Lockout and API tokens, encrypted backups, Linux command sandbox, model programs kept from phoning home (always told not to, and on Linux nodes with a recent kernel blocked from the network unless you allow it), a Local-only mode that keeps the whole cluster off the internet, a clean per-task build and package cache on nodes (nothing built from your code is kept), and in-UI updates with rollback. See [SECURITY.md](SECURITY.md).
 
 ## Install
@@ -134,6 +134,21 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 | **Toolchains** (Go, OpenSCAD) | Downloaded by the controller, checked against their published SHA-256, pushed to the nodes that run commands. | When you install them from the Nodes page. |
 
 The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data (only models, programs and encrypted chat caches), so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
+
+## What it has been tested with
+
+Measured on a 4-core cloud machine with 16 GB of memory, with made-up data and simulated nodes. These are tests of Outpost itself, not of how fast models answer: that depends on your hardware ([how to measure it](docs/BENCHMARK.md)).
+
+| Tested with | Result |
+| --- | --- |
+| **About five years of heavy use**: 8,000 chats, 5,000 tasks and 60 projects (1.1 GB) | The controller starts in 2 to 4 s and uses about 1 GB of memory. Searching everything takes about 0.2 s, the web page shows its sidebar in about 0.3 s, and a backup takes about 9 s. |
+| **Very long chats**: 4,000 messages in one chat | Opens in about 0.1 s and saves in about 30 ms. |
+| **200 nodes** reporting every second | The controller gives the cluster's status in about 20 ms and uses about a quarter of one processor core. When all 200 drop out and reconnect at once, they are back in under 0.1 s. |
+| **20 people at once** on 3 nodes, each with two browsers and an API token | Nobody was shown anyone else's data, and everyday requests such as the chat list were answered in under 5 ms. When the nodes are busy, people take turns. |
+
+It has also been run through [full disks](docs/roadmap/full-disks.md), [internet outages](docs/roadmap/internet-outage.md), [wrong clocks](docs/roadmap/wrong-clocks.md) and [nodes and controllers lost mid-answer](docs/roadmap/failure-drills.md), and every night older releases are [upgraded and rolled back](docs/roadmap/upgrade-drill.md).
+
+The largest real cluster so far has 8 nodes. A controller on a small board or a slow disk has not been measured. The tests are in the repository (`sh testing/run_all.sh perf`, and `yearsdata.py` and `manyusers.py` on the [test rig](testing/README.md)), and [known limits](docs/known-limits.md) has the details.
 
 ## Platform status
 
