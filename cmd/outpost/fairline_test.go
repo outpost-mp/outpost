@@ -176,3 +176,34 @@ func TestAcquireNodeGivesUpWhenNothingMoves(t *testing.T) {
 		t.Errorf("gave up after %s", d)
 	}
 }
+
+// 300 calls at once on 1,000 nodes, with the heartbeats such a cluster sends. It takes a few seconds,
+// nearly all of it calls looking over the nodes: work added to workerNodes or acquireInLine shows here first.
+func TestManyCallsOnManyNodes(t *testing.T) {
+	c := chatController(t)
+	for i := range 1000 {
+		id := fmt.Sprintf("n%04d", i)
+		c.nodes[id], c.conns[id], c.lastHB[id] = &NodeRec{ID: id}, &nodeConn{}, &Heartbeat{InferenceRdy: true, LoadedModel: "tiny"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+			c.nodeWake.fire()
+		}
+	}()
+	var wg sync.WaitGroup
+	for range 300 {
+		wg.Go(func() {
+			id, err := c.acquireModelNode(ctx, "auto", "tiny", time.Minute)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+			c.releaseNode(id)
+		})
+	}
+	wg.Wait()
+}

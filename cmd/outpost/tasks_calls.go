@@ -397,6 +397,7 @@ func (c *Controller) execNodes() []string {
 func (c *Controller) execNodesSplit() (out, pooled []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	lenders := c.lendersLocked()
 	for id := range c.conns {
 		hb := c.lastHB[id]
 		if hb != nil && hb.Paused {
@@ -406,7 +407,7 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
 			continue
 		}
-		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || c.lendingToLocked(id) != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
+		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || lenders[id] != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
 			pooled = append(pooled, id)
 			continue
 		}

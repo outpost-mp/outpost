@@ -142,6 +142,24 @@ function nodeRow(n, dense) {
   </div>`;
 }
 
+// The list is drawn again every second or so, and with a thousand nodes that took a third of a second each time. So each
+// group draws its first NODE_ROWS rows and a button adds more. Trouble has its own group at the top, the node whose
+// details are open always has its row, and the filters, the counts and "select all" go by the whole list.
+const NODE_ROWS = 100;
+const nodeMore = {}; // extra rows asked for, by group
+let nodeOrder = []; // ids of every node in the list, drawn or not, in its order
+const nodeCut = (key, ns) => { const n = NODE_ROWS + (nodeMore[key] || 0); return ns.length <= n ? ns : ns.filter((x, i) => i < n || x.id === nodeDrawer); };
+function nodeMoreHTML(key, ns, drawn) {
+  const left = ns.length - drawn.length;
+  return left > 0 ? `<p class="nv-more"><button type="button" class="link-btn" data-act="node-more" data-key="${esc(key)}">Show ${Math.min(NODE_ROWS, left)} more</button> · ${left.toLocaleString()} not shown</p>` : '';
+}
+function nodeMoreRows(key, keyboard) {
+  const had = new Set([...document.querySelectorAll('#nodes [data-nk="one"]')].map((b) => b.dataset.id));
+  nodeMore[key] = (nodeMore[key] || 0) + NODE_ROWS;
+  renderNodes();
+  const add = keyboard && [...document.querySelectorAll('#nodes [data-nk="one"]')].find((b) => !had.has(b.dataset.id));
+  if (add) add.focus(); // pressed with the keyboard: go on from the first row that was added
+}
 function nodeListView(nodes, dense) {
   const groups = [
     ['Needs attention', nodes.filter((n) => { const w = nodeFacts(n).worst; return n.online && (w === 'bad' || w === 'warn'); })], // an offline node is listed once, under Offline
@@ -149,7 +167,11 @@ function nodeListView(nodes, dense) {
     ['Offline', nodes.filter((n) => !n.online)],
   ];
   const head = '<div class="nv-row dn nv-head" aria-hidden="true"><span class="dn-first"></span><span>Node</span><span>System</span><span>Model</span><span>Load</span><span class="r">Speed</span><span></span></div>';
-  return groups.filter((g) => g[1].length).map(([t, ns]) => `<div class="nv-grp">${t} · ${ns.length}${nkGroupBox(ns)}</div><div class="nv-box${dense ? ' dense' : ''}">${dense ? head : ''}${ns.map((n) => nodeRow(n, dense)).join('')}</div>`).join('');
+  nodeOrder = groups.flatMap((g) => g[1].map((n) => n.id));
+  return groups.filter((g) => g[1].length).map(([t, ns]) => {
+    const drawn = nodeCut(t, ns);
+    return `<div class="nv-grp">${t} · ${ns.length}${nkGroupBox(ns)}</div><div class="nv-box${dense ? ' dense' : ''}">${dense ? head : ''}${drawn.map((n) => nodeRow(n, dense)).join('')}</div>${nodeMoreHTML(t, ns, drawn)}`;
+  }).join('');
 }
 
 // nodeJobs lists a node's latest jobs, under its full card in the details panel.
@@ -215,7 +237,7 @@ function renderNodes() {
   const online = nodes.filter((n) => n.online).length;
   setHTML('node-count', nodes.length ? `${online} of ${nodes.length} online` : '');
   document.querySelectorAll('[data-node-view]').forEach((b) => b.classList.toggle('on', b.dataset.nodeView === nodeView));
-  if (!nodes.length) { setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`); return; }
+  if (!nodes.length) { nodeOrder = []; setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`); return; }
   const labels = state.labels || [];
   if (nodeLabel && !labels.includes(nodeLabel)) nodeLabel = '';
   const dense = nodesDense(nodes);
@@ -230,6 +252,7 @@ function renderNodes() {
   loadNodeHistory();
   renderNodeFilter(nodes, rows, labels, dense);
   setHTML('node-summary', clusterSummary(nodes));
+  if (!shown.length) nodeOrder = [];
   const body = !shown.length ? `<div class="empty u16">No nodes match. <button class="small" data-act="node-clear">Clear filters</button></div>`
     : nodeView === 'settings' ? nodeSettingsTable(shown) : nodeListView(shown, dense);
   setHTML('nodes', chips + toolRecBanners() + (filtering && shown.length ? `<div class="sub nf-count">Showing ${shown.length} of ${nodes.length} nodes · <a href="#" data-act="node-clear">Clear filters</a></div>` : '') + body);
@@ -262,7 +285,7 @@ function renderNodeDrawer(shown) {
   if (!n) { setHTML(d, ''); return; }
   const f = nodeFacts(n), h = f.h, [st, cls] = nodeStatus(n, f), uc = nodeUpdChip(n, true);
   // Previous and next follow the order of the rows in the list.
-  const order = [...document.querySelectorAll('#nodes .nv-row[data-id]')].map((c) => c.dataset.id).filter((id, i, a) => a.indexOf(id) === i);
+  const order = nodeOrder;
   const at = order.indexOf(n.id), prev = order[at - 1], next = order[at + 1];
   const nav = (id, label, txt) => `<button class="small" data-act="node-drawer-go" data-id="${id || ''}" ${id ? '' : 'disabled'} title="${label}" aria-label="${label}">${txt}</button>`;
   setHTML(d, `<div class="nd-head"><span class="dot ${f.dot}"></span><div class="nv-min nv-grow"><div class="nd-title"><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span>${n.local ? '<span class="tag">this controller</span>' : ''}${uc.chip}<span class="nv-pill nv-p-${cls}"><i></i>${st}</span></div>
