@@ -898,7 +898,9 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case ans <- action:
-	default:
+	default: // two tabs, or two devices: the first answer is the one that counts
+		writeJSON(w, 409, map[string]string{"error": "this question was already answered"})
+		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

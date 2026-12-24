@@ -326,10 +326,7 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	text := strings.TrimSpace(req.Text)
 	t.mu.Lock()
-	status, planner, orModel := t.Status, t.Planner, t.ORModel
-	if status == "paused_cap" && t.PausedFrom == "planning" {
-		status = "planning" // the planner resumes with the note once the cap is raised
-	}
+	status, planner, orModel := t.msgStatusLocked(), t.Planner, t.ORModel
 	t.mu.Unlock()
 	var imgNames []string
 	if len(req.Images) > 0 {
@@ -352,6 +349,18 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for ok := false; !ok; { // again when the run moved on by itself meanwhile (addIfStill)
+		if status, ok = c.takeTaskMessage(t, status, text, imgNames); status == "" {
+			writeJSON(w, 409, map[string]string{"error": "this task cannot take messages right now"})
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// takeTaskMessage gives a message to a task that is at status. ok is false when the task has moved on meanwhile, to the
+// status returned; "" means that it cannot take messages.
+func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []string) (now string, ok bool) {
 	switch status {
 	case "awaiting_answers":
 		t.addMsg(TaskMessage{Role: "user", Kind: "answers", Text: text, Images: imgNames})
@@ -360,28 +369,31 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 		// The planner is mid-request. The note is queued (shown above the composer);
 		// when the answer is in, planTask gives it the note in the same conversation,
 		// or "Send now" interrupts the call (handleSendNow).
-		t.mu.Lock()
-		t.Queued = append(t.Queued, QueuedNote{ID: fmt.Sprintf("q%d", time.Now().UnixNano()), Text: text, Images: imgNames})
-		t.saveLocked()
-		t.mu.Unlock()
+		if now, ok = t.addIfStill(status, func() {
+			t.Queued = append(t.Queued, QueuedNote{ID: fmt.Sprintf("q%d", time.Now().UnixNano()), Text: text, Images: imgNames})
+			t.saveLocked()
+		}); !ok {
+			return now, false
+		}
 		t.logf("info", "Note for the planner: %s", firstLine(text, 200))
 	case "awaiting_approval":
 		t.addMsg(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
 		c.replan(t, "Revising the plan.")
 	case "running", "testing", "building", "fixing", "paused_cap":
-		t.mu.Lock()
-		t.Steering = append(t.Steering, text)
-		t.addMsgLocked(TaskMessage{Role: "user", Kind: "steer", Text: text})
-		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Noted. Subtasks that start from now on, reviews and test fixes follow this."})
-		t.mu.Unlock()
+		if now, ok = t.addIfStill(status, func() {
+			t.Steering = append(t.Steering, text)
+			t.addMsgLocked(TaskMessage{Role: "user", Kind: "steer", Text: text, Images: imgNames})
+			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Noted. Subtasks that start from now on, reviews and test fixes follow this."})
+		}); !ok {
+			return now, false
+		}
 		t.logf("info", "Note from you: %s", firstLine(text, 200))
 	case "done", "failed", "cancelled", "interrupted":
 		c.startFollowUp(t, text, imgNames)
 	default:
-		writeJSON(w, 409, map[string]string{"error": "this task cannot take messages right now"})
-		return
+		return "", false
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	return status, true
 }
 
 // startFollowUp begins a new round on a finished task's files.
@@ -420,9 +432,14 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Answers map[string][]string `json:"answers"`
 		Note    string              `json:"note"`
+		Seen    string              `json:"seen"` // the message id of the questions on the person's screen
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "the answers could not be read: reload the page and answer again"})
+		return
+	}
+	if t.staleCard("questions", req.Seen) {
+		writeJSON(w, 409, map[string]string{"error": msgAskChanged})
 		return
 	}
 	code, msg := c.answerQuestions(t, req.Answers, req.Note, "")

@@ -253,9 +253,10 @@ func (c *Controller) removeChat(id string) bool {
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
 	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
-	syncDir(c.chatsDir()) // or a power cut brings the deleted chat back
-	c.recallForget(id)    // its search vectors too
-	c.kvForgetChat(id)    // its cache key goes with it, and the nodes delete the file
+	syncDir(c.chatsDir())          // or a power cut brings the deleted chat back
+	c.recallForget(id)             // its search vectors too
+	c.kvForgetChat(id)             // its cache key goes with it, and the nodes delete the file
+	taskLive.changed("chat_" + id) // whoever has it open elsewhere is told that it is gone
 	return true
 }
 

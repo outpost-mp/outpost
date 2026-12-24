@@ -252,9 +252,9 @@ func (c *Controller) mcpMux() *http.ServeMux {
 		m := http.NewServeMux()
 		m.HandleFunc("POST /api/tasks", c.handleCreateTask)
 		m.HandleFunc("GET /api/tasks/{id}", c.handleGetTask)
-		m.HandleFunc("POST /api/tasks/{id}/approve", c.handleApproveTask)
-		m.HandleFunc("POST /api/tasks/{id}/messages", c.handleTaskMessage)
-		m.HandleFunc("POST /api/tasks/{id}/answers", c.handleTaskAnswers)
+		m.HandleFunc("POST /api/tasks/{id}/approve", c.taskAct(c.handleApproveTask))
+		m.HandleFunc("POST /api/tasks/{id}/messages", c.taskAct(c.handleTaskMessage))
+		m.HandleFunc("POST /api/tasks/{id}/answers", c.taskAct(c.handleTaskAnswers))
 		m.HandleFunc("GET /api/tasks/{id}/file", c.handleTaskFile)
 		c.mcpChatRoutes(m)
 		c.mcpMuxV = m

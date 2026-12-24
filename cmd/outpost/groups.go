@@ -385,6 +385,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	if movedFrom != "" {
 		c.unlinkProjectChat(movedFrom, ch.ID)
 	}
+	taskLive.changed("chat_" + ch.ID) // the other tabs and devices that have it open show the new name
 	writeJSON(w, 200, out)
 }
 
