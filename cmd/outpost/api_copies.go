@@ -265,12 +265,12 @@ func (c *Controller) benchCostLocked(n *NodeRec) *modelCost {
 func (c *Controller) slowCopiesLocked(ids []string) map[string]bool {
 	top := map[string]float64{}
 	for _, id := range ids {
-		s := c.scoreLocked(id)
-		top[s.Model] = max(top[s.Model], s.Speed)
+		model, speed := c.speedLocked(id)
+		top[model] = max(top[model], speed)
 	}
 	slow := map[string]bool{}
 	for _, id := range ids {
-		if s := c.scoreLocked(id); s.Speed > 0 && 2*s.Speed <= top[s.Model] {
+		if model, speed := c.speedLocked(id); speed > 0 && 2*speed <= top[model] {
 			slow[id] = true
 		}
 	}

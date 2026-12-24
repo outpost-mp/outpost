@@ -13,4 +13,6 @@ To see leaks at all, `GET /metrics` now reports goroutines, heap, memory held, o
 
 First night (2026-12-23): empty answers of a very small model (`empty-answer-guard.md`), and four clean restarts of the node in three minutes by Ubuntu's package upgrades (`docs/troubleshooting.md`). Between 06:00 and 08:00 UTC a restart between two slices is now a warning, not a failure.
 
+Second night (2026-12-24): the node rollback was refused because the load kept the node busy; the soak now holds back new work while it asks, as it did for updates. A newer release is installed before any other break. A stuck task is reported with its parts and whether the node was writing.
+
 Not covered: Windows and macOS nodes, GPUs, big models, more than one node, a leak too slow to rise by a fifth in a day.

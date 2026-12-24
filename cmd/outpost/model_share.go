@@ -877,10 +877,10 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 		}
 		for _, f := range files {
 			os.Remove(filepath.Join(dir, f.Path))
-			os.Remove(filepath.Join(dir, f.Path+".part"))
+			dropPart(filepath.Join(dir, f.Path+".part"))
 		}
 		for _, f := range hf {
-			os.Remove(filepath.Join(dir, path.Base(f)+".part"))
+			dropPart(filepath.Join(dir, path.Base(f)+".part"))
 		}
 		os.Remove(filepath.Join(dir, shareDownloadMark))
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {

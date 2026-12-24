@@ -355,42 +355,49 @@ func (c *Controller) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": v, "invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
 }
 
+// userChange is what an admin changes about an account; nil leaves it as it is.
+type userChange struct {
+	Name     *string `json:"name"`
+	Role     *string `json:"role"`
+	Disabled *bool   `json:"disabled"`
+	Paid     *bool   `json:"paid"`
+}
+
 // handleUpdateUser changes a user's role, permission, name or disabled flag. The last admin cannot be demoted or disabled.
 func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name     *string `json:"name"`
-		Role     *string `json:"role"`
-		Disabled *bool   `json:"disabled"`
-		Paid     *bool   `json:"paid"`
-	}
+	var req userChange
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
+	code, out := c.updateUser(r, req)
+	if req.Disabled != nil {
+		c.signInsSavedNow() // disabling signs the person out and ends their tokens
+	}
+	writeJSON(w, code, out)
+}
+
+func (c *Controller) updateUser(r *http.Request, req userChange) (int, any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	u := c.userByIDLocked(r.PathValue("id"))
 	if u == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("user")})
-		return
+		return 404, map[string]string{"error": gone("user")}
 	}
 	was := *u
 	if req.Name != nil {
 		n := strings.TrimSpace(*req.Name)
 		if err := validUserName(n); err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
+			return 400, map[string]string{"error": err.Error()}
 		}
 		if o := c.userByNameLocked(n); o != nil && o != u {
-			writeJSON(w, 409, map[string]string{"error": "there is already a user with that name"})
-			return
+			return 409, map[string]string{"error": "there is already a user with that name"}
 		}
 		u.Name = n
 	}
 	if req.Role != nil {
 		if *req.Role != roleUser && *req.Role != roleAdmin {
-			writeJSON(w, 400, map[string]string{"error": "role must be admin or user"})
-			return
+			return 400, map[string]string{"error": "role must be admin or user"}
 		}
 		u.Role = *req.Role
 	}
@@ -402,8 +409,7 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if was.isAdmin() && !was.Disabled && was.Pw.Hash != "" && (!u.isAdmin() || u.Disabled) && c.adminCountLocked() == 0 {
 		*u = was
-		writeJSON(w, 409, map[string]string{"error": "there must always be one active admin"})
-		return
+		return 409, map[string]string{"error": "there must always be one active admin"}
 	}
 	if u.Disabled && !was.Disabled {
 		c.revokeUserLocked(u.ID)
@@ -411,7 +417,7 @@ func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	c.saveUsersLocked()
 	v := u.view()
 	c.audit(r, "user.update", u.Name)
-	writeJSON(w, 200, v)
+	return 200, v
 }
 
 // handleUserInvite makes a fresh one-time link: for someone who forgot their password, or whose first link expired.
@@ -533,6 +539,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 	tok := c.newSessionLocked(r, u.ID)
 	name := u.Name
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.auditAs(u.ID, name, ip, "user.password", "set through an invite link")
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -622,6 +629,7 @@ func (c *Controller) writeAuditLocked(p string) {
 		}
 		return
 	}
+	_ = f.Sync() // who changed an account must be known after a power cut too
 	c.auditHeld = nil
 }
 

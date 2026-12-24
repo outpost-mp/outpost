@@ -136,8 +136,14 @@ func (r *mailRig) run(t *testing.T) {
 	t.Cleanup(func() {
 		close(stop)
 		r.link.down.Store(false)
-		r.link.cut()
-		<-done
+		for { // more than once: the node may be connecting again just now
+			r.link.cut()
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
 	})
 	r.online(t)
 }
@@ -245,13 +251,13 @@ func TestReportsAreTakenOnce(t *testing.T) {
 
 // Silence on the link ends the connection long before the system would notice.
 func TestSilentLinkIsReplaced(t *testing.T) {
-	quickLink(t, 50*time.Millisecond, 500*time.Millisecond)
+	quickLink(t, 50*time.Millisecond, 2*time.Second)
 	r := newMailRig(t)
 	r.run(t)
 	r.n.connMu.Lock()
 	first := r.n.conn
 	r.n.connMu.Unlock()
-	time.Sleep(time.Second)
+	time.Sleep(3 * time.Second)
 	r.n.connMu.Lock()
 	same := r.n.conn == first
 	r.n.connMu.Unlock()
@@ -370,7 +376,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	quickLink(t, 50*time.Millisecond, 700*time.Millisecond)
 	old := writeStuck
 	writeStuck = 700 * time.Millisecond
-	defer func() { writeStuck = old }()
+	t.Cleanup(func() { writeStuck = old }) // after the rig is gone
 	r := newMailRig(t)
 	r.c.jobs["big"] = &JobRec{ID: "big", NodeID: "n1", Kind: "exec", Status: "running"}
 	r.n.jobs["big"] = func() {}
@@ -378,9 +384,9 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	r.n.connMu.Lock()
 	first := r.n.conn
 	r.n.connMu.Unlock()
-	r.link.rate.Store(4 << 20)
+	r.link.rate.Store(2 << 20)
 	start := time.Now()
-	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 5<<20) + `"}`)}); err != nil {
+	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 4<<20) + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the result", func() bool { return r.job("big") != "running" })

@@ -396,6 +396,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err)})
 		}
 	}()
+	c.nodesSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -676,6 +677,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	waitPipeline(p, 5*time.Second) // the setup may be mid-send: our stop must come after its last message
 	c.releaseHelpers(pool, nil)
+	c.nodesSavedNow()
 	c.sendToNode(w, id, "model.unload", struct{}{})
 }
 

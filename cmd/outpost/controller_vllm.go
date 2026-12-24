@@ -239,6 +239,7 @@ func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) 
 		c.saveNodesLocked()
 	}
 	c.mu.Unlock()
+	c.nodesSavedNow()
 	writeJSON(w, 202, map[string]bool{"ok": true})
 }
 

@@ -183,6 +183,7 @@ func (c *Controller) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	c.shares = append(c.shares, s)
 	c.saveSharesLocked()
 	c.shareMu.Unlock()
+	c.sharesSavedNow()
 	c.audit(r, "share.create", t.ID)
 	writeJSON(w, 200, map[string]any{"id": s.ID, "path": "/share/" + token, "expires": s.Expires, "created": s.Created})
 }
@@ -204,6 +205,7 @@ func (c *Controller) handleRevokeShare(w http.ResponseWriter, r *http.Request) {
 		c.saveSharesLocked()
 	}
 	c.shareMu.Unlock()
+	c.sharesSavedNow()
 	if !found {
 		writeJSON(w, 404, map[string]string{"error": gone("link")})
 		return

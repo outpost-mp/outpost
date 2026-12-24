@@ -115,7 +115,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		// Everything arrived earlier but the rename did not happen (the node was stopped just then).
 		// Asking for the rest would get "416 Range Not Satisfiable", so finish here.
 		if wantSHA == "" || strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
-			return os.Rename(part, dst)
+			return renameSynced(part, dst)
 		}
 		os.Remove(part) // whole but wrong: fetch it again from the start
 		h.Reset()
@@ -160,7 +160,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		os.Remove(part)
 		return errors.New("the copy was disturbed by another program and was not kept: try again")
 	}
-	return os.Rename(part, dst)
+	return renameSynced(part, dst)
 }
 
 // fetchGiveUp is how long a download from the controller may get nothing at all before it fails. A connection that

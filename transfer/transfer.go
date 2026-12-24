@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 const (
@@ -418,7 +420,7 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 	st.mu.Unlock()
 	f.Close()
 	lg.Close()
-	if err := os.Rename(part, req.Dest); err != nil {
+	if err := store.RenameSynced(part, req.Dest); err != nil {
 		return st.result(), err
 	}
 	os.Remove(part + ".done")

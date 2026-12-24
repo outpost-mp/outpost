@@ -769,7 +769,7 @@ func (c *Controller) deleteCad(id string) {
 	delete(c.cad.recs, id)
 	forgetUnsaved(filepath.Join(c.cadDir(), id))
 	c.cad.mu.Unlock()
-	os.RemoveAll(filepath.Join(c.cadDir(), id))
+	removeForGood(filepath.Join(c.cadDir(), id))
 }
 
 // ---------- HTTP ----------

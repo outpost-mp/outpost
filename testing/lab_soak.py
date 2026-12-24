@@ -161,6 +161,16 @@ def others_waiting(jobs, own_run):
     return ""
 
 
+def next_break(asked, st, turn):
+    """The break for this slice and the turn after it. A newer release goes first, out of turn: it may fix what the slices
+    keep finding, and on a busy runner its turn can be days away."""
+    if asked:
+        return asked, turn + 1
+    if st and (st.get("controller_update_to") or any(n.get("update_to") for n in st.get("nodes") or [])):
+        return "update", turn
+    return BREAKS[turn % len(BREAKS)], turn + 1
+
+
 def upgrade_hours(at):
     """Ubuntu installs its daily package upgrades between 06:00 and 07:00 UTC plus the time they take, and needrestart then
     restarts every service whose libraries changed, the node included (lab2, 2026-12-23: 4 clean restarts in 3 minutes)."""
@@ -480,7 +490,7 @@ class Soak:
                         self.count("tasks with a question")
                         return
                 if time.time() - moved > ANSWER_LIMIT:
-                    self.fail(f"a small task did nothing for {ANSWER_LIMIT} s while '{last[0]}' (stuck)")
+                    self.fail(f"a small task did nothing for {ANSWER_LIMIT} s while '{last[0]}' (stuck): {self.task_state(tid)}")
                     return
                 time.sleep(4)
             self.count("tasks stopped at the end of a slice")
@@ -488,6 +498,15 @@ class Soak:
             self.call("POST", f"/api/tasks/{tid}/cancel", {})
             if not self.until(lambda: self.call("DELETE", f"/api/tasks/{tid}")[0] in (200, 404), 180):
                 self.fail("a task could not be deleted")
+
+    def task_state(self, tid):
+        """What a stuck task was at, for the log: the task itself is deleted when the slice ends."""
+        code, t = self.call("GET", f"/api/tasks/{tid}")
+        if code != 200 or not isinstance(t, dict):
+            return f"its page returned {code}"
+        parts = [f"{x.get('id')} {x.get('status')}" for x in t.get("subtasks") or []]
+        busy = [n.get("name") or n["id"] for n in (self.state() or {}).get("nodes") or [] if (n.get("heartbeat") or {}).get("inference_busy")]
+        return f"task {tid}, parts: {', '.join(parts) or 'none'}; nodes writing: {', '.join(busy) or 'none'}"
 
     def worker(self, seed):
         rnd = random.Random(seed)
@@ -568,7 +587,8 @@ class Soak:
                 self.post(f"/api/nodes/{nid}/load", name, {k: prefs[k] for k in keys if prefs.get(k)})
             elif name == "node-rollback":
                 self.expected.add(who)
-                self.switch_node(nid, n)
+                if not self.switch_node(nid, n):
+                    return
             elif name == "update":
                 if not self.update_all(st):
                     self.lab.say("skip", "update: nothing newer than what runs now")
@@ -636,24 +656,31 @@ class Soak:
         return True
 
     def switch_node(self, nid, n):
+        """Rolls the node back and updates it again. False when it never left its version."""
         now, back = (n.get("hello") or {}).get("agent_version"), (n.get("hello") or {}).get("rollback_to")
         if not back:
             self.lab.say("skip", "node-rollback: no older version is kept on the node")
-            return
+            return False
         self.remember(nid, now, self.state() or {})
         res = [0, None]
 
-        def ask():  # commands must have finished first or the controller refuses (409), so ask again for a while
+        def ask():  # refused (409) while the node has jobs, answers included
             res[0], res[1] = self.call("POST", f"/api/nodes/{nid}/rollback", {}, timeout=60)
             return res[0] == 200
-        if not self.until(ask, 180, 5):
-            self.fail(f"node rollback to {back} was refused for 3 minutes ({res[0]}: {str(res[1])[:160]})")
-        elif not self.on_version(nid, back):
+        self.quiet = True
+        started = self.until(ask, ANSWER_LIMIT, 3)
+        self.quiet = False
+        if not started:
+            self.fail(f"node rollback to {back} was refused for {ANSWER_LIMIT} s with no new work coming in ({res[0]}: {str(res[1])[:160]})")
+            self.put_back()
+            return False
+        if not self.on_version(nid, back):
             self.fail(f"the node was not on {back} 10 minutes after its rollback")
         else:
             self.count("node rollbacks")
         if self.put_back():
             self.count("node updates")
+        return True
 
     def switch_controller(self, st):
         now, back = st.get("version"), st.get("controller_rollback_to")
@@ -928,8 +955,7 @@ def run(path):
     if rough and s.left() > 60:
         time.sleep(min(90, s.left() / 4))
         if not s.stop_early:
-            name = os.environ.get("OUTPOST_SOAK_BREAK", "") or BREAKS[turn % len(BREAKS)]
-            turn += 1
+            name, turn = next_break(os.environ.get("OUTPOST_SOAK_BREAK", ""), s.state(), turn)
             s.do_break(name)
     for t in threads:
         t.join(max(1, s.end - time.time()) + ANSWER_LIMIT + 180)

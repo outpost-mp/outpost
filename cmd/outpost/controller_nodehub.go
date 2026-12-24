@@ -114,7 +114,13 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	var env Envelope
 	var hello Hello
-	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || nodeBodyTooBig(env.Type, env.Body) || json.Unmarshal(env.Body, &hello) != nil {
+	if json.Unmarshal(msg, &env) == nil && env.Type == "node.hello" && nodeBodyTooBig(env.Type, env.Body) {
+		// About 20,000 model files. The node logs this reason each time it tries again, so it names the cure.
+		log.Printf("node %s: refused, its report of %d MB is over the limit of %d MB", nodeInLog(displayName(n), n.ID), len(env.Body)>>20, nodeBodyLimit[env.Type]>>20)
+		conn.Close(websocket.StatusPolicyViolation, "this node holds too many model files to report: remove some")
+		return
+	}
+	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || json.Unmarshal(env.Body, &hello) != nil {
 		conn.Close(websocket.StatusPolicyViolation, "expected node.hello")
 		return
 	}

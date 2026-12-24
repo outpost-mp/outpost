@@ -116,7 +116,7 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	}
 	c.keepAddNodeCopy(platform, version)
 	_ = os.Chmod(src, 0o755)
-	if err := syncFile(src); err != nil {
+	if err := syncFile(src); err != nil { // before c.mu is taken: it can take a while
 		return nil, err
 	}
 	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
@@ -150,6 +150,7 @@ func (c *Controller) handleDeleteRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = os.RemoveAll(filepath.Dir(c.releasePath(p)))
+	syncDir(c.releasesDir()) // or a power cut brings it back
 	_ = os.RemoveAll(c.addNodeDir(p))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -238,7 +239,7 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 	var req struct {
 		IDs []string `json:"ids"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 1000 {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || len(req.IDs) == 0 {
 		writeJSON(w, 400, map[string]string{"error": "pick at least one node"})
 		return
 	}

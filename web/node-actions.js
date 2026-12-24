@@ -102,7 +102,7 @@ document.addEventListener('click', (e) => {
   const k = el.dataset.nk;
   if (k === 'one' || k === 'group') return; // the change event below does the work, after the box has finished toggling
   if (el.tagName === 'A') e.preventDefault();
-  if (k === 'all') { document.querySelectorAll('#nodes .nk-box').forEach((b) => nkPicked.add(b.dataset.id)); renderNodes(); return; }
+  if (k === 'all') { nodeOrder.forEach((id) => nkPicked.add(id)); renderNodes(); return; }
   if (k === 'clear') { nkPicked.clear(); nkResult = ''; renderNodes(); return; }
   if (k === 'pause') return; // the select's change event does the work
   if (k === 'set') { openBulkSet(); return; } // nodesettings.js

@@ -28,10 +28,12 @@ import (
 
 const linkFeature = "link.mail"
 
+const defaultStuck = 90 * time.Second
+
 var (
 	aliveEvery  = heartbeatSeconds * time.Second
 	linkDead    = 35 * time.Second // nothing arrived from the controller for this long: connect again
-	writeStuck  = 90 * time.Second // not one byte of a message could be written for this long; a dead link is noticed earlier by its silence
+	writeStuck  = defaultStuck     // not one byte of a message could be written for this long; a dead link is noticed earlier by its silence
 	mailMax     = 48 << 20         // bytes of reports a node keeps for a controller it cannot reach
 	nodeAwayMax = time.Minute      // a node that is back sooner, still running, goes on with what it was doing
 )
@@ -39,11 +41,12 @@ var (
 // movingConn is a network connection that remembers when bytes last moved on it.
 type movingConn struct {
 	net.Conn
-	in, out atomic.Int64 // Unix nanoseconds
+	in, out atomic.Int64  // Unix nanoseconds
+	stuck   time.Duration // writeStuck when it was made
 }
 
 func newMovingConn(c net.Conn) *movingConn {
-	m := &movingConn{Conn: c}
+	m := &movingConn{Conn: c, stuck: writeStuck}
 	now := time.Now().UnixNano()
 	m.in.Store(now)
 	m.out.Store(now)
@@ -108,7 +111,10 @@ func movingOf(ctx context.Context) *movingConn {
 func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	limit, start := writeStuck, time.Now()
+	limit, start := defaultStuck, time.Now()
+	if m != nil {
+		limit = m.stuck
+	}
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -400,5 +401,47 @@ func TestRenamedFileIsNotDeleted(t *testing.T) {
 	}
 	if got := tk.deletedFiles(); !slices.Equal(got, []string{"gone.py", "old.py"}) {
 		t.Errorf("with the new name gone too: %v", got)
+	}
+}
+
+// A first request on an existing project gets the same index as a later one, and the files the planner asks for.
+func TestFirstPlanOnALargeProjectUsesTheIndex(t *testing.T) {
+	files := map[string]string{"want.go": "package p\n\n// wanted\nfunc Want() {}\n"}
+	for i := range 300 {
+		files[fmt.Sprintf("f%03d.go", i)] = fmt.Sprintf("package p\n\nfunc F%d() {}\n%s", i, strings.Repeat("// text\n", 40))
+	}
+	tk := agentTask(t, files)
+	tk.Seeded = true
+	c := &Controller{}
+	const budget = 6144
+	p := c.plannerPrompt(tk, budget, nil)
+	if !strings.Contains(p, "Project index") || len(p) > budget {
+		t.Errorf("%d characters: %.200s", len(p), p)
+	}
+	if p := c.plannerPrompt(tk, budget, []string{"want.go"}); !strings.Contains(p, "// wanted") {
+		t.Error("the file the planner asked for is missing")
+	}
+}
+
+func TestRepoSnapshotStaysInBudget(t *testing.T) {
+	files := map[string]string{"aa.go": "package p\n"}
+	for i := range 300 {
+		files[fmt.Sprintf("f%03d.go", i)] = fmt.Sprintf("package p\n\nfunc F%d() {}\n%s", i, strings.Repeat("// text\n", 40))
+	}
+	repo := agentTask(t, files).repoDir()
+	for _, budget := range []int{-100, 50, 3000, 20000} {
+		s := repoSnapshotFirst(repo, budget, "f299.go:3: broken")
+		if len(s) > max(budget, 60) {
+			t.Errorf("budget %d: %d characters", budget, len(s))
+		}
+		if !strings.Contains(s, "more files not shown") {
+			t.Errorf("budget %d: does not say that files are left out", budget)
+		}
+		if budget >= 3000 && (!strings.HasPrefix(s, "<<<FILE f299.go>>>\npackage p") || !strings.Contains(s, "declarations follow)\npackage") && !strings.Contains(s, "declarations follow)\nfunc")) {
+			t.Errorf("budget %d: %.300s", budget, s)
+		}
+	}
+	if s := repoSnapshotFirst(repo, 1<<20, ""); strings.Contains(s, "omitted") || strings.Contains(s, "not shown") || strings.Count(s, "<<<FILE") != 301 {
+		t.Error("a project that fits is shown whole")
 	}
 }

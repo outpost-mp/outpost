@@ -89,7 +89,7 @@ func (t *Task) snapshot(rel string) error {
 		if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(keep, old, 0o600); err != nil {
+		if err := writeFileAtomic(keep, old, 0o600); err != nil {
 			return err
 		}
 		m.Files[rel] = "modified"

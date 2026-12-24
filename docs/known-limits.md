@@ -20,10 +20,17 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 ## Limits and untested details
 
-- Cluster size: the controller has been measured with up to 200 simulated nodes (`sh testing/run_all.sh perf`; at 200,
-  state answers take 5 to 20 ms and every node reconnecting at once takes about 25 ms), but no real cluster larger than 8
-  nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
-  200 nodes, ten times that for a browser or proxy that does not take gzip).
+- Cluster size: no real cluster larger than 8 nodes has been tried. With simulated nodes on a 4-core machine that also
+  ran the simulation (`sh testing/run_all.sh perf`), 1,000 nodes are comfortable: they are all back within 2 seconds
+  after a cut, the Nodes page redraws in 70 ms and 400 API calls sent at once are answered in 3.6 seconds plus the time
+  the models take. 5,000 nodes stay connected, but pages then wait 1 to 2 seconds. Updating hundreds of nodes at once
+  makes the web UI slow (up to 8 seconds for an answer at 500) until the downloads are done. The state each open tab
+  receives grows with the node count (about 25 KB a second compressed at 200 nodes, ten times that for a browser or
+  proxy that does not take gzip).
+- Models on one node: 5,000 and 20,000 stored models were fine for a simulated node; from about 25,000 its report is
+  over the 4 MB limit and the controller refuses the node, with the reason in its log.
+- Nodes in one pool: llama.cpp spreads a model over at most 16 graphics cards and processors, the main node's processor
+  included, so at most 15 helpers with one graphics card (or none) each. Outpost refuses a bigger pool.
 - Bad networks: measured on one machine with made-up links ([numbers](roadmap/bad-networks.md)). Nodes work with 3
   seconds of delay, 30% loss or 16 kbit/s, and lose nothing in cuts of up to 40 seconds; at 50% loss they drop out. A
   command that still runs when its node has been cut off for a minute is stopped.
