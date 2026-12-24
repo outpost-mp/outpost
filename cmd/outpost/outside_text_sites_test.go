@@ -17,7 +17,7 @@ import (
 // paths one by one; this test fails when a new fetch call or fetch helper appears that nobody marked.
 
 // fetchers return outside text to their caller.
-var outsideFetchers = []string{"fetchPageText", "fetchURLDoc", "fetchYouTubeDoc", "webContext", "webSearch"}
+var outsideFetchers = []string{"fetchPageText", "chatPageFetch", "fetchURLDoc", "fetchYouTubeDoc", "webContext", "webSearch"}
 
 // A caller must contain one of these (the mark, the plan hold, or the "web" flag sent to the page).
 var outsideMarks = []string{".taint()", "plannerWebHold", `"web": true`}

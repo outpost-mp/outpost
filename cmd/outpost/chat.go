@@ -894,7 +894,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != "")})
 		if m.Role == "user" && len(m.Tasks) > 0 {
 			// The message was run as a task, not answered: say so, so the turns still alternate.
 			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})
@@ -1311,11 +1311,27 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		msg.Text, msg.Error = "", blankAnswerError(out, len(msg.Reads) > 0)
 		return msg, ""
 	}
+	if askMem && (outsideFrom(ctx).get() || pj.tainted() || (ct != nil && ct.isTainted()) || chatOutside(c.getChat(chatID))) {
+		// The memory question is asked on the prompt of this answer (memoryOnChat), and that prompt holds outside
+		// text: a page, a connector's reply or another machine's output could word the "fact" itself, and a
+		// remembered fact is in every later chat. No suggestion from such an answer, and it does not use up
+		// one of the chat's tries (as stopAskLocked).
+		askMem = false
+		if ch := c.getChat(chatID); ch != nil {
+			ch.mu.Lock()
+			ch.MemTries = max(ch.MemTries-1, 0)
+			ch.mu.Unlock()
+		}
+	}
 	if askMem && out.FinishReason != repeatFinish {
+		// Only what the person typed goes in the list of "the owner's messages": not an attached document, a page
+		// from a link or a quoted answer, which the content also holds, and not a message Outpost wrote for them.
+		// (When the question rides on the answer's prompt, memoryOnChat, the model still sees the conversation,
+		// attachments included: accepted for the person's own files, since nothing is saved without their click.)
 		var owner []string
 		for _, m := range hist {
-			if m.Role == "user" {
-				owner = append(owner, m.Content)
+			if m.Role == "user" && !m.auto {
+				owner = append(owner, firstNonEmpty(m.typed, m.Content))
 			}
 		}
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
@@ -1636,6 +1652,11 @@ func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferF
 		return brief
 	}
 	briefed := false
+	if strings.TrimSpace(pre) != "" && len(hist) > 0 && hist[len(hist)-1].Role == "user" {
+		// Passages of the person's saved documents go with the newest message: text they brought in, not text they typed.
+		hist = append([]ChatMessage(nil), hist...)
+		hist[len(hist)-1].carried = true
+	}
 	if run != nil && pj == nil && !webOn { // with local search, the search tools are in the run toolset
 		hist, briefed = withSearchBrief(hist, cloudBrief()), true
 	}
