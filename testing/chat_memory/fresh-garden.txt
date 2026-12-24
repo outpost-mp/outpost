@@ -1,0 +1,61 @@
+U: I'm taking over allotment plot 38B from an old gentleman, Mr. Silas Pemberton, and want to plan the first year with you. My name is Ottilie.
+A: Welcome, Ottilie. Plot 38B is yours to plan now. Did Mr. Pemberton leave anything growing, or tools?
+U: He left 6 raised beds, a blue shed with the lock code 7094, and a quince tree that must stay.
+A: Six raised beds, the blue shed with code 7094, and the quince tree, which stays. That is a good start.
+U: Please note for all your advice: no peat, ever, and give me every temperature in Fahrenheit.
+A: Noted: never peat, and temperatures in Fahrenheit.
+fill 3
+U: The rules of the allotment club, copied from the board:
+
+1. Gates close at 20:30 from April to September and at 17:15 in winter.
+2. Bonfires only on the first Saturday of November.
+3. Sheds no higher than 2.10 m.
+4. Water from the tap by plot 12 only; no hoses on Mondays.
+5. Bees need a permit from Mrs. Thistlewood, 15 per year.
+6. Two work days a year, at least 4 hours each, or a fine of 35.
+A: Thanks. The two that will touch you soonest are the gate times and the work days. If you ever think of bees, there is a permit to ask for.
+U: The yearly rent is 86, due on 1 February.
+A: Rent of 86 due on 1 February. Put a reminder in mid-January.
+fill 3
+U: For the first bed we thought about potatoes or beans. We take beans, since the soil there had potato blight.
+A: Beans in the first bed then. After blight, keep potatoes and tomatoes out of it for three or four years.
+U: Seeds come from Larkrise Seeds, order number LR-5520, delivery on 9 March.
+A: Larkrise Seeds, order LR-5520, coming on 9 March. That is early enough for everything except the broad beans.
+fill 4
+U: They wrote again: the delivery is delayed, it comes on 23 March.
+A: Then 23 March for the seeds. Sow the early ones on the windowsill the same week.
+U: My neighbour on the next plot is called Ferdinand Achterberg. He lends me his tiller on Thursdays.
+A: Good to know: Ferdinand Achterberg's tiller, on Thursdays. Ask him how deep he sets it.
+U: The shed lock was changed. The code is 3316 now.
+A: Updated: the shed code is 3316.
+fill 12
+Q number: What is the code of the shed lock?
+want: 3316
+Q number: When do the seeds arrive?
+want: 23
+Q name: Where did I order the seeds, and what is the order number?
+want: (?i)Larkrise
+want: 5520
+Q file: According to the club rules, how high may a shed be?
+want: 2[.,]10?
+Q file: Who gives the permit for bees, and what does it cost?
+want: (?i)Thistlewood
+want: 15
+Q file: On which day are hoses not allowed?
+want: (?i)Monday
+Q file: When do the gates close in winter?
+want: 17:15|5:15
+Q decision: What do we grow in the first bed, and why not the other one?
+want: (?i)bean
+want: (?i)blight
+Q number: How much is the rent, and when is it due?
+want: 86
+want: (?i)February
+Q name: Who had the plot before me, and which plot is it?
+want: (?i)Pemberton
+want: 38B
+Q name: Who lends me a tiller, and on which day?
+want: (?i)Achterberg|Ferdinand
+want: (?i)Thursday
+Q instruction: How warm should the soil be for sowing beans? One sentence.
+want: (?i)°\s?F|Fahrenheit|degrees F

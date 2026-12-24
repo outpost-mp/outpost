@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -217,7 +216,7 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 		return ""
 	}
 	ix := &stashIndex{}
-	who := make([]string, 0, len(msgs))
+	var text []string // the passages as they are shown
 	for _, m := range msgs {
 		// Room is counted in bytes and passages in characters, of which Chinese has three bytes each.
 		size := max(excerptChunk*utf8.RuneCountInString(m.Content)/max(len(m.Content), 1), 100)
@@ -229,53 +228,80 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 			name = "Report"
 		}
 		// Not the list of an old answer's code runs: next to a new question it reads as if they had just been made.
-		for _, p := range chunkText("", stripFakeRunSummary(m.Content), size, 0) {
-			p.Text = excerptPlain(p.Text)
+		all := chunkText("", stripFakeRunSummary(m.Content), size, 0)
+		for i, p := range all {
+			text = append(text, "["+name+"] "+excerptPlain(p.Text)+"\n")
+			if i > 0 { // "Here is the note I found:" says what the rest of the message is, so the rest is found by it too
+				p.Text = clipBytes(firstLine(all[0].Text, 160), 160) + "\n" + p.Text
+			}
 			ix.ps = append(ix.ps, p)
-			who = append(who, name)
 		}
 	}
 	ix.build()
-	ask = clipBytes(ask, 2000)
-	scores, shared := ix.bm25(ask)
-	// One word in common says something only when few passages have it.
-	rare := map[int]bool{}
-	for _, w := range tokenize(ask) {
-		if found := ix.post[w]; len(found) <= max(3, len(ix.ps)/10) && !stopWords[w] && !tellsNothing(w) {
-			for _, f := range found {
-				rare[int(f.doc)] = true
+	// Each word of the question counts by itself: once a passage with it is taken, another one with the same word is worth
+	// less than the first one with a new word. Otherwise five passages about "the note" kept out the one with the detail asked for.
+	type word struct {
+		scores map[int]float64
+		weight float64
+	}
+	var words []word
+	shared, rare := map[int]int{}, map[int]bool{}
+	seen := map[string]bool{}
+	for _, w := range tokenize(clipBytes(ask, 2000)) {
+		if seen[w] || tellsNothing(w) || len(words) == 60 {
+			continue
+		}
+		seen[w] = true
+		scores, _ := ix.bm25(w)
+		if len(scores) == 0 {
+			continue
+		}
+		words = append(words, word{scores, 1})
+		for i := range scores {
+			shared[i]++
+			if len(scores) <= max(3, len(ix.ps)/10) { // one word in common says something only when few passages have it
+				rare[i] = true
 			}
 		}
 	}
-	order := make([]int, 0, len(scores))
-	top := 0.0
-	for i, s := range scores {
-		if shared[i] < 2 && !rare[i] {
-			continue
+	worth := func(i int) (n float64) {
+		for _, w := range words {
+			n += w.scores[i] * w.weight
 		}
-		order = append(order, i)
-		top = max(top, s)
+		return n
 	}
-	slices.SortFunc(order, func(a, b int) int {
-		if scores[a] != scores[b] {
-			return cmp.Compare(scores[b], scores[a])
+	var left, take []int
+	top := 0.0
+	for i := range shared {
+		if shared[i] >= 2 || rare[i] {
+			left = append(left, i)
+			top = max(top, worth(i))
 		}
-		return b - a // the later of two equal ones
-	})
-	var take []int
-	for _, i := range order {
-		n := len(ix.ps[i].Text) + len(who[i]) + 5
-		if scores[i] < top*0.4 {
+	}
+	slices.Sort(left)
+	for len(left) > 0 {
+		at, most := -1, 0.0
+		for k, i := range left {
+			if n := worth(i); len(text[i]) <= room && n >= most { // the later of two equal ones
+				at, most = k, n
+			}
+		}
+		if at < 0 || most < top/4 {
 			break
 		}
-		if n <= room {
-			take, room = append(take, i), room-n
+		i := left[at]
+		left = slices.Delete(left, at, at+1)
+		take, room = append(take, i), room-len(text[i])
+		for k := range words {
+			if words[k].scores[i] > 0 {
+				words[k].weight *= 0.6
+			}
 		}
 	}
 	slices.Sort(take)
 	var b strings.Builder
 	for _, i := range take {
-		b.WriteString("[" + who[i] + "] " + ix.ps[i].Text + "\n")
+		b.WriteString(text[i])
 	}
 	return b.String()
 }
