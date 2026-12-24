@@ -7,6 +7,7 @@ package main
 // interrupts task work; it waits up to chatWait for one.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -348,7 +348,9 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 		}
 		ch.mu.Unlock()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["updated"].(time.Time).After(out[j]["updated"].(time.Time)) })
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Or(b["updated"].(time.Time).Compare(a["updated"].(time.Time)), cmp.Compare(a["id"].(string), b["id"].(string)))
+	})
 	return out
 }
 

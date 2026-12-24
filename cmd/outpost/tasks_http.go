@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -128,7 +127,7 @@ func (c *Controller) taskSummaries(uid string) []taskSummary {
 		out = append(out, t.summaryLocked())
 		t.mu.Unlock()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	slices.SortFunc(out, func(a, b taskSummary) int { return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.ID, b.ID)) })
 	return out
 }
 

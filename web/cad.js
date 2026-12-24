@@ -27,7 +27,7 @@ async function cadPoll() {
     if (!m) cadDetail = null;
     cadRender();
   } catch (e) { /* the login screen or a hiccup: try again below */ }
-  cadTimer = setTimeout(cadPoll, cadList.some(cadBusy) ? 1500 : 6000);
+  cadTimer = pollLater(cadPoll, cadList.some(cadBusy) ? 1500 : 6000);
 }
 
 function cadRender() {

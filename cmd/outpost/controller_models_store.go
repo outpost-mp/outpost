@@ -88,9 +88,9 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	if admin {
 		found = c.foundModels()
 	}
-	writeJSONGzip(w, r, 200, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
+	writeJSONIfNew(w, r, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
-		"disk_free": diskFree(c.modelsStoreDir()), "found": found, "share_names": c.shareNames(), "download_share": dlShare,
+		"disk_free": diskFree(c.modelsStoreDir()) &^ (16<<20 - 1) /* or every log line makes it a new answer */, "found": found, "share_names": c.shareNames(), "download_share": dlShare,
 		"last_used": c.useStore().lastUsedMap(names), "use_since": c.useStore().since()})
 }
 

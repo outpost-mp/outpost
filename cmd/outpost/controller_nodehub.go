@@ -581,6 +581,8 @@ func (c *Controller) saveLastSeenLocked(id string, minStep time.Duration) {
 	c.saveNodesSoonLocked()
 }
 
+const lastSeenSaveEvery = 5 * time.Minute
+
 // offlineSweeper drops connections that stop heartbeating and marks their jobs lost after 60 s.
 func (c *Controller) offlineSweeper() {
 	for range time.Tick(5 * time.Second) {
@@ -591,6 +593,15 @@ func (c *Controller) offlineSweeper() {
 // sweepOnce is one pass of the offline sweeper.
 func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
+	// Keep the saved times fresh, so a controller crash or reboot loses at most a few minutes: when one node's is due, all
+	// are brought up to date. Each at its own moment would write the whole list again for every node in turn, without end.
+	step := lastSeenSaveEvery
+	for id := range c.conns {
+		if n := c.nodes[id]; n != nil && (n.LastSeenAt == nil || isDue(*n.LastSeenAt, c.lastSeen[id], lastSeenSaveEvery)) {
+			step = 0
+			break
+		}
+	}
 	for id, nc := range c.conns {
 		c.hearLocked(id, nc)
 		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
@@ -607,8 +618,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			delete(c.conns, id)
 			c.saveLastSeenLocked(id, 0)
 		} else {
-			// Keep the saved time fresh, so a controller crash or reboot loses at most a few minutes.
-			c.saveLastSeenLocked(id, 5*time.Minute)
+			c.saveLastSeenLocked(id, step)
 		}
 	}
 	for _, j := range c.jobs {
