@@ -81,6 +81,12 @@ standing preferences. It is checked into the repository and worth a read.
   `TestLockOrder` (`lockcheck_test.go`) reads the source and fails on a violation.
 - `exec.Cmd.Wait` may only be called once. Supervisors own an `exited` channel that `watch()` closes
   after `Wait`; `stop()` waits on it.
+- Code on a node that starts a server program asks `n.leavingErr()` before it starts it and again in the
+  locked step that makes the process known to its manager: a node that is being updated or restarted
+  has stopped its servers, and one started after that outlives the process.
+- A fault that needs two things in one order is tested by making that order happen, not by waiting
+  for it: stop the code at a named point (`llamaMgr.at`, nil outside tests) and let the other thing
+  happen there, as `node_timing_test.go` does.
 - Anything a plain user can reach needs a line in `scopeRule` (`userdata.go`); check the owner of
   the item, not only that the person is signed in.
 - On Windows a running exe cannot be replaced. Never run the node's child loop inside the process

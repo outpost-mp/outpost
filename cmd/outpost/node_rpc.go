@@ -110,6 +110,10 @@ func (r *rpcMgr) start(rs RPCStart) {
 		log.Printf("rpc: %s", msg)
 		n.opStatus("rpc", "serve", "failed", 0, 0, msg)
 	}
+	if err := n.leavingErr(); err != nil {
+		fail("%v", err)
+		return
+	}
 	if !rs.TLS {
 		// Plain lending (an open port that checked only the caller's address) is gone: no controller
 		// since 1.3 asks for it. Refused before anything is stopped, so the node's own model stays.
@@ -223,6 +227,11 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 		r.mu.Unlock()
 		kill()
 		return errRPCSuperseded
+	}
+	if err := r.n.leavingErr(); err != nil { // also for a server that is started again after it ended by itself
+		r.mu.Unlock()
+		kill()
+		return err
 	}
 	r.target = addr
 	r.cmd, r.exited, r.endpoint = cmd, exited, endpoint

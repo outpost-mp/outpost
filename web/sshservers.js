@@ -31,7 +31,7 @@ function ssRender() {
   host.querySelectorAll('details').forEach((d) => { if (open.has(d.dataset.ssRow)) d.open = true; });
 }
 async function ssLoad() {
-  if (!$('ss-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
+  if (!$('ss-list') || !me.name || me.role !== 'admin') return;
   try { ssList = await api('/api/ssh-servers'); ssRender(); } catch (e) { /* not an admin */ }
 }
 function ssKeep(v) { const i = ssList.findIndex((x) => x.id === v.id); if (i >= 0) ssList[i] = v; else ssList.push(v); ssRender(); }
@@ -73,5 +73,4 @@ if ($('ss-add')) {
     } catch (err) { toast(err.message, 6000); ssLoad(); }
   });
   window.addEventListener('hashchange', () => { if ((location.hash || '').startsWith('#/settings')) ssLoad(); });
-  ssLoad();
 }

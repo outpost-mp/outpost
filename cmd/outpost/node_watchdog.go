@@ -86,7 +86,7 @@ func (d *watchdog) err() *ErrInfo {
 	if d.stalled.Load() {
 		return stalledErr()
 	}
-	return errf("model_hung", true, "llama-server stopped answering, so it is being restarted and the work goes to another node")
+	return errf("model_hung", true, "llama-server stopped answering, so it is being restarted")
 }
 
 // startWatchdog watches one request; tools says that it may be answered with a tool call, which some servers send in one piece.

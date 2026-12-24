@@ -510,7 +510,7 @@ async function runGroupCtx(act, kind, id) {
       else if (act === 'rename') await renameChat(id);
       else if (act === 'totask') chatToTask();
       else if (act === 'instr') chatInstrOpen();
-      else if (act === 'export') openModal('modal-chat-export');
+      else if (act === 'export') chatExportOpen();
       else if (act === 'unproject') await moveChatToProject(id, '');
       else if (act === 'archive' || act === 'unarchive') {
         sideSeq++;

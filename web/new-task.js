@@ -2,13 +2,15 @@
 // The task controls of the chat's Task mode (options, starters), saved and scheduled tasks. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- task options ----------
+// Claude and OpenRouter cost money: only for people who may spend it.
+const mayPay = () => me.role === 'admin' || !!me.paid;
 function plannerOptions(selected) {
-  const opts = [];
+  const opts = [], pay = mayPay(), ask = ' (ask an admin for paid models)';
   opts.push(`<option value="auto" ${selected === 'auto' ? 'selected' : ''}>Planner: Auto (local, best ready node)</option>`);
-  opts.push(`<option value="auto_api" ${selected === 'auto_api' ? 'selected' : ''}>Planner: Auto (local + API: nodes first, else Claude or OpenRouter)</option>`);
-  opts.push(`<option value="claude" ${state.has_claude_key ? '' : 'disabled'} ${selected === 'claude' ? 'selected' : ''}>Planner: Claude${state.has_claude_key ? '' : ' (add an API key in Settings)'}</option>`);
+  opts.push(`<option value="auto_api" ${pay ? '' : 'disabled'} ${selected === 'auto_api' ? 'selected' : ''}>Planner: Auto (local + API: nodes first, else Claude or OpenRouter)</option>`);
+  opts.push(`<option value="claude" ${state.has_claude_key && pay ? '' : 'disabled'} ${selected === 'claude' ? 'selected' : ''}>Planner: Claude${!pay ? ask : state.has_claude_key ? '' : ' (add an API key in Settings)'}</option>`);
   const orOk = state.has_openrouter_key && state.openrouter_model;
-  opts.push(`<option value="openrouter" ${orOk ? '' : 'disabled'} ${selected === 'openrouter' ? 'selected' : ''}>Planner: ${state.has_openrouter_key ? (state.openrouter_model ? esc(state.openrouter_label) : 'OpenRouter (pick a model in Settings)') : 'OpenRouter (add an API key in Settings)'}</option>`);
+  opts.push(`<option value="openrouter" ${orOk && pay ? '' : 'disabled'} ${selected === 'openrouter' ? 'selected' : ''}>Planner: ${!pay ? 'OpenRouter' + ask : state.has_openrouter_key ? (state.openrouter_model ? esc(state.openrouter_label) : 'OpenRouter (pick a model in Settings)') : 'OpenRouter (add an API key in Settings)'}</option>`);
   for (const n of state.nodes) {
     const hb = n.online && n.heartbeat, model = hb && hb.loaded_model;
     const v = 'node:' + n.id;
@@ -50,7 +52,8 @@ function startersHTML() {
 function renderTaskOpts() {
   const sel = $('nt-planner');
   const cur = sel.value || state.default_planner || 'auto';
-  setHTML(sel, plannerOptions(state.has_claude_key || cur !== 'claude' ? cur : 'auto_api')); // no key yet: Auto (a ready node first), not a planner that cannot work
+  const cloud = ['claude', 'openrouter', 'auto_api'].includes(cur);
+  setHTML(sel, plannerOptions(cloud && !mayPay() ? 'auto' : state.has_claude_key || cur !== 'claude' ? cur : 'auto_api')); // no key yet: Auto (a ready node first), not a planner that cannot work
   const df = $('nt-fix').options[0], dt = $('nt-testmin').options[0];
   if (state.default_fix_rounds) df.textContent = `Default (${state.default_fix_rounds})`;
   if (state.default_test_minutes) dt.textContent = `Default (${state.default_test_minutes} min)`;
