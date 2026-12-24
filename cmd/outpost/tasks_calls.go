@@ -457,6 +457,9 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
 			continue
 		}
+		if n.Local && !c.nodeConfinesLocked(n) {
+			continue // the built-in node refuses commands it cannot keep out of the controller's files (node.go)
+		}
 		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || lenders[id] != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
 			pooled = append(pooled, id)
 			continue

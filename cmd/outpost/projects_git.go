@@ -81,6 +81,32 @@ func validBranch(b string) bool {
 // gitWaitDelay is how long git's output is still read after git was ended at its time limit.
 var gitWaitDelay = 5 * time.Second
 
+// gitKeyDir holds a project's deploy key while one git command uses it.
+func (c *Controller) gitKeyDir() string { return filepath.Join(c.dataDir, "git-keys") }
+
+// sweepGitKeys removes keys a killed controller left behind. Called once at the start, before any git command.
+func (c *Controller) sweepGitKeys() { _ = os.RemoveAll(c.gitKeyDir()) }
+
+// gitTalksToRemote reports whether a git command line connects to the remote, and so needs the login.
+func gitTalksToRemote(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-c" || a == "-C" {
+			i++ // its value
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		switch a { // the command word
+		case "clone", "fetch", "pull", "push", "ls-remote", "remote", "submodule":
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 // git runs one git command for a project in dir and returns its combined output.
 func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -92,8 +118,14 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	token, _ := c.decrypt(tokEnc)
 	token = strings.TrimSpace(token)
 	keyFile := ""
-	if key, _ := c.decrypt(keyEnc); strings.TrimSpace(key) != "" {
-		kf, err := os.CreateTemp("", "outpost-key-*")
+	// The deploy key is written out only for a command that talks to the remote, and into a folder of the
+	// controller's own that is emptied at every start: a controller killed in the middle of a long clone used to
+	// leave the key readable in the system's temporary folder for good.
+	if key, _ := c.decrypt(keyEnc); strings.TrimSpace(key) != "" && gitTalksToRemote(args) {
+		if err := os.MkdirAll(c.gitKeyDir(), 0o700); err != nil {
+			return "", err
+		}
+		kf, err := os.CreateTemp(c.gitKeyDir(), "key-*")
 		if err != nil {
 			return "", err
 		}

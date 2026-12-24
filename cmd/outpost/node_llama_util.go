@@ -363,7 +363,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 			n.opStatus(op, mf.Name, "downloading", base+d, total, "")
 		})
 		if err != nil {
-			fail("download %s: %v%s", f.Path, err, hfAccessHint(err, mf.Token != "", f.URL, modelBaseOf(mf.Base)))
+			fail("download %s: %v%s", f.Path, hideAddr(err), hfAccessHint(err, mf.Token != "", f.URL, modelBaseOf(mf.Base)))
 			return
 		}
 		if f.SHA256 != "" && !strings.EqualFold(sum, f.SHA256) {

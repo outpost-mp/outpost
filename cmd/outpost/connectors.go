@@ -122,7 +122,7 @@ func (c *Controller) connClient(x *Connector, uid string) (*mcpClient, error) {
 		k := x.ID + "/" + uid
 		if c.conn.programs[k] == nil {
 			t := &mcpRunner{c: c, conn: x.ID, uid: uid}
-			c.conn.programs[k] = &mcpClient{send: t.send, reset: t.reset}
+			c.conn.programs[k] = &mcpClient{send: t.send, reset: t.reset, hide: t.secrets}
 		}
 		return c.conn.programs[k], nil
 	}
