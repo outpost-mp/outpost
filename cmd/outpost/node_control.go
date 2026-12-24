@@ -452,8 +452,9 @@ func stopForGood() {
 	os.Exit(quitCode())
 }
 
-// handleControlJoin joins a different controller with a new join code. The
-// old config is kept as node.json.prev; models stay on disk.
+// handleControlJoin joins a different controller with a new join code. Models stay on disk; the old config is not
+// kept (it holds the key of the controller this node leaves), and the restart wipes what the old cluster left here
+// (leaveOldCluster).
 func (n *Node) handleControlJoin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token string `json:"token"`
@@ -510,8 +511,8 @@ code{font-size:13px}
 </style></head><body><main><div class="card">
 <h1>Join a different controller</h1>
 <p>This node (<b>` + html.EscapeString(st.Name) + `</b>) is joined to <code>` + html.EscapeString(st.Controller) + `</code>.
-Paste a join code from the other controller's <b>Nodes → Add node</b> dialog. Running work is cancelled, models stay on this machine,
-and the old settings are kept as <code>node.json.prev</code>.</p>
+Paste a join code from the other controller's <b>Nodes → Add node</b> dialog. Running work is cancelled and models stay on this machine.
+The settings for the old controller are not kept: to go back, join it again with a new code.</p>
 <label for="tok">Join code (the long text after <code>--join</code>)</label>
 <textarea id="tok" spellcheck="false" autofocus></textarea>
 <label for="name">Name on the new controller (optional)</label>
@@ -583,6 +584,7 @@ func runRepin(args []string) error {
 	if err := writeNodeConfig(p, cfg); err != nil {
 		return err
 	}
+	ownLikeFolder(*data, "node.json", "node.json.bak") // run with sudo for a node that runs as an ordinary account
 	if f != "" {
 		fmt.Println("Now trusting", f, "- the node picks it up on its next connection attempt.")
 	}

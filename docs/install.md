@@ -318,8 +318,9 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
   restart the model loads again as usual.
 - **Open controller web UI.**
 - **Join a different controller…:** opens a small local page (the address carries a one-time code, never the node's control token) where you paste a join code from
-  the other controller's **Add node** dialog. Models stay on disk; the old settings are kept as
-  `node.json.prev`.
+  the other controller's **Add node** dialog. Models stay on disk. The settings for the old controller are not kept
+  (to go back, join it again with a new code), and what the old cluster left on the machine is removed: task caches, saved chat caches, and a key
+  typed in its web UI for an attached server.
 - **Quit Outpost:** stops the node and closes the icon. On Linux the service stays stopped until
   **Start Outpost** in the tray (asks for your password), `sudo systemctl start outpost-node`, or
   the next boot.

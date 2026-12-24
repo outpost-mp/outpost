@@ -728,6 +728,10 @@ func runEngineCmd(args []string, out io.Writer) error {
 		fmt.Fprintln(out, "Detached. The node goes back to its own llama.cpp models within half a minute.")
 		return nil
 	case "status":
+		// From here on with the node's own rights: what engine.json says decides which file is read and where it is sent.
+		if err := asNodeAccount(*data); err != nil {
+			return err
+		}
 		cfg, err := loadEngineConfig(*data)
 		if err != nil {
 			return err

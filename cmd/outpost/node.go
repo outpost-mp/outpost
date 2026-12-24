@@ -326,6 +326,7 @@ func runNode(args []string) error {
 		_ = writeNodeConfig(cfgPath, cfg) // a config from an older version has no second copy yet, or an outdated one
 	}
 
+	n.leaveOldCluster()
 	n.loadPaused()
 	n.startControl()
 	freed := n.sweepWorkRoot()
@@ -611,6 +612,7 @@ func (n *Node) sendHelloFirst(conn *websocket.Conn, link *movingConn, h Hello) e
 	if err := writeMoving(conn, link, b); err != nil {
 		return err
 	}
+	n.stats.follow(h.gpuDirs)
 	n.conn, n.link = conn, link
 	return nil
 }
@@ -1053,6 +1055,7 @@ func (n *Node) hello() Hello {
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 		NetLock: netLockState(), MCPRun: n.mcpState(),
+		gpuDirs: hw.gpuDirs,
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()
