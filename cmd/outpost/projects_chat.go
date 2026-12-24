@@ -551,6 +551,12 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	if webOn {
 		pr.web = func(call toolCall) string {
+			// What the read tools read counts for the web tools too: a file of a cloned project is outside
+			// text, and any project file is text nobody typed here (pageBlocked).
+			if pr.outside {
+				ws.taint()
+			}
+			ws.carried = ws.carried || pr.carried
 			return c.runChatTool(ctx, wireCalls([]toolCall{call})[0], resCap, ws)
 		}
 	}
@@ -617,7 +623,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		if ask {
 			var owner []string
 			for _, m := range hist {
-				if m.Role == "user" {
+				if m.Role == "user" && m.Auto == "" { // a report Outpost wrote for the owner is not the owner's words
 					owner = append(owner, m.Text)
 				}
 			}

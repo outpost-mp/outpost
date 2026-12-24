@@ -76,6 +76,12 @@ type clusterTools struct {
 	short      bool            // chat_slow.go: short descriptions and rules, for a node that reads slowly
 	opened     bool            // more_tools was called; the next request takes it
 	flag       *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
+	// carried: the conversation holds text the person brought in but did not type (webStats.carried).
+	// knownURL says whether the person wrote an address or a search of this answer gave it; shownURLs are the
+	// addresses connector results of this answer showed word for word (connectorTools.run).
+	carried   bool
+	knownURL  func(key string) bool
+	shownURLs map[string]bool
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -115,6 +121,68 @@ func (ct *clusterTools) isTainted() bool {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
 	return ct.tainted || len(ct.connSrc) > 0
+}
+
+// setAddresses hands over what the answer's web tools know (chatWithToolset).
+func (ct *clusterTools) setAddresses(carried bool, known func(string) bool) {
+	ct.mu.Lock()
+	ct.carried, ct.knownURL = ct.carried || carried, known
+	ct.mu.Unlock()
+}
+
+func (ct *clusterTools) isCarried() bool {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	return ct.carried
+}
+
+// sawAddresses records the addresses a result showed, so a later call may use one of them as it stands.
+func (ct *clusterTools) sawAddresses(text string) {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	for _, m := range pageURLRe.FindAllString(text, -1) {
+		if k := pageKey(m); k != "" && len(ct.shownURLs) < 2000 {
+			if ct.shownURLs == nil {
+				ct.shownURLs = map[string]bool{}
+			}
+			ct.shownURLs[k] = true
+		}
+	}
+}
+
+// madeUpAddress returns the first web address in a call's arguments that nobody gave: not written by the
+// person, not from this answer's search, not shown word for word by a connector result of this answer. Such
+// an address may have been put together from text the answer read, with private text inside it.
+func (ct *clusterTools) madeUpAddress(args any) string {
+	var texts []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			texts = append(texts, x)
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for k, e := range x {
+				texts = append(texts, k)
+				walk(e)
+			}
+		}
+	}
+	walk(args)
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	for _, t := range texts {
+		for _, m := range pageURLRe.FindAllString(t, -1) {
+			k := pageKey(m)
+			if k == "" || !(ct.shownURLs[k] || (ct.knownURL != nil && ct.knownURL(k))) {
+				return m
+			}
+		}
+	}
+	return ""
 }
 
 // setConnTainted marks the answer as holding outside text from one connector.
