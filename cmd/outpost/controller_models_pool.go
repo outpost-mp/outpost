@@ -670,6 +670,23 @@ func (c *Controller) lendersLocked() map[string]string {
 	return out
 }
 
+// poolLoaded ends the need to set the pool up, once its model was loaded with every helper still there.
+func (c *Controller) poolLoaded(main string, pool []string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[main]
+	if err != nil || n == nil || !slices.Equal(n.Pool, pool) || !c.poolStale[main].IsZero() {
+		return
+	}
+	for _, h := range pool {
+		if c.conns[h] == nil {
+			return
+		}
+	}
+	n.PoolDue = false
+	c.saveNodesSoonLocked()
+}
+
 // releaseHelpers tells helpers that left a pool to stop lending.
 func (c *Controller) releaseHelpers(old, keep []string) {
 	keepSet := map[string]bool{}

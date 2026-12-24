@@ -1098,6 +1098,9 @@ type promptProgress struct {
 	TimeMs    int64 `json:"time_ms"`
 }
 
+// maxToolCalls bounds the tool calls of one answer.
+const maxToolCalls = 128
+
 // maxThinkKeep caps how much thinking text is kept with an answer.
 const maxThinkKeep = 64 << 10
 
@@ -1421,6 +1424,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				emit(false, *c.Delta.Content)
 			}
 			for _, tc := range c.Delta.ToolCalls { // arrives in pieces, keyed by index
+				if tc.Index < 0 || tc.Index >= maxToolCalls {
+					continue // the server may be any program the node's owner attached: its number must not end this one
+				}
 				if tool != nil {
 					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
 				}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -115,6 +116,9 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	}
 	c.keepAddNodeCopy(platform, version)
 	_ = os.Chmod(src, 0o755)
+	if err := syncFile(src); err != nil {
+		return nil, err
+	}
 	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
 	c.mu.Lock() // file and record change together: Add node decides by the record and then serves the file
 	if err = os.Rename(src, dst); err == nil {
@@ -189,7 +193,11 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func (c *Controller) startNodeUpdate(id string) error {
+func (c *Controller) startNodeUpdate(id string) error { return c.startNodeUpdateTo(id, "") }
+
+// startNodeUpdateTo sends the node the newest release for its system. With a sum it refuses any other build: a
+// rollout tested that one on its first node, and a newer upload since then has been tested nowhere.
+func (c *Controller) startNodeUpdateTo(id, sum string) error {
 	c.mu.Lock()
 	n, ok := c.nodes[id]
 	nc := c.conns[id]
@@ -201,6 +209,10 @@ func (c *Controller) startNodeUpdate(id string) error {
 	if rel == nil {
 		c.mu.Unlock()
 		return errors.New("no newer release is uploaded for this node's system: check for updates or upload one on the Nodes page (Details in the update bar)")
+	}
+	if sum != "" && rel.SHA256 != sum {
+		c.mu.Unlock()
+		return fmt.Errorf("%w: v%s", errReplaced, rel.Version)
 	}
 	if c.runningLocked(id) > 0 {
 		c.mu.Unlock()

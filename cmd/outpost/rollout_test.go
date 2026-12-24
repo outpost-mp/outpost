@@ -277,3 +277,28 @@ func TestRolloutPausedFirstNode(t *testing.T) {
 		t.Fatal("a node that is not paused must still be checked")
 	}
 }
+
+// A build that arrives while the first node tests another one has been tested nowhere: the others wait.
+func TestRolloutKeepsToTheTestedBuild(t *testing.T) {
+	c := rolloutRig(t)
+	c.releases["linux-amd64"].SHA256 = "tested"
+	if _, err := c.startRollout([]string{"a", "b", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.releases["linux-amd64"] = &Release{Platform: "linux-amd64", Version: "9.9.10", SHA256: "newer"}
+	c.nodes[c.rollout.Canary].Hello.AgentVersion = "9.9.9"
+	first := c.rollout.Canary
+	c.mu.Unlock()
+	r := waitRollout(t, c)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, u := range c.updates {
+		if id != first {
+			t.Errorf("%s was sent v%s, which no first node tested", id, u.Version)
+		}
+	}
+	if !strings.Contains(r.Text, "a newer release replaced the tested one: v9.9.10") || r.State != "failed" {
+		t.Errorf("the page does not say why: %s", r.Text)
+	}
+}
