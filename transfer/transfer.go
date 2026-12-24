@@ -350,12 +350,21 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	st.f = f
-	st.loadDone(part + ".done")
-	lg, err := os.OpenFile(part+".done", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	fresh := !st.loadDone(part + ".done")
+	if fresh {
+		flags |= os.O_TRUNC
+	}
+	lg, err := os.OpenFile(part+".done", flags, 0o644)
 	if err != nil {
 		return Result{}, err
 	}
 	defer lg.Close()
+	if fresh {
+		if _, err := fmt.Fprintln(lg, st.doneHead()); err != nil {
+			return Result{}, err
+		}
+	}
 	st.log = lg
 	for i := 0; i < st.n; i++ {
 		if st.done[i] {
@@ -390,9 +399,11 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 		os.Remove(part)
 		os.Remove(part + ".done")
 		st.mu.Lock()
-		if st.hashes != nil && !resumed {
+		switch {
+		case resumed: // the bad bytes may be from before, or lost in a power cut: the next try starts afresh and can tell
+		case st.hashes != nil:
 			st.bad[st.listBy] = true // every chunk matched the list, so the list is what is wrong
-		} else {
+		default:
 			for _, p := range st.by { // we cannot tell who sent the bad bytes
 				st.bad[p] = true
 			}
@@ -424,16 +435,28 @@ func (s *fetchState) result() Result {
 	return r
 }
 
-func (s *fetchState) loadDone(path string) {
+// doneHead is the first line of the list of finished chunks: the file and chunk size they belong to.
+func (s *fetchState) doneHead() string {
+	return "sha256:" + strings.ToLower(s.req.SHA256) + ":" + strconv.FormatInt(s.chunk, 10)
+}
+
+// loadDone reads the list of finished chunks. It is false when there is none for this very file: a list left by an
+// older file of the same name would pass off its chunks as this one's. Lists from before 2026-12-24 do not say.
+func (s *fetchState) loadDone(path string) bool {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return false
 	}
-	for _, ln := range strings.Fields(string(b)) {
+	lines := strings.Fields(string(b))
+	if len(lines) == 0 || strings.HasPrefix(lines[0], "sha256:") && lines[0] != s.doneHead() {
+		return false
+	}
+	for _, ln := range lines {
 		if i, err := strconv.Atoi(ln); err == nil && i >= 0 && i < s.n {
 			s.done[i] = true
 		}
 	}
+	return true
 }
 
 func (s *fetchState) newReq(ctx context.Context, p Peer, path string) (*http.Request, error) {

@@ -519,18 +519,31 @@ func (n *Node) session() (bool, error) {
 	return welcomed, err
 }
 
+// linkSilence is how long the connection to the controller may leave something sent unanswered. Heartbeats go out
+// all the time, so a controller that vanished without a word (power cut, cable, a firewall that forgot the
+// connection) is noticed after this long; Linux would keep trying for about 15 minutes, with the node offline. The
+// controller drops a node that is silent for 30 seconds, so a connection this old is of no use to it either.
+const linkSilence = 45 * time.Second
+
+func linkTransport(pin string) *http.Transport {
+	d := &net.Dialer{Timeout: 10 * time.Second, Control: setLinkTimeout}
+	return &http.Transport{TLSClientConfig: pinnedTLS(pin), DialContext: d.DialContext}
+}
+
 func (n *Node) sessionInner(welcomed *bool) error {
 	wsURL := strings.Replace(strings.TrimRight(n.cfg.Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
 	var link *movingConn
-	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
+	tr := linkTransport(n.pin())
+	dial := tr.DialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
 		if err != nil {
 			return nil, err
 		}
 		link = newMovingConn(c)
 		return link, nil
 	}
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(n.pin()), DialContext: dial}}
+	hc := &http.Client{Transport: tr}
 	dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
 	conn, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
 		HTTPClient: hc,

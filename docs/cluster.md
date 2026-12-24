@@ -96,7 +96,8 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
-  loads the pooled model again once everyone is online (usually within 15 seconds).
+  loads the pooled model again once everyone is online (usually within 15 seconds). A restart of the controller
+  alone leaves the model loaded: the nodes of a pool are connected to each other directly.
 - **Unload** on the main node ends the pool and frees the helpers. Switching pooling off in Settings
   dissolves every pool, unloads the pooled models and tells all nodes to stop lending.
 - **Upgrading:** if a pool was already configured when you upgraded, pooling is left on so it keeps

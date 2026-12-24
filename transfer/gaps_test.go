@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -337,3 +338,30 @@ func TestFetchSaysThatThisDiskFailed(t *testing.T) {
 }
 
 func init() { giveUpAfter = time.Second } // a peer that is really gone must not hold a test up
+
+// A half-fetched older file of the same name must not pass its chunks off as the new one's, nor get the peer that
+// sends the right bytes blamed for them.
+func TestFetchStartsAfreshForANewerFile(t *testing.T) {
+	const size = 4 * testChunk
+	src, data, sum := makeFile(t, size)
+	p := newPeer(t, "a", src, "tok")
+	dest := filepath.Join(t.TempDir(), "out.gguf")
+	old := func(done string) {
+		os.WriteFile(dest+".part", bytes.Repeat([]byte("old!"), size/4), 0o644)
+		os.WriteFile(dest+".part.done", []byte(done), 0o644)
+	}
+	old("sha256:" + strings.Repeat("0", 64) + ":" + strconv.Itoa(testChunk) + "\n0\n1\n")
+	if res, err := Fetch(t.Context(), req(dest, size, sum, p.Peer)); err != nil || len(res.Bad) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
+		t.Fatal("the file differs")
+	}
+	old("0\n1\n") // a list from an older Outpost does not say which file it is for
+	if res, err := Fetch(t.Context(), req(dest, size, sum, p.Peer)); !errors.Is(err, ErrHashMismatch) || len(res.Bad) != 0 {
+		t.Fatalf("blamed %v for bytes from before (%v)", res.Bad, err)
+	}
+	if res, err := Fetch(t.Context(), req(dest, size, sum, p.Peer)); err != nil || len(res.Bad) != 0 {
+		t.Fatalf("the next try: %+v %v", res, err)
+	}
+}
