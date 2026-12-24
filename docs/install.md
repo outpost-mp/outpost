@@ -329,7 +329,7 @@ On Windows, open **Outpost** in the Start menu to bring the icon back; after **Q
 again too. The installer adds the entry (for every account with the service, for yours with `--no-service`), a
 service node installed earlier adds it after its next update, and `outpost.exe uninstall node` removes it. On a node
 that was installed before this and only updated from the web UI, the entry shows the icon but does not start a
-stopped node (choose **Start Outpost** there) until you run the install command again.
+stopped node (choose **Start Outpost** there), and uninstall leaves the entry behind, until you run the install command again.
 
 On Linux, `install node` adds the icon to your desktop login when the machine has a desktop. It is
 started right away if you are logged in to the desktop, and at every login after that. GNOME needs the
