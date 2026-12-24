@@ -62,13 +62,24 @@ func runTray(args []string) error {
 		return fmt.Errorf("no node config in %s; join first with `outpost install node --join TOKEN` (or --data DIR)", *data)
 	}
 	traySwitchToNewest(*data, args)
+	t := &trayApp{dataDir: *data, service: *service, client: &http.Client{Timeout: 4 * time.Second}}
+	opened := fsf.Arg(0) == trayOpenArg // from the Start menu
+	if opened && *service {
+		if _, err := t.call("GET", "/status"); err != nil { // stopped with Quit; already running is not an error
+			if err := startNodeService(*data); err != nil {
+				log.Printf("tray: starting the node: %v", explainErr(err))
+			}
+		}
+	}
 	release, err := trayLock(*data)
 	if err != nil {
+		if opened {
+			return nil // the icon is there already, which is what was asked for
+		}
 		return err
 	}
 	defer release()
 	trayDetachConsole(*data)
-	t := &trayApp{dataDir: *data, service: *service, client: &http.Client{Timeout: 4 * time.Second}}
 	trayRunUI(t.onReady)
 	return nil
 }

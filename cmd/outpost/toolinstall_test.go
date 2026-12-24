@@ -188,3 +188,49 @@ func TestChromeWrapperPutsFetchedLibsOnPath(t *testing.T) {
 		t.Errorf("version through wrapper: %q %v", v, ok)
 	}
 }
+
+// Node.js that lacks a library Outpost carries gets it inside its own folder; the wrapper keeps arguments and what
+// Node.js starts itself working. One that lacks something else is left alone and the message names the package.
+func TestNodeGetsTheLibraryTheMachineLacks(t *testing.T) {
+	const lib = "libatomic.so.1"
+	if bundledLibs[lib] == nil {
+		t.Skip("not carried on this platform")
+	}
+	setup := func(lib string) string {
+		dir := t.TempDir()
+		os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
+		os.WriteFile(filepath.Join(dir, "bin", "node"), []byte("#!/bin/sh\nIFS=:\nfor d in $LD_LIBRARY_PATH; do if [ -s \"$d/"+lib+"\" ]; then echo \"v26.0.1 $2\"; exit 0; fi; done\necho \"node: error while loading shared libraries: "+lib+": cannot open shared object file\" >&2; exit 127\n"), 0o755)
+		return dir
+	}
+	dir := setup(lib)
+	if !supplyNodeLibs(dir) {
+		t.Fatal("not supplied")
+	}
+	node := filepath.Join(dir, "bin", "node")
+	if v, ok := toolVersion(node, toolSpecFor("node")); !ok || v != "26.0.1" {
+		t.Errorf("version through the wrapper: %q %v", v, ok)
+	}
+	if out, err := exec.Command(node, "-e", "two words").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "v26.0.1 two words" {
+		t.Errorf("arguments: %q %v", out, err)
+	}
+	link := filepath.Join(t.TempDir(), "node")
+	if err := os.Symlink(node, link); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(link, "-e", "x").CombinedOutput(); err != nil {
+		t.Errorf("through a link: %s %v", out, err)
+	}
+	if supplyNodeLibs(dir) {
+		t.Error("nothing is missing now")
+	}
+	dir = setup("libother.so.9")
+	if supplyNodeLibs(dir) || fileExists(filepath.Join(dir, "libexec")) {
+		t.Error("changed although the library is not carried")
+	}
+	if s := missingLibsText("Node.js", []string{"libother.so.9"}); !strings.Contains(s, "libother.so.9") || strings.Contains(s, "apt-get") {
+		t.Error(s)
+	}
+	if s := missingLibsText("Node.js", []string{lib, "libstdc++.so.6"}); !strings.Contains(s, "sudo apt-get install libatomic1 libstdc++6,") {
+		t.Error(s)
+	}
+}
