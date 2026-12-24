@@ -1,7 +1,7 @@
 'use strict';
 // Sidebar groups (groups.go). Loads after app.js and shares its globals.
 // The sidebar list is Pinned, then one collapsible section per group, then No group.
-// Inside a group, working, waiting and failed items come first by status (statusRank in app.js); finished tasks and idle chats follow newest first under date headings (sideDayBucket).
+// Inside a group, working, waiting and lately failed items come first by status (statusRank in app.js); finished tasks, old failures and idle chats follow newest first under date headings (sideDayBucket).
 // Tasks and chats both live in it. Move an item into a group by dragging its row onto
 // a group, or from the row's menu: Move to group ▸.
 
@@ -15,7 +15,7 @@ const groupById = (id) => groups.find((g) => g.id === id);
 // A chat is looked up among the sidebar's (plain) chats, a project's conversations in its Threads pane, and the one on screen.
 // A plain chat that holds nothing but the task it started is shown once, as that task (its row opens the chat with the
 // task beside it). A search or filter lists it again, so its text can still be found.
-const soloTaskChat = (c) => !c.project_id && !c.busy && c.messages <= 2 && (tasks || []).some((t) => t.chat_id === c.id);
+const soloTaskChat = (c, withTask) => !c.project_id && !c.busy && c.messages <= 2 && withTask.has(c.id); // withTask: the ids of the chats that started a task
 const chatById = (id) => sideChats.find((c) => c.id === id) || sideArchived.find((c) => c.id === id) || (typeof pjConvs !== 'undefined' && pjConvs.find((c) => c.id === id)) || (typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? chatCur : null);
 
 // refreshGroups fetches the group list and the chat list for the sidebar (at most every 2.5 s unless forced).
@@ -57,14 +57,24 @@ function groupHeadHTML(g, count, needs, closed) {
 
 // renderSideTasks draws the sidebar list. A rename or a drag in progress must survive polling.
 // sideDayBucket names the date heading a finished task or idle chat sits under in the sidebar.
-function sideDayBucket(t) {
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const day = 864e5, start = d0.getTime();
+function sideDayBucket(t, start) { // start: when today began
+  const day = 864e5;
   if (t >= start) return 'Today';
   if (t >= start - day) return 'Yesterday';
   if (t >= start - 7 * day) return 'Previous 7 days';
   if (t >= start - 30 * day) return 'Previous 30 days';
   return 'Older';
+}
+// Years of use leave thousands of finished tasks and chats, and the whole list is drawn again whenever one of them
+// changes. So each section draws what works, waits or failed lately (its first `top` rows) and the newest of the rest;
+// a button adds more.
+const SIDE_ROWS = 150;
+const SIDE_FAIL_DAYS = 30; // a failure nobody touched for this long no longer sits above newer work, but under its date
+const sideMore = {}; // extra rows asked for, by section: a group's id, '_none' or '_archived'
+const sideRows = (key, list, top) => list.slice(0, top + SIDE_ROWS + (sideMore[key] || 0));
+function sideMoreHTML(key, list, top) {
+  const left = list.length - sideRows(key, list, top).length;
+  return left > 0 ? `<p class="side-empty side-morerow"><button class="link-btn" data-side-more="${esc(key)}">Show ${Math.min(SIDE_ROWS, left)} more</button> · ${left.toLocaleString()} not shown</p>` : '';
 }
 function renderSideTasks(force) {
   if (!tasks || ((renamingId || renamingGroupId) && !force) || sideDragging) return;
@@ -72,28 +82,31 @@ function renderSideTasks(force) {
   sideDupWhen = new Map();
   if ($('sf-show').value === 'archived') { // only the archived chats, newest first; Unarchive is in each row's menu
     const list = sideArchived.map((c) => ({ c, g: '', time: new Date(c.updated).getTime() })).filter(sfKeep).sort((a, b) => b.time - a.time);
-    setHTML('side-tasks', `<p class="side-empty sf-count" role="status">${list.length ? `${list.length} archived chat${list.length === 1 ? '' : 's'}` : 'No archived chats.'} <button class="link-btn" data-sf-clear>Show active</button></p>` + list.map((i) => sideChatHTML(i.c, null, sfSnippet('chat', i.c.id))).join(''));
+    setHTML('side-tasks', `<p class="side-empty sf-count" role="status">${list.length ? `${list.length} archived chat${list.length === 1 ? '' : 's'}` : 'No archived chats.'} <button class="link-btn" data-sf-clear>Show active</button></p>` + sideRows('_archived', list, 0).map((i) => sideChatHTML(i.c, null, sfSnippet('chat', i.c.id))).join('') + sideMoreHTML('_archived', list, 0));
     return;
   }
   if (!tasks.length && !sideChats.length && !groups.length) { setHTML('side-tasks', `<p class="side-empty">Tasks and chats you start show up here.</p>`); return; }
   const pnames = {};
   (projects || []).forEach((p) => { pnames[p.id] = p.name; });
+  const withTask = new Set(tasks.map((t) => t.chat_id).filter(Boolean));
+  const today = new Date().setHours(0, 0, 0, 0);
   const gid = (x) => (groupById(x.group_id) ? x.group_id : '');
   sfProjectOptions();
   const filtering = sfActive();
   const items = tasks.map((t) => ({ t, g: gid(t), time: new Date(t.created).getTime() }))
-    .concat(sideChats.filter((c) => filtering || !soloTaskChat(c)).map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
+    .concat(sideChats.filter((c) => filtering || !soloTaskChat(c, withTask)).map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
     .filter(sfKeep);
   const byNewest = (a, b) => b.time - a.time;
   const snip = (it) => sfSnippet(it.t ? 'task' : 'chat', it.t ? it.t.id : it.c.id);
   const html = (it, tag) => it.t ? sideTaskHTML(it.t, pnames[it.t.project_id], tag ? groupById(it.g) : null, snip(it)) : sideChatHTML(it.c, tag ? groupById(it.g) : null, snip(it));
   const iconKey = (it) => it.t ? taskIconKey(it.t) : (it.c.busy ? 'chatbusy' : 'chat');
-  const rank = (it) => statusRank(iconKey(it));
-  // Working, waiting and failed items stay on top by status; finished tasks and idle chats follow newest first, under date headings.
+  const failOld = Date.now() - SIDE_FAIL_DAYS * 864e5;
+  const rank = (it) => { const k = iconKey(it); return statusRank(['failed', 'testfail'].includes(k) && new Date(it.t.updated).getTime() < failOld ? 'done' : k); };
+  // Working, waiting and lately failed items stay on top by status; finished tasks and idle chats follow newest first, under date headings.
   const SETTLED = statusRank('stopped');
   const settled = (it) => rank(it) >= SETTLED;
   const byStatus = (a, b) => (settled(a) && settled(b) ? 0 : rank(a) - rank(b)) || byNewest(a, b);
-  const pinned = items.filter((i) => i.t && i.t.pinned);
+  const pinned = items.filter((i) => i.t && i.t.pinned).sort(byNewest);
   const rest = items.filter((i) => !(i.t && i.t.pinned));
   sideDupWhen = new Map(); // same-title neighbours in the order shown get a time (USE-2)
   const dupMark = (list) => list.forEach((it, i) => {
@@ -101,27 +114,30 @@ function renderSideTasks(force) {
     if (!title(it) || !((list[i - 1] && title(list[i - 1]) === title(it)) || (list[i + 1] && title(list[i + 1]) === title(it)))) return;
     sideDupWhen.set(it.t ? it.t.id : it.c.id, sideWhenText(it.time));
   });
-  dupMark(pinned.slice().sort(byNewest));
-  groups.concat([null]).forEach((g) => dupMark(rest.filter((i) => i.g === (g ? g.id : '')).sort(byStatus)));
-  const pinHTML = pinned.length ? `<div class="side-group">Pinned</div>` + pinned.sort(byNewest).map((i) => html(i, true)).join('') : '';
+  const lists = new Map(groups.concat([null]).map((g) => [g ? g.id : '', []]));
+  rest.forEach((i) => lists.get(i.g).push(i));
+  lists.forEach((list) => dupMark(list.sort(byStatus)));
+  dupMark(pinned);
+  const pinHTML = pinned.length ? `<div class="side-group">Pinned</div>` + pinned.map((i) => html(i, true)).join('') : '';
   // One collapsible section per group, then No group. Inside a group the order is by status.
   const sec = (g) => {
     const id = g ? g.id : '';
-    const list = rest.filter((i) => i.g === id).sort(byStatus);
+    const list = lists.get(id);
+    const top = list.filter((i) => !settled(i)).length;
     const nd = list.filter((i) => i.t && taskTone(i.t) === 'needs').length;
     if ((!g || filtering) && !list.length) return '';
     const bare = !g && !groups.length; // no groups yet: the "No group" header would only be noise
     const closed = !bare && !!groupClosed[id || '_none'];
     const head = g ? groupHeadHTML(g, list.length, nd, closed)
       : bare ? '' : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
-    const days = new Set(list.filter(settled).map((i) => sideDayBucket(i.time)));
+    const days = new Set(list.filter(settled).map((i) => sideDayBucket(i.time, today)));
     let last = null;
-    const body = list.length ? list.map((i) => {
-      const b = settled(i) && days.size > 1 ? sideDayBucket(i.time) : ''; // no headings when everything is from the same day
+    const body = list.length ? sideRows(id || '_none', list, top).map((i) => {
+      const b = settled(i) && days.size > 1 ? sideDayBucket(i.time, today) : ''; // no headings when everything is from the same day
       const h = b && b !== last ? `<div class="side-group side-day">${b}</div>` : '';
       if (b) last = b;
       return h + html(i, false);
-    }).join('') : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
+    }).join('') + sideMoreHTML(id || '_none', list, top) : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
     return `<div class="gsec${closed ? ' closed' : ''}" data-gsec="${esc(id)}">${head}${body}</div>`;
   };
   const out = pinHTML + groups.map(sec).join('') + sec(null);
@@ -232,7 +248,19 @@ function sfClear() {
   $('sf-show').addEventListener('change', () => { sfBadge(); if ($('sf-show').value === 'archived') refreshGroups(true); renderSideTasks(true); });
   $('sf-archive-older').addEventListener('click', archiveOlder);
   $('sf-clear').addEventListener('click', sfClear);
-  $('side-tasks').addEventListener('click', (e) => { if (e.target.closest('[data-sf-clear]')) sfClear(); });
+  $('side-tasks').addEventListener('click', (e) => {
+    if (e.target.closest('[data-sf-clear]')) sfClear();
+    const more = e.target.closest('[data-side-more]');
+    if (!more) return;
+    const key = more.dataset.sideMore, row = more.parentElement.previousElementSibling, at = row && (row.dataset.task || row.dataset.chat);
+    sideMore[key] = (sideMore[key] || 0) + SIDE_ROWS;
+    renderSideTasks(true);
+    if (e.detail || !at) return; // pressed with the keyboard: go on from the first row that was added
+    const same = $('side-tasks').querySelector(`[data-task="${CSS.escape(at)}"], [data-chat="${CSS.escape(at)}"]`);
+    let next = same && same.nextElementSibling;
+    while (next && !next.querySelector('.side-task-link')) next = next.nextElementSibling;
+    if (next) next.querySelector('.side-task-link').focus();
+  });
 })();
 
 // ---------- the view switch and "New group" ----------

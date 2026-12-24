@@ -137,7 +137,7 @@ func (c *Controller) getTask(id string) *Task {
 }
 
 func (c *Controller) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.taskSummaries(c.me(r).ID))
+	writeJSONGzip(w, r, 200, c.taskSummaries(c.me(r).ID))
 }
 
 func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {

@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -446,19 +446,37 @@ function chatDayLabel(at) {
   if (diff > 1 && diff < 7) return d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) + ' at ' + time;
 }
+// A chat of thousands of messages opens at its end: drawing all of them takes seconds, again after every answer.
+// The start stays where it is while the chat is open, so messages do not disappear above what is being read.
+const CHAT_ROWS = 100;
+let chatFrom = 0, chatFromId = ''; // the first message drawn, and of which chat
+function chatFirstShown() {
+  const n = chatCur.messages.length;
+  if (chatFromId !== chatCur.id || chatFrom > Math.max(0, n - 20)) { chatFromId = chatCur.id; chatFrom = n > CHAT_ROWS * 1.5 ? n - CHAT_ROWS : 0; }
+  return chatFrom;
+}
+function chatShowEarlier(to) { // draw the messages from index to on, and keep what is being read in place
+  const box = $('chat-msgs'), fromEnd = box.scrollHeight - box.scrollTop;
+  chatFrom = Math.max(0, to);
+  chatRender();
+  box.scrollTop = box.scrollHeight - fromEnd;
+}
 function chatMsgsHTML() {
+  const from = chatFirstShown();
   let prev = '', n = 0;
   // Project notices (instructions, planner, memory, uploads) fall between the messages by time; those before the first message are not shown.
-  const evs = chatProject && typeof pjEventsFor === 'function' && chatCur.messages.length ? pjEventsFor().filter((e) => new Date(e.at) >= new Date(chatCur.messages[0].at)) : [];
+  const evs = chatProject && typeof pjEventsFor === 'function' && chatCur.messages.length ? pjEventsFor().filter((e) => new Date(e.at) >= new Date(chatCur.messages[from].at)) : [];
   const evsBefore = (t) => { let h = ''; while (n < evs.length && (t === null || new Date(evs[n].at) < t)) h += pjEventLine(evs[n++]); return h; };
-  const body = chatCur.messages.map((m, i) => {
+  const body = chatCur.messages.slice(from).map((m, k) => {
+    const i = from + k;
     const d = m.at ? new Date(m.at) : null;
     const key = d && !isNaN(d) ? d.toDateString() : '';
     const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
     if (key) prev = key;
     return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
   }).join('');
-  return body + evsBefore(null);
+  const more = from ? `<p class="chat-earlier"><button type="button" class="link-btn" data-earlier>Show ${Math.min(CHAT_ROWS * 2, from)} earlier messages</button> · ${from.toLocaleString()} not shown</p>` : '';
+  return more + body + evsBefore(null);
 }
 // The jump-to-latest button shows while the conversation is scrolled well above its end.
 function chatJumpSync() {
@@ -837,6 +855,7 @@ $('chat-msgs').addEventListener('click', (e) => { const cl = e.target.closest('[
   const sp = e.target.closest('[data-specific]'); if (sp) { chatSpecific = !chatSpecific; chatPickRender(); return; }
   const b = e.target.closest('[data-model]'); if (b) { $('chat-node').value = b.dataset.model; pjModeFromNode(); chatPickOpen = false; chatPickRender(); $('chat-text').focus(); return; }
   if (e.target.closest('#chat-pick-more')) { chatPickOpen = !chatPickOpen; chatPickRender(); return; }
+  if (e.target.closest('[data-quote-go]')) e.preventDefault(); // its # address would leave the chat
   chatAct(e.target); });
 $('chat-msgs').addEventListener('change', (e) => {
   const sel = e.target.closest('[data-tryon]');
@@ -916,7 +935,8 @@ async function chatAct(t) {
   let el;
   if ((el = b('reply'))) { chatReplySet(el.dataset.reply); $('chat-text').focus(); }
   else if (b('reply-clear')) chatReplySet('');
-  else if ((el = b('quote-go'))) { const t = document.querySelector(`[data-mid="${CSS.escape(el.dataset.quoteGo)}"]`); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  else if (b('earlier')) chatShowEarlier(chatFrom - CHAT_ROWS * 2);
+  else if ((el = b('quote-go'))) { const q = chatCur.messages.findIndex((x) => x.id === el.dataset.quoteGo); if (q >= 0 && q < chatFrom) chatShowEarlier(q - 10); const t = document.querySelector(`[data-mid="${CSS.escape(el.dataset.quoteGo)}"]`); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   else if ((el = b('edit'))) { chatEditing = el.dataset.edit; chatTyped.edit = null; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }
   else if (b('edit-cancel')) { chatEditing = null; chatRender(); }
   else if ((el = b('edit-send'))) {

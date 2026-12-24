@@ -47,7 +47,7 @@ project page and at the top of a task.
 
 **Groups.** The sidebar is always grouped: Pinned, then one collapsible section per group, then **No group** (until you make a first group, the rows simply sit under the search box and the **No group** heading is hidden). Inside
 each group the rows are ordered by status, newest first within the same status: waiting on you, working (and chats that
-are answering), waiting for project, paused, failed, done with failing tests, stopped, then done and idle chats together.
+are answering), waiting for project, paused, failed, done with failing tests, then everything finished (a failure nobody touched for 30 days too) and idle chats together, under dates.
 A group is a named, coloured folder that holds tasks and chats
 together; an item is in one group at most. The **＋** beside the search box creates one. Drag a task or chat row onto a group to move it
 there (drop on *No group* to take it out), or use **Move to group ▸** in the row's menu: the groups fold out beside the
@@ -55,7 +55,7 @@ menu (a bottom sheet on a phone), with **New group…** and **Remove from group*
 or F2 / Delete on it) to **Rename**, pick a **colour**, **Move up / down** or **Delete group** (its tasks and chats are kept,
 they just leave the group). A group with something waiting on you shows an amber count. Groups are stored on the controller
 (`groups.json`, up to 100), so every browser and phone sees the same ones; which groups are collapsed is
-remembered per browser. Dragging needs a pointer; on a phone use the menu.
+remembered per browser. Dragging needs a pointer; on a phone use the menu. A long section shows its newest 150 finished rows and a **Show 150 more** link; what is working or waiting on you is always shown, and the search above finds the rest.
 
 **Search and filters.** The box above the list searches tasks and chats. Titles match as you type; a
 moment later the controller also looks through every task's prompt, plan and conversation and every chat's

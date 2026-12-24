@@ -22,6 +22,8 @@ up to 5 minutes and then says so (the waiting line in the answer says so too). W
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
+A chat of more than 150 messages opens with its last 100; **Show earlier messages** at the top adds 200 at a time. Nothing is removed, and the model still gets as much of the conversation as fits.
+
 **The ＋ menu and skills.** The ＋ button left of the model box holds **Attach images or documents**, **Run code**
 (a chip next to ＋ shows it is on; click the chip to turn it off) and the **Skills**: **Make an image** and
 **Make a 3D model**. Pick a skill, describe what you want and press Send: instead of a chat message you get a

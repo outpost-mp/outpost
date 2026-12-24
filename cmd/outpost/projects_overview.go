@@ -138,7 +138,7 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 	out.Files = files
 	out.Chat = c.projectChatViewFor(p, c.me(r).ID)
 	out.Events = p.projectEventsCopy()
-	writeJSON(w, 200, out)
+	writeJSONGzip(w, r, 200, out) // over a megabyte in a project with a thousand tasks
 }
 
 func (t *Task) feedLocked() feedTask {
