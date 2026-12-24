@@ -390,6 +390,10 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	r.run(t)
 	r.n.connMu.Lock()
 	first := r.n.conn
+	// As in newBadLink, for the node's own end: how much Linux keeps there differs between machines.
+	if tc, ok := r.n.link.Conn.(*net.TCPConn); !ok || tc.SetWriteBuffer(64<<10) != nil {
+		t.Error("the node's send buffer keeps its size")
+	}
 	r.n.connMu.Unlock()
 	r.link.rate.Store(1 << 20)
 	start := time.Now()
