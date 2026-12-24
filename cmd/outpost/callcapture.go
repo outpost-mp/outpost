@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -41,6 +42,7 @@ type callCapture struct {
 	Reply   *InferenceOutput `json:"reply,omitempty"`
 	Error   string           `json:"error,omitempty"`
 	Cut     bool             `json:"cut,omitempty"` // the request or reply was longer than captureMaxBytes and was shortened
+	chat    string           // the chat it answered: its captures go when the chat is deleted
 }
 
 type captureStore struct {
@@ -57,15 +59,16 @@ func (c *Controller) captureKeep() int {
 
 // captureIDs collects the ids of the calls kept while one answer is made, so the answer can point at them.
 type captureIDs struct {
-	mu  sync.Mutex
-	ids []string
+	mu   sync.Mutex
+	ids  []string
+	chat string // id of the chat being answered
 }
 
 type captureCtxKey struct{}
 
 // withCaptureIDs returns a context whose model calls add their capture ids to the returned collector.
-func withCaptureIDs(ctx context.Context) (context.Context, *captureIDs) {
-	ids := &captureIDs{}
+func withCaptureIDs(ctx context.Context, chatID string) (context.Context, *captureIDs) {
+	ids := &captureIDs{chat: chatID}
 	return context.WithValue(ctx, captureCtxKey{}, ids), ids
 }
 
@@ -107,7 +110,7 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 	}
 	spec.Messages = msgs
 	specJSON, _ := json.Marshal(spec)
-	cp := &callCapture{ID: newID("cap"), At: time.Now(), Node: c.nodeLabel(node), Label: label}
+	cp := &callCapture{ID: newID("cap"), At: time.Now(), Node: c.nodeLabel(node), Label: label, chat: ids.chat}
 	cp.Request = json.RawMessage(specJSON)
 	if len(specJSON) > captureMaxBytes*3/4 {
 		// Too long to keep whole: keep it as a quoted, shortened string so it is still valid JSON, and leave
@@ -138,7 +141,9 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 	s := &c.captures
 	s.mu.Lock()
 	keep := c.captureKeep() // read again under the store's lock: the switch may have gone off during the call (lock order: captures.mu, then c.mu)
-	if keep <= 0 {
+	// A chat deleted while this call ran keeps nothing: removeChat takes the chat off the list first and drops its
+	// captures after, so under this lock either the chat is seen gone here or the capture is there to be dropped.
+	if keep <= 0 || (ids.chat != "" && c.getChat(ids.chat) == nil) {
 		s.mu.Unlock()
 		return
 	}
@@ -172,6 +177,13 @@ func (s *captureStore) pruneLocked(keep int, now time.Time) {
 func (c *Controller) clearCaptures() {
 	c.captures.mu.Lock()
 	c.captures.list = nil
+	c.captures.mu.Unlock()
+}
+
+// dropCaptures drops the kept calls of a chat that was deleted.
+func (c *Controller) dropCaptures(chatID string) {
+	c.captures.mu.Lock()
+	c.captures.list = slices.DeleteFunc(c.captures.list, func(x *callCapture) bool { return x.chat == chatID })
 	c.captures.mu.Unlock()
 }
 

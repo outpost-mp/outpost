@@ -497,11 +497,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	} else if c := n.currentGPUCheck(gpus); c != nil && c.Slower {
 		ngl = "0"
 	}
-	var shape *gguf.Shape
-	if f, err := os.Open(modelPath); err == nil {
-		shape, _ = gguf.ReadShape(f)
-		f.Close()
-	}
+	shape, _ := gguf.ReadShapeFile(modelPath)
 	// where the experts go by default, as a normal load would decide
 	base := ModelLoad{Name: args.Model, Ctx: args.Ctx, GPULayers: ""}
 	var vram uint64

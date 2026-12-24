@@ -50,6 +50,11 @@ func runInstall(args []string) error {
 	if runtime.GOOS == "darwin" && args[0] == "node" {
 		return installNodeDarwin(args[1:])
 	}
+	if args[0] == "controller" && restoreOnly(args[1:]) {
+		// Only unpacks a backup into a folder: no service, no root, any system. A controller that is run by hand
+		// (Windows, macOS, a machine without systemd) is moved this way.
+		return installController(args[1:])
+	}
 	if err := checkInstallable(); err != nil {
 		return err
 	}
@@ -255,10 +260,28 @@ func writeUnitText(role, text string) error {
 	return nil
 }
 
+// restoreOnly reports whether the flags of `install controller` ask for --no-service.
+func restoreOnly(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		name, val, has := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && name == "no-service" && (!has || val == "true" || val == "1") {
+			return true
+		}
+	}
+	return false
+}
+
 func installController(args []string) error {
 	fsf := flag.NewFlagSet("install controller", flag.ExitOnError)
 	listen := fsf.String("listen", ":8443", "address to listen on")
-	data := fsf.String("data", "/var/lib/outpost/controller", "data directory")
+	dataDefault := "/var/lib/outpost/controller"
+	if restoreOnly(args) {
+		dataDefault = defaultDataDir("controller") // where `outpost controller` run by this account looks
+	}
+	data := fsf.String("data", dataDefault, "data directory")
 	advertise := fsf.String("advertise", "", "URL nodes use to reach the controller, e.g. https://192.0.2.10:8443")
 	restore := fsf.String("restore", "", "restore this backup file (.opb) into the data directory first")
 	partial := fsf.Bool("partial", false, "with --restore: bring back what can be read of a damaged backup")
@@ -274,6 +297,9 @@ func installController(args []string) error {
 
 	if _, err := parseSetupAllow(*setupFrom); err != nil {
 		return err
+	}
+	if restoreOnly(args) && !*noService {
+		return errors.New("--no-service was not read as a flag: put file names with spaces in quotes, and flags before anything else")
 	}
 	if *noService {
 		if *restore == "" {
@@ -417,7 +443,7 @@ func installNode(args []string) error {
 		}
 	}
 	if *join != "" {
-		cfg, err := doJoin(*join, *name)
+		cfg, err := doJoin(*join, *name, joinedBefore(nd.ReadFile))
 		if err != nil {
 			return err
 		}

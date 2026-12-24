@@ -139,8 +139,14 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 		}
 		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
-	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", kind
 	ch := t.resume
+	t.capSeq++
+	mine := t.capSeq
+	if t.capWaiting == nil {
+		t.capWaiting = map[int]string{}
+	}
+	t.capWaiting[mine] = kind
+	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", t.capKindLocked()
 	cost, cap := t.CostUSD, t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
@@ -159,21 +165,65 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	for month, waiting := monthKey(time.Now()), true; waiting; {
 		select {
 		case <-ctx.Done():
+			t.mu.Lock()
+			delete(t.capWaiting, mine)
+			t.mu.Unlock()
 			return errCancelled
 		case <-ch:
+			t.passResume(mine, ch)
 			waiting = false
 		case <-nextMonth:
 			waiting = monthKey(time.Now()) == month
 		}
 	}
 	t.mu.Lock()
-	t.Status, t.PausedFrom, t.CapKind = from, "", ""
+	delete(t.capWaiting, mine)
+	if len(t.capWaiting) == 0 {
+		t.Status, t.PausedFrom, t.CapKind = from, "", ""
+	} else {
+		// Another call of this task still waits (it paused again, or waits at the other cap): the task stays paused, so
+		// that Resume is not refused as "not paused" and that call is not left asleep behind a task shown as running.
+		t.CapKind = t.capKindLocked()
+	}
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
 	cap = t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
 	return nil
+}
+
+// capKindLocked is the cap a paused task shows: the monthly one while any of its calls waits there, because raising
+// the monthly cap only wakes tasks that show it (wakeMonthlyPaused). t.mu must be held.
+func (t *Task) capKindLocked() string {
+	for _, k := range t.capWaiting {
+		if k == "monthly" {
+			return k
+		}
+	}
+	return ""
+}
+
+// passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being
+// done again by the planner beside the task's own run), and a Resume has room for one wake-up: the other call waited on,
+// with the task shown as running, until Stop. Only calls that waited when the Resume came are woken: one that pauses
+// again because the cap is still too low gets a new number and waits for the next Resume.
+func (t *Task) passResume(mine int, ch chan struct{}) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.capWaiting, mine)
+	if mine > t.capWokenTo { // the Resume itself woke this call, not a call before it
+		t.capWokenTo = t.capSeq
+	}
+	for k := range t.capWaiting {
+		if k <= t.capWokenTo {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+			return
+		}
+	}
 }
 
 // nodeCall runs one request on a node's local model, waiting for the node to be free.
@@ -406,6 +456,9 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 		n := c.nodes[id]
 		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
 			continue
+		}
+		if n.Local && !c.nodeConfinesLocked(n) {
+			continue // the built-in node refuses commands it cannot keep out of the controller's files (node.go)
 		}
 		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || lenders[id] != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
 			pooled = append(pooled, id)

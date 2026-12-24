@@ -51,6 +51,25 @@ a few people you invited.
   current password on the change-password page count the same way. Behind a reverse proxy list the proxy under *Reverse proxies to
   trust*, or everyone shares one bucket.
 
+## Secrets: where they are, and where they must not appear
+
+Checked on 2026-12-24 with made-up secrets on a test rig (`testing/e2e/leaks.py`, nightly; rules for new code in `cmd/outpost/noleak.go` and `leaks_test.go`).
+
+- **Stored as a hash, never readable again:** account passwords, sessions, API tokens, node keys, invite, share and approve links.
+- **Stored encrypted on the controller** (with `secret.key`, which lies beside them, so the protection is against a copied file, not against someone who has the whole data folder): cloud keys, the Hugging Face and GitHub tokens, the notification token, connector headers and sign-ins, settings of programs used as connectors, SSH logins, HTTP API tokens, git tokens and deploy keys, the backup passphrase.
+- **Stored as typed:** the notification topic address, the webhook address, the heartbeat address and a connector's address. Admins see them again in Settings so they can change them. Each of them can be a login in itself (a webhook address, a topic nobody else knows, an address with `?api_key=`), so they are kept out of logs, error messages, the settings export and what a connector's answers hand to a model. Put a connector's key in its header, not in its address, when the service lets you.
+- **Never sent to a node:** all of the above, with two exceptions: the settings of a program used as a connector go to the one node that runs it, and the Hugging Face token goes to a node that downloads a model itself, only when one of the files cannot be had without the token, and only in memory.
+- **What another service repeats:** a connector, a saved HTTP API or a cloud planner that answers "invalid key sk-..." has that key (as typed, and in the usual encodings) replaced by `(hidden)` or `[token removed]` before the answer reaches a model, a chat, a log or the saved error.
+- **A project's deploy key** is written to `git-keys/` in the data folder only while git talks to the remote; the folder is emptied at every start and is not in backups (the encrypted key in the project is).
+- **Programs Outpost starts** (llama.cpp, vLLM, uv, the browser, the built-in node, the PDF reader, a command on a node whose sandbox is off) do not get environment variables whose names say they hold a login (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*_KEY`, `SSH_AUTH_SOCK` and the like). A sandboxed command gets only a short list of variables, as before. If a command needs a token, give it in the task, not in the node's environment.
+- **A sign-in that fails with a name no account has** is noted in the audit log without the name: people type their password into the name box.
+- **The built-in node** on the controller runs commands only where the sandbox keeps them out of the controller's own files (Linux with Landlock, sandbox not off); elsewhere tasks and **Run command** use other nodes.
+- **A model's extra arguments** may not make llama-server write prompts to the node's log or disk or replace its key (`--verbose`, `--log-file`, `--log-prompts-dir`, `--api-key`, `--api-key-file` and their short forms, and a `--verbosity` above 3).
+
+Not secret by design, so mind what you type there: the audit log keeps SSH commands as typed; a support bundle made with **Include prompts** holds task prompts; kept model calls (off unless an admin turns them on) hold what models were sent; an admin can open any chat.
+
+Known and left as they are (see `docs/roadmap/secret-leaks.md`): a command on a node can read the command lines (not the environments) of other processes on that machine; a join code is on the command line of a node started by hand and in the download link of the Add node dialog until it is used or runs out; proxy addresses with a login in them are passed to commands, which need them.
+
 ## Other controls (summary)
 
 - Passwords: PBKDF2; invite links expire in 24 hours; the last admin cannot be demoted or disabled; an audit log (`audit.log`).

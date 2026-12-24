@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +42,7 @@ type stashView struct {
 	Model       string    `json:"model,omitempty"`
 	Progress    int       `json:"progress,omitempty"` // percent, while indexing
 	Failed      int       `json:"failed,omitempty"`
+	OldCut      int       `json:"old_cut,omitempty"` // files cut by an older version: Re-index finds more in them
 	ChunkChars  int       `json:"chunk_chars"`
 	Overlap     int       `json:"overlap"`
 	Updated     time.Time `json:"updated"`
@@ -59,6 +59,9 @@ func (c *Controller) stashViewOf(s *Stash) stashView {
 		v.Bytes += r.Bytes
 		if r.Status == resFailed {
 			v.Failed++
+		}
+		if r.Status == resReady && r.Cut < stashCutNow {
+			v.OldCut++
 		}
 		if r.Status == resIndexing || r.Status == resQueued {
 			done += r.Done
@@ -124,7 +127,7 @@ func (c *Controller) handleStashCreate(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleStashGet(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	v := c.stashViewOf(s)
@@ -144,7 +147,7 @@ func (c *Controller) handleStashGet(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleStashUpdate(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	var req struct {
@@ -179,7 +182,7 @@ func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overl
 	newName, newDesc := s.Name, s.Description
 	if name != nil {
 		if newName = cleanStashText(*name, stashNameMax); newName == "" {
-			return &httpErr{400, "give the stash a name"}
+			return &httpErr{400, "give the folder a name"}
 		}
 	}
 	if desc != nil {
@@ -228,7 +231,7 @@ func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overl
 
 func (c *Controller) handleStashDelete(w http.ResponseWriter, r *http.Request) {
 	if !c.stashDelete(r.PathValue("id")) {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -238,7 +241,7 @@ func (c *Controller) handleStashDelete(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleStashUpload(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxResourceBytes+1))
@@ -269,7 +272,7 @@ func (c *Controller) handleStashRemoveResource(w http.ResponseWriter, r *http.Re
 func (c *Controller) handleStashFile(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	s.mu.RLock()
@@ -300,7 +303,7 @@ func (c *Controller) handleStashFile(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleStashReindex(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	if err := c.stashReindex(s); err != nil {
@@ -327,7 +330,7 @@ func (c *Controller) handleStashSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.stashGet(id) == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
@@ -344,7 +347,7 @@ func (c *Controller) handleStashPassage(w http.ResponseWriter, r *http.Request) 
 	s := c.stashGet(r.PathValue("id"))
 	n, _ := strconv.Atoi(r.PathValue("n"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": gone("stash")})
+		writeJSON(w, 404, map[string]string{"error": gone("Artifacts folder")})
 		return
 	}
 	s.mu.RLock()
@@ -383,7 +386,7 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 		}
 	}
 	if len(stashes) == 0 {
-		return nil, "", errors.New(gone("stash"))
+		return nil, "", errors.New(gone("Artifacts folder"))
 	}
 	var qvec []float32
 	cur := ""
@@ -436,12 +439,12 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 			hits = ix.search(q, use, kk)
 		}
 		for _, h := range hits {
-			h.Stash = s.ID
+			h.Stash, h.near = s.ID, nearFor(s.Model)
 			all = append(all, hitView{StashHit: h, ResName: s.resourceNameLocked(h.Res)})
 		}
 		s.mu.RUnlock()
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].Fused > all[j].Fused })
+	fuseAll(all)
 	if rr {
 		all, _ = c.rerankHits(ctx, q, all, k) // on any failure the search's own order stands
 	}

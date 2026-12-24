@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -47,10 +48,8 @@ func (c *Controller) readModelShape(ctx context.Context, m *ModelRec) (*ModelSha
 	}
 	c.mu.Unlock()
 	if storage == "controller" && local != "" {
-		f, err := os.Open(local)
-		if err == nil {
-			defer f.Close()
-			return gguf.ReadShape(f)
+		if _, err := os.Stat(local); err == nil {
+			return gguf.ReadShapeFile(local)
 		}
 	}
 	if repo == "" || hf == "" {
@@ -59,8 +58,14 @@ func (c *Controller) readModelShape(ctx context.Context, m *ModelRec) (*ModelSha
 	return c.readShapeFromHF(ctx, repo, hf)
 }
 
-// readShapeFromHF streams just the header of a file on Hugging Face.
+// readShapeFromHF streams just the headers of a model on Hugging Face; hf is its first file.
 func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*ModelShape, error) {
+	parts := gguf.Parts(hf)
+	return gguf.ReadShapeParts(len(parts), func(i int) (io.ReadCloser, error) { return c.openHF(ctx, repo, parts[i]) })
+}
+
+// openHF starts reading a file on Hugging Face. Closing it early stops the download.
+func (c *Controller) openHF(ctx context.Context, repo, hf string) (io.ReadCloser, error) {
 	base := c.modelBase()
 	req, _ := http.NewRequestWithContext(ctx, "GET", hfURLAt(base, repo, hf), nil)
 	if t := c.hfTokenFor(base); t != "" {
@@ -70,11 +75,11 @@ func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*Mod
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close() // closing early stops the download after the header
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+		resp.Body.Close()
 		return nil, fmt.Errorf("%s: %s", srcName(base), httpSays(resp.StatusCode))
 	}
-	return gguf.ReadShape(resp.Body)
+	return resp.Body, nil
 }
 
 // fillModelShape reads and saves a ready model's shape if it is not known yet, then checks its files in

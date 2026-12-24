@@ -42,6 +42,15 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 403, ErrInfo{Code: "bad_token", Message: "join token is invalid, used or expired; create a new one in the UI"})
 		return
 	}
+	if old := c.rejoinLocked(req); old != nil {
+		// The node it already was: its record, settings, pools and history stay, and so does its key.
+		c.recordNodeEvent(old.ID, "joined", "Joined again with a new code and kept its identity", "")
+		proof := joinProofOf("outpost-kept", old.KeyHash, req.Secret, old.ID, c.fingerprint)
+		c.mu.Unlock()
+		log.Printf("node %s (%s) joined again from %s and keeps its identity", old.ID, req.Hostname, r.RemoteAddr)
+		writeJSON(w, 200, JoinResponse{NodeID: old.ID, Kept: true, Proof: proof})
+		return
+	}
 	key := randHex(32)
 	n := &NodeRec{ID: newID("nd"), KeyHash: hashSecret("node", key), Added: time.Now(), Name: req.Hostname}
 	c.nodes[n.ID] = n
@@ -96,6 +105,9 @@ func (c *Controller) nodeFromBearer(r *http.Request) *NodeRec {
 func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	n := c.nodeFromBearer(r)
 	if n == nil {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			c.noteUnknownNode(r.RemoteAddr)
+		}
 		writeJSON(w, 401, ErrInfo{Code: "bad_key", Message: "unknown node key; the node may have been removed"})
 		return
 	}
@@ -249,11 +261,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	orphans := orphanJobsLocked(c.jobs, hello.RunningJobs)
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
-	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings, Mail: mail, Got: got})
+	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings, Mail: mail, Got: got, Line: c.startLine()})
 	if welcomeErr == nil {
 		welcomeErr = nc.writeHeld(welcome)
 	}
 	nc.mu.Unlock()
+	c.sawLine(n.ID, name, hello.SawLine)
 	if away != "" {
 		log.Printf("node %s (%s/%s) connected from %s, %s", nodeInLog(name, n.ID), hello.OS, hello.Arch, r.RemoteAddr, away)
 	} else {
@@ -571,6 +584,9 @@ func (c *Controller) finishJobLocked(j *JobRec, status string, e *ErrInfo) {
 		j.Result = &JobResult{JobID: j.ID, Status: status, Error: e, EndedAt: now}
 	}
 	c.notifyWaiterLocked(j)
+	if j.dropped { // what it worked for was deleted meanwhile (forget.go)
+		c.dropJobLocked(j.ID)
+	}
 }
 
 // lastSeenOfLocked is when the node was last connected: this run's value if it
@@ -647,6 +663,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 		}
 	}
+	tell := c.sweepOverdueJobsLocked()
 	c.sweepSleepLocked(now)
 	c.sweepOfflineNodes(now)
 	for s, exp := range c.tokens {
@@ -661,6 +678,9 @@ func (c *Controller) sweepOnce(now time.Time) {
 		}
 	}
 	c.mu.Unlock()
+	for _, f := range tell {
+		go f() // a write to a node may take up to writeStuck
+	}
 }
 
 // updateNoteEvery is the least time between two "update failed" notifications about one node. The node's history

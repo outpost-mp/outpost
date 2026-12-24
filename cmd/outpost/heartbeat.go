@@ -49,7 +49,9 @@ func (c *Controller) heartbeatOnce(u string) {
 	} else {
 		req.Header.Set("User-Agent", "Outpost-heartbeat")
 		var resp *http.Response
-		if resp, err = c.nt.httpClient().Do(req); err == nil {
+		if resp, err = c.nt.httpClient().Do(req); err != nil {
+			err = hideAddr(err) // the address holds the monitor's own key
+		} else {
 			resp.Body.Close()
 			if resp.StatusCode/100 != 2 {
 				err = errors.New(httpSays(resp.StatusCode))

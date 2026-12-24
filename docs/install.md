@@ -392,7 +392,7 @@ Until a node has a model ready, the empty chat window (the page Outpost opens on
 model sizes, the Models page, the Load dialog (context size, cache, experts in RAM, calls at once, draft model)
 and how models travel to nodes is in [Models: picking, adding and loading](models.md).
 
-**A cloud planner (optional).** Settings → API keys: add a Claude API key to use Claude as the planner, or an OpenRouter key to plan with any
+**A cloud planner (optional).** Settings → API keys: add a Claude API key to use Claude as the planner (**Test** says whether it works), or an OpenRouter key to plan with any
 model OpenRouter offers. Without a key a local model on one of your nodes plans for free.
 
 **First task.** In Chat, switch the message box to **Task**, describe what to build and click **Start task**. See [Using tasks](using-tasks.md).

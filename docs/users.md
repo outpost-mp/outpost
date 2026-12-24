@@ -15,8 +15,16 @@ with the password it always had; nothing changes until you add someone.
 **Users** (account menu at the bottom of the sidebar, admins only) → name, role → **Add user**. You get a one-time link (valid 24 hours). Send it to
 them; opening it lets them choose their own password and signs them in. The same page has **New link** or **Reset
 password** (a fresh link; their old password stops working when it is used), **Disable** (signs them out everywhere,
-removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
+removes their API tokens; their data stays), **Delete…** on a disabled account (below), and a **Recent activity** list (sign-ins, user and permission changes,
 tokens; also kept in `audit.log` in the controller data folder, rolled over at 5 MB; names are cut to 64 characters and details to 300). One person can hold 50 API tokens and the controller 500 in all, so one account cannot use up everyone's room.
+
+**Deleting an account.** Disable it first; the row then has **Delete…**. The dialog counts what the account owns, and deleting removes
+the account together with all of it: chats, tasks, projects (with everything in them, also the conversations and tasks other people have
+in a project the account shared), Artifacts, memories, saved tasks, skills (also ones shared with everyone), pictures, 3D models, sidebar
+groups, API tokens and sign-ins, and its place in other people's projects. It cannot be undone. A task of theirs that is still working
+stops the delete: stop it first. You cannot delete your own account, and the first admin account cannot be deleted (what was saved
+before there were accounts belongs to it). The audit log keeps its lines about the account, and a backup made earlier still holds
+everything ([What deleting removes](operations.md#what-deleting-removes)).
 
 The last active admin cannot be demoted or disabled. Names can be in any language, up to 40 characters, and are not case sensitive. Once there is more than one user
 the sign-in page asks for a name as well; with one user it stays password-only.

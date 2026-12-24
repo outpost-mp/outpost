@@ -1,0 +1,22 @@
+# Web shop, production
+shop:
+  name: Alderway online
+  currency: EUR
+  languages: [de, en, fr]
+session:
+  timeout_minutes: 45
+  max_cart_items: 25
+payments:
+  provider: paylane
+  methods: [card, invoice, sepa]
+  invoice_limit_eur: 1500      # above this only card or sepa
+  retry_after_seconds: 90
+mail:
+  from: shop@alderway.example
+  order_copy_to: orders@alderway.example
+stock:
+  sync_every_minutes: 10
+  reserve_minutes: 20          # a bike in the cart is held this long
+maintenance:
+  window: "Sunday 03:00-04:30"
+  contact: Nadia Petrescu

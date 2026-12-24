@@ -20,10 +20,6 @@ on:
       tag:
         description: llama.cpp release tag to build (default is the latest, e.g. b12633 or v1.0.0)
         required: false
-      sign_only:
-        description: only sign the files of the already published release for `tag` (for builds made before signing existed); builds nothing
-        type: boolean
-        default: false
       force:
         description: rebuild and re-upload every build into an already published release (to add a new build variant)
         type: boolean
@@ -42,7 +38,7 @@ env:
 jobs:
   check:
     # Only on main: publish runs only there, so a run from another branch would leave a draft that nothing publishes.
-    if: ${{ !inputs.sign_only && github.ref == 'refs/heads/main' }}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.t.outputs.tag }}
@@ -207,21 +203,33 @@ jobs:
     needs: [check, build]
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-24.04
+    outputs:
+      id: ${{ steps.put.outputs.id }}
+      sums: ${{ steps.put.outputs.sums }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: in
       - name: Put the archives into the draft release
+        id: put
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           # Each archive from its own build only, under the one name that build may have.
+          mkdir out
           for name in ubuntu22-arm64 macos-x64-noavx2 macos-x64-noavx2-metal; do
             f="in/$name/llama-$TAG-bin-$name.tar.gz"
             [ -f "$f" ] && [ ! -L "$f" ] || { echo "$f is missing"; exit 1; }
+            cp "$f" out/
             gh release upload "llama-compat-$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber
           done
+          # The publish job signs the draft only if its files are these (sign-llama-compat.sh): the checksums and the
+          # draft's id travel as outputs of this job, which nothing outside this run can change.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .tag_name==\"llama-compat-$TAG\") | .id")
+          [ -n "$id" ] && [ "$(echo "$id" | wc -l)" = 1 ] || { echo "expected exactly one draft of llama-compat-$TAG, got: $id" >&2; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "sums=$(cd out && sha256sum -- * | base64 -w0)" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: [check, build, upload]
@@ -234,21 +242,20 @@ jobs:
         with:
           sparse-checkout: |
             .github/sign-sums.sh
-            .github/sign-release-assets.sh
+            .github/sign-llama-compat.sh
             cmd/outpost/release_sign.go
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Sign the builds (SHA256SUMS and SHA256SUMS.sig)
+      - name: Sign the builds of this run and publish the release
+        # Nothing but the archives the upload job put there is signed, and there is no way to sign a release that
+        # exists already: this key is what tells a controller that a build came from this workflow.
         env:
           GH_TOKEN: ${{ github.token }}
           OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
           TAG: ${{ needs.check.outputs.tag }}
-        run: sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'
-      - name: Publish the release (all builds succeeded and are signed)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.check.outputs.tag }}
-        run: gh release edit "llama-compat-$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+          ID: ${{ needs.upload.outputs.id }}
+          SUMS: ${{ needs.upload.outputs.sums }}
+        run: sh .github/sign-llama-compat.sh "$TAG" "$ID" "$SUMS"
 
   left-as-draft:
     # A forced run takes the published release back to a draft first. When the run then fails, say so: nothing else
@@ -263,26 +270,3 @@ jobs:
         run: |
           echo "::error::llama-compat-$TAG is still a draft, so no node can download it. Fix the cause and run this workflow again with force."
           exit 1
-
-  sign:
-    # For releases published before signing existed: run by hand with sign_only and the llama.cpp tag.
-    if: inputs.sign_only && github.ref == 'refs/heads/main'
-    environment: release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: |
-            .github/sign-sums.sh
-            .github/sign-release-assets.sh
-            cmd/outpost/release_sign.go
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Sign the files of the published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
-          TAG: ${{ inputs.tag }}
-        run: |
-          echo "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$' || { echo "give the llama.cpp tag, e.g. v1.1.0"; exit 1; }
-          sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'

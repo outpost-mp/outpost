@@ -144,6 +144,9 @@ type JobRec struct {
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
 	workspace  string
+	due        int64  // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
+	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
+	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
 }
 
 type Controller struct {
@@ -175,6 +178,7 @@ type Controller struct {
 	catShapesKick chan struct{}          // tells catalogShapeLoop that the catalog changed
 	catShapes     map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
 	advertise     string
+	advertiseAuto bool          // no --advertise was given: the address is this machine's first one (controller_move.go)
 	listen        string        // address the controller listens on (the built-in node connects to it)
 	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
 	fingerprint   string
@@ -208,8 +212,10 @@ type Controller struct {
 	loginWake   wakeup
 	jobs        map[string]*JobRec
 	jobOrder    []string
+	forgotten   map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
 	releases    map[string]*Release
 	ghState     ghUpdateState
+	ghRuns      int           // counts the update checks (ghUpdateState.run)
 	ghRunning   bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
 	ghAllQueued bool          // an Add node check is already waiting for a running check: more clicks do not queue another
 	ghWantAll   bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
@@ -238,6 +244,7 @@ type Controller struct {
 	peerBad       map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
 	peerCopies    map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
+	move          moveState                // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks          askWaiters               // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck             // the last Check cluster run (clustercheck.go)
@@ -300,6 +307,9 @@ type Controller struct {
 	// When each model was last loaded (model_use.go); use c.useStore().
 	modelUse     *modelUseStore
 	modelUseOnce sync.Once
+
+	// The last background read of the Claude model list (claude_settings.go).
+	claudeModelsTry time.Time
 }
 
 func runController(args []string) error {
@@ -389,6 +399,7 @@ func runController(args []string) error {
 	c.advertise = *advertise
 	c.listen = *listen
 	if c.advertise == "" {
+		c.advertiseAuto = true
 		_, port, _ := net.SplitHostPort(*listen)
 		host := "127.0.0.1"
 		if ips := localIPs(); len(ips) > 0 {
@@ -399,6 +410,7 @@ func runController(args []string) error {
 	if err := c.loadNodes(); err != nil {
 		return err
 	}
+	c.noteMoves() // controller_move.go
 	c.migratePooling()
 	c.loadHist()
 	c.loadEnergy()
@@ -415,12 +427,13 @@ func runController(args []string) error {
 	mux := c.controllerRoutes()
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
+		Handler:           dropStuckReaders(logRequests(secureHeaders(c.scopeGate(mux)))),
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 		ConnContext:       withMoving,
 	}
+	limitStuckWrites(srv)
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
 	go c.offlineSweeper()
@@ -438,6 +451,7 @@ func runController(args []string) error {
 	}
 	c.dropOldPacks()                                // before a node can connect and get a new one
 	go sweepTemps(c.dataDir, "local-node", "agent") // the built-in node sweeps its own folder
+	c.sweepGitKeys()
 	go c.modelUseLoop()
 	go c.kvLoop()
 	go c.recallIndexLoop()
@@ -556,6 +570,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/settings", c.auth(c.handleSaveSettings))
 	mux.HandleFunc("GET /api/notifications", c.auth(c.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/test", c.auth(c.handleNotifyTest))
+	mux.HandleFunc("POST /api/claude/test", c.auth(c.handleTestClaude))
 	mux.HandleFunc("GET /api/openrouter/models", c.auth(c.handleOpenRouterModels))
 	mux.HandleFunc("POST /api/password", c.auth(c.handleChangePassword))
 	mux.HandleFunc("GET /api/me", c.auth(c.handleMe))
@@ -564,6 +579,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/users", c.authAdmin(c.handleCreateUser))
 	mux.HandleFunc("POST /api/users/{id}", c.authAdmin(c.handleUpdateUser))
 	mux.HandleFunc("POST /api/users/{id}/invite", c.authAdmin(c.handleUserInvite))
+	mux.HandleFunc("GET /api/users/{id}/data", c.authAdmin(c.handleUserData))
+	mux.HandleFunc("DELETE /api/users/{id}", c.authAdmin(c.handleDeleteUser))
 	mux.HandleFunc("GET /api/audit", c.authAdmin(c.handleAudit))
 	mux.HandleFunc("GET /api/invite/{token}", c.handleInviteInfo)
 	mux.HandleFunc("POST /api/invite/{token}", c.handleInviteAccept)

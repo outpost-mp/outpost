@@ -248,11 +248,7 @@ func (n *Node) specCandidate(rt *runtimeRecord, ml ModelLoad, modelPath string, 
 	if rt == nil || ml.Draft != "" || ml.DraftPath != "" || ml.pooled() {
 		return "", ""
 	}
-	var shape *gguf.Shape
-	if f, err := os.Open(modelPath); err == nil {
-		shape, _ = gguf.ReadShape(f)
-		f.Close()
-	}
+	shape, _ := gguf.ReadShapeFile(modelPath)
 	typ = chooseSpecType(ml, shape, n.specSupport(rt.ServerPath), weights)
 	if typ == "" {
 		return "", ""

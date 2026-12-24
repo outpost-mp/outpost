@@ -350,6 +350,7 @@ func (c *Controller) cadLLM(ctx context.Context, rec *CadRec, msgs []ChatMessage
 	if c.cad.llmStub != nil {
 		return c.cad.llmStub(ctx, rec, msgs)
 	}
+	ctx = forItem(ctx, rec.ID)
 	node, err := c.acquireModelNode(asUser(ctx, rec.Owner), rec.Node, "", chatWait)
 	if err != nil {
 		return "", err
@@ -421,6 +422,7 @@ func (c *Controller) cadRender(ctx context.Context, rec *CadRec, code string, de
 	if c.cad.renderStub != nil {
 		return c.cad.renderStub(ctx, code, defs)
 	}
+	ctx = forItem(ctx, rec.ID)
 	node, tool, ok := c.openscadNodeFor(rec.Owner)
 	if !ok {
 		return nil, "", errors.New(c.noOpenSCADFor(rec.Owner))
@@ -758,6 +760,7 @@ func (c *Controller) deleteCad(id string) {
 	forgetUnsaved(filepath.Join(c.cadDir(), id))
 	c.cad.mu.Unlock()
 	removeForGood(filepath.Join(c.cadDir(), id))
+	c.forgetJobs(id)
 }
 
 // ---------- HTTP ----------

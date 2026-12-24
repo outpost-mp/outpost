@@ -85,7 +85,7 @@ func TestClaudeCallInFull(t *testing.T) {
 	if c.path != "/v1/messages" || c.head.Get("x-api-key") != "KEY" || c.head.Get("anthropic-version") == "" || c.head.Get("content-type") != "application/json" {
 		t.Errorf("%s %v", c.path, c.head)
 	}
-	want := `{"max_tokens":50,"messages":[{"content":[{"source":{"data":"QUJD","media_type":"image/png","type":"base64"},"type":"image"},{"text":"ask","type":"text"}],"role":"user"}],"model":"claude-opus-5-5","system":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}],"temperature":0.5}`
+	want := `{"max_tokens":50,"messages":[{"content":[{"source":{"data":"QUJD","media_type":"image/png","type":"base64"},"type":"image"},{"text":"ask","type":"text"}],"role":"user"}],"model":"claude-opus-5-5","system":[{"cache_control":{"type":"ephemeral"},"text":"sys","type":"text"}]}`
 	if js(c.body) != want {
 		t.Errorf("sent %s", js(c.body))
 	}

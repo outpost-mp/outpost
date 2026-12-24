@@ -40,10 +40,10 @@ const (
 // in the backup the day it is added instead of the day someone remembers this
 // list. backupBigDirs are downloads that can be fetched again; they are only
 // included on request. backupNever is never worth restoring: copies of the
-// program, the built-in node's own folder (models and caches), locks.
+// program, the built-in node's own folder (models and caches), locks, a deploy key written out while a git command uses it.
 var (
 	backupBigDirs = []string{"models", "runtime", "runtimes", "releases", "toolchains"}
-	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock"}
+	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock", "git-keys"}
 )
 
 // backupSkipTop reports top-level files that are leftovers of an interrupted
@@ -327,7 +327,9 @@ func addBackupFile(tw *tar.Writer, dir, p string) (bad bool, err error) {
 		return true, nil // not even its start: leave it out, rather than put zeros in its place
 	}
 	name, _ := filepath.Rel(dir, p)
-	h := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o600, Size: info.Size(), ModTime: info.ModTime()}
+	// Only whether its owner may run it is kept of a file's permissions: a project's scripts must come back as
+	// programs, or git sees every one of them as changed after a restore.
+	h := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o600 | int64(info.Mode().Perm()&0o100), Size: info.Size(), ModTime: info.ModTime()}
 	if err := tw.WriteHeader(h); err != nil {
 		return false, err
 	}
@@ -454,7 +456,7 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return n, err
 		}
-		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600|os.FileMode(h.Mode&0o100))
 		if err != nil {
 			return n, err
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -218,6 +219,7 @@ func (n *Node) settleConfig() {
 // copy for a damaged config and come back with the removed key, or the one of an earlier controller.
 func removeNodeConfig(cfgPath string) {
 	_ = os.Remove(cfgPath + ".bak") // first, or a power cut in between would bring the node back
+	_ = os.Remove(cfgPath + ".prev")
 	_ = os.Remove(cfgPath)
 }
 
@@ -283,7 +285,7 @@ func runNode(args []string) error {
 	cfgPath := filepath.Join(*data, "node.json")
 
 	if *join != "" {
-		cfg, err := doJoin(*join, *name)
+		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
 			return err
 		}
@@ -478,7 +480,9 @@ var errRemoved = errors.New("node removed")
 // joinPause is the wait after a join that did not reach the controller, longer after each try.
 var joinPause = 2 * time.Second
 
-func doJoin(token, name string) (NodeConfig, error) {
+// doJoin joins with a code. was is the config this node has from an earlier join, or nil: at the same controller the
+// node then stays the node it was (rejoinProof in controller_move.go).
+func doJoin(token, name string, was *NodeConfig) (NodeConfig, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
 	if err != nil {
 		return NodeConfig{}, fmt.Errorf("the join code is incomplete or damaged (%w): copy the whole code again from Add node in the web UI", err)
@@ -491,7 +495,11 @@ func doJoin(token, name string) (NodeConfig, error) {
 		name, _ = os.Hostname()
 	}
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: pinnedTLS(jt.Fingerprint)}}
-	body, _ := json.Marshal(JoinRequest{Secret: jt.Secret, Hostname: name})
+	jreq := JoinRequest{Secret: jt.Secret, Hostname: name}
+	if was != nil {
+		jreq.NodeID, jreq.Proof = was.NodeID, rejoinProof(was.NodeKey, jt.Secret, was.NodeID, jt.Fingerprint)
+	}
+	body, _ := json.Marshal(jreq)
 	var resp *http.Response
 	cut := false // a try ended after the request went out, so the controller may have used the code already
 	for try := 1; ; try++ {
@@ -519,6 +527,15 @@ func doJoin(token, name string) (NodeConfig, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&jr); err != nil {
 		return NodeConfig{}, err
 	}
+	if jr.Kept {
+		// Only the controller this node belongs to can make that proof. Any other that says "you are the node you
+		// were" is after the node's key, which the node would bring along.
+		if was == nil || jr.NodeID != was.NodeID || !hmac.Equal([]byte(strings.ToLower(jr.Proof)), []byte(keptProof(was.NodeKey, jt.Secret, was.NodeID, jt.Fingerprint))) {
+			return NodeConfig{}, errors.New("the controller says this node is already its own but cannot prove it, so nothing was changed. The join code is not from the controller this node belongs to, and whatever answered must not be trusted")
+		}
+		jr.NodeKey = was.NodeKey
+		log.Printf("this node is already known to the controller: it keeps its name, settings and pools")
+	}
 	return NodeConfig{Controller: jt.URL, Fingerprint: jt.Fingerprint, NodeID: jr.NodeID, NodeKey: jr.NodeKey}, nil
 }
 
@@ -540,7 +557,12 @@ func (n *Node) setPin(fp string) error {
 	n.fpMu.Lock()
 	defer n.fpMu.Unlock()
 	n.cfg.Fingerprint = fp
-	return writeNodeConfig(filepath.Join(n.dataDir, "node.json"), n.cfg)
+	save := n.cfg
+	// An address that `outpost repin --controller` wrote a moment ago is not this run's yet: it stays in the file.
+	if disk, _, err := readNodeConfig(filepath.Join(n.dataDir, "node.json")); err == nil && disk.NodeID == save.NodeID && disk.NodeKey == save.NodeKey {
+		save.Controller = disk.Controller
+	}
+	return writeNodeConfig(filepath.Join(n.dataDir, "node.json"), save)
 }
 
 func (n *Node) send(typ string, body any) error {
@@ -611,6 +633,7 @@ func linkTransport(pin string) *http.Transport {
 }
 
 func (n *Node) sessionInner(welcomed *bool) error {
+	n.followAddress() // node_move.go
 	wsURL := strings.Replace(strings.TrimRight(n.config().Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
 	var link *movingConn
 	tr := linkTransport(n.pin())
@@ -674,6 +697,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	}
 	*welcomed = true
 	n.settleConfig()
+	n.keepLine(wel.Line) // node_move.go
 	if !n.local {
 		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
 		go refreshLauncher(n.dataDir)
@@ -694,6 +718,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 
 	go n.heartbeatLoop(ctx)
 	go n.toolsLoop(ctx)
+	go n.watchAddress(ctx.Done(), func() { conn.CloseNow() }) // node_move.go
 
 	for {
 		link.reading()
@@ -1015,7 +1040,7 @@ func (n *Node) hello() Hello {
 	limitNote, limitAt := n.limitNote, n.limitAt
 	n.mu.Unlock()
 	h := Hello{
-		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID,
+		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID, SawLine: n.sawLine(),
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
@@ -1504,6 +1529,12 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	var spec ExecSpec
 	if err := json.Unmarshal(jd.Spec, &spec); err != nil || len(spec.Argv) == 0 {
 		fail(errf("bad_request", false, "exec spec needs argv"))
+		return
+	}
+	if n.local && !n.filesConfined() {
+		// The built-in node runs as the controller's own account, beside secret.key and every saved login. A command
+		// that is not kept to its folder could read them all.
+		fail(errf("bad_request", false, "the built-in node runs commands only when its sandbox keeps them out of the controller's files (Linux with Landlock, sandbox not off): run commands on another node"))
 		return
 	}
 	var selfExe string

@@ -399,7 +399,7 @@ func TestAdviceNamesTheCheapestChange(t *testing.T) {
 	box := advisorNode{Name: "box", RAM: 24 * gb, CanGPU: true}
 	mac := advisorNode{Name: "mac", RAM: 64 * gb}
 
-	got := adviceFor(cat, []advisorNode{box, card}, 0)
+	got := adviceFor(cat, nil, []advisorNode{box, card}, 0)
 	if len(got) != 2 || got[0].ID != "mid" || got[1].ID != "big" {
 		t.Fatalf("the nearest step up comes first, without what cannot run at all: %+v", got)
 	}
@@ -412,25 +412,25 @@ func TestAdviceNamesTheCheapestChange(t *testing.T) {
 	if a := got[1]; a.Fit != fitNo || a.Node != "card" || a.AddRAM != ram || !strings.HasPrefix(a.Text, fmt.Sprintf("Fits no node today. About %d GB more RAM in card would let it run, slowly, from memory. ", ram)) {
 		t.Errorf("big, wants %d GB: %+v", ram, a)
 	}
-	if got := adviceFor(cat, []advisorNode{box, card}, 1); len(got) != 1 {
+	if got := adviceFor(cat, nil, []advisorNode{box, card}, 1); len(got) != 1 {
 		t.Errorf("asked for one: %d", len(got))
 	}
 	// Without a card anywhere, what runs from RAM is fine, and a card would be a new one.
-	got = adviceFor(cat, []advisorNode{box}, 0)
+	got = adviceFor(cat, nil, []advisorNode{box}, 0)
 	if len(got) == 0 || got[0].ID != "mid" || got[0].Node != "box" || got[0].VNode != "box (a new card)" || got[0].AddRAM != ceilGB(need(20*gb)*100/75-24*gb) {
 		t.Errorf("one plain computer: %+v", got)
 	}
 	// A Mac shares its memory: no card to add, and it runs from RAM what fits there.
-	got = adviceFor(cat, []advisorNode{card, mac}, 0)
+	got = adviceFor(cat, nil, []advisorNode{card, mac}, 0)
 	last := got[len(got)-1]
 	if last.ID != "big" || last.VNode != "card" {
 		t.Errorf("a Mac and a card: %+v", got)
 	}
-	if got := adviceFor(cat[2:4], []advisorNode{card}, 0); got == nil || len(got) != 0 {
+	if got := adviceFor(cat[2:4], nil, []advisorNode{card}, 0); got == nil || len(got) != 0 {
 		t.Errorf("everything runs well: %#v", got)
 	}
 	ramOnly := advisorNode{Name: "ram", RAM: 200 * gb, CanGPU: true}
-	got = adviceFor(cat, []advisorNode{card, ramOnly}, 0)
+	got = adviceFor(cat, nil, []advisorNode{card, ramOnly}, 0)
 	if last := got[len(got)-1]; last.Fit != fitRAM || last.Node != "ram" || !strings.HasPrefix(last.Text, "Runs on ram from RAM on the CPU, which is slow.") {
 		t.Errorf("runs from RAM elsewhere: %+v", last)
 	}
