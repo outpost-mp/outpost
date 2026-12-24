@@ -306,6 +306,9 @@ type Controller struct {
 	// When each model was last loaded (model_use.go); use c.useStore().
 	modelUse     *modelUseStore
 	modelUseOnce sync.Once
+
+	// The last background read of the Claude model list (claude_settings.go).
+	claudeModelsTry time.Time
 }
 
 func runController(args []string) error {
@@ -564,6 +567,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/settings", c.auth(c.handleSaveSettings))
 	mux.HandleFunc("GET /api/notifications", c.auth(c.handleNotifications))
 	mux.HandleFunc("POST /api/notifications/test", c.auth(c.handleNotifyTest))
+	mux.HandleFunc("POST /api/claude/test", c.auth(c.handleTestClaude))
 	mux.HandleFunc("GET /api/openrouter/models", c.auth(c.handleOpenRouterModels))
 	mux.HandleFunc("POST /api/password", c.auth(c.handleChangePassword))
 	mux.HandleFunc("GET /api/me", c.auth(c.handleMe))

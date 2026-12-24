@@ -30,6 +30,21 @@ FIXED = "def count_words(text):\n    counts = {}\n    for w in text.lower().spli
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):
+        # The models API: "claude-opus-9-1" is newer than any Outpost, claude-opus-4-5 is on its way out (claudekey.py).
+        if not self.path.startswith("/v1/models"):
+            return self.send(404, {"type": "error", "error": {"type": "not_found_error", "message": "no such path " + self.path}})
+        self.stream = False
+        if self.headers.get("x-api-key") not in ("sk-test-key", "sk-no-credit"):
+            return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+        def m(i, name, line, made, life="active", retires=None):
+            return {"type": "model", "id": i, "display_name": name, "line": line, "created_at": made + "T00:00:00Z", "lifecycle": life, "retires_at": retires}
+        self.send(200, {"data": [
+            m("claude-opus-9-1", "Claude Opus 9.1", "opus", "2027-02-01"), m("claude-sonnet-5-6", "Claude Sonnet 5.6", "sonnet", "2026-11-20"),
+            m("claude-opus-5-6", "Claude Opus 5.6", "opus", "2026-11-19"), m("claude-fable-5-2", "Claude Fable 5.2", "fable", "2026-11-18"),
+            m("claude-haiku-5-5", "Claude Haiku 5.5", "haiku", "2026-10-10"), m("claude-sonnet-5-5", "Claude Sonnet 5.5", "sonnet", "2026-09-21"),
+            m("claude-opus-5-5", "Claude Opus 5.5", "opus", "2026-09-20"),
+            m("claude-opus-4-5-20251101", "Claude Opus 4.5", "opus", "2025-11-01", "deprecated", "2027-01-22T00:00:00Z")], "has_more": False, "first_id": "a", "last_id": "b"})
     def do_POST(self):
         if self.path == "/ddg":
             # A DuckDuckGo stand-in for research mode (research.py): two results per query, under example.org.
@@ -50,8 +65,15 @@ class H(BaseHTTPRequestHandler):
         if not self.headers.get("anthropic-version") or not body.get("max_tokens"):
             return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "anthropic-version and max_tokens are required"}})
         self.stream = bool(body.get("stream"))
+        if body.get("temperature", 1) != 1:
+            return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "temperature is not supported for this model"}})
+        if self.headers.get("x-api-key") == "sk-no-credit":
+            return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}})
         if self.headers.get("x-api-key") != "sk-test-key":
             return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+        if body["max_tokens"] == 1:  # the key test on the Settings page: one token, no system prompt
+            return self.send(200, {"id": "msg_ping", "type": "message", "role": "assistant", "model": body["model"],
+                "content": [{"type": "text", "text": "OK"}], "stop_reason": "max_tokens", "usage": {"input_tokens": 9, "output_tokens": 1}})
         calls["n"] += 1
         sys0 = body.get("system") or ""
         sys0 = sys0 if isinstance(sys0, str) else " ".join(b.get("text", "") for b in sys0)

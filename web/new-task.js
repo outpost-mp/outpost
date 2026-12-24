@@ -19,8 +19,14 @@ function plannerOptions(selected) {
   return opts.join('');
 }
 function claudeModelOptions(selected, short) {
-  const list = (settings && settings.claude_models) || [{ id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', in: 2, out: 10 }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', in: 4, out: 20 }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', in: 0.1, out: 0.5 }];
-  return list.map((m) => `<option value="${m.id}" ${m.id === selected ? 'selected' : ''} title="$${m.in} in / $${m.out} out per million tokens">${esc(short ? m.label.replace(/^Claude /, '') : m.label)}${short ? '' : ` ($${m.in} / $${m.out} per M tokens)`}</option>`).join('');
+  // The list comes from Anthropic through the controller (claude_settings.go); before it is here, only the chosen model is known.
+  const list = (settings && settings.claude_models) || (selected ? [{ id: selected, label: selected }] : []);
+  const opt = (m) => {
+    const price = m.in ? `$${m.in} / $${m.out} per M tokens` : '', note = m.gone ? ' · no longer offered' : m.retires ? ' · retiring' : '';
+    return `<option value="${esc(m.id)}" ${m.id === selected ? 'selected' : ''} title="${m.in ? `${m.guess ? 'Price not known yet, counted as ' : ''}$${m.in} in / $${m.out} out per million tokens` : ''}">${esc(short ? m.label.replace(/^Claude /, '') : m.label)}${short || !price ? '' : m.guess ? ` (price not known, counted as ${price})` : ` (${price})`}${note}</option>`;
+  };
+  const older = list.filter((m) => !m.newest);
+  return list.filter((m) => m.newest).map(opt).join('') + (older.length && older.length < list.length ? `<optgroup label="Other models">${older.map(opt).join('')}</optgroup>` : older.map(opt).join(''));
 }
 const STARTERS = [
   ['Four small text tools', 'Four independent Python command-line tools in separate files: word count, find-duplicate-lines, CSV-to-JSON and JSON-to-CSV. Each is under 60 lines, with its own small unit test.'],

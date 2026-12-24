@@ -553,7 +553,8 @@ function route() {
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
   if (m[1] === 'new') { location.replace('#/chat'); setTimeout(() => openTaskForm({ project: m[2] || '' }), 0); return; } // the New task page is gone: Task mode in Chat (#/new/<project> opens it in that project)
   if (m[1] === 'inbox' || (m[1] === 'projects' && m[2] === 'inbox')) { location.replace('#/chat'); return; } // the Inbox is gone: Chat and Projects remain
-  if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
+  if (m[1] === 'stash') history.replaceState(null, '', '#/artifacts' + (m[2] ? '/' + m[2] : '')); // the old name of Artifacts: links made before the change keep working
+  if (m[1] === 'artifacts') m[1] = 'stash'; // the page's name inside the code, as in its routes and saved data
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
   // #/tasks/<id> is a task in its project's page (#/projects/<project>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
   if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 900px)').matches) { taskToProject(m[2]); return; }
@@ -669,7 +670,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.q
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
-  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a')) p.classList.add('clamp'); });
+  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a') && !p.hasAttribute('role')) p.classList.add('clamp'); }); // role: a line that changes (a result), shown whole
   document.querySelectorAll('.clamp:not([data-cl])').forEach((el) => {
     if (!el.offsetParent) return; // hidden page or section: measure when it shows
     el.dataset.cl = '1';

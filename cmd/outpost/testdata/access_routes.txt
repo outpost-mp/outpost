@@ -222,6 +222,7 @@ own:chat                 POST /api/chats/{id}/stash
 own:chat,lost            POST /api/chats/{id}/stop
 own:chat                 POST /api/chats/{id}/task
 own:chat                 POST /api/chats/{id}/version
+admin                    POST /api/claude/test
 admin                    POST /api/cluster/check
 account                  POST /api/compare
 admin/session            POST /api/config/import
