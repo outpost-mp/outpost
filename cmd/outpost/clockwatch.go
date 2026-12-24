@@ -301,8 +301,7 @@ func (c *Controller) tidyFutureDates(now time.Time) {
 
 	for _, t := range tasks {
 		t.mu.Lock()
-		if t.Created.After(late) {
-			t.Created = now
+		if t.tidyFutureLocked(now, late) {
 			t.saveLocked()
 		}
 		t.mu.Unlock()
@@ -321,6 +320,32 @@ func (c *Controller) tidyFutureDates(now time.Time) {
 		}
 		ch.mu.Unlock()
 	}
+}
+
+// tidyFutureLocked moves the dates of a task that are later than late to now. The last message says when the task was last
+// active, which orders the sidebar; the end decides when it is cleaned up; and a resolved mark from the future would hide
+// every follow-up until then. t.mu is held.
+func (t *Task) tidyFutureLocked(now, late time.Time) bool {
+	changed := false
+	if t.Created.After(late) {
+		t.Created, changed = now, true
+	}
+	for _, at := range []**time.Time{&t.Ended, &t.ResolvedAt} { // new pointers and a new list: answers being sent may still hold the old ones
+		if *at != nil && (*at).After(late) {
+			v := now
+			*at, changed = &v, true
+		}
+	}
+	future := func(m TaskMessage) bool { return m.Time.After(late) }
+	if slices.ContainsFunc(t.Messages, future) {
+		t.Messages, changed = slices.Clone(t.Messages), true
+		for i := range t.Messages {
+			if future(t.Messages[i]) {
+				t.Messages[i].Time = now
+			}
+		}
+	}
+	return changed
 }
 
 func (e *energyLedger) tidyFuture(now time.Time) {

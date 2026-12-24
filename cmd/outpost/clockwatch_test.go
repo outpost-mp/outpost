@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -473,5 +476,61 @@ func TestSpanText(t *testing.T) {
 		if got := spanText(d); got != want {
 			t.Errorf("%v: %q, want %q", d, got, want)
 		}
+	}
+}
+
+// A task that was made before the clock went wrong but went on while it was ahead: its last activity orders the sidebar,
+// its end decides when it is cleaned up, and a mark from the future would hide every follow-up.
+func TestTidyFutureDatesOfOldTasks(t *testing.T) {
+	c := testController(t)
+	now := time.Now()
+	far, made := now.AddDate(3, 0, 0), now.Add(-48*time.Hour)
+	old := func(id string, at time.Time) *Task {
+		end, mark := at, at
+		return &Task{ID: id, dir: t.TempDir(), Status: "done", Created: made, Ended: &end, ResolvedAt: &mark, Messages: []TaskMessage{{ID: "m1", Time: made}, {ID: "m2", Time: at}}}
+	}
+	was := now.Add(-time.Hour)
+	c.tasks = map[string]*Task{"t1": old("t1", far), "t2": old("t2", was)}
+	sent := c.tasks["t1"].summaryLocked() // an answer that is still being written out
+	c.tidyFutureDates(now)
+	a, b := c.tasks["t1"], c.tasks["t2"]
+	if s := a.summaryLocked(); !s.Updated.Equal(now) || !s.Ended.Equal(now) || !a.ResolvedAt.Equal(now) || !s.Created.Equal(made) || !a.Messages[0].Time.Equal(made) {
+		t.Errorf("updated %v, ended %v, resolved %v, created %v", s.Updated, s.Ended, a.ResolvedAt, s.Created)
+	}
+	if !sent.Ended.Equal(far) {
+		t.Error("a summary that was already handed out was changed")
+	}
+	if !b.Ended.Equal(was) || !b.Messages[1].Time.Equal(was) {
+		t.Error("a task with true dates was changed")
+	}
+}
+
+// Clean-ups by age that a person starts are refused while the clock is certainly wrong: with a date years ahead everything is old.
+func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
+	c := testController(t)
+	c.loadSettings()
+	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	for _, id := range []string{"a", "b"} { // both say that the controller is three years ahead
+		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, -3*365*24*time.Hour
+	}
+	dir, end := t.TempDir(), time.Now().AddDate(-3, 0, 0)
+	if err := os.MkdirAll(filepath.Join(dir, "rounds", "1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: dir, Status: "done", Ended: &end}}
+	c.clockSkew["c"], c.conns["c"], c.nodes["c"] = -3*time.Minute, &nodeConn{}, &NodeRec{ID: "c"}
+	if c.clockSkew["a"], c.clockSkew["b"] = -3*time.Minute, 0; c.refuseByAge(httptest.NewRecorder()) {
+		t.Error("refused for a clock that is three minutes ahead")
+	}
+	c.clockSkew["a"], c.clockSkew["b"] = -3*365*24*time.Hour, -3*365*24*time.Hour
+	for name, call := range map[string]func(w http.ResponseWriter, r *http.Request){"tasks": c.handleStorageSettings, "chats": c.handleStorageClearRuns} {
+		w := httptest.NewRecorder()
+		call(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true,"older_than_days":30}`)))
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "clock looks wrong") {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rounds")); err != nil {
+		t.Error("removed all the same")
 	}
 }

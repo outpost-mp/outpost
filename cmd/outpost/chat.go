@@ -190,6 +190,9 @@ func (ch *Chat) saveLocked() {
 	if ch.deleted {
 		return
 	}
+	if ch.dir == "" {
+		return // a chat made by a test: it has no place on disk
+	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
 	_ = keepFile("chat "+ch.ID, filepath.Join(ch.dir, ch.ID+".json"), b, 0o600, keepInFolder)
 }
