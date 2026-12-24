@@ -72,7 +72,7 @@ type Node struct {
 	link        *movingConn    // the network connection below conn (connMu)
 	mail        nodeMail       // reports the controller has not confirmed (link.go)
 	opsNow      map[string]int // operations under way (mu; opBegin)
-	copies      sync.Map       // what is being copied to this node: name to *sync.Mutex (oneCopy)
+	copies      copyTurns      // what is being copied to this node (oneCopy)
 	stats       *statSampler
 	updating    bool
 	restarting  bool // updating was set for a plain restart, not an update (only changes what jobs are told)

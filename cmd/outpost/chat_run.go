@@ -94,6 +94,7 @@ type codeRunner struct {
 	// to let this chat's model run programs, and what it reads (an attached document, a picture, a
 	// connector) can steer it, so its programs only ever run on a node whose sandbox confines them.
 	auto bool
+	codeTries
 }
 
 // quiet reports whether Run code was switched on by default rather than by the owner, so a missing node
@@ -267,12 +268,16 @@ func (r *codeRunner) run(ctx context.Context, argsJSON string) string {
 	if strings.TrimSpace(args.Code) == "" || len(args.Code) > maxRunCode {
 		return fmt.Sprintf("Error: the code must be between 1 and %d characters.", maxRunCode)
 	}
+	if text, ok := r.replay(lang, args.Code); ok {
+		return text
+	}
 	run := CodeRun{ID: newID("run"), Lang: lang, Code: args.Code}
 	start := time.Now()
 	text := r.exec(ctx, &run, l.tool, l.file)
 	run.Ms = time.Since(start).Milliseconds()
 	r.mu.Lock()
 	r.runs = append(r.runs, run)
+	r.ranLocked(run, text)
 	r.mu.Unlock()
 	return text
 }
@@ -342,6 +347,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 	r.mu.Unlock()
 	if !confinedRun && r.c.chatNetOpen(r.ch) {
 		runJob = r.c.runExecJobFilesNet
+		markActed(ctx) // with the network open it may change something elsewhere: no second try on its own
 	}
 	out, res, err := runJob(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
 	if err != nil {

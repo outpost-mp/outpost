@@ -859,6 +859,7 @@ function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-f
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
   const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
+  const ownerOnly = pjIsOwner(p) ? '' : 'readonly title="Only the owner can change the commands that run on the nodes"';
   setHTML('pj-set-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
     <label for="pj-edit-instr">Project instructions</label>
     <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
@@ -868,10 +869,10 @@ function openPjSettings(id = pageArg, focus) {
     <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
     <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
-    <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, for example go test ./...">
-    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" placeholder="none, for example ruff check .">
+    <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" ${ownerOnly} placeholder="none, for example go test ./...">
+    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" ${ownerOnly} placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
-    <select data-pf="agent_commands" data-id="${esc(p.id)}">${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
+    <select data-pf="agent_commands" data-id="${esc(p.id)}" ${pjIsOwner(p) ? '' : 'disabled title="Only the owner can change the commands that run on the nodes"'}>${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
     <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
     <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
@@ -996,9 +997,9 @@ async function projectAction(act, el) {
   } else if (act === 'project-save') {
     const name = $('pj-edit-name').value.trim();
     if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
-    const body = { instructions: $('pj-edit-instr').value, planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+    const body = { instructions: $('pj-edit-instr').value, planner: f('planner').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
-    if (pjIsOwner(projectById(id) || {})) body.name = name;
+    if (pjIsOwner(projectById(id) || {})) Object.assign(body, { name, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value });
     await post(`/api/projects/${id}`, body);
     const pj = projectById(id); if (pj) { Object.assign(pj, body); }
     toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
