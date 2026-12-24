@@ -273,6 +273,7 @@ func monoNow() int64 { return int64(time.Since(procStarted)) }
 // tidyFutureDates puts right what was written while the clock was ahead: usage is counted today, history points and
 // events are dropped, and chats and tasks stop being "the newest" for years.
 func (c *Controller) tidyFutureDates(now time.Time) {
+	now = now.Round(0) // by the wall clock: two times noted by one run of the program are else compared by the seconds counted between them
 	late := now.Add(clockFuture)
 	c.mu.Lock()
 	for _, h := range c.hist {
@@ -301,8 +302,7 @@ func (c *Controller) tidyFutureDates(now time.Time) {
 
 	for _, t := range tasks {
 		t.mu.Lock()
-		if t.Created.After(late) {
-			t.Created = now
+		if t.tidyFutureLocked(now, late) {
 			t.saveLocked()
 		}
 		t.mu.Unlock()
@@ -321,6 +321,41 @@ func (c *Controller) tidyFutureDates(now time.Time) {
 		}
 		ch.mu.Unlock()
 	}
+}
+
+// tidyFutureLocked moves the dates of a task that are later than late to now. The last message says when the task was last
+// active, which orders the sidebar; the end decides when it is cleaned up. A resolved mark from the future would hide every
+// follow-up until then: it stays only when the last message is from the future too and not later than the mark. t.mu is held.
+func (t *Task) tidyFutureLocked(now, late time.Time) bool {
+	changed := false
+	if m := t.ResolvedAt; m != nil && m.After(late) {
+		last := t.Created
+		if n := len(t.Messages); n > 0 {
+			last = t.Messages[n-1].Time
+		}
+		mark := now
+		t.ResolvedAt, changed = &mark, true
+		if !last.After(late) || last.After(m.Round(0)) || t.Ended != nil && t.Ended.After(m.Round(0)) {
+			t.ResolvedAt = nil
+		}
+	}
+	if t.Created.After(late) {
+		t.Created, changed = now, true
+	}
+	if t.Ended != nil && t.Ended.After(late) { // a new pointer, and a new list below: answers being sent may still hold the old ones
+		end := now
+		t.Ended, changed = &end, true
+	}
+	future := func(m TaskMessage) bool { return m.Time.After(late) }
+	if slices.ContainsFunc(t.Messages, future) {
+		t.Messages, changed = slices.Clone(t.Messages), true
+		for i := range t.Messages {
+			if future(t.Messages[i]) {
+				t.Messages[i].Time = now
+			}
+		}
+	}
+	return changed
 }
 
 func (e *energyLedger) tidyFuture(now time.Time) {

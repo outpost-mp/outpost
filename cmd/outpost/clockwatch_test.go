@@ -2,10 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"outpost/transfer"
 )
@@ -472,6 +476,113 @@ func TestSpanText(t *testing.T) {
 	for d, want := range map[time.Duration]string{3 * time.Hour: "3 hours", -2 * 365 * 24 * time.Hour: "2 years", 24 * time.Hour: "1 day", 90 * time.Second: "2 minutes", 5 * time.Second: "5 seconds"} {
 		if got := spanText(d); got != want {
 			t.Errorf("%v: %q, want %q", d, got, want)
+		}
+	}
+}
+
+// A task that was made before the clock went wrong but went on while it was ahead: its last activity orders the sidebar,
+// its end decides when it is cleaned up, and a mark from the future would hide every follow-up.
+func TestTidyFutureDatesOfOldTasks(t *testing.T) {
+	c := testController(t)
+	now := time.Now()
+	far, made := now.AddDate(3, 0, 0), now.Add(-48*time.Hour)
+	old := func(id string, at time.Time) *Task {
+		end, mark := at, at
+		return &Task{ID: id, dir: t.TempDir(), Status: "done", Created: made, Ended: &end, ResolvedAt: &mark, Messages: []TaskMessage{{ID: "m1", Time: made}, {ID: "m2", Time: at}}}
+	}
+	was := now.Add(-time.Hour)
+	c.tasks = map[string]*Task{"t1": old("t1", far), "t2": old("t2", was)}
+	sent := c.tasks["t1"].summaryLocked() // an answer that is still being written out
+	c.tidyFutureDates(now)
+	a, b := c.tasks["t1"], c.tasks["t2"]
+	if s := a.summaryLocked(); !s.Updated.Equal(now) || !s.Ended.Equal(now) || !a.ResolvedAt.Equal(now) || !s.Created.Equal(made) || !a.Messages[0].Time.Equal(made) {
+		t.Errorf("updated %v, ended %v, resolved %v, created %v", s.Updated, s.Ended, a.ResolvedAt, s.Created)
+	}
+	if !sent.Ended.Equal(far) {
+		t.Error("a summary that was already handed out was changed")
+	}
+	if !b.Ended.Equal(was) || !b.Messages[1].Time.Equal(was) {
+		t.Error("a task with true dates was changed")
+	}
+}
+
+// Clean-ups by age that a person starts are refused while the clock is certainly wrong: with a date years ahead everything is old.
+func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
+	c := testController(t)
+	c.loadSettings()
+	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	for _, id := range []string{"a", "b"} { // both say that the controller is three years ahead
+		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, -3*365*24*time.Hour
+	}
+	dir, end := t.TempDir(), time.Now().AddDate(-3, 0, 0)
+	if err := os.MkdirAll(filepath.Join(dir, "rounds", "1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: dir, Status: "done", Ended: &end}}
+	c.clockSkew["c"], c.conns["c"], c.nodes["c"] = -3*time.Minute, &nodeConn{}, &NodeRec{ID: "c"}
+	if c.clockSkew["a"], c.clockSkew["b"] = -3*time.Minute, 0; c.refuseByAge(httptest.NewRecorder()) {
+		t.Error("refused for a clock that is three minutes ahead")
+	}
+	c.clockSkew["a"], c.clockSkew["b"] = -3*365*24*time.Hour, -3*365*24*time.Hour
+	for name, call := range map[string]func(w http.ResponseWriter, r *http.Request){"tasks": c.handleStorageSettings, "chats": c.handleStorageClearRuns, "models": c.handleModelCleanupRun} {
+		w := httptest.NewRecorder()
+		call(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true,"older_than_days":30,"days":30,"picks":[{"name":"m"}]}`)))
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "clock looks wrong") {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rounds")); err != nil {
+		t.Error("removed all the same")
+	}
+}
+
+// wallAhead is time.Now() as a program notes it while the clock is ahead: only the wall part is off, the seconds counted go on.
+func wallAhead(d time.Duration) time.Time {
+	t := time.Now()
+	type parts struct { // time.Time: with a monotonic reading, wall holds a flag, 33 bits of seconds and 30 of nanoseconds
+		wall uint64
+		ext  int64
+		loc  *time.Location
+	}
+	(*parts)(unsafe.Pointer(&t)).wall += uint64(d/time.Second) << 30
+	return t
+}
+
+// The controller kept running all the while, so its dates still carry the seconds counted.
+func TestTidyFutureDatesWithoutARestart(t *testing.T) {
+	c := testController(t)
+	far := wallAhead(3 * 365 * 24 * time.Hour)
+	if far.Round(0).Sub(time.Now().Round(0)) < 1000*24*time.Hour || time.Until(far) > time.Hour {
+		t.Skip("time.Time is laid out differently in this version of Go")
+	}
+	end := far
+	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: t.TempDir(), Status: "done", Created: far, Ended: &end, Messages: []TaskMessage{{Time: far}}}}
+	c.chats = map[string]*Chat{"c1": {ID: "c1", dir: t.TempDir(), Updated: far}}
+	c.nodeEventsStore().events["n1"] = []nodeEvent{{T: far, Kind: "restart"}}
+	c.tidyFutureDates(time.Now())
+	soon := time.Now().Add(time.Hour).Round(0)
+	tk := c.tasks["t1"]
+	if tk.Created.After(soon) || tk.Ended.After(soon) || tk.Messages[0].Time.After(soon) || c.chats["c1"].Updated.After(soon) || len(c.nodeEv.events["n1"]) != 0 {
+		t.Errorf("still in the future: %v %v %v %v, %d events", tk.Created, tk.Ended, tk.Messages[0].Time, c.chats["c1"].Updated, len(c.nodeEv.events["n1"]))
+	}
+}
+
+func TestTidyDoesNotHideAFollowUp(t *testing.T) {
+	now := time.Now().Round(0)
+	far := now.AddDate(3, 0, 0)
+	for name, tc := range map[string]struct {
+		last time.Time
+		want bool
+	}{
+		"nothing after the mark":                {far.Add(-time.Hour), true},
+		"a follow-up while the clock was ahead": {far.Add(2 * time.Hour), false},
+		"a follow-up after it was put right":    {now.Add(-time.Hour), false},
+	} {
+		mark, end := far, tc.last
+		tk := &Task{Status: "failed", Created: now.Add(-48 * time.Hour), Ended: &end, ResolvedAt: &mark, Messages: []TaskMessage{{Time: tc.last}}}
+		tk.tidyFutureLocked(now, now.Add(clockFuture))
+		if got := tk.summaryLocked().Resolved; got != tc.want {
+			t.Errorf("%s: resolved = %v", name, got)
 		}
 	}
 }

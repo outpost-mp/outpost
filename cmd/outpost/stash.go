@@ -420,7 +420,7 @@ func (c *Controller) stashWork(s *Stash) {
 			s.mu.Unlock()
 			return
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(asUser(context.Background(), s.Owner))
 		s.curRes, s.cancel = r.ID, cancel
 		r.Status, r.Done, r.Error = resIndexing, 0, ""
 		s.mu.Unlock()
@@ -646,7 +646,7 @@ func (c *Controller) stashReembed(s *Stash) error {
 	s.mu.RLock()
 	ps := append([]Passage(nil), s.idx.ps...)
 	s.mu.RUnlock()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(asUser(context.Background(), s.Owner))
 	defer cancel()
 	s.mu.Lock()
 	s.cancel = cancel

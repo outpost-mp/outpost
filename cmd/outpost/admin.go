@@ -129,43 +129,24 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	// (and for the address), so a stolen session or token cannot be used to guess the password without limit.
 	ip := lockAddr(clientIP(r))
 	c.mu.Lock()
-	if c.loginFails == nil {
-		c.loginFails = map[string][]time.Time{}
-	}
-	now := time.Now()
 	nameKey := c.loginKeyLocked(ip, me.Name)
-	locked, until := c.lockedLocked(nameKey, now)
-	if l, u := c.lockedLocked(ip, now); l {
-		locked, until = true, u
-	}
-	if !locked { // counted before the check and taken back on success, as in handleLogin
-		c.loginFails[nameKey] = append(c.loginFails[nameKey], now)
-		c.loginFails[ip] = append(c.loginFails[ip], now)
-	}
 	c.mu.Unlock()
-	if locked {
+	if _, until, ok := c.loginTurn(r.Context(), ip, nameKey); !ok {
+		if r.Context().Err() != nil {
+			return
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(until).Seconds())+1))
 		writeJSON(w, 429, map[string]string{"error": "too many wrong passwords; try again in " + time.Until(until).Round(time.Minute).String()})
 		return
 	}
-	if c.authenticate(me.Name, req.Current) == nil {
+	good := c.authenticate(me.Name, req.Current) != nil
+	c.loginDone(ip, nameKey, good)
+	if !good {
 		c.auditAs(me.ID, me.Name, ip, "user.password", "wrong current password")
 		time.Sleep(500 * time.Millisecond)
 		writeJSON(w, 403, map[string]string{"error": "the current password is wrong: type it again. An admin can make a reset link, or run outpost reset-password on the controller"})
 		return
 	}
-	c.mu.Lock()
-	delete(c.loginFails, nameKey)
-	for i, t := range c.loginFails[ip] {
-		if t.Equal(now) {
-			c.loginFails[ip] = append(c.loginFails[ip][:i:i], c.loginFails[ip][i+1:]...)
-			break
-		}
-	}
-	if len(c.loginFails[ip]) == 0 {
-		delete(c.loginFails, ip)
-	}
-	c.mu.Unlock()
 	if err := validNewPassword(req.New); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return

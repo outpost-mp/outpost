@@ -2,6 +2,7 @@
 # (userAny in userdata.go) and the routes under an item of their own, which the gate checks by owner.
 # TestRouteScopeIsClassifiedAndFailsClosed compares this list with the code both ways. Add a line
 # only after checking that the route reads or changes nothing but the caller's own things; a route
+# The sign-in, first setup and invite routes are open to people who are not signed in at all; they are here so that a browser still signed in as a user can use them too.
 # that changes the cluster belongs in adminOwned instead. One route per line, sorted.
 #
 # Two lines were here when the list was first made complete (2026-12-22) and reach beyond the
@@ -47,6 +48,7 @@ GET /api/images/models
 GET /api/images/settings
 GET /api/images/{id}
 GET /api/images/{id}/files/{index}
+GET /api/invite/{token}
 GET /api/me
 GET /api/me/connectors
 GET /api/memory
@@ -66,6 +68,7 @@ GET /api/scorecard
 GET /api/search
 GET /api/sessions
 GET /api/settings
+GET /api/setup
 GET /api/skills
 GET /api/skills/{id}
 GET /api/skills/{id}/download
@@ -130,6 +133,8 @@ POST /api/images
 POST /api/images/{id}/cancel
 POST /api/images/{id}/keep
 POST /api/images/{id}/retry
+POST /api/invite/{token}
+POST /api/login
 POST /api/logout
 POST /api/me/prefs
 POST /api/memory
@@ -152,6 +157,7 @@ POST /api/projects/{id}/stash
 POST /api/projects/{id}/suggestions/{sid}/{act}
 POST /api/sessions/logout-all
 POST /api/setting-offer
+POST /api/setup
 POST /api/skills
 POST /api/skills/upload
 POST /api/skills/{id}

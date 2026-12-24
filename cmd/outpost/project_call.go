@@ -57,7 +57,7 @@ func (c *Controller) projectComplete(ctx context.Context, p *Project, uid string
 			return resp, nil
 		}
 	} else {
-		node, aerr := c.acquireModelNode(ctx, strings.TrimPrefix(planner, "node:"), "", chatWait)
+		node, aerr := c.acquireModelNode(asUser(ctx, uid), strings.TrimPrefix(planner, "node:"), "", chatWait)
 		if aerr != nil {
 			return nil, aerr
 		}

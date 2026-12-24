@@ -67,6 +67,15 @@ saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
 Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
 
+## When many people work at once
+A node answers one request at a time, or a few when its model was loaded with more parallel slots. When every node is busy, people **take turns**:
+the person whose last turn is longest ago goes first, however many requests somebody else has waiting. One person's own requests go in
+the order they were sent, and chats, tasks, API requests and model loads all stand in the same line. A chat that waits shows how many answers
+go before it. Pictures, and texts being read for search, take turns the same way; a search goes before documents that are still being indexed.
+Only requests that could use the same node are in each other's way, so a chat pinned to one node waits longer than one on Auto.
+
+Each person can have 20 comparisons and 2 scripts running at once.
+
 ## Where plain users' commands run
 Tasks, chat code runs, task screenshots and 3D renders started by a non-admin account only use exec nodes whose sandbox confines
 files (Linux with Landlock). Windows and macOS nodes have no file sandbox yet, so they only run admins' commands.

@@ -407,7 +407,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 		}
 		for i := 0; i < len(missing); i += embedBatchTexts {
 			batch := missing[i:min(i+embedBatchTexts, len(missing))]
-			res, err := recallEmbedFn(c, ctx, "document", batch)
+			res, err := recallEmbedFn(c, asUser(ctx, m.owner), "document", batch)
 			if err != nil {
 				c.recallWarn("chat search index: " + err.Error())
 				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

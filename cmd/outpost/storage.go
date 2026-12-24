@@ -235,6 +235,20 @@ func (c *Controller) cleanupTasks(days int, builds, dry bool) (int64, int) {
 	return freed, n
 }
 
+// refuseByAge refuses a clean-up by age that a person asked for while most nodes say that the controller's clock is half a
+// day or more ahead: everything would look old. One chat or task can still be cleared or deleted by itself.
+func (c *Controller) refuseByAge(w http.ResponseWriter) bool {
+	c.mu.Lock()
+	mid, same := agreedSkew(c.nodeSkewsLocked())
+	why := c.clockWarningLocked(time.Now())
+	c.mu.Unlock()
+	if same < 2 || mid > -clockBigStep {
+		return false
+	}
+	writeJSON(w, 409, map[string]string{"error": "Nothing was removed, because newer things would look old too. " + why})
+	return true
+}
+
 func (c *Controller) handleStorage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c.storageView(r.URL.Query().Get("refresh") != ""))
 }
@@ -255,16 +269,31 @@ func (c *Controller) handleStorageSettings(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 400, map[string]string{"error": "days must be 0 (never) or more"})
 		return
 	}
-	c.mu.Lock()
-	c.settings.CleanupDays, c.settings.CleanupBuilds = req.Days, req.Builds
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
-	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	run := req.Run && req.Days > 0
+	if run && c.refuseByAge(w) {
 		return
 	}
-	if req.Run && req.Days > 0 {
-		c.runCleanup(req.Days, req.Builds)
+	save := func() error {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.settings.CleanupDays, c.settings.CleanupBuilds = req.Days, req.Builds
+		return c.saveSettingsLocked()
+	}
+	err := save()
+	freed := int64(0)
+	if run {
+		freed, _ = c.runCleanup(req.Days, req.Builds) // also when a full disk refused the settings: this is what makes room for them
+		if err != nil {
+			err = save()
+		}
+	}
+	if err != nil {
+		msg := err.Error()
+		if run {
+			msg = "freed " + humanBytes(freed) + ", but the clean-up settings could not be saved: " + msg
+		}
+		writeJSON(w, 500, map[string]string{"error": msg})
+		return
 	}
 	writeJSON(w, 200, c.storageView(false))
 }

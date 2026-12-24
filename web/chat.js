@@ -628,6 +628,12 @@ function liveHTML(html) {
   const ph = -(Date.now() % 1400) + 'ms';
   document.querySelectorAll('#chat-live .sweep').forEach((b) => { b.style.animationDelay = ph; });
 }
+// What a chat waits for: a node answers one call at a time (or a few), and people take turns (fairline.go).
+function chatWaitText(ahead) {
+  if (!ahead) return 'for a free node · yours is next';
+  return `for a free node · ${ahead} ${ahead === 1 ? 'answer' : 'answers'} before yours, everyone takes turns`;
+}
+
 function chatRenderLive() {
   const el = $('chat-live');
   if (!el || !chatCur) return;
@@ -645,7 +651,7 @@ function chatRenderLive() {
     liveHTML(chatLiveOne('Finishing', '', null, chatLiveBody(c, reads, '')));
     return;
   }
-  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? chatLiveOne('Waiting', 'for a free node · task work goes first, up to 5 minutes', null, reads) : (chatCur.busy ? chatLiveOne(lastTxt || (reads ? 'Reading the project' : 'Working'), '', null, reads) : '')); return; }
+  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? chatLiveOne('Waiting', chatWaitText(chatCur.ahead || 0), null, reads) : (chatCur.busy ? chatLiveOne(lastTxt || (reads ? 'Reading the project' : 'Working'), '', null, reads) : '')); return; }
   const c = calls[0], now = Date.now();
   const rate = liveRate(Object.assign({}, c, { text: c.text }));
   const secs = (a, b) => Math.max(1, Math.round(((b || now) - a) / 1000));

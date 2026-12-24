@@ -387,9 +387,9 @@ the top of every page says so and a *disk low* notification is sent once (it cle
 **When the controller's disk is full** it keeps running, and it still starts. What you can do again later is refused with the reason: a changed setting, a new account, invite, password or API token, a new task, an upload, a download (a setting that was refused stays as it was). What would be lost is kept in memory instead and written as soon as there is room, tried every 5 seconds: chats, tasks that are running, model records, spending, switched-off accounts and the audit log. So **free space before you restart the controller**: what waits in memory is lost with it (the log lists the files). A chat message with an attachment is refused, and a task that hits the full disk pauses or fails with that reason instead of paying a cloud model to try again; press *Resume* once there is room. The red line goes away by itself.
 
 **When a clock is wrong.** Nodes do not need the right time: one that is hours or years off still joins, stays online and works, and is marked *Clock off* on the Nodes page from two minutes on. The controller's own clock matters more, because saved tasks, clean-ups and sign-ins go by it. When it shows a date from before this version existed (a machine without a battery clock, until time sync answers), or when most nodes agree on another time, a red line at the top of every page says so. It protects itself in these ways:
-- After its clock jumps by 12 hours or more, or when it was off for more than three days, nothing is deleted because of its age for a day, or until a connected node confirms the time: task clean-up, pictures and 3D models, charts, usage, spending, node history and sign-ins. **Clean up now** in Settings still works at once.
+- After its clock jumps by 12 hours or more, or when it was off for more than three days, nothing is deleted because of its age for a day, or until a connected node confirms the time: task clean-up, pictures and 3D models, charts, usage, spending, node history and sign-ins. **Clean up now** in Settings still works at once, except while at least two nodes, and most of them, say that the controller's clock is 12 hours or more ahead: then everything would look old, so it is refused, as are clearing the files of old chats and cleaning up unused models.
 - A saved task whose time was skipped by more than an hour (the clock was set forward, or the controller slept) is listed as missed, not started. One planned while the clock was ahead is planned again ten minutes after the clock was put right, and a run is not repeated when the clock goes back a little.
-- A day after a clock that was ahead is put right, usage and spending noted under a future date count for today, and chart points and history from the future are removed.
+- A day after a clock that was ahead is put right, usage and spending noted under a future date count for today, chats and tasks from the future are dated that day, and chart points and history from the future are removed.
 
 A sign-in, an invite link and a new certificate do not outlive their time because the clock was ahead when they were made. A sleep is not taken for a wrong clock. To put a clock right: `sudo timedatectl set-ntp true` on Linux, `w32tm /resync` on Windows, *Set time automatically* on a Mac.
 
@@ -399,7 +399,7 @@ Optionally,
 **Clean up tasks that finished more than N days ago** removes, once a day, their per-round copies (those
 rounds can then no longer be undone), screenshots and the cached result zip (rebuilt when you download it),
 and, if ticked, their build outputs. Conversations, the task's files and attachments always stay, and the
-task's event log notes what was removed. **Clean up now** runs it at once.
+task's event log notes what was removed. **Clean up now** runs it at once, also when the disk is so full that the settings themselves cannot be saved.
 
 Chats are listed separately in the bar: chat text, images, documents, and the files code wrote (*Chat code
 files*). **Chats by size** lists each chat with what it uses, largest first, with **Clear code files**

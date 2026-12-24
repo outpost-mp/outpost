@@ -156,7 +156,7 @@ func (c *Controller) handleNodeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	e := c.nodeEventsStore()
 	e.mu.Lock()
-	now := time.Now()
+	now := time.Now().Round(0) // compared by the wall clock
 	list := trimNodeEvents(append([]nodeEvent(nil), e.events[id]...), now, c.clk.settled(now))
 	e.mu.Unlock()
 	out := make([]nodeEvent, 0, len(list))

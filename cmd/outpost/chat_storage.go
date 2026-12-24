@@ -131,6 +131,9 @@ func (c *Controller) handleStorageClearRuns(w http.ResponseWriter, r *http.Reque
 		}
 		targets = []*Chat{ch}
 	} else {
+		if c.refuseByAge(w) {
+			return
+		}
 		cut := time.Now().Add(-time.Duration(req.Days) * 24 * time.Hour)
 		c.chatMu.Lock()
 		for _, ch := range c.chats {

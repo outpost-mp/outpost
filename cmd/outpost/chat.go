@@ -138,6 +138,7 @@ type Chat struct {
 	RunCode     bool      `json:"run_code,omitempty"`      // the model may run code on an exec node (chat_run.go)
 	NetOpen     bool      `json:"net_open,omitempty"`      // "Per chat" only: code the model runs here may use the network (ownnet.go); closed at first
 	RunCodeAuto bool      `json:"run_code_auto,omitempty"` // Run code was on from the start (some node allows commands), not chosen by the owner: quiet when it cannot be used
+	Ahead       int       `json:"ahead,omitempty"`         // while Busy is "waiting": how many calls get a node first (fairline.go)
 	RunOn       string    `json:"run_on,omitempty"`        // while Busy is "running": the node running it
 	Stashes     []string  `json:"stashes,omitempty"`       // stashes searched before each answer (stash_chat.go)
 	// OffersDeclined are setting offers the owner said Not now to here (setting_offers.go).
@@ -190,6 +191,9 @@ func (ch *Chat) saveLocked() {
 	if ch.deleted {
 		return
 	}
+	if ch.dir == "" {
+		return // a chat made by a test: it has no place on disk
+	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
 	_ = keepFile("chat "+ch.ID, filepath.Join(ch.dir, ch.ID+".json"), b, 0o600, keepInFolder)
 }
@@ -219,7 +223,7 @@ func (c *Controller) loadChats() {
 			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 		}
 		ch.PendingAlts, ch.PendingVer = nil, 0
-		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", "", nil, nil, nil, ""
+		ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
 }
@@ -639,12 +643,18 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ch.stopAskLocked()
 	pref := ch.Node
-	timeout := chatWait + chatTimeout
+	timeout := lineLongest(chatWait) + chatTimeout
 	if pref == chatResearch {
 		timeout = researchTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	ch.Updated, ch.Busy, ch.cancel, ch.Archived = time.Now(), "waiting", cancel, false // an answer brings an archived chat back
+	ctx, cancel := context.WithTimeout(asUser(context.Background(), ch.Owner), timeout)
+	ctx = withLinePlace(ctx, func(ahead int) {
+		ch.mu.Lock()
+		ch.Ahead = ahead
+		ch.mu.Unlock()
+		taskLive.changed("chat_" + ch.ID)
+	})
+	ch.Updated, ch.Busy, ch.Ahead, ch.cancel, ch.Archived = time.Now(), "waiting", 0, cancel, false // an answer brings an archived chat back
 	hist := chatHistoryDocs(ch.Messages, ch.imageURI, ch.docText)
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {
@@ -703,7 +713,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.mu.Lock()
 		ch.Busy, ch.RunOn = "answering", ""
 		if node != "" {
-			ch.Busy, ch.RunOn = "running", node
+			ch.Busy, ch.Ahead, ch.RunOn = "running", 0, node
 		}
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
@@ -729,7 +739,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		defer cancel()
 		started := func() {
 			ch.mu.Lock()
-			ch.Busy = "answering"
+			ch.Busy, ch.Ahead = "answering", 0
 			ch.mu.Unlock()
 			taskLive.changed("chat_" + ch.ID)
 		}
@@ -776,7 +786,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
 		ch.Messages = append(ch.Messages, msg)
 		ch.PendingAlts, ch.PendingVer = nil, 0 // they are on the answer now
-		ch.Updated, ch.Busy, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", "", nil, nil
+		ch.Updated, ch.Busy, ch.Ahead, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", 0, "", nil, nil
 		wantTitle := msg.Error == "" && !cloud && pref != chatResearch && proj == nil
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
@@ -1085,6 +1095,9 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	defer c.releaseNode(node)
 	conn := c.nodeConnOf(node)
 	started()
+	// The answer has its own time: what it spent in line does not count.
+	ctx, cancel := context.WithTimeout(ctx, chatWait+chatTimeout)
+	defer cancel()
 	ctxTok := c.nodeCtx(node)
 	maxOut := chatOutCap(ctxTok, c.nodeSpeed(node))
 	name := c.nodeLabel(node)
@@ -1404,13 +1417,21 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 // acquireNodeWhere is acquireModelNode with any test on the node (nil takes
 // every ready node); noneErr is what it says when no ready node passes it.
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
+	spot := c.line.join(lineUser(ctx))
+	defer c.leaveLine(spot)
+	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
+}
+
+// acquireInLine is acquireNodeWhere for a call that already has its place in the line (fairline.go). It gives up when
+// the line has not moved for wait, or in any case after lineLongest(wait).
+func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
 		// "model:<name>": any free node that has this model loaded.
 		pref, noneErr = "auto", fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model)
 		inner := want
 		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
-	deadline := time.Now().Add(wait)
+	start, tell, told := time.Now(), linePlaceFrom(ctx), -1
 	for {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
 		ready := c.workerNodes()
@@ -1424,10 +1445,15 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			}
 			cands = append(cands, id)
 		}
+		c.line.want(spot, cands)
 		for _, id := range cands {
-			if c.tryReserve(id) {
+			if c.takeSlot(spot, id) {
 				return id, nil
 			}
+		}
+		if n := c.line.place(spot); n != told {
+			told = n
+			tell(n)
 		}
 		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) && !c.wakeSleepersFor(pref, want) {
 			// Nothing online could answer, so waiting only hides the problem.
@@ -1436,7 +1462,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			}
 			return "", errNoNodeOnline
 		}
-		if time.Now().After(deadline) {
+		if now := time.Now(); now.Sub(c.line.movedAt(spot)) > wait || now.Sub(start) > lineLongest(wait) {
 			switch {
 			case len(cands) == 0 && want != nil:
 				return "", noneErr
@@ -1445,7 +1471,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			case len(cands) == 0:
 				return "", errors.New("no node has a model ready; load one on the Nodes page")
 			}
-			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", wait.Round(time.Second))
+			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", time.Since(start).Round(time.Second))
 		}
 		select {
 		case <-ctx.Done():

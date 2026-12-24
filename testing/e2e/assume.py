@@ -54,8 +54,8 @@ async def main():
             # a clear request has no row
             tid2 = await pg.evaluate(NEW, "Write a small word counter " + scheme)
             await pg.goto(U + "/#/tasks/" + tid2)
-            await pg.wait_for_selector(".card-msg.plan.live", timeout=30000)
-            assert await pg.locator(".as-box").count() == 0, "no row when nothing was assumed"
+            # the first task's plan stays on the page until the second task is drawn, so wait for a plan without the row
+            await pg.wait_for_function("(id) => location.hash.includes(id) && document.querySelector('.card-msg.plan.live') && !document.querySelector('.as-box')", arg=tid2, timeout=30000)
             assert not errs, errs
             await ctx.close()
         await b.close()
