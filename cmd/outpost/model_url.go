@@ -179,7 +179,7 @@ func (c *Controller) handleURLCheck(w http.ResponseWriter, r *http.Request) {
 		total += p.Bytes
 	}
 	c.mu.Lock()
-	fits := c.nodeFitsLocked(total, 8192)
+	fits := c.nodeFitsLocked(needOf("", total, 8192, nil))
 	c.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"host": urlHost(req.URL), "file": parts[0].File, "bytes": total, "parts": parts, "name": modelNameFromFile(parts[0].File),
 		"fits": fits, "disk_free": diskFree(c.modelsStoreDir())})

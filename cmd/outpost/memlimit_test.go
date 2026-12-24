@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 )
 
 func TestSoftMemLimit(t *testing.T) {
@@ -62,6 +63,20 @@ func TestMemBandwidthGivesMemoryBack(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	if held := int64(after.HeapInuse+after.HeapIdle-after.HeapReleased) - int64(before.HeapInuse+before.HeapIdle-before.HeapReleased); held > 32<<20 {
 		t.Fatalf("%d MB still held after the measurement", held>>20)
+	}
+}
+
+// Memory that something holds on to a moment longer still goes back.
+func TestGiveBackWaitsForTheLastUser(t *testing.T) {
+	buf := make([]uint64, 1<<20)
+	p := weak.Make(&buf[0])
+	go func(b []uint64) {
+		time.Sleep(50 * time.Millisecond)
+		runtime.KeepAlive(b)
+	}(buf)
+	giveBack(p)
+	if p.Value() != nil {
+		t.Fatal("the memory is still held")
 	}
 }
 

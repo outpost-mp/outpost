@@ -455,6 +455,12 @@ func (s updSource) releasePage(ctx context.Context, token string, page int) ([]r
 	return list, err
 }
 
+// usableVersion reports whether a release tag (without its v) is a version number above 0.0.1. A word such as "nightly"
+// is not one: it would sort above every number, and a repository that also has such a release would never update again.
+func usableVersion(v string) bool {
+	return holdVersionRe.MatchString(v) && compareVersions(v, "0.0.1") > 0
+}
+
 // latestRelease returns the newest normal release (no prerelease, no draft). GitHub has an
 // endpoint for it; for the others the highest version in the list is used.
 func (s updSource) latestRelease(ctx context.Context, token string) (ghLatest, error) {
@@ -468,7 +474,7 @@ func (s updSource) latestRelease(ctx context.Context, token string) (ghLatest, e
 		for i := range list {
 			r := &list[i]
 			v := strings.TrimPrefix(r.Tag, "v")
-			if r.Draft || r.Prerelease || isPrerelease(v) || compareVersions(v, "0.0.1") <= 0 {
+			if r.Draft || r.Prerelease || isPrerelease(v) || !usableVersion(v) {
 				continue
 			}
 			if best == nil || compareVersions(v, strings.TrimPrefix(best.Tag, "v")) > 0 {

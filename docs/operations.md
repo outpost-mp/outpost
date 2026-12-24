@@ -256,6 +256,11 @@ sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 
 (On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
 
+**A backup holds what was there when it was made, also what you deleted since.** Deleting a chat, a project or an account does not reach
+into backups: a downloaded `.opb` file holds it until you delete the file, and a nightly copy until seven newer ones have replaced it
+(a week, when the controller runs every day). Restoring a backup brings back what was deleted after it was made. To be rid of something
+for good, also delete the backups made while it existed, or make a new one and remove the older files.
+
 **A damaged backup** is refused, and the message tells a wrong passphrase from a file that is damaged or cut off (a backup under about
 1 MB cannot tell the two apart). Try another copy first. Without one, add `--partial`: it restores everything before the
 damage and names the last file it could read. Accounts, keys, the certificate, nodes and settings come first in a backup, then chats, projects and tasks,
@@ -292,6 +297,36 @@ right after it is written (decrypted and unpacked in memory, nothing restored), 
 "read back and verified (N files)" or why it failed. A failed or unreadable copy also sends a *Backup failed*
 notification (once per distinct failure). A file that cannot be read does not stop the backup: the card and the
 notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away.
+
+## What deleting removes
+
+Delete means gone from the controller and the nodes, not hidden. `testing/e2e/gone.py` puts a marker text into every place a person
+can type or upload something, deletes it each way the app offers, and then reads every file of the controller and the node (also inside
+compressed files) and everything the app still serves; it runs nightly and fails when a marker is left.
+
+- **A chat**: its messages and their earlier versions, pictures, documents, files a run made, its search index, its title, the key of its
+  cache on the nodes (the nodes delete the cache file itself), and in the controller's memory the kept model calls and job records of its answers.
+- **A task**: its folder (request, plan, files, attachments, rounds, screenshots, outputs, zip), its share links and its notifications. Its
+  cost stays on the Spending page as "Deleted task", without the title.
+- **A project**: all of the above for every task and conversation in it (also other people's), its files, uploads, instructions, git
+  token and its searchable files. **Keep in archive** is the one way to keep something: the uploads and task outputs move to
+  `archive/projects/<name>-<id>/` in the controller's data folder and the searchable files stay under Artifacts as "Archived: name".
+  Nothing in the web UI deletes that archive folder later: remove it by hand.
+- **Artifacts, memories, skills, saved tasks, groups, pictures, 3D models**: the item and its files.
+- **An SSH server, an HTTP API, a connector, an API token, a cloud key**: the record with its encrypted secret. Clearing a key in Settings
+  also removes it from the second copy of the settings file.
+- **An account**: everything it owns ([Users](users.md)).
+
+**What stays, on purpose.** The audit log (`audit.log`, 5 MB and one older file) keeps its lines: who added or removed which server,
+API, connector, token or account, by name, and the commands run on SSH servers. It never holds a chat, a file, a prompt or a secret.
+Backups made earlier (above). A node that was offline when a chat was deleted still has that chat's cache file, which nothing can read
+any more because its key is gone, and deletes it when it is next told to or after 30 days unused. What a model answered may have gone
+into things you kept: a memory you accepted, a file a task wrote into a project, a quote from a searchable file in another chat. The
+controller's log (journald on Linux) names items only by id; with **Keep model calls** on, the calls of a chat are dropped with the chat.
+Commands an admin ran on a node from the Nodes page stay listed, with their output, until the controller restarts.
+
+**What this does not do.** Files are deleted, not overwritten: on a disk that is not encrypted, forensic tools may recover deleted
+data until the space is reused, as with any program. Use an encrypted disk for the controller if that matters to you.
 
 ## Notifications
 

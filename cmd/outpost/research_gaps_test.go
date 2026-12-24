@@ -538,7 +538,7 @@ func TestAdviceAmounts(t *testing.T) {
 	up := func(b int64) int64 { return (b + gb - 1) / gb }
 	two := []advisorNode{{Name: "gpu", VRAM: 8 * gb, RAM: 32 * gb, CanGPU: true, HasCard: true}, {Name: "cpu", RAM: 24 * gb, CanGPU: true}, {Name: "mac", RAM: 16 * gb}}
 	// The order is by size, whatever the catalog's; a model that already runs well hides the smaller ones.
-	got := show(adviceFor(cat(90, 14, 5), two, 0))
+	got := show(adviceFor(cat(90, 14, 5), nil, two, 0))
 	ram := up((need(90)-8*gb*92/100)*100/75 - 32*gb)
 	want := fmt.Sprintf("m14 split 0 gpu %d gpu | Runs on gpu only by spilling from the GPU into RAM, which is slow. About %d GB of GPU memory in gpu would run it fully on a GPU.\n"+
 		"m90 no %d gpu %d gpu | Fits no node today. About %d GB more RAM in gpu would let it run, slowly, from memory. About %d GB of GPU memory in gpu would run it fully on a GPU.\n",
@@ -547,15 +547,15 @@ func TestAdviceAmounts(t *testing.T) {
 		t.Errorf("got\n%swant\n%s", got, want)
 	}
 	// Without any GPU a model that runs from RAM needs no advice, and the graphics memory would be a new card.
-	cpu := show(adviceFor(cat(5, 90), two[1:], 0))
+	cpu := show(adviceFor(cat(5, 90), nil, two[1:], 0))
 	ram, card := up(need(90)*100/75-24*gb), up(need(90)*100/92)
 	if want := fmt.Sprintf("m90 no %d cpu %d cpu (a new card) | Fits no node today. About %d GB more RAM in cpu would let it run, slowly, from memory. About %d GB of GPU memory in cpu (a new card) would run it fully on a GPU.\n", ram, card, ram, card); cpu != want {
 		t.Errorf("got\n%swant\n%s", cpu, want)
 	}
-	if one := adviceFor(cat(90, 100, 110), two, 2); len(one) != 2 || one[1].ID != "m100" {
+	if one := adviceFor(cat(90, 100, 110), nil, two, 2); len(one) != 2 || one[1].ID != "m100" {
 		t.Errorf("%+v", one)
 	}
-	if none := adviceFor(cat(5), two, 0); none == nil || len(none) != 0 {
+	if none := adviceFor(cat(5), nil, two, 0); none == nil || len(none) != 0 {
 		t.Errorf("%v", none)
 	}
 	if ceilGB(1) != 1 || ceilGB(0) != 1 || ceilGB(gb) != 1 || ceilGB(gb+1) != 2 {

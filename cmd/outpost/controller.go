@@ -144,6 +144,8 @@ type JobRec struct {
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
 	workspace  string
+	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
+	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
 }
 
 type Controller struct {
@@ -208,8 +210,10 @@ type Controller struct {
 	loginWake   wakeup
 	jobs        map[string]*JobRec
 	jobOrder    []string
+	forgotten   map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
 	releases    map[string]*Release
 	ghState     ghUpdateState
+	ghRuns      int           // counts the update checks (ghUpdateState.run)
 	ghRunning   bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
 	ghAllQueued bool          // an Add node check is already waiting for a running check: more clicks do not queue another
 	ghWantAll   bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
@@ -565,6 +569,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/users", c.authAdmin(c.handleCreateUser))
 	mux.HandleFunc("POST /api/users/{id}", c.authAdmin(c.handleUpdateUser))
 	mux.HandleFunc("POST /api/users/{id}/invite", c.authAdmin(c.handleUserInvite))
+	mux.HandleFunc("GET /api/users/{id}/data", c.authAdmin(c.handleUserData))
+	mux.HandleFunc("DELETE /api/users/{id}", c.authAdmin(c.handleDeleteUser))
 	mux.HandleFunc("GET /api/audit", c.authAdmin(c.handleAudit))
 	mux.HandleFunc("GET /api/invite/{token}", c.handleInviteInfo)
 	mux.HandleFunc("POST /api/invite/{token}", c.handleInviteAccept)

@@ -25,9 +25,12 @@ func launchNewest(agentDir string, args []string) {
 	adoptInstalledBinary(agentDir)
 }
 
+// execProgram replaces this process and returns only when that failed. A variable so that tests see what would be started.
+var execProgram = syscall.Exec
+
 func execTo(path string, args []string) {
 	argv := append([]string{path}, stripJoin(args)...)
-	if err := syscall.Exec(path, argv, os.Environ()); err != nil {
+	if err := execProgram(path, argv, os.Environ()); err != nil {
 		log.Printf("could not start %s: %v; continuing with %s", path, explainErr(err), Version)
 	}
 }

@@ -18,7 +18,7 @@ func TestTwoGBNodeFitsSmallModels(t *testing.T) {
 			t.Fatalf("%s missing from the catalog", id)
 		}
 		need := estimateModelBytes(memBytes(id, ce.Bytes), ce.Ctx)
-		if fitOnNode(need, 0, 2*gb) == fitNo {
+		if fitOnNode(memNeed{Total: need}, 0, 2*gb) == fitNo {
 			t.Errorf("%s needs %d bytes and does not fit a 2 GB node", id, need)
 		}
 	}
