@@ -264,7 +264,7 @@ func TestShareOfflineRefusesNodeCopy(t *testing.T) {
 	c.mu.Lock()
 	m.Offline = true
 	c.mu.Unlock()
-	err := c.ensureModelOnNode(t.Context(), "nobody", nil, m)
+	err := c.ensureModelOnNode(t.Context(), "nobody", m)
 	if err == nil || !strings.Contains(err.Error(), "not responding") {
 		t.Fatalf("err: %v", err)
 	}

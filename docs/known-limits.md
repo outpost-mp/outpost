@@ -31,6 +31,9 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   over the 4 MB limit and the controller refuses the node, with the reason in its log.
 - Nodes in one pool: llama.cpp spreads a model over at most 16 graphics cards and processors, the main node's processor
   included, so at most 15 helpers with one graphics card (or none) each. Outpost refuses a bigger pool.
+- Bad networks: measured on one machine with made-up links ([numbers](roadmap/bad-networks.md)). Nodes work with 3
+  seconds of delay, 30% loss or 16 kbit/s, and lose nothing in cuts of up to 40 seconds; at 50% loss they drop out. A
+  command that still runs when its node has been cut off for a minute is stopped.
 - Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
   controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
   everything in a quarter of a second and makes a 316 MB backup in 9 seconds. With less than 1 GB for the controller it still

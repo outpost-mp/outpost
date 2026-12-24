@@ -121,7 +121,10 @@ own, so Outpost never exposes it:
   node, then start the pool again.
 
 Expect slower generation than a single machine. Every token crosses your network, so wired
-gigabit or faster is best. The encryption did not slow answers down when it was measured on a two-machine pool. Use it for models that would not fit otherwise, not for speed.
+gigabit or faster is best. Delay counts most: in a test with a very small model, 10 ms between the two machines halved
+the speed and 50 ms left a fifth of it, and with 5% of the packets lost no answer came at all, so do not pool over Wi-Fi or a VPN.
+A link that is silent for some seconds is waited out; one that is reset ends the answer, and the model loads again by itself.
+The encryption did not slow answers down when it was measured on a two-machine pool. Use it for models that would not fit otherwise, not for speed.
 
 ## Model placement (hands-off models)
 

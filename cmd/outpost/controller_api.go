@@ -594,6 +594,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(c.lastHB, id)
 	delete(c.why, id)
+	delete(c.mail, id)
 	delete(c.decideRan, id)
 	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored

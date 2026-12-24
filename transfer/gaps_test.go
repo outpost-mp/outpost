@@ -337,6 +337,8 @@ func TestFetchSaysThatThisDiskFailed(t *testing.T) {
 	}
 }
 
+func init() { giveUpAfter = time.Second } // a peer that is really gone must not hold a test up
+
 // A half-fetched older file of the same name must not pass its chunks off as the new one's, nor get the peer that
 // sends the right bytes blamed for them.
 func TestFetchStartsAfreshForANewerFile(t *testing.T) {

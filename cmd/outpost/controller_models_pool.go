@@ -578,7 +578,7 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 	}
 	rs := RPCStart{Host: hostOf(hc.addr), Threads: threads, TLS: true, Token: randHex(24)}
 	peer := &RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
-		Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token}
+		Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token, Name: c.nodeLabel(h)}
 	if err := hc.send("rpc.start", rs); err != nil {
 		return "", nil, err
 	}

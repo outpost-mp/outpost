@@ -39,7 +39,7 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 				return errf("disk_full", true, "not enough disk space for %s", f.Path)
 			}
 			u := "/v1/jobs/" + url.PathEscape(jobID) + "/inputs?path=" + url.QueryEscape(f.Path)
-			if err := n.fetchFileWatched(u, p, f.SHA256, f.Bytes, nil, nil); err != nil {
+			if err := n.fetchFileWatched(u, p, f.SHA256, f.Bytes, nil, nil, disconnectGrace); err != nil {
 				return errf("fetch_failed", true, "file %s: %v", f.Path, err)
 			}
 			if f.Extract {

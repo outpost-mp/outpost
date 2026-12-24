@@ -134,7 +134,7 @@ func (c *Controller) Transcribe(ctx context.Context, wav []byte) (text, model st
 	mu := lk.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
-	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
+	if err := c.ensureModelOnNode(ctx, id, m); err != nil {
 		return "", "", err
 	}
 	spec, _ := json.Marshal(TranscribeSpec{Model: m.Name, Audio: base64.StdEncoding.EncodeToString(wav)})

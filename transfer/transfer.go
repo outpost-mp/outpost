@@ -118,7 +118,7 @@ func PinTLS(fp string) *tls.Config {
 		MinVersion:         tls.VersionTLS12,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if len(raw) == 0 || Fingerprint(raw[0]) != want {
-				return errors.New("peer certificate does not match the pinned fingerprint")
+				return refusal{errors.New("peer certificate does not match the pinned fingerprint")}
 			}
 			return nil
 		},
@@ -317,6 +317,7 @@ type fetchState struct {
 	pending  []int
 	inflight int // chunks a worker is fetching right now
 	attempts map[int]int
+	partial  map[int]*partChunk // what a cut connection left of a chunk
 	done     map[int]bool
 	doneSize int64
 	pmu      sync.Mutex // serialises Progress calls so they never go backwards
@@ -542,8 +543,18 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 		go func(pi int) {
 			defer wg.Done()
 			p := s.req.Peers[pi]
-			strikes := 0
-			for ctx.Err() == nil && strikes < 3 {
+			strikes, since := 0, time.Now() // failures in a row, and when data last arrived
+			refused := false                // the last failure was an answer, not silence
+			// The last peer left is asked for giveUpAfter: a cut in the network ends, and there is nobody else.
+			more := func() bool {
+				if strikes < 3 {
+					return true
+				}
+				aliveMu.Lock()
+				defer aliveMu.Unlock()
+				return !refused && alive == 1 && time.Since(since) < giveUpAfter
+			}
+			for ctx.Err() == nil && more() {
 				i, ok, wait := s.next()
 				if wait {
 					select {
@@ -555,20 +566,25 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 				if !ok {
 					return
 				}
-				s.mu.Lock()
-				s.attempts[i]++
-				tries := s.attempts[i]
-				s.mu.Unlock()
-				if tries > 2*len(s.req.Peers)+2 {
-					s.finished(i, true)
-					fail(fmt.Errorf("chunk %d failed too many times", i))
-					return
-				}
+				had := s.partOf(i, p.Name)
 				err := s.getChunk(ctx, clients[pi], p, i)
 				s.finished(i, err != nil)
+				if err == nil || s.partOf(i, p.Name) > had { // slow or often cut, but moving
+					strikes, since = 0, time.Now()
+				}
 				if err == nil {
-					strikes = 0
 					continue
+				}
+				var no refusal
+				if refused = errors.As(err, &no); refused {
+					s.mu.Lock()
+					s.attempts[i]++
+					tries := s.attempts[i]
+					s.mu.Unlock()
+					if tries > 2*len(s.req.Peers)+2 {
+						fail(fmt.Errorf("chunk %d failed too many times: %w", i, err))
+						return
+					}
 				}
 				var de diskError
 				if errors.As(err, &de) { // this machine's disk, not the peer: asking again or elsewhere does not help
@@ -589,7 +605,7 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 				strikes++
 				select {
 				case <-ctx.Done():
-				case <-time.After(time.Duration(strikes) * 500 * time.Millisecond):
+				case <-time.After(time.Duration(min(strikes, 6)) * 500 * time.Millisecond):
 				}
 			}
 			aliveMu.Lock()
@@ -616,6 +632,30 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 
 // stallLimit is how long a peer may send nothing before its chunk is asked for again.
 var stallLimit = time.Minute
+
+// giveUpAfter is how long the last peer may deliver nothing at all before the transfer fails.
+var giveUpAfter = 90 * time.Second
+
+// refusal is an answer other than the data, or from someone else: asking again soon brings the same.
+type refusal struct{ error }
+
+// partChunk is the beginning of a chunk that a cut connection left on the disk. Only the peer that sent it goes on
+// from there, so that a wrong hash can still be blamed on one.
+type partChunk struct {
+	peer string
+	n    int64
+	h    hash.Hash // of those bytes; nil without a hash list
+}
+
+// partOf is how much of chunk i this peer has sent so far.
+func (s *fetchState) partOf(i int, peer string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.partial[i]; p != nil && p.peer == peer {
+		return p.n
+	}
+	return 0
+}
 
 // stallReader pushes the stall timer back whenever bytes arrive.
 type stallReader struct {
@@ -653,8 +693,22 @@ func (l *localWriter) Write(p []byte) (int, error) {
 }
 
 func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int) error {
-	off := int64(i) * s.chunk
-	length := min(s.chunk, s.req.Size-off)
+	s.mu.Lock()
+	part := s.partial[i]
+	if part == nil || part.peer != p.Name {
+		part = &partChunk{peer: p.Name}
+		if s.hashes != nil {
+			part.h = sha256.New()
+		}
+		if s.partial == nil {
+			s.partial = map[int]*partChunk{}
+		}
+		s.partial[i] = part
+	}
+	off := int64(i)*s.chunk + part.n
+	size := min(s.chunk, s.req.Size-int64(i)*s.chunk)
+	length := size - part.n
+	s.mu.Unlock()
 	// A peer that stops sending (suspended, or stuck on its disk) would hold this chunk for ever.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -671,32 +725,35 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("%s returned %s", p.Name, resp.Status)
+		return refusal{fmt.Errorf("%s returned %s", p.Name, resp.Status)}
 	}
-	var h hash.Hash
 	local := &localWriter{w: io.NewOffsetWriter(s.f, off)}
 	var w io.Writer = local
-	if s.hashes != nil {
-		h = sha256.New()
-		w = io.MultiWriter(w, h)
+	if part.h != nil {
+		w = io.MultiWriter(w, part.h)
 	}
 	n, err := io.Copy(w, &stallReader{r: io.LimitReader(resp.Body, length), t: stall})
 	if local.err != nil {
 		return diskError{local.err}
 	}
-	if err != nil {
+	s.mu.Lock()
+	if part.n += n; part.n == size || (err == nil && n != length) {
+		delete(s.partial, i) // whole, or ended early without an error: not to be continued
+	}
+	s.mu.Unlock()
+	if n != length {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		return err
 	}
-	if n != length {
-		return io.ErrUnexpectedEOF
-	}
-	if h != nil && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), s.hashes[i]) {
+	if part.h != nil && !strings.EqualFold(hex.EncodeToString(part.h.Sum(nil)), s.hashes[i]) {
 		return badData{fmt.Sprintf("chunk %d from %s failed its hash", i, p.Name)}
 	}
 	s.mu.Lock()
 	s.done[i] = true
 	s.by[i] = p.Name
-	s.doneSize += length
+	s.doneSize += size
 	done := s.doneSize
 	fmt.Fprintf(s.log, "%d\n", i)
 	s.mu.Unlock()

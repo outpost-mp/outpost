@@ -250,7 +250,7 @@ func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(out, "event: state\ndata: %s\n\n", b)
 			flush()
 		case <-ping.C:
-			fmt.Fprint(out, ": ping\n\n")
+			fmt.Fprint(out, livePing) // not a comment: the page must see that the stream is alive
 			flush()
 		}
 	}
