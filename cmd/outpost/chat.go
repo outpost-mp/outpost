@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1325,7 +1326,10 @@ const chatModelPref = "model:"
 // (when set) only accepts nodes with that model loaded. It gives up after wait.
 func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, wait time.Duration) (string, error) {
 	var want func(string) bool
-	if model != "" {
+	switch {
+	case model != "" && (pref == "" || pref == "auto"):
+		pref = chatModelPref + model
+	case model != "":
 		want = func(id string) bool { return c.chatNodeModel(id) == model }
 	}
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model), wait)
@@ -1363,10 +1367,21 @@ func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
 func (c *Controller) chatNodeModel(id string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.chatNodeModelLocked(id)
+}
+
+func (c *Controller) chatNodeModelLocked(id string) string {
 	if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
 		return hb.LoadedModel
 	}
 	return c.modelComingBackLocked(id, time.Now())
+}
+
+// nodesWithModel keeps the nodes chatNodeModel names model for, asking for the lock once.
+func (c *Controller) nodesWithModel(ids []string, model string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.DeleteFunc(ids, func(id string) bool { return c.chatNodeModelLocked(id) != model })
 }
 
 // chatNodeVision is nodeVision for picking a chat's node: it also counts the model that is loading back.
@@ -1425,32 +1440,57 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 // acquireInLine is acquireNodeWhere for a call that already has its place in the line (fairline.go). It gives up when
 // the line has not moved for wait, or in any case after lineLongest(wait).
 func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
-	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
+	model, byModel := strings.CutPrefix(pref, chatModelPref)
+	also := want // what is left to ask of a node that has the model
+	if byModel {
 		// "model:<name>": any free node that has this model loaded.
 		pref, noneErr = "auto", fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model)
 		inner := want
 		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
 	start, tell, told := time.Now(), linePlaceFrom(ctx), -1
+	const lookEvery = 500 * time.Millisecond
+	var ahead *lineSpot // a call that stands in the way at every node this one could take
+	var lookAgain time.Time
 	for {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
+		// Every heartbeat and every slot that changes hands wakes all waiting calls, and a look goes over every node.
+		// A call behind another one that wants the same nodes has nothing to find until that one is gone, so until
+		// then it looks only now and then, for a node that became ready.
+		if rest := time.Until(lookAgain); ahead != nil && rest > 0 && c.line.stillBehind(spot, ahead) {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-woke:
+			case <-time.After(rest):
+			}
+			continue
+		}
+		looked := time.Now()
 		ready := c.workerNodes()
+		if byModel {
+			ready = c.nodesWithModel(ready, model)
+		}
 		var cands []string
 		for _, id := range ready {
 			if pref != "" && pref != "auto" && id != pref {
 				continue
 			}
-			if want != nil && !want(id) {
+			if also != nil && !also(id) {
 				continue
 			}
 			cands = append(cands, id)
 		}
 		c.line.want(spot, cands)
-		for _, id := range cands {
-			if c.takeSlot(spot, id) {
-				return id, nil
+		if ahead = c.line.behind(spot); ahead == nil {
+			for _, id := range cands {
+				if c.takeSlot(spot, id) {
+					return id, nil
+				}
 			}
 		}
+		// The longer a look takes (many nodes, many calls), the longer until the next one.
+		lookAgain = time.Now().Add(min(max(lookEvery, 50*time.Since(looked)), 10*lookEvery))
 		if n := c.line.place(spot); n != told {
 			told = n
 			tell(n)
@@ -1477,7 +1517,7 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-woke:
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(lookEvery):
 		}
 	}
 }

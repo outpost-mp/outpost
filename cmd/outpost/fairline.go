@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"hash/maphash"
 	"slices"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type lineSpot struct {
 	quick bool            // goes before everything that is not: a search somebody is watching, against indexing
 	at    int64           // arrival, by fairLine.seq
 	wants map[string]bool // the nodes it would take right now
+	mark  uint64          // the same for two calls that want the same nodes, so that comparing them is cheap
+	gone  bool            // it left the line
 	moved time.Time       // when it came, or when a node it wants last went to somebody
 }
 
@@ -54,17 +57,23 @@ func (l *fairLine) enter(uid string, quick bool) *lineSpot {
 func (l *fairLine) leave(s *lineSpot) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	s.gone = true
 	l.in = slices.DeleteFunc(l.in, func(o *lineSpot) bool { return o == s })
 	return len(l.in) > 0
 }
+
+var wantSeed = maphash.MakeSeed()
 
 // want sets the nodes s would take now. A call must not name a free node it then leaves alone: it would keep others off it.
 func (l *fairLine) want(s *lineSpot, ids []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s.wants = make(map[string]bool, len(ids))
+	s.wants, s.mark = make(map[string]bool, len(ids)), 0
 	for _, id := range ids {
-		s.wants[id] = true
+		if !s.wants[id] {
+			s.wants[id] = true
+			s.mark += maphash.String(wantSeed, id) // a sum, so the order does not matter
+		}
 	}
 }
 
@@ -137,6 +146,31 @@ func (l *fairLine) take(s *lineSpot, id string, try func(id string) bool) bool {
 		}
 	}
 	return true
+}
+
+// behind is the nearest call ahead of s that wants the same nodes as s, or nil. While it stands there wanting them, s
+// can get none of them, so s need not look at each node to find that out (stillBehind).
+func (l *fairLine) behind(s *lineSpot) *lineSpot {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var near *lineSpot
+	for _, o := range l.in {
+		if o != s && l.inWayLocked(o, s) && (near == nil || l.aheadLocked(near, o)) {
+			near = o
+		}
+	}
+	return near
+}
+
+// stillBehind says whether o, from behind, still stands in the way of s at every node.
+func (l *fairLine) stillBehind(s, o *lineSpot) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.inWayLocked(o, s)
+}
+
+func (l *fairLine) inWayLocked(o, s *lineSpot) bool {
+	return !o.gone && len(s.wants) > 0 && len(o.wants) == len(s.wants) && o.mark == s.mark && l.aheadLocked(o, s)
 }
 
 func (l *fairLine) movedAt(s *lineSpot) time.Time {
