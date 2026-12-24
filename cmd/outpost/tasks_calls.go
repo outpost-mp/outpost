@@ -477,10 +477,10 @@ func (c *Controller) workerCounts() (int, int) { return len(c.workerNodes()), le
 func (c *Controller) tryReserve(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.reserved[id] >= c.slotsLocked(id) {
+	if c.peekLiveLocked(id).reserved >= c.slotsLocked(id) {
 		return false
 	}
-	c.reserved[id]++
+	c.liveLocked(id).reserved++
 	return true
 }
 
@@ -503,10 +503,10 @@ func (c *Controller) reserveNode(ctx context.Context, uid, id string) error {
 
 func (c *Controller) releaseNode(id string) {
 	c.mu.Lock()
-	if c.reserved[id] <= 1 {
-		delete(c.reserved, id)
+	if c.peekLiveLocked(id).reserved <= 1 {
+		c.peekLiveLocked(id).reserved = 0
 	} else {
-		c.reserved[id]--
+		c.liveLocked(id).reserved--
 	}
 	c.mu.Unlock()
 	c.nodeWake.fire() // a waiting call may take the slot now, not at its next tick

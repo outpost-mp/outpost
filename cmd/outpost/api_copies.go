@@ -123,7 +123,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 	if placementMode(c.settings) != placeAuto || c.copies.loading || now.Before(c.copies.settle) {
 		return nil
 	}
-	if model == "" && (len(c.apiLoads) > 0 || len(c.placing) > 0) {
+	if model == "" && (len(c.apiLoads) > 0 || c.placingAnyLocked()) {
 		return nil // whatever is being loaded can answer it too
 	}
 	size := map[string]int64{}
@@ -138,7 +138,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 		if model != "" && hb.LoadedModel != model {
 			continue
 		}
-		if n.Benching || c.pipelines[id] != nil || c.restartingLocked(id, now) || c.reserved[id] < c.slotsLocked(id) && !c.nodeMakingPicture(id) {
+		if n.Benching || c.pipelines[id] != nil || c.restartingLocked(id, now) || c.peekLiveLocked(id).reserved < c.slotsLocked(id) && !c.nodeMakingPicture(id) {
 			return nil // free, or free again without a copy
 		}
 		size[hb.LoadedModel] = max(size[hb.LoadedModel], c.loadedModelBytesLocked(id))
@@ -225,7 +225,7 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 // for idleness and another node has it too. A node that is loading its model back is not empty. c.mu must be held.
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
 	hb := c.lastHB[id]
-	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.reserved[id] > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
+	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
 		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
 		now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
 		return false

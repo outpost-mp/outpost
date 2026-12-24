@@ -48,7 +48,7 @@ func TestUnloadChecksTheNodeAgainAfterTheCard(t *testing.T) {
 		return c.nodes["n"].LoadPrefs != nil
 	}
 
-	card := answerCardAfter(c, a, func() { c.mu.Lock(); c.reserved["n"] = 1; c.mu.Unlock() })
+	card := answerCardAfter(c, a, func() { c.mu.Lock(); c.liveLocked("n").reserved = 1; c.mu.Unlock() })
 	out, ok := ct.exec(ctx, actUnload, args)
 	if !<-card {
 		t.Fatal("no card")
@@ -58,7 +58,7 @@ func TestUnloadChecksTheNodeAgainAfterTheCard(t *testing.T) {
 	}
 
 	c.mu.Lock()
-	c.reserved["n"] = 0
+	c.liveLocked("n").reserved = 0
 	c.mu.Unlock()
 	card = answerCardAfter(c, a, func() { c.mu.Lock(); c.lastHB["n"].LoadedModel = "other"; c.mu.Unlock() })
 	out, ok = ct.exec(ctx, actUnload, args)
@@ -73,7 +73,7 @@ func TestUnloadChecksTheNodeAgainAfterTheCard(t *testing.T) {
 func TestLoadChecksTheNodeAgainAfterTheCard(t *testing.T) {
 	const id = "qwen2.5-coder-7b-q4km" // from the catalog: a download that replaces m, so a card is shown
 	for name, change := range map[string]func(c *Controller){
-		"working":               func(c *Controller) { c.reserved["n"] = 1 },
+		"working":               func(c *Controller) { c.liveLocked("n").reserved = 1 },
 		"changed while waiting": func(c *Controller) { c.lastHB["n"].LoadedModel = "other" },
 	} {
 		c, a, _ := clusterFixture(t)

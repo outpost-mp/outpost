@@ -202,11 +202,11 @@ func TestLoadAndUnloadNeverTouchTheAnsweringNode(t *testing.T) {
 		t.Fatalf("load: %q %v", out, ok)
 	}
 	ct = c.newClusterTools(a.ID, true, "")
-	c.reserved["n"] = 1
+	c.liveLocked("n").reserved = 1
 	if out, ok := ct.exec(ctx, actUnload, map[string]any{"node": "gpu-box"}); ok || !strings.Contains(out, "working") {
 		t.Fatalf("busy node: %q %v", out, ok)
 	}
-	c.reserved["n"] = 0
+	c.liveLocked("n").reserved = 0
 	if out, ok := ct.exec(ctx, actLoadModel, map[string]any{"model": "no-such", "node": "gpu-box"}); ok || !strings.Contains(out, "library or the catalog") {
 		t.Fatalf("a model that is not in the library must not be fetched: %q %v", out, ok)
 	}

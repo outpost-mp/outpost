@@ -74,7 +74,7 @@ func TestReleaseGuardDetails(t *testing.T) {
 		t.Errorf("while a node copies it: %v", err)
 	}
 	// A copy from other nodes does not need the controller's files.
-	c.peerCopies = map[string][]string{"b": {"a"}}
+	setPeerCopies(c, map[string][]string{"b": {"a"}})
 	if who := c.copyingNodesLocked("m"); len(who) != 0 {
 		t.Errorf("a copy from another node counts: %v", who)
 	}

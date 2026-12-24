@@ -373,7 +373,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		woke := c.nodeWake.wait()
 		blocked := c.line.blocked(spot, id) // before c.mu: the line's lock is never taken under it
 		c.mu.Lock()
-		if c.reserved[id] == 0 && !blocked || time.Now().After(deadline) || ctx.Err() != nil {
+		if c.peekLiveLocked(id).reserved == 0 && !blocked || time.Now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		c.mu.Unlock()
@@ -384,7 +384,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		}
 	}
 	// c.mu is held here.
-	if c.reserved[id] > 0 {
+	if c.peekLiveLocked(id).reserved > 0 {
 		c.mu.Unlock()
 		return errNodeStayedBusy
 	}
@@ -431,7 +431,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 func (c *Controller) unloadForTask(id string) error {
 	for deadline := time.Now().Add(restoreFreeWait); ; time.Sleep(time.Second) {
 		c.mu.Lock()
-		busy := c.reserved[id] > 0
+		busy := c.peekLiveLocked(id).reserved > 0
 		c.mu.Unlock()
 		if !busy {
 			break

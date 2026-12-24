@@ -16,7 +16,7 @@ func linkRig() *Controller {
 		return &NodeRec{ID: id, Hello: &Hello{Features: []string{"link.test"}, Peer: &PeerInfo{Port: 8444, Fingerprint: strings.Repeat("a", 64)}}}
 	}
 	return &Controller{
-		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{},
 		nodes:  map[string]*NodeRec{"a": node("a"), "b": node("b")},
 		lastHB: map[string]*Heartbeat{"a": {}, "b": {}},
 	}

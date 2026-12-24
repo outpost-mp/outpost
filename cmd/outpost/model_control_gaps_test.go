@@ -42,7 +42,8 @@ func tuneFixture(t *testing.T) (*Controller, *loadNode, chan AskAnswer) {
 		h.Models = []ModelInfo{{Name: "m"}}
 		h.Features = append(h.Features, "node.ask", "model.tune")
 	})
-	c.lastHB["a"], c.reserved = &Heartbeat{}, map[string]int{}
+	c.lastHB["a"] = &Heartbeat{}
+	clearReserved(c)
 	answers := make(chan AskAnswer, 1)
 	g.answer["node.ask"] = func(b json.RawMessage) {
 		var q AskRequest
@@ -80,7 +81,7 @@ func tuneEnds(t *testing.T, c *Controller) *tuneRun {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.reserved["a"] != 0 {
+	if c.peekLiveLocked("a").reserved != 0 {
 		t.Error("the node is still held back from other work")
 	}
 	return run
@@ -100,7 +101,7 @@ func TestTuneSavesAProfile(t *testing.T) {
 	c.nodes["a"].LoadPrefs = &ModelLoad{Name: "m", Ctx: 32768}
 	wantReply(t, "start", askNodeRoute(c.handleStartTune, "POST", "a", `{"model":"m"}`), 202, "ok")
 	c.mu.Lock()
-	held, benching := c.reserved["a"], c.nodes["a"].Benching
+	held, benching := c.peekLiveLocked("a").reserved, c.nodes["a"].Benching
 	c.mu.Unlock()
 	if held != exclusive || !benching {
 		t.Errorf("the node is not held: reserved %d, benching %v", held, benching)

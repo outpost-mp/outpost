@@ -2,9 +2,13 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +92,63 @@ func setLastSeen(c *Controller, seen map[string]time.Time) {
 	}
 }
 
+// clearReserved frees every node's slots, as `c.reserved = map...{}` did.
+func clearReserved(c *Controller) {
+	for _, lv := range c.lives {
+		lv.reserved = 0
+	}
+}
+
+// setReserved makes held the only slots taken.
+func setReserved(c *Controller, held map[string]int) {
+	clearReserved(c)
+	for id, n := range held {
+		c.liveLocked(id).reserved = n
+	}
+}
+
+// reservedView is the slots taken by node id.
+func reservedView(c *Controller) map[string]int {
+	out := map[string]int{}
+	for id, lv := range c.lives {
+		if lv.reserved != 0 {
+			out[id] = lv.reserved
+		}
+	}
+	return out
+}
+
+// setPlacing makes loads the only automatic loads under way.
+func setPlacing(c *Controller, loads map[string]*placing) {
+	for _, lv := range c.lives {
+		lv.placing = nil
+	}
+	for id, p := range loads {
+		c.liveLocked(id).placing = p
+	}
+}
+
+// placingCount is how many nodes have an automatic load under way.
+func placingCount(c *Controller) int {
+	n := 0
+	for _, lv := range c.lives {
+		if lv.placing != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// setPeerCopies makes copies the only copies between nodes under way.
+func setPeerCopies(c *Controller, copies map[string][]string) {
+	for _, lv := range c.lives {
+		lv.peerCopies = nil
+	}
+	for id, from := range copies {
+		c.liveLocked(id).peerCopies = from
+	}
+}
+
 // clearCooldowns ends every node's rest after a failed job, as tests do between cases.
 func clearCooldowns(c *Controller) {
 	c.mu.Lock()
@@ -101,8 +162,8 @@ func clearCooldowns(c *Controller) {
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
 	set := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
-	tuple := regexp.MustCompile(`^[^=]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]* = `)         // not the last name on the left of a = with several
-	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\s*$)`) // set through a method, or kept in a variable to set later
+	tuple := regexp.MustCompile(`^[^=]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]* = `)                          // not the last name on the left of a = with several
+	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\.\w+(?:\+\+|--)|\s*$)`) // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
 		t.Fatalf("read %d files (%v); the test is not reading the package", len(files), err)
@@ -116,7 +177,7 @@ func TestNothingIsSetThroughPeek(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if m := set.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "time.Time{}") && !(m[2] == "nil" || strings.HasPrefix(m[2], "nil ")) {
+			if m := set.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "time.Time{}") && !(m[2] == "nil" || strings.HasPrefix(m[2], "nil ")) && !(m[1] == "=" && (m[2] == "0" || strings.HasPrefix(m[2], "0 "))) {
 				t.Errorf("%s:%d sets a fact through peekLiveLocked, which may be an empty record nothing keeps: use liveLocked", f, i+1)
 			}
 			if tuple.MatchString(line) {
@@ -178,5 +239,64 @@ func TestNodeHistFileKeepsItsShape(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dir, "nodehist.json"))
 	if err != nil || string(got) != old {
 		t.Fatalf("written back in another shape (%v):\n got %s\nwant %s", err, got, old)
+	}
+}
+
+// What each of the Controller's maps with a string key is keyed by. A map keyed by node id is a fact about a node
+// and belongs in nodeLive, where removing the node clears it; the ones still listed as "node" here are the node
+// list itself and those not moved yet, and no new one may join them.
+var controllerMapKeys = map[string]string{
+	"nodes": "node", "lives": "node",
+	"conns": "node", "lastHB": "node", // the node link: to move (docs/roadmap/one-record-per-node.md)
+	"pipelines": "node", // a model setup under way: cancelled and waited for through its own helpers
+	"repinAcks": "node", // belongs to one certificate swap, made and dropped with it (controller_tls.go)
+
+	"catShapes": "catalog model", "tokens": "join code", "usedTok": "join code", "loginFails": "sign-in key", "loginBusy": "sign-in key",
+	"jobs": "job", "forgotten": "deleted item", "releases": "platform", "waiters": "job", "models": "model", "runtimes": "llama.cpp variant",
+	"jobBlobs": "job", "tasks": "task", "modelServes": "model", "releasing": "model", "projects": "project", "chats": "chat",
+	"apiLoads": "model", "apiFails": "model", "kvRecs": "chat",
+}
+
+var controllerNodeMapsAllowed = []string{"nodes", "lives", "conns", "lastHB", "pipelines", "repinAcks"}
+
+func TestNoNewMapByNodeOnTheController(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "controller.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		ts, ok := n.(*ast.TypeSpec)
+		if !ok || ts.Name.Name != "Controller" {
+			return true
+		}
+		for _, fld := range ts.Type.(*ast.StructType).Fields.List {
+			m, ok := fld.Type.(*ast.MapType)
+			if !ok {
+				continue
+			}
+			if k, ok := m.Key.(*ast.Ident); !ok || k.Name != "string" {
+				continue
+			}
+			for _, name := range fld.Names {
+				seen[name.Name] = true
+				switch key, listed := controllerMapKeys[name.Name]; {
+				case !listed:
+					t.Errorf("Controller.%s is a new map with a string key: if the key is a node id, make it a field of nodeLive (nodelive.go) instead; if not, say what the key is in controllerMapKeys", name.Name)
+				case key == "node" && !slices.Contains(controllerNodeMapsAllowed, name.Name):
+					t.Errorf("Controller.%s is keyed by node id: make it a field of nodeLive (nodelive.go), so that removing a node clears it", name.Name)
+				}
+			}
+		}
+		return false
+	})
+	if len(seen) < 10 {
+		t.Fatalf("found %d maps on the Controller; the test is not reading the struct", len(seen))
+	}
+	for name := range controllerMapKeys {
+		if !seen[name] {
+			t.Errorf("controllerMapKeys lists %s, which is no longer a map with a string key on the Controller: remove the line", name)
+		}
 	}
 }

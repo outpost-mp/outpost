@@ -754,9 +754,10 @@ func (ct *clusterTools) nodeBlocked(id string) string {
 	if id == ct.node {
 		return "That node is answering this conversation right now, so its model cannot be changed from here."
 	}
-	ct.c.mu.Lock()
-	busy := ct.c.reserved[id] > 0
-	ct.c.mu.Unlock()
+	c := ct.c
+	c.mu.Lock()
+	busy := c.peekLiveLocked(id).reserved > 0
+	c.mu.Unlock()
 	if busy {
 		return "That node is working on a task or another answer right now; try again when it is free."
 	}

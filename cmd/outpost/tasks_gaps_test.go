@@ -138,7 +138,7 @@ func TestAReviewIsSkippedWithoutASecondNode(t *testing.T) {
 // A busy second node is waited for, and Stop ends the wait.
 func TestAReviewWaitsForABusyNode(t *testing.T) {
 	r, _ := reviewRig(t, "<<<OK>>>")
-	r.c.reserved["n2"] = r.c.slotsLocked("n2")
+	r.c.liveLocked("n2").reserved = r.c.slotsLocked("n2")
 	ctx, cancel := context.WithCancel(shortCtx(t))
 	done := make(chan struct{})
 	go func() { r.c.reviewSubtask(ctx, r.task, r.spec, "n1"); close(done) }()
@@ -798,11 +798,11 @@ func TestLoadingForATaskThatCannot(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	}
-	c.reserved["n1"] = 1
+	c.liveLocked("n1").reserved = 1
 	if err := load("n1", "m"); !errors.Is(err, errNodeStayedBusy) {
 		t.Errorf("%v", err)
 	}
-	c.reserved["n1"] = 0
+	c.liveLocked("n1").reserved = 0
 	c.pipelines["n1"] = &pipeline{}
 	if err := load("n1", "m"); !errors.Is(err, errNodeSettingUp) {
 		t.Errorf("%v", err)

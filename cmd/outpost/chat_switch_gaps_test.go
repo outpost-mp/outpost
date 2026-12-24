@@ -187,9 +187,9 @@ func TestWhichNodeSwitches(t *testing.T) {
 		"no heartbeat":   {func(c *Controller) { delete(c.lastHB, "n") }, "busy"},
 		"paused":         {func(c *Controller) { c.lastHB["n"].Paused = true }, "busy"},
 		"being set up":   {func(c *Controller) { c.pipelines["n"] = &pipeline{} }, "busy"},
-		"working":        {func(c *Controller) { c.reserved = map[string]int{"n": 1} }, "busy"},
+		"working":        {func(c *Controller) { setReserved(c, map[string]int{"n": 1}) }, "busy"},
 		"pooled":         {func(c *Controller) { c.nodes["n"].Pool = []string{"x"} }, "busy"},
-		"loading":        {func(c *Controller) { c.placing = map[string]*placing{"n": {}} }, "busy"},
+		"loading":        {func(c *Controller) { setPlacing(c, map[string]*placing{"n": {}}) }, "busy"},
 		"API load":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"m": {node: "n"}} }, "busy"},
 		"just switched":  {func(c *Controller) { c.lastHB["n"].LoadedModel = "x"; c.chatSw.noteSwitch("n") }, "a moment ago"},
 		"not opted in":   {func(c *Controller) { c.nodes["n"].ChatSwitch = bp(false) }, whyNoOptIn},
@@ -380,7 +380,7 @@ func TestSwitchNotes(t *testing.T) {
 		t.Errorf("manual: %q", note)
 	}
 	c = ctl()
-	c.reserved = map[string]int{"n": 1}
+	setReserved(c, map[string]int{"n": 1})
 	if note, _ := say(c, t.Context()); note != "Wanted a coding model; none is loaded and the nodes that allow switching are busy." {
 		t.Errorf("busy: %q", note)
 	}
@@ -397,7 +397,7 @@ func TestSwitchNotes(t *testing.T) {
 	if len(working) != 1 || working[0].State != "working" || !strings.HasPrefix(working[0].Text, "Downloading ") || working[0].Bytes == 0 || !working[0].Download {
 		t.Errorf("shown while loading: %+v", working)
 	}
-	if len(c.placing) != 0 {
+	if placingCount(c) != 0 {
 		t.Error("the node stays claimed after a failed load")
 	}
 	c = ctl()

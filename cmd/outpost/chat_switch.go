@@ -311,7 +311,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			continue
 		}
 		hb := c.lastHB[id]
-		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
+		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
 		if busy {
 			why = "the nodes that allow switching are busy"
 			continue
@@ -775,7 +775,7 @@ type placing struct {
 
 // claimedLocked: an automatic load is under way, or about to start, on this node. c.mu must be held.
 func (c *Controller) claimedLocked(id string) bool {
-	if c.placing[id] != nil {
+	if c.peekLiveLocked(id).placing != nil {
 		return true
 	}
 	for _, l := range c.apiLoads {
@@ -790,19 +790,16 @@ func (c *Controller) claimedLocked(id string) bool {
 func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error {
 	// Claim the node now: its pipeline only starts after any removals and a wait for running calls.
 	c.mu.Lock()
-	if c.placing[plan.Node] != nil {
+	if c.peekLiveLocked(plan.Node).placing != nil {
 		c.mu.Unlock()
 		return errNodeSettingUp
 	}
 	pl := &placing{model: plan.Model, done: make(chan struct{})}
-	if c.placing == nil {
-		c.placing = map[string]*placing{}
-	}
-	c.placing[plan.Node] = pl
+	c.liveLocked(plan.Node).placing = pl
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
-		delete(c.placing, plan.Node)
+		c.peekLiveLocked(plan.Node).placing = nil
 		c.mu.Unlock()
 		close(pl.done)
 	}()

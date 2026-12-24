@@ -11,8 +11,8 @@ import (
 func TestBenchmarkGivingUpFreesTheNode(t *testing.T) {
 	c := &Controller{
 		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n", Benching: true}},
-		lastHB:   map[string]*Heartbeat{"n": {InferenceRdy: true}}, // no model any more
-		reserved: map[string]int{"n": exclusive}, pipelines: map[string]*pipeline{},
+		lastHB: map[string]*Heartbeat{"n": {InferenceRdy: true}}, // no model any more
+		lives:  map[string]*nodeLive{"n": {reserved: exclusive}}, pipelines: map[string]*pipeline{},
 	}
 	func() {
 		defer c.benchDone("n")
@@ -20,8 +20,8 @@ func TestBenchmarkGivingUpFreesTheNode(t *testing.T) {
 	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.nodes["n"].Benching || c.reserved["n"] != 0 {
-		t.Fatalf("node still held: benching=%v reserved=%d", c.nodes["n"].Benching, c.reserved["n"])
+	if c.nodes["n"].Benching || c.peekLiveLocked("n").reserved != 0 {
+		t.Fatalf("node still held: benching=%v reserved=%d", c.nodes["n"].Benching, c.peekLiveLocked("n").reserved)
 	}
 	c.lastHB["n"].LoadedModel = "m"
 	if why := c.benchBlockedLocked("n"); why != "" {
