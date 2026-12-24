@@ -100,7 +100,7 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 // "check" values go through the same rule the Settings page applies (cleanImportedSettingsLocked); "keep" values
 // are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
 var importedSettingFields = map[string]string{
-	"anthropic_key_enc": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
+	"anthropic_key_enc": "keep", "claude_models": "keep", "claude_models_at": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
 	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "own_net": "check", "local_node": "check",
 	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
@@ -130,7 +130,8 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	next.RunCodeDefault = prev.RunCodeDefault // a person's own switch, never taken from a file
 	next.KeepCalls = prev.KeepCalls           // keeping people's prompts is turned on here by hand, never by a file (callcapture.go)
 	next.InstanceName, next.InstanceAccent = cleanInstanceName(next.InstanceName), cleanInstanceAccent(next.InstanceAccent)
-	if _, ok := claudePrices[next.ClaudeModel]; !ok {
+	next.ClaudeModels, next.ClaudeModelsAt = prev.ClaudeModels, prev.ClaudeModelsAt // read with this controller's own key
+	if !next.knowsClaude(next.ClaudeModel) {
 		next.ClaudeModel = prev.ClaudeModel
 	}
 	if next.DefaultCapUSD <= 0 || next.DefaultCapUSD > 1000 {

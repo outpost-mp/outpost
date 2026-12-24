@@ -30,6 +30,9 @@ func TestCloudErrorsNeverRepeatTheKey(t *testing.T) {
 		req := Request{System: "s", User: "u", MaxTokens: 10}
 		_, err := CallClaude(context.Background(), key, "claude-haiku-5-5", req)
 		_, err2 := CallOpenRouter(context.Background(), key, "some/model", req)
+		if _, e := ListClaudeModels(context.Background(), key); e == nil || strings.Contains(e.Error(), key) {
+			t.Errorf("model list %d: %v", status, e)
+		}
 		srv.Close()
 		for name, e := range map[string]error{"Claude": err, "OpenRouter": err2} {
 			if e == nil {

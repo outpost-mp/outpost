@@ -121,7 +121,7 @@ func taskDigest(t *Task, id, title, status string) string {
 func (c *Controller) researchFinishedToChat(chatID, question, saved string) {
 	text := fmt.Sprintf("[From Outpost, not the owner] The research on %q finished. Its report is in the conversation above", question)
 	if saved != "" {
-		text += " and saved in the project's Stash as " + saved
+		text += " and saved in the project's Artifacts as " + saved
 	}
 	text += ".\n\n" + continueAsk
 	c.continueProject(chatID, "Research finished", text, true)
