@@ -102,6 +102,12 @@ func (c *Controller) handleUploadRelease(w http.ResponseWriter, r *http.Request)
 // installRelease moves the binary at src (which must be on the releases
 // volume) into place as the release for its own platform.
 func (c *Controller) installRelease(src, fileName string) (*Release, error) {
+	return c.installReleaseIf(src, fileName, nil)
+}
+
+// installReleaseIf is installRelease that asks still, under c.mu, right before the file takes its place; an error from
+// it leaves the stored release as it was. Everything before that can take seconds on a busy disk.
+func (c *Controller) installReleaseIf(src, fileName string, still func() error) (*Release, error) {
 	platform, version, err := inspectBinary(src)
 	if err != nil {
 		return nil, err
@@ -121,7 +127,13 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	}
 	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
 	c.mu.Lock() // file and record change together: Add node decides by the record and then serves the file
-	if err = os.Rename(src, dst); err == nil {
+	if still != nil {
+		err = still()
+	}
+	if err == nil {
+		err = os.Rename(src, dst)
+	}
+	if err == nil {
 		c.releases[platform] = rel
 	}
 	c.mu.Unlock()

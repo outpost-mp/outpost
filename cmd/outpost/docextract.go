@@ -372,24 +372,53 @@ func (x *xmlWalker) Skip() error {
 }
 
 // xmlText walks an XML part: text inside elements named by isText is kept,
-// elements in breaks end a line, and tab adds a tab.
-func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (string, error) {
+// elements in breaks end a line, and tab adds a tab. A table's row becomes a line with
+// tabs between its cells (rowText).
+func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (text string, err error) {
 	dec := newXMLWalker(bytes.NewReader(data))
 	dec.Strict = false
-	var b strings.Builder
-	depth := 0
-	for b.Len() < maxDocText {
+	var out strings.Builder
+	b, depth := &out, 0
+	type openRow struct {
+		into  *strings.Builder // what the row is written to
+		cells []*strings.Builder
+	}
+	var rows []openRow // the innermost last: a cell may hold a table
+	closeRow := func() {
+		r := rows[len(rows)-1]
+		rows, b = rows[:len(rows)-1], r.into
+		b.WriteString(rowText(r.cells))
+	}
+	defer func() {
+		for len(rows) > 0 { // a damaged file ended inside a table: keep what was read
+			closeRow()
+		}
+		text = out.String()
+	}()
+	for size := 0; size < maxDocText; {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return b.String(), nil // keep what was read
+			return "", nil // keep what was read
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if isText(t.Name) {
 				depth++
+			}
+			switch t.Name.Local {
+			case "tr", "table-row":
+				if len(rows) < maxTableDepth {
+					rows = append(rows, openRow{into: b})
+				}
+			case "tc", "table-cell":
+				if len(rows) > 0 {
+					r := &rows[len(rows)-1]
+					b = &strings.Builder{}
+					r.cells = append(r.cells, b)
+				}
 			}
 			if tab[t.Name.Local] {
 				b.WriteByte('\t')
@@ -403,14 +432,42 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 			}
 			if breaks[t.Name.Local] {
 				b.WriteByte('\n')
+				size++
+			}
+			if (t.Name.Local == "tr" || t.Name.Local == "table-row") && len(rows) > 0 {
+				closeRow()
 			}
 		case xml.CharData:
 			if depth > 0 {
 				b.Write(t)
+				size += len(t)
 			}
 		}
 	}
-	return b.String(), nil
+	return "", nil // the deferred function sets the text
+}
+
+const (
+	maxTableDepth = 8   // tables in tables; deeper ones are read as plain lines
+	maxCellText   = 400 // a longer cell is part of a page's layout and not of a table
+	maxCellLines  = 6
+)
+
+// rowText writes a table's row as one line with tabs between the cells, so that a number stays beside what it is about.
+// Many letters and forms are laid out in a table: a row with a long cell, or a table in a cell, keeps its lines.
+func rowText(cells []*strings.Builder) string {
+	texts, long := make([]string, len(cells)), false
+	for i, c := range cells {
+		texts[i] = strings.Trim(c.String(), "\n")
+		long = long || len(texts[i]) > maxCellText || strings.Count(texts[i], "\n") >= maxCellLines || strings.Contains(texts[i], "\t")
+	}
+	if long {
+		return strings.TrimLeft(strings.Join(texts, "\n")+"\n", "\n")
+	}
+	for i, t := range texts {
+		texts[i] = strings.Join(strings.Fields(t), " ")
+	}
+	return strings.TrimRight(strings.Join(texts, "\t"), "\t") + "\n"
 }
 
 func docxText(data []byte) (string, error) {
@@ -422,7 +479,7 @@ func docxText(data []byte) (string, error) {
 	if err != nil {
 		return "", errors.New("not a Word document (word/document.xml is missing)")
 	}
-	return xmlText(part, func(n xml.Name) bool { return n.Local == "t" }, map[string]bool{"p": true, "tr": true}, map[string]bool{"tab": true, "tc": true})
+	return xmlText(part, func(n xml.Name) bool { return n.Local == "t" }, map[string]bool{"p": true}, map[string]bool{"tab": true})
 }
 
 func odtText(data []byte) (string, error) {

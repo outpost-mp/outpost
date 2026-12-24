@@ -44,7 +44,7 @@ func refreshLauncher(data string) {
 			servicePath:    func() (string, error) { return serviceProgram(data) },
 			setServicePath: func(p string) error { return setServiceProgram(p, data) },
 			prepare:        prepareLauncher,
-			rename:         os.Rename, link: os.Link,
+			rename:         os.Rename,
 		}
 		logLauncherSwap(s.run())
 	})

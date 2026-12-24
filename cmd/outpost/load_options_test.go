@@ -44,7 +44,7 @@ func TestLoadOptionsRecommendation(t *testing.T) {
 				t.Errorf("%s: recommended %s with fit %s coding %v", id, o.Name, o.Fit, o.Coding)
 			}
 			// Runner-ups are shown by "Pick best": only the top pick may be called the biggest or fastest.
-			if o.Rank > 1 && (o.Reason == "" || strings.HasPrefix(o.Reason, "Biggest") || strings.HasPrefix(o.Reason, "Fastest")) {
+			if o.Rank > 1 && (o.Reason == "" || strings.HasPrefix(o.Reason, "Best") || strings.HasPrefix(o.Reason, "Fastest")) {
 				t.Errorf("%s: runner-up %s has reason %q", id, o.Name, o.Reason)
 			}
 			if o.Name == "custom" && o.Rank != 0 {
@@ -65,7 +65,7 @@ func TestLoadOptionsRecommendation(t *testing.T) {
 	for _, o := range opts {
 		groups[o.Name] = o.Group
 	}
-	if groups["custom"] != "library" || groups["gemma-4-26b-a4b-q4km"] != "catalog" || groups["gpt-oss-20b-mxfp4"] != "recommended" {
+	if groups["custom"] != "library" || groups["gemma-4-26b-a4b-q4km"] != "catalog" || groups["qwen3.6-35b-a3b-q4km"] != "recommended" {
 		t.Errorf("groups: %v", groups)
 	}
 }
@@ -74,9 +74,9 @@ func TestLoadOptionsRecommendation(t *testing.T) {
 // mixture-of-experts models read only a few percent of their weights per token.
 func fakeCatalogShapes() map[string]*ModelShape {
 	return map[string]*ModelShape{
-		"qwen3-coder-30b-a3b-q4km": {ActiveFrac: 0.11},
-		"qwen3-coder-next-q4km":    {ActiveFrac: 0.04},
-		"qwen3.6-35b-a3b-q4km":     {ActiveFrac: 0.09},
+		"qwen3-coder-30b-a3b-q4km": {ActiveFrac: 0.08, ExpertBytes: 16 << 30},
+		"qwen3-coder-next-q4km":    {ActiveFrac: 0.04, ExpertBytes: 42 << 30},
+		"qwen3.6-35b-a3b-q4km":     {ActiveFrac: 0.09, ExpertBytes: 18 << 30},
 	}
 }
 

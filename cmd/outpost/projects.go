@@ -545,6 +545,7 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	refreshCopy(filepath.Join(p.dir, "project.json")) // instructions or a git token that were just removed must not stay readable in the previous copy
 	if instrChanged {
 		c.projectEvent(p, "instructions", "Updated project instructions")
 	}
@@ -621,13 +622,15 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	c.deleteProjectNow(p, tasks, archive)
+	writeJSON(w, 200, map[string]any{"ok": true, "tasks": len(tasks), "archive": arch != ""})
+}
+
+// deleteProjectNow removes a project whose tasks have stopped: the tasks, the conversations of everyone in it, its
+// files and, unless they were archived, its searchable files. Deleting an account (user_delete.go) ends here too.
+func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	for _, t := range tasks {
-		t.retire()
-		c.mu.Lock()
-		delete(c.tasks, t.ID)
-		c.mu.Unlock()
-		removeForGood(t.dir)
-		c.spendDeleted(t.ID)
+		c.deleteTaskNow(t)
 	}
 	c.mu.Lock()
 	delete(c.projects, p.ID)
@@ -652,7 +655,6 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 	c.removeProjectChats(p.ID)
 	removeForGood(p.dir)
 	c.spendDeleted("projchat_" + p.ID)
-	writeJSON(w, 200, map[string]any{"ok": true, "tasks": len(tasks), "archive": arch != ""})
 }
 
 // archiveName is a safe folder name for an archived project.

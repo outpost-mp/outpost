@@ -49,8 +49,13 @@ type Resource struct {
 	Error    string    `json:"error,omitempty"`
 	Warning  string    `json:"warning,omitempty"`
 	Added    time.Time `json:"added"`
-	File     string    `json:"file"` // stored name in files/
+	File     string    `json:"file"`          // stored name in files/
+	Cut      int       `json:"cut,omitempty"` // which way of cutting made its passages (stashCutNow)
 }
+
+// stashCutNow goes up when files are cut so differently that indexing them again finds more in them. 2: at headings and
+// table rows, with the file's name and the headings beside each passage. Passages of an older cut still work.
+const stashCutNow = 2
 
 // Stash is a collection of resources and its search index.
 type Stash struct {
@@ -244,6 +249,13 @@ func (s *Stash) loadIndex() {
 	ix := &stashIndex{dim: s.Dim}
 	if b, err := os.ReadFile(filepath.Join(s.dir, "passages.json")); err == nil {
 		_ = json.Unmarshal(b, &ix.ps)
+	}
+	names := map[string]string{}
+	for _, r := range s.Resources {
+		names[r.ID] = r.Name
+	}
+	for i, p := range ix.ps {
+		ix.ps[i].file = names[p.Res]
 	}
 	if vb, err := os.ReadFile(filepath.Join(s.dir, "vectors.bin")); err == nil && s.Dim > 0 && len(vb) == 4*s.Dim*len(ix.ps) {
 		ix.vecs = make([]float32, len(vb)/4)
@@ -451,7 +463,7 @@ func (c *Controller) stashWork(s *Stash) {
 		err := func() (err error) {
 			defer func() { // this runs in a background goroutine: a panic here would stop the whole controller
 				if p := recover(); p != nil {
-					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.Name, p)
+					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.ID, p) // by id: the log outlives a file that is deleted
 					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
 				}
 			}()
@@ -507,7 +519,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	s.mu.RLock()
 	size, overlap := s.cut()
 	s.mu.RUnlock()
-	ps := chunkText(r.ID, text, size, overlap)
+	ps := cutPassages(r.ID, r.Name, text, size, overlap)
 	if len(ps) == 0 {
 		return errors.New("no text found in it (a scan or an image?)")
 	}
@@ -528,7 +540,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		grp := ps[i:min(i+stashEmbedGroup, len(ps))]
 		texts := make([]string, len(grp))
 		for j, p := range grp {
-			texts[j] = p.Text
+			texts[j] = p.searched()
 		}
 		res, err := c.Embed(ctx, "", "document", texts)
 		if err != nil {
@@ -574,7 +586,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	if s.idx.post != nil {
 		s.idx.build() // adds the new ones
 	}
-	r.Passages, r.Done = len(ps), len(ps)
+	r.Passages, r.Done, r.Cut = len(ps), len(ps), stashCutNow
 	return nil
 }
 
@@ -615,7 +627,7 @@ func (c *Controller) stashRemoveResource(s *Stash, id string) bool {
 	return false
 }
 
-// stashReindex retries failed resources and, when the embedding model changed, embeds every passage again.
+// stashReindex retries failed resources, cuts the files again that an older version cut, and, when the embedding model changed, embeds every passage again.
 func (c *Controller) stashReindex(s *Stash) error {
 	cur, err := c.embedModel("")
 	if err != nil {
@@ -629,6 +641,9 @@ func (c *Controller) stashReindex(s *Stash) error {
 	for _, r := range s.Resources {
 		if r.Status == resFailed {
 			r.Status, r.Error = resQueued, ""
+		}
+		if r.Status == resReady && r.Cut < stashCutNow {
+			r.Status = resQueued // its passages stay until the new ones are there
 		}
 	}
 	redo := s.passageCount() > 0 && (s.Model != cur.Name || !s.vectorsOK())
@@ -676,7 +691,7 @@ func (c *Controller) stashReembed(s *Stash) error {
 		grp := ps[i:min(i+stashEmbedGroup, len(ps))]
 		texts := make([]string, len(grp))
 		for j, p := range grp {
-			texts[j] = p.Text
+			texts[j] = p.searched()
 		}
 		res, err := c.Embed(ctx, "", "document", texts)
 		if err != nil {

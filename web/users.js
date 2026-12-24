@@ -29,7 +29,8 @@ function renderUsers() {
       <td><label class="check us-paid" title="May use Claude and OpenRouter, which cost money. Admins always may."><input type="checkbox" data-us="paid" ${u.paid ? 'checked' : ''} ${u.role === 'admin' ? 'disabled' : ''} aria-label="Paid cloud models for ${esc(u.name)}"></label></td>
       <td>${state}</td><td class="sub">${esc(usAgo(u.last_login))}</td>
       <td class="us-act">${self ? '<a class="link-btn" href="#/settings" title="Change your own password under Security">Change password in Settings</a>' : `<button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
-        <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button>`}</td></tr>`;
+        <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button>${u.disabled && u.id !== 'admin' ? `
+        <button class="small danger" data-us="delete" title="Remove the account and everything it owns">Delete…</button>` : ''}`}</td></tr>`;
   }).join('');
   setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Paid cloud models</th><th>Status</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>`);
 }
@@ -79,8 +80,28 @@ document.addEventListener('click', async (e) => {
   } else if (act === 'disable') {
     if (!u.disabled && !await askConfirm(`Disable ${u.name}? They are signed out everywhere and their API tokens are removed. Their chats and projects stay.`, { ok: 'Disable', danger: true })) return;
     usErr(async () => { await post('/api/users/' + u.id, { disabled: !u.disabled }); await loadUsers(); });
+  } else if (act === 'delete') {
+    usErr(async () => {
+      const d = await api('/api/users/' + u.id + '/data');
+      if (!await askConfirm(`Delete ${u.name} and everything they own? ${usOwned(d)} This cannot be undone. Backups made before now still hold it until they are replaced.`, { ok: 'Delete account', danger: true })) return;
+      await api('/api/users/' + u.id, { method: 'DELETE' });
+      toast(`${u.name} deleted`);
+      await loadUsers();
+    });
   }
 });
+
+// usOwned says what goes with an account, from GET /api/users/{id}/data.
+function usOwned(d) {
+  const n = (k, one, many) => (d[k] ? `${d[k]} ${d[k] === 1 ? one : many}` : '');
+  const parts = [n('chats', 'chat', 'chats'), n('tasks', 'task', 'tasks'), n('projects', 'project', 'projects'), n('artifacts', 'Artifacts folder', 'Artifacts folders'),
+    n('memories', 'memory', 'memories'), n('saved_tasks', 'saved task', 'saved tasks'), n('skills', 'skill', 'skills'), n('pictures', 'picture', 'pictures'),
+    n('models_3d', '3D model', '3D models'), n('tokens', 'API token', 'API tokens')].filter(Boolean);
+  let out = parts.length ? `That is ${parts.join(', ')}.` : 'They own nothing yet.';
+  if (d.shared_projects) out += ` ${d.shared_projects === 1 ? 'One project is' : d.shared_projects + ' projects are'} shared with other people: their conversations and tasks in it are deleted too.`;
+  if (d.shared_skills) out += ` ${d.shared_skills === 1 ? 'One skill is' : d.shared_skills + ' skills are'} shared with everyone and will be gone for them.`;
+  return out;
+}
 
 async function loadAudit() {
   try {

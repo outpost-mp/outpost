@@ -141,7 +141,7 @@ func pptxText(data []byte) (string, int, error) {
 		return "", 0, errors.New("the presentation has no slides")
 	}
 	aText := func(n xml.Name) bool { return n.Local == "t" }
-	breaks, tabs := map[string]bool{"p": true}, map[string]bool{"tab": true, "tc": true}
+	breaks, tabs := map[string]bool{"p": true}, map[string]bool{"tab": true}
 	var b strings.Builder
 	for i, s := range slides {
 		if i >= maxSlides || b.Len() > maxDocText || p.unpacked >= p.budget {

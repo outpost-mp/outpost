@@ -75,7 +75,8 @@ type Node struct {
 	copies      copyTurns      // what is being copied to this node (oneCopy)
 	stats       *statSampler
 	updating    bool
-	restarting  bool // updating was set for a plain restart, not an update (only changes what jobs are told)
+	restarting  bool        // updating was set for a plain restart, not an update (only changes what jobs are told)
+	leaving     atomic.Bool // this process is about to be replaced or to end: no server program is started any more (stopServers)
 	args        []string
 	llama       *llamaMgr
 	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
@@ -744,16 +745,13 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			if err := json.Unmarshal(env.Body, &jd); err != nil {
 				continue
 			}
-			go n.runJob(jd)
+			// Made known here, in the order the messages arrive, and only run beside the reader: a cancel that comes
+			// right behind the job must find it (acceptJob).
+			go n.acceptJob(jd)()
 		case "job.cancel":
 			var jc JobCancel
 			if json.Unmarshal(env.Body, &jc) == nil {
-				n.mu.Lock()
-				if c := n.jobs[jc.JobID]; c != nil {
-					c()
-				}
-				n.mu.Unlock()
-				n.dropJobMail(jc.JobID) // nobody waits for it
+				n.cancelJob(jc.JobID)
 			}
 		case "node.settings":
 			var s NodeSettings
@@ -869,20 +867,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				}
 				want := n.llama.beginLoad(ml.Name) // the ticket is taken in arrival order, here, not in the goroutine
 				end := n.opBegin("model.load", ml.Name)
-				go func() {
-					defer end()
-					if !n.llama.loadAt(ml, want) {
-						// Replaced by a newer request, which saves its own state. Tell the controller's waiter,
-						// unless the newer request is a load of this same model: that one reports its own result.
-						if !n.llama.newestLoadIs(ml.Name) {
-							n.opStatus("model.load", ml.Name, "failed", 0, 0, opReplaced)
-						}
-						return
-					}
-					if m, _, _, _ := n.llama.status(); m == ml.Name {
-						n.saveAutoload(&ml)
-					}
-				}()
+				go func() { defer end(); n.loadAsked(ml, want) }()
 			}
 		case "rpc.start":
 			var rs RPCStart
@@ -1348,15 +1333,39 @@ func withinRootResolved(root, p string) bool {
 
 // ---- jobs ----
 
-func (n *Node) runJob(jd JobDispatch) {
-	started := time.Now().UTC()
-	res := JobResult{JobID: jd.JobID, StartedAt: started, Files: []FileEntry{}}
-	private := jd.WorkspaceID == ""
-	wsID := jd.WorkspaceID
-	if private {
-		wsID = "ws_" + jd.JobID
+// cancelJob stops a job the controller no longer wants.
+func (n *Node) cancelJob(id string) {
+	n.mu.Lock()
+	if c := n.jobs[id]; c != nil {
+		c()
 	}
+	n.mu.Unlock()
+	n.dropJobMail(id) // nobody waits for it
+}
 
+// loadAsked runs a load the controller asked for, with the ticket taken when the request arrived.
+func (n *Node) loadAsked(ml ModelLoad, want int) {
+	if !n.llama.loadAt(ml, want) {
+		// Replaced by a newer request, which saves its own state. Tell the controller's waiter,
+		// unless the newer request is a load of this same model: that one reports its own result.
+		// A node that is leaving is no newer load either, though its stop may not have come by yet.
+		if !n.llama.newestLoadIs(ml.Name) || n.leavingErr() != nil {
+			n.opStatus("model.load", ml.Name, "failed", 0, 0, opReplaced)
+		}
+		return
+	}
+	if m, _, _, _ := n.llama.status(); m == ml.Name {
+		n.saveAutoload(&ml)
+	}
+}
+
+func (n *Node) runJob(jd JobDispatch) { n.acceptJob(jd)() }
+
+// acceptJob makes a job known to this node, so that it can be cancelled, and returns the function that runs it.
+// The reader of the connection calls it before it reads the next message, and runs the job beside itself: when
+// the job only became known once its own goroutine ran, a cancel that arrived right behind it found nothing to
+// cancel and was lost, and the job ran to its end for nobody.
+func (n *Node) acceptJob(jd JobDispatch) (run func()) {
 	timeout := time.Duration(jd.TimeoutS) * time.Second
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
@@ -1365,6 +1374,18 @@ func (n *Node) runJob(jd JobDispatch) {
 	n.mu.Lock()
 	n.jobs[jd.JobID] = cancel
 	n.mu.Unlock()
+	return func() { n.runAccepted(ctx, cancel, jd) }
+}
+
+// runAccepted runs a job that acceptJob made known.
+func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd JobDispatch) {
+	started := time.Now().UTC()
+	res := JobResult{JobID: jd.JobID, StartedAt: started, Files: []FileEntry{}}
+	private := jd.WorkspaceID == ""
+	wsID := jd.WorkspaceID
+	if private {
+		wsID = "ws_" + jd.JobID
+	}
 
 	releaseWS := func() {} // set once a command's workspace is held (holdWorkspace)
 	finish := func() {

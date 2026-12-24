@@ -83,7 +83,7 @@ function renderSpending() {
 
   setHTML('sp-top', d.top.length
     ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th class="sp-wide">Planner</th><th class="r sp-wide">Calls</th><th class="r sp-wide">Tokens in / out</th><th class="r">Cost</th></tr></thead><tbody>${
-      d.top.map((t) => `<tr${t.deleted ? '' : ` class="click" data-act="sp-open" data-id="${esc(t.id)}"`}><td>${t.deleted ? esc(t.title || 'Untitled task') : `<button type="button" class="row-btn">${esc(t.title || 'Untitled task')}</button>`}${t.deleted ? ' <span class="sub">(deleted)</span>' : ''}</td><td class="sp-wide">${esc(t.planner)}</td><td class="r sp-wide">${t.calls}</td><td class="r sp-wide">${spendTokens(t.in)} / ${spendTokens(t.out)}</td><td class="r">${usd(t.usd)}</td></tr>`).join('')
+      d.top.map((t) => `<tr${t.deleted ? '' : ` class="click" data-act="sp-open" data-id="${esc(t.id)}"`}><td>${t.deleted ? esc(t.title || 'Deleted task') : `<button type="button" class="row-btn">${esc(t.title || 'Untitled task')}</button>`}${t.deleted && t.title ? ' <span class="sub">(deleted)</span>' : ''}</td><td class="sp-wide">${esc(t.planner)}</td><td class="r sp-wide">${t.calls}</td><td class="r sp-wide">${spendTokens(t.in)} / ${spendTokens(t.out)}</td><td class="r">${usd(t.usd)}</td></tr>`).join('')
     }</tbody></table></div>`
     : '<div class="empty">No task used a cloud planner this month.</div>');
 
