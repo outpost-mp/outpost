@@ -79,6 +79,9 @@ type lockScan struct {
 	self  []string
 	// underLock, when set, is told every statement and expression that runs with a lock held (blockcheck_test.go).
 	underLock func(lf *lockFunc, vt map[string]string, held heldSet, n ast.Node)
+	// everyStmt, when set, is told every statement the walk reaches, with what is held at that point, whether or
+	// not anything is (fieldguard_test.go). It is called before the statement changes what is held.
+	everyStmt func(lf *lockFunc, vt map[string]string, held heldSet, st ast.Stmt)
 	// deferred is the locks the function being walked lets go of in a defer it has already passed.
 	deferred heldSet
 	fields   map[string]string // "Type.field" -> the field's type, or the element type of a map, slice or pointer
@@ -430,6 +433,22 @@ func endsFlow(list []ast.Stmt) bool {
 				return true
 			}
 		}
+	case *ast.SelectStmt:
+		// A select waits until one of its cases runs, so when every case ends the flow, the select does.
+		if len(x.Body.List) == 0 {
+			return false
+		}
+		for _, c := range x.Body.List {
+			cc, ok := c.(*ast.CommClause)
+			if !ok || !endsFlow(cc.Body) {
+				return false
+			}
+			// A break with no label leaves only the select: what follows the select still runs.
+			if b, ok := cc.Body[len(cc.Body)-1].(*ast.BranchStmt); ok && b.Tok == token.BREAK && b.Label == nil {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -476,6 +495,9 @@ func (s *lockScan) branches(lf *lockFunc, vt map[string]string, bodies [][]ast.S
 }
 
 func (s *lockScan) stmt(lf *lockFunc, vt map[string]string, st ast.Stmt, held heldSet) {
+	if s.everyStmt != nil {
+		s.everyStmt(lf, vt, held, st)
+	}
 	switch x := st.(type) {
 	case *ast.BlockStmt:
 		s.walk(lf, vt, x.List, held)
