@@ -349,10 +349,36 @@ func (n *Node) opBegin(op, target string) (end func()) {
 // oneCopy waits until nothing else copies the same thing to this node, and holds it until the returned function is called. A
 // copy outlasts a lost connection, so the controller may ask for one that is still going on; the second then finds the files.
 func (n *Node) oneCopy(what string) (end func()) {
-	v, _ := n.copies.LoadOrStore(what, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	n.copies.mu.Lock()
+	t := n.copies.by[what]
+	if t == nil {
+		if t = new(copyTurn); n.copies.by == nil {
+			n.copies.by = map[string]*copyTurn{}
+		}
+		n.copies.by[what] = t
+	}
+	t.users++
+	n.copies.mu.Unlock()
+	t.mu.Lock()
+	return func() {
+		t.mu.Unlock()
+		n.copies.mu.Lock()
+		defer n.copies.mu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(n.copies.by, what) // every file of every job has a name of its own
+		}
+	}
+}
+
+// copyTurns holds one copyTurn for each thing that is being copied, or waited for, right now.
+type copyTurns struct {
+	mu sync.Mutex
+	by map[string]*copyTurn
+}
+
+type copyTurn struct {
+	mu    sync.Mutex
+	users int // the one copying and those waiting; guarded by copyTurns.mu
 }
 
 func (n *Node) opsUnderWay() []string {

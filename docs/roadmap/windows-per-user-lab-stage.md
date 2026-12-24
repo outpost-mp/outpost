@@ -1,0 +1,19 @@
+---
+title: Lab stage: a per-user Windows install, and a second account kept out
+status: Built (this PR); not yet run on the lab's Windows VM
+size: S
+release: 1.0
+manual: Runs only on the Windows lab runner (stage `install` of .gitea/workflows/lab-windows.yml); the C# part was compiled with Mono and the script parsed with PowerShell 7 on the build machine, neither of which is Windows
+---
+(2026-12-24, owner asked for it.) The per-user install (`install node --no-service`) and its folder lock (`lockUserFolder`, review P2-16) had never run on real Windows. The clean-install lab stage (`testing/lab_install.py`) now does it after its check of the service install, on the PC with that install removed. `check-windows.ps1 -PerUserInstall` makes a throwaway standard account and, as that account with its own profile, runs the release's installer. It checks:
+
+- the installer succeeds without administrator rights, says the folder is locked, and installs no service;
+- the sign-in entry in that account's registry is the expected command;
+- the node runs as that account and connects to the controller;
+- only that account, SYSTEM and Administrators have rules on, or own, anything in the folder;
+- a second standard account cannot create files in the three folders or open `node.json` or `control.json`;
+- Quit stops the node, and it starts and connects again.
+
+Both accounts, their profiles and the extra node are removed, and the original node is put back as before. `OUTPOST_LAB_INSTALL_PERUSER=0` skips it.
+
+Not covered: the tray icon and its menu, and Windows itself running the sign-in entry (the runner has no signed-in desktop; where the tray cannot start the node, the script starts it with the command the tray uses and says so with a SKIP line); a web-UI update of a per-user node; a per-user install by an account that is an administrator; Windows 10 and 11.

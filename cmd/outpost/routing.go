@@ -627,6 +627,10 @@ func (c *Controller) handleGPURecheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
+	if c.tooOld(r.PathValue("id"), sinceRecheck) {
+		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that does not measure its GPU: update it on the Nodes page first"})
+		return
+	}
 	if err := nc.send("gpu.recheck", struct{}{}); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
