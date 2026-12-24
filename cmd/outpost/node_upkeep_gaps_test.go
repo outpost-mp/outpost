@@ -401,8 +401,8 @@ func TestChartEdges(t *testing.T) {
 	c.recordCallSpeed("n", &InferenceOutput{}, time.Now())
 	c.recordCallSpeed("gone", &InferenceOutput{FirstTokenMS: 1500}, time.Now())
 	c.recordCallSpeed("", &InferenceOutput{FirstTokenMS: 1500}, time.Now())
-	if w := c.whyLocked("n"); w.calls != 1 || w.firstToken != 1.5 || len(c.hist) != 1 || time.Since(time.Unix(c.hist["n"].pts[0].T, 0)) > time.Minute {
-		t.Errorf("calls %d, %v s, %d charts", w.calls, w.firstToken, len(c.hist))
+	if w := c.whyLocked("n"); w.calls != 1 || w.firstToken != 1.5 || histCount(c) != 1 || time.Since(time.Unix(c.peekLiveLocked("n").hist.pts[0].T, 0)) > time.Minute {
+		t.Errorf("calls %d, %v s, %d charts", w.calls, w.firstToken, histCount(c))
 	}
 }
 
@@ -457,7 +457,7 @@ func TestReconnectStory(t *testing.T) {
 		if j.Status != "lost" || j.Result == nil || !strings.Contains(j.Result.Error.Message, want) || !j.Result.Error.Retryable {
 			t.Errorf("%s: %s %+v, want %q", id, j.Status, j.Result, want)
 		}
-		_, mail := c.mail["n1"]
+		mail := c.peekLiveLocked("n1").mail != nil
 		c.mu.Unlock()
 		if mail != (h.RunID != "") {
 			t.Errorf("%s: numbered reports kept: %v", id, mail)

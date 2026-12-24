@@ -375,7 +375,7 @@ func TestUploadReadyOnLastChunk(t *testing.T) {
 // A node's "paused" state ends a wait for its download at once, as a final state.
 func TestWaitEndsOnPausedDownload(t *testing.T) {
 	c := chatController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.conns["n"] = &nodeConn{}
 	c.setNodeOp("n", OpStatus{Op: "model.fetch", Target: "m", State: "downloading"})
 	go func() {

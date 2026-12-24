@@ -61,7 +61,7 @@ func TestDigestText(t *testing.T) {
 
 func TestModelFailureNotifiesOnce(t *testing.T) {
 	hook, hits := receiver(t)
-	c := &Controller{dataDir: t.TempDir(), nodeOps: map[string]*nodeOpView{}, nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "gpu-box"}}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "gpu-box"}}}
 	c.settings.Notify = NotifySettings{WebhookURL: hook.URL}
 	st := OpStatus{Op: "model.load", Target: "qwen", State: "failed", Error: "out of memory"}
 	c.setNodeOp("n1", st)

@@ -21,7 +21,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 	variant := hello().Runtime.Variant
 	c := poolTestController(t)
 	c.settings = defaultSettings()
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.lastHB = map[string]*Heartbeat{}
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
@@ -80,7 +80,7 @@ func TestPoolHelperFailureStopsOthers(t *testing.T) {
 	variant := hello().Runtime.Variant
 	c := poolTestController(t)
 	c.settings = defaultSettings()
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.lastHB = map[string]*Heartbeat{}
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}

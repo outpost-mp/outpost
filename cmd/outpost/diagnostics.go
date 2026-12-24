@@ -127,7 +127,7 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 	var nodes []nodeDiag
 	var online []string
 	for id, n := range c.nodes {
-		d := nodeDiag{Name: displayName(n), ID: id, Rec: n, Heartbeat: c.lastHB[id], Update: c.updates[id]}
+		d := nodeDiag{Name: displayName(n), ID: id, Rec: n, Heartbeat: c.lastHB[id], Update: c.peekLiveLocked(id).update}
 		if _, ok := c.conns[id]; ok {
 			d.Online = true
 			online = append(online, id)

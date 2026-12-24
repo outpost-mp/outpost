@@ -330,7 +330,7 @@ func TestNodeButtons(t *testing.T) {
 			t.Errorf("%s: %s, want %q", tc.name, body, tc.want)
 		}
 		time.Sleep(20 * time.Millisecond)
-		if len(sent()) != 0 || len(c.updates) != 0 || restartsAsked(c) != 0 || c.settings.GitHubHoldVersion != "" {
+		if len(sent()) != 0 || len(updatesView(c)) != 0 || restartsAsked(c) != 0 || c.settings.GitHubHoldVersion != "" {
 			t.Errorf("%s: refused, but the node was sent %v and the state changed", tc.name, sent())
 		}
 	}
@@ -338,7 +338,7 @@ func TestNodeButtons(t *testing.T) {
 	// A rolled-back version is not installed again by the automatic updates.
 	c, _ := rig()
 	callNode(c.handleRollbackNode, "n", "")
-	if u := c.updates["n"]; c.settings.GitHubHoldVersion != "1.2.0" || u == nil || u.Version != "1.1.0" || u.State != "sent" {
+	if u := c.peekLiveLocked("n").update; c.settings.GitHubHoldVersion != "1.2.0" || u == nil || u.Version != "1.1.0" || u.State != "sent" {
 		t.Errorf("after a rollback: hold %q, status %+v", c.settings.GitHubHoldVersion, u)
 	}
 	// A restart that could not be sent is not waited for.
@@ -383,7 +383,7 @@ func TestReleaseServedAndPreflight(t *testing.T) {
 
 	sent := recordingNode(t, c, "n")
 	c.nodes["n"].Hello = &Hello{OS: runtime.GOOS, Arch: runtime.GOARCH, AgentVersion: Version, WorkFreeBytes: 299}
-	if err := c.startNodeUpdate("n"); err == nil || !strings.Contains(err.Error(), "free on the node") || len(c.updates) != 0 {
+	if err := c.startNodeUpdate("n"); err == nil || !strings.Contains(err.Error(), "free on the node") || len(updatesView(c)) != 0 {
 		t.Errorf("299 bytes free for a 100 byte release: %v", err)
 	}
 	c.nodes["n"].Hello.WorkFreeBytes = 300

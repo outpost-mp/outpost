@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,51 @@ func clearPoolStale(c *Controller) {
 	}
 }
 
+// clearOps forgets every node's last reported operation, as `c.nodeOps = map...{}` did. It takes no lock, like
+// the assignment it replaces.
+func clearOps(c *Controller) {
+	for _, lv := range c.lives {
+		lv.op = nil
+	}
+}
+
+// setOps makes ops the only reported operations.
+func setOps(c *Controller, ops map[string]*nodeOpView) {
+	clearOps(c)
+	for id, op := range ops {
+		c.liveLocked(id).op = op
+	}
+}
+
+// clearUpdates forgets every node's update status.
+func clearUpdates(c *Controller) {
+	for _, lv := range c.lives {
+		lv.update = nil
+	}
+}
+
+// updatesView is every node's update status by node id.
+func updatesView(c *Controller) map[string]*UpdateStatus {
+	out := map[string]*UpdateStatus{}
+	for id, lv := range c.lives {
+		if lv.update != nil {
+			out[id] = lv.update
+		}
+	}
+	return out
+}
+
+// histCount is how many nodes have charts.
+func histCount(c *Controller) int {
+	n := 0
+	for _, lv := range c.lives {
+		if lv.hist != nil {
+			n++
+		}
+	}
+	return n
+}
+
 // clearCooldowns ends every node's rest after a failed job, as tests do between cases.
 func clearCooldowns(c *Controller) {
 	c.mu.Lock()
@@ -39,7 +85,7 @@ func clearCooldowns(c *Controller) {
 // peekLiveLocked hands out an empty record for a node that has none, and nothing keeps it. So the only thing to
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
-	set := regexp.MustCompile(`peekLiveLocked\([^)]*\)\.\w+ (=|\+=|-=) (.*)`)
+	set := regexp.MustCompile(`peekLiveLocked\([^)]*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
 	kept := regexp.MustCompile(`peekLiveLocked\([^)]*\)(\.setSkew\(|\s*$)`) // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
@@ -54,7 +100,7 @@ func TestNothingIsSetThroughPeek(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if m := set.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "time.Time{}") {
+			if m := set.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "time.Time{}") && !(m[2] == "nil" || strings.HasPrefix(m[2], "nil ")) {
 				t.Errorf("%s:%d sets a fact through peekLiveLocked, which may be an empty record nothing keeps: use liveLocked", f, i+1)
 			}
 			if kept.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
@@ -84,5 +130,33 @@ func TestLiveRecords(t *testing.T) {
 	}
 	if _, ok := c.peekLiveLocked("other").skew(); ok {
 		t.Error("a node that never reported has no known clock")
+	}
+}
+
+// A nodehist.json in the shape the last stable version (1.5.16) writes is read into the nodes' records, and what
+// is written back has the same shape, so an older data folder loads and a rollback reads what this version saved.
+// The record a node's charts live in is not part of the file.
+func TestNodeHistFileKeepsItsShape(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Unix()
+	point := func(cpu int) string {
+		return fmt.Sprintf(`[{"t":%d,"cpu":%d,"ram":0,"gpu":-1,"vram":-1,"temp":-1,"tps":-1,"ft":-1,"pp":-1,"n":[1,1,0,0,0,0,0]}]`, now, cpu)
+	}
+	old := `{"daily":{"a":` + point(33) + `,"b":` + point(66) + `},"nodes":{"a":` + point(33) + `,"b":` + point(66) + `}}`
+	if err := os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}, "b": {ID: "b"}}}
+	c.loadHist()
+	c.mu.Lock()
+	a, b := c.peekLiveLocked("a").hist, c.peekLiveLocked("b").hist
+	c.mu.Unlock()
+	if a == nil || b == nil || len(a.coarse) != 1 || a.coarse[0].CPU != 33 || len(b.daily) != 1 || b.daily[0].CPU != 66 {
+		t.Fatalf("loaded a %+v, b %+v", a, b)
+	}
+	c.saveHist()
+	got, err := os.ReadFile(filepath.Join(dir, "nodehist.json"))
+	if err != nil || string(got) != old {
+		t.Fatalf("written back in another shape (%v):\n got %s\nwant %s", err, got, old)
 	}
 }

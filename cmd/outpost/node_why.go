@@ -56,13 +56,10 @@ type nodeDrop struct {
 }
 
 func (c *Controller) whyLocked(id string) *nodeWhy {
-	if c.why == nil {
-		c.why = map[string]*nodeWhy{}
-	}
-	w := c.why[id]
+	w := c.peekLiveLocked(id).why
 	if w == nil {
 		w = &nodeWhy{drops: map[string]uint64{}, jobs: map[[2]string]uint64{}}
-		c.why[id] = w
+		c.liveLocked(id).why = w
 	}
 	return w
 }

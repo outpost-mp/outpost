@@ -32,7 +32,7 @@ func gapPool(t *testing.T) *Controller {
 	c.settings = defaultSettings()
 	on := true
 	c.settings.PoolingEnabled = &on
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.lastHB = map[string]*Heartbeat{}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	for _, id := range []string{"a", "b", "d"} {
@@ -144,8 +144,8 @@ func TestPoolKeeperSaysOnceThatAMemberIsTooOld(t *testing.T) {
 		t.Fatalf("said %q, last try %v", said(), last["a"])
 	}
 	c.mu.Lock()
-	delete(c.nodeOps, "a")
-	delete(c.opFinal, "a")
+	c.peekLiveLocked("a").op = nil
+	c.peekLiveLocked("a").opFinal = nil
 	c.mu.Unlock()
 	c.poolKeeperPass(last, warned)
 	if said() != "" {
@@ -659,7 +659,7 @@ func TestPickPeersOrderAndLimits(t *testing.T) {
 // After a failed copy the token is taken back from the sources, and one that sent bad data is not used again.
 func TestCopyFromPeersCleansUp(t *testing.T) {
 	c := poolTestController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	for _, id := range []string{"a", "s"} {
 		c.nodes[id] = peerNode("m")
 		c.nodes[id].ID = id

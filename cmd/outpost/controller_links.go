@@ -63,7 +63,7 @@ func (c *Controller) linkBlockedLocked(id string) string {
 	case len(n.Pool) > 0 || c.lendingToLocked(id) != "" || c.pipelines[id] != nil:
 		return "busy with a pooled model"
 	}
-	if o := c.nodeOps[id]; o != nil && time.Since(o.Updated) < 10*time.Minute && (o.Op == "model.push" || o.Op == "model.fetch" || o.Op == "rpc") && !finalOpState(o.State) {
+	if o := c.peekLiveLocked(id).op; o != nil && time.Since(o.Updated) < 10*time.Minute && (o.Op == "model.push" || o.Op == "model.fetch" || o.Op == "rpc") && !finalOpState(o.State) {
 		return "copying or lending a model"
 	}
 	return ""

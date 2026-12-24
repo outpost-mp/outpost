@@ -43,7 +43,11 @@ func (c *Controller) serveEnd(name string) {
 // c.mu must be held.
 func (c *Controller) copyingNodesLocked(name string) []string {
 	var out []string
-	for id, op := range c.nodeOps {
+	for id, lv := range c.lives {
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		if op == nil || op.Target != name || time.Since(op.Updated) > opStale {
 			continue
 		}

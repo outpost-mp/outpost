@@ -154,7 +154,7 @@ func TestClusterCheckOfflineAndVersion(t *testing.T) {
 func TestDiagnosticsZip(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha"}}, conns: map[string]*nodeConn{},
 		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{}, models: map[string]*ModelRec{}, tasks: map[string]*Task{},
-		updates: map[string]*UpdateStatus{}}
+	}
 	c.settings.AnthropicKeyEnc = "sekrit-value"
 	c.tasks["t1"] = &Task{ID: "t1", Title: "demo", Prompt: "private prompt text", Status: "done", Created: time.Now(),
 		Events: []TaskEvent{{Time: time.Now(), Level: "info", Text: "planned"}}}
@@ -210,7 +210,7 @@ func TestToolVersionLine(t *testing.T) {
 func TestDiagnosticsZipBesideChanges(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha", Hello: &Hello{AgentVersion: "1.0.0"}}},
 		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
-		models: map[string]*ModelRec{"m": {Name: "m"}}, tasks: map[string]*Task{}, updates: map[string]*UpdateStatus{}}
+		models: map[string]*ModelRec{"m": {Name: "m"}}, tasks: map[string]*Task{}}
 	c.settings.Notify.Events = map[string]bool{"question": true}
 	stop := make(chan struct{})
 	done := make(chan struct{})

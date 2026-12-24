@@ -371,7 +371,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return
 		}
 		c.mu.Lock()
-		st := c.nodeOps[id]
+		st := c.peekLiveLocked(id).op
 		stuck := st != nil && (st.Op == "runtime.sd" || st.Op == "model.fetch") && st.State != "failed" && st.State != "done" && st.State != "ready"
 		if stuck {
 			op := st.OpStatus

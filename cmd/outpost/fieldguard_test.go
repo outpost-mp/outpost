@@ -69,14 +69,14 @@ var controllerFieldGuard = map[string]string{
 
 	// c.mu.
 	"catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
-	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "conns": gMu, "lastHB": gMu, "energy": gMu, "hist": gMu,
+	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "conns": gMu, "lastHB": gMu, "energy": gMu,
 	"lastSeen": gMu, "tokens": gMu, "usedTok": gMu, "sessions": gMu, "sessMeta": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
-	"updates": gMu, "settings": gMu, "settingsSaved": gMu, "waiters": gMu, "models": gMu, "runtimes": gMu,
-	"nodeOps": gMu, "tunes": gMu, "opFinal": gMu, "pipelines": gMu, "jobBlobs": gMu, "peerCopies": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
+	"settings": gMu, "settingsSaved": gMu, "waiters": gMu, "models": gMu, "runtimes": gMu,
+	"pipelines": gMu, "jobBlobs": gMu, "peerCopies": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
 	"restartHold": gMu, "modelServes": gMu, "releasing": gMu, "projects": gMu, "apiLoads": gMu,
-	"apiFails": gMu, "placing": gMu, "reserved": gMu, "mail": gMu, "why": gMu, "templates": gMu, "nodesDue": gMu,
+	"apiFails": gMu, "placing": gMu, "reserved": gMu, "templates": gMu, "nodesDue": gMu,
 	"claudeModelsTry": gMu,
 
 	// Other locks of the Controller.

@@ -61,7 +61,9 @@ func TestControllerUnderManyNodes(t *testing.T) {
 func perfController(t *testing.T) *Controller {
 	c := authTestController(t)
 	c.nodes, c.conns, c.lastHB, c.lastSeen = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]*Heartbeat{}, map[string]time.Time{}
-	c.jobs, c.updates, c.nodeOps = map[string]*JobRec{}, map[string]*UpdateStatus{}, map[string]*nodeOpView{}
+	c.jobs = map[string]*JobRec{}
+	clearUpdates(c)
+	clearOps(c)
 	c.pipelines, c.reserved = map[string]*pipeline{}, map[string]int{}
 	c.usedTok, c.tokens = map[string]usedToken{}, map[string]time.Time{}
 	c.resumeWake = make(chan struct{}, 1)

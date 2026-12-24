@@ -72,7 +72,7 @@ func TestNodeEventsSavedAndForgotten(t *testing.T) {
 
 func TestOpStatusRecordsLoadAndFailure(t *testing.T) {
 	c := eventsController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.mu.Lock()
 	c.recordNodeOpLocked("a", OpStatus{Op: "model.load", Target: "m1", State: "failed", Error: "out of memory"})
 	c.recordNodeOpLocked("a", OpStatus{Op: "model.load", Target: "m1", State: "failed", Error: "out of memory"}) // repeat: one event
