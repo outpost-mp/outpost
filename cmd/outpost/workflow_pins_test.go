@@ -345,3 +345,29 @@ func TestDependabotTargetsDev(t *testing.T) {
 		}
 	}
 }
+
+// SC-2: a job that builds or runs somebody else's code (llama.cpp) can only read this repository, and no step of it
+// holds the token: a program left running by one step can read the next one's environment.
+func TestLlamaCompatBuildCannotWrite(t *testing.T) {
+	text, ok := workflowTexts(t, ".github/workflows")["llama-compat.yml"]
+	if !ok {
+		t.Skip("no workflows next to the tests")
+	}
+	names, blocks := workflowJobs(text)
+	found := 0
+	for i, j := range blocks {
+		if !strings.Contains(j, "git clone") && !strings.Contains(j, "cmake --build") && !strings.Contains(j, "llama-server --version") {
+			continue
+		}
+		found++
+		if !regexp.MustCompile(`(?m)^    permissions:\n      contents: read\n    [a-z]`).MatchString(j) {
+			t.Errorf("job %s runs llama.cpp's code without `permissions: contents: read` only", names[i])
+		}
+		if strings.Contains(j, "github.token") || strings.Contains(j, "GITHUB_TOKEN") || strings.Contains(j, "secrets.") {
+			t.Errorf("job %s runs llama.cpp's code and is given a token", names[i])
+		}
+	}
+	if found != 1 {
+		t.Errorf("%d jobs build llama.cpp, expected 1", found)
+	}
+}
