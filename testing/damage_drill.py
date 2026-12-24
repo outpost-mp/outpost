@@ -48,7 +48,7 @@ STUB = A.port + 90
 # Files that may stop the start, because going on without them would let the wrong person in or lock every node out.
 MAY_REFUSE = {"users.json", "secret.key", "tls.crt", "tls.key"}
 # Files whose loss needs no notice: what is fetched or measured again, and a person's own files in a project (it lists what is in the folder).
-CACHES = re.compile(r"^(starts|clock|state-schema|model_use|node_events|health|nodehist|energy|scorecard|local-usage|catalog_shapes|llama_settled|placement_log|verify|kvkeys)\b"
+CACHES = re.compile(r"^(starts|clock|state-schema|model_use|node_events|health|nodehist|energy|scorecard|local-usage|catalog_shapes|llama_settled|placement_log|verify|kvkeys|where)\b"
                     r"|^runtime/|^releases/|\.vec$|^audit\.log|^projects/[^/]+/artifacts/|/result\.zip$|\.outpost-|^sessions\.json$|^admin\.json$")
 
 

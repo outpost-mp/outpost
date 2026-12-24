@@ -463,7 +463,7 @@ func (n *Node) handleControlJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "paste a join code from the controller's Add node dialog"})
 		return
 	}
-	cfg, err := doJoin(req.Token, strings.TrimSpace(req.Name))
+	cfg, err := doJoin(req.Token, strings.TrimSpace(req.Name), joinedBeforeIn(n.dataDir))
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -478,9 +478,11 @@ func (n *Node) handleControlJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("joined %s as %s from the tray icon; restarting on the new config", cfg.Controller, cfg.NodeID)
-	// The new controller decides what to load and lend.
-	n.saveAutoload(nil)
-	n.rpc.stop(true)
+	if cfg.NodeID != n.config().NodeID { // the same controller at a new address keeps what this node loads and lends
+		// The new controller decides what to load and lend.
+		n.saveAutoload(nil)
+		n.rpc.stop(true)
+	}
 	writeJSON(w, 200, map[string]string{"controller": cfg.Controller, "node_id": cfg.NodeID})
 	go func() {
 		time.Sleep(500 * time.Millisecond)
@@ -543,9 +545,13 @@ func runRepin(args []string) error {
 	fsf := flag.NewFlagSet("repin", flag.ExitOnError)
 	fp := fsf.String("fingerprint", "", "SHA-256 fingerprint shown in the controller's Settings")
 	data := fsf.String("data", defaultDataDir("node"), "the node's data directory")
+	ctl := fsf.String("controller", "", "the controller's new address, like https://192.0.2.10:8443 (the node keeps its identity)")
 	_ = fsf.Parse(args)
 	f := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(*fp), ":", ""))
-	if len(f) != 64 {
+	if *fp == "" && *ctl == "" {
+		return errors.New("usage: outpost repin --fingerprint SHA256 (the controller's certificate was replaced) and/or --controller https://HOST:PORT (its address changed)")
+	}
+	if *fp != "" && len(f) != 64 {
 		return errors.New("--fingerprint must be the 64-character SHA-256 fingerprint")
 	}
 	p := filepath.Join(*data, "node.json")
@@ -556,10 +562,32 @@ func runRepin(args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg.Fingerprint = f
+	if f != "" {
+		cfg.Fingerprint = f
+	}
+	if *ctl != "" {
+		if err := repinController(&cfg, *ctl); err != nil {
+			return err
+		}
+	}
+	// The check above can take seconds, and a running node saves a new fingerprint from the controller by itself:
+	// only what was asked for is changed in what the file says now.
+	if now, _, err := readNodeConfig(p); err == nil && now.NodeID == cfg.NodeID {
+		if f == "" {
+			cfg.Fingerprint = now.Fingerprint
+		}
+		if *ctl == "" {
+			cfg.Controller = now.Controller
+		}
+	}
 	if err := writeNodeConfig(p, cfg); err != nil {
 		return err
 	}
-	fmt.Println("Now trusting", f, "- the node picks it up on its next connection attempt.")
+	if f != "" {
+		fmt.Println("Now trusting", f, "- the node picks it up on its next connection attempt.")
+	}
+	if *ctl != "" {
+		fmt.Println("The controller answered at", cfg.Controller, "with the certificate this node trusts. The node connects there on its next attempt, as the node it was.")
+	}
 	return nil
 }

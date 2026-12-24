@@ -47,6 +47,8 @@ Run in the foreground:
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
                                         (node: trust the controller's new TLS certificate)
+  outpost repin --controller https://HOST:PORT [--data DIR]
+                                        (node: the controller has a new address; the node stays the node it was)
   outpost licenses                      (show the AGPL-3.0 license, source link and third-party notices)
   outpost hwinfo                        (show the CPU, RAM and GPUs this machine reports)
   outpost engine attach --url http://127.0.0.1:8000 [--key-file FILE] [--label NAME] | detach | status

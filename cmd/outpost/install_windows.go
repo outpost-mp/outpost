@@ -41,7 +41,7 @@ func installNodeWindows(args []string) error {
 	}
 	cfgPath := filepath.Join(*data, "node.json")
 	if *join != "" {
-		cfg, err := doJoin(*join, *name)
+		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
 			return err
 		}

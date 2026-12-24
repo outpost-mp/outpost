@@ -177,6 +177,7 @@ type Controller struct {
 	catShapesKick chan struct{}          // tells catalogShapeLoop that the catalog changed
 	catShapes     map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
 	advertise     string
+	advertiseAuto bool          // no --advertise was given: the address is this machine's first one (controller_move.go)
 	listen        string        // address the controller listens on (the built-in node connects to it)
 	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
 	fingerprint   string
@@ -242,6 +243,7 @@ type Controller struct {
 	peerBad       map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
 	peerCopies    map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
+	move          moveState                // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks          askWaiters               // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck             // the last Check cluster run (clustercheck.go)
@@ -396,6 +398,7 @@ func runController(args []string) error {
 	c.advertise = *advertise
 	c.listen = *listen
 	if c.advertise == "" {
+		c.advertiseAuto = true
 		_, port, _ := net.SplitHostPort(*listen)
 		host := "127.0.0.1"
 		if ips := localIPs(); len(ips) > 0 {
@@ -406,6 +409,7 @@ func runController(args []string) error {
 	if err := c.loadNodes(); err != nil {
 		return err
 	}
+	c.noteMoves() // controller_move.go
 	c.migratePooling()
 	c.loadHist()
 	c.loadEnergy()

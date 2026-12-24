@@ -329,6 +329,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"pooling_enabled":       c.poolingOnLocked(),
 		"github_updates":        c.ghViewLocked(),
 		"recovered":             c.recoveredList(),
+		"notices":               c.moveNotesLocked(),
 		"disk_warning":          disk.warning,
 		"clock_warning":         clockWarning,
 		"rollout":               c.rollout,
