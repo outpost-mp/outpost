@@ -35,7 +35,7 @@ func uptimes() (proc, machine int64) {
 
 // oomKills is how many programs the kernel has killed for lack of memory since the machine started. Linux only
 // (0 elsewhere). In a container it is the host's count. A user-space killer such as systemd-oomd is not in it.
-func oomKills() uint64 {
+var oomKills = func() uint64 {
 	if runtime.GOOS != "linux" {
 		return 0
 	}
@@ -54,6 +54,15 @@ func parseOOMKills(vmstat string) uint64 {
 		}
 	}
 	return 0
+}
+
+// noRAMText is what became of a model server that the kernel ended for lack of memory.
+const noRAMText = "the machine ran out of memory and its system killed the model server: load a smaller model, or this one with a smaller context"
+
+// killedForMemory says whether a program that ended with err was killed because the machine ran out of memory:
+// it was killed from outside and the kernel's count went up since before (its oomKills at the start).
+func killedForMemory(err error, before uint64) bool {
+	return err != nil && strings.Contains(err.Error(), "signal: killed") && oomKills() > before
 }
 
 // noteCrash counts a model server that ended without being asked to. Call it without n.mu held.

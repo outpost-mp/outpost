@@ -335,6 +335,7 @@ func runController(args []string) error {
 		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
 		os.Exit(quitCode())
 	}
+	limitControllerMemory()
 	writeStateMark(c.dataDir)
 	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age
 	migrateControllerUnit(c.dataDir)   // an install from before the confined unit gets it now (install_migrate.go)

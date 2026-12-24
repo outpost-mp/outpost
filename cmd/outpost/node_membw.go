@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,16 +43,28 @@ func startMemBandwidth(ramBytes uint64, done func()) {
 	})
 }
 
+// memBWSize is how much memory the measurement reads: far more than a machine of this size has as cache, and little
+// enough that it cannot push a small one out of memory (a sixteenth of the RAM, 512 MB at most). 0 means too small to measure.
+func memBWSize(ramBytes uint64) int64 {
+	size := int64(512 << 20)
+	if ramBytes > 0 {
+		size = min(size, int64(ramBytes/16))
+	}
+	if size < 24<<20 {
+		return 0
+	}
+	return size
+}
+
 // measureMemBandwidth reads a buffer much bigger than any cache from all CPU
 // threads at once and returns the best rate in GB/s, or 0 if it could not run.
 func measureMemBandwidth(ramBytes uint64) float64 {
-	size := int64(512 << 20)
-	if ramBytes > 0 && int64(ramBytes)/6 < size {
-		size = int64(ramBytes) / 6
-	}
-	if size < 64<<20 {
+	size := memBWSize(ramBytes)
+	if size == 0 {
 		return 0
 	}
+	// Go would keep the buffer for minutes (537 MB on an idle node), just when the node loads its model again.
+	defer debug.FreeOSMemory()
 	workers := runtime.NumCPU()
 	if workers > 64 {
 		workers = 64
@@ -96,5 +109,6 @@ func measureMemBandwidth(ramBytes uint64) float64 {
 		}
 	}
 	runtime.KeepAlive(buf)
+	buf = nil
 	return best
 }

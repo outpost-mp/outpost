@@ -1,6 +1,9 @@
 package main
 
 import (
+	"io"
+	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -113,6 +116,17 @@ func TestSpecVerdicts(t *testing.T) {
 	}
 	if n.savedSpecVerdict(key2, "b200") != nil {
 		t.Fatal("a failed try is repeated on a newer build")
+	}
+	n.noteSpecTooSlow(io.EOF, key2+"y", "m3", specTypeNgram, "b100")
+	if n.savedSpecVerdict(key2+"y", "b100") != nil {
+		t.Fatal("a check that broke off for another reason is tried again")
+	}
+	n.noteSpecTooSlow(&url.Error{Op: "Post", Err: os.ErrDeadlineExceeded}, key2, "m2", specTypeMTP, "b100")
+	if v := n.savedSpecVerdict(key2, "b100"); v == nil || v.Keep || v.Note != specTooSlow {
+		t.Fatalf("a node too slow for the check waits for it on every load: %+v", v)
+	}
+	if n.savedSpecVerdict(key2, "b200") != nil {
+		t.Fatal("a newer build may be faster")
 	}
 	if got := n.specChecks(); len(got) != 2 || got[0].Model != "m" || !got[0].Keep {
 		t.Fatalf("%+v", got)

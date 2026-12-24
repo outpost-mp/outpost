@@ -234,6 +234,12 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 that it goes on answering, refuses or keeps what it cannot save, and has lost nothing after space is freed and it is killed;
 about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/disk_full.py /tmp/outpost`.
 
+## A very small machine
+`testing/small_machine.py` (by hand, Linux, as root, about 5 seconds) runs a controller in a control group with 64 MB of memory and does
+what costs memory: page loads, chats, five uploads of an Outpost program, a backup. The kernel must not end it.
+`go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/small_machine.py /tmp/outpost`; it also takes a size in MB and a
+data folder made with `OUTPOST_YEARS_DIR` (`OUTPOST_YEARS_PART=5` makes a fifth, about one year).
+
 ## Wrong and jumping clocks
 `testing/clock_drill.py` (by hand, linux/amd64, about 2 minutes) runs controllers and nodes whose date moves while they run: nodes
 years off, a controller that starts in 2020 or is three years ahead for a moment, and machines that sleep. It checks that nodes stay
