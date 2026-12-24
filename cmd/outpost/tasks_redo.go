@@ -103,7 +103,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 	}
 	sid := r.PathValue("sid")
 	t.mu.Lock()
-	status, planner, orModel := t.Status, t.Planner, t.ORModel
+	status, planner, orModel, owner := t.Status, t.Planner, t.ORModel, t.Owner
 	ok := t.Plan != nil && t.Approved != nil
 	var spec *PlanSubtask
 	if ok {
@@ -124,6 +124,10 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 		return
 	case spec.Kind == "investigate":
 		writeJSON(w, 409, map[string]string{"error": "investigate steps cannot be redone on their own"})
+		return
+	}
+	if req.Node == "planner" && isCloudPlanner(planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
+		writeJSON(w, 403, map[string]string{"error": msgNoPaid})
 		return
 	}
 	if err := c.checkPlanner(planner, orModel); err != nil && req.Node == "planner" {

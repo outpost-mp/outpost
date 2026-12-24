@@ -97,14 +97,15 @@ func (c *Controller) statePartsAfter(u *User, before *stateParts) *stateParts {
 	p.lists["projects"], _ = json.Marshal(c.projectList(u.ID))
 	p.lists["groups"], _ = json.Marshal(c.groupList(u.ID))
 	p.lists["chats"], _ = json.Marshal(c.chatSummaries(u.ID))
-	p.notifyLast = c.notifySeq()
+	p.notifyLast = c.notifySeq(u.ID)
 	return p
 }
 
-func (c *Controller) notifySeq() int {
+// notifySeq is the newest browser notification for this person.
+func (c *Controller) notifySeq(user string) int {
 	c.nt.mu.Lock()
 	defer c.nt.mu.Unlock()
-	return c.nt.seq
+	return c.nt.lastForLocked(user)
 }
 
 // statePieces is stateJSON in pieces: the nodes one by one, and everything else by its key.
@@ -288,7 +289,7 @@ func (h *stateHub) closeAll() {
 func (h *stateHub) run(c *Controller, every time.Duration) {
 	for {
 		time.Sleep(every)
-		now, seq := time.Now(), c.notifySeq()
+		now, seq := time.Now(), map[string]int{} // seq: each person's newest notification
 		h.mu.Lock()
 		if len(h.subs) == 0 {
 			h.on, h.last = false, nil
@@ -298,7 +299,10 @@ func (h *stateHub) run(c *Controller, every time.Duration) {
 		users, before := map[string]*User{}, map[string]*stateParts{} // users: everyone with a tab; before: those for whom it is time
 		for _, s := range h.subs {
 			id := s.user.ID
-			if users[id] = s.user; s.due(now, seq) {
+			if users[id] == nil {
+				seq[id] = c.notifySeq(id)
+			}
+			if users[id] = s.user; s.due(now, seq[id]) {
 				before[id] = h.last[id]
 			}
 		}
@@ -329,7 +333,7 @@ func (h *stateHub) run(c *Controller, every time.Duration) {
 				continue
 			}
 			p := parts[s.user.ID]
-			if p == nil || !s.due(now, seq) {
+			if p == nil || !s.due(now, seq[s.user.ID]) {
 				continue
 			}
 			if p.equal(s.sent) {
@@ -383,6 +387,9 @@ func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(out, "event: state\ndata: %s\n\n", b)
 			flush()
 		case <-ping.C:
+			if !c.streamStillOK(r, "", "") { // signed out, token deleted or account switched off since it opened
+				return
+			}
 			fmt.Fprint(out, livePing) // not a comment: the page must see that the stream is alive
 			flush()
 		}

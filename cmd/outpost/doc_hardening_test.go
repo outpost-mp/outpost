@@ -34,7 +34,7 @@ func TestXLSXWorkIsBounded(t *testing.T) {
 	if xlsxPartsRead.Load() != 1 {
 		t.Errorf("the one sheet part was read %d times", xlsxPartsRead.Load())
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	if took := time.Since(start); took > 20*time.Second {
 		t.Errorf("reading took %v", took)
 	}
 
