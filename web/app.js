@@ -394,6 +394,7 @@ async function loadMe() {
   try { if (typeof chatButtons === 'function' && chatVisible() && !chatCur) chatButtons(); } catch (e) { /* the chat page is not drawn yet */ }
   $('nav-users').classList.toggle('hidden', me.role !== 'admin');
   renderAccount();
+  if (page === 'settings' && me.role === 'admin') { cnLoadAdmin(); ssLoad(); haLoad(); } // opened at Settings: only now is it known that these lists may be asked for
   document.body.classList.toggle('is-user', me.role !== 'admin');
   if (me.role !== 'admin') { const a = document.querySelector('#set-nav a.active[data-admin]'); if (a) document.querySelector('#set-nav a:not([data-admin])').click(); }
 }

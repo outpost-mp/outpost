@@ -2069,8 +2069,8 @@ body.is-user [data-admin] { display: none !important; }
 
 /* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
    and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
-body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer, #modal-nset) :is(button, select, input, textarea, summary):not([data-act^="nset-"]):not(#nset-q):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search):not(#nf-q):not(#nf-sort):not(#nf-chips *):not([data-act="node-view"]):not([data-act="node-clear"]):not([data-act="node-hist-more"]):not([data-hist-range]):not(.jobs-sel):not(#jobs-bg):not([data-act="jobs-more"]):not(summary:not(.menu > summary, .split-more > summary)) { pointer-events: none; opacity: .45; }
-body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all, body.is-user #model-add-btn { display: none; }
+body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer, #modal-nset) :is(button, select, input, textarea, summary, a[data-act]):not([data-act^="nset-"]):not(#nset-q):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search):not(#nf-q):not(#nf-sort):not(#nf-chips *):not([data-act="node-view"]):not([data-act="node-clear"]):not([data-act="node-hist-more"]):not([data-hist-range]):not(.jobs-sel):not(#jobs-bg):not([data-act="jobs-more"]):not([data-act="more"]):not([data-act="goto"]):not([data-act="upd-more"]):not(summary:not(.menu > summary, .split-more > summary)) { pointer-events: none; opacity: .45; }
+body.is-user [data-act="nset-reset"], body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all, body.is-user #model-add-btn { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 
@@ -2807,8 +2807,9 @@ section[data-page="projects"] > .hint { margin-bottom: 12px; }
   #jobs td.cmd { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
 }
 /* A task in a narrow pane: its name keeps room; the cost stays and the meter and the cap give way (both are in its tooltip) */
-.chat-wrap.pane-task .page-task.in-pane .task-bar { container: taskbar / inline-size; }
+.page-task.in-pane .task-bar { container: taskbar / inline-size; }
 @container taskbar (max-width: 700px) { .task-bar-tools .spend-bar, .task-bar-tools .spend-cap { display: none; } }
+@container taskbar (max-width: 460px) { .task-bar-tools .tb-full { display: none; } } /* they are in the ⋯ menu too */
 
 /* Nodes list: a long name gives way with "…" before the update chip beside it does (2026-12-23) */
 .nv-row.dn > b:has(> .upd-chip) { display: flex; align-items: center; }

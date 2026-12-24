@@ -89,3 +89,8 @@ async function loadAudit() {
   } catch (e) { setHTML('us-audit', `<div class="error-msg">${esc(e.message)}</div>`); }
 }
 $('us-audit-d').addEventListener('toggle', () => { if ($('us-audit-d').open) loadAudit(); });
+
+// What style.css greys out for a plain user must not work without the mouse either: a press on its label, Enter, Space or
+// the arrow keys. The controller refuses it anyway; this spares the person the error.
+const usInert = (e) => document.body.classList.contains('is-user') && e.target.matches && e.target.matches('button, select, input, textarea, summary, a[data-act]') && getComputedStyle(e.target).pointerEvents === 'none';
+for (const kind of ['click', 'keydown', 'beforeinput']) window.addEventListener(kind, (e) => { if (e.key !== 'Tab' && e.key !== 'Escape' && usInert(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);

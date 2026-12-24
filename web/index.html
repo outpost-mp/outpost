@@ -491,7 +491,7 @@
       <div id="sp-top"></div>
       <div id="sp-none" class="empty hidden">No cloud planner calls this month, so nothing was spent.</div>
       <div class="sp-lower">
-      <div class="card settings-form sp-cap" id="sp-cap-card">
+      <div class="card settings-form sp-cap" id="sp-cap-card" data-admin>
         <div class="section-head"><h2>Monthly cap</h2></div>
         <label for="sp-cap">Cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
@@ -500,8 +500,8 @@
       <div class="card hidden" id="sp-energy">
         <div class="section-head"><h2>Electricity (estimate)</h2></div>
         <div id="sp-energy-body"></div>
-        <label for="sp-kwh">Price of one kWh <span class="hint">(in dollars; empty shows kWh only)</span></label>
-        <div class="sp-cap-row"><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
+        <label for="sp-kwh" data-admin>Price of one kWh <span class="hint">(in dollars; empty shows kWh only)</span></label>
+        <div class="sp-cap-row" data-admin><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
       </div>
       </div>
     </section>
@@ -511,7 +511,7 @@
       <div class="sc-top">
         <h1>Scheduled <span class="sub">Saved tasks that start on their own</span></h1>
         <span class="spacer"></span>
-        <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
+        <button class="sc-switch" data-admin id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
         <button class="primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>

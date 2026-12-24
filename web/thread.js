@@ -751,8 +751,9 @@ $('tv-more').addEventListener('click', (e) => {
   $('tv-more').setAttribute('aria-expanded', String(ctxTaskId === id));
 });
 $('tm-stop').onclick = async () => {
-  if (!curTask() || !await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return;
-  try { await post(`/api/tasks/${curTask()}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
+  const id = curTask();
+  if (!id || !await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return;
+  try { await post(`/api/tasks/${id}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
   pollTask(); refresh();
 };
 composerAttach($('tm-text'), sendTaskMessage);
