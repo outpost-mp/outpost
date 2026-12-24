@@ -724,27 +724,26 @@ var (
 	reMachineDt = regexp.MustCompile(`\b(\d{4})-(\d{2})-(\d{2})\b`)
 )
 
-// passedDate is a date in the answer to "when is the next …?" that has passed, when the answer names none that is to come.
+// passedDate is the first date in the answer to "when is the next …?" if that date has passed.
 func (s *webStats) passedDate(answer string) string {
 	if !reAsksNext.MatchString(s.ask) {
 		return ""
 	}
 	now := chatNow()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	passed := ""
+	passed, first := "", len(answer)
 	for _, x := range []struct {
 		re   *regexp.Regexp
 		form string // how the parts, in this order, read as a date
 	}{{reDayMonth, "2 January 2006"}, {reMonthDay, "January 2 2006"}, {reMachineDt, "2006 01 02"}} {
-		for _, m := range x.re.FindAllStringSubmatch(answer, -1) {
-			d, err := time.Parse(x.form, strings.Join(m[1:], " "))
-			if err != nil {
-				continue
-			}
-			if !d.Before(today) {
-				return ""
-			}
-			if passed == "" {
+		at := x.re.FindStringSubmatchIndex(answer)
+		if at == nil || at[0] >= first {
+			continue
+		}
+		m := x.re.FindStringSubmatch(answer)
+		if d, err := time.Parse(x.form, strings.Join(m[1:], " ")); err == nil {
+			passed, first = "", at[0]
+			if d.Before(today) {
 				passed = m[0]
 			}
 		}
@@ -756,7 +755,7 @@ func (s *webStats) passedDate(answer string) string {
 func (s *webStats) secondLook(answer string) string {
 	about := ""
 	if d := s.passedDate(answer); d != "" {
-		about = "Today is " + chatNow().Format("2 January 2006") + ", so " + d + " has passed. Look for the first date after today."
+		about = "Today is " + chatNow().Format("2 January 2006") + ", so " + d + " has passed. The next one is the first date after today that the pages give."
 	} else if odd := s.strangeFigures(answer); len(odd) > 0 && !s.otherText {
 		about = "These figures are on none of the pages you were given: " + strings.Join(odd[:min(len(odd), 6)], ", ") + ". Keep one only if you added or subtracted figures that are on the pages, and say so. " +
 			"Never guess a figure from a pattern or from memory: if the pages do not give what was asked, say that they do not."
@@ -780,7 +779,7 @@ func (s *webStats) lookAgain(ctx context.Context, infer inferFn, msgs []ChatMess
 	again, err := infer(ctx, InferenceSpec{Messages: append(slices.Clip(msgs), ChatMessage{Role: "assistant", Content: out.Text}, ChatMessage{Role: "user", Content: ask}),
 		Params: InferenceParams{MaxTokens: maxOut}})
 	if err != nil || len(again.ToolCalls) > 0 || strings.TrimSpace(again.Text) == "" || strings.Contains(again.Text, "<tool_call>") ||
-		s.passedDate(again.Text) != "" || len(s.strangeFigures(again.Text)) > len(s.strangeFigures(out.Text)) {
+		len(s.strangeFigures(again.Text)) > len(s.strangeFigures(out.Text)) {
 		return out
 	}
 	return again
@@ -897,7 +896,20 @@ func (p webPage) excerpt(ask string, room int) string {
 		return p.head() + ownLines(p.Text) + tail
 	}
 	var parts []string
-	for _, m := range matchingParts(p.Text, ask, room/3, room) {
+	found := matchingParts(p.Text, ask, room/3, room)
+	left := room
+	for _, m := range found {
+		left -= m.to - m.from
+	}
+	for i, m := range found { // what is left of the room goes to the text after each part: the answer often comes a line later
+		end := len(p.Text)
+		if i+1 < len(found) {
+			end = found[i+1].from
+		}
+		if to := cutRune(p.Text, min(end, m.to+left/(len(found)-i))); to > m.to {
+			left -= to - m.to
+			m.to = to
+		}
 		parts = append(parts, strings.TrimSpace(p.Text[m.from:m.to]))
 	}
 	if len(parts) == 0 {

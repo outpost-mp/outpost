@@ -378,8 +378,8 @@ func TestAnswerIsLookedAtAgain(t *testing.T) {
 		{"When was the club founded?", "In 2016.", "In 2016 or 2017.", "In 2016.", "2016"},
 		{"When was the club founded?", "The T12 one has 40 members.", "", "The T12 one has 40 members.", ""},
 		{"When is the next race?", "On 11 October 2026.", "On 10 October 2027.", "On 10 October 2027.", "11 October 2026 has passed"},
-		{"When is the next race?", "On October 11, 2026.", "On 2026-10-11.", "On October 11, 2026.", "has passed"},
-		{"When is the next race?", "After 11 October 2026 comes October 10th, 2027.", "", "After 11 October 2026 comes October 10th, 2027.", ""},
+		{"When is the next race?", "On October 11, 2026, then on 10 October 2027.", "The one on 2026-10-11 was the last; the next is on 10 October 2027.", "The one on 2026-10-11 was the last; the next is on 10 October 2027.", "October 11, 2026 has passed"},
+		{"When is the next race?", "On October 10th, 2027, a year after 11 October 2026.", "", "On October 10th, 2027, a year after 11 October 2026.", ""},
 		{"When was the last race?", "On 11 October 2026.", "", "On 11 October 2026.", ""},
 	} {
 		st := &webStats{searches: 1, ask: x.ask}
@@ -392,5 +392,14 @@ func TestAnswerIsLookedAtAgain(t *testing.T) {
 		if out.Text != x.want || !strings.Contains(asked, x.about) || (asked == "") != (x.about == "") {
 			t.Errorf("%q: got %q after %q", x.first, out.Text, asked)
 		}
+	}
+}
+
+// The room that the matching parts leave goes to the text after them.
+func TestExcerptUsesItsRoom(t *testing.T) {
+	p := webPage{Text: "Menu\n\nThe lighthouse at Kestrel Point\n\n" + strings.Repeat("Some words of no use. ", 5) + "\n\nThe tower is 41.5 metres tall.\n\n" + strings.Repeat("More words of no use at all. ", 60)}
+	got := p.excerpt("How tall is the lighthouse at Kestrel Point?", 600)
+	if !strings.Contains(got, "41.5 metres") || len(got) < 550 || len(got) > 700 {
+		t.Errorf("%d: %s", len(got), got)
 	}
 }
