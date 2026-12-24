@@ -282,7 +282,7 @@ func runNode(args []string) error {
 	cfgPath := filepath.Join(*data, "node.json")
 
 	if *join != "" {
-		cfg, err := doJoin(*join, *name)
+		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
 			return err
 		}
@@ -477,7 +477,9 @@ var errRemoved = errors.New("node removed")
 // joinPause is the wait after a join that did not reach the controller, longer after each try.
 var joinPause = 2 * time.Second
 
-func doJoin(token, name string) (NodeConfig, error) {
+// doJoin joins with a code. was is the config this node has from an earlier join, or nil: at the same controller the
+// node then stays the node it was (rejoinProof in controller_move.go).
+func doJoin(token, name string, was *NodeConfig) (NodeConfig, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
 	if err != nil {
 		return NodeConfig{}, fmt.Errorf("the join code is incomplete or damaged (%w): copy the whole code again from Add node in the web UI", err)
@@ -490,7 +492,11 @@ func doJoin(token, name string) (NodeConfig, error) {
 		name, _ = os.Hostname()
 	}
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: pinnedTLS(jt.Fingerprint)}}
-	body, _ := json.Marshal(JoinRequest{Secret: jt.Secret, Hostname: name})
+	jreq := JoinRequest{Secret: jt.Secret, Hostname: name}
+	if was != nil {
+		jreq.NodeID, jreq.Proof = was.NodeID, rejoinProof(was.NodeKey, jt.Secret, was.NodeID)
+	}
+	body, _ := json.Marshal(jreq)
 	var resp *http.Response
 	cut := false // a try ended after the request went out, so the controller may have used the code already
 	for try := 1; ; try++ {
@@ -517,6 +523,13 @@ func doJoin(token, name string) (NodeConfig, error) {
 	var jr JoinResponse
 	if err := json.NewDecoder(resp.Body).Decode(&jr); err != nil {
 		return NodeConfig{}, err
+	}
+	if jr.Kept {
+		if was == nil || jr.NodeID != was.NodeID {
+			return NodeConfig{}, errors.New("the controller's answer to the join was not the expected one: update the controller and this node to the same version")
+		}
+		jr.NodeKey = was.NodeKey
+		log.Printf("this node is already known to the controller: it keeps its name, settings and pools")
 	}
 	return NodeConfig{Controller: jt.URL, Fingerprint: jt.Fingerprint, NodeID: jr.NodeID, NodeKey: jr.NodeKey}, nil
 }
@@ -610,6 +623,7 @@ func linkTransport(pin string) *http.Transport {
 }
 
 func (n *Node) sessionInner(welcomed *bool) error {
+	n.followAddress() // node_move.go
 	wsURL := strings.Replace(strings.TrimRight(n.config().Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
 	var link *movingConn
 	tr := linkTransport(n.pin())
@@ -673,6 +687,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	}
 	*welcomed = true
 	n.settleConfig()
+	n.keepLine(wel.Line) // node_move.go
 	if !n.local {
 		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
 		go refreshLauncher(n.dataDir)
@@ -693,6 +708,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 
 	go n.heartbeatLoop(ctx)
 	go n.toolsLoop(ctx)
+	go n.watchAddress(ctx.Done(), func() { conn.CloseNow() }) // node_move.go
 
 	for {
 		link.reading()
@@ -1030,7 +1046,7 @@ func (n *Node) hello() Hello {
 	limitNote, limitAt := n.limitNote, n.limitAt
 	n.mu.Unlock()
 	h := Hello{
-		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID,
+		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID, SawLine: n.sawLine(),
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),

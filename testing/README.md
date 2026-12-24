@@ -218,6 +218,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `shots.py` | Retakes the eight README screenshots (dark, 1280x800 at 2.5x, 3200x2000 files) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
 | `robot.py` | A robot that uses the web UI at random for 4 minutes, as an admin and a plain user on computer and phone sizes, on a controller of its own filled with months of data (see *A robot in the web UI*). Nightly only (`E2E_FULL=1`), a new seed each night. |
 | `robotfinds.py` | One check for each fault the robot found on 2026-12-24: greyed-out controls and the keyboard, what a plain user is offered, Back with a dialog open, a task's bar in a narrow pane, a file whose indexing has just begun. |
+| `move.py` | The move drill, no browser: a controller with three nodes and a memory pool is restored from a backup, copied, put on another address, taken back to an older backup and started twice, and its certificate is replaced and left to expire. It runs `testing/move_drill.py` (see *Moving the controller*); about 6 minutes, Linux. Nightly only (`E2E_FULL=1`). |
 | `damage.py` | The short damage drill, no browser: every state file of a controller and every file of a node is damaged in turn, and damaged backups are restored onto fresh folders. It runs `testing/damage_drill.py` (see *Damaged data*); about 3 minutes, Linux. Nightly only (`E2E_FULL=1`). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
@@ -238,7 +239,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`, `move.py`,
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.
@@ -285,6 +286,16 @@ damaged file is gone after the next save. `go build -tags e2e -o /tmp/outpost ./
 - `python3 testing/damage_drill.py /tmp/outpost` every file of the controller (about 2 minutes)
 - `... --node` the files of a node; `... --backup` whole, cut-off and damaged backups; `... --flips 400` single flipped bits
 - `--folder DIR` keeps the filled folder for the next run, `--files chats` takes only some files, `--seed N --keep` repeats a trial and keeps it
+
+## Moving the controller
+`testing/move_drill.py` (by hand, Linux, about 6 minutes) fills a controller with accounts, a chat, a project, three nodes and a
+memory pool, makes a backup and keeps the folders. Each case starts from a copy: the backup restored, the folder copied, another
+address and port, another machine, a backup older than what the nodes have seen, the old controller started again beside the
+moved one, a certificate replaced with a node offline, a certificate that expires, join codes over a restart. It checks that
+every node comes back as itself with its settings and pool, that a chat is answered, and that the web UI says what cannot come
+back by itself. `go build -tags e2e -o /tmp/outpost ./cmd/outpost && python3 testing/move_drill.py /tmp/outpost`;
+`--only address` runs the cases with that in their name, `--keep` keeps folders and logs, `--other BINARY --runner
+qemu-aarch64-static` also starts the copied folder under a controller built for another processor.
 
 ## A bad network
 `testing/badnet_drill.py` (by hand, Linux, as root, about 2 minutes) runs a controller and seven nodes in network namespaces joined by

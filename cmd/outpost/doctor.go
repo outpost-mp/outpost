@@ -132,7 +132,7 @@ func doctorController(ctx context.Context, o doctorOpts) []doctorResult {
 	conn, err := d.DialContext(ctx, "tcp", host)
 	if err != nil {
 		return []doctorResult{{"controller", "bad", fmt.Sprintf("cannot connect to %s: %v", host, err),
-			"check the address, that the controller is running, and that its firewall allows the port (Linux: sudo ufw allow " + portOf(host) + "/tcp)"}}
+			"check the address, that the controller is running, and that its firewall allows the port (Linux: sudo ufw allow " + portOf(host) + "/tcp). If the controller moved to another address or port: outpost repin --controller https://NEW-ADDRESS:PORT"}}
 	}
 	conn.Close()
 	res := []doctorResult{{"controller reachable", "ok", host + " accepts connections", ""}}

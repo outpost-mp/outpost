@@ -107,7 +107,7 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 			}
 		}
 	}
-	env := gitEnv(os.Environ(), p.dir, user, token, keyFile)
+	env := gitEnv(os.Environ(), p.dir, user, token, keyFile, dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.CombinedOutput()
@@ -146,7 +146,7 @@ var gitEnvKeep = map[string]bool{"PATH": true, "LANG": true, "HTTP_PROXY": true,
 // too: a project needs its own token or key (Settings of the project, "Connect
 // git"). For everyone: no prompts, no hooks, no file-system monitor program,
 // only https and ssh remotes.
-func gitEnv(base []string, dir, user, token, keyFile string) []string {
+func gitEnv(base []string, dir, user, token, keyFile string, work ...string) []string {
 	var env []string
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
@@ -172,6 +172,14 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 	// file or folder of the controller, and everything that reads or copies the repository would follow it.
 	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}, {"core.symlinks", "false"},
 		{"core.fsync", "all"}, {"core.fsyncMethod", "batch"}} // also what git leaves to the system by default, such as the index: a power cut must not leave a repository git refuses. In a batch, thousands of new files cost one flush instead of one each
+	// A data folder that was copied to this machine by another account (a move, a restore by hand) has repositories
+	// git calls unsafe and refuses to open. They are the controller's own, inside its data folder, so the one this
+	// call works in is named as safe; nothing else is.
+	for _, w := range work {
+		if abs, err := filepath.Abs(w); err == nil && w != "" {
+			cfg = append(cfg, [2]string{"safe.directory", filepath.ToSlash(abs)})
+		}
+	}
 	if token != "" {
 		if user == "" {
 			user = "x-access-token"

@@ -14,7 +14,7 @@
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py, crash.py, damage.py, robot.py).
+# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py, crash.py, damage.py, move.py, robot.py).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -138,7 +138,7 @@ e2e() {
 		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py safariphone.py robotfinds.py languages.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py worklimits.py badmodels.py"
 		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py errorwords.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py labbench.py"
 		scripts="$scripts clientlibs.py manytabs.py"
-		scripts="$scripts flow.py soak.py chaos.py crash.py damage.py robot.py"
+		scripts="$scripts flow.py soak.py chaos.py crash.py damage.py move.py robot.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
 	scripts="$scripts backup_restore.py update_rollback.py"

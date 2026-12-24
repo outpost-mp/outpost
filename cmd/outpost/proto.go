@@ -212,6 +212,7 @@ type Hello struct {
 	UptimeS           int64        `json:"uptime_s,omitempty"`         // seconds since this program started (node_uptime.go)
 	MachineUptimeS    int64        `json:"machine_uptime_s,omitempty"` // seconds since the machine started; 0 = unknown
 	Ops               []string     `json:"ops,omitempty"`              // operations under way here (opKey), so a wait for one survives a lost connection (link.go)
+	SawLine           string       `json:"saw_line,omitempty"`         // the controller start this node was last welcomed by (Welcome.Line); tells a controller that it is an older copy
 	LinkStory         string       `json:"link_story,omitempty"`       // how this run lost its last connection to the controller, in the node's words
 }
 
@@ -286,6 +287,7 @@ type Welcome struct {
 	Settings NodeSettings `json:"settings"`
 	Mail     bool         `json:"mail,omitempty"` // this controller sends node.alive and confirms reports (link.go)
 	Got      int64        `json:"got,omitempty"`  // the last report of this run of the node that has arrived
+	Line     string       `json:"line,omitempty"` // this start of the controller; the node says it back in its next hello (SawLine)
 }
 
 // NodeAlive is "node.alive", sent to nodes with the feature linkFeature: the connection works, and every numbered report
@@ -431,11 +433,16 @@ type JoinToken struct {
 type JoinRequest struct {
 	Secret   string `json:"secret"`
 	Hostname string `json:"hostname"`
+	// A node that already belongs to the controller and joins again (its address changed) keeps its identity:
+	// its id, and a proof that it holds that node's key (rejoinProof in controller_move.go). Never the key.
+	NodeID string `json:"node_id,omitempty"`
+	Proof  string `json:"proof,omitempty"`
 }
 
 type JoinResponse struct {
 	NodeID  string `json:"node_id"`
 	NodeKey string `json:"node_key"`
+	Kept    bool   `json:"kept,omitempty"` // the node is the one it was: it goes on with the key it has, and none is sent
 }
 
 // ---- self-update ----

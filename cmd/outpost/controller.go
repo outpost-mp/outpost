@@ -238,6 +238,7 @@ type Controller struct {
 	peerBad       map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
 	peerCopies    map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
+	move          moveState                // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks          askWaiters               // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck             // the last Check cluster run (clustercheck.go)
@@ -399,6 +400,7 @@ func runController(args []string) error {
 	if err := c.loadNodes(); err != nil {
 		return err
 	}
+	c.noteMoves() // controller_move.go
 	c.migratePooling()
 	c.loadHist()
 	c.loadEnergy()

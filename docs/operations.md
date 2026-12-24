@@ -261,14 +261,14 @@ sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 damage and names the last file it could read. Accounts, keys, the certificate, nodes and settings come first in a backup, then chats, projects and tasks,
 so a cut-off one usually still brings back the cluster itself. A backup made before this version has them in alphabetical order.
 
-(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
+(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup, or on Windows, macOS and machines without systemd, where it needs no administrator rights; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
 first, and whatever was there (including files that were deleted after the backup) is moved to
 `.before-restore-<time>/` inside the data folder, not deleted; remove it once you are happy. A normal backup keeps
 each model's record (which repository, which files) but not the model files: after a restore those models show as
 failed with "click Retry" and download again. A backup is not a point-in-time snapshot: something written while it
-runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own when the new machine has the old one's address, or the DNS name they were joined with, because the node keys and certificate come back unchanged. If the address is different, run the **Add node** command once on each node.
+runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own when the new machine has the old one's address, or the DNS name they were joined with, because the node keys and certificate come back unchanged. If the address is different, run `outpost repin --controller https://NEW-ADDRESS:PORT` on each node, or the **Add node** command again; either way the node stays the node it was. The restore prints the port and address the old controller had. A file that could be run (a script in a project) can be run after the restore too. [Moving the controller](moving.md) has every step, and what to do with the old controller.
 
 **Before each controller update** the controller copies its small state files (settings, accounts, tokens, node
 list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update

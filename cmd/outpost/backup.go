@@ -88,7 +88,10 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 		}
 		return err
 	}
-	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run the Add node command once on each.\n", n, dir)
+	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run on each node: outpost repin --controller https://THIS-MACHINE:PORT (or the Add node command again; the node stays the node it was).\n", n, dir)
+	if w := restoredWhere(dir); w != "" {
+		fmt.Println(w)
+	}
 	if damaged != nil {
 		fmt.Printf("This is NOT everything: the backup is damaged or cut off after %s. Whatever comes after that in it (accounts, keys and settings are first, then chats, projects, tasks) is missing. Look through the web UI before you go on working, and keep the backup file.\n", damaged.Last)
 	}
