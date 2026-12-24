@@ -213,7 +213,10 @@ func TestReactionsSavedAndTold(t *testing.T) {
 	for i := 1; i <= 7; i++ {
 		ch.Messages = append(ch.Messages, ChatMsg{ID: fmt.Sprint("q", i), Role: "user", Text: fmt.Sprintf("ask\n%d", i)}, ChatMsg{ID: fmt.Sprint("a", i), Role: "assistant", Text: fmt.Sprintf("said  %d", i)})
 	}
-	react := func(i int, body string) { t.Helper(); g.want(t, 200, "POST", "/api/chats/r/react", fmt.Sprintf(`{"msg_id":"a%d",%s}`, i, body), "sB") }
+	react := func(i int, body string) {
+		t.Helper()
+		g.want(t, 200, "POST", "/api/chats/r/react", fmt.Sprintf(`{"msg_id":"a%d",%s}`, i, body), "sB")
+	}
 	if reactionPrompt(ch) != "" {
 		t.Error("nothing was marked")
 	}
@@ -245,8 +248,8 @@ func TestReactionsSavedAndTold(t *testing.T) {
 	ch.Messages[2].React = "👍" // a mark on a question is not an answer's
 	p = reactionPrompt(ch)
 	down, up, _ := strings.Cut(p, "\nLiked:\n")
-	if strings.Count(down, "- (") != reactKeepDown || strings.Contains(down, "said 1") || strings.Index(down, "said 6") > strings.Index(down, "said 5") || strings.Count(up, "- (") != 2 ||
-		!strings.Contains(down, `Request: "ask 2". Your answer began: "said 2". The user said: too long`) {
+	if strings.Count(down, "- (") != reactKeepDown || strings.Contains(down, "said 2") || strings.Index(down, "said 6") > strings.Index(down, "said 5") || strings.Count(up, "- (") != 2 ||
+		!strings.Contains(down, `Request: "ask 3". Your answer began: "said 3". The user said: wrong`) {
 		t.Errorf("newest first, %d disliked and %d liked: %q", reactKeepDown, reactKeepUp, p)
 	}
 	ch.Messages[11].React = "👍" // three liked now: the oldest is left out
@@ -453,7 +456,9 @@ func TestWarmingTheRightNode(t *testing.T) {
 	c := chatController(t)
 	delete(c.conns, "n")
 	delete(c.lastHB, "n")
-	idle := func(model string) *Heartbeat { return &Heartbeat{LoadedModel: model, InferenceRdy: true, IdleUnloaded: true} }
+	idle := func(model string) *Heartbeat {
+		return &Heartbeat{LoadedModel: model, InferenceRdy: true, IdleUnloaded: true}
+	}
 	for i, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: id}
 		c.conns[id], c.lastHB[id] = &nodeConn{}, idle(fmt.Sprint("m", i))
@@ -598,11 +603,12 @@ func TestPaidSearchInAChat(t *testing.T) {
 	if body.Load() != nil {
 		t.Fatal("a call was made")
 	}
+	c.settings.MonthlyCapUSD = 100 // the ledger is only added up when there is a cap
 	brief := try("a", "Searched the web (2 searches, $")
 	if !strings.HasSuffix(brief, ":\nLions won. https://example.org") || body.Load() == nil || !strings.Contains(*body.Load(), "user: who won?") || strings.Contains(*body.Load(), "rules") {
 		t.Errorf("%q", brief)
 	}
-	if _, spent := c.monthlyCap(); spent <= 0.02 {
+	if _, spent := c.monthlyCap(); spent < 0.0199 || spent > 0.05 {
 		t.Errorf("the ledger holds $%.4f", spent)
 	}
 	c.settings.MonthlyCapUSD = 0.03

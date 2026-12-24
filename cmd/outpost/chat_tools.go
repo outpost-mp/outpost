@@ -570,7 +570,7 @@ func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage) ([]Chat
 	q := ""
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {
-			q = strings.Join(strings.Fields(hist[i].Content), " ")
+			q = oneLine(firstNonEmpty(hist[i].typed, hist[i].Content)) // never the text of an attached document
 			break
 		}
 	}

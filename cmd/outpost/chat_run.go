@@ -347,7 +347,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 	if err != nil {
 		r.c.releaseJobFiles(node, res)
 		run.Error = explainErr(err)
-		if (res != nil && res.Status == "timeout") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
+		if (res != nil && res.Status == "timed_out") || strings.Contains(err.Error(), "timeout") || strings.Contains(err.Error(), "timed out") {
 			run.Error = fmt.Sprintf("Stopped after the %d-second limit.", int(chatRunTimeout.Seconds()))
 		}
 		return "Error: the program did not finish on " + run.Node + ": " + run.Error

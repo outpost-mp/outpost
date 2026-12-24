@@ -706,6 +706,9 @@ type ChatMessage struct {
 	// ownAt is where the person's text starts when Outpost put text in front
 	// of it (a search brief, a project's state).
 	own, ownAt int
+	// typed is what the person typed, without the documents and the quoted message the content also holds. Only
+	// this may go to a search engine (searchOnce). Never sent; empty when the message was not made from a chat's.
+	typed string
 }
 
 // addFront puts text Outpost adds for one request in front of a message.
