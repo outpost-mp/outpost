@@ -14,7 +14,18 @@ Two faults the live lab runs of 2026-12-23 found in chats that run code.
 
 **"Run the same code again" was answered from the old output** (2 of 4). When an answer ran nothing but repeats at least half the words an earlier run printed, the model is asked, in replies of one letter, whether the person wanted a run, and then whether the same program or a changed one. The same one Outpost runs itself, a changed one the model writes, and without a wish for a run the first answer stands (`chat_run_again.go`). No list of words, so it works in any language.
 
-MEASURED
+Measured on 2026-12-24 with Qwen3.6 35B-A3B (2-bit) on a four-core machine, about 6 tokens a second, so the numbers are small:
+
+| Case | Old code | New code |
+| --- | --- | --- |
+| "Run it again" (four wordings), the model's first answer set to the old output | runs nothing | ran 12 of 12 |
+| A question about the result, not a run | | ran nothing in 12 of 12 |
+| "Run the same code again", nothing set | nothing ran in 1 of 21 | not measured |
+| First program set to lose a row or a sentence | 1 of 2 right; the other said "Done" with the sentence missing | 5 of 6 right; the sixth ends with a line under the file |
+| The person asked for the row to go | | left alone in 3 of 3 |
+| Ordinary edits, nothing set | not measured | 4 of 5 right; the fifth was the sheet written twice, below, before its check existed |
+
+In one more ordinary edit the first program lost a row by itself and was told so, but the run was cut off before its answer. Old and new code were not compared on ordinary edits: too slow here for enough tries.
 
 **A changed sheet written beside the old one.** Found while measuring: without the Excel package, a program copied every part of the workbook and then added the new sheet, so the file held it twice, and Excel calls such a file damaged. The structure check now says so to the model (`officecheck.go`), and a file that still has any structure fault in its last version has a line under it, not only a note to the model.
 

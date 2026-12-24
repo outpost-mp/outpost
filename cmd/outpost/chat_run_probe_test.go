@@ -285,6 +285,9 @@ func TestRunCodeProbe(t *testing.T) {
 			t.Logf("%-16s %d: %-40s runs=%d out=%d %.0fs note=%q answer=%q", p.name, i+1, firstNonEmpty(why, "ok"), len(runs), spent, time.Since(start).Seconds(), note, clip(strings.ReplaceAll(answer, "\n", " "), 300))
 			for _, r := range runs {
 				for _, f := range r.Files {
+					if f.Broken {
+						t.Logf("    the person is told %s may not open", f.Name)
+					}
 					if len(f.Lost) > 0 {
 						t.Logf("    the person is told %s lacks %s", f.Name, strings.Join(f.Lost, "; "))
 					}
