@@ -149,7 +149,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			return "", errors.New("no online node can " + what + ": it needs llama.cpp and this version of Outpost")
 		}
 		if old {
-			return "", errors.New("the online nodes run an older Outpost that cannot compute embeddings: update them on the Nodes page first")
+			return "", errors.New("the online nodes with llama.cpp run an older Outpost that cannot compute embeddings: update one of them on the Nodes page, or load any model once on a newer node, which installs llama.cpp there")
 		}
 		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings: load any model on a node once, which installs it")
 	}

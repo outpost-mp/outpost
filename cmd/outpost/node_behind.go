@@ -21,7 +21,7 @@ const (
 	sinceKeepFree  = "1.5.2"  // NodeSettings.KeepFreeVRAM and KeepFreeRAM
 	sinceSampling  = "1.5.2"  // InferenceParams.TopK and MinP
 	sinceFetchStop = "1.5.2"  // model.fetch.stop
-	sinceF8Cache   = "1.5.10" // the node swaps a cache type that its llama.cpp lacks
+	sinceF8Cache   = "1.5.11" // the node swaps a cache type that its llama.cpp lacks, or that Vulkan cannot run
 )
 
 // nodeBefore says whether a node runs a release from before v. A branch build counts as the release it is named after,
@@ -79,12 +79,21 @@ func (c *Controller) tooOld(id, v string) bool {
 	return n != nil && nodeBefore(n.Hello, v)
 }
 
+// mayLack is tooOld for something that has a safe stand-in: a branch build of v may be from before the thing was merged,
+// so it counts as old too.
+func (c *Controller) mayLack(id, v string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[id]
+	return n != nil && (nodeBefore(n.Hello, v) || n.Hello != nil && n.Hello.AgentVersion != Version && strings.HasPrefix(n.Hello.AgentVersion, v+"-"))
+}
+
 // loadForNode replaces load options that an older node would hand to llama-server as they are, which then does not start.
 func (c *Controller) loadForNode(id string, ml ModelLoad) ModelLoad {
-	if ml.CPUMoe == moeOff && c.tooOld(id, sinceMoeOff) {
+	if ml.CPUMoe == moeOff && c.mayLack(id, sinceMoeOff) {
 		ml.CPUMoe = ""
 	}
-	if ml.CacheType == cacheF8 && c.tooOld(id, sinceF8Cache) {
+	if ml.CacheType == cacheF8 && c.mayLack(id, sinceF8Cache) {
 		log.Printf("node %s: too old to check its llama.cpp for the %s cache; %s loads with q8_0", id, cacheF8, ml.Name)
 		ml.CacheType = "q8_0"
 	}

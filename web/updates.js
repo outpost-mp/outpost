@@ -62,11 +62,12 @@ function updGroupRows(nodes) {
     const avail = [...new Set(list.map((n) => n.update_to).filter(Boolean))];
     const can = list.filter((n) => n.update_to && n.online && !(n.update && UPD_BUSY.includes(n.update.state)));
     const label = key === 'offline' ? `${list.length} offline` : `${list.length} node${list.length === 1 ? '' : 's'}`;
+    const odd = list.filter((n) => n.version_gap).length;
     const nodeIds = can.map((n) => n.id).join(',');
     out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}"><td><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span></td><td><b><button type="button" class="row-btn" aria-expanded="${open}">${label}</button></b></td>
       <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(key)}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
-      <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : `<span class="muted">${esc(updNone(list.find((n) => n.version_gap) || {}))}</span>`}</td><td></td>
-      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">${list.some((n) => n.version_gap) ? 'No update' : 'Up to date'}</button>` : ''}</td></tr>`);
+      <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : `<span class="muted">${odd ? (list.length === 1 ? updNone(list[0]) : `nothing newer stored, ${odd} on another version`) : 'up to date'}</span>`}</td><td></td>
+      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">${odd ? 'No update' : 'Up to date'}</button>` : ''}</td></tr>`);
     if (!open) continue;
     const sorted = [...list].sort((a, b) => (!!b.update_to - !!a.update_to) || nodeName(a).localeCompare(nodeName(b), undefined, { numeric: true }));
     const shown = updAll.has(key) ? sorted : sorted.slice(0, UPD_ROWS);

@@ -171,7 +171,7 @@ A cluster need not be on one version. While you update node by node, or leave a 
 | What | Oldest version it works with |
 | --- | --- |
 | Loading a model, chats, commands, copying models between nodes and from the controller, updating from the Nodes page | Nodes from 0.8.8, the oldest release still published |
-| Service logs of a node | Nodes from 0.12.0 |
+| Service logs of a node | Nodes from 0.11.0 |
 | Memory pooling | Nodes from 1.3.0, and a controller from 1.3.0. Members may be on different Outpost versions; llama.cpp must be the same build |
 | Embeddings, and with them searching by meaning | Nodes from 0.19.6 (an older one is passed over) |
 | A chat or command that goes on after the connection was away for longer than a moment | Nodes newer than 1.5.15; an older one loses the work it had |

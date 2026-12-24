@@ -79,10 +79,14 @@ func TestLoadForNode(t *testing.T) {
 	c := newShotController("")
 	ask := ModelLoad{Name: "m", CPUMoe: moeOff, CacheType: cacheF8}
 	for v, want := range map[string]ModelLoad{
-		"1.3.18": {Name: "m", CacheType: "q8_0"},
-		"1.5.9":  {Name: "m", CPUMoe: moeOff, CacheType: "q8_0"},
-		"1.5.10": ask,
-		Version:  ask,
+		"1.3.18":       {Name: "m", CacheType: "q8_0"},
+		"1.5.9":        {Name: "m", CPUMoe: moeOff, CacheType: "q8_0"},
+		"1.5.10":       {Name: "m", CPUMoe: moeOff, CacheType: "q8_0"}, // did not know that Vulkan cannot run it
+		"1.5.11":       ask,
+		"1.5.1-dev.3":  {Name: "m", CacheType: "q8_0"}, // maybe from before it was merged
+		"1.5.11-dev.3": {Name: "m", CPUMoe: moeOff, CacheType: "q8_0"},
+		"1.5.12-dev.3": ask,
+		Version:        ask,
 	} {
 		c.nodes["n"] = oldNode(v)
 		if got := c.loadForNode("n", ask); got.CPUMoe != want.CPUMoe || got.CacheType != want.CacheType {
