@@ -264,7 +264,7 @@ func vllmBin(dir string) string { return filepath.Join(dir, "venv", "bin", "vllm
 // installEnv is the environment of the uv commands: everything uv downloads or builds stays
 // inside the engine's own folder.
 func vllmInstallEnv(root, dir string) []string {
-	return append(os.Environ(),
+	return append(envNoSecrets(os.Environ()),
 		"UV_CACHE_DIR="+filepath.Join(root, ".uv-cache"),
 		"UV_PYTHON_INSTALL_DIR="+filepath.Join(dir, "python"),
 		"UV_NO_CONFIG=1",
@@ -581,7 +581,7 @@ func vllmArgs(dir string, ml ModelLoad, port int, frac float64, cards int) []str
 // line, for the same reason as llama-server's (llamaServerEnv). Downloads are off: vLLM serves
 // the folder Outpost fetched and checked, and never fetches anything itself.
 func vllmEnv(engineDir, key string) []string {
-	return append(append(os.Environ(), engineQuietEnv...),
+	return append(append(envNoSecrets(os.Environ()), engineQuietEnv...),
 		"VLLM_API_KEY="+key,
 		"VLLM_NO_USAGE_STATS=1",
 		"HF_HUB_OFFLINE=1",

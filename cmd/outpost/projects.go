@@ -107,7 +107,13 @@ func (p *Project) save() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	b, _ := json.MarshalIndent(p, "", "  ")
-	return writeFileAtomicBackup(filepath.Join(p.dir, "project.json"), b, 0o600)
+	path := filepath.Join(p.dir, "project.json")
+	before, _ := os.ReadFile(path)
+	err := writeFileAtomicBackup(path, b, 0o600)
+	if err == nil && secretDropped(before, b) {
+		refreshCopy(path) // a removed git token or deploy key must not stay in the copy of the save before
+	}
+	return err
 }
 
 func (c *Controller) loadProjects() {

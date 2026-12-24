@@ -217,6 +217,7 @@ func (n *Node) settleConfig() {
 // copy for a damaged config and come back with the removed key, or the one of an earlier controller.
 func removeNodeConfig(cfgPath string) {
 	_ = os.Remove(cfgPath + ".bak") // first, or a power cut in between would bring the node back
+	_ = os.Remove(cfgPath + ".prev")
 	_ = os.Remove(cfgPath)
 }
 
@@ -1482,6 +1483,12 @@ func (n *Node) runJob(jd JobDispatch) {
 	var spec ExecSpec
 	if err := json.Unmarshal(jd.Spec, &spec); err != nil || len(spec.Argv) == 0 {
 		fail(errf("bad_request", false, "exec spec needs argv"))
+		return
+	}
+	if n.local && !n.filesConfined() {
+		// The built-in node runs as the controller's own account, beside secret.key and every saved login. A command
+		// that is not kept to its folder could read them all.
+		fail(errf("bad_request", false, "the built-in node runs commands only when its sandbox keeps them out of the controller's files (Linux with Landlock, sandbox not off): run commands on another node"))
 		return
 	}
 	var selfExe string

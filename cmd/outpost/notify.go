@@ -252,7 +252,7 @@ func (c *Controller) post(u, token string, body any) error {
 	}
 	resp, err := c.nt.httpClient().Do(req)
 	if err != nil {
-		return err
+		return hideAddr(err) // the address is the secret of a webhook or a topic: it stays out of the log and the answer
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {

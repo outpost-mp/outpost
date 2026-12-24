@@ -442,6 +442,21 @@ type mcpRunner struct {
 	conn, uid string
 }
 
+// secrets are the program's own settings as the admin typed them: they are taken out of everything it answers.
+func (t *mcpRunner) secrets() []string {
+	x := t.c.connByID(t.conn)
+	if x == nil || x.Local == nil {
+		return nil
+	}
+	var out []string
+	for _, v := range x.Local.Secrets {
+		if s, err := t.c.decrypt(v); err == nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // send passes one JSON-RPC message on. Only a client's first message starts a program: any other one finds
 // none when the program has ended, and the client then begins again.
 func (t *mcpRunner) send(ctx context.Context, method string, msg []byte, wantID bool) ([]byte, error) {

@@ -41,6 +41,23 @@ var llamaOutboundArgs = map[string]bool{
 	"--ui-mcp-proxy": true, "--webui-mcp-proxy": true, "--ui-mcp-proxy-allow-private-urls": true,
 }
 
+// llamaTellingArgs are llama-server arguments that make it write people's prompts to the node's log or disk, or
+// that replace the key Outpost gives it. A node keeps nothing of a job, and its log is shown in the web UI.
+var llamaTellingArgs = map[string]bool{
+	"-v": true, "--verbose": true, "--log-verbose": true, "-lv": true, "--verbosity": true, "--log-verbosity": true,
+	"--log-file": true, "--api-key": true, "--api-key-file": true,
+}
+
+// tellingArg returns the first extra argument of llamaTellingArgs, or "".
+func tellingArg(args []string) string {
+	for _, a := range args {
+		if name, _, _ := strings.Cut(a, "="); llamaTellingArgs[name] {
+			return name
+		}
+	}
+	return ""
+}
+
 // outboundArg returns the first extra argument that would make llama-server fetch or run things
 // on its own, or "". The "-default" presets (--fim-qwen-7b-default and the like) download a model.
 func outboundArg(args []string) string {

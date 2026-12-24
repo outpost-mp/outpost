@@ -34,12 +34,16 @@ type configExport struct {
 	NodeLabels map[string]nodeConfig `json:"node_labels"` // by node id
 }
 
-// stripSecrets removes every key ending in _enc, at any depth.
+// exportedNever are settings that are a login in themselves although they are stored as an address: whoever has a
+// webhook address, a notification topic or a monitor's ping address can use it. An import keeps this controller's own.
+var exportedNever = map[string]bool{"webhook_url": true, "ntfy_url": true, "heartbeat_url": true}
+
+// stripSecrets removes every key ending in _enc and every key of exportedNever, at any depth.
 func stripSecrets(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
-			if strings.HasSuffix(k, "_enc") {
+			if strings.HasSuffix(k, "_enc") || exportedNever[k] {
 				delete(x, k)
 				continue
 			}

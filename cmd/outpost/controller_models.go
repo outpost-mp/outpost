@@ -723,7 +723,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		resp, err := client.Do(req)
 		cancel()
 		if err != nil {
-			fail(fmt.Errorf("%s: %w", srcName(base), err))
+			fail(fmt.Errorf("%s: %w", srcName(base), hideAddr(err)))
 			return
 		}
 		resp.Body.Close()
@@ -943,7 +943,7 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, false, why(err)
+		return false, false, why(hideAddr(err)) // an address may carry a key, and this text is shown to everyone
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {

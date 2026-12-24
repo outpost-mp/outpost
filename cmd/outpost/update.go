@@ -269,7 +269,9 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmp, "version").CombinedOutput()
+	check := exec.CommandContext(ctx, tmp, "version")
+	check.Env = envNoSecrets(os.Environ())
+	out, err := check.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Outpost "+version) {
 		os.Remove(tmp)
 		return "", fmt.Errorf("new binary failed its self-check (output %q, err %v)", strings.TrimSpace(string(out)), err)

@@ -427,6 +427,7 @@ func runController(args []string) error {
 	}
 	c.dropOldPacks()                                // before a node can connect and get a new one
 	go sweepTemps(c.dataDir, "local-node", "agent") // the built-in node sweeps its own folder
+	c.sweepGitKeys()
 	go c.modelUseLoop()
 	go c.kvLoop()
 	go c.recallIndexLoop()

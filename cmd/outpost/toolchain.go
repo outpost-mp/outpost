@@ -284,7 +284,7 @@ func toolVersion(path string, spec toolSpec) (string, bool) {
 // execEnv is the environment for exec jobs: the process environment plus the Go
 // that Outpost installed on PATH, and cache folders when the service has no HOME.
 func (n *Node) execEnv() []string {
-	env := os.Environ()
+	env := envNoSecrets(os.Environ()) // a command without a sandbox still does not get the owner's tokens and keys
 	var dirs []string
 	for _, d := range n.managedToolDirs() {
 		if st, err := os.Stat(d); err == nil && st.IsDir() {
