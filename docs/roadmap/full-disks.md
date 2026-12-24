@@ -11,5 +11,6 @@ A controller and a node were run on 96 MB disks that were filled during chats, t
 - **Big files leave room.** Downloads, uploads, model copies and llama.cpp builds leave 2% of the disk free, at most 512 MB (Outpost's own updates 16 MB, so that a fix still reaches a machine that is low on space), also when several run at once or something else fills the disk (`roomFor`, `watchRoom`, `diskroom.go`). llama-servers are not stopped for a llama.cpp install that has no room.
 - **A full disk is not a model's mistake.** A task no longer pays the cloud planner to redo a subtask whose files could not be written, and no paid call is made whose result could not be saved.
 - **Messages.** A restore onto a full disk said "wrong passphrase"; a failed copy between nodes blamed the other node. Errors name the real file, not a temporary one. The warning at the top appears at the first failed save and goes away by itself.
+- **Clean up now** works on a full disk. It stopped at saving its own settings, so the button that makes room did nothing (follow-up fix). An upload that was given up no longer comes back into the library once there is room.
 
 Not changed: a restart while the disk is still full loses what waits in memory. A node whose disk is full cannot run commands for a task (the task says so).

@@ -41,7 +41,11 @@ esac
 sh "$HERE/stop_all.sh" 2>/dev/null || true
 stop_claude # a second "up" would otherwise keep the old stub on the port
 rm -rf "$RUN"; mkdir -p "$RUN/ctl" "$RUN/node"
-(cd "$ROOT" && CGO_ENABLED=0 go build -tags e2e -o "$RUN/outpost" ./cmd/outpost)
+if [ -n "$OUTPOST_E2E_RACE" ]; then # the race detector: reports go to ctl.log and node.log (manyusers.py looks for them)
+  (cd "$ROOT" && CGO_ENABLED=1 go build -race -tags e2e -o "$RUN/outpost" ./cmd/outpost)
+else
+  (cd "$ROOT" && CGO_ENABLED=0 go build -tags e2e -o "$RUN/outpost" ./cmd/outpost)
+fi
 cp -r "$HERE/fixtures/ctl-seed/." "$RUN/ctl/"
 # fake_llama_server.py is the source of the stub llama.cpp archive: repack it so the two never drift apart
 RT=$RUN/ctl/runtime/linux-x64-cpu; ARC=llama-b99999-bin-ubuntu-x64.tar.gz

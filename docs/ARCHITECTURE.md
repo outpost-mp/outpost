@@ -24,6 +24,9 @@ Statuses: `planning`, `awaiting_answers`, `awaiting_approval`, `running`, `testi
 6. A result message lists the files; later messages start a new round on the same files.
 Claude spend is metered per call and a cap pauses the task (`paused_cap`).
 
+## Waiting for a model
+`fairline.go`: everything that needs a model slot (chats, API calls, planners, subtasks, reviews, judges, model loads) joins one line, `Controller.line`, and names the nodes it would take. A free node goes to the waiting call of the person whose last turn is longest ago, among those that want that node. New code that waits for a node uses `acquireNodeWhere`, or `line.join`, `want` and `takeSlot` in a loop on `nodeWake`; `tryReserve` alone would jump the queue. Mark work done in the background with `asUser`, or it counts as the admin's. Lock order: the line's lock, then `c.mu`. `turnLock` is the same thing for a lock per key (embedding batches), and `dispatchGens` does it for pictures.
+
 ## Projects
 `projects.go`, `projects_git.go`, `attachments.go`. `projects/<id>/project.json` (schema 1; git token and SSH key encrypted with `secret.key`) and `projects/<id>/repo/`, which is a git working tree when the project has a URL. `Task.ProjectID` points a task at its project and `Task.repoDir()` then returns the project's repo; `.git` is skipped by `listRepo`/`zipDir` and refused by `writeRepoFile` and zip extraction. `execTask` wraps `executeTask`: it takes the project's one-slot channel (status `queued` while waiting), and after a `done` round commits and optionally pushes (`exportRound`) and opens a GitHub PR. Old tasks have no `project_id` and need no migration; a task whose project is missing is unfiled on load. Later rows (project instructions, large codebase index) add fields to `Project` and files beside `repo/`.
 

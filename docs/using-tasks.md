@@ -196,7 +196,10 @@ to ask for different variants. Screenshots are kept with the task, not in the zi
 
 **Which node gets the work.** Subtasks go to the free node with the biggest loaded model first, and
 reviews to the next biggest, so a small test model only gets work when the bigger nodes are busy.
-To keep a node out of tasks altogether, unload its model on the Nodes page.
+To keep a node out of tasks altogether, unload its model on the Nodes page. When nodes are short, tasks take turns with other
+people's tasks and chats ([users.md](users.md#when-many-people-work-at-once)), and best-of-N makes extra copies only on nodes nobody waits for.
+With **Auto**, new tasks are planned on the least busy of the nodes that have the strongest loaded model, and tests and builds run on the
+node with the fewest commands running.
 
 **Idle unload.** A node stops its model after it has served nothing for an hour, so the RAM or VRAM
 comes back. Change the wait in Settings → Models → Idle unload, or per node with **change** on its card (empty =

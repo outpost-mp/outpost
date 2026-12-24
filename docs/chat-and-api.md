@@ -17,8 +17,8 @@ message box. The message box stays docked at the bottom, and your chats are list
 models show their reasoning folded away, and each answer notes the node, model and speed. **Enter**
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Display and alerts → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task…** in the chat's sidebar menu (right-click or ⋯) copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
 kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
-model's context. Chat only uses a free model slot: while a task keeps every node busy, a message waits
-up to 5 minutes and then says so (the waiting line in the answer says so too). With no node online and no model loaded (and no cloud key for a planner),
+model's context. Chat only uses a free model slot: while every node is busy, a message waits in line and the page says how many answers go
+before it. People take turns ([users.md](users.md#when-many-people-work-at-once)). It gives up, and says so, when the line has not moved for 5 minutes, or after 20 minutes in any case. With no node online and no model loaded (and no cloud key for a planner),
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
@@ -417,7 +417,7 @@ writes them, id and name first, then the arguments in pieces, so editors can sho
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
 for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
 [Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
-request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat only** when you create a
+request waits for a free slot and returns 503 when the line has not moved for 2 minutes (8 minutes at most). Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 
@@ -446,7 +446,7 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 
 ### A second copy of a busy model
 
-When every node that has a model is answering something, an API request waits for a free one, up to 2 minutes. If it has
+When every node that has a model is answering something, an API request waits for a free one, in turn with everybody else's requests, until the line has not moved for 2 minutes (8 minutes at most). If it has
 waited **15 seconds** and another node is idle, Outpost loads the same model there too. The request takes whichever node
 is free first, so a copy never makes it slower, and later requests are shared between them. This works for a named model and for
 `auto` (also the `claude-*` names Claude Code sends), where the strongest busy model that fits an idle node is copied.
@@ -514,7 +514,7 @@ again. `"store": false` keeps a request out. Every answer, with or without this,
 Agents that call tools work when the model's own chat template supports tools (nodes start llama-server
 with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 `stream_options.include_usage` are passed through). Requests share free model slots with chat, so a busy
-cluster makes an agent wait up to 2 minutes and then answer 503; agents should retry. Not offered yet:
+cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503; agents should retry. Not offered yet:
 per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
 before exposing it. Not tested against Hermes or the real cluster.
@@ -598,7 +598,7 @@ Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`),
 `temperature`, `top_p` and streaming (Anthropic's server-sent events) are translated to the same
 inference call as the OpenAI API. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
-`/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When every node is busy for
+`/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry. Node.js tools such as Claude Code
 need to trust the controller's certificate (`NODE_EXTRA_CA_CERTS`) unless you installed your own.
 Claude Code sends a long system prompt and many tools, so only large local models do well with it.

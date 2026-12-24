@@ -179,7 +179,7 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 // nodeCall runs one request on a node's local model, waiting for the node to be free.
 func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req llmRequest, reserve bool) (*llmResponse, error) {
 	if reserve {
-		if err := c.reserveNode(ctx, nodeID); err != nil {
+		if err := c.reserveNode(ctx, t.Owner, nodeID); err != nil {
 			return nil, err
 		}
 		defer c.releaseNode(nodeID)
@@ -431,10 +431,14 @@ func (c *Controller) tryReserve(id string) bool {
 	return true
 }
 
-func (c *Controller) reserveNode(ctx context.Context, id string) error {
+// reserveNode waits in line, as long as it takes, for one node.
+func (c *Controller) reserveNode(ctx context.Context, uid, id string) error {
+	spot := c.line.join(uid)
+	defer c.leaveLine(spot)
+	c.line.want(spot, []string{id})
 	for {
 		woke := c.nodeWake.wait()
-		if c.tryReserve(id) {
+		if c.takeSlot(spot, id) {
 			return nil
 		}
 		select {

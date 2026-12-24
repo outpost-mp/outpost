@@ -12,5 +12,6 @@ Controllers and nodes were run with clocks hours and years off, jumping, startin
 - **Certificates, sign-ins and invite links** made with a wrong date are valid at the right one, and do not last longer than they should.
 - **Said plainly:** *Clock off* on the node, a line at the top when the controller's own clock is wrong. "3m ago" in the web UI goes by the controller's clock when the browser's differs.
 - **Summer time.** Where the clocks change at midnight (Chile, Cuba), a day's run and the summary could be skipped.
+- **Tasks that went on while the clock was ahead** (follow-up fix). Only the date a task was made was put right, not that of its last message, its end and its *resolved* mark, so it stayed at the top of the sidebar for years, was never cleaned up and could hide later follow-ups. **Clean up now** and the clean-ups of old chat files and unused models are refused while at least two nodes, and most of them, say the controller is 12 hours or more ahead.
 
 Not changed: with a clock that is wrong but possible, and no nodes to compare with, nothing is said, and after a day it is taken as right. The monthly spending cap counts by the date the clock shows until it is put right.
