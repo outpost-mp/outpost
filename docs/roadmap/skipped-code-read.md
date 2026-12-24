@@ -28,7 +28,8 @@ the newer files in the same areas that had only been looked at as part of their 
   that tells whether the model is still the same one and still not stored, and deleted after it (`dropStoredFiles` in
   `controller_models_store.go`).
 - **Looking up the update of a program connector crashed the request when the connector was removed meanwhile.** The node and
-  the registry are asked first, which can take minutes; the answer is now "gone" (`handleMCPLook`).
+  the registry are asked first, which can take minutes; the answer is now "gone" (`handleMCPLook`). Adding, changing and
+  refreshing a connector had the same fault after reading its tools (`writeConn` in `connectors.go`).
 - **Notices about node keys nobody knows stopped for good after five.** The limit is there so that a stranger cannot fill the
   list, but it was never reset, so after the first five had been read and dismissed a node that turned up later (one that joined
   after the backup a controller was restored from) was not said any more until a restart. Dismissing the notices resets the count
@@ -46,6 +47,9 @@ the newer files in the same areas that had only been looked at as part of their 
   moves the folder.
 - A node drops a call to a program without an answer when 32 calls to it are already under way; the controller then waits for
   its own time limit. The program runner refuses the ninth call with an answer, so this is not reached.
+
+- Eight scripts that each wait for a person's yes to a tool call hold every place scripts have on the controller, and a ninth
+  waits without a word until one of them is answered or stopped (`scriptSlots` in `chat_script.go`).
 
 ## Read, no fault found
 

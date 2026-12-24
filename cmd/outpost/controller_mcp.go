@@ -1263,7 +1263,7 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	c.audit(r, "connector.program_install", fmt.Sprintf("%s: %s %s from %s on %s", name, d.lock.Main.Name, d.lock.Main.Version, d.lock.Registry, c.mcpNodeName(d.node)))
 	go c.mcpDoInstall(id, c.me(r).ID, l)
-	writeJSON(w, 200, c.connView(c.connByID(id)))
+	c.writeConn(w, id)
 }
 
 // mcpDoInstall lets the node install a checked list, then starts the program once to read its tools.

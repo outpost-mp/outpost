@@ -374,7 +374,9 @@ func (c *Controller) dropStoredFiles(m *ModelRec) {
 	trash := dir + modelTrashMark + randHex(4) // loadModels deletes one that a restart left
 	made := false
 	c.mu.Lock()
-	if c.models[m.Name] == m && m.Storage == "direct" {
+	// Stored again meanwhile, in this folder: the download goes on from these files. Stored again in a network folder
+	// (m.Share): nothing uses them any more.
+	if c.models[m.Name] == m && (m.Storage == "direct" || m.Share != "") {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), "model.json") { // and its second copy
