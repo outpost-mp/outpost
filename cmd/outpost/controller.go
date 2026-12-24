@@ -210,6 +210,7 @@ type Controller struct {
 	loginWake   wakeup
 	jobs        map[string]*JobRec
 	jobOrder    []string
+	forgotten   map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
 	releases    map[string]*Release
 	ghState     ghUpdateState
 	ghRunning   bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check

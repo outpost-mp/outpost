@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"time"
 )
 
 // Job records and deleted items. The controller keeps its newest jobs in memory for the Nodes page (c.jobs): each has a
@@ -11,6 +13,13 @@ import (
 // it out. So a job is marked with the chat, task, picture or 3D model it worked for, and goes when that is deleted.
 
 type jobItemKey struct{}
+
+// How long a deleted item's id is remembered for jobs that start late, and how many ids at most. No job runs longer
+// than a few hours, and past the limit the oldest are let go first, so the list cannot grow without end.
+const (
+	forgottenFor = 6 * time.Hour
+	forgottenMax = 4096
+)
 
 // forItem marks the work under ctx as done for one deletable item, by its id.
 func forItem(ctx context.Context, id string) context.Context {
@@ -33,6 +42,16 @@ func (c *Controller) forgetJobs(item string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Work for the item that was already past its last check can still send one more job: dispatchJob looks here.
+	if c.forgotten == nil {
+		c.forgotten = map[string]time.Time{}
+	}
+	if len(c.forgotten) >= forgottenMax {
+		maps.DeleteFunc(c.forgotten, func(_ string, at time.Time) bool { return time.Since(at) > forgottenFor })
+	}
+	if len(c.forgotten) < forgottenMax {
+		c.forgotten[item] = time.Now()
+	}
 	for id, j := range c.jobs {
 		if j.item != item {
 			continue

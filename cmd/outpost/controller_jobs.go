@@ -27,6 +27,7 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 	rec := &JobRec{ID: job.JobID, NodeID: nodeID, NodeName: displayName(n), Kind: job.Kind, Command: command, Status: "dispatched", Created: time.Now()}
 	if len(item) > 0 {
 		rec.item = item[0] // what the job is for, so that deleting it drops this record (forget.go)
+		_, rec.dropped = c.forgotten[rec.item]
 	}
 	c.addJobLocked(rec)
 	ch := make(chan *JobResult, 1)

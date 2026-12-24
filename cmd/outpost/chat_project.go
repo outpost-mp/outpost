@@ -271,15 +271,18 @@ func (c *Controller) removeChat(id string) bool {
 // removeProjectChats deletes the conversations of a project that is being deleted.
 func (c *Controller) removeProjectChats(projectID string) {
 	c.chatMu.Lock()
-	var ids []string
-	for id, ch := range c.chats {
-		if ch.ProjectID == projectID {
-			ids = append(ids, id)
-		}
+	all := make([]*Chat, 0, len(c.chats))
+	for _, ch := range c.chats {
+		all = append(all, ch)
 	}
 	c.chatMu.Unlock()
-	for _, id := range ids {
-		c.removeChat(id)
+	for _, ch := range all {
+		ch.mu.Lock() // ProjectID is written under the chat's own lock (a conversation can be moved out)
+		id, in := ch.ID, ch.ProjectID == projectID
+		ch.mu.Unlock()
+		if in {
+			c.removeChat(id)
+		}
 	}
 }
 

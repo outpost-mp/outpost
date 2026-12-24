@@ -1,7 +1,10 @@
 package main
 
 import (
+	"log"
+	"maps"
 	"net/http"
+	"path/filepath"
 	"slices"
 )
 
@@ -82,14 +85,14 @@ func (c *Controller) ownedBy(uid string) *userOwned {
 	}
 	c.chatMu.Lock()
 	for id, ch := range c.chats {
-		if owns(uid, ch.Owner) || mine[ch.ProjectID] {
+		// Only its own: what other people wrote in its projects goes with each project (removeProjectChats looks
+		// again at that moment), so a conversation someone moved out of a project meanwhile is not taken along.
+		if owns(uid, ch.Owner) {
 			o.chats = append(o.chats, id)
-			if owns(uid, ch.Owner) {
-				o.Chats++
-			}
 		}
 	}
 	c.chatMu.Unlock()
+	o.Chats = len(o.chats)
 	all := c.stashAll()
 	c.stash.mu.Lock()
 	for id, s := range all {
@@ -186,6 +189,7 @@ func (c *Controller) deleteUserData(uid string, o *userOwned) error {
 		}
 	}
 	for _, id := range o.gens {
+		c.cancelGen(id) // a picture still being made: the node stops, and nothing is fetched into a deleted folder
 		c.deleteGen(id)
 	}
 	for _, id := range o.cads {
@@ -226,14 +230,29 @@ func (c *Controller) deleteUserData(uid string, o *userOwned) error {
 	c.mu.Unlock()
 	for _, p := range shared {
 		p.mu.Lock()
-		i := slices.IndexFunc(p.Members, func(m ProjectMember) bool { return m.UserID == uid })
+		members, convs := p.Members, p.MemberChats
+		i := slices.IndexFunc(members, func(m ProjectMember) bool { return m.UserID == uid })
+		_, conv := convs[uid]
 		if i >= 0 {
-			p.Members = slices.Delete(slices.Clone(p.Members), i, i+1)
+			p.Members = slices.Delete(slices.Clone(members), i, i+1)
 		}
+		if conv {
+			p.MemberChats = maps.Clone(convs)
+			delete(p.MemberChats, uid)
+		}
+		dir := p.dir
 		p.mu.Unlock()
-		if i >= 0 {
-			note(p.save())
+		if i < 0 && !conv {
+			continue
 		}
+		if err := p.save(); err != nil {
+			p.mu.Lock() // as it was, so that deleting again finds it and saves again
+			p.Members, p.MemberChats = members, convs
+			p.mu.Unlock()
+			note(err)
+			continue
+		}
+		refreshCopy(filepath.Join(dir, "project.json")) // the second copy would still name them
 	}
 
 	c.nt.mu.Lock() // notifications still waiting for this person's browser
@@ -289,6 +308,12 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("user")})
 		return
 	}
+	if c.userByIDLocked(me.ID) != nil && !c.activeUserLocked(me.ID).isAdmin() {
+		// Two admins deleting each other at the same moment: the one who got here second is already switched off.
+		c.mu.Unlock()
+		writeJSON(w, 403, map[string]string{"error": "your account was disabled just now"})
+		return
+	}
 	u.Disabled, u.InviteHash = true, "" // no sign-in, no token, no invite link from here on
 	c.revokeUserLocked(id)
 	c.saveUsersLocked()
@@ -319,6 +344,12 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	c.revokeUserLocked(id)
 	c.saveUsersLocked()
 	c.mu.Unlock()
+	// Once more: a request of theirs that was let in before the account was switched off can have saved something since.
+	if late := c.ownedBy(id); !late.empty() {
+		if err := c.deleteUserData(id, late); err != nil {
+			log.Printf("delete account %s: something saved late could not be removed: %v", id, err)
+		}
+	}
 	c.signInsSavedNow() // "deleted" is only answered once the sign-ins, tokens and share links are gone from the disk too
 	c.sharesSavedNow()
 	c.audit(r, "user.delete", name)

@@ -124,6 +124,29 @@ func fillAccount(t *testing.T, g *accountsRig, cookie, uid string) (chatID, task
 	c.captures.list = append(c.captures.list, &callCapture{ID: "cap_" + uid, At: now, Request: json.RawMessage(`"` + goneMark + `"`), chat: chatID})
 	c.captures.mu.Unlock()
 	c.deliverNotification("done", goneMark+"task", "finished", taskID)
+	// A picture and a 3D model, each with a file and a job record.
+	if c.gens == nil {
+		c.gens = &genStore{recs: map[string]*GenRec{}}
+	}
+	if c.cad == nil {
+		c.cad = &cadStore{recs: map[string]*CadRec{}, cancels: map[string]context.CancelFunc{}}
+	}
+	gen := &GenRec{ID: "gen_" + uid, Owner: uid, Kind: "image", Prompt: "a " + goneMark + "picture", Label: goneMark}
+	c.gens.mu.Lock()
+	c.gens.recs[gen.ID] = gen
+	c.gens.mu.Unlock()
+	c.saveGen(gen)
+	os.WriteFile(filepath.Join(c.genDir(), gen.ID, "1.png"), []byte(goneMark+"png"), 0o600)
+	cad := &CadRec{ID: "cad_" + uid, Owner: uid, Title: goneMark + "part", Prompt: "a " + goneMark + "bracket", Status: "done"}
+	c.cad.mu.Lock()
+	c.cad.recs[cad.ID] = cad
+	c.cad.mu.Unlock()
+	os.MkdirAll(filepath.Join(c.cadDir(), cad.ID), 0o700)
+	os.WriteFile(filepath.Join(c.cadDir(), cad.ID, "model.scad"), []byte("// "+goneMark), 0o600)
+	c.mu.Lock()
+	c.addJobLocked(&JobRec{ID: "jobgen_" + uid, Kind: "exec", Command: "Picture: " + goneMark, Status: "succeeded", Ended: &now, item: gen.ID})
+	c.addJobLocked(&JobRec{ID: "jobcad_" + uid, Kind: "inference", Command: "3D model", Status: "succeeded", Ended: &now, Inference: &InferenceOutput{Text: goneMark}, item: cad.ID})
+	c.mu.Unlock()
 	return chatID, taskID, projID
 }
 
@@ -153,6 +176,28 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 	if w := g.call("POST", "/api/projects/"+calProj.ID+"/share", `{"user_id":"uB","role":"edit"}`, "sC"); w.Code != 200 {
 		t.Fatalf("share: %d %s", w.Code, w.Body.String())
 	}
+	cp := c.getProject(calProj.ID) // Bea has a conversation of her own in Cal's project, and the second copy knows it
+	cp.mu.Lock()
+	cp.MemberChats = map[string]string{"uB": "chat_uB"}
+	cp.mu.Unlock()
+	cp.save()
+	cp.save()
+	// A second admin, who may not delete the first one, and an admin's API token, which may not delete anyone.
+	c.mu.Lock()
+	c.users = append(c.users, &User{ID: "uD", Name: "Dee", Role: roleAdmin, Created: time.Now(), Pw: quickPw("dees password")})
+	c.mu.Unlock()
+	g.signIn("sD", "uD")
+	var tok struct{ Token string }
+	json.Unmarshal(g.call("POST", "/api/apitokens", `{"name":"admins","scope":""}`, "sA").Body.Bytes(), &tok)
+	if tok.Token == "" {
+		t.Fatal("no admin token to try")
+	}
+	if w := g.call("DELETE", "/api/users/uB", "", "bearer "+tok.Token); w.Code != 401 && w.Code != 403 {
+		t.Errorf("an API token deleted an account: %d %s", w.Code, w.Body.String())
+	}
+	if w := g.call("GET", "/api/users/uB/data", "", "bearer "+tok.Token); w.Code != 401 && w.Code != 403 {
+		t.Errorf("an API token read what an account owns: %d", w.Code)
+	}
 	if len(leftIn(t, c.dataDir)) < 10 {
 		t.Fatalf("the test did not put its marker on disk: %v", leftIn(t, c.dataDir))
 	}
@@ -161,7 +206,7 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 	for _, tc := range []struct {
 		who, id string
 		code    int
-	}{{"sB", "uC", 403}, {"sC", "uC", 403}, {"sA", adminID, 409}, {"sA", "nobody", 404}, {"", "uB", 401}} {
+	}{{"sB", "uC", 403}, {"sC", "uC", 403}, {"sA", adminID, 409}, {"sD", adminID, 409}, {"sD", "uD", 409}, {"sA", "nobody", 404}, {"", "uB", 401}} {
 		if w := g.call("DELETE", "/api/users/"+tc.id, "", tc.who); w.Code != tc.code {
 			t.Errorf("DELETE /api/users/%s as %q: %d, want %d (%s)", tc.id, tc.who, w.Code, tc.code, w.Body.String())
 		}
@@ -169,7 +214,7 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 	// The dialog's numbers.
 	var own userOwned
 	json.Unmarshal(g.call("GET", "/api/users/uB/data", "", "sA").Body.Bytes(), &own)
-	if own.Chats != 1 || own.Tasks != 2 || own.Projects != 1 || own.Shared != 1 || own.Stashes != 1 || own.Memories != 1 || own.Templates != 1 || own.Skills != 1 || own.Groups != 1 || own.Tokens != 1 {
+	if own.Chats != 1 || own.Tasks != 2 || own.Projects != 1 || own.Shared != 1 || own.Stashes != 1 || own.Memories != 1 || own.Templates != 1 || own.Skills != 1 || own.Pictures != 1 || own.Models3D != 1 || own.Groups != 1 || own.Tokens != 1 {
 		t.Errorf("what Bea owns: %+v", own)
 	}
 	if w := g.call("GET", "/api/users/uB/data", "", "sC"); w.Code != 403 {
@@ -215,13 +260,24 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 			t.Error("the job of a deleted chat stayed after it ended")
 		}
 	}
+	for _, id := range []string{chatID, taskID, "gen_uB", "cad_uB"} {
+		if _, ok := c.forgotten[id]; !ok {
+			t.Errorf("%s is not remembered as deleted, so a job sent for it just afterwards would keep its record", id)
+		}
+	}
 	if len(c.tasks) != 0 || len(c.templates) != 0 || c.userByIDLocked("uB") != nil {
 		t.Errorf("left: %d tasks, %d saved tasks, account %v", len(c.tasks), len(c.templates), c.userByIDLocked("uB"))
 	}
 	for _, tok := range c.apiTokens {
-		t.Errorf("token %q is still there", tok.Name)
+		if tok.Name != "admins" {
+			t.Errorf("token %q is still there", tok.Name)
+		}
 	}
 	c.mu.Unlock()
+	if len(c.gens.recs) != 0 || len(c.cad.recs) != 0 {
+		t.Errorf("left: %d pictures, %d 3D models", len(c.gens.recs), len(c.cad.recs))
+	}
+	c.deliverNotification("done", goneMark+"task", "a notice that was on its way when the task went", taskID)
 	if n := len(c.captures.list); n != 0 {
 		t.Errorf("%d kept model calls left", n)
 	}
@@ -251,11 +307,14 @@ func TestDeleteAccountRemovesAllItOwns(t *testing.T) {
 	}
 	pj, _ := os.ReadFile(filepath.Join(p.dir, "project.json"))
 	if bytes.Contains(pj, []byte(`"uB"`)) {
-		t.Error("Cal's project.json still lists the deleted account as a member")
+		t.Errorf("Cal's project.json still names the deleted account: %s", pj)
+	}
+	if pb, _ := os.ReadFile(filepath.Join(p.dir, "project.json.bak")); bytes.Contains(pb, []byte(`"uB"`)) {
+		t.Errorf("the second copy of Cal's project.json still names the deleted account: %s", pb)
 	}
 	// A restart reads the same: nobody comes back.
 	c2 := &Controller{dataDir: c.dataDir}
-	if err := c2.loadUsers(); err != nil || c2.userByIDLocked("uB") != nil || len(c2.users) != 2 {
+	if err := c2.loadUsers(); err != nil || c2.userByIDLocked("uB") != nil || len(c2.users) != 3 {
 		t.Errorf("after a restart: %v, %d accounts", err, len(c2.users))
 	}
 	if b, _ := os.ReadFile(filepath.Join(c.dataDir, "audit.log")); !bytes.Contains(b, []byte(`"user.delete"`)) {

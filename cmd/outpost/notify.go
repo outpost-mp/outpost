@@ -150,7 +150,10 @@ func (c *Controller) notifyNodeOffline(name, why string) {
 func (c *Controller) deliverNotification(event, title, message, taskID string) {
 	owner := ""
 	if taskID != "" {
-		owner, _ = c.ownerOfItem("task", taskID)
+		var ok bool
+		if owner, ok = c.ownerOfItem("task", taskID); !ok {
+			return // deleted meanwhile: its title must not come back in the admin's list or go out to a phone
+		}
 	}
 	c.deliverNotificationTo(owner, event, title, message, taskID)
 }
