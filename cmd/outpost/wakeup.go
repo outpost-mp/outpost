@@ -24,6 +24,10 @@ func (w *wakeup) wait() <-chan struct{} {
 
 // fire wakes every goroutine waiting on the channel from wait.
 func (w *wakeup) fire() {
+	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+		crashNow("fire", p)
+	}
+
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ch != nil {

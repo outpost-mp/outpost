@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1092,8 +1091,10 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	go func() {
 		defer close(done)
 		defer func() {
+			// A task's run ends alone after a fault (crash.go): a restart would start it again, and it would fail
+			// again. crashSurvived ends the program after all if the fault left the task's lock or a big one held.
 			if p := recover(); p != nil {
-				log.Printf("task %s crashed: %v", t.ID, p)
+				c.crashSurvived("task "+t.ID, p, &t.mu)
 				t.mu.Lock()
 				t.Error = fmt.Sprint(p)
 				t.mu.Unlock()

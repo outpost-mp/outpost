@@ -461,9 +461,11 @@ func (c *Controller) stashWork(s *Stash) {
 		r.Status, r.Done, r.Error = resIndexing, 0, ""
 		s.mu.Unlock()
 		err := func() (err error) {
-			defer func() { // this runs in a background goroutine: a panic here would stop the whole controller
+			// One file's indexing ends alone after a fault (crash.go): after a restart the file would be read again
+			// and fail again. crashSurvived ends the program after all if the fault left this folder's lock held.
+			defer func() {
 				if p := recover(); p != nil {
-					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.ID, p) // by id: the log outlives a file that is deleted
+					c.crashSurvived("indexing the Artifacts file "+r.ID, p, &s.mu) // by id: the log outlives a file that is deleted
 					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
 				}
 			}()

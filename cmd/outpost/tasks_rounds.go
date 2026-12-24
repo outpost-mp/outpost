@@ -262,7 +262,11 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 
 // undoRound restores round n's files and removes its kept copy.
 func (t *Task) undoRound(n int) (count int, err error) {
-	defer func() { // after snapMu is free: t.mu is never taken under it
+	defer func() {
+		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+			crashNow("undoRound", p)
+		}
+		// after snapMu is free: t.mu is never taken under it
 		if count == 0 && err != nil {
 			return // nothing was undone
 		}

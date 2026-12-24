@@ -32,6 +32,10 @@ func (c *Controller) serveStartLocked(name string) {
 }
 
 func (c *Controller) serveEnd(name string) {
+	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+		crashNow("serveEnd", p)
+	}
+
 	c.mu.Lock()
 	if c.modelServes[name]--; c.modelServes[name] <= 0 {
 		delete(c.modelServes, name)

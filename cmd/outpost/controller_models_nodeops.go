@@ -424,7 +424,12 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	}
 	c.mu.Unlock()
 	if len(pool) > 0 {
-		defer func() { c.poolLoaded(id, pool, err) }()
+		defer func() {
+			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+				crashNow("loadPipeline", p)
+			}
+			c.poolLoaded(id, pool, err)
+		}()
 	}
 	build := ""
 	if len(pool) > 0 {
@@ -451,7 +456,12 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		}
 		// From here helpers may be lending: when the load fails, stop them (the pool keeper
 		// starts them again on its next try) instead of leaving them lending until an unload.
-		defer func() { c.releaseAfterFailedLoad(ctx, pool, err) }()
+		defer func() {
+			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+				crashNow("loadPipeline", p)
+			}
+			c.releaseAfterFailedLoad(ctx, pool, err)
+		}()
 		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err

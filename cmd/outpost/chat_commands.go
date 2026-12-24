@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -198,9 +197,12 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
 		res := "The command failed; see the controller log."
-		// Deferred: a command that panics must not leave the chat busy for good. What /ssh printed came from another
+		// Deferred, so a command that ends early still leaves the chat free. What /ssh printed came from another
 		// machine: it stays in the history, so the mark stays with it.
 		defer func() {
+			if p := recover(); p != nil { // running after a fault: the chat's lock may still be held (crash.go)
+				crashNow("the command /"+name, p)
+			}
 			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: name == "ssh"})
 		}()
 		res = c.runCommand(r.WithContext(ctx), ch, text)
@@ -215,8 +217,8 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		defer cancel()
 		res := "The command failed; see the controller log."
 		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("/load panicked: %v", p)
+			if p := recover(); p != nil { // running after a fault: the chat's lock may still be held (crash.go)
+				crashNow("the command /load", p)
 			}
 			add(true, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
 		}()

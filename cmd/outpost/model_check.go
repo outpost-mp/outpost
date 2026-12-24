@@ -79,6 +79,10 @@ func checkKey(m *ModelRec) string {
 // mounted yet, or has stopped answering) is not a finding: nothing is saved, and the check runs again at the
 // next start or when the folder's scan finds it back (applyShareState).
 func (c *Controller) checkModelFiles(m *ModelRec) {
+	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+		crashNow("checkModelFiles", p)
+	}
+
 	c.mu.Lock()
 	if !modelNeedsCheck(m) || c.models[m.Name] != m || (m.Share != "" && m.Offline) {
 		c.mu.Unlock()

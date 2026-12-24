@@ -248,6 +248,10 @@ func (c *Controller) awaitTurn(ctx context.Context, s *lineSpot, woke <-chan str
 }
 
 func (c *Controller) leaveLine(s *lineSpot) {
+	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+		crashNow("leaveLine", p)
+	}
+
 	if c.line.leave(s) {
 		c.nodeWake.fire()
 	}
@@ -283,6 +287,10 @@ type turnLock struct {
 func (l *turnLock) lock(ctx context.Context, uid, key string, quick bool) (func(), error) {
 	s := l.line.enter(uid, quick)
 	defer func() {
+		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+			crashNow("lock", p)
+		}
+
 		if l.line.leave(s) {
 			l.wake.fire()
 		}

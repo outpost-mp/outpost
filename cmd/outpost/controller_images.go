@@ -367,6 +367,10 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	// error) used to leave the node's "preparing" or "downloading" status in place, so
 	// the page kept showing a spinner. Mark any unfinished status failed instead.
 	defer func() {
+		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+			crashNow("ensureSDOnNode", p)
+		}
+
 		if err == nil {
 			return
 		}

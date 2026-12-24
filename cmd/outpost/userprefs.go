@@ -225,6 +225,10 @@ func (c *Controller) prefsView(uid string) map[string]any {
 // every chat hold such a copy; once the person changes theirs, the copy would be sent as well, as
 // "for this chat", and could say the opposite.
 func (c *Controller) dropCopiedChatInstr(uid, old string) {
+	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
+		crashNow("dropCopiedChatInstr", p)
+	}
+
 	old = strings.TrimSpace(old)
 	if old == "" {
 		return
