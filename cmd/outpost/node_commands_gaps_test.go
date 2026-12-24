@@ -224,13 +224,18 @@ func TestNodeRefusesJobsItCannotDo(t *testing.T) {
 		set(false)
 		o.Node.mu.Unlock()
 	}
+	o.forget()
 	o.order("node.pause", NodePause{Mode: "drain", Minutes: 5})
-	waitUntil(t, "the pause", o.isPaused)
+	o.answer("node.hello_update", func(json.RawMessage) bool { return true }) // the last thing a pause does
 	for _, kind := range []string{"exec", "generate", "inference", "embed"} {
 		check(JobDispatch{JobID: "p" + kind, Kind: kind}, "busy", true, "paused")
 	}
+	o.forget()
 	o.order("node.pause", NodePause{Mode: "resume"})
-	waitUntil(t, "the end of the pause", func() bool { return !o.isPaused() })
+	o.answer("node.hello_update", func(json.RawMessage) bool { return true }) // the last thing a resume does
+	if o.isPaused() {
+		t.Error("still paused")
+	}
 	if left, _ := os.ReadDir(o.workRoot); len(left) > 0 {
 		t.Errorf("a refused job left %v", left)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,6 +47,7 @@ func runFakeLlamaServer(args []string) {
 	})
 	os.Exit(func() int {
 		if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
+			fmt.Fprintf(os.Stderr, "couldn't bind HTTP server socket, hostname: 127.0.0.1, port: %s\nexiting due to HTTP server error\n", port) // llama-server's words
 			return 1
 		}
 		return 0

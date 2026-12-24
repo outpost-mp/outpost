@@ -51,6 +51,7 @@ var nodeLockKind = map[string]string{
 	"Node.toolMu":        lockTurn, // one toolchain or tool install at a time
 	"Node.verifyMu":      lockTurn, // one model is hashed at a time
 	"Node.kvMu":          lockTurn, // one chat cache file operation at a time
+	"Node.pauseMu":       lockTurn, // one change of the pause, with its file, at a time
 	"Node.roomMu":        lockTurn, // one room check, with its clean-up, at a time
 	"Node.storeMu":       lockTurn, // the package store's folder: measured or removed under it
 	"llamaMgr.mu":        lockState,
@@ -327,7 +328,7 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "Node",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu",
+			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
@@ -355,11 +356,11 @@ var nodeFieldGuards = []fieldGuardSet{
 		typ: "llamaMgr",
 		guard: fieldsOf(map[string]string{
 			gIsLock:   "mu wakeMu yieldMu",
-			gStart:    "n pause",
+			gStart:    "n pause pickPort",
 			gOwn:      "rechecking",
 			"yieldMu": "yield",
 			gMu: "newest cmd exited port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
-				"key fwds idleAfter lastUsed cold kv locked loading checking",
+				"key fwds idleAfter lastUsed cold kv locked loading checking again againErr portTries",
 		}),
 	},
 	{
