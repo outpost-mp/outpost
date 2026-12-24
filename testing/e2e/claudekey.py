@@ -43,7 +43,8 @@ async def main():
             byid = {o[0]: o for o in opts}
             assert "price not known, counted as $5 / $25" in byid["claude-opus-9-1"][1] and byid["claude-opus-9-1"][2] == "SELECT", byid["claude-opus-9-1"]
             assert byid["claude-opus-5-6"][2] == "OPTGROUP" and "retiring" in byid["claude-opus-4-5-20251101"][1], opts
-            await pg.select_option("#set-model", "claude-opus-9-1")
+            await pg.focus("#set-model"); await pg.select_option("#set-model", "claude-opus-9-1")  # focused first, as by a person: the save bar goes by that
+            await pg.evaluate("() => loadSettings()")  # a reload meanwhile keeps the choice and its note
             assert "price is not known yet" in await pg.inner_text("#set-model-note")
             assert await pg.evaluate("() => { const e = document.querySelector('#set-model-note'); return e.scrollHeight <= e.clientHeight + 1; }"), "the note is cut short"
 

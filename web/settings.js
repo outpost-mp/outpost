@@ -100,7 +100,6 @@ async function loadSettings() {
   if (settings.has_openrouter_key) loadOpenRouterModels();
   $('set-hf-state').innerHTML = settings.has_hf_token ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
   $('set-model').innerHTML = claudeModelOptions(settings.claude_model);
-  claudeModelNote();
   $('set-cap').value = settings.default_cap_usd;
   $('set-mcap').value = settings.monthly_cap_usd || '';
   claudeTestReady();
@@ -146,6 +145,7 @@ async function loadSettings() {
   if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
   loadCalls();
   SaveBar.putBack(unsaved);
+  claudeModelNote(); // for the model now in the box, saved or not
   markDefaults();
   if (!unsaved.length) Guard.settingsReset();
 }
