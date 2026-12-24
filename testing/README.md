@@ -236,6 +236,12 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 that it goes on answering, refuses or keeps what it cannot save, and has lost nothing after space is freed and it is killed;
 about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/disk_full.py /tmp/outpost`.
 
+## A bad network
+`testing/badnet_drill.py` (by hand, Linux, as root, about 2 minutes) runs a controller and seven nodes in network namespaces joined by
+`testing/badnet`, a small switch that makes links slow, far away, lossy or cut (it needs no `tc netem`). It checks that commands,
+results, model copies and a big file come through: `go build -tags e2e -o /tmp/outpost ./cmd/outpost && go build -o /tmp/badnet
+./testing/badnet && sudo python3 testing/badnet_drill.py /tmp/outpost /tmp/badnet`.
+
 ## Wrong and jumping clocks
 `testing/clock_drill.py` (by hand, linux/amd64, about 2 minutes) runs controllers and nodes whose date moves while they run: nodes
 years off, a controller that starts in 2020 or is three years ahead for a moment, and machines that sleep. It checks that nodes stay

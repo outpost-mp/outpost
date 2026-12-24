@@ -24,6 +24,9 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   state answers take 5 to 20 ms and every node reconnecting at once takes about 25 ms), but no real cluster larger than 8
   nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
   200 nodes, ten times that for a browser or proxy that does not take gzip).
+- Bad networks: measured on one machine with made-up links ([numbers](roadmap/bad-networks.md)). Nodes work with 3
+  seconds of delay, 30% loss or 16 kbit/s, and lose nothing in cuts of up to 40 seconds; at 50% loss they drop out. A
+  command that still runs when its node has been cut off for a minute is stopped.
 - Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
   controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
   everything in a quarter of a second and makes a 316 MB backup in 9 seconds. Not measured on a small board or a slow
