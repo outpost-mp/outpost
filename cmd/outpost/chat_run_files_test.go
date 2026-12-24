@@ -284,10 +284,10 @@ func TestDocLostIsQuick(t *testing.T) {
 	lostBetween(t, "x.csv", []byte(a.String()), []byte(b.String()))
 	x, y := docContent{kind: "docx"}, docContent{kind: "docx"}
 	for l := range strings.SplitSeq(a.String(), "\n") {
-		x.lines = append(x.lines, textLine(l))
+		x.lines = append(x.lines, docLineOf(l))
 	}
 	for l := range strings.SplitSeq(b.String(), "\n") {
-		y.lines = append(y.lines, textLine(l))
+		y.lines = append(y.lines, docLineOf(l))
 	}
 	docLost(x, y)
 	if d := time.Since(start); d > 20*time.Second {

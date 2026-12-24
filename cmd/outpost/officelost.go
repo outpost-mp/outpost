@@ -82,7 +82,7 @@ func readDocContent(name string, data []byte) (d docContent, ok bool) {
 			}
 			continue
 		}
-		l := textLine(ln)
+		l := docLineOf(ln)
 		if table {
 			l = rowLine(strings.Split(ln, "\t"))
 		}
@@ -94,7 +94,7 @@ func readDocContent(name string, data []byte) (d docContent, ok bool) {
 	return d, true
 }
 
-func textLine(s string) docLine {
+func docLineOf(s string) docLine {
 	l := docLine{text: strings.Join(strings.Fields(s), " ")}
 	splitWords(s, func(w textWord) { l.toks = append(l.toks, w.text) })
 	return l
@@ -178,7 +178,7 @@ func docxLines(data []byte) (lines []docLine, short bool, err error) {
 						para.WriteByte(' ')
 						break
 					}
-					if l := textLine(para.String()); len(l.toks) > 0 {
+					if l := docLineOf(para.String()); len(l.toks) > 0 {
 						lines = append(lines, l)
 					}
 					para.Reset()
