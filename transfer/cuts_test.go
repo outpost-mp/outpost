@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -100,6 +101,58 @@ func TestCutConnectionsGoOnInsideAChunk(t *testing.T) {
 	}
 	if b := c.back.Load(); b > 2*size {
 		t.Errorf("%d bytes came over the network for a file of %d", b, size)
+	}
+}
+
+// Two such connections must not start each other's chunks over again.
+func TestTwoCutConnectionsDoNotUndoEachOther(t *testing.T) {
+	const size = 3 * testChunk
+	src, data, sum := makeFile(t, size)
+	var peers []Peer
+	var cuts []*cutter
+	for _, name := range []string{"a", "b"} {
+		p := newPeer(t, name, src, "tok")
+		c := newCutter(t, p.Addr)
+		c.limit.Store(testChunk / 2)
+		p.Addr = c.l.Addr().String()
+		peers, cuts = append(peers, p.Peer), append(cuts, c)
+	}
+	dest := filepath.Join(t.TempDir(), "o.gguf")
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	if _, err := Fetch(ctx, req(dest, size, sum, peers...)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
+		t.Fatal("the file differs from the original")
+	}
+	if b := cuts[0].back.Load() + cuts[1].back.Load(); b > 2*size {
+		t.Errorf("%d bytes came over the network for a file of %d", b, size)
+	}
+}
+
+// What a peer began and will not finish is left to the others.
+func TestChunkOfALostPeerIsTakenOver(t *testing.T) {
+	const size = 4 * testChunk
+	src, data, sum := makeFile(t, size)
+	a, b := newPeer(t, "a", src, "tok"), newPeer(t, "b", src, "tok")
+	c := newCutter(t, a.Addr)
+	c.limit.Store(testChunk / 2)
+	a.Addr = c.l.Addr().String()
+	go func() {
+		for c.back.Load() < testChunk/4 && t.Context().Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		c.down.Store(true)
+	}()
+	dest := filepath.Join(t.TempDir(), "o.gguf")
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	if _, err := Fetch(ctx, req(dest, size, sum, a.Peer, b.Peer)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
+		t.Fatal("the file differs from the original")
 	}
 }
 
