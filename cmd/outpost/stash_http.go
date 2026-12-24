@@ -292,7 +292,7 @@ func (c *Controller) handleStashFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", res.Name))
+	setDownload(w, res.Name)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.Copy(w, f)
 }

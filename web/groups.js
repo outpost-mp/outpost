@@ -40,7 +40,7 @@ function sideChatHTML(c, tagGroup, snip) {
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
     <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
-      <span class="side-task-text">${sideTitleLine(c.id, `<span class="side-task-title">${esc(c.title)}</span>`)}
+      <span class="side-task-text">${sideTitleLine(c.id, `<span class="side-task-title" dir="auto">${esc(c.title)}</span>`)}
       ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
     <button class="side-task-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></div>`;
 }
@@ -48,7 +48,7 @@ function sideChatHTML(c, tagGroup, snip) {
 function groupHeadHTML(g, count, needs, closed) {
   const name = renamingGroupId === g.id
     ? `<input class="side-rename" id="group-rename" value="${esc(g.name)}" maxlength="40" aria-label="New name for this group">`
-    : `<span class="gname">${esc(g.name)}</span>`;
+    : `<span class="gname" dir="auto">${esc(g.name)}</span>`;
   const badge = needs ? `<span class="gamb" title="${needs} waiting on you">${needs}</span>` : `<span class="gct">${count}</span>`;
   return `<div class="gsec-h gc-${esc(g.color)}${ctxGroup === g.id ? ' menu-open' : ''}" data-gtoggle="${esc(g.id)}" tabindex="0" role="button" aria-expanded="${!closed}" aria-keyshortcuts="Shift+F10 F2 Delete">
     <span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i>${name}${badge}
@@ -154,10 +154,10 @@ function renderSideTasks(force) {
 // panel narrows by status, project and last activity. Nothing is remembered
 // across reloads, so no task stays hidden by a forgotten filter.
 let sfQ = '', sfHits = new Map(), sfSeq = 0, sfTimer = null;
-const sfWords = () => sfQ.toLowerCase().replace(/"/g, ' ').split(/\s+/).filter(Boolean);
+const sfWords = () => fold(sfQ).replace(/"/g, ' ').split(/\s+/).filter(Boolean);
 function sfActive() { return !!(sfQ.trim() || $('sf-status').value || $('sf-project').value || $('sf-age').value || $('sf-show').value); }
 function sfSnippet(kind, id) { const h = sfQ.trim() && sfHits.get(kind + ':' + id); return h && h.snippet ? h.snippet : ''; }
-function snipHTML(s) { return s ? `<span class="side-snip">${esc(s)}</span>` : ''; }
+function snipHTML(s) { return s ? `<span class="side-snip" dir="auto">${esc(s)}</span>` : ''; }
 function sfCountText(n) { return n ? `${n} match${n === 1 ? '' : 'es'}` : 'Nothing matches. <button class="link-btn" data-sf-clear>Clear search and filters</button>'; }
 function sfKeep(it) {
   const st = $('sf-status').value, pr = $('sf-project').value, age = $('sf-age').value;
@@ -176,7 +176,7 @@ function sfKeep(it) {
   }
   const words = sfWords();
   if (!words.length) return true;
-  const title = (t ? t.title : it.c.title || '').toLowerCase();
+  const title = fold(t ? t.title : it.c.title);
   return words.every((w) => title.includes(w)) || sfHits.has((t ? 'task:' + t.id : 'chat:' + it.c.id));
 }
 function sfProjectOptions() {

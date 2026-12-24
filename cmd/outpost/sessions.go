@@ -144,5 +144,5 @@ func (c *Controller) encodeSessionsLocked() []byte {
 
 // saveSessionsLocked must be called with c.mu held.
 func (c *Controller) saveSessionsLocked() {
-	c.files.write(c.sessionsPath(), c.encodeSessionsLocked(), 0o600, false) // asyncwrite.go
+	c.files.write(c.sessionsPath(), c.encodeSessionsLocked(), 0o600, keepPlain) // asyncwrite.go
 }

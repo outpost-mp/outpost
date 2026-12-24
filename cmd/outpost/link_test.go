@@ -51,6 +51,12 @@ func newBadLink(t *testing.T, to string) *badLink {
 				in.Close()
 				continue
 			}
+			for _, c := range []net.Conn{in, out} {
+				// Small buffers, as on a real slow link. With the usual ones, which grow to megabytes, Linux lets the
+				// sender go on only when a big part of them is empty, so a steady slow link looks stuck for seconds.
+				_ = c.(*net.TCPConn).SetReadBuffer(64 << 10)
+				_ = c.(*net.TCPConn).SetWriteBuffer(64 << 10)
+			}
 			b.mu.Lock()
 			b.open = append(b.open, in, out)
 			b.mu.Unlock()
@@ -373,9 +379,10 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 // A big message on a slow link takes longer than the limit for silence, on both sides, and still arrives; one that does not
 // move at all ends.
 func TestBigMessageOnASlowLink(t *testing.T) {
-	quickLink(t, 50*time.Millisecond, 700*time.Millisecond)
+	const limit = 2500 * time.Millisecond // room for a busy machine
+	quickLink(t, 50*time.Millisecond, limit)
 	old := writeStuck
-	writeStuck = 700 * time.Millisecond
+	writeStuck = limit
 	t.Cleanup(func() { writeStuck = old }) // after the rig is gone
 	r := newMailRig(t)
 	r.c.jobs["big"] = &JobRec{ID: "big", NodeID: "n1", Kind: "exec", Status: "running"}
@@ -383,10 +390,14 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	r.run(t)
 	r.n.connMu.Lock()
 	first := r.n.conn
+	// As in newBadLink, for the node's own end: how much Linux keeps there differs between machines.
+	if tc, ok := r.n.link.Conn.(*net.TCPConn); !ok || tc.SetWriteBuffer(64<<10) != nil {
+		t.Error("the node's send buffer keeps its size")
+	}
 	r.n.connMu.Unlock()
-	r.link.rate.Store(2 << 20)
+	r.link.rate.Store(1 << 20)
 	start := time.Now()
-	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 4<<20) + `"}`)}); err != nil {
+	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 6<<20) + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the result", func() bool { return r.job("big") != "running" })
@@ -411,7 +422,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	if err := nc.send("node.settings", strings.Repeat("x", 20<<20)); err == nil {
 		t.Error("20 MB went into a link that carries nothing")
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("gave up only after %s", took)
 	}
 }

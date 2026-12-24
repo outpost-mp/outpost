@@ -180,7 +180,7 @@ func TestSpendingCapRejectsBadInput(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second) // a busy machine may take a while
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting")

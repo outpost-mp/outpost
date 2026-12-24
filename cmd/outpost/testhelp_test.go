@@ -23,7 +23,18 @@ func holdConn(conn *websocket.Conn) {
 func runGenLoop(t *testing.T, c *Controller) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() { defer close(done); c.genLoop(stop) }()
-	t.Cleanup(func() { close(stop); <-done })
+	t.Cleanup(func() {
+		close(stop)
+		<-done
+		// A picture says "done" just before its record is written, into the folder that is removed next. A test may also
+		// leave a picture that never ends, so this does not wait for ever.
+		saved := make(chan struct{})
+		go func() { c.gens.making.Wait(); close(saved) }()
+		select {
+		case <-saved:
+		case <-time.After(2 * time.Second):
+		}
+	})
 }
 
 // waitChan receives from ch, or fails the test by name instead of hanging until the package times out.

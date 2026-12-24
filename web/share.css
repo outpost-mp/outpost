@@ -17,7 +17,7 @@ a { color: var(--accent); }
 .btn { display: inline-block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); text-decoration: none; }
 .msg { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; }
 .msg .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg ol { margin: 6px 0 0; padding-left: 22px; }
+.msg ol { margin: 6px 0 0; padding-inline-start: 22px; }
 .code { background: var(--code-bg); color: var(--code-ink); font: 12.5px/1.45 var(--mono); padding: 12px 14px; border-radius: 10px; overflow-x: auto; white-space: pre; }
 /* The approve or answer page opened from a notification (notify_actions.go). */
 .act { max-width: 560px; }
@@ -33,3 +33,5 @@ a { color: var(--accent); }
 .act-q label { display: block; padding: 6px 0; overflow-wrap: anywhere; }
 .act-note { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 12px; }
 .act textarea { box-sizing: border-box; width: 100%; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+/* Arabic and Hebrew: each paragraph takes its direction from its own first letter. */
+.share h1, .msg .text, .msg li, .act-text, .act-steps li, .act-q legend, .act textarea { unicode-bidi: plaintext; text-align: start; }

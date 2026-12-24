@@ -172,8 +172,8 @@ in its top bar, and Ctrl-click (⌘-click on a Mac) or middle-click still opens 
 archives and models keep their own behaviour (a download, or the file browser's text view).
 
 **Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, zip, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; A **YouTube link** gives the video's captions as a text document (title, link, then the text in 30-second paragraphs with the time at the start; a person-written English track is preferred, then English automatic captions, then the first track). This reads YouTube's watch page without a key, so it is best effort: a video with no captions, or a change in YouTube's page, gives a plain error, and the caption address is only followed on youtube.com. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
-together: PDF, Word (`.docx`, and `.doc` from Word 97-2003), Excel (`.xlsx`, `.xls` and binary workbooks, `.xlsb`), PowerPoint (`.pptx`, and `.ppt`) and their macro and template files (`.docm`, `.dotx`, `.xlsm`, `.xltx`, `.pptm`, `.potx`, `.ppsx`), OpenDocument text, spreadsheets and presentations (`.odt`, `.ods`, `.odp`), Apple Numbers, Pages and Keynote files (`.numbers`, `.pages`, `.key`, the format since 2013: text, slides and notes, and table cells from files saved since 2019), RTF, EPUB books, `.zip` and tar archives, gzip files, CSV, saved emails (`.eml`, Outlook `.msg` and `.mbox` mailboxes, each message under `[message N]`, up to 500: sender, recipients, date, subject, the names of attachments and the message text, with MIME parts, base64 and quoted-printable decoded; attachments are listed, not read), and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code, calendars (`.ics`), contacts (`.vcf`), subtitles (`.srt`, `.vtt`), Jupyter notebooks (`.ipynb`) and map files (`.geojson`, `.gpx`, `.kml`) (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
-each into plain text when you send (a pure-Go reader, nothing to install): PDF text line by line, with table cells apart, under `[page N]`
+together: PDF, Word (`.docx`, and `.doc` from Word 97-2003), Excel (`.xlsx`, `.xls` and binary workbooks, `.xlsb`), PowerPoint (`.pptx`, and `.ppt`) and their macro and template files (`.docm`, `.dotx`, `.xlsm`, `.xltx`, `.pptm`, `.potx`, `.ppsx`), OpenDocument text, spreadsheets and presentations (`.odt`, `.ods`, `.odp`), Apple Numbers, Pages and Keynote files (`.numbers`, `.pages`, `.key`, the format since 2013: text, slides and notes, and table cells from files saved since 2019), RTF, EPUB books, `.zip` and tar archives, gzip files, CSV, saved emails (`.eml`, Outlook `.msg` and `.mbox` mailboxes, each message under `[message N]`, up to 500: sender, recipients, date, subject, the names of attachments and the message text, with MIME parts, base64 and quoted-printable decoded; attachments are listed, not read), and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code, calendars (`.ics`), contacts (`.vcf`), subtitles (`.srt`, `.vtt`), Jupyter notebooks (`.ipynb`) and map files (`.geojson`, `.gpx`, `.kml`) (read as they are). A text file that is not UTF-8, such as a CSV saved by Excel outside the US or a file from Windows Notepad's *Unicode*, is turned into UTF-8; which encoding it was is worked out from its letters (Western and Central European, Turkish, Russian, Greek, Hebrew, Arabic, Thai, Japanese, Chinese, Korean) and shown with the document. You can drop files anywhere over the chat window, not only on the composer. The controller reads
+each into plain text when you send (a pure-Go reader, nothing to install): PDF text line by line (Hebrew and Arabic in the order they are read), with table cells apart, under `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`
 (formulas as their last saved values), each slide of a presentation under `[slide N]` with its speaker notes under `[notes]` (hidden slides are marked), RTF as plain text (headers, footers, pictures and field codes left out), an EPUB's title, author and each chapter under `[chapter N]` in reading order (a DRM-protected book is refused), and a `.zip` as a listing of its files followed by the text and code files inside (up to 200, 4 MB each) and up to 10 documents inside, each under `[file path]` (zips inside the zip, pictures and other binary files are listed only, and `.git`, `node_modules` and `__MACOSX` folders are not read; at most 64 MB is unpacked from one zip), CSV as it is. The message shows a chip per document with its
 pages, sheets, slides, chapters or files and word count, and **Text** opens what was read. The text is kept with the chat
@@ -415,7 +415,7 @@ model:     auto   (or a model's name, from GET /v1/models)
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
+for thinking models (send `reasoning_effort: "none"`, or `chat_template_kwargs: {"enable_thinking": false}` as llama.cpp takes it, to ask a thinking model not to think). `stream_options: {"include_usage": true}` adds the token counts at the end of a stream. A model from your library that no node has loaded is loaded for the request, see
 [Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits for a free slot and returns 503 when the line has not moved for 2 minutes (8 minutes at most). Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/`, `/anthropic` and `/ollama` and nothing else (not on the image API, `/mcp` or `/api/`). The controller's certificate is
@@ -432,8 +432,8 @@ never for a Chat only one. A model that is loaded but busy is waited for, and ma
 one whose node is paused, offline or outside its working hours can be loaded on another node.
 
 - **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
-  Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
-  goes on and the next request finds the model. Requests for the same model share one load.
+  If the app gives up, the load goes on and the next request finds the model. Requests for the same model share one
+  load. See [Long waits](#long-waits) for what the app sees meanwhile.
 - **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
   are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
   download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
@@ -443,6 +443,25 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
+
+### Long waits
+
+Node.js, and so most JavaScript apps, gives up when nothing arrives for 5 minutes; loading a big model or reading a long
+prompt on a slow node can take longer. So Outpost sends signs of life that the client libraries skip:
+
+- **Streamed answers** open 2 seconds after the model starts on them, and then send something at least every 30 seconds.
+- **Answers in one piece**, and streams still waiting for a model, open after 4 minutes. From then on the answer has the status 200, so if it
+  fails after all, an answer in one piece ends as a dropped connection instead of an error text. Most libraries then try again by
+  themselves, and a model that could not be loaded gives its reason at once.
+
+An app's own total time limit still applies: 10 minutes in the OpenAI and Anthropic JavaScript libraries. One answer may take 15 minutes.
+
+### Errors
+
+Each API answers in its own shape, so the libraries raise their usual exceptions. A request that can never work gets a
+4xx status, which the libraries do not repeat: a prompt longer than the model's context is 400 with the code
+`context_length_exceeded` (OpenAI) or the text `prompt is too long` (Anthropic), and an unknown model is 404 with the code
+`model_not_found` or the type `not_found_error`. When a node fails, the status is 5xx and trying again can help.
 
 ### A second copy of a busy model
 
@@ -523,8 +542,9 @@ before exposing it. Not tested against Hermes or the real cluster.
 
 `POST /v1/embeddings` works like OpenAI's: `{"model": "auto", "input": "text" or ["text", ...]}` returns one
 vector per input, scaled to length 1, with `usage`. `encoding_format` may be `float` (default) or `base64`
-(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each; token
-arrays and `dimensions` are refused. A **Chat only** token works here. `GET /v1/models` lists the ready
+(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
+trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
+numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
 embedding models with `"capabilities": ["embedding"]`.
 
 Embedding models are small models that turn text into vectors for search. Add one on the **Models** page
@@ -554,7 +574,7 @@ keeps nothing, and nothing goes to the cloud. Artifacts are part of the encrypte
 part in Settings → Storage and backup.
 
 Search combines meaning (vectors) with exact words (BM25) and merges the two rankings. *Try a search* on a
-folder page shows what a chat would find, with the matching words marked; a hit opens the passage with its
+folder page shows what a chat would find, with the matching words marked. Accents, Hebrew points and Arabic vowel signs make no difference, and in Chinese, Japanese, Korean and Thai, which are written without spaces or join endings to words, any two or three neighbouring characters count as a word; a hit opens the passage with its
 neighbours. If the embedding model changes, the folder shows *Needs re-index* and answers by words only until
 you press *Re-index*. *Advanced* sets passage size and overlap (changing them re-indexes). Without any
 embedding model in the library the page offers *Add Nomic Embed Text*.
@@ -596,8 +616,10 @@ ANTHROPIC_BASE_URL=https://192.0.2.10:8443/anthropic ANTHROPIC_AUTH_TOKEN=<token
 ```
 
 Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`), `stop_sequences`,
-`temperature`, `top_p` and streaming (Anthropic's server-sent events) are translated to the same
-inference call as the OpenAI API. Thinking text from reasoning models is left out of the reply, server
+`temperature`, `top_p`, `top_k`, structured output (`output_config.format`), `thinking: {"type": "disabled"}`,
+`system` messages inside the conversation (they join the system prompt) and streaming (Anthropic's server-sent events) are translated to the same
+inference call as the OpenAI API. Message threads are refused in the way the libraries' tool runners expect, so they send the whole
+conversation instead. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry. Node.js tools such as Claude Code
@@ -623,18 +645,19 @@ file id are replaced by a short note, and there is no `GET` or `DELETE` of a sto
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
-and stop, `format` for JSON output, images and tools), `/api/tags` (loaded and loadable models plus `auto`, see [Models by name](#models-by-name)),
+and stop, top_k, min_p and the penalties, `format` for JSON output, `think`, images and tools), `/api/embed` and `/api/embeddings` ([embedding models](#embeddings)), `/api/tags` (loaded and loadable models, embedding models and `auto`, see [Models by name](#models-by-name)),
 `/api/ps` (only loaded ones), `/api/show` and `/api/version`. A `:latest` suffix is ignored. A request without a
-prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull`, `push`, `create`, `copy`
-and `delete` are refused, because models are managed on the Models page. The app must be able to send
+prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull` answers
+success for a model that is already here; other names, and `push`, `create`, `copy`
+and `delete`, are refused, because models are managed on the Models page. The OpenAI API is at `/ollama/v1` too, where apps made for Ollama look for it. The app must be able to send
 `Authorization: Bearer <token>`; Ollama itself has no sign-in, so apps that cannot add a header cannot use it.
 
 **Browser tools (CORS).** Tools that run in a browser tab need their origin listed under Connect a tool
 (for example `http://localhost:3000`, one per line, at most 20). Listed origins get CORS headers on
 `/v1`, `/anthropic` and `/ollama`; nothing else on the controller changes.
 
-**Untested:** real Claude Code, real Codex, real Ollama clients and real models with these APIs; tested only
-against the fake node in the unit tests.
+**Tested** with the official OpenAI, Anthropic and Ollama libraries for Python and JavaScript (`testing/e2e/clientlibs.py`)
+on a test cluster. **Untested:** real Claude Code, real Codex, and the libraries on a real cluster.
 
 ### Outpost as an MCP server (Claude Code, Claude Desktop)
 

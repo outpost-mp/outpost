@@ -19,15 +19,15 @@ const nodeChipTest = (id) => (NODE_CHIPS.find((c) => c[0] === id) || NODE_CHIPS[
 // nodeText is what the search box matches: name, host, OS, CPU and GPU names, the loaded model and labels.
 function nodeText(n, f) {
   const h = n.hello || {};
-  return [n.name, h.hostname, h.os, h.arch, (h.cpu || {}).model, ...(h.gpus || []).map((g) => g.name), f.loaded, ...(n.labels || [])]
-    .filter(Boolean).join(' ').toLowerCase();
+  return fold([n.name, h.hostname, h.os, h.arch, (h.cpu || {}).model, ...(h.gpus || []).map((g) => g.name), f.loaded, ...(n.labels || [])]
+    .filter(Boolean).join(' '));
 }
 // nodeMatches: every word of the query must appear somewhere, the quick filter must pass, and
 // the label (if one is picked) must be on the node.
 function nodeMatches(n, f, q, chip, label) {
   if (label && !(n.labels || []).includes(label)) return false;
   if (!nodeChipTest(chip)(n, f)) return false;
-  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const words = fold(q).split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const t = nodeText(n, f);
   return words.every((w) => t.includes(w));

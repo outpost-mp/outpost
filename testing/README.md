@@ -6,7 +6,8 @@ One entry point, `sh testing/run_all.sh`:
 | Command | What it runs |
 | --- | --- |
 | `sh testing/run_all.sh` (or `fast`) | A `gofmt` check, `go vet`, all unit tests, `node --check` on every `web/*.js`, and a build for all five platforms. |
-| `sh testing/run_all.sh race` | Unit tests with the race detector (needs gcc). |
+| `sh testing/run_all.sh test` | Only the unit tests. `cmd/outpost` has over 2,000 that run one after another and share package variables, so `testing/split_test.sh` deals them out to several processes (one per processor, at most 8; `SPLIT_JOBS` changes that). The names come from the compiled tests, so a new test is always included, and the run fails if a process did not start every test it was given. It prints only the failed tests' output and the 15 slowest tests. `SPLIT_KEEP=dir` keeps the full logs. A single test is still quickest with `go test ./cmd/outpost -run TestName`. |
+| `sh testing/run_all.sh race` | The same tests with the race detector (needs gcc). CI shares them between three machines with `RACE_PART=1/2`, `2/2` (the halves of `cmd/outpost`) and `rest` (the other packages). |
 | `sh testing/run_all.sh e2e` | Starts the local rig, runs the standard set of browser scripts (the `scripts=` list in `run_all.sh`; each is described below), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` (the nightly run) adds every other browser script except the `shots.py` helper, then `flow.py` (about 4 minutes) and `soak.py`; about 30 more minutes in all. |
 | `sh testing/run_all.sh perf` | The controller under 10, 50, 100, 200 and 1,000 simulated nodes (`cmd/outpost/perf_nodes_test.go`, build tag `perf`, about a minute; `OUTPOST_PERF_NODES` and `OUTPOST_PERF_SECONDS` change the sizes and run length). Each node is a real WebSocket client sending a heartbeat every second while pages read `/api/state` and `/api/models` and three tabs hold the state stream; then every node drops and reconnects at once. It prints one line per size (latencies, stream bytes, main-lock wait, CPU, heap, goroutines) and fails at 100 nodes or fewer on a slow `/api/state` or `/api/models`, a main-lock wait over 50 ms in steady state or 1 s during the reconnect, more than 10 s to reconnect, heap growth over 50 MB or leftover goroutines. The nightly E2E workflow runs it in a job of its own. |
 | Simulated nodes on a running controller | `TestSimulatedCluster` (`cmd/outpost/perf_sim_test.go`, tag `perf`) joins `OUTPOST_SIM_NODES` nodes to the controller at `OUTPOST_SIM_URL` with real join codes, for `OUTPOST_SIM_SECONDS` (0: until it is stopped). `OUTPOST_SIM_PW` is the admin password and `OUTPOST_SIM_MODELS` the number of models per node. The nodes send heartbeats, answer chats at once and download updates; `SIGUSR1` cuts every connection. For trying pages, updates and API calls by hand at any size: `go test -tags perf -run TestSimulatedCluster -timeout 0 ./cmd/outpost`. |
@@ -75,6 +76,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `worklimits.py` | How much work Outpost can take: a project of 12,000 files whose tests must run on the node, a spreadsheet of 500,000 rows, 150 files of 30 KB in one Artifacts folder (and how much is written to disk for them), and 300 tasks at once, stopped again. Light pages must stay fast all the while. `FILES`, `ROWS`, `DOCS` and `TASKS` change the sizes, and names of parts on the command line (`files sheet knowledge tasks`) run just those. No browser, about a minute. |
 | `manyusers.py` | Many accounts at once: 20 people with two browsers and an API token each, on 3 nodes, sign in together, then chat, ask over the API, upload, search, start tasks and change settings for 45 s while an admin changes nodes and accounts. Nobody may be shown another person's text, every answer must belong to its question, light pages stay fast, and one person's 12 requests at once must not go before everybody else's one. Fails on data races with a race build (`OUTPOST_E2E_RACE=1 sh testing/e2e/run.sh up`). `ACCOUNTS`, `NODES`, `SECS` and `HOG` change the size. No browser. |
 | `launch.py` | `outpost launch`: the real program with an MCP only token starts a stand-in for Claude Code (`testing/fake_coding_tool.py`), which hands a request to the cluster; the chat and its answer show in the web UI. A Chat only token is refused with advice and works with `--local`; a tool that is not installed is named. |
+| `clientlibs.py` | The official OpenAI, Anthropic and Ollama client libraries (Python and JavaScript, pinned versions, installed from PyPI and npm into the rig's folder) against all outside APIs: plain and streamed chats, tools and the libraries' own tool runners, pictures, structured output, embeddings, model lists, a model loaded by name, errors, time-outs, cancelling, and answers that take longer than a client waits in silence. `OUTPOST_TEST_API_SIGN` in the rig shortens the 4 minutes after which an answer starts early. Needs Node.js. No browser, about 2 minutes. |
 | `routedecide.py` | Project chat routing with a stub decision model: Models marks it Routing, chat does not offer it, the node gets it by itself; a sure pick sends the message to the existing thread instead of starting a task, an unsure one leaves the chat model's task. Desktop light, phone dark. |
 | `taskmenu.py dark\|light` | Sidebar task menu: right-click, the ⋯ button, Shift+F10, F2 rename, pin, copy link and prompt, duplicate, delete, and the phone drawer. Screenshots go to `run/menu/`. |
 | `mobile.py` | The same pages at phone width. |
@@ -198,6 +200,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `bigpool.py` | How many nodes one pool holds, with real llama.cpp programs and a small real model: loads it over each number of helpers in `HELPERS` (default 1, 4, 8, 15 and 16, all on this machine), chats, and expects 16 to be refused. Start the rig with `OUTPOST_E2E_LLAMA=<folder with llama-server and ggml-rpc-server> OUTPOST_E2E_MODEL=<file.gguf>`. Not in the nightly run, which has no llama.cpp. |
 | `manyperf.py` | Redraw time of the Nodes and Models pages with 1, 50, 100, 200 and 1,000 simulated nodes (`SIZES`, `RUNS`); fails when a page's p95 redraw passes 250 ms at 100 nodes, or when a long list draws every node at once or **Show 100 more** and **Select all** miscount. The controller side is `sh testing/run_all.sh perf`. |
 | `safariphone.py` | What a walk in Safari's engine and on a phone found: a page opened by a link starts at its top and Back returns to your place, short pages do not scroll on a phone, dropdowns draw their own arrow, words in tables stay whole, a pinch does not shrink the chat, an iPhone does not zoom in on a field. |
+| `languages.py` | People's text in every language, on a desktop and a phone: a user name of 30 Arabic letters, Arabic and Hebrew titles that show their beginning, sentences, lists and tables that run from the right, a very long project name, searches for Chinese, Thai and French words, a Russian file in an old encoding, names of downloads. |
 | `yearsdata.py` | 3,000 tasks, 400 chats and a chat of 3,000 messages, made up in the browser: the sidebar and the chat draw their first rows, **Show more** and **Show earlier messages** add the rest, what waits on you is never left out, a quote opens the old message it quotes; fails when a redraw passes 250 ms. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
 | `browserpass.py` | Browser pass: every page and every Settings section in dark, light and phone width; reports script errors, console errors and sideways overflow, and saves screenshots (`BROWSERPASS_OUT`). |
@@ -208,6 +211,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Retakes the eight README screenshots (dark, 1280x800 at 2.5x, 3200x2000 files) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
+| `damage.py` | The short damage drill, no browser: every state file of a controller and every file of a node is damaged in turn, and damaged backups are restored onto fresh folders. It runs `testing/damage_drill.py` (see *Damaged data*); about 3 minutes, Linux. Nightly only (`E2E_FULL=1`). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
 Agent mode: the stub Claude answers requests that carry `tools` with a scripted fix (list, read,
@@ -227,7 +231,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`, `crash.py`, `damage.py`,
 `labsuite.py`, `labbench.py`, `manynodes.py`): the Chromium run of the same branch already covers them. The same workflow runs
 the perf and fuzz steps in jobs of their own. After every script `rigreset.py` puts changed settings back, so a script must not
 rely on a setting, model copy or chat that an earlier one left.
@@ -241,6 +245,17 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 `testing/disk_full.py` (by hand, Linux, as root) starts a controller of its own on a 48 MB tmpfs, fills the disk and checks
 that it goes on answering, refuses or keeps what it cannot save, and has lost nothing after space is freed and it is killed;
 about 10 seconds: `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/disk_full.py /tmp/outpost`.
+
+## Damaged data
+`testing/damage_drill.py` (by hand, Linux; as root it also tries files that cannot be read) fills a controller and a node with one
+of everything, stops them, and then damages one file at a time in a copy: emptied, cut in half, zeroed, one bad block, missing,
+unreadable, and the same to its second copy (`+bak`). After each it starts Outpost and compares. A trial fails when it does not start,
+when anything is missing that the file did not hold, when a loss is not in the notice at the top of the web UI, or when the
+damaged file is gone after the next save. `go build -tags e2e -o /tmp/outpost ./cmd/outpost`, then:
+
+- `python3 testing/damage_drill.py /tmp/outpost` every file of the controller (about 2 minutes)
+- `... --node` the files of a node; `... --backup` whole, cut-off and damaged backups; `... --flips 400` single flipped bits
+- `--folder DIR` keeps the filled folder for the next run, `--files chats` takes only some files, `--seed N --keep` repeats a trial and keeps it
 
 ## A bad network
 `testing/badnet_drill.py` (by hand, Linux, as root, about 2 minutes) runs a controller and seven nodes in network namespaces joined by

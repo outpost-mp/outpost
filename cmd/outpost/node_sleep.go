@@ -198,7 +198,7 @@ func (n *Node) sleepCapable() (bool, string) {
 	if ok, why := getSleepSys().support(); !ok {
 		return false, why
 	}
-	if controllerIsLocal(n.cfg.Controller) {
+	if controllerIsLocal(n.config().Controller) {
 		return false, "the controller runs on this machine"
 	}
 	return true, ""

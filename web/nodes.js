@@ -13,7 +13,7 @@ function benchLine(n, loaded, ready) {
   let txt;
   if (n.benching) txt = 'Benchmarking…';
   else if (b) txt = `Speed ${b.tok_per_s.toFixed(1)} tok/s${b.prompt_tps ? ' · reads ' + Math.round(b.prompt_tps) + ' tok/s' : ''}${b.samples ? ' · ' + b.samples + ' subtask' + (b.samples === 1 ? '' : 's') : b.light ? ' · short benchmark' : ' · benchmark'}`;
-  else if (f) txt = `<span class="muted" title="${esc(f.error)}">Benchmark failed (${esc(f.error.length > 60 ? f.error.slice(0, 60) + '…' : f.error)}); retries in a few minutes with a shorter test. Real subtasks fill in the speed meanwhile.</span>`;
+  else if (f) txt = `<span class="muted" title="${esc(f.error)}">Benchmark failed (${esc(cut(f.error, 60))}); retries in a few minutes with a shorter test. Real subtasks fill in the speed meanwhile.</span>`;
   else txt = '<span class="muted">Not benchmarked yet</span>';
   const p = n.load_prefs && n.load_prefs.name === loaded ? n.load_prefs : {};
   const serve = [p.cache_type ? ({ q8_0: '8-bit', f8_e4m3: '8-bit float' }[p.cache_type] || '4-bit') + ' cache' : '', p.parallel > 1 ? p.parallel + ' calls at once' : '', p.draft ? 'draft ' + esc(p.draft) : ''].filter(Boolean).join(' · ');

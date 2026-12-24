@@ -167,25 +167,8 @@ func SyncDir(dir string) {
 // ErrBothDamaged is returned when neither a file nor its .bak could be parsed.
 var ErrBothDamaged = errors.New("the file and its backup are both unreadable: restore it from an Outpost backup")
 
-// ReadWithBackup reads path, and if parse fails on it (or it is missing while
-// a backup exists) tries path+".bak". usedBackup says which one was used.
+// ReadWithBackup is ReadState for callers that only want to know whether the second copy was used.
 func ReadWithBackup(path string, parse func([]byte) error) (usedBackup bool, err error) {
-	b, rerr := os.ReadFile(path)
-	if rerr == nil {
-		if perr := parse(b); perr == nil {
-			return false, nil
-		} else {
-			err = perr
-		}
-	} else {
-		err = rerr
-	}
-	bb, berr := os.ReadFile(path + ".bak")
-	if berr != nil {
-		return false, err
-	}
-	if parse(bb) != nil {
-		return false, ErrBothDamaged
-	}
-	return true, nil
+	st, err := ReadState(path, parse)
+	return st.UsedBackup, err
 }
