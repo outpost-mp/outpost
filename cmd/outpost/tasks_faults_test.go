@@ -120,3 +120,16 @@ func TestSmallPlannerHasRoomAndCutsKeepLetters(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestPlanInsideACommand(t *testing.T) {
+	p := &Plan{TestCommand: "python3 -m unittest\npreview_page: \ndelete:\n- utils.py", SetupCommand: "uv venv && uv pip install -r requirements.txt"}
+	if w := planInCommand(p); w != "test_command" || p.TestCommand != "python3 -m unittest" {
+		t.Errorf("%q: %q", w, p.TestCommand)
+	}
+	for _, cmd := range []string{"go test ./...", "go vet ./...\ngo test ./...", "python3 - <<'X'\nprint('note')\nX", "curl -H 'title: x' http://localhost"} {
+		p := &Plan{TestCommand: cmd}
+		if w := planInCommand(p); w != "" || p.TestCommand != cmd {
+			t.Errorf("%q was taken for a broken one: %q", cmd, p.TestCommand)
+		}
+	}
+}
