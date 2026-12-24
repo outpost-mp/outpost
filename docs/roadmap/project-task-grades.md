@@ -70,6 +70,7 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 
 - *Asking the planner to check its plan* (listing the problems, or going rule by rule) missed most of the real mistakes and "corrected" formulas that were right, at 1 to 4 minutes a plan. Dropped: a wrong correction is worse than none.
 - *Telling the planner that workers see the request, so it need not retell the rules:* it retold them all the same. In 7 runs from request to graded program there was no gain. Dropped; the planner's prompt is unchanged.
+- *Telling the workers to compare the instructions with the user's words before they write:* the best of the six ways, but it depends on the model. Qwen3.6-35B wrote 5 of the 18 programs right with a wrong plan, against 2 without the sentence (37 failed checks against 58), and good plans were not harmed; three answers ran to the length limit. Qwen3-Coder-30B, which writes most of the code on a typical cluster, got none of the first 9 right with it. A shorter sentence, and the user's words placed last, did no better than nothing. Not built. The 2-bit models may follow such a sentence worse than the 4-bit ones that a cluster runs.
 
 **A planner's node that crashes** (found by the bad-model tests, 2026-12-24) is waited for, up to 10 minutes, and asked again, up to twice, as in fix rounds; then the task fails with the first error; the error shows no internal code, and an empty answer is called empty when the planner is asked again.
 

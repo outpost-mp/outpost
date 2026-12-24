@@ -348,6 +348,11 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 		// only named here (live lab runs 9 to 14), so the rules themselves are repeated.
 		pj.state += "\nThe owner's project instructions, again, because they apply to this answer:\n" + clip(rules, 3000) + "\n"
 	}
+	if ch.ParentID == "" {
+		if ask, auto := c.ownerAsk(ch.ID); auto == "" {
+			pj.state += threadReminder(ask)
+		}
+	}
 	pj.reads.fromGit = gitURL != ""
 	pj.reads.withArtifacts(p.artifactsDir())
 	if ch.ParentID == "" { // threads are read by the project chat only
