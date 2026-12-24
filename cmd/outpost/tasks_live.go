@@ -257,7 +257,7 @@ func (h *liveHub) jobOutput(o JobOutput) {
 	if o.Stream == "tools" {
 		for _, line := range strings.Split(o.Data, "\n") {
 			var d ToolDelta
-			if line != "" && json.Unmarshal([]byte(line), &d) == nil && d.Index >= 0 && d.Index < 64 {
+			if line != "" && json.Unmarshal([]byte(line), &d) == nil && d.Index >= 0 && d.Index < maxToolCalls {
 				lc.lastOut = time.Now()
 				h.broadcastLocked(lt, liveEvent{T: "tool", Call: lc.id, Tool: &d})
 			}

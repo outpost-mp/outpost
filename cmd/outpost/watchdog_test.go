@@ -14,7 +14,18 @@ import (
 func fastWatchdog(t *testing.T) {
 	q, tick, probe := watchdogQuiet, watchdogTick, watchdogProbe
 	watchdogQuiet, watchdogTick, watchdogProbe = 150*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
-	t.Cleanup(func() { watchdogQuiet, watchdogTick, watchdogProbe = q, tick, probe })
+	t.Cleanup(func() { waitWatchdogs(t); watchdogQuiet, watchdogTick, watchdogProbe = q, tick, probe })
+}
+
+// waitWatchdogs waits for the checks still running in the background, which read the times a test has changed.
+func waitWatchdogs(t *testing.T) {
+	done := make(chan struct{})
+	go func() { watchdogsOut.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Error("a watchdog did not end with its request")
+	}
 }
 
 func hungLlama(t *testing.T, healthy *atomic.Bool) int {

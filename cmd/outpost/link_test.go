@@ -666,13 +666,13 @@ func TestHeardWhileWriting(t *testing.T) {
 	var mu sync.Mutex
 	m := newMovingConn(nil)
 	old, now := time.Now().Add(-time.Hour), time.Now()
-	m.in.Store(old.UnixNano())
-	m.out.Store(now.UnixNano())
-	if got := m.heard(&mu); !got.Equal(old.Truncate(0)) {
+	m.in.Store(int64(old.Sub(procStarted)))
+	m.out.Store(int64(now.Sub(procStarted)))
+	if got := m.heard(&mu); got.Sub(old).Abs() > time.Millisecond {
 		t.Errorf("idle: heard at %s", got)
 	}
 	mu.Lock()
-	if got := m.heard(&mu); !got.Equal(now.Truncate(0)) {
+	if got := m.heard(&mu); got.Sub(now).Abs() > time.Millisecond {
 		t.Errorf("writing: heard at %s", got)
 	}
 	mu.Unlock()
