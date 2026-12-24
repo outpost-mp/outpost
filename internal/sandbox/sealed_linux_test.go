@@ -501,7 +501,7 @@ func TestSealedNetworkGoesThroughTheNode(t *testing.T) {
 	if asUser(t) {
 		return
 	}
-	s := probeSpec(t, "dial", "api.example.com:443", "api.example.com:80", "192.0.2.7:8123", "other.example.com:443", "192.0.2.8:8123")
+	s := probeSpec(t, "dial", "api.example.com:443", "api.example.com:80", "192.0.2.7:8123", "other.example.com:443", "192.0.2.8:8123", "11.11.0.2:443", "11.12.0.1:443")
 	s.Exits = []SealedExit{{Name: "api.example.com", Port: 443}, {Addr: netip.MustParseAddr("192.0.2.7"), Port: 8123}}
 	v6 := socketErr(unix.AF_INET6, unix.SOCK_STREAM, 0)() == nil // some small kernels have none
 	if v6 {
@@ -513,7 +513,7 @@ func TestSealedNetworkGoesThroughTheNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.closeSockets()
-	if len(p.Listeners) != len(s.Exits) || p.Addrs["api.example.com"].String() != "127.1.0.1" {
+	if len(p.Listeners) != len(s.Exits) || p.Addrs["api.example.com"].String() != "11.11.0.1" {
 		t.Fatalf("%d listeners, %v", len(p.Listeners), p.Addrs)
 	}
 	for i, l := range p.Listeners {
@@ -547,7 +547,7 @@ func TestSealedNetworkGoesThroughTheNode(t *testing.T) {
 	p.Wait()
 	for _, want := range []string{
 		"api.example.com:443 answered: exit 0 got hello", "api.example.com:80 failed", "192.0.2.7:8123 answered: exit 1 got",
-		"other.example.com:443 failed", "192.0.2.8:8123 failed",
+		"other.example.com:443 failed", "192.0.2.8:8123 failed", "11.11.0.2:443 failed", "11.12.0.1:443 failed",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in\n%s", want, out)
@@ -663,6 +663,11 @@ new w.Worker('require("worker_threads").parentPort.postMessage(1)',{eval:true}).
 }
 
 func TestSealedRefuses(t *testing.T) {
+	// names never share an address with a listed one
+	m, err := sealedAddrs([]SealedExit{{Name: "a.example", Port: 1}, {Addr: netip.MustParseAddr("11.11.0.2"), Port: 1}, {Name: "b.example", Port: 1}, {Name: "a.example", Port: 2}})
+	if err != nil || len(m) != 2 || m["a.example"].String() != "11.11.0.1" || m["b.example"].String() != "11.11.0.3" {
+		t.Errorf("%v, %v", m, err)
+	}
 	if os.Getuid() == 0 {
 		if _, err := StartSealed(&SealedSpec{}); err == nil || !strings.Contains(err.Error(), "root") {
 			t.Errorf("as root: %v", err)

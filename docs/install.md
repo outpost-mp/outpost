@@ -155,7 +155,7 @@ Nodes from before this change kept one shared `sandbox-cache/` folder; it is del
 
 Nodes need nothing else installed. The controller fetches llama.cpp and models once and copies
 them to nodes, and the Outpost binary carries the small system library llama.cpp needs that minimal
-Linux installs lack (`libgomp`), dropping it next to llama.cpp and stable-diffusion.cpp (images and video) only when the machine is missing it.
+Linux installs lack (`libgomp`), dropping it next to llama.cpp and stable-diffusion.cpp (images and video) only when the machine is missing it. The same goes for `libatomic`, which Node.js needs.
 The one exception is GPU drivers: GPU nodes use llama.cpp's Vulkan build, which needs the system's
 Vulkan driver (`sudo apt install libvulkan1 mesa-vulkan-drivers`). The node's details tell you if it is
 missing.
@@ -415,7 +415,8 @@ publisher is trusted through HTTPS only. The node starts the tool once before sw
 On a bare Linux install Chromium usually needs system libraries, and Install gets them itself: on a Debian or Ubuntu node it downloads the missing ones as .deb files (`apt-get download`, no root needed), unpacks them with `dpkg -x` into the tool's own folder (`toolchains/chromium/libs`) and starts Chromium through a small wrapper that points `LD_LIBRARY_PATH` there. Nothing is installed system-wide, and Remove deletes it all. If that cannot work (not Debian or Ubuntu, package lists out of date, no network to the mirror), the failure lists every missing library and one `apt-get install` command with all the packages (Ubuntu 24.04 `t64` names included), and on a node running as root an **Install libraries with apt** button runs it. Linux and Windows (64-bit Intel/AMD) only: on a Mac or an Arm
 machine install the tool by hand and Outpost detects it. **Untested:** the live Chrome for Testing and openscad.org downloads, Windows, and the
 apt step on a real machine; covered by unit tests with a stub download.
-**Node.js on Linux nodes.** The tools line of a Linux exec node also has **Install** for Node.js (with npm), which [programs as connectors](chat-and-api.md#programs-as-connectors) from npm need. It comes from nodejs.org, checked against a hash that is part of Outpost. **Untested** on a real node.
+**Node.js on Linux nodes.** The tools line of a Linux exec node also has **Install** for Node.js (with npm), which [programs as connectors](chat-and-api.md#programs-as-connectors) from npm need. It comes from nodejs.org, checked against a hash that is part of Outpost. Node.js needs the library `libatomic.so.1`, which small Debian and Ubuntu installs lack; Outpost then puts its own copy in Node.js's folder (`toolchains/node/syslib`) and starts Node.js through a small wrapper. Tried on Debian 13 (x64); **untested** on Arm.
+
 **Command sandbox (Linux nodes).** Commands run in a sandbox, set in Settings → Security and tokens → *Command sandbox* and per
 node in its details under **All settings…** (*default*, *off*, *basic*, *strict*). *Basic* (the default): a command can only
 change files in its own job folder, a private temporary folder and its task's build cache; it can read
@@ -451,6 +452,27 @@ Test commands that start with a download step run with the network open for the 
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
 commands without a sandbox. On Windows a command that is cancelled or runs out of time takes the programs it started
 with it; one that ends by itself may leave programs running, as on Linux with the sandbox off.
+
+### A Debian virtual machine for programs
+
+[Programs as connectors](chat-and-api.md#programs-as-connectors) need a Linux node that may make private spaces. Debian 13 allows that as it comes; Ubuntu 24.04 and newer do not. A small virtual machine is enough: 2 cores, 4 GB of memory and 20 GB of disk (a guess; the three servers we tried used 35 to 75 MB each).
+
+On a Proxmox host, in the host's shell as root (replace the number, the storage, the bridge and the key file with yours):
+
+```sh
+cd /var/lib/vz/template
+wget https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2
+wget -qO- https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS | grep debian-13-generic-amd64.qcow2 | sha512sum -c
+qm create 9000 --name debian-programs --ostype l26 --cpu host --cores 2 --memory 4096 \
+  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-single \
+  --scsi0 local-lvm:0,import-from=/var/lib/vz/template/debian-13-generic-amd64.qcow2,discard=on \
+  --ide2 local-lvm:cloudinit --boot order=scsi0 --serial0 socket --agent enabled=1 \
+  --ciuser admin --sshkeys /root/admin.pub --ipconfig0 ip=dhcp
+qm disk resize 9000 scsi0 20G
+qm start 9000
+```
+
+Then sign in as `admin` over SSH, run `sudo apt-get update && sudo apt-get install -y qemu-guest-agent`, copy the Outpost program over and paste the **Add node** command as on any other machine. In the web UI switch **Allow commands** on for the node, and install `uv` and Node.js from its tools line. Do not run the node as root (`--user root`): programs are only sealed off when it runs as an ordinary user. **Untested:** these Proxmox commands.
 
 ## Model folders on the network
 
