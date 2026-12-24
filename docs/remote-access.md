@@ -137,8 +137,8 @@ to the controller as that one machine, and share its sign-in limits.
 
 ## Notifications and connectors
 
-- Links in ntfy and webhook messages use the address an admin last had open, unless **Settings → Notifications →
-  Address used in links** is filled in. Fill it in with the address that works where you read them.
+- Links in ntfy and webhook messages use the address an admin last had open, unless **Settings → Display and alerts →
+  Notifications → Address used in links** is filled in. Fill it in with the address that works where you read them.
 - The **Approve** and **Answer** buttons in ntfy messages open that address, so the phone needs the VPN on.
 - Sign in to a [connector](chat-and-api.md) that uses OAuth from the address you set it up with. The return address
   is part of the sign-in.

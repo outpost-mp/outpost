@@ -119,7 +119,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if t.NodeLabel != "" {
 				t.logf("warn", "Waiting for a node labelled %q with a loaded model.", t.NodeLabel)
 			} else {
-				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes tab.")
+				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes page.")
 			}
 			waitingLogged = true
 			c.wakeForWork(t.NodeLabel)

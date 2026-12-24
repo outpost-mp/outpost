@@ -8,9 +8,10 @@ knobs. It does not make organic shapes or textured meshes (no neural 3D model is
 ## What a node needs
 
 - **A chat model loaded** on at least one node, as for Chat. Coding models write better OpenSCAD.
-- **OpenSCAD installed** on a node with exec enabled. Outpost does not install it: use
+- **OpenSCAD installed** on a node that allows commands. On a 64-bit Intel or AMD Linux or Windows node, Outpost installs
+  it for you: **Install OpenSCAD** in the node's details (or under **Tools** in its **All settings…**). Elsewhere use
   `sudo apt install openscad` (Debian/Ubuntu), `sudo dnf install openscad` (Fedora), `brew install --cask openscad`
-  (macOS) or the installer from openscad.org (Windows, found in `C:\Program Files\OpenSCAD`). The node finds it
+  (macOS) or the installer from openscad.org (on Windows it is found in `C:\Program Files\OpenSCAD`). The node finds it
   within an hour (restart the node to see it at once) and lists it under its tools on the Nodes page. Rendering runs on the CPU,
   so a small node is fine.
 
