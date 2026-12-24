@@ -21,6 +21,7 @@ manual: The answers of real models are graded by hand with testing/grade_answers
 | Passage with the answer is given (Nomic): tuned, kept-back questions | 61 of 76, 27 of 34 | 73 of 76, 31 of 34 |
 | By words only | 56 of 76, 26 of 34 | 71 of 76, 31 of 34 |
 | Right answers, Qwen3.5 2B, one round: tuned, kept-back | 64 of 92, 26 of 41 | 78 of 92, 35 of 41 |
+| Right answers, Qwen3.5 4B, one round: kept-back | 31 of 41 | 37 of 41 |
 | Unrelated questions that are given passages (Nomic) | nearly all | 13 of 60 |
 
 Files indexed before this keep their old passages until *Re-index* is pressed; the folder page says so. Tried and dropped: longer instructions, and instructions after the passages (both fewer right answers with the 2B model); other weights of words and meaning (0.5 to 0.7 is flat).
