@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -66,7 +67,7 @@ func isBackupFile(name string) bool {
 	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part")
 }
 
-// backupItems lists the top-level names of dir that go into a backup, sorted.
+// backupItems lists the top-level names of dir that go into a backup, files before folders.
 func backupItems(dir string, big bool) ([]string, error) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -81,17 +82,26 @@ func backupItems(dir string, big bool) ([]string, error) {
 			skip[n] = true
 		}
 	}
-	var out []string
+	var out, folders []string
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), ".restore-") || strings.HasPrefix(e.Name(), ".before-restore-") {
 			continue // a restore in progress, or what the last restore moved aside
 		}
+		if strings.HasPrefix(e.Name(), ".inputs-") {
+			continue // a project's files packed for one job (job_pack.go): gone when the job has them
+		}
 		if skip[e.Name()] || (!e.IsDir() && (backupSkipTop(e.Name()) || isBackupFile(e.Name()))) {
 			continue
 		}
-		out = append(out, e.Name())
+		if e.IsDir() {
+			folders = append(folders, e.Name())
+		} else {
+			out = append(out, e.Name())
+		}
 	}
-	return out, nil
+	// The files first: accounts, keys, the certificate, settings and nodes are small, and what comes before the damage in a
+	// damaged backup can still be restored.
+	return append(out, folders...), nil
 }
 
 // BackupItems lists the top-level names of dir that a backup holds (big adds the re-downloadable folders).
@@ -187,6 +197,32 @@ func (w *fileWriter) Write(p []byte) (int, error) {
 
 var ErrBadBackup = errors.New("wrong passphrase, or the backup is damaged or incomplete: type the passphrase again, then try another copy")
 
+// DamagedBackup is a backup whose passphrase is right and that cannot be read to its end.
+type DamagedBackup struct {
+	Files int    // whole files before the damage
+	Last  string // the last of them
+}
+
+func (e *DamagedBackup) Error() string {
+	if e.Files == 0 {
+		return "the passphrase is right, but the backup is damaged or cut off before the end of its first file: use another copy"
+	}
+	return fmt.Sprintf("the passphrase is right, but the backup is damaged or cut off after %d files (the last whole one is %s): use another copy", e.Files, e.Last)
+}
+
+func (e *DamagedBackup) Is(target error) bool { return target == ErrBadBackup }
+
+// IncompleteBackup is returned with a backup that was written to its end without some files, because they could not be read.
+type IncompleteBackup struct{ Files []string }
+
+func (e *IncompleteBackup) Error() string {
+	show := strings.Join(e.Files[:min(len(e.Files), 5)], ", ")
+	if n := len(e.Files) - 5; n > 0 {
+		show += fmt.Sprintf(" and %d more", n)
+	}
+	return "it was made without what could not be read: " + show + ". Check the disk and the permissions in the controller's data folder"
+}
+
 func (c *chunkReader) Read(p []byte) (int, error) {
 	for len(c.buf) == 0 {
 		if c.last {
@@ -222,7 +258,7 @@ func (c *chunkReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func newBackupReader(r io.Reader, pass string) (io.Reader, error) {
+func newBackupReader(r io.Reader, pass string) (*chunkReader, error) {
 	br := bufio.NewReader(r)
 	hdr := make([]byte, len(backupMagic)+16+4)
 	if _, err := io.ReadFull(br, hdr); err != nil || string(hdr[:len(backupMagic)]) != backupMagic {
@@ -242,6 +278,14 @@ func newBackupReader(r io.Reader, pass string) (io.Reader, error) {
 	return &chunkReader{r: br, gcm: gcm}, nil
 }
 
+// bad says what is wrong with a backup that cannot be read further: only a first chunk that does not open can be the passphrase.
+func (c *chunkReader) bad(files int, last string) error {
+	if c.ctr == 0 {
+		return ErrBadBackup
+	}
+	return &DamagedBackup{Files: files, Last: last}
+}
+
 type zeroReader struct{}
 
 func (zeroReader) Read(p []byte) (int, error) {
@@ -249,43 +293,71 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// spareCopy reports the second copy of a chat whose first is whole: chats can be most of a backup, and twice of each is no use.
+func spareCopy(top, p string) bool {
+	main, ok := strings.CutSuffix(p, ".bak")
+	if top != "chats" || !ok || !strings.HasSuffix(main, ".json") {
+		return false
+	}
+	b, err := os.ReadFile(main)
+	return err == nil && json.Valid(b)
+}
+
 // addBackupFile adds the file at p (under dir) to the archive. The file is
 // opened before its header is written, so one that vanished since the walk
 // listed it (a chat or task deleted meanwhile, a temp file renamed away) is
-// skipped instead of failing the backup after a header with no content.
-func addBackupFile(tw *tar.Writer, dir, p string) error {
+// skipped instead of failing the backup after a header with no content. bad reports a file that is there and
+// could not be read: one of those must not be the end of all backups.
+func addBackupFile(tw *tar.Writer, dir, p string) (bad bool, err error) {
 	f, err := os.Open(p)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return err
+		return !errors.Is(err, fs.ErrNotExist), nil
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return err
+		return true, nil
 	}
 	if !info.Mode().IsRegular() {
-		return nil
+		return false, nil
+	}
+	in := &fileReader{f: f}
+	head := bufio.NewReader(io.LimitReader(in, info.Size()))
+	if _, _ = head.Peek(1); in.err != nil {
+		return true, nil // not even its start: leave it out, rather than put zeros in its place
 	}
 	name, _ := filepath.Rel(dir, p)
 	h := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o600, Size: info.Size(), ModTime: info.ModTime()}
 	if err := tw.WriteHeader(h); err != nil {
-		return err
+		return false, err
 	}
 	// Exactly Size bytes: a file that grows while it is read (audit.log,
 	// a chat being answered) must not fail the whole backup with
 	// "write too long", and one that shrinks is padded so the archive
 	// stays readable.
-	n, err := io.Copy(tw, io.LimitReader(f, h.Size))
-	if err == nil && n < h.Size {
+	n, err := io.Copy(tw, head)
+	if (err == nil || err == in.err) && n < h.Size {
 		_, err = io.CopyN(tw, zeroReader{}, h.Size-n)
 	}
-	return err
+	return in.err != nil, err
 }
 
-// WriteBackup writes the encrypted archive of dir to w.
+// fileReader remembers a failed read, so that it is not taken for a failed write of the backup.
+type fileReader struct {
+	f   *os.File
+	err error
+}
+
+func (r *fileReader) Read(p []byte) (int, error) {
+	n, err := r.f.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
+}
+
+// WriteBackup writes the encrypted archive of dir to w. An *IncompleteBackup error means that it is written and good, except
+// for the files named there.
 func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	ew, err := newBackupWriter(w, pass)
 	if err != nil {
@@ -293,18 +365,25 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	}
 	gz := gzip.NewWriter(ew)
 	tw := tar.NewWriter(gz)
+	var unread []string
 	add := func(rel string) error {
 		return filepath.WalkDir(filepath.Join(dir, rel), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					return nil
+				if !errors.Is(err, fs.ErrNotExist) {
+					r, _ := filepath.Rel(dir, p)
+					unread = append(unread, filepath.ToSlash(r))
 				}
-				return err
-			}
-			if !d.Type().IsRegular() || isBackupFile(d.Name()) {
 				return nil
 			}
-			return addBackupFile(tw, dir, p)
+			if !d.Type().IsRegular() || isBackupFile(d.Name()) || spareCopy(rel, p) {
+				return nil
+			}
+			bad, err := addBackupFile(tw, dir, p)
+			if bad {
+				r, _ := filepath.Rel(dir, p)
+				unread = append(unread, filepath.ToSlash(r))
+			}
+			return err
 		})
 	}
 	items, err := backupItems(dir, big)
@@ -335,10 +414,16 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	if err := gz.Close(); err != nil {
 		return err
 	}
-	return ew.Close()
+	if err := ew.Close(); err != nil {
+		return err
+	}
+	if len(unread) > 0 {
+		return &IncompleteBackup{Files: unread}
+	}
+	return nil
 }
 
-// RestoreBackup unpacks an archive into dir, refusing paths outside it.
+// RestoreBackup unpacks an archive into dir, refusing paths outside it. With a *DamagedBackup error the files before the damage are there.
 func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 	dr, err := newBackupReader(r, pass)
 	if err != nil {
@@ -346,17 +431,17 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 	}
 	gz, err := gzip.NewReader(dr)
 	if err != nil {
-		return 0, ErrBadBackup
+		return 0, dr.bad(0, "")
 	}
 	tr := tar.NewReader(gz)
-	n := 0
+	n, last := 0, ""
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return n, ErrBadBackup
+			return n, dr.bad(n, last)
 		}
 		if h.Typeflag != tar.TypeReg {
 			continue
@@ -382,13 +467,14 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 			return n, out.err // this machine's disk, not the backup
 		}
 		if err != nil {
-			return n, ErrBadBackup
+			os.Remove(dst) // the start of a file is worse than none
+			return n, dr.bad(n, last)
 		}
-		n++
+		n, last = n+1, h.Name
 	}
 	// Drain so the final-chunk check runs: a truncated file must not pass.
 	if _, err := io.Copy(io.Discard, dr); err != nil {
-		return n, err
+		return n, dr.bad(n, last)
 	}
 	return n, nil
 }
@@ -408,27 +494,27 @@ func VerifyBackup(path, pass string) (int, error) {
 	}
 	gz, err := gzip.NewReader(dr)
 	if err != nil {
-		return 0, ErrBadBackup
+		return 0, dr.bad(0, "")
 	}
 	tr := tar.NewReader(gz)
-	n := 0
+	n, last := 0, ""
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return n, ErrBadBackup
+			return n, dr.bad(n, last)
 		}
 		if _, err := io.Copy(io.Discard, tr); err != nil {
-			return n, ErrBadBackup
+			return n, dr.bad(n, last)
 		}
 		if h.Typeflag == tar.TypeReg {
-			n++
+			n, last = n+1, h.Name
 		}
 	}
 	if _, err := io.Copy(io.Discard, dr); err != nil {
-		return n, err
+		return n, dr.bad(n, last)
 	}
 	return n, nil
 }

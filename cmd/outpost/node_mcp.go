@@ -189,7 +189,7 @@ func (n *Node) mcpTry() error {
 
 // controllerIsHere reports whether the controller answers on one of this machine's own addresses.
 func (n *Node) controllerIsHere() bool {
-	u, err := url.Parse(n.cfg.Controller)
+	u, err := url.Parse(n.config().Controller)
 	if err != nil {
 		return true
 	}

@@ -28,6 +28,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 // ---------- paths ----------
@@ -41,18 +43,29 @@ type runtimeRecord struct {
 }
 
 func (n *Node) currentRuntime() *runtimeRecord {
-	b, err := os.ReadFile(filepath.Join(n.llamaDir(), "current.json"))
-	if err != nil {
-		return nil
-	}
 	var r runtimeRecord
-	if json.Unmarshal(b, &r) != nil || r.ServerPath == "" {
+	if !readRuntimeRecord(filepath.Join(n.llamaDir(), "current.json"), &r) || r.ServerPath == "" {
 		return nil
 	}
 	if _, err := os.Stat(r.ServerPath); err != nil {
 		return nil
 	}
 	return &r
+}
+
+var toldDamaged sync.Map // records whose damage is in the log already
+
+// readRuntimeRecord reads which build is installed, from the second copy when the file is damaged: without it a node that has
+// everything would say that nothing is installed.
+func readRuntimeRecord(path string, r any) bool {
+	usedBak, err := store.ReadEither(path, func(b []byte) error { return json.Unmarshal(b, r) })
+	if usedBak {
+		if _, told := toldDamaged.LoadOrStore(path, true); told {
+			return err == nil
+		}
+		log.Printf("%s was damaged or missing; its second copy is used", path)
+	}
+	return err == nil
 }
 
 func (n *Node) opStatus(op, target, state string, done, total int64, errMsg string) {
@@ -183,11 +196,11 @@ func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress
 		}
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(n.cfg.Controller, "/")+urlPath, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(n.config().Controller, "/")+urlPath, nil)
 	if err != nil {
 		return have, false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+n.cfg.NodeKey)
+	req.Header.Set("Authorization", "Bearer "+n.config().NodeKey)
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
@@ -729,6 +742,14 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	if err != nil {
 		if _, ok := l.stopOwn(epoch); !ok {
 			return false
+		}
+		if rerr := l.n.runtimeAfterFailure(rt); rerr != nil {
+			fail("model %s did not start: %v", ml.Name, rerr)
+			return true
+		}
+		if verr := l.n.verifyAfterFailure(ml.Name); verr != nil {
+			fail("model %s did not start because its file on this node is damaged: %v. Load it again to copy a good one", ml.Name, verr)
+			return true
 		}
 		fail("%v", err)
 		return true

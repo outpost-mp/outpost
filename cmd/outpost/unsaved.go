@@ -24,7 +24,7 @@ var (
 	keepPlain    = store.Kept{}
 	keepBackup   = store.Kept{Backup: true}
 	keepNoOld    = store.Kept{Backup: true, Twice: true}
-	keepInFolder = store.Kept{Folder: true}
+	keepInFolder = store.Kept{Backup: true, Folder: true} // one thing that has a folder or file of its own: a chat, a model
 )
 
 // keepFile saves state that stays in effect whether or not the save works: contents the disk does not take are kept

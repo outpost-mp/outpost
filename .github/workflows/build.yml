@@ -36,6 +36,7 @@ jobs:
       publish: ${{ steps.draft.outputs.publish }}
       id: ${{ steps.draft.outputs.id }}
       sums: ${{ steps.draft.outputs.sums }}
+      zipsum: ${{ steps.draft.outputs.zipsum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false # a release is not built from cache files another run may have written
       - name: Install llvm (for Windows version info)
         run: sudo apt-get update && sudo apt-get install -y llvm
       - name: Stamp version
@@ -105,6 +107,7 @@ jobs:
               [ "$(echo "$id" | wc -l)" = 1 ] && [ -n "$id" ] || { echo "expected exactly one draft, got: $id" >&2; exit 1; }
               echo "publish=yes" >> "$GITHUB_OUTPUT"; echo "id=$id" >> "$GITHUB_OUTPUT"
               echo "sums=$(base64 -w0 "dist/outpost-$V/bin/SHA256SUMS")" >> "$GITHUB_OUTPUT"
+              echo "zipsum=$(sha256sum < "dist/outpost-$V.zip" | cut -c1-64)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             sleep $((i * 10))
@@ -134,4 +137,5 @@ jobs:
           V: ${{ needs.build.outputs.version }}
           ID: ${{ needs.build.outputs.id }}
           SUMS: ${{ needs.build.outputs.sums }}
-        run: sh .github/sign-outpost-release.sh "$V" "$ID" "$SUMS"
+          ZIPSUM: ${{ needs.build.outputs.zipsum }}
+        run: sh .github/sign-outpost-release.sh "$V" "$ID" "$SUMS" "$ZIPSUM"

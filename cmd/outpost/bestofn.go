@@ -404,7 +404,7 @@ func (c *Controller) syntaxCheck(ctx context.Context, t *Task, spec PlanSubtask,
 	}
 	msg := strings.TrimSpace(out.StderrTail + "\n" + out.StdoutTail)
 	if len(msg) > 300 {
-		msg = msg[:300] + "…"
+		msg = clipBytes(msg, 300) + "…"
 	}
 	return false, "failed the syntax check: " + firstLine(msg, 300)
 }

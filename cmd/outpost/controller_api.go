@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -33,13 +32,9 @@ func (c *Controller) loadNodes() error {
 		return nil
 	}
 	var list []*NodeRec
-	usedBak, err := readWithBackup(c.nodesPath(), func(b []byte) error { list = nil; return json.Unmarshal(b, &list) })
-	if err != nil {
-		return fmt.Errorf("nodes.json: %w", err)
-	}
-	if usedBak {
-		c.noteRecovered("nodes.json was damaged; loaded the previous copy")
-	}
+	// With both copies gone the controller starts all the same: the nodes keep their keys and go on trying, and the web UI is
+	// where the owner finds out what is wrong.
+	_ = c.loadList("the node list", c.nodesPath(), "Every node waits until the file is back; without a backup, use Add node on each.", decodeList(&list))
 	for _, n := range list {
 		c.nodes[n.ID] = n
 	}
@@ -55,7 +50,7 @@ func (c *Controller) saveNodesLocked() {
 	}
 	b, err := json.MarshalIndent(list, "", "  ")
 	if err == nil {
-		c.files.write(c.nodesPath(), b, 0o600, true) // asyncwrite.go: written outside c.mu
+		c.files.write(c.nodesPath(), b, 0o600, keepBackup) // asyncwrite.go: written outside c.mu
 	}
 	if err != nil {
 		// Losing this file loses every node's key: say so instead of failing silently.
@@ -152,6 +147,7 @@ type nodeView struct {
 	OffHours    bool          `json:"off_hours,omitempty"`   // outside its working hours now (hours.go)
 	CanWake     bool          `json:"can_wake,omitempty"`    // offline with a known MAC (wol.go)
 	Waking      bool          `json:"waking,omitempty"`      // asleep, a wake packet is out and it has not connected yet (sleep.go)
+	VersionGap  *versionGap   `json:"version_gap,omitempty"` // on another version than the controller (node_behind.go)
 	Update      *UpdateStatus `json:"update,omitempty"`
 	Health      string        `json:"health,omitempty"` // amber or red when unreliable this week (node_health.go)
 	HealthNote  string        `json:"health_note,omitempty"`
@@ -256,6 +252,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		if rel := c.updateCandidateLocked(n); rel != nil {
 			v.UpdateTo = rel.Version
 		}
+		v.VersionGap = c.versionGapLocked(n)
 		v.Update = c.updates[id]
 		if l := lenders[id]; l != "" {
 			v.LendingTo = displayName(c.nodes[l])

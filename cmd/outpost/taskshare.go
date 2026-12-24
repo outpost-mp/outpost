@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"html/template"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,9 +60,7 @@ func (c *Controller) loadTaskShares() {
 	if c.dataDir == "" {
 		return
 	}
-	if b, err := os.ReadFile(c.taskSharesPath()); err == nil {
-		_ = json.Unmarshal(b, &c.shares)
-	}
+	_ = c.loadList("share links", c.taskSharesPath(), "Links made before no longer work.", decodeInto(&c.shares))
 }
 
 // saveSharesLocked must be called with c.shareMu held.
@@ -72,7 +69,7 @@ func (c *Controller) saveSharesLocked() {
 		return
 	}
 	b, _ := json.MarshalIndent(c.shares, "", "  ")
-	c.files.write(c.taskSharesPath(), b, 0o600, false)
+	c.files.write(c.taskSharesPath(), b, 0o600, keepNoOld)
 }
 
 func shareHash(token string) string {
@@ -476,7 +473,7 @@ func (c *Controller) handleShareFile(w http.ResponseWriter, r *http.Request) {
 	}
 	// Anything else is a download, never rendered by the browser.
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(p)}))
+	setDownload(w, filepath.Base(p))
 	w.Header().Set("Content-Length", strconv.FormatInt(st.Size(), 10))
 	_, _ = io.Copy(w, f)
 }
@@ -503,6 +500,6 @@ func (c *Controller) handleShareDownload(w http.ResponseWriter, r *http.Request)
 	}
 	sharedHeaders(w)
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
+	setDownload(w, name+".zip")
 	http.ServeFile(w, r, zp)
 }

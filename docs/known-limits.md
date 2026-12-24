@@ -53,7 +53,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   to a pool runs no model of its own.
 - Nodes need a current Outpost version for agent mode: update old nodes before using it with them.
 - Outpost installs Go, Chromium and OpenSCAD on Linux and Windows (64-bit Intel/AMD) nodes only, and Node.js on Linux nodes only; on a Mac or an Arm machine they are detected, not installed. The Chromium and OpenSCAD downloads come with no publisher checksum (see install.md). The installs and PowerShell test runs are untested on real Windows.
-- MCP servers that are programs run on Linux nodes that can seal them off, never on the controller, Windows or macOS (see [Programs as connectors](chat-and-api.md#programs-as-connectors)). No published server has been started this way yet.
+- MCP servers that are programs run on Linux nodes that can seal them off, never on the controller, Windows or macOS (see [Programs as connectors](chat-and-api.md#programs-as-connectors)). Three published servers were run this way, on one Debian 13 virtual machine; none on a real cluster.
 - Screenshots need a Chromium or Chrome that can run headless on the node. A snap-packaged Chromium may not
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
 - Sandboxed commands on Linux see only a few named devices in `/dev`. GPU tests need the node's GPU devices listed in
@@ -95,6 +95,16 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   Linux nodes; Windows and macOS nodes do not offer it.
 - The `/v1` API has had only a simple request against a real llama-server; no real editor plugin or coding tool
   has been tried with it. Streamed tool calls arrive whole at the end, not piece by piece.
+
+## Languages
+
+The interface is in English; what people type, upload and search can be in any language ([what was tried](roadmap/every-language.md)). Known gaps:
+
+- Searches compare words as they are written: endings and prefixes stay (Arabic *ال*, Russian or Hindi endings), so another form of a word is found only by meaning, with an embedding model for more than English such as Qwen3 Embedding.
+- The size of a prompt is estimated at three bytes a token. Some models take more tokens for some languages (Hebrew, Bengali, Burmese, Amharic and emoji with Llama 3; Arabic, Korean and Hindi with models of 2023). A chat then notices that the model refused the prompt and sends a shorter one, and says so; tasks, research reports and the API do not try again.
+- The encoding of a short text file that names none can be guessed wrong, above all Hungarian and Russian in capitals. Save it as UTF-8 if letters look wrong.
+- A PDF whose Hebrew or Arabic has vowel signs can show them one letter off.
+- On a Windows node, a command that prints in the old console encoding instead of UTF-8 shows wrong letters.
 
 ## Browsers
 

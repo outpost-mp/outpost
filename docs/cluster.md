@@ -143,7 +143,7 @@ Outpost can keep the right models loaded by itself, so you (and anyone else who 
 ## Labels, working hours and Wake-on-LAN
 
 **Labels.** In a node's **All settings…** window (click the node on the Nodes page), under Identity, click *Edit* next to Labels and type up to 8 tags such as
-`gpu, fast, office`. The Nodes page then shows one filter button per label (in the filter bar once the cluster has 8 nodes or more). A task can ask for
+`gpu, fast, office` (letters of any language, numbers and dashes, up to 24 characters each). The Nodes page then shows one filter button per label (in the filter bar once the cluster has 8 nodes or more). A task can ask for
 a label (Change options → *nodes*), and a project can set one for all its tasks: writing, peer review and
 best-of-N judging then use only nodes with that label. The planner node and the nodes that run tests are
 not filtered.

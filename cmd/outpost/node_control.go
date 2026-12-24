@@ -246,6 +246,7 @@ func (n *Node) startControl() {
 		return
 	}
 	ensureProgramFolderLockedByNode(n.dataDir)
+	go ensureStartMenuEntry(n.dataDir)
 	grantTrayControlFile(n.dataDir) // Windows service: the tray runs as another account and must read it
 	// The macOS node runs as root (install_launchd.go); hand the control file
 	// to the signed-in user whose menu bar item drives it.
@@ -395,7 +396,7 @@ func (n *Node) controlMux(token string) *http.ServeMux {
 func (n *Node) controlStatus() controlStatus {
 	host, _ := os.Hostname()
 	model, ready, _, _ := n.llama.status()
-	st := controlStatus{Version: Version, NodeID: n.cfg.NodeID, Name: host, Controller: n.cfg.Controller,
+	st := controlStatus{Version: Version, NodeID: n.config().NodeID, Name: host, Controller: n.config().Controller,
 		Online: n.isOnline(), Paused: n.isPaused(), Model: model, ModelReady: ready, RunningJobs: n.runningCount(),
 		Service: os.Getenv("INVOCATION_ID") != "" || os.Getenv("OUTPOST_SERVICE") == "1"}
 	if ep := n.rpc.current(); ep != "" {
@@ -547,12 +548,11 @@ func runRepin(args []string) error {
 		return errors.New("--fingerprint must be the 64-character SHA-256 fingerprint")
 	}
 	p := filepath.Join(*data, "node.json")
-	b, err := os.ReadFile(p)
-	if err != nil {
+	if nodeConfigMissing(p) {
 		return fmt.Errorf("no node config in %s (use --data DIR)", *data)
 	}
-	var cfg NodeConfig
-	if err := json.Unmarshal(b, &cfg); err != nil {
+	cfg, _, err := readNodeConfig(p)
+	if err != nil {
 		return err
 	}
 	cfg.Fingerprint = f

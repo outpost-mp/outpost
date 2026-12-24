@@ -371,12 +371,23 @@ func (c *Controller) loadModels() {
 			go os.RemoveAll(filepath.Join(c.modelsStoreDir(), e.Name()))
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(c.modelsStoreDir(), e.Name(), "model.json"))
-		if err != nil {
-			continue
-		}
 		var m ModelRec
-		if json.Unmarshal(b, &m) != nil || m.Name != e.Name() {
+		rec := filepath.Join(c.modelsStoreDir(), e.Name(), "model.json")
+		if err := c.loadItem(func() string { return "model " + e.Name() }, rec, func(b []byte) error {
+			m = ModelRec{}
+			if err := json.Unmarshal(b, &m); err != nil {
+				return err
+			}
+			if m.Name != e.Name() {
+				return fmt.Errorf("it belongs to %q", m.Name)
+			}
+			return nil
+		}); err != nil {
+			if e.IsDir() && !errors.Is(err, os.ErrNotExist) {
+				c.noteLost("model "+e.Name(), rec, err, "Add the model again on the Models page.")
+				os.Remove(rec + ".bak")
+				os.Remove(rec) // kept as .bad: without a record the Models page offers to take over the files that are there
+			}
 			continue
 		}
 		if m.PinnedAt == nil {

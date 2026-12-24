@@ -133,18 +133,22 @@ function shRenderDetail() {
   shRenderHits();
 }
 
+// The words to mark. Text without spaces between words (Chinese, Japanese, Thai) is marked by pieces, as the controller searches it.
 function shTerms(q) {
-  return [...new Set(String(q).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].slice(0, 12);
+  const out = new Set();
+  for (const w of fold(q).split(/[^\p{L}\p{M}\p{N}]+/u)) {
+    for (const run of w.match(/[\u3040-\u30ff\u31f0-\u31ff\u3400-\u9fff\uac00-\ud7a3\u3005]+|[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]+|[^\u3040-\u30ff\u31f0-\u31ff\u3400-\u9fff\uac00-\ud7a3\u3005\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]+/g) || []) {
+      const n = /^[\u0e00-\u17ff]/.test(run) && !/^[\u1100-\u11ff]/.test(run) ? 3 : /^[\u3005-\ud7a3]/.test(run) ? 2 : 0;
+      if (!n) { if (run.length >= 3) out.add(run); } else if (run.length <= n) out.add(run);
+      else for (let i = 0; i + n <= run.length; i++) out.add(run.slice(i, i + n));
+    }
+  }
+  return [...out].slice(0, 40);
 }
-function shMark(text, q) {
-  const terms = shTerms(q);
-  if (!terms.length) return esc(text);
-  const re = new RegExp('(' + terms.join('|') + ')', 'giu'); // terms are letters and digits only
-  return String(text ?? '').split(re).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
-}
+const shMark = (text, q) => markWords(text, shTerms(q));
 function shRenderHits() {
   if (!shHits) { setHTML('sh-d-hits', '<p class="sub">Results show up here.</p>'); return; }
-  const list = shHits.hits.length ? shHits.hits.map((h) => `<button class="sh-hit" data-sh="passage" data-stash="${esc(h.stash)}" data-index="${h.index}"><div class="h"><b>${esc(h.resource)}</b> · ${h.p ? 'page ' + h.p : 'passage ' + h.n}<span class="sh-score" title="Relevance"><i class="${'w' + Math.round(100 * Math.min(1, Math.max(0.04, h.score)))}"></i></span></div>${shMark(h.t.length > 360 ? h.t.slice(0, 360) + '…' : h.t, shHits.q)}</button>`).join('')
+  const list = shHits.hits.length ? shHits.hits.map((h) => `<button class="sh-hit" data-sh="passage" data-stash="${esc(h.stash)}" data-index="${h.index}"><div class="h"><b>${esc(h.resource)}</b> · ${h.p ? 'page ' + h.p : 'passage ' + h.n}<span class="sh-score" title="Relevance"><i class="${'w' + Math.round(100 * Math.min(1, Math.max(0.04, h.score)))}"></i></span></div>${shMark(cut(h.t, 360), shHits.q)}</button>`).join('')
     : '<p class="sub">Nothing matched. Try other words.</p>';
   setHTML('sh-d-hits', (shNote ? `<p class="sub wrap">${esc(shNote)}</p>` : '') + list);
 }

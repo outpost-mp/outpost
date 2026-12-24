@@ -18,7 +18,7 @@ password** (a fresh link; their old password stops working when it is used), **D
 removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
 tokens; also kept in `audit.log` in the controller data folder, rolled over at 5 MB; names are cut to 64 characters and details to 300). One person can hold 50 API tokens and the controller 500 in all, so one account cannot use up everyone's room.
 
-The last active admin cannot be demoted or disabled. Names are not case sensitive. Once there is more than one user
+The last active admin cannot be demoted or disabled. Names can be in any language, up to 40 characters, and are not case sensitive. Once there is more than one user
 the sign-in page asks for a name as well; with one user it stays password-only.
 
 ## Locked out
@@ -46,7 +46,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   instructions and searchable files are shared; **each person's conversations and tasks stay their own** (a person has their own
   project conversation and sees only their own threads and tasks, and the owner's project chat is told only about the owner's own
   tasks). Their tasks write to the shared files, one task runs in the project at a time. Only the owner renames, deletes,
-  duplicates, shares or changes git, and manages the searchable files (everyone's chats still search them). **Tasks of other
+  duplicates, shares, changes git or sets the test command, format check and Agent commands (they run on the owner's nodes), and manages the searchable files (everyone's chats still search them). **Tasks of other
   people never push or open pull requests with the owner's git token**: their rounds are committed in the project's repo only. A
   person answers with the project's planner under their own paid-models permission and their own memory. Removing a person (or
   disabling them) ends their access at once, also through the tasks and conversations they made in the project: those stay theirs to read, stop and delete, their running tasks there stop, and they no longer show or reach the project's files. Only the owner makes a public link to a task in the project. While a project is shared with someone who is not an admin, every task in it runs its commands only on nodes that confine files. The full list of who can do what is in [Who can do what](access.md). Deleting the project deletes
@@ -62,7 +62,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 ## Where it lives
 
 `users.json` and `audit.log` in the controller data folder (PBKDF2 hashes, never plain passwords). `admin.json` is still written and kept
-in step with the `admin` account, so rolling back to a 0.x controller keeps your password. `users.json.bak` is a second copy, used when `users.json` is damaged. API tokens, sessions and
+in step with the `admin` account, so rolling back to a 0.x controller keeps your password. `users.json.bak` is a second copy, used when `users.json` is damaged or missing. API tokens, sessions and
 saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
 Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).

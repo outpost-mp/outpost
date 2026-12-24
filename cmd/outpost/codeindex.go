@@ -243,7 +243,7 @@ var (
 func clipDecl(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > maxDeclLen {
-		s = s[:maxDeclLen] + "…"
+		s = clipBytes(s, maxDeclLen) + "…"
 	}
 	return s
 }

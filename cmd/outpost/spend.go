@@ -13,10 +13,8 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -153,18 +151,11 @@ func (c *Controller) spendLedger() *spendLedger {
 			l.path = filepath.Join(c.dataDir, "spend.json")
 		}
 		if l.path != "" {
-			usedBak, err := readWithBackup(l.path, func(b []byte) error {
+			if c.loadList("cloud spending", l.path, "The Usage page starts again from the tasks on disk.", func(b []byte) error {
 				l.Months = nil
 				return json.Unmarshal(b, l)
-			})
-			switch {
-			case err == nil && usedBak:
-				c.noteRecovered("spend.json was damaged; loaded the previous copy")
-			case err != nil && errors.Is(err, os.ErrNotExist):
-				c.seedSpend(l)
-			case err != nil:
+			}) != nil {
 				l.Months = nil
-				c.noteRecovered("spend.json could not be read (" + err.Error() + "); the Usage page starts again from the tasks on disk")
 				c.seedSpend(l)
 			}
 		}

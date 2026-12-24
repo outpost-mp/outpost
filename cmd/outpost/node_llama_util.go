@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"outpost/internal/store"
 )
 
 // ---------- autoload: reload the last model after a reboot or update ----------
@@ -27,22 +29,22 @@ func (n *Node) autoloadPath() string { return filepath.Join(n.llamaDir(), "autol
 func (n *Node) saveAutoload(ml *ModelLoad) {
 	if ml == nil || len(ml.RPCPeers) > 0 { // a TLS pool's tokens stay off the disk; the controller restarts pooled models itself
 		forgetUnsaved(n.autoloadPath()) // or the model that was unloaded comes back once there is room
+		os.Remove(n.autoloadPath() + ".bak")
 		os.Remove(n.autoloadPath())
 		return
 	}
 	_ = os.MkdirAll(n.llamaDir(), 0o755)
 	b, _ := json.Marshal(ml)
-	_ = keepFile("the model to reload", n.autoloadPath(), b, 0o644, keepPlain)
+	_ = keepFile("the model to reload", n.autoloadPath(), b, 0o644, keepNoOld)
 }
 
 // savedAutoload is the load saved for the next restart, or nil.
 func (n *Node) savedAutoload() *ModelLoad {
-	b, err := os.ReadFile(n.autoloadPath())
-	if err != nil {
-		return nil
+	if _, err := os.Lstat(n.autoloadPath()); err != nil {
+		return nil // an older version removes the file and not its copy: nothing is to be loaded
 	}
 	var ml ModelLoad
-	if json.Unmarshal(b, &ml) != nil || ml.Name == "" {
+	if _, err := store.ReadEither(n.autoloadPath(), func(b []byte) error { ml = ModelLoad{}; return json.Unmarshal(b, &ml) }); err != nil || ml.Name == "" {
 		return nil
 	}
 	return &ml
@@ -86,10 +88,10 @@ func (n *Node) autoload() {
 // missingLibRe matches the dynamic loader's message for a missing library.
 var missingLibRe = regexp.MustCompile(`error while loading shared libraries: ([^:\s]+)`)
 
-// aptPackage names the Debian/Ubuntu package for libraries llama.cpp needs.
+// aptPackage names the Debian/Ubuntu package for libraries llama.cpp and Node.js need.
 var aptPackage = map[string]string{
 	"libgomp.so.1": "libgomp1", "libvulkan.so.1": "libvulkan1", "libssl.so.3": "libssl3",
-	"libcrypto.so.3": "libssl3", "libstdc++.so.6": "libstdc++6", "libgcc_s.so.1": "libgcc-s1",
+	"libcrypto.so.3": "libssl3", "libstdc++.so.6": "libstdc++6", "libgcc_s.so.1": "libgcc-s1", "libatomic.so.1": "libatomic1",
 }
 
 // glibcTooOldMarker starts the message for a build that needs a newer glibc

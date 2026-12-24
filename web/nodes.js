@@ -13,7 +13,7 @@ function benchLine(n, loaded, ready) {
   let txt;
   if (n.benching) txt = 'Benchmarking…';
   else if (b) txt = `Speed ${b.tok_per_s.toFixed(1)} tok/s${b.prompt_tps ? ' · reads ' + Math.round(b.prompt_tps) + ' tok/s' : ''}${b.samples ? ' · ' + b.samples + ' subtask' + (b.samples === 1 ? '' : 's') : b.light ? ' · short benchmark' : ' · benchmark'}`;
-  else if (f) txt = `<span class="muted" title="${esc(f.error)}">Benchmark failed (${esc(f.error.length > 60 ? f.error.slice(0, 60) + '…' : f.error)}); retries in a few minutes with a shorter test. Real subtasks fill in the speed meanwhile.</span>`;
+  else if (f) txt = `<span class="muted" title="${esc(f.error)}">Benchmark failed (${esc(cut(f.error, 60))}); retries in a few minutes with a shorter test. Real subtasks fill in the speed meanwhile.</span>`;
   else txt = '<span class="muted">Not benchmarked yet</span>';
   const p = n.load_prefs && n.load_prefs.name === loaded ? n.load_prefs : {};
   const serve = [p.cache_type ? ({ q8_0: '8-bit', f8_e4m3: '8-bit float' }[p.cache_type] || '4-bit') + ' cache' : '', p.parallel > 1 ? p.parallel + ' calls at once' : '', p.draft ? 'draft ' + esc(p.draft) : ''].filter(Boolean).join(' · ');
@@ -86,6 +86,10 @@ function nodeFacts(n) {
     if (h.models_free_bytes && h.models_free_bytes < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(h.models_free_bytes)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
     const sf = storageFacts(n);
     if (sf && sf.full) issues.push({ lvl: 'warn', short: 'At limit', text: `Outpost uses ${bytes(sf.u.total)} of its ${bytes(sf.lim)} storage limit. New models are ${n.storage_full === 'refuse' ? 'refused' : 'only copied after old ones are removed'}.`, act: 'clean', fix: 'Clean up…' });
+    const gap = n.version_gap, fixGap = n.update_to ? 'Update it.' : 'Check for updates.';
+    if (gap && gap.ignored) issues.push({ lvl: 'warn', short: 'Old version', text: `v${h.agent_version} ignores ${gap.ignored.join('; ')}. ${fixGap}` });
+    else if (gap && gap.newer) issues.push({ lvl: 'info', short: 'Newer version', text: `v${h.agent_version}, the controller runs v${state.version}. Update the controller.` });
+    else if (gap && !n.update_to) issues.push({ lvl: 'info', short: 'Older version', text: `v${h.agent_version}, the controller runs v${state.version}. ${fixGap}` });
     if (n.update_to) issues.push({ lvl: 'info', short: 'Update', text: `Runs v${h.agent_version || '?'}; v${n.update_to} is available.`, act: 'node-update', fix: 'Update' });
   }
   const worst = ['bad', 'warn', 'info', 'off'].find((l) => issues.some((i) => i.lvl === l)) || '';

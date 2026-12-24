@@ -1104,7 +1104,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .pj-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
 .pj-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 15px; display: flex; flex-direction: column; gap: 5px; color: var(--ink); text-decoration: none; text-align: left; font: inherit; white-space: normal; }
 .pj-card:hover { border-color: var(--muted); }
-.pj-card-name { font-weight: 620; font-size: 15px; }
+.pj-card-name { font-weight: 620; font-size: 15px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .pj-card-sub { color: var(--muted); font-size: 12.5px; }
 .pj-card-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px; font-size: 12px; }
 .pj-card-new { border-style: dashed; align-items: center; justify-content: center; color: var(--muted); min-height: 104px; }
@@ -1384,13 +1384,13 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .md .md-h2 { font-size: 1.22em; }
 .md .md-h3 { font-size: 1.1em; }
 .md .md-h4, .md .md-h5, .md .md-h6 { font-size: 1em; }
-.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md ul, .md ol { margin: 0 0 10px; padding-inline-start: 22px; }
 .md li { margin: 3px 0; }
 .md li > ul, .md li > ol { margin: 3px 0 0; }
 .md li > p { margin: 0 0 6px; }
-.md li.md-task { list-style: none; margin-left: -18px; }
+.md li.md-task { list-style: none; margin-inline-start: -18px; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
-.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+.md blockquote { margin: 0 0 10px; padding-block: 2px; padding-inline: 12px 0; border-inline-start: 3px solid var(--line); color: var(--muted); }
 .md code { font-family: var(--mono); font-size: .9em; background: var(--bar); border-radius: 4px; padding: 1px 5px; }
 .md .md-code { margin: 0 0 10px; background: var(--code-bg); color: var(--code-ink); border-radius: 8px; overflow: hidden; }
 .md .md-code-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 11.5px; color: #a3a4a8; border-bottom: 1px solid rgba(255, 255, 255, .08); }
@@ -2847,3 +2847,13 @@ label > select.small { margin-left: 4px; }
 #load-ctx-hint { margin-top: 10px; } #logs-note { margin: 8px 0; }
 /* A long list of nodes to answer with uses the height there is */
 .mpick-list { max-height: max(240px, 40vh); }
+
+/* Text in any language. Arabic and Hebrew run from right to left: each paragraph takes its direction from its own first
+   letter, whatever stands around it. One-line titles have dir="auto" in the page, because only the attribute puts the … at
+   the end of the words; lists keep them on the left, beside their icon. */
+input, textarea, .bubble, .chat-text, .md p, .md li, .md td, .md th, .md-h, .said, .think-body, .rq-t, .hint, #toast { unicode-bidi: plaintext; }
+.md p, .md li, .md td, .md th, .md-h { text-align: start; }
+b:not(.md b), bdi { unicode-bidi: plaintext; }
+.md code, pre, .mono { direction: ltr; unicode-bidi: isolate; }
+.md pre { text-align: left; }
+.side-task-title, .side-snip, .side-pin-name, .gname, .pj-row-t, .pj-card-name, .pj-aname, .pj-cn, .pj-step-t, .st-title, .p-title, .gen-prompt, .nv-ell, .chat-ttl, .acct-name { text-align: left; }

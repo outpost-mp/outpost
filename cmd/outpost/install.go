@@ -261,6 +261,7 @@ func installController(args []string) error {
 	data := fsf.String("data", "/var/lib/outpost/controller", "data directory")
 	advertise := fsf.String("advertise", "", "URL nodes use to reach the controller, e.g. https://192.0.2.10:8443")
 	restore := fsf.String("restore", "", "restore this backup file (.opb) into the data directory first")
+	partial := fsf.Bool("partial", false, "with --restore: bring back what can be read of a damaged backup")
 	force := fsf.Bool("force", false, "with --restore: overwrite an existing controller's data")
 	noService := fsf.Bool("no-service", false, "with --restore: only restore the data; do not install the program or the service (for tests and for restoring into a folder to inspect)")
 	setupFrom := fsf.String("setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
@@ -278,7 +279,7 @@ func installController(args []string) error {
 		if *restore == "" {
 			return errors.New("--no-service goes with --restore")
 		}
-		return runRestore(*restore, *data, *force, true)
+		return runRestore(*restore, *data, *force, true, *partial)
 	}
 	if err := copySelfToBin(); err != nil {
 		return err
@@ -288,9 +289,12 @@ func installController(args []string) error {
 		return err
 	}
 	if *restore != "" {
-		if err := runRestore(*restore, *data, *force, false); err != nil {
+		if err := runRestore(*restore, *data, *force, false, *partial); err != nil {
 			return err
 		}
+	}
+	for _, n := range healKeyFiles(*data) { // the start would do the same: do not refuse the install for it
+		fmt.Println(n)
 	}
 	if _, _, err := loadOrCreateCert(*data); err != nil {
 		return err

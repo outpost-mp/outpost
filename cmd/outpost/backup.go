@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 // backupKeep is how many scheduled backups are kept.
@@ -32,9 +34,13 @@ type backupCheck struct {
 //
 // With noService (--no-service) the restore is the only step: a controller service it had to stop is started
 // again afterwards, or the exact command to do it is printed, so the machine is not left without a controller.
-func runRestore(file, dir string, force, noService bool) error {
-	if _, err := os.Stat(filepath.Join(dir, "admin.json")); err == nil && !force {
-		return fmt.Errorf("%s already holds a controller; restore is for a fresh machine (add --force to overwrite)", dir)
+//
+// With partial (--partial) a damaged backup is restored as far as it can be read.
+func runRestore(file, dir string, force, noService, partial bool) error {
+	for _, f := range []string{"admin.json", "users.json", "nodes.json", "settings.json", "secret.key", "chats", "projects", "tasks"} { // any of them: the rest may be what was damaged
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil && !force {
+			return fmt.Errorf("%s already holds a controller; restore is for a fresh machine (add --force to overwrite)", dir)
+		}
 	}
 	f, err := os.Open(file)
 	if err != nil {
@@ -52,7 +58,21 @@ func runRestore(file, dir string, force, noService bool) error {
 	if force {
 		stopped = stopControllerService() // a running controller would write its old state back over the restore
 	}
-	n, aside, err := restoreStaged(f, dir, pass, checkBackupSchema)
+	restore := restoreStaged
+	if partial {
+		restore = store.RestoreStagedPartial
+	}
+	n, aside, err := restore(f, dir, pass, checkBackupSchema)
+	var damaged *store.DamagedBackup
+	if errors.As(err, &damaged) {
+		if n == 0 {
+			if !partial && damaged.Files > 0 {
+				return fmt.Errorf("%w. Nothing was changed. Without another copy, add --partial to restore the files before the damage", err)
+			}
+			return err
+		}
+		err = nil // what there was is in place
+	}
 	if stopped && noService {
 		// Start it again whenever the data folder is whole: after a restore, or after a restore that was refused
 		// before anything moved. After one that stopped partway it is not, so only say how.
@@ -69,6 +89,9 @@ func runRestore(file, dir string, force, noService bool) error {
 		return err
 	}
 	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run the Add node command once on each.\n", n, dir)
+	if damaged != nil {
+		fmt.Printf("This is NOT everything: the backup is damaged or cut off after %s. Whatever comes after that in it (accounts, keys and settings are first, then chats, projects, tasks) is missing. Look through the web UI before you go on working, and keep the backup file.\n", damaged.Last)
+	}
 	if aside != "" {
 		fmt.Printf("What was there before is kept in %s (delete it once you are happy with the restore).\n", aside)
 	}
@@ -99,7 +122,13 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+backupName()+`"`)
 	c.flushState() // the latest node list, sessions and tokens (asyncwrite.go)
-	if err := writeBackup(w, c.dataDir, req.Passphrase, req.Big); err != nil {
+	err := writeBackup(w, c.dataDir, req.Passphrase, req.Big)
+	var part *store.IncompleteBackup
+	if errors.As(err, &part) {
+		c.noteRecovered("the backup downloaded at " + time.Now().Format("15:04") + ": " + err.Error() + ".")
+		return
+	}
+	if err != nil {
 		log.Printf("the backup download was cut off: %v", explainErr(err))
 		// The headers have gone out: cut the connection so the download fails
 		// in the browser instead of ending as a complete-looking file that
@@ -226,6 +255,10 @@ func (c *Controller) runScheduledBackup() error {
 	}
 	c.flushState()
 	err = writeBackup(f, c.dataDir, pass, false)
+	var part *store.IncompleteBackup
+	if errors.As(err, &part) {
+		err = nil
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -243,6 +276,8 @@ func (c *Controller) runScheduledBackup() error {
 	keep := backupKeep
 	if !c.clk.settled(time.Now()) {
 		keep *= 2 // the names sort by a clock that may be wrong: the good copies could be the ones that go
+	} else if part != nil {
+		keep *= 2 // the older ones may be the last that hold what is missing in this one
 	} else { // names from the future sort last but are older than the copy just made
 		sort.SliceStable(files, func(i, j int) bool { return fromFuture(files[i]) && !fromFuture(files[j]) })
 	}
@@ -252,6 +287,16 @@ func (c *Controller) runScheduledBackup() error {
 	}
 	log.Printf("backup: wrote %s", path)
 	c.checkBackup(path, pass)
+	if part != nil {
+		c.mu.Lock()
+		bc := *c.lastBackup
+		c.mu.Unlock()
+		if bc.Error == "" {
+			bc.Error = part.Error()
+			log.Printf("backup: %s: %v", path, part)
+			c.recordBackup(&bc)
+		}
+	}
 	return nil
 }
 

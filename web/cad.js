@@ -49,7 +49,7 @@ function cadRender() {
   const busy = cadList.filter(cadBusy);
   setHTML('cad-busy', busy.length ? `<div class="section-head"><h2>Now working</h2></div>` + busy.map((m) => {
     const pct = Math.min(95, 100 * Math.max(0, (m.round || 1) - 0.5) / (m.max_rounds || 4));
-    return `<div class="card gen-card"><div class="rowline"><span class="dot busy"></span><b class="gen-prompt">${esc(m.title)}</b><span class="spacer"></span>
+    return `<div class="card gen-card"><div class="rowline"><span class="dot busy"></span><b class="gen-prompt" dir="auto">${esc(m.title)}</b><span class="spacer"></span>
       <button type="button" class="small" data-cad="stop" data-id="${esc(m.id)}">Stop</button></div>
       <div class="sub">Round ${m.round || 1} of ${m.max_rounds} · ${esc(m.stage || m.status)}${m.node_name ? ' · model on ' + esc(m.node_name) : ''}${m.renderer ? ' · renders on ' + esc(m.renderer) : ''}</div>${bar(pct, 'good')}</div>`;
   }).join('') : '');
@@ -70,7 +70,7 @@ function cadResult() {
   if (cadBuiltFor !== m.id) {
     if (cadViewer) { cadViewer.dispose(); cadViewer = null; }
     box.innerHTML = `<div class="section-head"><h2>Result</h2><span class="spacer"></span><span class="sub" id="cad-r-meta"></span></div>
-      <div class="card cad-card"><div class="rowline"><b class="gen-prompt" id="cad-r-title"></b></div>
+      <div class="card cad-card"><div class="rowline"><b class="gen-prompt" dir="auto" id="cad-r-title"></b></div>
       <div class="sub" id="cad-r-sub"></div>
       <div id="cad-refs"></div>
       <div class="cad-two">

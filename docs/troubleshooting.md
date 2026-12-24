@@ -55,9 +55,9 @@ confinement (an unprivileged Proxmox LXC container without "nesting"). The contr
 without confinement. To have it confined, turn on nesting for the container and run the install line again.
 
 **The controller does not start and the log names `secret.key`, or `tls.crt` and `tls.key`.** The file is there but
-damaged or unreadable. The controller no longer replaces it with a new one, because a new `secret.key` cannot read the
+damaged or unreadable, and so is its second copy (`.bak`), which is otherwise used by itself. The controller no longer replaces it with a new one, because a new `secret.key` cannot read the
 stored keys and passwords and a new certificate cuts every node off. Restore the file from a backup. With no backup:
-delete `secret.key` and enter the keys again in Settings, or delete both `tls.crt` and `tls.key` and run
+delete `secret.key` and `secret.key.bak` and enter the keys again in Settings, or delete `tls.crt`, `tls.key` and their `.bak` copies and run
 `outpost repin --fingerprint ...` on each node.
 
 **The `Web UI:` address is wrong** (another network card, a VPN address, `<this-machine's-IP>`). Run the install
@@ -322,7 +322,8 @@ for downloads, uploads and model copies to finish. **Restart now** cuts them off
 **A node's update failed or was rolled back.** One node of each system updates first; if it does not come back or
 fails its check it returns to its previous version and the others are left alone. A node that cannot connect for 10
 minutes after an update rolls itself back, and the reason shows in **Details**. Read that node's log, then try the next
-release; automatic install skips the failed one.
+release; automatic install skips the failed one. If the reason says the version **could not be started on this machine**, a
+Windows node found its program blocked or damaged: check the antivirus history on that PC, then update the node again.
 
 **A new version misbehaves.** **Details → Roll back** puts the controller or a node on its previous version.
 

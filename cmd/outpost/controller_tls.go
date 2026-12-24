@@ -172,6 +172,7 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "saving the certificate: " + err.Error()})
 		return
 	}
+	keepCertCopy(c.dataDir) // key_copies.go
 	// Every node is waiting for its new pin until it confirms; written before the switch so a crash
 	// right after it still leaves the list (and the handoff) for the nodes to come back to.
 	c.writePendingRepin(ids)

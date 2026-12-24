@@ -438,7 +438,9 @@ def main():
     print("\nupgrade drill to", new_ver)
     for k, v in results.items():
         print(f"  {k:>10}: {v}")
-    return 0 if all(v == "ok" for v in results.values()) else 1
+    print("\nmixed versions: old nodes with this tree's controller, and the other way round", flush=True)
+    mixed = subprocess.run([sys.executable, HERE + "/mixed_drill.py"], env=dict(os.environ, OUTPOST_DRILL_NEW=new_bin)).returncode
+    return 0 if not mixed and all(v == "ok" for v in results.values()) else 1
 
 if __name__ == "__main__":
     sys.exit(main())

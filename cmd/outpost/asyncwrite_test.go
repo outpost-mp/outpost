@@ -18,7 +18,7 @@ func TestAsyncFilesNewestWins(t *testing.T) {
 	var order sync.Mutex
 	n := 0
 	// The file must already exist, or a run in which every save coalesces into one write leaves no .bak.
-	a.queue(path, []byte(`{"n":0}`), 0o600, true)
+	a.queue(path, []byte(`{"n":0}`), 0o600, keepBackup)
 	a.flush()
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -27,7 +27,7 @@ func TestAsyncFilesNewestWins(t *testing.T) {
 			for k := 0; k < 25; k++ {
 				order.Lock() // the callers' c.mu: contents are handed over in order
 				n++
-				a.queue(path, []byte(fmt.Sprintf(`{"n":%d}`, n)), 0o600, true)
+				a.queue(path, []byte(fmt.Sprintf(`{"n":%d}`, n)), 0o600, keepBackup)
 				order.Unlock()
 			}
 		}()

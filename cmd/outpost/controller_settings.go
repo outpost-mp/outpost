@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -110,16 +111,14 @@ func (c *Controller) settingsPath() string { return filepath.Join(c.dataDir, "se
 func (c *Controller) loadSettings() {
 	defer func() { c.healthLog().setThresholds(healthAmberOf(c.settings), healthRedOf(c.settings)) }()
 	c.settings = defaultSettings()
-	if usedBak, err := readWithBackup(c.settingsPath(), func(b []byte) error {
+	local := false
+	if err := c.loadList("settings", c.settingsPath(), "The defaults are in use: look through Settings, and turn Nightly backup on again if you had it.", func(b []byte) error {
 		c.settings = defaultSettings()
+		local = local || bytes.Contains(b, []byte(`"local_only": true`))
 		return json.Unmarshal(b, &c.settings)
 	}); err != nil {
 		c.settings = defaultSettings()
-		if !errors.Is(err, os.ErrNotExist) {
-			c.noteRecovered("settings.json could not be read (" + err.Error() + "); defaults are in use until you save Settings")
-		}
-	} else if usedBak {
-		c.noteRecovered("settings.json was damaged; loaded the previous copy")
+		c.settings.LocalOnly = local // what is left of the file says so: do not go out to the internet behind the owner's back
 	}
 	netguard.SetOn(c.settings.LocalOnly)
 	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
