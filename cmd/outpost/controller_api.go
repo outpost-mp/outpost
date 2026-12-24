@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -694,13 +695,14 @@ func displayName(n *NodeRec) string {
 func (c *Controller) addJobLocked(j *JobRec) {
 	c.jobs[j.ID] = j
 	c.jobOrder = append(c.jobOrder, j.ID)
-	for len(c.jobOrder) > maxJobsKept {
-		old := c.jobs[c.jobOrder[0]]
+	for i := 0; i < len(c.jobOrder) && len(c.jobOrder) > maxJobsKept; {
+		old := c.jobs[c.jobOrder[i]]
 		if old != nil && (old.Status == "dispatched" || old.Status == "running") {
-			break
+			i++ // a command that runs for days must not keep every job after it, each with up to a megabyte of output
+			continue
 		}
-		delete(c.jobs, c.jobOrder[0])
-		c.jobOrder = c.jobOrder[1:]
+		delete(c.jobs, c.jobOrder[i])
+		c.jobOrder = slices.Delete(c.jobOrder, i, i+1)
 	}
 }
 
