@@ -41,10 +41,9 @@ var (
 	stateTempSure = regexp.MustCompile(`^\..+\.tmp-\d{9,10}$`)
 	uploadTemp    = regexp.MustCompile(`^\.upload-\d+$`) // a file sent to a project; no upload may have such a name
 	zipTemp       = regexp.MustCompile(`^download(-\d+)?\.zip(\.\d+\.tmp)?$`)
-	releaseTemp   = regexp.MustCompile(`^\.(upload|github)-\d+$`) // a program file on its way into releases/: as large as the program
 )
 
-// started is when this process began. The temporary files and folders that are not made with CreateTemp are told from a
+// started is when this process began. The scratch folders, which are not made with CreateTemp, are told from a
 // running controller's own by their age: a leftover was last written before this process began. The controller's lock
 // on its data folder (controller.lock) keeps any other process from writing here meanwhile.
 var started = time.Now()
@@ -57,13 +56,6 @@ const freshSlack = 3 * time.Second
 func mayBeLive(d fs.DirEntry) bool {
 	st, err := d.Info()
 	return err != nil || st.ModTime().After(started.Add(-freshSlack))
-}
-
-// byAge says whether the leftover file at rel is of a kind that is not made with CreateTemp, so that only its age tells
-// it from one this process is writing.
-func byAge(rel string) bool {
-	dir, name, ok := strings.Cut(rel, "/")
-	return ok && dir == "releases" && releaseTemp.MatchString(name)
 }
 
 // leftDir reports whether the folder at rel (slashes, below the data folder) is the scratch folder of work that was cut
@@ -89,8 +81,6 @@ func leftTemp(rel string) bool {
 		return uploadTemp.MatchString(name)
 	case len(parts) == 3 && parts[0] == "projects":
 		return zipTemp.MatchString(name)
-	case len(parts) == 2 && parts[0] == "releases":
-		return releaseTemp.MatchString(name)
 	}
 	return false
 }
@@ -135,7 +125,7 @@ func SweepTemps(dir string, skip ...string) (n int, size int64) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || !leftTemp(rel) || byAge(rel) && mayBeLive(d) {
+		if !d.Type().IsRegular() || !leftTemp(rel) {
 			return nil
 		}
 		temps.mu.Lock() // no file is made and not yet noted while this is held

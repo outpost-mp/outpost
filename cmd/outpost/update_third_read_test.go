@@ -72,36 +72,62 @@ func TestAutoInstallWaitsForANodeOfItsOwnSystem(t *testing.T) {
 	}
 }
 
-// A first node that tried the version the controller offers and went back puts that version on hold, though it is
-// newer than the controller's own; a number the controller never offered still holds nothing.
-func TestFailedTrialOfTheOfferedVersionIsHeld(t *testing.T) {
+// A node that cannot update (busy) does not keep the controller back when another node of the controller's system
+// already runs the new version: an earlier check updated it and put the controller off.
+func TestAutoInstallGoesOnWhenAPeerAlreadyRunsTheVersion(t *testing.T) {
+	if thisPlatform() != "linux-amd64" {
+		t.Skip("the rig's nodes are linux-amd64")
+	}
+	c, restarts := everythingRig(t)
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion, c.nodes["b"].Hello.AgentVersion = "9.9.9", "9.9.9"
+	c.jobs["jc"] = &JobRec{ID: "jc", NodeID: "c", Status: "running"}
+	c.mu.Unlock()
+	c.autoInstall()
+	if *restarts != 1 {
+		t.Fatalf("controller restarts %d, want 1: two nodes run the version already", *restarts)
+	}
+}
+
+// A first node that was sent the version, tried it and went back puts it on hold, though it is newer than the
+// controller's own; a version this controller did not send to that node holds nothing, whatever the node says.
+func TestFailedTrialOfTheSentVersionIsHeld(t *testing.T) {
 	c := rolloutRig(t)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.nodes["a"]
 	c.trialFailedLocked(n, "999.0.0\nmade up")
+	c.trialFailedLocked(n, "9.9.9\nnever sent to this node")
 	if c.settings.GitHubHoldVersion != "" {
-		t.Fatalf("a version nobody sent is held: %q", c.settings.GitHubHoldVersion)
+		t.Fatalf("a version nobody sent this node is held: %q", c.settings.GitHubHoldVersion)
 	}
+	c.updates["a"] = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: time.Now()}
 	c.trialFailedLocked(n, "9.9.9\nOutpost 9.9.9 could not connect")
 	if c.settings.GitHubHoldVersion != "9.9.9" {
 		t.Fatalf("hold = %q, want 9.9.9: the next automatic check would send it again", c.settings.GitHubHoldVersion)
 	}
 }
 
-// A first node that never comes back on the new version holds it as well.
+// A first node that restarted into the new version and never came back holds it as well; one that refused the update
+// before that (a job came in, the download broke off) says nothing about the build and holds nothing.
 func TestFirstNodeThatDoesNotComeBackHoldsTheVersion(t *testing.T) {
-	c := rolloutRig(t)
-	rolloutBackWait = 200 * time.Millisecond // restored by rolloutRig
-	if _, err := c.startRollout([]string{"a", "b", "c"}); err != nil {
-		t.Fatal(err)
-	}
-	if r := waitRollout(t, c); r.State != "failed" {
-		t.Fatalf("rollout %+v", r)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.settings.GitHubHoldVersion != "9.9.9" {
-		t.Fatalf("hold = %q, want 9.9.9", c.settings.GitHubHoldVersion)
+	for _, state := range []string{"failed", "restarting"} {
+		c := rolloutRig(t)
+		rolloutBackWait = 300 * time.Millisecond // restored by rolloutRig
+		if _, err := c.startRollout([]string{"a", "b", "c"}); err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.updates["a"].State, c.updates["a"].Error = state, "1 job still running; try again when the node is idle"
+		c.mu.Unlock()
+		if r := waitRollout(t, c); r.State != "failed" {
+			t.Fatalf("rollout %+v", r)
+		}
+		c.mu.Lock()
+		hold := c.settings.GitHubHoldVersion
+		c.mu.Unlock()
+		if want := map[string]string{"failed": "", "restarting": "9.9.9"}[state]; hold != want {
+			t.Errorf("first node %s: hold = %q, want %q", state, hold, want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -52,12 +53,14 @@ func TestLockFileIsExclusiveAndLetsGo(t *testing.T) {
 // process that holds the lock.
 func TestLockFileGoesWithAKilledProcess(t *testing.T) {
 	if p := os.Getenv("OUTPOST_TEST_HOLD_LOCK"); p != "" {
-		if _, err := LockFile(p, 0); err != nil {
+		release, err := LockFile(p, 0)
+		if err != nil {
 			os.Stdout.WriteString("failed: " + err.Error() + "\n")
 			os.Exit(1)
 		}
 		os.Stdout.WriteString("locked\n")
 		time.Sleep(time.Minute)
+		runtime.KeepAlive(release) // the open file must not be collected, and the lock with it, while the test looks
 		os.Exit(0)
 	}
 	p := filepath.Join(t.TempDir(), "controller.lock")

@@ -54,16 +54,18 @@ go of that node's turn (`embed.go`).
 
 - Automatic install updated the controller to a build no node had tried when every node was busy and the first update could
   not start. It now leaves the controller alone until a node has tried the version; and when nodes with the controller's own
-  system are connected, until one of those has (`autoInstall` in `controller_ghupdate.go`).
-- A first node that tried the offered version and went back by itself, or never came back, did not put that version on hold,
-  because it is newer than the controller's own. Every automatic check then sent it to a first node again. Both now hold it
-  (`trialFailedLocked`, `runRollout`). A version number the controller never offered still holds nothing.
+  system are connected, until one of those has (`autoInstall` in `controller_ghupdate.go`). A node of that system that
+  already runs the version counts, so one node that cannot update does not keep the controller back.
+- A first node that was sent the version, tried it and went back by itself, or restarted into it and never came back, did
+  not put that version on hold, because it is newer than the controller's own. Every automatic check then sent it to a first
+  node again. Both now hold it (`trialFailedLocked`, `runRollout`). A version this controller did not send to that node
+  holds nothing, and neither does a node that refused the update before restarting (busy, a broken download, no room).
 
 ## Leftovers at the start
 
-The sweep at the start now also removes a release upload or download that was cut off (`releases/.upload-*`,
-`releases/.github-*`, each as large as the program), a task's `artifacts.new` and a project's `.connect` folder
-(`internal/store/temps.go`). They are told from a running controller's own by their age.
+The sweep at the start now also removes a task's `artifacts.new` and a project's `.connect` folder that a crash left
+(`internal/store/temps.go`). They are told from a running controller's own by their age. (Cut-off release uploads and
+downloads were already removed when the releases are loaded.)
 
 ## Found and passed on
 
@@ -76,6 +78,9 @@ The sweep at the start now also removes a release upload or download that was cu
   first, PowerShell forms), and the plan's own setup, test, build and preview commands are not asked about at all. Only "ask
   before every command" covers the agent's commands. For the owner to decide.
 - Update everything, started by a person, still updates the controller when no node of its own system could try the build.
+- On Windows a controller started by hand first runs as the launcher, which reads the key files and may remove a stale
+  pin before its child takes the lock.
+- A clock set back while the start-up sweep still runs can make a just-made scratch folder look old.
 - A rollout is only in memory: a controller restart in the middle leaves the first node on the new version, unchecked.
 - On a full disk "revoked" and "removed" are answered while the change is only in memory (the banner says saving fails).
 - After ten wrong sign-ins with made-up names from one address, a made-up name is refused at once and a real one is not,

@@ -21,6 +21,7 @@ func putText(t *testing.T, p, text string) {
 func there(p string) bool { _, err := os.Lstat(p); return err == nil }
 
 func TestSweepTempsRemovesOnlyLeftovers(t *testing.T) {
+	temps.swept = false // also on a second run of the tests in one process
 	d := t.TempDir()
 	gone := []string{".users.json.tmp-138593632", ".save-check.tmp-2717100457", "chats/.chat_1.json.tmp-3518587826", "tasks/task_1/repo/src/.core.py.tmp-1234567890",
 		"projects/proj_1/artifacts/docs/.upload-99", "projects/proj_1/download-12.zip", "projects/proj_1/download-12.zip.34.tmp"}
@@ -167,15 +168,15 @@ func TestSwapDirKeepsTheOnlyCopy(t *testing.T) {
 	}
 }
 
-// A release upload or download, a task's new build output and a project's clone that a crash cut off are removed;
+// A task's new build output and a project's clone that a crash cut off are removed;
 // the ones a running controller is busy with, and anything of a person's with such a name, stay.
 func TestSweepTempsReleasesAndScratchFolders(t *testing.T) {
 	d := t.TempDir()
-	gone := []string{"releases/.upload-123456", "releases/.github-98765", "tasks/task_1/artifacts.new/bin/app", "projects/proj_1/.connect/repo/main.go"}
+	gone := []string{"tasks/task_1/artifacts.new/bin/app", "projects/proj_1/.connect/repo/main.go"}
 	kept := []string{"releases/outpost-linux-amd64", "releases/.upload-old", "releases/1.0.3/.upload-123", "models/.upload-123", ".github-123",
 		"tasks/task_1/artifacts/bin/app", "tasks/task_1/repo/artifacts.new/app", "tasks/task_1/repo/.connect/x", "projects/proj_1/repo/.connect/x",
 		"projects/proj_1/repo/artifacts.new/x", "projects/proj_1/artifacts/.connect/x", "chats/artifacts.new/x"}
-	live := []string{"releases/.upload-555", "releases/.github-555", "tasks/task_2/artifacts.new/bin/app", "projects/proj_2/.connect/repo/main.go"}
+	live := []string{"tasks/task_2/artifacts.new/bin/app", "projects/proj_2/.connect/repo/main.go"}
 	for _, p := range append(append(append([]string{}, gone...), kept...), live...) {
 		putText(t, filepath.Join(d, p), "12345")
 	}
