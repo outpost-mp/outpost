@@ -21,6 +21,3 @@ copy in this pass: the pass before it did that.
   *Add a model*, the saved task menu's *Duplicate*, and three quoted messages in Troubleshooting.
 - **Help text:** `outpost` now lists `--allow-write` for `install controller`, and the client's help lists `--timeout`
   for `ask` and `--mmproj` and `--sha256` for `models add`.
-
-Left alone: `docs/install.md` says the installer opens port 8444 in Windows Firewall "when one is active"; on Windows the
-rule is added whether or not the firewall is on. That page is being edited in another pull request.

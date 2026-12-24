@@ -21,7 +21,7 @@ updates the service and keeps existing data and passwords.
 | Network | Port **8443** (web UI and nodes), reachable from your browser and every node | Port **8444** to the other machines (models are copied between nodes), and outbound access to the controller |
 | Needs | `curl` for the one-paste install | Nothing else; the controller supplies llama.cpp, models and tools |
 
-The installer opens port 8444 on nodes in ufw, firewalld or Windows Firewall when one is active. It
+The installer opens port 8444 on nodes: in ufw or firewalld when one is active, and with a Windows Firewall rule on Windows. It
 does **not** open 8443 on the controller: if the controller has a firewall, allow it yourself
 (`sudo ufw allow 8443/tcp`). Nodes reach the controller by the address it advertises, so give the
 controller a fixed address (a DHCP reservation or a DNS name). Outpost contacts
