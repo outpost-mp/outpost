@@ -161,7 +161,7 @@ function palSource() {
   const items = [
     { t: 'New chat', k: 'action', run: () => { location.hash = '#/chat'; setTimeout(() => $('chat-new').click(), 0); } },
     { t: 'New task', k: 'action', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') },
-    { t: 'Chat', k: 'page', run: go('#/chat') }, { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Artifacts', k: 'page', run: go('#/stash') },
+    { t: 'Chat', k: 'page', run: go('#/chat') }, { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Artifacts', k: 'page', run: go('#/artifacts') },
     { t: 'Skills', k: 'page', run: go('#/skills') }, { t: 'Scheduled', k: 'page', run: go('#/scheduled') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
     { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Usage', k: 'page', run: go('#/spending') },
     ...(!$('nav-users').classList.contains('hidden') ? [{ t: 'Users', k: 'page', run: go('#/users') }] : []),

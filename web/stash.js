@@ -1,5 +1,5 @@
 'use strict';
-// Stash page (#/stash and #/stash/<id>): collections of resources (documents) that chats and tasks can search.
+// Stash page (#/artifacts and #/artifacts/<id>): collections of resources (documents) that chats and tasks can search.
 // The controller keeps the files; nodes only embed text in memory. Plain script, shares globals with app.js.
 
 let shList = null, shDetail = null, shAt = 0, shBusyLoad = false, shBuilt = null, shHits = null, shNote = '', shAll = false, shUploading = '';
@@ -23,7 +23,7 @@ async function shLoad(force) {
     shAt = Date.now();
   } catch (e) {
     if (seq !== shSeq) return;
-    if (pageArg && /no such stash/.test(e.message)) { location.hash = '#/stash'; }
+    if (pageArg && /no such Artifacts folder/.test(e.message)) { location.hash = '#/artifacts'; }
     else if (!shList && !shDetail) setHTML('sh-root', `<div class="error-msg">${esc(e.message)}</div>`);
     shBusyLoad = false;
     return;
@@ -81,7 +81,7 @@ function shRenderDetail() {
   if (shBuilt !== s.id) {
     shBuilt = s.id;
     $('sh-root')._h = null;
-    $('sh-root').innerHTML = `<div class="sh-top"><a class="sh-back" id="sh-back" href="#/stash">‹ Artifacts</a></div>
+    $('sh-root').innerHTML = `<div class="sh-top"><a class="sh-back" id="sh-back" href="#/artifacts">‹ Artifacts</a></div>
       <div id="sh-d-head"></div><div id="sh-d-banner"></div>
       <div class="sh-grid">
         <div class="card"><h3>Files</h3>
@@ -102,7 +102,7 @@ function shRenderDetail() {
     shWire();
   }
   const back = $('sh-back');
-  back.href = s.project_id ? '#/projects/' + s.project_id : '#/stash';
+  back.href = s.project_id ? '#/projects/' + s.project_id : '#/artifacts';
   back.textContent = s.project_id ? '‹ Project' : '‹ Artifacts';
   const resLine = `${s.resources} file${s.resources === 1 ? '' : 's'} · ${s.passages} passage${s.passages === 1 ? '' : 's'}${s.model ? ' · indexed with ' + shModelLabel(s.model) : ''}`;
   setHTML('sh-d-head', `<div class="sh-top"><h1>${esc(s.name)}</h1>${shPill(s)}<span class="spacer"></span>
@@ -222,7 +222,7 @@ document.addEventListener('click', async (e) => {
   try {
     if (act === 'choose') $('sh-file').click();
     else if (act === 'choose-first') { const i = $('sh-file-first'); i.onchange = () => { const fs = [...i.files]; i.value = ''; if (fs.length) shDropFirst(fs); }; i.click(); }
-    else if (act === 'open') location.hash = '#/stash/' + el.dataset.id;
+    else if (act === 'open') location.hash = '#/artifacts/' + el.dataset.id;
     else if (act === 'all') { shAll = true; shRender(); }
     else if (act === 'passage') shOpenPassage(el.dataset.stash, el.dataset.index);
     else if (act === 'add-embed') {
@@ -232,7 +232,7 @@ document.addEventListener('click', async (e) => {
       const name = await askText('Name for the new folder', '', { ok: 'Create' });
       if (!name || !name.trim()) return;
       const s = await post('/api/stash', { name: name.trim() });
-      location.hash = '#/stash/' + s.id;
+      location.hash = '#/artifacts/' + s.id;
     } else if (act === 'rename') {
       const s = shDetail.stash;
       const name = await askText('Rename the folder', s.name);
@@ -243,7 +243,7 @@ document.addEventListener('click', async (e) => {
       const s = shDetail.stash;
       if (!(await askConfirm(`Delete the folder "${s.name}"? Its ${s.resources} file${s.resources === 1 ? '' : 's'} and the index are removed from the controller. Chats that used it keep their answers.`, { ok: 'Delete', danger: true }))) return;
       await api('/api/stash/' + encodeURIComponent(s.id), { method: 'DELETE' });
-      location.hash = '#/stash';
+      location.hash = '#/artifacts';
     } else if (act === 'remove') {
       if (!(await askConfirm(`Remove "${el.dataset.name}" from this folder? Its passages are deleted from the index.`, { ok: 'Remove', danger: true }))) return;
       await api(`/api/stash/${encodeURIComponent(pageArg)}/resources/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' });
@@ -307,7 +307,7 @@ function shPickRender() {
   if (!pop || !shPickList) return;
   const on = new Set(shChatIds());
   const items = shPickList.stashes.map((s) => `<label class="sh-opt"><input type="checkbox" data-sh-pick="${esc(s.id)}"${on.has(s.id) ? ' checked' : ''}${s.status === 'empty' ? ' disabled' : ''}><span><b>${esc(s.name)}</b><span class="sub">${s.passages} passage${s.passages === 1 ? '' : 's'}${s.status === 'indexing' ? ' · indexing' : s.status === 'needs_reindex' ? ' · words only until re-indexed' : s.status === 'empty' ? ' · empty' : ''}</span></span></label>`).join('');
-  const html = `<b>Search artifacts before answering</b>${items || '<p class="sub wrap">No artifact folders yet.</p>'}<p class="sub wrap"><a href="#/stash">Manage Artifacts</a></p>`;
+  const html = `<b>Search artifacts before answering</b>${items || '<p class="sub wrap">No artifact folders yet.</p>'}<p class="sub wrap"><a href="#/artifacts">Manage Artifacts</a></p>`;
   if (pop._h !== html) { swapHTML(pop, html); pop._h = html; }
 }
 document.addEventListener('change', (e) => {
@@ -332,7 +332,7 @@ function shSources(m) {
 
 // Project page: the project's own stash, made the first time.
 async function openPjStash() {
-  try { const r = await post(`/api/projects/${encodeURIComponent(pageArg)}/stash`); location.hash = '#/stash/' + r.id; } catch (e) { toast(e.message, 5000); }
+  try { const r = await post(`/api/projects/${encodeURIComponent(pageArg)}/stash`); location.hash = '#/artifacts/' + r.id; } catch (e) { toast(e.message, 5000); }
 }
 
 // The whole window takes files while Artifacts is showing: an open folder gets them; with no folder yet
@@ -340,7 +340,7 @@ async function openPjStash() {
 async function shDropFirst(files) {
   try {
     const s = await post('/api/stash', { name: 'Documents' });
-    location.hash = '#/stash/' + s.id;
+    location.hash = '#/artifacts/' + s.id;
     await shUpload(files, s.id);
   } catch (e) { toast(e.message, 5000); }
 }

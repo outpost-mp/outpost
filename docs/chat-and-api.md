@@ -411,7 +411,7 @@ models add the mark (tested with a stub model).
 - **Export** (header of an open chat): *Markdown* (`.md`, with headings and code blocks), *Plain text* (`.txt`), or *Print or save as PDF*, which opens your browser's print dialog with a clean copy of the chat (choose "Save as PDF" as the printer). Images and documents are listed by name, not embedded. Nothing is sent anywhere; the file is made in your browser.
 - **Personas were removed** (2026-12): a persona was a saved instruction under a second name. Your instructions in Settings → Defaults replace them; personas saved earlier stay readable there under *Saved personas (no longer used)*, and stay in the `chat_personas` setting and the config file.
 - **Compare** (header, shown when two online nodes have a model loaded): send one prompt to two nodes and read the answers side by side with tokens per second, token count and time, and a *faster* mark. Each node answers when it is free. Nothing is saved to a chat; use **Copy** to keep one answer. **Stop** cancels both.
-- **Try a model on my chats** (Models page, **Model library**): load the model you want to judge on a node, press **Try a model on my chats…**, pick the node and how many chats (3, 5 or 10). Outpost replays the last question of your recent plain chats on it, one after the other when the node is free, and lists each with a **Before** and a **Now** answer side by side and the speeds, plus an average speed line. Only the question is sent, not the rest of the chat; chats of projects, with attachments, connectors, stashes or code runs are left out. The results stay in memory for an hour, are visible to you only, and are never saved to your chats. There is no automatic score: you decide which answers are better.
+- **Try a model on my chats** (Models page, **Model library**): load the model you want to judge on a node, press **Try a model on my chats…**, pick the node and how many chats (3, 5 or 10). Outpost replays the last question of your recent plain chats on it, one after the other when the node is free, and lists each with a **Before** and a **Now** answer side by side and the speeds, plus an average speed line. Only the question is sent, not the rest of the chat; chats of projects, with attachments, connectors, Artifacts folders or code runs are left out. The results stay in memory for an hour, are visible to you only, and are never saved to your chats. There is no automatic score: you decide which answers are better.
 
 **OpenAI-compatible API.** Editors and tools that speak the OpenAI API (Continue, aider, Open WebUI and
 others) can use the cluster. Point them at:
@@ -571,7 +571,7 @@ from the build machine; if a download fails, use *Add a model from Hugging Face*
 
 ### Artifacts: files your chats can search
 
-The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
+The **Artifacts** page (sidebar; called the Stash before 1.0.0, which is why its data folder and `/api/stash` addresses still have that name) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
 text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files anywhere on the Artifacts page (into the open folder; with no folder yet they start one called *Documents*) or use *choose
 files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
 with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
@@ -1058,12 +1058,24 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 
 - **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
   the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
-- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No cap** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (in the account menu at the bottom of the sidebar). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
+- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No cap** keeps it off). Otherwise it is off by default. Set or change it under Settings → API keys → Claude, or on the **Usage** page (in the account menu at the bottom of the sidebar); it is the same cap. When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts
   (the controller's time zone). Tasks on local planners keep running. The per-task cap still applies too.
 - **Backstop:** use a separate API key for Outpost and set a monthly spend limit on it in the
   Claude Console.
+
+**Test a Claude key.** Settings → API keys → Claude: **Save** checks the key at once, and **Test** checks the saved
+key, or a new one you typed but did not save yet. It says whether Anthropic accepts the key and whether the model you
+picked answers, so an account without credit shows up here and not in the middle of a task. The test asks for one word,
+which costs far less than a cent and is not listed on the Usage page. At the monthly cap only the key is checked.
+
+**Which Claude models you can pick.** The list comes from Anthropic, for your key: it is read when you save or test
+the key and again when an admin opens the web UI and the last one is a day old. A new model therefore shows up without
+updating Outpost, the newest of each kind first. Anthropic's list has no prices, so those are built into Outpost. A
+model newer than your Outpost says *price not known* and is counted at the highest known price of its kind (Opus,
+Sonnet, Haiku, ...), so that a cap may stop work early but not late; an update of Outpost brings the real price. The
+default model never changes by itself. A model Anthropic is retiring is marked, and so is a chosen one it no longer offers.
 
 ### Usage page
 

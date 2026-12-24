@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"outpost/internal/llm"
 )
 
 // spendKeepMonths is how many months the ledger keeps.
@@ -200,8 +202,8 @@ func (c *Controller) spendPlannerLabel(provider, model, orModel string) string {
 	if provider == "openrouter" {
 		return "OpenRouter · " + openRouterLabel(orModel)
 	}
-	if p, ok := claudePrices[model]; ok {
-		return p.Label
+	if model != "" {
+		return llm.ClaudeLabel(model)
 	}
 	return "Claude"
 }

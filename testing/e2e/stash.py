@@ -47,7 +47,7 @@ async def main():
         await pg.click("[data-sh=new]")
         await pg.fill("#ask-input", "Product docs"); await pg.click("#ask-yes")
         await pg.wait_for_selector("#sh-drop")
-        assert "/#/stash/" in pg.url and pg.url.split("/")[-1], pg.url
+        assert "/#/artifacts/" in pg.url and pg.url.split("/")[-1], pg.url
         sid = pg.url.split("/")[-1]
         # drop zone: two files at once, then pasted text
         await pg.set_input_files("#sh-file", [{"name": "Refund policy.md", "mimeType": "text/markdown", "buffer": REFUND.encode()},
@@ -78,7 +78,7 @@ async def main():
         await pg.wait_for_timeout(600)
         await wait_ready(pg)
         # the list
-        await pg.goto(U + "/#/stash"); await pg.wait_for_selector(".sh-row")
+        await pg.goto(U + "/#/artifacts"); await pg.wait_for_selector(".sh-row")
         row = await pg.locator(".sh-row").first.inner_text()
         assert "Product docs" in row and "3 files" in row, row
         await pg.screenshot(path=S + "list-dark.png")
@@ -129,9 +129,9 @@ async def main():
             p2 = await c2.new_page()
             p2.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await login(p2)
-            await p2.goto(U + "/#/stash"); await p2.wait_for_selector(".sh-row"); await p2.wait_for_timeout(300)
+            await p2.goto(U + "/#/artifacts"); await p2.wait_for_selector(".sh-row"); await p2.wait_for_timeout(300)
             await p2.screenshot(path=S + f"list-{tag}.png")
-            await p2.goto(U + "/#/stash/" + sid); await p2.wait_for_selector(".sh-docs")
+            await p2.goto(U + "/#/artifacts/" + sid); await p2.wait_for_selector(".sh-docs")
             await p2.fill("#sh-q-in", "how long do customers have to ask for a refund"); await p2.click("#sh-q button"); await p2.wait_for_selector(".sh-hit")
             await p2.screenshot(path=S + f"detail-{tag}.png", full_page=vp[0] < 600)
             await p2.goto(chat_url); await p2.wait_for_selector(".sh-src button"); await p2.wait_for_timeout(300)
@@ -146,13 +146,13 @@ async def main():
         await pg.set_input_files("#sh-file", [{"name": "spec.md", "mimeType": "text/markdown", "buffer": REFUND.encode()}])
         await pg.wait_for_selector("text=spec.md"); await wait_ready(pg)
         assert await pg.locator("#sh-back").inner_text() == "‹ Project"
-        await pg.goto(U + "/#/stash"); await pg.wait_for_selector(".sh-row")
+        await pg.goto(U + "/#/artifacts"); await pg.wait_for_selector(".sh-row")
         assert "Dice app" not in await pg.locator("#sh-root").inner_text(), "a project's stash is managed on its project page"
         assert len(call("/api/stash?all=1")["stashes"]) == 2
         call("/api/projects/" + pr["id"], method="DELETE")
         assert len(call("/api/stash?all=1")["stashes"]) == 1, "the project's stash goes with the project"
         # deleting the stash
-        await pg.goto(U + "/#/stash/" + sid); await pg.wait_for_selector("[data-sh=delete]")
+        await pg.goto(U + "/#/artifacts/" + sid); await pg.wait_for_selector("[data-sh=delete]")
         await pg.click("[data-sh=delete]"); await pg.click("#ask-yes")
         await pg.wait_for_selector("text=Drop files anywhere on this page to start")
         assert not errs, errs
