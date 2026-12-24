@@ -213,6 +213,9 @@ def uninstall(lab, exe, what):
         lab.fail(f"{what}: firewall rule '{FIREWALL_RULE}' still there after uninstall")
     else:
         lab.say("ok", f"{what}: uninstall removed the firewall rule")
+    lnk = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", r"Microsoft\Windows\Start Menu\Programs\Outpost.lnk")
+    if os.path.exists(lnk):
+        lab.fail(f"{what}: the Start menu entry is still there after uninstall")
     return st == "missing"
 
 

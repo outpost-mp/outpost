@@ -487,12 +487,15 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	}
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
+	oldTest, oldFormat := p.TestCommand, p.FormatCommand
 	p.mu.Unlock()
-	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git or pin
+	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git, pin or the commands every task runs on the owner's nodes
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
-			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git or Agent commands settings or pin it"})
+			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
+			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
+			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, test command, format check or Agent commands"})
 			return
 		}
 	}

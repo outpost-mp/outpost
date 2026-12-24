@@ -99,6 +99,7 @@ func installNodeWindows(args []string) error {
 		if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s" --service`, exe, *data)); err != nil {
 			return err
 		}
+		installStartMenuEntry(exe, *data, true)
 		startTrayDetached(exe, *data, "--service")
 		fmt.Println("The Outpost Node service is installed. It starts at boot, before anyone signs in, and restarts if it stops.")
 		fmt.Println("Look for the tent icon in the notification area after you sign in (it may be under the ^ arrow).")
@@ -122,6 +123,7 @@ func installNodeWindows(args []string) error {
 	if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s"`, exe, *data)); err != nil {
 		return err
 	}
+	installStartMenuEntry(exe, *data, false)
 	startTrayDetached(exe, *data)
 	fmt.Println("Outpost runs in the background and starts when you sign in to Windows.")
 	fmt.Println("To run it as a Windows service (starts at boot, no sign-in needed), open an Administrator PowerShell and run this install command again without --no-service.")

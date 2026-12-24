@@ -46,7 +46,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   instructions and searchable files are shared; **each person's conversations and tasks stay their own** (a person has their own
   project conversation and sees only their own threads and tasks, and the owner's project chat is told only about the owner's own
   tasks). Their tasks write to the shared files, one task runs in the project at a time. Only the owner renames, deletes,
-  duplicates, shares or changes git, and manages the searchable files (everyone's chats still search them). **Tasks of other
+  duplicates, shares, changes git or sets the test command, format check and Agent commands (they run on the owner's nodes), and manages the searchable files (everyone's chats still search them). **Tasks of other
   people never push or open pull requests with the owner's git token**: their rounds are committed in the project's repo only. A
   person answers with the project's planner under their own paid-models permission and their own memory. Removing a person (or
   disabling them) ends their access at once; their own conversations and tasks stay theirs. Deleting the project deletes

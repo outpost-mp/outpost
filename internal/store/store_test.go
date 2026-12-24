@@ -257,9 +257,10 @@ func TestRestoreStagedMovesStaleStateAsideAndKeepsCaches(t *testing.T) {
 	if err := WriteBackup(&again, dst, "hunter2hunter2", false); err != nil {
 		t.Fatal(err)
 	}
+	os.Mkdir(filepath.Join(dst, ".inputs-123"), 0o700) // a project packed for a job that runs right now
 	items, _ := BackupItems(dst, false)
 	for _, it := range items {
-		if strings.HasPrefix(it, ".before-restore-") || strings.HasPrefix(it, ".restore-") {
+		if strings.HasPrefix(it, ".inputs-") || strings.HasPrefix(it, ".before-restore-") || strings.HasPrefix(it, ".restore-") {
 			t.Fatalf("%s must not be backed up", it)
 		}
 	}

@@ -322,7 +322,8 @@ for downloads, uploads and model copies to finish. **Restart now** cuts them off
 **A node's update failed or was rolled back.** One node of each system updates first; if it does not come back or
 fails its check it returns to its previous version and the others are left alone. A node that cannot connect for 10
 minutes after an update rolls itself back, and the reason shows in **Details**. Read that node's log, then try the next
-release; automatic install skips the failed one.
+release; automatic install skips the failed one. If the reason says the version **could not be started on this machine**, a
+Windows node found its program blocked or damaged: check the antivirus history on that PC, then update the node again.
 
 **A new version misbehaves.** **Details → Roll back** puts the controller or a node on its previous version.
 
