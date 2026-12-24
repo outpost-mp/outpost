@@ -27,7 +27,8 @@ var lostKinds = map[string]bool{"docx": true, "xlsx": true, "pptx": true, "odt":
 type docLine struct {
 	text  string // as shown to people
 	toks  []string
-	row   bool // toks are cells, otherwise words
+	row   bool     // toks are cells, otherwise words
+	cells []string // of a spreadsheet's row, the empty ones too: columns line up
 	sheet string
 }
 
@@ -84,7 +85,9 @@ func readDocContent(name string, data []byte) (d docContent, ok bool) {
 		}
 		l := docLineOf(ln)
 		if table {
-			l = rowLine(strings.Split(ln, "\t"))
+			cells := strings.Split(ln, "\t")
+			l = rowLine(cells)
+			l.cells = cells
 		}
 		if l.sheet = sheet; len(l.toks) > 0 {
 			d.lines = append(d.lines, l)

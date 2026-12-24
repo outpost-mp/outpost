@@ -60,12 +60,13 @@ async def main():
         await pg.fill("#chat-text", "Add a row for Internet, 60, to costs.csv")
         await pg.click("#chat-send")
         await pg.wait_for_selector(".run-lost", timeout=120000); await idle(pg)
-        lost = await pg.inner_text(".run-lost")
+        lost = "\n".join(await pg.locator(".run-lost").all_inner_texts())
+        assert 'the row "Total | 1350" still has the sum from before the edit' in lost, lost
         assert 'costs.csv no longer has: the row "Power | 150".' in lost, lost
         assert "I was told what is missing" in await pg.inner_text(".chat-answer >> nth=-1"), "the model was not told"
         for name, scheme, size in (("lost-light", "light", (1280, 900)), ("lost-dark", "dark", (1280, 900)), ("lost-phone-dark", "dark", (390, 844))):
             await pg.emulate_media(color_scheme=scheme); await pg.set_viewport_size({"width": size[0], "height": size[1]}); await pg.wait_for_timeout(500)
-            await pg.locator(".run-lost").scroll_into_view_if_needed()
+            await pg.locator(".run-lost >> nth=-1").scroll_into_view_if_needed()
             await pg.screenshot(path=S + name + ".png")
         # Turning it off sticks after a reload.
         await pg.set_viewport_size({"width": 1280, "height": 900})

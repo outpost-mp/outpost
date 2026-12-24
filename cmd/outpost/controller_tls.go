@@ -251,6 +251,11 @@ func (c *Controller) writePendingRepin(ids []string) {
 func (c *Controller) repinDone(nodeIDs ...string) {
 	tlsStateMu.Lock()
 	defer tlsStateMu.Unlock()
+	if _, err := os.Stat(c.pendingRepinPath()); err == nil {
+		if _, err := os.ReadFile(c.pendingRepinPath()); err != nil {
+			return // the list is there and cannot be read now: not the same as empty, or the nodes on it lose their way back
+		}
+	}
 	ids := c.readPendingRepin()
 	c.mu.Lock()
 	var keep []string

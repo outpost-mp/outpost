@@ -91,11 +91,13 @@ func saveKnown(base, fp string) error {
 		return err
 	}
 	var keep []string
-	if b, err := os.ReadFile(p); err == nil {
-		for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-			if f := strings.Fields(ln); len(f) == 2 && f[0] != base {
-				keep = append(keep, ln)
-			}
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return err // a list that cannot be read is not written again with this one controller in it
+	}
+	for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if f := strings.Fields(ln); len(f) == 2 && f[0] != base {
+			keep = append(keep, ln)
 		}
 	}
 	keep = append(keep, base+" "+fp)

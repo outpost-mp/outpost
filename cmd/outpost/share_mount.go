@@ -479,7 +479,10 @@ func shareMountDarwin(s shareSpec, mp, password string, out io.Writer) error {
 			return err
 		}
 	}
-	cur, _ := os.ReadFile(mapFile)
+	cur, err := os.ReadFile(mapFile)
+	if err != nil && !os.IsNotExist(err) {
+		return err // as on Linux: a list that cannot be read is not written again with this one share in it
+	}
 	next, _ := fstabWith(string(cur), s.Name, s.autofsEntry(mp, password))
 	if err := writeSystemFile(mapFile, next, 0o600); err != nil {
 		return err

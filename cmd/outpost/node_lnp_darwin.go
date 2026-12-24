@@ -30,7 +30,9 @@ func askLocalNetwork(controllerURL string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", lnpProbeScript, controllerURL).CombinedOutput(); err != nil {
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", lnpProbeScript, controllerURL)
+	cmd.WaitDelay = childWaitDelay
+	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("local network prompt helper: %v %s", explainErr(err), out)
 	}
 }

@@ -188,7 +188,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		return nil, errors.New("node went offline")
+		return nil, errNodeAway
 	}
 	if !c.nodeHasModel(id, m.Name) {
 		if !c.nodeOpBusy(id) {
