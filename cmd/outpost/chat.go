@@ -893,17 +893,25 @@ func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
 	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
 }
 
+// histRoom is how many characters of budget the messages between the system message and the newest one may take.
+// Those two being long (tools, a project's notes) may not push the conversation out: on a model with a context of 8,192 tokens it
+// filled the budget by itself, and the model saw nothing but the newest message.
+func histRoom(msgs []ChatMessage, budget int) int {
+	return max(budget-len(msgs[0].Content)-len(msgs[len(msgs)-1].Content)-16, budget/3)
+}
+
 // fitStart is the index of the first message fitHistory keeps after the system
 // message; 1 when everything fits.
 func fitStart(msgs []ChatMessage, budget int) int {
 	if len(msgs) <= 2 {
 		return 1
 	}
-	used := len(msgs[0].Content)
-	start := len(msgs)
-	for i := len(msgs) - 1; i >= 1; i-- {
+	room := histRoom(msgs, budget)
+	used := 0
+	start := len(msgs) - 1
+	for i := start - 1; i >= 1; i-- {
 		used += len(msgs[i].Content) + 16
-		if used > budget && i < len(msgs)-1 {
+		if used > room {
 			break
 		}
 		start = i
@@ -912,7 +920,14 @@ func fitStart(msgs []ChatMessage, budget int) int {
 		// Cut on a coarse grid, not at the exact message that fits: the same
 		// start stays valid for several turns, so the node can keep reusing
 		// its processed prompt instead of reading it all again each turn.
-		start = min(1+(start-1+historyChunk-1)/historyChunk*historyChunk, len(msgs)-1)
+		// Where only a few messages fit, the grid is finer: the last exchange always stays when it fits.
+		first := start
+		for step := historyChunk; step > 1; step /= 2 {
+			if at := 1 + (first-1+step-1)/step*step; len(msgs)-1-at >= min(2, len(msgs)-1-first) {
+				start = at
+				break
+			}
+		}
 	}
 	// Start with a user turn, as chat templates expect.
 	for start < len(msgs)-1 && msgs[start].Role != "user" {

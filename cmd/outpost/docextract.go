@@ -441,7 +441,9 @@ func xlsxText(data []byte) (string, int, error) {
 	}
 	// Shared strings: most text cells point into this list.
 	var shared []string
+	sharedCut := false
 	if part, err := zipPart(zr, "xl/sharedStrings.xml"); err == nil {
+		sharedCut = len(part) == maxXMLPartBytes
 		dec := newXMLWalker(bytes.NewReader(part))
 		var cur strings.Builder
 		in, inT := false, false
@@ -467,6 +469,7 @@ func xlsxText(data []byte) (string, int, error) {
 			case xml.EndElement:
 				if t.Name.Local == "si" {
 					if len(shared) >= maxXLSXShared || sharedBytes > maxXMLPartBytes {
+						sharedCut = true
 						break sharedLoop // a list this long is not a document a person wrote
 					}
 					sharedBytes += cur.Len()
@@ -549,7 +552,7 @@ func xlsxText(data []byte) (string, int, error) {
 		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		start := b.Len()
-		if xlsxSheetRows(part, shared, &b, &budget) != nil {
+		if xlsxSheetRows(part, shared, sharedCut, &b, &budget) != nil {
 			if len(part) < maxXMLPartBytes {
 				b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 			} else {
@@ -569,7 +572,8 @@ func xlsxText(data []byte) (string, int, error) {
 // the whole part into structs took about 100 times its size). It stops when b passes maxDocText or when budget
 // (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
 // read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
-func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) error {
+// sharedCut says that shared is only the start of the workbook's list of texts.
+func xlsxSheetRows(part []byte, shared []string, sharedCut bool, b *bytes.Buffer, budget *int) error {
 	const (
 		lvTop = iota
 		lvRoot
@@ -692,7 +696,7 @@ func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) e
 				case "s":
 					if i, err := strconv.Atoi(string(val)); err == nil && i >= 0 && i < len(shared) {
 						v = shared[i]
-					} else if err == nil && i >= len(shared) && len(shared) > 0 {
+					} else if err == nil && i >= len(shared) && sharedCut {
 						v = "(text not read)" // the list of texts was longer than what is kept of it; its number would look like a value
 					} else {
 						v = string(val)

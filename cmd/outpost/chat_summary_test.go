@@ -26,9 +26,20 @@ func TestFitStartMatchesFitHistory(t *testing.T) {
 }
 
 func TestSummaryRequestClips(t *testing.T) {
-	r := summaryRequest("old notes", []ChatMessage{{Role: "user", Content: strings.Repeat("x", 5000)}, {Role: "assistant", Content: "ok"}})
+	r := summaryRequest("old notes", []ChatMessage{{Role: "user", Content: strings.Repeat("x", 5000)}, {Role: "assistant", Content: "ok"}}, 10_000)
 	if !strings.Contains(r, "Summary so far:\nold notes") || !strings.Contains(r, "Assistant: ok") || len(r) > 2000 {
 		t.Fatalf("request %q", r[:80])
+	}
+	// 400 messages for a small context: shorter pieces of all of them, or, past that, only the newest.
+	var many []ChatMessage
+	for i := range 400 {
+		many = append(many, ChatMessage{Role: "user", Content: fmt.Sprintf("#%d %s", i, strings.Repeat("y", 900))})
+	}
+	if r := summaryRequest("", many, 100_000); len(r) > 100_000 || !strings.Contains(r, "#0 ") || !strings.Contains(r, "#399 ") {
+		t.Errorf("%d characters for a room of 100,000", len(r))
+	}
+	if r := summaryRequest("old", many, 10_000); len(r) > 10_000 || strings.Contains(r, "#0 ") || !strings.Contains(r, "#399 ") {
+		t.Errorf("%d characters for a room of 10,000", len(r))
 	}
 	if summaryKey([]ChatMessage{{Role: "user", Content: "a"}}) == summaryKey([]ChatMessage{{Role: "user", Content: "b"}}) {
 		t.Fatal("keys collide")
@@ -118,4 +129,74 @@ func TestToolPathChatIsSummarizedAtItsOwnCut(t *testing.T) {
 	if dropped := len(hist) - len(req); dropped > covered {
 		t.Fatalf("%d messages are cut from the request but the summary covers only %d", dropped, covered)
 	}
+}
+
+// When the earlier messages do not fit and there is no summary of them, the answer says so.
+func TestLostHistoryIsSaid(t *testing.T) {
+	c := chatController(t) // no node: a summary cannot be made
+	c.mu.Lock()
+	c.chats["chat_l"] = &Chat{ID: "chat_l", Node: "auto", Created: time.Now(), Updated: time.Now(), dir: c.chatsDir()}
+	c.mu.Unlock()
+	hist := []ChatMessage{{Role: "system", Content: "sys"}}
+	for range 10 {
+		hist = append(hist, ChatMessage{Role: "user", Content: strings.Repeat("q", 900)}, ChatMessage{Role: "assistant", Content: strings.Repeat("a", 900)})
+	}
+	hist = append(hist, ChatMessage{Role: "user", Content: "and now?"})
+	for budget, want := range map[int]string{2500: historyLostNote, 9000: historyLostNote, 100_000: ""} {
+		if out, note := c.withSummary(t.Context(), "chat_l", "gone", hist, budget); note != want || len(out) != len(hist) {
+			t.Errorf("budget %d: %q", budget, note)
+		}
+	}
+}
+
+// A long system message leaves the conversation a share of the budget, and a small budget does not lose most of it to the grid.
+func TestFitStartKeepsAConversation(t *testing.T) {
+	hist := []ChatMessage{{Role: "system", Content: strings.Repeat("s", 9000)}}
+	for range 11 {
+		hist = append(hist, ChatMessage{Role: "user", Content: strings.Repeat("q", 184)}, ChatMessage{Role: "assistant", Content: strings.Repeat("a", 184)})
+	}
+	hist = append(hist, ChatMessage{Role: "user", Content: "and now?"})
+	for budget := 1500; budget < 20_000; budget += 100 {
+		start := fitStart(hist, budget)
+		fits := min(max(budget-9000-24, budget/3)/200, len(hist)-2) // messages before the newest one
+		if kept := len(hist) - 1 - start; kept > fits || kept < min(fits, 2)-1 || fits > 9 && kept < fits-9 {
+			t.Errorf("budget %d: %d messages kept, %d fit", budget, kept, fits)
+		}
+		if hist[start].Role != "user" {
+			t.Errorf("budget %d: starts with the %s", budget, hist[start].Role)
+		}
+	}
+}
+
+// With a small context and long messages the last few stay, shortened, and the summary is not made again on every turn.
+func TestLongMessagesInASmallContext(t *testing.T) {
+	c := chatController(t)
+	c.nodes["n"].LoadPrefs.Ctx = 8192
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	c.mu.Lock()
+	c.chats["chat_s"] = &Chat{ID: "chat_s", Node: "auto", Created: time.Now(), Updated: time.Now(), dir: c.chatsDir()}
+	c.mu.Unlock()
+	hist := []ChatMessage{{Role: "system", Content: strings.Repeat("s", 5000)}}
+	const turns = 24
+	for i := range turns {
+		hist = append(hist, ChatMessage{Role: "user", Content: fmt.Sprintf("question %d %s?", i, strings.Repeat("q", 1500))})
+		out, note := c.withSummary(t.Context(), "chat_s", "n", hist, 4096*3/2)
+		req := fitHistory(out, 4096*3/2)
+		if note == historyLostNote {
+			t.Errorf("turn %d: %s", i, note)
+		}
+		if last := req[len(req)-1].Content; last != hist[len(hist)-1].Content {
+			t.Errorf("turn %d: the newest message was changed", i)
+		}
+		if i > 0 && (len(req) < 4 || !strings.HasPrefix(req[len(req)-2].Content, fmt.Sprintf("answer %d ", i-1))) {
+			t.Errorf("turn %d: the model sees only %d messages", i, len(req))
+		}
+		hist = append(hist, ChatMessage{Role: "assistant", Content: fmt.Sprintf("answer %d %s", i, strings.Repeat("a", 1500))})
+	}
+	if mu.Lock(); len(specs) == 0 || len(specs) > turns*2/3 {
+		t.Errorf("%d summaries in %d turns", len(specs), turns)
+	}
+	mu.Unlock()
 }

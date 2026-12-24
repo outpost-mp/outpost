@@ -327,6 +327,15 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		// The project text is long: a small context still leaves room for some file reading, as the old project conversation did.
 		budget = max(budget, len(msgs[0].Content)+4000)
 	}
+	// Tools are worth more than the oldest messages too: over its budget the request would go without them.
+	dropExtras(msgs, ui, budget, notes, shortlist)
+	for ui > 1 && chatChars(msgs) > budget {
+		n := 1
+		for n < ui && msgs[1+n].Role != "user" {
+			n++
+		}
+		msgs, ui = slices.Delete(msgs, 1, 1+n), ui-n
+	}
 	// One result may take about a third of the budget, so a few of them and the conversation fit.
 	capChars := max(min(chatToolPageCap, ctxTok, budget/3), chatToolKeepMin)
 	// dispatch runs one tool call and returns the text for the model. A direct call and a call from a
