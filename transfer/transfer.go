@@ -367,6 +367,7 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 	clients := make([]*http.Client, len(req.Peers))
 	for i, p := range req.Peers {
 		clients[i] = &http.Client{Transport: &http.Transport{TLSClientConfig: PinTLS(p.Fingerprint), DisableKeepAlives: false}}
+		defer clients[i].CloseIdleConnections() // else the last connections of every copy stay open on both nodes for good
 	}
 	st.hashes = st.chunkHashes(ctx, clients)
 

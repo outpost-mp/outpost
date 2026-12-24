@@ -9,7 +9,7 @@
 #   the day     from 08:55, at DAY_SPEED (60) times: the people work (day() below): chats with follow-ups, Stop and
 #               Regenerate, API requests, streams dropped half way, tasks, two scheduled tasks, projects, uploads, searches,
 #               memories, sign-ins right and wrong, live pages opened and closed, commands, model loads, settings,
-#               and the first node's connection cut twice (a proxy between it and the controller does that);
+#               a model copied from node to node, and the first node's connection cut twice (a proxy between it and the controller does that);
 #   the night   until the next morning at NIGHT_SPEED (5000): heartbeats, clean-ups, backups, checks and idle unload go by.
 #               Ten seconds between heartbeats are 2 ms then, so nodes also drop out and return dozens of times a night.
 # What people make is deleted again after KEEP_DAYS (7), so the amount of data stays level and whatever still grows is
@@ -20,7 +20,7 @@
 # In browser tabs only what the controller sends goes faster: their own timers run at normal speed.
 # The freeze watchdog is off: at 5000 times, a save that takes 0.1 s looks like a lock held for eight minutes.
 # It cannot show: real models, real speed of anything while the clock is fast, kernel or driver leaks, or disk wear.
-# linux/amd64, own ports 18491 to 18494 (YEAR_PORT), nothing outside its own temporary folder (YEAR_DIR to choose it, kept then).
+# linux/amd64, own ports 18491 to 18504 (YEAR_PORT), nothing outside its own temporary folder (YEAR_DIR to choose it, kept then).
 import base64, collections, http.server, json, os, random, re, shutil, signal, socket, ssl, subprocess, sys, tarfile, tempfile, threading, time, urllib.error, urllib.request, hashlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -261,7 +261,9 @@ class Household:
             j = self.admin.call("POST", f"/api/nodes/{n}/jobs", {"command": "seq 1 2000" if i % 3 else "exit 3"}, quiet=(409,)).get("job_id")
             if j: until("a command", lambda: self.admin.call("GET", f"/api/jobs/{j}").get("status") not in ("dispatched", "running")); done["commands"] += 1
         n = self.nodes[self.today % 3]
-        for what, body in (("unload", {}), ("load", {"name": "tiny-test", "ctx": 4096})): self.admin.call("POST", f"/api/nodes/{n}/{what}", body, quiet=(409,))
+        self.admin.call("POST", f"/api/nodes/{n}/unload", {}, quiet=(409,)); time.sleep(0.3)
+        self.admin.call("DELETE", f"/api/nodes/{n}/models/tiny-test"); time.sleep(0.3)  # it is copied from another node again
+        self.admin.call("POST", f"/api/nodes/{n}/load", {"name": "tiny-test", "ctx": 4096}, quiet=(409,)); time.sleep(0.5)
         self.ready(); done["model loads"] += 1
         self.admin.call("GET", f"/api/nodes/{n}/logs?source=node&lines=200"); self.admin.call("GET", f"/api/nodes/{n}/events")
         for mins in (0, 6):
@@ -306,6 +308,13 @@ class Tabs:
             if not self.open: pg.fill("#pw", PW); pg.click("button[type=submit]")
             pg.wait_for_selector("#side-tasks"); self.open[name] = (pg, cx.new_cdp_session(pg))
         self.open["chats"][0].reload()
+    def sign_in(self):
+        """A sign-in lasts seven days; then every tab must show the sign-in page, and go on from there."""
+        for name, (pg, _) in self.open.items():
+            if not pg.is_visible("#pw"): continue
+            pg.fill("#pw", PW); pg.click("button[type=submit]"); done[f"tab {name} signed in again"] += 1
+            try: pg.wait_for_selector("#pw", state="hidden", timeout=20000)
+            except Exception: errors[f"tab {name} could not sign in again"] += 1
     def measure(self, newest):
         """newest is the title of a chat made today: a tab that no longer follows the controller does not show it."""
         out = {}
@@ -405,7 +414,7 @@ def main():
     procs, proxy = {}, Proxy(PROXY)
     e = {**os.environ, "OUTPOST_GITHUB_API": f"http://127.0.0.1:{STUB}", "OUTPOST_TEST_DDG": "http://127.0.0.1:1/", "OUTPOST_NO_PYLIBS": "1", "OUTPOST_NO_WATCHDOG": "1", "OUTPOST_WARP_FILE": DIR + "/warp",
          "OUTPOST_CENSUS_DIR": DIR, "TMPDIR": DIR + "/tmp", "OUTPOST_E2E_DIR": "/dev/null", "TZ": "UTC", "GOMEMLIMIT": "off"}
-    def run(who, *args): procs[who] = subprocess.Popen([exe, *args, "--data", f"{DIR}/{who}"], stdout=open(f"{DIR}/{who}.log", "ab"), stderr=subprocess.STDOUT, env=e, start_new_session=True)
+    def run(who, *args): procs[who] = subprocess.Popen([exe, *args, "--data", f"{DIR}/{who}"], stdout=open(f"{DIR}/{who}.log", "ab"), stderr=subprocess.STDOUT, env={**e, "OUTPOST_PEER_PORT": str(PORT + 10 + len(procs))}, start_new_session=True)
     signal.signal(signal.SIGTERM, lambda *a: sys.exit("stopped"))
     began = time.monotonic()
     try:
@@ -434,7 +443,9 @@ def main():
             warp.speed(NIGHT_SPEED)
             while (left := morning - warp.time()) > 0: time.sleep(min(left / NIGHT_SPEED, 0.5))
             warp.speed(DAY_SPEED)
-            t0 = time.monotonic(); h.day(today)
+            t0 = time.monotonic()
+            if tabs: tabs.sign_in()
+            h.day(today)
             if env("SHOW_FDS", 0): print(today, collections.Counter(re.sub(r"\d+", "N", os.readlink(f"/proc/{procs['ctl'].pid}/fd/{f}")) if os.path.islink(f"/proc/{procs['ctl'].pid}/fd/{f}") else "gone" for f in os.listdir(f"/proc/{procs['ctl'].pid}/fd")).most_common(8), flush=True)
             if dead := [w for w, p in procs.items() if p.poll() is not None]: raise SystemExit(f"day {today}: {dead} ended by itself")
             if today == 3 or today >= 10 and (today - 10) % CENSUS_DAYS == 0 or today == DAYS:
@@ -445,6 +456,7 @@ def main():
                 for k, n in errors.most_common(5): print(f"   x{n} {k}", flush=True)
         warp.speed(1)
         grew = judge(rows)
+        done["models copied from node to node"] = sum(open(f"{DIR}/{w}.log", errors="replace").read().count("model tiny-test stored") for w in procs if w != "ctl") - 3
         done["node drops and returns"] = open(DIR + "/ctl.log", errors="replace").read().count(") disconnected: ")
         print(f"\n{DAYS} days in {(time.monotonic() - began) / 60:.0f} minutes. Done: " + ", ".join(f"{n} {k}" for k, n in sorted(done.items())))
         for k, n in errors.most_common(25): print(f"  error x{n}: {k}")
