@@ -325,7 +325,7 @@ func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			if ce.Message == "" {
 				ce.Message = strings.TrimSpace(string(raw))
 				if len(ce.Message) > 500 {
-					ce.Message = ce.Message[:500]
+					ce.Message = strings.ToValidUTF8(ce.Message[:500], "") // not half a character
 				}
 			}
 			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation, 404 no such model.
