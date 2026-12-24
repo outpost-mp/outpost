@@ -783,12 +783,18 @@ def check_work():
         if (n.get("heartbeat") or {}).get("loaded_model") != "tiny-test":
             adm.raw("POST", f"/api/nodes/{n['id']}/load", {"name": "tiny-test", "ctx": 4096})
     until("a ready model", ready_nodes, 90)
+    ask_chat()
+
+
+def ask_chat(tries=3):
     mark = name()
     code, b = adm.raw("POST", "/api/chats", {"text": f"{mark}\n```html\n<p>{mark}</p>\n```"})
     assert code == 200, f"chat: {code} {b[:200]!r}"
     i = json.loads(b)["id"]
     d = until("a chat's answer", lambda: (lambda d: d if not d.get("busy") and d["messages"][-1]["role"] == "assistant" else None)(adm.get(f"/api/chats/{i}")), 600)  # it stands in line behind the tasks that go on after the crash
     a = d["messages"][-1]
+    if tries > 1 and "The controller restarted while" in (a.get("error") or ""):
+        return ask_chat(tries - 1)  # an update asked for before the crash restarted it just now, and it says so
     assert not a.get("error") and mark in a.get("text", ""), f"the chat after the crash: {a.get('error') or a.get('text', '')[:100]}"
     adm.raw("DELETE", f"/api/chats/{i}")
     counts["work checks"] += 1
