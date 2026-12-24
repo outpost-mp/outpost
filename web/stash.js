@@ -121,7 +121,7 @@ function shRenderDetail() {
     let state;
     if (r.status === 'ready') state = `${r.passages} passage${r.passages === 1 ? '' : 's'}`;
     else if (r.status === 'failed') state = `<span title="${esc(r.error)}">${esc(r.error || 'failed')}</span>`;
-    else state = r.status === 'indexing' && r.total ? `Indexing ${Math.round(100 * r.done / r.total)}%` : 'Waiting';
+    else state = r.status === 'indexing' && r.total ? `Indexing ${Math.round(100 * (r.done || 0) / r.total)}%` : 'Waiting';
     return `<tr><td><a href="/api/stash/${esc(s.id)}/resources/${esc(r.id)}/file" download="${esc(r.name)}" data-view title="${esc(r.name)}"><b>${esc(r.name)}</b></a>${r.warning ? `<div class="sub wrap">${esc(r.warning)}</div>` : ''}</td>
       <td class="n">${bytes(r.bytes)}</td><td class="${r.status === 'failed' ? 'bad' : 'n'}">${state}</td><td class="n"><a href="#" data-sh="remove" data-id="${esc(r.id)}" data-name="${esc(r.name)}">Remove</a></td></tr>`;
   }).join('');

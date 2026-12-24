@@ -200,8 +200,11 @@ const Guard = (() => {
   // A page opened by a link starts at its top; Back and Forward keep the place the browser puts back. Without this
   // the next page opened as far down as the last one was scrolled.
   function go(isNew) {
-    const place = () => page + (page === 'stash' ? '/' + pageArg : ''), was = place();
+    const place = () => page + (page === 'stash' ? '/' + pageArg : ''), was = place(), at = page + '/' + pageArg;
     route();
+    // Back and Forward work while a dialog is open. It belongs to the page that went away: its buttons would act on a
+    // task or folder that is no longer open.
+    if (!isNew && page + '/' + pageArg !== at) for (const o of [...document.querySelectorAll('.overlay:not(.hidden):not(#modal-nset)')].reverse()) { if (o.id === 'modal-ask') askFinish(false); else closeModal(o.id); }
     if (isNew && place() !== was) scrollTo(0, 0);
   }
   async function onHashChange() {
