@@ -54,7 +54,7 @@ func (c *Controller) linkBlockedLocked(id string) string {
 	switch {
 	case n == nil:
 		return "no longer in the cluster"
-	case c.conns[id] == nil || hb == nil:
+	case c.peekLiveLocked(id).conn == nil || hb == nil:
 		return "offline"
 	case n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Port == 0 || n.Hello.Peer.Fingerprint == "":
 		return "not sharing files"
@@ -91,7 +91,7 @@ func (c *Controller) testLink(from, to string) *LinkRec {
 	case c.linkBlockedLocked(to) != "":
 		rec.Error = rec.ToName + " is " + c.linkBlockedLocked(to)
 	default:
-		toConn = c.conns[to]
+		toConn = c.peekLiveLocked(to).conn
 		hello := c.nodes[to].Hello
 		addr = net.JoinHostPort(hostOf(toConn.addr), fmt.Sprint(hello.Peer.Port))
 		fp = hello.Peer.Fingerprint
@@ -133,7 +133,10 @@ func (c *Controller) testLink(from, to string) *LinkRec {
 func (c *Controller) allLinkPairs() []linkPair {
 	c.mu.Lock()
 	var ids []string
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		if c.linkBlockedLocked(id) == "" {
 			ids = append(ids, id)
 		}

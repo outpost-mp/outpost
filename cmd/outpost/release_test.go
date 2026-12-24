@@ -15,7 +15,7 @@ func TestPickReleaseNode(t *testing.T) {
 	c := &Controller{
 		nodes: map[string]*NodeRec{"small": relNode(500), "big": relNode(5000), "bigger": relNode(9000),
 			"busy": relNode(99999), "off": relNode(99999)},
-		conns:     map[string]*nodeConn{"small": {}, "big": {}, "bigger": {}, "busy": {}},
+		lives:     withConns(nil, map[string]*nodeConn{"small": {}, "big": {}, "bigger": {}, "busy": {}}),
 		pipelines: map[string]*pipeline{"busy": {}},
 	}
 	id, push, err := c.pickReleaseNode(m, "")

@@ -67,7 +67,7 @@ func TestMCPNodeReasons(t *testing.T) {
 	add := func(id string, change func(*NodeRec)) {
 		n := &NodeRec{ID: id, Name: id, ExecEnabled: true, LastAddr: "192.0.2.9:4000", Hello: &Hello{OS: "linux", RAMBytes: 31<<30 + 700<<20, Features: []string{"mcp.run"}, MCPRun: "ok"}}
 		n.Hello.CPU.Cores = 8
-		c.conns[id] = &nodeConn{}
+		c.liveLocked(id).conn = &nodeConn{}
 		change(n)
 		c.nodes[id] = n
 	}
@@ -75,7 +75,7 @@ func TestMCPNodeReasons(t *testing.T) {
 	add("y-good", func(n *NodeRec) { n.Hello.Tools = []ToolInfo{{Name: "node"}} })
 	add("a-local", func(n *NodeRec) { n.Local = true })
 	add("b-mac", func(n *NodeRec) { n.Hello.OS = "darwin" })
-	add("c-gone", func(n *NodeRec) { delete(c.conns, n.ID) })
+	add("c-gone", func(n *NodeRec) { c.liveLocked(n.ID).conn = nil })
 	add("d-old", func(n *NodeRec) { n.Hello.Features = nil })
 	add("e-exec", func(n *NodeRec) { n.ExecEnabled = false })
 	add("f-soon", func(n *NodeRec) { n.Hello.MCPRun = "" })
@@ -134,7 +134,7 @@ func TestMCPSendToRefuses(t *testing.T) {
 	c := mcpGapFixture(t)
 	c.nodes["far"] = &NodeRec{ID: "far", Name: "far away"}
 	c.nodes["up"] = &NodeRec{ID: "up", Name: "up"}
-	c.conns["up"] = &nodeConn{} // a link that is not open says so itself
+	c.liveLocked("up").conn = &nodeConn{} // a link that is not open says so itself
 	say := func(node, typ string) string {
 		if err := c.mcpSendTo(node, typ, struct{}{}); err != nil {
 			return err.Error()

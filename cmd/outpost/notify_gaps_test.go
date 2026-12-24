@@ -17,7 +17,7 @@ import (
 func TestReportsAreTheAdmins(t *testing.T) {
 	now := time.Now()
 	at := func(h int) *time.Time { x := now.Add(-time.Duration(h) * time.Hour); return &x }
-	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, conns: map[string]*nodeConn{"n3": {}},
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, lives: withConns(nil, map[string]*nodeConn{"n3": {}}),
 		nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "zeta"}, "n2": {ID: "n2", Name: "alpha"}, "n3": {ID: "n3", Name: "here"}}}
 	add := func(id, title, status string, ended *time.Time) *Task {
 		x := &Task{ID: id, Title: title, Status: status, Ended: ended, Created: now.Add(-time.Duration(len(c.tasks)) * time.Minute)}
@@ -62,7 +62,7 @@ func TestReportsAreTheAdmins(t *testing.T) {
 func TestWeeklyBusiestNodes(t *testing.T) {
 	now := time.Now()
 	day := now.Add(-24 * time.Hour)
-	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, conns: map[string]*nodeConn{"n1": {}, "n2": {}},
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, lives: withConns(nil, map[string]*nodeConn{"n1": {}, "n2": {}}),
 		nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "one"}, "n2": {ID: "n2", Name: "two"}}}
 	x := &Task{ID: "t", Status: "failed", Ended: &day, CostUSD: 1.239}
 	for node, n := range map[string]int{"n1": 1, "n2": 3, "gone-b": 2, "gone-a": 2} {
@@ -244,7 +244,7 @@ func TestNotificationLinksAndReaders(t *testing.T) {
 func TestOfflineSweepTellsWhatAndWhen(t *testing.T) {
 	now := time.Now()
 	slept := now.Add(-time.Hour)
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{},
+	c := &Controller{dataDir: t.TempDir(),
 		nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "node01"}, "n2": {ID: "n2", Name: "node02"}, "n3": {ID: "n3", Name: "asleep", AsleepSince: &slept}},
 		lives: map[string]*nodeLive{"n1": {lastSeen: now.Add(-nodeOfflineAfter - time.Second)}, "n2": {lastSeen: now.Add(-nodeOfflineAfter)}, "n3": {lastSeen: now.Add(-time.Hour)}, "removed": {lastSeen: now.Add(-time.Hour)}}}
 	c.liveLocked("n1").why = &nodeWhy{lastDrop: "It ran out of memory"}
@@ -279,13 +279,13 @@ func TestOfflineSweepTellsWhatAndWhen(t *testing.T) {
 		t.Fatalf("told: %+v", r)
 	}
 	// Back, and gone again: told again.
-	c.conns["n1"] = &nodeConn{}
+	c.liveLocked("n1").conn = &nodeConn{}
 	c.sweepOfflineNodes(now)
 	c.sweepOfflineNodes(now)
 	if got := events(); !reflect.DeepEqual(got, []string{"node_online n1: node01 came back online"}) {
 		t.Errorf("events when it is back: %v", got)
 	}
-	delete(c.conns, "n1")
+	c.peekLiveLocked("n1").conn = nil
 	for _, lv := range c.lives {
 		lv.why = nil
 	}

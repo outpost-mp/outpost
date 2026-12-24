@@ -495,11 +495,12 @@ func TestMCPServerClusterStatus(t *testing.T) {
 
 func TestMCPServerPicksTheModel(t *testing.T) {
 	d := newMCPDoor(t)
-	d.nodes, d.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	d.nodes = map[string]*NodeRec{}
+	setConns(d.Controller, nil)
 	setHB(d.Controller, nil)
 	add := func(id, model string, busy int) {
 		d.nodes[id] = &NodeRec{ID: id, Name: "node " + id}
-		d.conns[id] = &nodeConn{}
+		d.liveLocked(id).conn = &nodeConn{}
 		d.liveLocked(id).hb = &Heartbeat{LoadedModel: model, InferenceRdy: true, InferenceBusy: busy}
 	}
 	add("d", "qwen-7b", 1)

@@ -114,7 +114,7 @@ func TestTaskGetsItsTurnAmongChats(t *testing.T) {
 // Loading a model waits for a moment without calls; a steady stream of them must not keep it out.
 func TestModelLoadGetsItsTurn(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = nil // the load itself fails at once, after its wait
+	// "n" has no connection, so the load itself fails at once, after its wait
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	for _, uid := range []string{"a", "b", "c"} {
@@ -184,7 +184,7 @@ func TestComparisonLimitIsPerPerson(t *testing.T) {
 	}
 	c.liveLocked("m").hb = &Heartbeat{LoadedModel: "x", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "m"}
-	c.conns["m"], c.conns["n"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("m").conn, c.liveLocked("n").conn = &nodeConn{}, &nodeConn{}
 	for _, uid := range []string{"hog", "one"} { // in this order: the comparison that starts takes the fake nodes offline
 		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"prompt":"hi","nodes":["n","m"]}`))
 		c.withUser(r, &User{ID: uid, Name: uid, Role: roleUser})

@@ -17,7 +17,7 @@ import (
 func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string, item ...string) (<-chan *JobResult, error) {
 	c.mu.Lock()
 	n, ok := c.nodes[nodeID]
-	nc := c.conns[nodeID]
+	nc := c.peekLiveLocked(nodeID).conn
 	if !ok || nc == nil {
 		c.mu.Unlock()
 		return nil, errors.New(msgNodeOffline)
@@ -74,7 +74,7 @@ func (c *Controller) sweepOverdueJobsLocked() (tell []func()) {
 			continue
 		}
 		log.Printf("job %s (%s) on %s: no report of its end %s after its time limit; given up as lost", j.ID, j.Kind, nodeInLog(j.NodeName, j.NodeID), jobLateGrace)
-		if nc, id := c.conns[j.NodeID], j.ID; nc != nil {
+		if nc, id := c.peekLiveLocked(j.NodeID).conn, j.ID; nc != nil {
 			tell = append(tell, func() { _ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "no report in time"}) })
 		}
 		c.finishJobLocked(j, "lost", errf("lost", true, "the node did not report the end of this job in time: it may be stuck on it, so restart the node if this happens again"))
@@ -193,7 +193,7 @@ func (c *Controller) cancelJob(jobID string) {
 	j := c.jobs[jobID]
 	var nc *nodeConn
 	if j != nil {
-		nc = c.conns[j.NodeID]
+		nc = c.peekLiveLocked(j.NodeID).conn
 	}
 	c.mu.Unlock()
 	if nc != nil {

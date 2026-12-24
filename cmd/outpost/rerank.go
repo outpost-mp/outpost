@@ -92,7 +92,7 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 		return nil, err
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return nil, errNodeAway

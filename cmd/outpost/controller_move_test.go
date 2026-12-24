@@ -78,7 +78,7 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 		}
 	}
 	// While the node is connected, a second machine with its key (a clone) does not take its place.
-	c.conns[first.NodeID] = &nodeConn{}
+	c.liveLocked(first.NodeID).conn = &nodeConn{}
 	clone := join(JoinRequest{Secret: "clone", NodeID: first.NodeID, Proof: rejoinProof(first.NodeKey, "clone", first.NodeID, fp)})
 	if clone.Kept || clone.NodeID == first.NodeID || clone.NodeKey == "" {
 		t.Errorf("a join with the identity of a connected node: %+v; want a new node", clone)

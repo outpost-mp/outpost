@@ -498,7 +498,7 @@ func (c *Controller) statusNodes() (online, offline []string) {
 	c.mu.Lock()
 	for id, n := range c.nodes {
 		switch {
-		case c.conns[id] == nil:
+		case c.peekLiveLocked(id).conn == nil:
 			offline = append(offline, displayName(n))
 		case !slices.Contains(online, id):
 			rest = append(rest, id)

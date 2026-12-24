@@ -8,7 +8,7 @@ import "net/http"
 
 func (c *Controller) handleHealth(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	online := len(c.conns)
+	online := c.onlineCountLocked()
 	list := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
 		list = append(list, t)

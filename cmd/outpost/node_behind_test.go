@@ -128,7 +128,7 @@ func TestEmbeddingsSkipOldNodes(t *testing.T) {
 	add := func(id, version string, cores int) {
 		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{AgentVersion: version, RAMBytes: 32 * gb, CPU: CPUInfo{Cores: cores}, Runtime: &RuntimeInfo{Build: "b13600"}, Models: []ModelInfo{{Name: "embed"}}}}
 		c.liveLocked(id).hb = &Heartbeat{RAMTotalBytes: 32 * gb}
-		c.conns[id] = nil
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	add("old", "0.18.0", 64)
 	if id, err := c.auxNode(m, ""); err == nil || !strings.Contains(err.Error(), "older Outpost") {

@@ -57,8 +57,8 @@ func TestWorkHours(t *testing.T) {
 
 func TestWorkerNodesRespectHoursAndLabels(t *testing.T) {
 	closed := &WorkHours{From: "00:00", To: "00:01", Days: []int{(int(time.Now().Weekday()) + 3) % 7}}
-	c := &Controller{conns: map[string]*nodeConn{"a": {}, "b": {}, "c": {}},
-		lives:     hbLives(map[string]*Heartbeat{"a": {InferenceRdy: true, LoadedModel: "m"}, "b": {InferenceRdy: true, LoadedModel: "m"}, "c": {InferenceRdy: true, LoadedModel: "m"}}),
+	c := &Controller{
+		lives:     withConns(hbLives(map[string]*Heartbeat{"a": {InferenceRdy: true, LoadedModel: "m"}, "b": {InferenceRdy: true, LoadedModel: "m"}, "c": {InferenceRdy: true, LoadedModel: "m"}}), map[string]*nodeConn{"a": {}, "b": {}, "c": {}}),
 		nodes:     map[string]*NodeRec{"a": {ID: "a", Labels: []string{"gpu"}}, "b": {ID: "b", Labels: []string{"gpu"}, Hours: closed}, "c": {ID: "c"}},
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	if w := c.workerNodes(); len(w) != 2 {
@@ -91,7 +91,7 @@ func TestWakeOnLAN(t *testing.T) {
 	old := sendWake
 	sendWake = func(target string, pkt []byte) error { mu.Lock(); sent = append(sent, target); mu.Unlock(); return nil }
 	defer func() { sendWake = old }()
-	c := &Controller{conns: map[string]*nodeConn{"on": {}},
+	c := &Controller{lives: withConns(nil, map[string]*nodeConn{"on": {}}),
 		nodes: map[string]*NodeRec{
 			"off":   {ID: "off", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}, Labels: []string{"gpu"}},
 			"other": {ID: "other", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}},

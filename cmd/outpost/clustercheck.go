@@ -81,7 +81,7 @@ func (c *Controller) checkRowsInit() []*checkRow {
 	var rows []*checkRow
 	for id, n := range c.nodes {
 		row := &checkRow{ID: id, Name: displayName(n), Steps: map[string]checkStep{}}
-		if _, ok := c.conns[id]; ok {
+		if ok := c.peekLiveLocked(id).conn != nil; ok {
 			row.Online = true
 			for _, s := range checkSteps {
 				row.Steps[s] = checkStep{State: "pending"}
@@ -141,7 +141,7 @@ func (c *Controller) checkNode(row *checkRow) {
 	c.mu.Lock()
 	n := c.nodes[row.ID]
 	hb := c.peekLiveLocked(row.ID).hb
-	nc := c.conns[row.ID]
+	nc := c.peekLiveLocked(row.ID).conn
 	skew, haveSkew := c.peekLiveLocked(row.ID).skew()
 	var hello Hello
 	if n != nil && n.Hello != nil {

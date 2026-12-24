@@ -190,7 +190,7 @@ func TestLoadByNameIsSharedAndOutlivesTheClient(t *testing.T) {
 	c, _, loads := byNameMux(t)
 	c.mu.Lock()
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "second", Hello: c.nodes["n"].Hello}
-	c.conns["n2"] = c.conns["n"]
+	c.liveLocked("n2").conn = c.peekLiveLocked("n").conn
 	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "", InferenceRdy: false}
 	c.mu.Unlock()
 	mark := c.loadStub

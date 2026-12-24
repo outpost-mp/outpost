@@ -33,7 +33,7 @@ func (c *Controller) tuneBlockedLocked(id, model string) string {
 	switch {
 	case n == nil:
 		return gone("node")
-	case c.conns[id] == nil || hb == nil:
+	case c.peekLiveLocked(id).conn == nil || hb == nil:
 		return "the node is offline"
 	case hb.Paused:
 		return "the node is paused"
@@ -145,7 +145,7 @@ func (c *Controller) handleGetTune(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCancelTune(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	run := c.peekLiveLocked(id).tune
 	c.mu.Unlock()
 	if nc == nil || run == nil || run.State != "running" {

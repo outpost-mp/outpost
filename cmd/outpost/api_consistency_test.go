@@ -29,7 +29,8 @@ var apiConsistencySkip = map[string]bool{
 func TestAPIErrorsAreConsistent(t *testing.T) {
 	c := authTestController(t)
 	// The state a started controller has (see runController), so handlers meet what they meet in production.
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	setHB(c, nil)
 	clearLastSeen(c)
 	c.tokens, c.usedTok = map[string]time.Time{}, map[string]usedToken{}

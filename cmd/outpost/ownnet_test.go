@@ -15,7 +15,7 @@ func TestOwnNetModesAndChatSwitch(t *testing.T) {
 	chatWait = 50 * time.Millisecond
 	defer func() { chatWait = old }()
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].Hello = &Hello{NetLock: "ok"}
 	c.chatRoutes(http.NewServeMux())
 	m := mux2(c)

@@ -191,7 +191,7 @@ func (c *Controller) releaseJobFiles(nodeID string, res *JobResult) {
 func (c *Controller) peerFor(nodeID string) (transfer.Peer, *nodeConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, nc := c.nodes[nodeID], c.conns[nodeID]
+	n, nc := c.nodes[nodeID], c.peekLiveLocked(nodeID).conn
 	if n == nil || nc == nil || n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Fingerprint == "" {
 		return transfer.Peer{}, nil, errors.New("the node is offline or is not sharing files: check it on the Nodes page, and that its port 8444 is open to the controller")
 	}
@@ -285,7 +285,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 func (c *Controller) connOf(nodeID string) *nodeConn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conns[nodeID]
+	return c.peekLiveLocked(nodeID).conn
 }
 
 // runBuild runs the plan's build_command after the tests passed (or when

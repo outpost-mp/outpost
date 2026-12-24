@@ -97,7 +97,7 @@ func TestRotatingFile(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{"n1": {}}, tasks: map[string]*Task{"a": {Status: "running"}, "b": {Status: "done"}}}
+	c := &Controller{lives: withConns(nil, map[string]*nodeConn{"n1": {}}), tasks: map[string]*Task{"a": {Status: "running"}, "b": {Status: "done"}}}
 	w := httptest.NewRecorder()
 	c.handleHealth(w, httptest.NewRequest("GET", "/healthz", nil))
 	var v map[string]any

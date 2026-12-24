@@ -286,7 +286,7 @@ func TestInstallAndRemoveVLLM(t *testing.T) {
 	wantReply(t, "remove while a model is set up", askNodeRoute(c.handleRemoveEngine, "DELETE", "a", ""), 409, "setting up a model")
 	wantReply(t, "remove from no node", askNodeRoute(c.handleRemoveEngine, "DELETE", "nope", ""), 404, "no such node")
 	c.mu.Lock()
-	c.conns["a"] = nil
+	c.liveLocked("a").conn = nil
 	c.mu.Unlock()
 	wantReply(t, "remove from an offline node", askNodeRoute(c.handleRemoveEngine, "DELETE", "a", ""), 409, "offline")
 	if err := c.installEngineOn(context.Background(), "a", vllmVersion); err == nil || !strings.Contains(err.Error(), "offline") {
@@ -357,7 +357,7 @@ func TestFolderModelsOffered(t *testing.T) {
 	c.models["huge"] = &ModelRec{Name: "huge", Label: "A huge one", Status: "ready", Format: modelFormatHF, Files: []ModelFile{{Path: "model.safetensors", Bytes: 60 << 30}}}
 	c.models["loading"] = &ModelRec{Name: "loading", Status: "downloading", Format: modelFormatHF}
 	g.hello(func(h *Hello) { h.Models = []ModelInfo{{Name: "folder"}} })
-	c.conns["b"] = nil
+	c.liveLocked("b").conn = nil
 	c.nodes["b"].Hello.Engines, c.nodes["b"].Hello.GPUs = c.nodes["a"].Hello.Engines, []GPUInfo{{Vendor: "nvidia", VRAMBytes: 8 << 30}}
 	opts := c.vllmOptionsLocked("a")
 	if len(opts) != 2 || opts[0].Name != "huge" || opts[1].Name != "folder" {

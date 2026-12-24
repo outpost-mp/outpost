@@ -743,7 +743,7 @@ func TestNodesThatKeepTheirModelForATask(t *testing.T) {
 		n.Hello = &Hello{OS: "linux", Arch: "amd64"}
 	}
 	c.nodes["label"].Labels = nil
-	c.peekLiveLocked("paused").hb.Paused, c.peekLiveLocked("vllm").hb.Engine = true, "vllm"
+	c.liveLocked("paused").hb.Paused, c.liveLocked("vllm").hb.Engine = true, "vllm"
 	c.nodes["pool"].Pool = []string{"helper"}
 	c.pipelines["setup"] = &pipeline{}
 	r.task.NodeLabel = "gpu"
@@ -828,7 +828,7 @@ func TestPuttingModelsBackAfterATask(t *testing.T) {
 	r := newBonRig(t, map[string]string{"n1": "task-model", "n2": "task-model", "n3": "mine"})
 	c, tk := r.c, r.task
 	t.Cleanup(tk.flush)
-	delete(c.conns, "n2")
+	c.peekLiveLocked("n2").conn = nil
 	tk.AutoModels = true
 	tk.ModelSwaps = []ModelSwap{{Node: "n1", Model: "task-model", State: "loading"}, {Node: "n2", Model: "task-model", State: "loaded"},
 		{Node: "n3", Model: "task-model", Prev: "old", State: "loaded"}, {Node: "n1", Model: "x", State: "failed", Error: "no room"}}

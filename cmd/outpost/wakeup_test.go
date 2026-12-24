@@ -47,7 +47,7 @@ func TestNodeOpWaitWakesOnReport(t *testing.T) {
 // A chat waiting for a busy node takes it as soon as the slot is released.
 func TestAcquireWakesOnRelease(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	id, err := c.acquireNodeWhere(context.Background(), "auto", nil, nil, time.Second)
 	if err != nil {
 		t.Fatal(err)

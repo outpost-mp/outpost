@@ -101,7 +101,10 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
 	c.mu.Lock()
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		n := c.nodes[id]
 		hb := c.peekLiveLocked(id).hb
 		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
@@ -186,7 +189,7 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 		return nil, err
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return nil, errNodeAway

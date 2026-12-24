@@ -101,7 +101,7 @@ func TestChromeArgs(t *testing.T) {
 }
 
 func TestNoChromiumNode(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{"a": {}},
+	c := &Controller{lives: withConns(nil, map[string]*nodeConn{"a": {}}),
 		nodes: map[string]*NodeRec{"a": {ID: "a", ExecEnabled: true, Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "go"}}}}}}
 	if _, _, ok := c.chromiumNodeFor(nil); ok {
 		t.Fatal("a node without Chromium must not be chosen")
@@ -127,7 +127,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -193,7 +193,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 	}()
 	for i := 0; i < 100; i++ {
 		c.mu.Lock()
-		ok := c.conns[id] != nil
+		ok := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if ok {
 			return
@@ -205,7 +205,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 
 func newShotController(bin string) *Controller {
 	return &Controller{
-		conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
+		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "n", ExecEnabled: true,
 			Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "chromium", Cmd: "chromium", Path: bin}}}}},
 	}

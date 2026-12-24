@@ -208,7 +208,10 @@ func agreedSkew(skews []time.Duration) (mid time.Duration, same int) {
 // nodeSkewsLocked lists how far the clocks of the connected nodes on other machines are from this one's.
 func (c *Controller) nodeSkewsLocked() []time.Duration {
 	var out []time.Duration
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		if n := c.nodes[id]; n != nil && !n.Local {
 			if s, ok := c.peekLiveLocked(id).skew(); ok {
 				out = append(out, s)
@@ -240,7 +243,7 @@ func (c *Controller) clockWarningLocked(now time.Time) string {
 // clockOffLocked is how many seconds a connected node's clock is off, in steps of ten; 0 when it is about right.
 func (c *Controller) clockOffLocked(id string) int64 {
 	s, ok := c.peekLiveLocked(id).skew()
-	if !ok || c.conns[id] == nil || s.Abs() < clockOffShow {
+	if !ok || c.peekLiveLocked(id).conn == nil || s.Abs() < clockOffShow {
 		return 0
 	}
 	return int64(math.Round(s.Seconds()/10)) * 10

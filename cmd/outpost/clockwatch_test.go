@@ -299,12 +299,13 @@ func TestSchedulesOverSummerTime(t *testing.T) {
 
 func TestClockWarnings(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	for _, lv := range c.lives {
 		lv.clockSkew, lv.hasSkew = 0, false
 	}
 	node := func(id string, off time.Duration) {
-		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.nodes[id], c.liveLocked(id).conn = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(off)
 	}
 	node("a", 3*time.Hour)
@@ -324,12 +325,13 @@ func TestClockWarnings(t *testing.T) {
 
 func TestNodesConfirmOrDoubtTheClock(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	for _, lv := range c.lives {
 		lv.clockSkew, lv.hasSkew = 0, false
 	}
 	node := func(id string, off time.Duration) {
-		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.nodes[id], c.liveLocked(id).conn = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(off)
 	}
 	k, far := &testClock{now: time.Now()}, 40*24*time.Hour
@@ -518,12 +520,13 @@ func TestTidyFutureDatesOfOldTasks(t *testing.T) {
 func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
 	c := testController(t)
 	c.loadSettings()
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	for _, lv := range c.lives {
 		lv.clockSkew, lv.hasSkew = 0, false
 	}
 	for _, id := range []string{"a", "b"} { // both say that the controller is three years ahead
-		c.nodes[id], c.conns[id] = &NodeRec{ID: id}, &nodeConn{}
+		c.nodes[id], c.liveLocked(id).conn = &NodeRec{ID: id}, &nodeConn{}
 		c.liveLocked(id).setSkew(-3 * 365 * 24 * time.Hour)
 	}
 	dir, end := t.TempDir(), time.Now().AddDate(-3, 0, 0)
@@ -531,7 +534,7 @@ func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: dir, Status: "done", Ended: &end}}
-	c.conns["c"], c.nodes["c"] = &nodeConn{}, &NodeRec{ID: "c"}
+	c.liveLocked("c").conn, c.nodes["c"] = &nodeConn{}, &NodeRec{ID: "c"}
 	c.liveLocked("c").setSkew(-3 * time.Minute)
 	c.liveLocked("a").setSkew(-3 * time.Minute)
 	c.liveLocked("b").setSkew(0)

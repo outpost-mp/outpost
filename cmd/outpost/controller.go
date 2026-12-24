@@ -194,9 +194,8 @@ type Controller struct {
 
 	nodes       map[string]*NodeRec
 	lives       map[string]*nodeLive // per node: what is known about it while the controller runs (nodelive.go)
-	conns       map[string]*nodeConn
-	energy      *energyLedger // see energy.go (guarded by mu)
-	captures    captureStore  // call captures (callcapture.go): memory only, admins only, off unless turned on
+	energy      *energyLedger        // see energy.go (guarded by mu)
+	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
 	tokens      map[string]time.Time
 	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
 	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
@@ -323,7 +322,7 @@ func runController(args []string) error {
 	}
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
-		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
+		nodes:  map[string]*NodeRec{},
 		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{},

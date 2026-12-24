@@ -167,8 +167,8 @@ func TestLightBench(t *testing.T) {
 
 func TestBenchBlocked(t *testing.T) {
 	c := &Controller{
-		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n"}},
-		lives:     hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
+		nodes:     map[string]*NodeRec{"n": {ID: "n"}},
+		lives:     withConns(hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}), map[string]*nodeConn{"n": {}}),
 		pipelines: map[string]*pipeline{},
 	}
 	c.mu.Lock()

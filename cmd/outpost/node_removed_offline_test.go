@@ -10,7 +10,7 @@ import (
 func TestRemovedNodeIsNotReportedOffline(t *testing.T) {
 	c := loadTestController(t)
 	c.mu.Lock()
-	delete(c.conns, "b") // no live connection: handleNodeDelete would close it later
+	c.peekLiveLocked("b").conn = nil // no live connection: handleNodeDelete would close it later
 	setLastSeen(c, map[string]time.Time{"b": time.Now()})
 	c.mu.Unlock()
 	deleteNode(t, c, "b")

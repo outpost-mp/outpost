@@ -33,7 +33,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			c.mu.Lock()
 			c.liveLocked("n").restarts = time.Now()
 			c.liveLocked("n").hb = &Heartbeat{}
-			delete(c.conns, "n")
+			c.peekLiveLocked("n").conn = nil
 			c.mu.Unlock()
 			time.Sleep(time.Second) // past the grace: the answer is cut off and waits
 			select {
@@ -60,7 +60,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			c.mu.Lock()
 			c.liveLocked("n").restarts = time.Now()
 			c.liveLocked("n").hb = &Heartbeat{}
-			delete(c.conns, "n")
+			c.peekLiveLocked("n").conn = nil
 			c.nodes["n"].LoadPrefs.Name = "other"
 			c.mu.Unlock()
 			if c.chatNodeVision("n") || c.chatNodeModel("n") != "other" {
@@ -92,7 +92,7 @@ func TestChatNotAnsweredAgainAfterAnAction(t *testing.T) {
 		go func() {
 			time.Sleep(200 * time.Millisecond)
 			c.mu.Lock()
-			delete(c.conns, "n")
+			c.peekLiveLocked("n").conn = nil
 			c.mu.Unlock()
 		}()
 		msg := c.answerChatNode(ctx, "c1", "n", chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hello"}}, nil, nil), false, nil, func() {})

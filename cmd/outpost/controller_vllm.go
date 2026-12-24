@@ -121,7 +121,7 @@ func (c *Controller) installEngineOn(ctx context.Context, id, version string) er
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
 		hello = *n.Hello
 	}
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))
@@ -159,7 +159,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c.mu.Lock()
-	n, nc := c.nodes[id], c.conns[id]
+	n, nc := c.nodes[id], c.peekLiveLocked(id).conn
 	var ei *EngineInfo
 	if n != nil {
 		ei = nodeEngine(n.Hello, engineVLLM)
@@ -215,7 +215,7 @@ func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c.mu.Lock()
-	n, nc := c.nodes[id], c.conns[id]
+	n, nc := c.nodes[id], c.peekLiveLocked(id).conn
 	busy := c.pipelines[id] != nil
 	c.mu.Unlock()
 	switch {
@@ -522,7 +522,7 @@ func (c *Controller) vllmFitsLocked(files []ModelFile) []NodeFit {
 			continue
 		}
 		need, _, ok := vllmFit(files, n.Hello.GPUs)
-		f := NodeFit{NodeID: id, Name: displayName(n), Fit: fitNo, Online: c.conns[id] != nil, Need: need}
+		f := NodeFit{NodeID: id, Name: displayName(n), Fit: fitNo, Online: c.peekLiveLocked(id).conn != nil, Need: need}
 		if ok {
 			f.Fit = fitVRAM
 		}

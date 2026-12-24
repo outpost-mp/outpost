@@ -24,7 +24,7 @@ func TestBusyReaderIsNotASilentLink(t *testing.T) {
 	first := r.n.conn
 	r.n.connMu.Unlock()
 	r.c.mu.Lock()
-	nc := r.c.conns["n1"]
+	nc := r.c.peekLiveLocked("n1").conn
 	r.c.mu.Unlock()
 
 	r.n.mu.Lock() // job.cancel waits for this in the reader
@@ -103,7 +103,7 @@ func TestWorkspaceCloseRunsBesideTheReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.c.mu.Lock()
-	nc := r.c.conns["n1"]
+	nc := r.c.peekLiveLocked("n1").conn
 	r.c.mu.Unlock()
 	chat := strings.Repeat("ab", 16)
 	since := time.Now()
@@ -231,12 +231,12 @@ func TestWelcomeOpensMailWithoutWaiting(t *testing.T) {
 
 // Every reason for "the node went away" is the wait's own, not the node's verdict on a build.
 func TestNodeAwayIsNotARefusedBuild(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{}}}}
+	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{}}}}
 	c.liveLocked("n").mail = &mailBox{run: "r"}
 	w := &opWatch{node: "n", key: opKey("runtime", "v"), run: "r", conn: &nodeConn{}}
 	var errs []error
 	errs = append(errs, c.goneLocked(&opWatch{node: "n"}, time.Now())) // gone, and it keeps no reports
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	errs = append(errs, c.goneLocked(w, time.Now())) // back on a new connection, and not doing this
 	c.peekLiveLocked("n").mail.run = "r2"
 	errs = append(errs, c.goneLocked(w, time.Now())) // restarted
@@ -278,7 +278,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	c.nodes["h1"] = &NodeRec{ID: "h1", Hello: hello()}
 	got := recordingNode(t, c, "h1")
 	c.mu.Lock()
-	c.conns["h1"].behind = true
+	c.peekLiveLocked("h1").conn.behind = true
 	c.mu.Unlock()
 
 	done := make(chan error, 1)
@@ -292,7 +292,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	}
 	c.mu.Lock()
 	c.recordNodeOpLocked("h1", OpStatus{Op: "rpc", Target: "serve", State: "failed", Error: "an old failure"}) // from before the cut
-	c.conns["h1"].behind = false                                                                               // node.mail_sent
+	c.peekLiveLocked("h1").conn.behind = false                                                                 // node.mail_sent
 	c.mu.Unlock()
 	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(got(), "rpc.start"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -331,7 +331,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 	c.nodes["a"] = &NodeRec{ID: "a", Hello: h}
 	got := recordingNode(t, c, "a")
 	c.mu.Lock()
-	c.conns["a"].behind = true
+	c.peekLiveLocked("a").conn.behind = true
 	c.mu.Unlock()
 
 	done := make(chan error, 1)
@@ -347,7 +347,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 	}
 	c.mu.Lock()
 	c.recordNodeOpLocked("a", OpStatus{Op: "runtime", Target: variant, State: "failed", Error: "an old failure"})
-	c.conns["a"].behind = false
+	c.peekLiveLocked("a").conn.behind = false
 	c.mu.Unlock()
 	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(got(), "runtime.install"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {

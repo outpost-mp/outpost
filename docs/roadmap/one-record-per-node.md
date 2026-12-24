@@ -1,6 +1,6 @@
 ---
 title: One record per node for what the controller knows while it runs
-status: Built but for the connections (the last part of step 3); untested on the real cluster
+status: Built; untested on the real cluster
 size: M
 manual: Nothing to see in the web UI; no behaviour changes. On a cluster, the things to watch after an update are the ones these facts drive: a sleeping node is woken once and not flooded with packets, a node rests after a failed job, a restart asked from the Nodes page shows "restarting", a pool re-forms after a helper reconnects, and a removed node leaves nothing behind (remove a node, add it again, and it starts clean)
 ---
@@ -34,6 +34,13 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   `TestLastSeenSurvivesRestart` holds the save and load.
 - **Step 3, second half: the last heartbeat.** `c.lastHB` becomes the field `hb` of the record. It is read in
   about ninety places and set in two (a node's hello and its heartbeat). Not saved to disk.
+- **Step 3, last part: the connections.** `c.conns` becomes the field `conn` of the record: nil while the node is
+  offline. "Is it online" is `c.peekLiveLocked(id).conn != nil`, the loops over online nodes go over the records
+  and skip those without a connection, and `onlineCountLocked` counts them. The test that no code waits for a
+  node while holding a lock (`TestNoWaitingUnderLock`) follows the record now, with cases that hold it to that:
+  without them it would have stopped seeing a write to a node the moment the connection moved. Three tests had
+  stored an empty entry to mean "online"; that only worked in loops over the map and never happened outside
+  tests, and they now store a connection.
 - **Step 4: slots, copies, automatic loads, and the guard.** The calls holding a node (`reserved`), the nodes it
   copies a model from (`peerCopies`) and an automatic load under way on it (`placing`) move into the record.
   `TestNoNewMapByNodeOnTheController` reads the `Controller` and fails on a new map with a string key until its
@@ -50,9 +57,8 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   the load ran on, and the test's half-made build cache showed. The test now has a whole one and waits for the
   load to end. No app code was at fault.
 - **Kept as it was on purpose.** A fact can still be set for an id that is not in the node list, as with the maps.
-  Refusing that is left to step 4, after every map has moved, so that this step changes no behaviour.
-
-Still to come: the connections (`c.conns`), the last map of the node link.
+  Refusing that was not built: nothing was found that does it for a removed node and matters, and it would be a
+  change in behaviour.
 
 Untested: the real cluster, real Windows and real Macs. Checked here: the full fast test set, the affected tests
 under the race detector, and the tests that read the source for lock use (`TestGuardedFieldsAreUsedUnderTheirLock`,

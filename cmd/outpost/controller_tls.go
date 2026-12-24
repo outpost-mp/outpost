@@ -180,7 +180,11 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.cert, c.fingerprint = cert, newFP
 	conns := map[string]*nodeConn{}
-	for id, nc := range c.conns {
+	for id, lv := range c.lives {
+		nc := lv.conn
+		if nc == nil {
+			continue
+		}
 		conns[id] = nc
 	}
 	c.repinAcks = map[string]string{}
@@ -288,7 +292,7 @@ func (c *Controller) clearRepin(nodeID string) {
 		return
 	}
 	c.mu.Lock()
-	nc := c.conns[nodeID]
+	nc := c.peekLiveLocked(nodeID).conn
 	c.mu.Unlock()
 	if nc == nil || nc.conn == nil {
 		c.repinDone(nodeID)

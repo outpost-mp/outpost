@@ -34,7 +34,7 @@ func TestRoleFallbacksAreCleaned(t *testing.T) {
 func TestLoadedFallbackServesRole(t *testing.T) {
 	fb := "qwen2.5-coder-3b-q4km"
 	c := switchCtl(bigCPU(), fb)
-	c.conns = map[string]*nodeConn{"n": {}}
+	setConns(c, map[string]*nodeConn{"n": {}})
 	c.settings.Placement = ""
 	c.settings.Roles = []RoleCfg{{Role: roleGeneral, Model: "not-loaded-anywhere", Fallbacks: []string{fb}}}
 	c.mu.Lock()
@@ -123,7 +123,7 @@ func TestChatSwitchPlansFallbackWhenFirstCannotBePlaced(t *testing.T) {
 func TestFillLineupUsesFallback(t *testing.T) {
 	first, fb := "qwen2.5-coder-7b-q4km", "qwen2.5-coder-3b-q4km"
 	c := switchCtl(bigCPU(), "")
-	c.conns = map[string]*nodeConn{"n": {}}
+	setConns(c, map[string]*nodeConn{"n": {}})
 	c.settings.Placement, c.settings.PlacementAutoGB = "", 1000
 	c.dataDir = t.TempDir()
 	for _, id := range []string{first, fb} {

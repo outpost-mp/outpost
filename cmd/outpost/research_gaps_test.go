@@ -43,7 +43,7 @@ func answerNode(t *testing.T, c *Controller, id string, answer func(context.Cont
 	}
 	ws.SetReadLimit(64 << 20)
 	c.mu.Lock()
-	c.conns[id] = &nodeConn{conn: <-conns}
+	c.liveLocked(id).conn = &nodeConn{conn: <-conns}
 	c.mu.Unlock()
 	go func() {
 		stops := map[string]context.CancelFunc{}
@@ -260,7 +260,7 @@ func TestResearchThatFails(t *testing.T) {
 	}
 	// Nobody to ask at all.
 	r := newResearchRig(t, func(string) (*InferenceOutput, error) { return said("x") })
-	r.c.conns = map[string]*nodeConn{}
+	setConns(r.c, nil)
 	if msg, started := r.run(context.Background(), ChatMessage{Role: "user", Content: "q"}); msg.Error == "" || started {
 		t.Errorf("%+v", msg)
 	}
@@ -447,7 +447,7 @@ func TestElectricityRecord(t *testing.T) {
 	c := testController(t)
 	c.dataDir = t.TempDir()
 	c.nodes = map[string]*NodeRec{"a": {ID: "a", Name: "Zed"}, "b": {ID: "b", Name: "Bo"}, "q": {ID: "q", Name: "Quiet"}, "p": {ID: "p", Name: "Alf"}, "off": {ID: "off", Name: "Off"}}
-	c.conns = map[string]*nodeConn{"a": {}, "q": {}, "p": {}}
+	setConns(c, map[string]*nodeConn{"a": {}, "q": {}, "p": {}})
 	setHB(c, map[string]*Heartbeat{"a": {PowerW: 100}, "q": {}})
 	c.settings.PowerPriceKWh = 2
 	now := time.Now()

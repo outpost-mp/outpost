@@ -34,12 +34,12 @@ func sleepController(t *testing.T) *Controller {
 	t.Cleanup(func() { sleepCloseAfter = old })
 	seen := time.Now()
 	return &Controller{dataDir: t.TempDir(),
-		conns: map[string]*nodeConn{"a": {}, "b": {}},
+
 		nodes: map[string]*NodeRec{
 			"a": {ID: "a", SleepAfter: "30m", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}},
 			"b": {ID: "b", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}}},
-		lives: map[string]*nodeLive{"a": {lastSeen: seen, hb: &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}},
-			"b": {lastSeen: seen, hb: &Heartbeat{}}},
+		lives: withConns(map[string]*nodeLive{"a": {lastSeen: seen, hb: &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}},
+			"b": {lastSeen: seen, hb: &Heartbeat{}}}, map[string]*nodeConn{"a": {}, "b": {}}),
 		jobs:      map[string]*JobRec{},
 		pipelines: map[string]*pipeline{}}
 }
@@ -113,12 +113,12 @@ func TestSleepKeepsOneExecNode(t *testing.T) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sleepRequestLocked("a", c.conns["a"], now)
-	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil {
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, now)
+	if c.peekLiveLocked("a").conn != nil || c.nodes["a"].AsleepSince == nil {
 		t.Fatal("the first of two exec nodes was not allowed to sleep")
 	}
-	c.sleepRequestLocked("b", c.conns["b"], now)
-	if c.conns["b"] == nil || c.nodes["b"].AsleepSince != nil {
+	c.sleepRequestLocked("b", c.peekLiveLocked("b").conn, now)
+	if c.peekLiveLocked("b").conn == nil || c.nodes["b"].AsleepSince != nil {
 		t.Fatal("the last node that runs commands went to sleep")
 	}
 }
@@ -137,13 +137,13 @@ func TestSleepPausedExecNodeDoesNotCount(t *testing.T) {
 		c.liveLocked("b").hb = hb
 	}
 	hb.Paused = true
-	c.sleepRequestLocked("a", c.conns["a"], time.Now())
-	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, time.Now())
+	if c.peekLiveLocked("a").conn == nil || c.nodes["a"].AsleepSince != nil {
 		t.Fatal("the only node that can run commands now went to sleep (the other one is paused)")
 	}
 	hb.Paused = false
-	c.sleepRequestLocked("a", c.conns["a"], time.Now())
-	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil {
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, time.Now())
+	if c.peekLiveLocked("a").conn != nil || c.nodes["a"].AsleepSince == nil {
 		t.Fatal("with the other exec node resumed, this one may sleep")
 	}
 }
@@ -176,21 +176,21 @@ func TestSleepRequestGrant(t *testing.T) {
 	now := time.Now()
 	c.mu.Lock()
 	c.liveLocked("a").reserved = 1
-	c.sleepRequestLocked("a", c.conns["a"], now)
-	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, now)
+	if c.peekLiveLocked("a").conn == nil || c.nodes["a"].AsleepSince != nil {
 		t.Fatal("a held node was put to sleep")
 	}
 	c.liveLocked("a").reserved = 0
 	c.sleepRequestLocked("a", &nodeConn{}, now) // a request left on a replaced connection
-	if c.conns["a"] == nil {
+	if c.peekLiveLocked("a").conn == nil {
 		t.Fatal("a stale connection put the node to sleep")
 	}
-	c.sleepRequestLocked("b", c.conns["b"], now) // setting off
-	if c.conns["b"] == nil {
+	c.sleepRequestLocked("b", c.peekLiveLocked("b").conn, now) // setting off
+	if c.peekLiveLocked("b").conn == nil {
 		t.Fatal("a node with the setting off was put to sleep")
 	}
-	c.sleepRequestLocked("a", c.conns["a"], now)
-	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil || !c.asleepLocked("a") {
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, now)
+	if c.peekLiveLocked("a").conn != nil || c.nodes["a"].AsleepSince == nil || !c.asleepLocked("a") {
 		t.Fatal("not marked asleep and offline")
 	}
 	c.sleepRequestLocked("a", &nodeConn{}, now) // a repeat from the closing connection: ignored
@@ -223,7 +223,7 @@ func asleepController(t *testing.T) *Controller {
 	c := sleepController(t)
 	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
 	c.mu.Lock()
-	c.sleepRequestLocked("a", c.conns["a"], time.Now())
+	c.sleepRequestLocked("a", c.peekLiveLocked("a").conn, time.Now())
 	c.mu.Unlock()
 	if !c.nodeAsleepForTest("a") {
 		t.Fatal("setup: node a is not asleep")
@@ -312,7 +312,7 @@ func TestWakeForWorkWakesSleepers(t *testing.T) {
 	sent := stubWake(t)
 	c := asleepController(t)
 	c.mu.Lock()
-	delete(c.conns, "b") // plainly offline, never asked to sleep
+	c.peekLiveLocked("b").conn = nil // plainly offline, never asked to sleep
 	c.mu.Unlock()
 	c.wakeForWork("")
 	if sent() != 2 {
@@ -326,13 +326,13 @@ func TestChatWaitsForSleepingNode(t *testing.T) {
 	sent := stubWake(t)
 	c := asleepController(t)
 	c.mu.Lock()
-	delete(c.conns, "b")
+	c.peekLiveLocked("b").conn = nil
 	c.mu.Unlock()
 	go func() {
 		time.Sleep(700 * time.Millisecond)
 		c.mu.Lock()
 		c.nodeAwakeLocked(c.nodes["a"], time.Now())
-		c.conns["a"] = &nodeConn{}
+		c.liveLocked("a").conn = &nodeConn{}
 		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}
 		c.mu.Unlock()
 	}()
@@ -347,7 +347,7 @@ func TestChatWaitsForSleepingNode(t *testing.T) {
 	}
 	// With the node marked "did not wake", the same call fails at once.
 	c.mu.Lock()
-	delete(c.conns, "a")
+	c.peekLiveLocked("a").conn = nil
 	now := time.Now()
 	c.nodes["a"].AsleepSince, c.nodes["a"].WakeFailed = &now, true
 	c.mu.Unlock()

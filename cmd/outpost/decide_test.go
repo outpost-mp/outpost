@@ -389,7 +389,7 @@ func TestDecideWaitsForTheNodeThatHasTheModel(t *testing.T) {
 	add := func(id string, used uint64, models ...ModelInfo) {
 		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{RAMBytes: 32 * gb, Features: []string{"job.decide"}, Runtime: &RuntimeInfo{Build: "b13600"}, Models: models}}
 		c.liveLocked(id).hb = &Heartbeat{RAMTotalBytes: 32 * gb, RAMUsedBytes: used}
-		c.conns[id] = nil
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	add("has", 30*gb, ModelInfo{Name: m.Name})
 	if _, err := c.auxNode(m, "job.decide"); !errors.Is(err, errDecideNoRoom) {

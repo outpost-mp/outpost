@@ -164,7 +164,7 @@ func TestWhichNodeSwitches(t *testing.T) {
 		c.dataDir = t.TempDir()
 		for _, n := range ids {
 			c.nodes[n] = &NodeRec{ID: n, Name: n, Hello: bigCPU(), ChatSwitch: bp(true)}
-			c.conns[n], c.liveLocked(n).hb = &nodeConn{}, &Heartbeat{InferenceRdy: true}
+			c.liveLocked(n).conn, c.liveLocked(n).hb = &nodeConn{}, &Heartbeat{InferenceRdy: true}
 		}
 		c.nodes["n"].Name = "n"
 		return c
@@ -183,7 +183,7 @@ func TestWhichNodeSwitches(t *testing.T) {
 		change func(c *Controller)
 		why    string
 	}{
-		"offline":        {func(c *Controller) { delete(c.conns, "n") }, whyNoOptIn},
+		"offline":        {func(c *Controller) { c.peekLiveLocked("n").conn = nil }, whyNoOptIn},
 		"no heartbeat":   {func(c *Controller) { c.peekLiveLocked("n").hb = nil }, "busy"},
 		"paused":         {func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true }, "busy"},
 		"being set up":   {func(c *Controller) { c.pipelines["n"] = &pipeline{} }, "busy"},
@@ -219,7 +219,7 @@ func TestWhichNodeSwitches(t *testing.T) {
 	}
 	// Offering to turn it on, with nobody online, says so.
 	c = mk()
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	if _, why := c.planChatLoadWith(needCoding, true); why != "no online node can load a model for this" {
 		t.Errorf("the reason: %q", why)
 	}
@@ -506,7 +506,7 @@ func TestAllowingANodeToSwitch(t *testing.T) {
 		c.nodes[id] = &NodeRec{ID: id, Name: id, Hello: bigCPU(), ChatSwitch: bp(false)}
 	}
 	c.nodes["n"].ChatSwitch = bp(false)
-	c.conns["n"], c.conns["b"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("n").conn, c.liveLocked("b").conn = &nodeConn{}, &nodeConn{}
 	on := func() string {
 		s := ""
 		for _, id := range []string{"n", "b", "off"} {

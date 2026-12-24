@@ -114,7 +114,7 @@ func (c *Controller) hoursLoop() {
 			was, seen := last[id]
 			last[id] = open
 			if seen && was != open {
-				if nc := c.conns[id]; nc != nil {
+				if nc := c.peekLiveLocked(id).conn; nc != nil {
 					out = append(out, send{nc, c.nodeSettingsLocked(n)})
 				}
 			}

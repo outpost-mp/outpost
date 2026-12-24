@@ -175,6 +175,30 @@ func clearRestartsAndUpdates(c *Controller) {
 	}
 }
 
+// withConns adds connections to the records of a Controller literal in a test (lives may be nil).
+func withConns(lives map[string]*nodeLive, conns map[string]*nodeConn) map[string]*nodeLive {
+	if lives == nil {
+		lives = map[string]*nodeLive{}
+	}
+	for id, nc := range conns {
+		if lives[id] == nil {
+			lives[id] = &nodeLive{}
+		}
+		lives[id].conn = nc
+	}
+	return lives
+}
+
+// setConns makes conns the only connections, as `c.conns = map...{...}` did.
+func setConns(c *Controller, conns map[string]*nodeConn) {
+	for _, lv := range c.lives {
+		lv.conn = nil
+	}
+	for id, nc := range conns {
+		c.liveLocked(id).conn = nc
+	}
+}
+
 // clearCooldowns ends every node's rest after a failed job, as tests do between cases.
 func clearCooldowns(c *Controller) {
 	c.mu.Lock()
@@ -273,7 +297,6 @@ func TestNodeHistFileKeepsItsShape(t *testing.T) {
 // list itself and those not moved yet, and no new one may join them.
 var controllerMapKeys = map[string]string{
 	"nodes": "node", "lives": "node",
-	"conns":     "node", // the node link: to move (docs/roadmap/one-record-per-node.md)
 	"pipelines": "node", // a model setup under way: cancelled and waited for through its own helpers
 	"repinAcks": "node", // belongs to one certificate swap, made and dropped with it (controller_tls.go)
 
@@ -283,7 +306,7 @@ var controllerMapKeys = map[string]string{
 	"apiLoads": "model", "apiFails": "model", "kvRecs": "chat",
 }
 
-var controllerNodeMapsAllowed = []string{"nodes", "lives", "conns", "pipelines", "repinAcks"}
+var controllerNodeMapsAllowed = []string{"nodes", "lives", "pipelines", "repinAcks"}
 
 func TestNoNewMapByNodeOnTheController(t *testing.T) {
 	fset := token.NewFileSet()

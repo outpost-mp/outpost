@@ -92,7 +92,7 @@ func (c *Controller) transfersLocked() []string {
 		if u == nil {
 			continue
 		}
-		if c.conns[id] != nil && now.Sub(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing") {
+		if c.peekLiveLocked(id).conn != nil && now.Sub(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing") {
 			out = append(out, c.nodeLabelLocked(id)+" downloading its update")
 		}
 	}
@@ -102,7 +102,7 @@ func (c *Controller) transfersLocked() []string {
 			continue
 		}
 		format, ok := nodeTransferOps[op.Op]
-		if !ok || c.conns[id] == nil || now.Sub(op.Updated) > nodeOpFresh || (op.State != "downloading" && op.State != "preparing") {
+		if !ok || c.peekLiveLocked(id).conn == nil || now.Sub(op.Updated) > nodeOpFresh || (op.State != "downloading" && op.State != "preparing") {
 			continue
 		}
 		out = append(out, fmt.Sprintf(format, op.Target, c.nodeLabelLocked(id)))

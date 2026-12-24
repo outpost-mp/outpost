@@ -649,7 +649,7 @@ func sdNode(t *testing.T, c *Controller, id string, ok func(kind string) string)
 			return
 		}
 		c.mu.Lock()
-		c.conns[id] = &nodeConn{conn: conn}
+		c.liveLocked(id).conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -657,7 +657,7 @@ func sdNode(t *testing.T, c *Controller, id string, ok func(kind string) string)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	c.mu.Lock()
-	delete(c.conns, id)
+	c.peekLiveLocked(id).conn = nil
 	c.mu.Unlock()
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
@@ -697,7 +697,7 @@ func sdNode(t *testing.T, c *Controller, id string, ok func(kind string) string)
 	}()
 	for i := 0; i < 200; i++ {
 		c.mu.Lock()
-		on := c.conns[id] != nil
+		on := c.peekLiveLocked(id).conn != nil
 		c.mu.Unlock()
 		if on {
 			return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }
@@ -826,7 +826,7 @@ func TestGettingANodeReadyFails(t *testing.T) {
 		t.Errorf("no build: %v", err)
 	}
 	c.mu.Lock()
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	c.mu.Unlock()
 	if err := c.ensureSDOnNode(ctx, "n", def); err == nil || !strings.Contains(err.Error(), "offline") {
 		t.Errorf("offline: %v", err)

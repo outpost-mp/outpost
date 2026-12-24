@@ -101,7 +101,10 @@ func (c *Controller) speechReadyLocked() bool {
 	if c.speechModelLocked() == nil {
 		return false
 	}
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil && hasFeature(n.Hello.Features, "job.transcribe") {
 			return true
 		}
@@ -125,7 +128,7 @@ func (c *Controller) Transcribe(ctx context.Context, wav []byte) (text, model st
 		return "", "", err
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return "", "", errNodeAway

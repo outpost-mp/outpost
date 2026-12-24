@@ -88,7 +88,7 @@ func TestReleaseGuardDetails(t *testing.T) {
 	p := newPipeline(cancel)
 	p.release = true
 	c.pipelines["a"] = p
-	c.conns["a"] = nil
+	c.liveLocked("a").conn = nil
 	r := httptest.NewRequest("POST", "/", nil)
 	r.SetPathValue("id", "a")
 	c.handleUnloadModel(httptest.NewRecorder(), r)
@@ -117,7 +117,7 @@ func TestFinishedComparisonsDoNotCount(t *testing.T) {
 	}
 	c.liveLocked("m").hb = &Heartbeat{LoadedModel: "x", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "m"}
-	c.conns["m"], c.conns["n"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("m").conn, c.liveLocked("n").conn = &nodeConn{}, &nodeConn{}
 	rec := httptest.NewRecorder()
 	c.handleCompareStart(rec, httptest.NewRequest("POST", "/", strings.NewReader(`{"prompt":"hi","nodes":["n","m"]}`)))
 	if strings.Contains(rec.Body.String(), "too many") {

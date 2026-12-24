@@ -74,7 +74,7 @@ func kvController(t *testing.T) (*Controller, func(want ...int) []KVDrop) {
 			return
 		}
 		c.mu.Lock()
-		c.conns["n"] = &nodeConn{conn: conn}
+		c.liveLocked("n").conn = &nodeConn{conn: conn}
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -104,7 +104,7 @@ func kvController(t *testing.T) (*Controller, func(want ...int) []KVDrop) {
 	}()
 	for i := 0; i < 200; i++ {
 		c.mu.Lock()
-		ok := c.conns["n"] != nil
+		ok := c.peekLiveLocked("n").conn != nil
 		c.mu.Unlock()
 		if ok {
 			break

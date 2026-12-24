@@ -12,7 +12,7 @@ import (
 // holding c.mu, and then give the same answer as before.
 func TestTemplateViewsDoNotLockTasksUnderControllerLock(t *testing.T) {
 	ended := time.Now().Add(-time.Minute)
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{},
 		tasks: map[string]*Task{
 			"t1": {ID: "t1", Status: "running", Created: time.Now().Add(-90 * time.Second)},
 			"t2": {ID: "t2", Status: "done", Created: ended.Add(-30 * time.Second), Ended: &ended},

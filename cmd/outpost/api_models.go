@@ -38,7 +38,7 @@ func (c *Controller) apiModels() []apiModel {
 	// Not workerNodes: a model on a node that is taking no work for a moment (a picture is rendering) is still loaded.
 	loaded, names := map[string]bool{}, map[string]bool{}
 	for id, n := range c.nodes {
-		if hb := c.peekLiveLocked(id).hb; c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.Paused && hb.LoadedModel != "" && c.pipelines[id] == nil && n.Hours.open(now) {
+		if hb := c.peekLiveLocked(id).hb; c.peekLiveLocked(id).conn != nil && hb != nil && hb.InferenceRdy && !hb.Paused && hb.LoadedModel != "" && c.pipelines[id] == nil && n.Hours.open(now) {
 			loaded[hb.LoadedModel], names[hb.LoadedModel] = true, true
 		}
 	}
@@ -88,7 +88,7 @@ func (c *Controller) apiLoadableLocked(name string) bool {
 // apiMayLoadOnLocked: the node is online and its settings let a request change
 // its model. c.mu must be held.
 func (c *Controller) apiMayLoadOnLocked(id string, n *NodeRec, helpers map[string]bool) bool {
-	return n.chatSwitchOn() && c.conns[id] != nil && n.Hello != nil && c.peekLiveLocked(id).hb != nil &&
+	return n.chatSwitchOn() && c.peekLiveLocked(id).conn != nil && n.Hello != nil && c.peekLiveLocked(id).hb != nil &&
 		!c.engineLocked(id) && len(n.Pool) == 0 && !helpers[id]
 }
 
@@ -121,7 +121,7 @@ func (c *Controller) modelServedLocked(model string, now time.Time) bool {
 		if c.modelComingBackLocked(id, now) == model && (hb == nil || hb.LoadedModel == "" || hb.LoadedModel == model) {
 			return true
 		}
-		if c.conns[id] == nil && !c.asleepLocked(id) {
+		if c.peekLiveLocked(id).conn == nil && !c.asleepLocked(id) {
 			continue
 		}
 		if hb != nil && hb.LoadedModel == model {

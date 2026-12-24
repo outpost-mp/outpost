@@ -52,7 +52,7 @@ type BestAllRow struct {
 func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string]bool, now time.Time) string {
 	hb := c.peekLiveLocked(id).hb
 	switch {
-	case c.conns[id] == nil || n.Hello == nil || hb == nil:
+	case c.peekLiveLocked(id).conn == nil || n.Hello == nil || hb == nil:
 		return "offline"
 	case n.modelControl() == "manual" || !n.chatSwitchOn():
 		return "model control is Manual"

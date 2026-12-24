@@ -174,7 +174,7 @@ func TestLogKeepsLinesOfTheSameMoment(t *testing.T) {
 // "auto" may be answered by any loaded node, so its context is the smallest one.
 func TestAutoContextIsTheSmallest(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
+	c.liveLocked("n").conn, c.liveLocked("n2").conn = &nodeConn{}, &nodeConn{}
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "n2", Hello: c.nodes["n"].Hello}
 	for id, ctx := range map[string]int{"n": 131072, "n2": 16384} {
 		c.liveLocked(id).hb = &Heartbeat{LoadedModel: "m-" + id, InferenceRdy: true}

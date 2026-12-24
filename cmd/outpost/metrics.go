@@ -70,7 +70,7 @@ func (c *Controller) renderMetrics() string {
 	var rows []row
 	names := map[string]int{}
 	for id, n := range c.nodes {
-		_, on := c.conns[id]
+		on := c.peekLiveLocked(id).conn != nil
 		r := row{id: id, name: displayName(n), online: on, hb: c.peekLiveLocked(id).hb}
 		r.seen, _ = c.lastSeenOfLocked(id)
 		r.asleep = n.AsleepSince != nil

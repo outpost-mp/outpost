@@ -59,7 +59,10 @@ var lockedGuard = map[string]string{
 }
 
 // lockTypes are the types whose locks are tracked, with the getter that returns each.
-var lockGetters = map[string]string{"getChat": "Chat", "getProject": "Project", "getTask": "Task"}
+// The two that return a node's record are here so that what is read from it has a type: nc := c.peekLiveLocked(id).conn
+// is a nodeConn, and a write to it under a lock is seen (blockcheck_test.go).
+var lockGetters = map[string]string{"getChat": "Chat", "getProject": "Project", "getTask": "Task",
+	"peekLiveLocked": "nodeLive", "liveLocked": "nodeLive"}
 
 type lockFunc struct {
 	file  string

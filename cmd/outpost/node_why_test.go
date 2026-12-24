@@ -301,10 +301,10 @@ func TestMetricsForTrouble(t *testing.T) {
 	now := time.Now()
 	c := &Controller{
 		nodes: map[string]*NodeRec{"a": {ID: "a", Name: "box", Hello: &Hello{AgentVersion: "1.2.3", OS: "linux", Arch: "arm64"}}, "b": {ID: "b", Name: "box"}, "g": {ID: "g", Name: "gone"}},
-		conns: map[string]*nodeConn{"a": {}, "b": {}},
-		lives: map[string]*nodeLive{"g": {lastSeen: time.Unix(1700000000, 0)},
+
+		lives: withConns(map[string]*nodeLive{"g": {lastSeen: time.Unix(1700000000, 0)},
 			"a": {clockSkew: 1500 * time.Millisecond, hasSkew: true, hb: &Heartbeat{RAMUsedBytes: 7987654321, SwapUsedBytes: 4096, recv: now, Storage: &StorageUse{DiskFree: 5, DiskTotal: 9}, LlamaError: "x"}},
-			"b": {hb: &Heartbeat{}}},
+			"b": {hb: &Heartbeat{}}}, map[string]*nodeConn{"a": {}, "b": {}}),
 	}
 	w := c.whyLocked("g")
 	w.drops[dropTimeout], w.oomTotal, w.crashTotal, w.loadFailures, w.calls, w.firstToken = 3, 1, 2, 4, 5, 2.5

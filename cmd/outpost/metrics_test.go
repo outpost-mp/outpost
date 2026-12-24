@@ -10,8 +10,8 @@ import (
 func TestRenderMetrics(t *testing.T) {
 	c := &Controller{
 		nodes: map[string]*NodeRec{"a": {ID: "a", Name: `we"ird`}, "b": {ID: "b", Name: "off"}},
-		conns: map[string]*nodeConn{"a": {}},
-		lives: hbLives(map[string]*Heartbeat{"a": {CPUPct: 12.5, GPUUtilPct: []int{40}, LoadedModel: "m", InferenceRdy: true, Agent: &ProcStats{Goroutines: 31, HeapBytes: 4096, Started: 1000}}}),
+
+		lives: withConns(hbLives(map[string]*Heartbeat{"a": {CPUPct: 12.5, GPUUtilPct: []int{40}, LoadedModel: "m", InferenceRdy: true, Agent: &ProcStats{Goroutines: 31, HeapBytes: 4096, Started: 1000}}}), map[string]*nodeConn{"a": {}}),
 		tasks: map[string]*Task{"t": {Status: "running"}},
 	}
 	out := c.renderMetrics()

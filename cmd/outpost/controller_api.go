@@ -264,7 +264,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: running[id],
 			IdleNow: formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, n.IdleUnload))}
-		if nc, ok := c.conns[id]; ok {
+		if nc := c.peekLiveLocked(id).conn; nc != nil {
 			v.Online, v.Addr = true, nc.addr
 		}
 		if t, ok := c.lastSeenOfLocked(id); ok {
@@ -437,7 +437,7 @@ func (c *Controller) pushNodeSettings() {
 	var out []send
 	c.mu.Lock()
 	for id, n := range c.nodes {
-		if nc := c.conns[id]; nc != nil {
+		if nc := c.peekLiveLocked(id).conn; nc != nil {
 			out = append(out, send{nc, c.nodeSettingsLocked(n)})
 		}
 	}
@@ -586,7 +586,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		n.Hours = req.Hours
 	}
 	c.saveNodesLocked()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
 	if nc != nil { // before the wait: two changes at once would reach the node in any order after it
@@ -610,10 +610,9 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		c.settings.LocalNode = false
 		c.saveSettingsKeptLocked()
 	}
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	delete(c.nodes, id)
 	delete(c.lives, id) // everything in its nodeLive record at once
-	delete(c.conns, id)
 	for _, other := range c.nodes {
 		kept := other.Pool[:0]
 		for _, h := range other.Pool {
@@ -658,7 +657,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	n, ok := c.nodes[id]
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	if !ok || nc == nil {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
@@ -767,7 +766,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	j, ok := c.jobs[r.PathValue("id")]
 	var nc *nodeConn
 	if ok {
-		nc = c.conns[j.NodeID]
+		nc = c.peekLiveLocked(j.NodeID).conn
 	}
 	c.mu.Unlock()
 	if !ok || nc == nil {

@@ -118,7 +118,7 @@ func execOut(path string) (string, error) {
 }
 
 func TestToolRecommendations(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}}
+	c := &Controller{nodes: map[string]*NodeRec{}}
 	if got := c.toolRecsLocked(); got != nil {
 		t.Fatalf("no exec node, no notice: %+v", got)
 	}
@@ -128,7 +128,7 @@ func TestToolRecommendations(t *testing.T) {
 			h.Tools = append(h.Tools, ToolInfo{Name: tl})
 		}
 		c.nodes[id] = &NodeRec{ID: id, Name: name, ExecEnabled: true, Hello: h}
-		c.conns[id] = &nodeConn{}
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	add("w", "Win", "windows", "amd64", "go")
 	add("m", "Mac", "darwin", "arm64", "go")
@@ -146,7 +146,7 @@ func TestToolRecommendations(t *testing.T) {
 		t.Errorf("after chromium appeared: %+v", recs)
 	}
 	// Only a Mac: the notice says why nothing can be offered.
-	d := &Controller{nodes: map[string]*NodeRec{"m": c.nodes["m"]}, conns: c.conns, lives: c.lives}
+	d := &Controller{nodes: map[string]*NodeRec{"m": c.nodes["m"]}, lives: c.lives}
 	if recs := d.toolRecsLocked(); len(recs) != 1 || recs[0].Reason == "" || len(recs[0].Nodes) != 0 {
 		t.Errorf("mac only: %+v", recs)
 	}

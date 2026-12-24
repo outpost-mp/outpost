@@ -57,7 +57,7 @@ func (c *Controller) handleAttachEngine(w http.ResponseWriter, r *http.Request) 
 		req.URL, req.Label, req.Model = cfg.URL, cfg.Label, cfg.Model
 	}
 	c.mu.Lock()
-	n, nc := c.nodes[id], c.conns[id]
+	n, nc := c.nodes[id], c.peekLiveLocked(id).conn
 	can := n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, "engine.attach")
 	busy := c.pipelines[id] != nil
 	hb := c.peekLiveLocked(id).hb

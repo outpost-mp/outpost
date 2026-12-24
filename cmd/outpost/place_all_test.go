@@ -25,7 +25,7 @@ func bestAllCtl() *Controller {
 	for id := range c.nodes {
 		c.liveLocked(id).hb = &Heartbeat{InferenceRdy: true}
 	}
-	c.conns["off"] = nil
+	c.liveLocked("off").conn = nil
 	c.peekLiveLocked("busy").hb.InferenceBusy = 1
 	c.nodes["man"].setModelControl("manual")
 	c.dataDir = ""

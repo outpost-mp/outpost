@@ -383,7 +383,7 @@ func TestFileOpsLimits(t *testing.T) {
 // ---------- the disk ----------
 
 func TestStorageNumbersAndSettings(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{}}
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, nodes: map[string]*NodeRec{}}
 	for p, n := range map[string]int{"tasks/t/a": 10, "models/m/x": 20, "releases/r": 30, "agent/a": 5, "projects/p": 40, "stash/s": 50, "chats/c.json": 7, "chats/c-images/i": 8, "chats/c-docs/d": 9, "chats/c-runs/r": 11, "settings-old": 3, "strange/x": 4} {
 		writeAt(t, filepath.Join(c.dataDir, p), strings.Repeat("x", n))
 	}

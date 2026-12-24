@@ -108,7 +108,7 @@ func TestNotifyBrowserFeed(t *testing.T) {
 }
 
 func TestNodeOfflineNotifiesOnce(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{"n1": {Name: "node01"}},
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {Name: "node01"}},
 		lives: map[string]*nodeLive{"n1": {lastSeen: time.Now().Add(-6 * time.Minute)}}}
 	c.sweepOfflineNodes(time.Now())
 	c.sweepOfflineNodes(time.Now())

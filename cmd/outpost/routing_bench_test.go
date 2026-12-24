@@ -10,8 +10,8 @@ import (
 // the run) must not leave the node marked as benchmarking.
 func TestBenchmarkGivingUpFreesTheNode(t *testing.T) {
 	c := &Controller{
-		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n", Benching: true}},
-		lives:     map[string]*nodeLive{"n": {reserved: exclusive, hb: &Heartbeat{InferenceRdy: true}}}, // no model any more
+		nodes:     map[string]*NodeRec{"n": {ID: "n", Benching: true}},
+		lives:     withConns(map[string]*nodeLive{"n": {reserved: exclusive, hb: &Heartbeat{InferenceRdy: true}}}, map[string]*nodeConn{"n": {}}), // no model any more
 		pipelines: map[string]*pipeline{},
 	}
 	func() {

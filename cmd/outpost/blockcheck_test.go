@@ -321,13 +321,20 @@ func waitScanOf(t *testing.T, src string) []string {
 
 func TestNoWaitingUnderLockSeesWaits(t *testing.T) {
 	const types = `
-type Controller struct { mu sync.Mutex; conns map[string]*nodeConn; tasks map[string]*Task }
+type Controller struct { mu sync.Mutex; conns map[string]*nodeConn; lives map[string]*nodeLive; tasks map[string]*Task }
 type Task struct { mu sync.Mutex; ch chan int }
+type nodeLive struct{ conn *nodeConn }
+func (c *Controller) peekLiveLocked(id string) *nodeLive { return &nodeLive{} }
 type nodeConn struct{}
 func (nc *nodeConn) send(typ string, body any) error { return nil }
 `
 	for _, x := range []struct{ name, src, want string }{
 		{"a write to a node", `func (c *Controller) f(id string) { c.mu.Lock(); nc := c.conns[id]; nc.send("x", nil); c.mu.Unlock() }`, "writes to a node's connection"},
+		{"a write to a node from its record", `func (c *Controller) f(id string) { c.mu.Lock(); nc := c.peekLiveLocked(id).conn; nc.send("x", nil); c.mu.Unlock() }`, "writes to a node's connection"},
+		{"a write to a node in a loop over the records", `func (c *Controller) f() { c.mu.Lock(); for _, lv := range c.lives { nc := lv.conn; nc.send("x", nil) }; c.mu.Unlock() }`, "writes to a node's connection"},
+		{"a write straight through the record", `func (c *Controller) f(id string) { c.mu.Lock(); c.peekLiveLocked(id).conn.send("x", nil); c.mu.Unlock() }`, "writes to a node's connection"},
+		{"a write through the record kept in a name", `func (c *Controller) f(id string) { c.mu.Lock(); lv := c.peekLiveLocked(id); lv.conn.send("x", nil); c.mu.Unlock() }`, "writes to a node's connection"},
+		{"a write to a node taken as one of two", `func (c *Controller) f(id string) { c.mu.Lock(); t, nc := c.tasks[id], c.peekLiveLocked(id).conn; _ = t; nc.send("x", nil); c.mu.Unlock() }`, "writes to a node's connection"},
 		{"a web request", `func (c *Controller) f(hc *http.Client, r *http.Request) { c.mu.Lock(); defer c.mu.Unlock(); hc.Do(r) }`, "makes a web request"},
 		{"a program", `func (c *Controller) f() { c.mu.Lock(); exec.Command("git").Run(); c.mu.Unlock() }`, "runs a program"},
 		{"a sleep", `func (t *Task) f() { t.mu.Lock(); time.Sleep(time.Second); t.mu.Unlock() }`, "holds Task.mu and sleeps"},

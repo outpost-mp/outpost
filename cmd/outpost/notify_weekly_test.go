@@ -23,7 +23,7 @@ func TestNextWeekly(t *testing.T) {
 }
 
 func TestWeeklyText(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "gaming"}}, conns: map[string]*nodeConn{}}
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "gaming"}}}
 	now := time.Now()
 	recent, old := now.Add(-24*time.Hour), now.Add(-10*24*time.Hour)
 	c.tasks["a"] = &Task{ID: "a", Status: "done", Ended: &recent, CostUSD: 0.5, Subtasks: []*SubtaskState{{Status: "done", Node: "n1"}, {Status: "done", Node: "n1"}}}

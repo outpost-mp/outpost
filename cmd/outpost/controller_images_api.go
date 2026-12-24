@@ -97,7 +97,7 @@ func (c *Controller) handleImageInstall(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req)
 	c.mu.Lock()
-	online := c.conns[req.Node] != nil
+	online := c.peekLiveLocked(req.Node).conn != nil
 	c.mu.Unlock()
 	if !online {
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})

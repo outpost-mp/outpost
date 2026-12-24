@@ -153,7 +153,7 @@ func (c *Controller) watchNodeGone(ctx context.Context, node string, gone func()
 			return
 		case now := <-t.C:
 			c.mu.Lock()
-			_, up := c.conns[node]
+			up := c.peekLiveLocked(node).conn != nil
 			c.mu.Unlock()
 			switch {
 			case up:

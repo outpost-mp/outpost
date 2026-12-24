@@ -63,7 +63,7 @@ type askWaiter struct {
 
 func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, out any) error {
 	c.mu.Lock()
-	nc := c.conns[nodeID]
+	nc := c.peekLiveLocked(nodeID).conn
 	n := c.nodes[nodeID]
 	old := n != nil && n.Hello != nil && !c.nodeHasLocked(nodeID, "node.ask")
 	c.mu.Unlock()

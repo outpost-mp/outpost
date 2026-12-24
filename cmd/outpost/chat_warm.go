@@ -26,11 +26,11 @@ func (c *Controller) warmTarget(pref, last string) string {
 	defer c.mu.Unlock()
 	cold := func(id string) bool {
 		hb := c.peekLiveLocked(id).hb
-		return c.conns[id] != nil && hb != nil && hb.IdleUnloaded && !hb.GPUYielding && time.Since(c.peekLiveLocked(id).warmed) > warmCooldown
+		return c.peekLiveLocked(id).conn != nil && hb != nil && hb.IdleUnloaded && !hb.GPUYielding && time.Since(c.peekLiveLocked(id).warmed) > warmCooldown
 	}
 	warm := func(id string, model string) bool {
 		hb := c.peekLiveLocked(id).hb
-		return c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.IdleUnloaded && !hb.GPUYielding && (model == "" || hb.LoadedModel == model)
+		return c.peekLiveLocked(id).conn != nil && hb != nil && hb.InferenceRdy && !hb.IdleUnloaded && !hb.GPUYielding && (model == "" || hb.LoadedModel == model)
 	}
 	model := ""
 	if last != "" && slices.Contains(ids, last) && cold(last) {
@@ -90,7 +90,7 @@ func (c *Controller) handleChatWarm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.liveLocked(id).warmed = time.Now()
 	c.mu.Unlock()
 	if nc == nil || nc.send("model.wake", struct{}{}) != nil {

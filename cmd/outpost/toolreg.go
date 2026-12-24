@@ -200,7 +200,7 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 	}
 	for _, id := range execs {
 		c.mu.Lock()
-		online := c.conns[id] != nil
+		online := c.peekLiveLocked(id).conn != nil
 		var h Hello
 		if n := c.nodes[id]; n != nil && n.Hello != nil {
 			h = *n.Hello

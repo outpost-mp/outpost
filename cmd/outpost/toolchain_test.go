@@ -100,7 +100,7 @@ func TestExecNodesWith(t *testing.T) {
 
 func TestToolsPrompt(t *testing.T) {
 	c := &Controller{
-		conns: map[string]*nodeConn{"w": {}, "l": {}},
+		lives: withConns(nil, map[string]*nodeConn{"w": {}, "l": {}}),
 		nodes: map[string]*NodeRec{
 			"w": {ID: "w", Name: "win", ExecEnabled: true, Hello: &Hello{OS: "windows", Shell: shellPowerShell, Tools: []ToolInfo{{Name: "git", Version: "2.45"}}}},
 			"l": {ID: "l", Name: "lin", ExecEnabled: true, Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "go", Version: "1.24.7"}}}},

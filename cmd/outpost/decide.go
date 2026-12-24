@@ -185,7 +185,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 		return nil, err
 	}
 	c.mu.Lock()
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return nil, errNodeAway

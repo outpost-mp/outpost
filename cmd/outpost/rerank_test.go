@@ -53,7 +53,7 @@ func TestClipRunes(t *testing.T) {
 
 // Without a reranker model the search order must stand and the call must not panic.
 func TestRerankHitsFallsBack(t *testing.T) {
-	c := &Controller{models: map[string]*ModelRec{}, conns: map[string]*nodeConn{}}
+	c := &Controller{models: map[string]*ModelRec{}}
 	if c.rerankAvailable() {
 		t.Fatal("no model, nothing available")
 	}

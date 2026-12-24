@@ -99,7 +99,7 @@ func (c *Controller) wakeNode(id string) error {
 		macs = n.Hello.MACs
 	}
 	addr := n.LastAddr
-	_, online := c.conns[id]
+	online := c.peekLiveLocked(id).conn != nil
 	c.mu.Unlock()
 	if online {
 		return errors.New("the node is already online, so there is nothing to wake")
@@ -146,7 +146,7 @@ func (c *Controller) wakeForWork(label string) {
 		if !c.settings.WakeForWork && n.AsleepSince == nil { // a node Outpost put to sleep is woken whatever the setting says
 			continue
 		}
-		if _, on := c.conns[id]; on || n.Hello == nil || len(n.Hello.MACs) == 0 || !n.Hours.open(now) {
+		if on := c.peekLiveLocked(id).conn != nil; on || n.Hello == nil || len(n.Hello.MACs) == 0 || !n.Hours.open(now) {
 			continue
 		}
 		if label != "" && !hasLabel(n.Labels, label) {

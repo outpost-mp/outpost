@@ -813,7 +813,7 @@ func TestSpeechThatFails(t *testing.T) {
 		return len(c.jobs) > 0
 	})
 	c.mu.Lock()
-	delete(c.conns, "n")
+	c.peekLiveLocked("n").conn = nil
 	ready := c.speechReadyLocked()
 	c.mu.Unlock()
 	if w := say(context.Background()); w.Code != 503 || ready {

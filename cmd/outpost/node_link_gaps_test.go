@@ -217,7 +217,7 @@ func TestNodeLinkRefusesBadFirstMessages(t *testing.T) {
 	if _, code := l.next(); code != websocket.StatusPolicyViolation {
 		t.Errorf("another protocol: closed %d", code)
 	}
-	if g.c.mu.Lock(); len(g.c.conns) != 0 || g.c.nodes["n1"].Hello != nil {
+	if g.c.mu.Lock(); g.c.onlineCountLocked() != 0 || g.c.nodes["n1"].Hello != nil {
 		t.Error("a refused connection was registered")
 	}
 	g.c.mu.Unlock()
@@ -289,7 +289,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	}
 	waitFor(t, func() bool { return g.ended.Load() == 1 }) // the old connection's handler must leave the new one alone
 	c.mu.Lock()
-	if c.conns["n1"] == nil {
+	if c.peekLiveLocked("n1").conn == nil {
 		t.Error("the old connection's end took the new connection off the list")
 	}
 	c.peekLiveLocked("n1").update = nil // a disconnect right after an update is expected and not recorded
@@ -298,8 +298,8 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	g.eventually("disconnected", g.hasEvent("n1", "disconnected", "lost"))
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conns["n1"] != nil || !n.LastSeenAt.Equal(c.peekLiveLocked("n1").lastSeen) {
-		t.Errorf("after the disconnect: connected %v, last seen saved as %v, was %v", c.conns["n1"] != nil, n.LastSeenAt, c.peekLiveLocked("n1").lastSeen)
+	if c.peekLiveLocked("n1").conn != nil || !n.LastSeenAt.Equal(c.peekLiveLocked("n1").lastSeen) {
+		t.Errorf("after the disconnect: connected %v, last seen saved as %v, was %v", c.peekLiveLocked("n1").conn != nil, n.LastSeenAt, c.peekLiveLocked("n1").lastSeen)
 	}
 }
 
@@ -448,19 +448,19 @@ func TestDispatchJobFailures(t *testing.T) {
 	if _, err := c.dispatchJob("n1", &JobDispatch{Kind: "exec"}, "x"); err == nil {
 		t.Error("a job went to a node that is not connected")
 	}
-	c.conns["gone"] = &nodeConn{}
+	c.liveLocked("gone").conn = &nodeConn{}
 	if _, err := c.dispatchJob("gone", &JobDispatch{Kind: "exec"}, "x"); err == nil {
 		t.Error("a job went to a node that was removed")
 	}
-	delete(c.conns, "gone")
+	c.peekLiveLocked("gone").conn = nil
 	g.connect("k1", helloNow())
 	c.mu.Lock()
-	nc := c.conns["n1"]
+	nc := c.peekLiveLocked("n1").conn
 	c.mu.Unlock()
 	nc.conn.CloseNow()
 	waitFor(t, func() bool { return g.ended.Load() == 1 }) // its handler takes it off the list
 	c.mu.Lock()
-	c.conns["n1"] = nc // the connection just broke and nobody has noticed yet
+	c.liveLocked("n1").conn = nc // the connection just broke and nobody has noticed yet
 	c.mu.Unlock()
 	job := &JobDispatch{Kind: "exec"}
 	_, err := c.dispatchJob("n1", job, "x")
@@ -770,8 +770,8 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	_ = alive
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conns["n1"] != nil || c.conns["n2"] == nil {
-		t.Errorf("connected: n1 %v, n2 %v", c.conns["n1"] != nil, c.conns["n2"] != nil)
+	if c.peekLiveLocked("n1").conn != nil || c.peekLiveLocked("n2").conn == nil {
+		t.Errorf("connected: n1 %v, n2 %v", c.peekLiveLocked("n1").conn != nil, c.peekLiveLocked("n2").conn != nil)
 	}
 	if !c.nodes["n1"].LastSeenAt.Equal(c.peekLiveLocked("n1").lastSeen) || !c.nodes["n2"].LastSeenAt.Equal(c.peekLiveLocked("n2").lastSeen) {
 		t.Error("the time a node was last seen is not saved")

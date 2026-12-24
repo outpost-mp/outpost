@@ -10,7 +10,7 @@ import (
 
 func eventsController(t *testing.T) *Controller {
 	t.Helper()
-	return &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a"}}, conns: map[string]*nodeConn{}}
+	return &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 }
 
 func getEvents(t *testing.T, c *Controller, id string) (int, []nodeEvent) {
@@ -88,7 +88,7 @@ func TestUpdateSelected(t *testing.T) {
 	c := eventsController(t)
 	c.nodes["off"] = &NodeRec{ID: "off", Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "1.0.0"}}
 	c.nodes["cur"] = &NodeRec{ID: "cur", Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "9.9.9"}}
-	c.conns["cur"] = &nodeConn{}
+	c.liveLocked("cur").conn = &nodeConn{}
 	c.releases = map[string]*Release{platformKey("linux", "amd64"): {Version: "2.0.0", Platform: platformKey("linux", "amd64")}}
 	post := func(body string) (int, string) {
 		w := httptest.NewRecorder()
@@ -103,7 +103,7 @@ func TestUpdateSelected(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	c.rollout = &rolloutState{State: "canary", Started: time.Now()}
-	c.conns["off"] = &nodeConn{}
+	c.liveLocked("off").conn = &nodeConn{}
 	if code, body := post(`{"ids":["off"]}`); code != 409 || !strings.Contains(body, "already") {
 		t.Fatalf("while rolling: %d %s", code, body)
 	}

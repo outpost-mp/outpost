@@ -108,7 +108,7 @@ func tlsTestController(t *testing.T) (*Controller, string, string) {
 	}
 	c.cert, c.fingerprint = cert, fp
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1"}}
-	c.conns = map[string]*nodeConn{}
+	setConns(c, nil)
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{GetCertificate: c.getCertificate})
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func TestReconnectedNodeIsToldTheNewPin(t *testing.T) {
 	pins := make(chan string, 4)
 	nc := repinTestNode(t, c, "n1", pins)
 	c.mu.Lock()
-	c.conns["n1"] = nc
+	c.liveLocked("n1").conn = nc
 	c.mu.Unlock()
 	c.clearRepin("n1")
 	if v := c.tlsView()["needs_repin"].([]string); len(v) != 1 {
@@ -331,7 +331,7 @@ func TestSwapTellsConnectedNodesAfterSwitching(t *testing.T) {
 	clearLastSeen(c)
 	c.nodes["n2"] = &NodeRec{ID: "n2"}
 	pins := make(chan string, 4)
-	c.conns["n1"] = repinTestNode(t, c, "n1", pins)
+	c.liveLocked("n1").conn = repinTestNode(t, c, "n1", pins)
 	next := newTestCert(t)
 	swapTo(t, c, next)
 	if fp := <-pins; fp != next.fp {

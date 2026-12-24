@@ -70,7 +70,7 @@ func TestRunCodeChatSwitchAndDefaultAreSeparate(t *testing.T) {
 	chatWait = 50 * time.Millisecond // no node answers: the started answer gives up quickly
 	defer func() { chatWait = old }()
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].ExecEnabled = true
 	c.nodes["n"].OpenExec = true
 	c.chatRoutes(http.NewServeMux())

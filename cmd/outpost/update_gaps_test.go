@@ -294,12 +294,12 @@ func TestNodeButtons(t *testing.T) {
 		want string // in the answer, or the message sent when code is 200
 	}{
 		{"rollback", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", nil, 200, "node.rollback"},
-		{"rollback offline", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", func(c *Controller) { delete(c.conns, "n") }, 409, "offline"},
+		{"rollback offline", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", func(c *Controller) { c.liveLocked("n").conn = nil }, 409, "offline"},
 		{"rollback with nothing older", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", func(c *Controller) { c.nodes["n"].Hello.RollbackTo = "" }, 409, "no older version"},
 		{"rollback while busy", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", func(c *Controller) { c.jobs["j"] = &JobRec{NodeID: "n", Status: "running"} }, 409, "running jobs"},
 		{"rollback before a hello", func(c *Controller) http.HandlerFunc { return c.handleRollbackNode }, "", func(c *Controller) { c.nodes["n"].Hello = nil }, 409, "no older version"},
 		{"restart", func(c *Controller) http.HandlerFunc { return c.handleRestartNode }, "", nil, 200, "node.restart"},
-		{"restart offline", func(c *Controller) http.HandlerFunc { return c.handleRestartNode }, "", func(c *Controller) { delete(c.conns, "n") }, 409, "offline"},
+		{"restart offline", func(c *Controller) http.HandlerFunc { return c.handleRestartNode }, "", func(c *Controller) { c.liveLocked("n").conn = nil }, 409, "offline"},
 		{"pause", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"drain","minutes":10080}`, nil, 200, "node.pause"},
 		{"pause now", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, nil, 200, "node.pause"},
 		{"resume", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"resume"}`, nil, 200, "node.pause"},
@@ -307,7 +307,7 @@ func TestNodeButtons(t *testing.T) {
 		{"pause for less than nothing", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"drain","minutes":-1}`, nil, 400, "a week"},
 		{"pause in another way", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"stop"}`, nil, 400, "mode must be"},
 		{"pause with nonsense", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{`, nil, 400, "could not read this request"},
-		{"pause offline", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, func(c *Controller) { delete(c.conns, "n") }, 409, "offline"},
+		{"pause offline", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, func(c *Controller) { c.liveLocked("n").conn = nil }, 409, "offline"},
 		{"pause an old node", func(c *Controller) http.HandlerFunc { return c.handlePauseNode }, `{"mode":"now"}`, func(c *Controller) { c.nodes["n"].Hello.Features = []string{"other"} }, 409, "update it first"},
 	} {
 		c, sent := rig()
@@ -343,7 +343,7 @@ func TestNodeButtons(t *testing.T) {
 	}
 	// A restart that could not be sent is not waited for.
 	c, _ = rig()
-	c.conns["n"].conn.CloseNow()
+	c.peekLiveLocked("n").conn.conn.CloseNow()
 	if code, _ := callNode(c.handleRestartNode, "n", ""); code != 502 || restartsAsked(c) != 0 {
 		t.Errorf("restart over a dead connection: HTTP %d, waiting for %d", code, restartsAsked(c))
 	}

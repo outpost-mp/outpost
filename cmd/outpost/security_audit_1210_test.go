@@ -58,7 +58,7 @@ func TestRunFileName(t *testing.T) {
 // Run code that is on by default only uses nodes that confine programs, even for an admin.
 func TestRunCodeAutoOnlyOnConfinedNodes(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.nodes["n"].ExecEnabled = true
 	c.nodes["n"].Hello = &Hello{Shell: shellSh, OS: "windows"}
 	c.liveLocked("n").lastSeen = time.Now()

@@ -28,7 +28,7 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 		return err // pool members must share one build, so they cannot fall back
 	}
 	c.mu.Lock()
-	offline := c.conns[id] == nil
+	offline := c.peekLiveLocked(id).conn == nil
 	c.mu.Unlock()
 	var refused *buildRefused
 	if !offline && errors.As(err, &refused) {
@@ -88,7 +88,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
 		hello = *n.Hello
 	}
-	nc := c.conns[id]
+	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
 		return fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", c.nodeLabel(id))
@@ -503,7 +503,7 @@ func (c *Controller) poolTLSBlockerLocked(main string, pool []string) string {
 // (peers). Pools are TLS only, so the list of plain endpoints stays empty.
 func (c *Controller) startHelpers(ctx context.Context, main string, helpers []string, build string) ([]string, []RPCPeer, error) {
 	c.mu.Lock()
-	mainConn := c.conns[main]
+	mainConn := c.peekLiveLocked(main).conn
 	var mainHello *Hello
 	if n := c.nodes[main]; n != nil {
 		mainHello = n.Hello
@@ -632,7 +632,7 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return errors.New("each helper can be listed once and cannot be the main node")
 		case n == nil:
 			return fmt.Errorf("unknown node %s: it may have been removed, so pick the helpers again", h)
-		case c.conns[h] == nil:
+		case c.peekLiveLocked(h).conn == nil:
 			return fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", displayName(n))
 		case c.attachedLocked(h):
 			return fmt.Errorf("%s uses a model server its owner attached and cannot lend memory: pick another helper, or detach that server first", displayName(n))
@@ -693,7 +693,7 @@ func (c *Controller) poolLoaded(main string, pool []string, err error) {
 		return
 	}
 	for _, h := range pool {
-		if c.conns[h] == nil {
+		if c.peekLiveLocked(h).conn == nil {
 			return
 		}
 	}
@@ -712,7 +712,7 @@ func (c *Controller) releaseHelpers(old, keep []string) {
 			continue
 		}
 		c.mu.Lock()
-		hc := c.conns[h]
+		hc := c.peekLiveLocked(h).conn
 		c.mu.Unlock()
 		if hc != nil {
 			_ = hc.send("rpc.stop", struct{}{})
@@ -747,7 +747,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		return
 	}
 	for id, n := range c.nodes {
-		if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.conns[id] == nil {
+		if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.peekLiveLocked(id).conn == nil {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
@@ -757,7 +757,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		}
 		all := true
 		for _, h := range n.Pool {
-			if c.conns[h] == nil {
+			if c.peekLiveLocked(h).conn == nil {
 				all = false
 			}
 		}

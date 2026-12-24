@@ -79,7 +79,7 @@ func isAppleSilicon(h *Hello) bool { return h != nil && h.OS == "darwin" && h.Ar
 func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, ram int64) (uv, ur, otherV, otherR int64) {
 	uv, ur = n.usableMemory(vram, ram)
 	hb := c.peekLiveLocked(id).hb
-	if hb == nil || c.conns[id] == nil || hb.RPCEndpoint != "" {
+	if hb == nil || c.peekLiveLocked(id).conn == nil || hb.RPCEndpoint != "" {
 		return uv, ur, 0, 0
 	}
 	var usedV int64

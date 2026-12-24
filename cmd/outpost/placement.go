@@ -313,7 +313,7 @@ func (c *Controller) roleStatusLocked() []RoleStatus {
 		for _, id := range ids {
 			n := c.nodes[id]
 			hb := c.peekLiveLocked(id).hb
-			if c.conns[id] == nil || hb == nil || hb.LoadedModel == "" || !(hb.InferenceRdy || hb.IdleUnloaded || hb.GPUYielding) { // a model stopped for idleness or a game wakes on the next request
+			if c.peekLiveLocked(id).conn == nil || hb == nil || hb.LoadedModel == "" || !(hb.InferenceRdy || hb.IdleUnloaded || hb.GPUYielding) { // a model stopped for idleness or a game wakes on the next request
 				continue
 			}
 			if need := roleNeed(cfg.Role); need != "" {
@@ -446,7 +446,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPla
 	var best *chatLoadPlan
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
-		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
+		if !n.chatSwitchOn() || c.peekLiveLocked(id).conn == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
 			continue
 		}
 		if hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {

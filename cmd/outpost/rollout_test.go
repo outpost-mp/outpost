@@ -12,12 +12,12 @@ func rolloutRig(t *testing.T) *Controller {
 	p, b, w := rolloutPoll, rolloutBackWait, rolloutCallWait
 	rolloutPoll, rolloutBackWait, rolloutCallWait = 10*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	t.Cleanup(func() { rolloutPoll, rolloutBackWait, rolloutCallWait = p, b, w })
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, jobs: map[string]*JobRec{},
+	c := &Controller{dataDir: t.TempDir(), jobs: map[string]*JobRec{},
 		waiters: map[string]chan *JobResult{}, releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
 		nodes: map[string]*NodeRec{}}
 	for _, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
-		c.conns[id] = fakeNodeServer(t, c, nil, false)
+		c.liveLocked(id).conn = fakeNodeServer(t, c, nil, false)
 	}
 	c.liveLocked("b").hb = &Heartbeat{LoadedModel: ""}
 	// The controller updates itself from the release for the platform it runs on, which is not linux-amd64
@@ -114,13 +114,13 @@ func rolloutMixedRig(t *testing.T) *Controller {
 	t.Helper()
 	c := rolloutRig(t)
 	delete(c.nodes, "c")
-	delete(c.conns, "c")
+	c.peekLiveLocked("c").conn = nil
 	for _, p := range []string{"windows-amd64", "darwin-arm64"} {
 		c.releases[p] = &Release{Platform: p, Version: "9.9.9"}
 	}
 	add := func(id, os_, arch string) {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: os_, Arch: arch, AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
-		c.conns[id] = fakeNodeServer(t, c, nil, false)
+		c.liveLocked(id).conn = fakeNodeServer(t, c, nil, false)
 	}
 	add("w1", "windows", "amd64")
 	add("w2", "windows", "amd64")
@@ -196,7 +196,7 @@ func TestRolloutOneSystemFailingStopsEverything(t *testing.T) {
 func TestRolloutFirstNodeFallsBackToNext(t *testing.T) {
 	c := rolloutMixedRig(t)
 	c.mu.Lock()
-	delete(c.conns, "w1") // ranked first by name, but it is offline: the update cannot start
+	c.peekLiveLocked("w1").conn = nil // ranked first by name, but it is offline: the update cannot start
 	c.mu.Unlock()
 	if _, err := c.startRollout([]string{"w1", "w2"}); err != nil {
 		t.Fatal(err)

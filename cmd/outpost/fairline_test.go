@@ -127,7 +127,7 @@ func TestTurnLockSearchBeforeIndexing(t *testing.T) {
 // and a call whose turn is coming does not give up at the end of the normal wait.
 func TestAcquireNodeTakesTurns(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.tryReserve("n")
 	var mu sync.Mutex
 	var got []string
@@ -165,7 +165,7 @@ func TestAcquireNodeTakesTurns(t *testing.T) {
 // When nothing moves the call still gives up after its wait.
 func TestAcquireNodeGivesUpWhenNothingMoves(t *testing.T) {
 	c := chatController(t)
-	c.conns["n"] = &nodeConn{}
+	c.liveLocked("n").conn = &nodeConn{}
 	c.tryReserve("n")
 	start := time.Now()
 	_, err := c.acquireNodeWhere(context.Background(), "auto", nil, nil, 100*time.Millisecond)
@@ -183,7 +183,7 @@ func TestManyCallsOnManyNodes(t *testing.T) {
 	c := chatController(t)
 	for i := range 1000 {
 		id := fmt.Sprintf("n%04d", i)
-		c.nodes[id], c.conns[id], c.liveLocked(id).hb = &NodeRec{ID: id}, &nodeConn{}, &Heartbeat{InferenceRdy: true, LoadedModel: "tiny"}
+		c.nodes[id], c.liveLocked(id).conn, c.liveLocked(id).hb = &NodeRec{ID: id}, &nodeConn{}, &Heartbeat{InferenceRdy: true, LoadedModel: "tiny"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()

@@ -321,7 +321,7 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 	}
 	for _, id := range order {
 		c.mu.Lock()
-		nc := c.conns[id]
+		nc := c.peekLiveLocked(id).conn
 		c.mu.Unlock()
 		err := errors.New(msgNodeOffline)
 		if nc != nil {
@@ -392,7 +392,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 	sort.Slice(ids, func(i, j int) bool { return displayName(c.nodes[ids[i]]) < displayName(c.nodes[ids[j]]) })
 	for _, id := range ids {
 		n := c.nodes[id]
-		if c.conns[id] == nil || n.Hello == nil {
+		if c.peekLiveLocked(id).conn == nil || n.Hello == nil {
 			continue // its list may be stale, and it could not delete anything now
 		}
 		keep := map[string]bool{}

@@ -157,7 +157,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "removed")
 		return
 	}
-	if old := c.conns[n.ID]; old != nil {
+	if old := c.peekLiveLocked(n.ID).conn; old != nil {
 		// Not under c.mu: Close waits up to 10 s for a peer that is often gone
 		// (that is why the node reconnected), and c.mu stops the whole controller.
 		c.markDropLocked(n.ID, old, dropReplaced, time.Now())
@@ -224,7 +224,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// connection's write lock is held until the welcome is written, right after c.mu is released: nobody
 	// else has the pointer yet, and c.mu is not taken again while it is held.
 	nc.mu.Lock()
-	c.conns[n.ID] = nc
+	c.liveLocked(n.ID).conn = nc
 	connected := nodeEvent{T: time.Now(), Kind: "connected", Text: "Connected, version " + hello.AgentVersion}
 	if away != "" {
 		connected.Text += ", " + away
@@ -281,13 +281,13 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")
 		c.mu.Lock()
-		if c.conns[n.ID] == nc {
+		if c.peekLiveLocked(n.ID).conn == nc {
 			c.hearLocked(n.ID, nc)
-			delete(c.conns, n.ID)
+			c.peekLiveLocked(n.ID).conn = nil
 			c.saveLastSeenLocked(n.ID, 0)
 		}
 		planned := plannedRestartLocked(c.peekLiveLocked(n.ID).update, c.peekLiveLocked(n.ID).restarts, websocket.CloseStatus(readErr), time.Now())
-		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil
+		asleep := n.AsleepSince != nil && c.peekLiveLocked(n.ID).conn == nil
 		c.markDropLocked(n.ID, nc, dropClosed, time.Now())
 		drop, name := nc.drop, nodeInLog(displayName(n), n.ID)
 		reason := drop.reason
@@ -450,7 +450,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 				// to stop. A pool is written to its main node's record before its helpers are started
 				// (handleLoadModel) and kept while the pool keeper retries, so a helper being set up is
 				// never stopped here.
-				if nc := c.conns[nodeID]; nc != nil {
+				if nc := c.peekLiveLocked(nodeID).conn; nc != nil {
 					name := nodeID // not c.nodeLabel: c.mu is held here, and taking it again stops the whole controller
 					if n := c.nodes[nodeID]; n != nil {
 						name = displayName(n)
@@ -627,13 +627,20 @@ func (c *Controller) sweepOnce(now time.Time) {
 	// Keep the saved times fresh, so a controller crash or reboot loses at most a few minutes: when one node's is due, all
 	// are brought up to date. Each at its own moment would write the whole list again for every node in turn, without end.
 	step := lastSeenSaveEvery
-	for id := range c.conns {
+	for id, lv := range c.lives {
+		if lv.conn == nil {
+			continue
+		}
 		if n := c.nodes[id]; n != nil && (n.LastSeenAt == nil || isDue(*n.LastSeenAt, c.peekLiveLocked(id).lastSeen, lastSeenSaveEvery)) {
 			step = 0
 			break
 		}
 	}
-	for id, nc := range c.conns {
+	for id, lv := range c.lives {
+		nc := lv.conn
+		if nc == nil {
+			continue
+		}
 		c.hearLocked(id, nc)
 		if now.Sub(c.peekLiveLocked(id).lastSeen) > 3*heartbeatSeconds*time.Second {
 			name := id
@@ -646,7 +653,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			// for a node that has stopped answering, and holding c.mu that
 			// long froze the web UI and every other node whenever one died.
 			go nc.conn.Close(websocket.StatusGoingAway, "heartbeat timeout")
-			delete(c.conns, id)
+			c.peekLiveLocked(id).conn = nil
 			c.saveLastSeenLocked(id, 0)
 		} else {
 			c.saveLastSeenLocked(id, step)
@@ -656,7 +663,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 		if j.Status != "dispatched" && j.Status != "running" {
 			continue
 		}
-		if _, online := c.conns[j.NodeID]; !online && now.Sub(c.peekLiveLocked(j.NodeID).lastSeen) > 60*time.Second {
+		if online := c.peekLiveLocked(j.NodeID).conn != nil; !online && now.Sub(c.peekLiveLocked(j.NodeID).lastSeen) > 60*time.Second {
 			c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 		}
 	}

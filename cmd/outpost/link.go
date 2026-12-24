@@ -454,7 +454,7 @@ type opWatch struct {
 }
 
 func (c *Controller) watchOpLocked(node, op, target string) *opWatch {
-	w := &opWatch{node: node, key: opKey(op, target), conn: c.conns[node]}
+	w := &opWatch{node: node, key: opKey(op, target), conn: c.peekLiveLocked(node).conn}
 	if opGoesOn[op] {
 		w.run = c.runOfLocked(node)
 	}
@@ -463,7 +463,7 @@ func (c *Controller) watchOpLocked(node, op, target string) *opWatch {
 
 // goneLocked is the reason not to wait any longer, nil while the operation may still end.
 func (c *Controller) goneLocked(w *opWatch, now time.Time) error {
-	nc := c.conns[w.node]
+	nc := c.peekLiveLocked(w.node).conn
 	switch {
 	case nc == nil:
 		if w.away.IsZero() {
@@ -566,7 +566,7 @@ func (c *Controller) runOfLocked(node string) string {
 func (c *Controller) nodeConnSoon(ctx context.Context, node string) (*nodeConn, error) {
 	for {
 		c.mu.Lock()
-		nc, run, seen := c.conns[node], c.runOfLocked(node), c.peekLiveLocked(node).lastSeen
+		nc, run, seen := c.peekLiveLocked(node).conn, c.runOfLocked(node), c.peekLiveLocked(node).lastSeen
 		behind := nc != nil && nc.behind
 		c.mu.Unlock()
 		if nc != nil && !behind {

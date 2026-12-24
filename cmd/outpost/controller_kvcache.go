@@ -191,7 +191,11 @@ func (c *Controller) kvNodes() []*nodeConn {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var conns []*nodeConn
-	for id, nc := range c.conns {
+	for id, lv := range c.lives {
+		nc := lv.conn
+		if nc == nil {
+			continue
+		}
 		if n := c.nodes[id]; n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, kvFeatureName) {
 			conns = append(conns, nc)
 		}

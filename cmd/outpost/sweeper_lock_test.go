@@ -35,14 +35,14 @@ func TestSweepDoesNotHoldLockWhileClosingDeadNode(t *testing.T) {
 	defer server.CloseNow()
 
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {ID: "n1"}},
-		conns: map[string]*nodeConn{"n1": {conn: server}},
-		lives: map[string]*nodeLive{"n1": {lastSeen: time.Now().Add(-time.Hour)}},
+
+		lives: withConns(map[string]*nodeLive{"n1": {lastSeen: time.Now().Add(-time.Hour)}}, map[string]*nodeConn{"n1": {conn: server}}),
 		jobs:  map[string]*JobRec{}, tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}}
 
 	start := time.Now()
 	c.sweepOnce(time.Now())
 	c.mu.Lock() // what every web request and node message needs
-	_, still := c.conns["n1"]
+	still := c.peekLiveLocked("n1").conn != nil
 	c.mu.Unlock()
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("the controller lock was held for %s while closing a dead node", d.Round(time.Millisecond))

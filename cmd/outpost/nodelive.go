@@ -27,6 +27,7 @@ type nodeLive struct {
 	why     *nodeWhy            // its drops, crashes and job results (node_why.go)
 	mail    *mailBox            // which of its reports have arrived (link.go)
 
+	conn       *nodeConn  // its connection; nil while it is offline
 	hb         *Heartbeat // its last heartbeat; nil until one came in this run of the controller
 	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
@@ -58,6 +59,17 @@ func (c *Controller) opsViewLocked() map[string]*nodeOpView {
 		}
 	}
 	return out
+}
+
+// onlineCountLocked is how many nodes are connected. c.mu must be held.
+func (c *Controller) onlineCountLocked() int {
+	n := 0
+	for _, lv := range c.lives {
+		if lv.conn != nil {
+			n++
+		}
+	}
+	return n
 }
 
 // placingAnyLocked says whether an automatic load is under way on any node. c.mu must be held.

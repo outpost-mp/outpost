@@ -6,10 +6,10 @@ import (
 )
 
 func loadOptsCtl(nodes map[string]*Hello) *Controller {
-	c := &Controller{conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{}, models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}}
+	c := &Controller{nodes: map[string]*NodeRec{}, models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}}
 	for id, h := range nodes {
 		c.nodes[id] = &NodeRec{ID: id, Name: id, Hello: h}
-		c.conns[id] = &nodeConn{}
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	return c
 }

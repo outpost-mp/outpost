@@ -40,10 +40,11 @@ func TestPoolDevices(t *testing.T) {
 // Sixteen helpers made llama-server abort (measured with llama.cpp built from source); fifteen work.
 func TestPoolTooBigIsRefused(t *testing.T) {
 	c := testController(t)
-	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	c.nodes = map[string]*NodeRec{}
+	setConns(c, nil)
 	add := func(id string) {
 		c.nodes[id] = &NodeRec{ID: id, Name: id, Hello: &Hello{OS: "linux", Arch: "amd64", Peer: &PeerInfo{Port: 1, Fingerprint: "f", Stream: true}}}
-		c.conns[id] = &nodeConn{}
+		c.liveLocked(id).conn = &nodeConn{}
 	}
 	add("main")
 	var pool []string

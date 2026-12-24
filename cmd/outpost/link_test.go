@@ -162,7 +162,7 @@ func (r *mailRig) online(t *testing.T) {
 		r.n.connMu.Unlock()
 		r.c.mu.Lock()
 		defer r.c.mu.Unlock()
-		return open && r.c.conns["n1"] != nil
+		return open && r.c.peekLiveLocked("n1").conn != nil
 	})
 }
 
@@ -412,7 +412,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	}
 
 	r.c.mu.Lock()
-	nc := r.c.conns["n1"]
+	nc := r.c.peekLiveLocked("n1").conn
 	r.c.mu.Unlock()
 	if nc.link == nil {
 		t.Fatal("the controller does not watch its end of the connection")
@@ -433,12 +433,12 @@ func TestSweepSeesBytesArriving(t *testing.T) {
 	now := time.Now()
 	moving := newMovingConn(nil)
 	c.mu.Lock()
-	c.conns["n"] = &nodeConn{link: moving}
+	c.liveLocked("n").conn = &nodeConn{link: moving}
 	c.liveLocked("n").lastSeen = now.Add(-5 * time.Minute)
 	c.mu.Unlock()
 	c.sweepOnce(now)
 	c.mu.Lock()
-	here := c.conns["n"] != nil
+	here := c.peekLiveLocked("n").conn != nil
 	c.mu.Unlock()
 	if !here {
 		t.Fatal("a node whose message is still arriving was dropped")
@@ -509,7 +509,7 @@ func TestNodeConnSoon(t *testing.T) {
 	c := chatController(t)
 	away := func(run string, seen time.Duration) error {
 		c.mu.Lock()
-		delete(c.conns, "n")
+		c.peekLiveLocked("n").conn = nil
 		c.liveLocked("n").mail = &mailBox{run: run}
 		c.liveLocked("n").lastSeen = time.Now().Add(-seen)
 		c.mu.Unlock()
@@ -527,7 +527,7 @@ func TestNodeConnSoon(t *testing.T) {
 	if err := away("r", time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a node that just dropped out is not waited for: %v", err)
 	}
-	time.AfterFunc(100*time.Millisecond, func() { c.mu.Lock(); c.conns["n"] = &nodeConn{}; c.mu.Unlock() })
+	time.AfterFunc(100*time.Millisecond, func() { c.mu.Lock(); c.liveLocked("n").conn = &nodeConn{}; c.mu.Unlock() })
 	if nc, err := c.nodeConnSoon(t.Context(), "n"); nc == nil || err != nil {
 		t.Errorf("it came back: %v", err)
 	}
@@ -715,7 +715,7 @@ func TestBacklogGoesOnWhereItStopped(t *testing.T) {
 	r.link.down.Store(false)
 	waitUntil(t, "the welcome", func() bool { return r.waiting() == 41 }) // the first five were confirmed by it
 	r.c.mu.Lock()
-	nc := r.c.conns["n1"]
+	nc := r.c.peekLiveLocked("n1").conn
 	r.c.mu.Unlock()
 	if nc == nil {
 		t.Fatal("not connected")
