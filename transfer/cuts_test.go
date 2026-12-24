@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,6 +155,42 @@ func TestChunkOfALostPeerIsTakenOver(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
 		t.Fatal("the file differs from the original")
+	}
+}
+
+// A peer that goes silent in the middle of a chunk, with its connection still open, costs one stallLimit and not one for
+// each try it has left.
+func TestSilentPeerLosesItsChunkAtOnce(t *testing.T) {
+	old := stallLimit
+	stallLimit = 4 * time.Second
+	defer func() { stallLimit = old }()
+	src, data, sum := makeFile(t, 2*testChunk)
+	good := newPeer(t, "good", src, "tok")
+	release := make(chan struct{})
+	silent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/v1/file/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusPartialContent)
+		if strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") || strings.HasPrefix(r.Header.Get("Range"), "bytes=65536-") {
+			w.Write([]byte("x")) // only the first time: later tries bring nothing
+		}
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	defer silent.Close()
+	defer close(release)
+	dest := filepath.Join(t.TempDir(), "o.gguf")
+	start := time.Now()
+	if _, err := Fetch(t.Context(), req(dest, len(data), sum, Peer{Name: "silent", Addr: silent.Listener.Addr().String(), Fingerprint: Fingerprint(silent.Certificate().Raw)}, good.Peer)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dest); !bytes.Equal(got, data) {
+		t.Fatal("the file differs from the original")
+	}
+	if took := time.Since(start); took > 2*stallLimit {
+		t.Errorf("the silent peer held the copy up for %s", took)
 	}
 }
 

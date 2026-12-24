@@ -515,7 +515,7 @@ func (s *fetchState) next(peer string) (i int, ok, wait bool) {
 			at = k
 			break
 		}
-		if at < 0 && (p == nil || p.n == 0 || s.left[p.peer] || p.tries >= 4<<min(p.hands, 20)) {
+		if at < 0 && (p == nil || p.n == 0 || s.left[p.peer] || p.tries >= triesHeld<<min(p.hands, 20)) {
 			at = k
 		}
 	}
@@ -578,6 +578,7 @@ func (s *fetchState) run(ctx context.Context, clients []*http.Client) error {
 					case <-ctx.Done():
 					case <-time.After(50 * time.Millisecond):
 					}
+					since = time.Now() // had nothing to fetch, so it did not fail either
 					continue
 				}
 				if !ok {
@@ -665,9 +666,12 @@ type partChunk struct {
 	peer  string
 	n     int64
 	h     hash.Hash // of those bytes; nil without a hash list
-	tries int       // connections this peer has used for it
+	tries int       // connections this peer has used for it; one that went silent counts for more
 	hands int       // how often it was taken from a peer and begun again
 }
+
+// triesHeld is how many connections a peer may use for a chunk it began before another peer may begin it again.
+const triesHeld = 4
 
 // partOf is how much of chunk i this peer has sent so far.
 func (s *fetchState) partOf(i int, peer string) int64 {
@@ -741,7 +745,12 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 	// A peer that stops sending (suspended, or stuck on its disk) would hold this chunk for ever.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stall := time.AfterFunc(stallLimit, cancel)
+	stall := time.AfterFunc(stallLimit, func() {
+		s.mu.Lock()
+		part.tries += triesHeld // silence costs a lot of time: another peer may take over at once
+		s.mu.Unlock()
+		cancel()
+	})
 	defer stall.Stop()
 	r, err := s.newReq(ctx, p, "/v1/file/"+s.req.ID)
 	if err != nil {
