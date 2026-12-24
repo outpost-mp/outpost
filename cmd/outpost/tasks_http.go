@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"outpost/internal/llm"
 )
 
 type taskSummary struct {
@@ -229,8 +231,8 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if req.ClaudeModel == "" {
 		req.ClaudeModel = set.ClaudeModel
 	}
-	if _, ok := claudePrices[req.ClaudeModel]; !ok {
-		req.ClaudeModel = "claude-sonnet-5-5"
+	if !set.knowsClaude(req.ClaudeModel) {
+		req.ClaudeModel = defaultClaudeModel
 	}
 	if req.ORModel == "" {
 		req.ORModel = set.OpenRouterModel
@@ -403,7 +405,7 @@ func (c *Controller) checkPlanner(p, orModel string) error {
 
 func (c *Controller) plannerLabel(p, model, orModel string) string {
 	if p == "claude" {
-		return claudePrices[model].Label
+		return llm.ClaudeLabel(model)
 	}
 	if p == "openrouter" {
 		return openRouterLabel(orModel)

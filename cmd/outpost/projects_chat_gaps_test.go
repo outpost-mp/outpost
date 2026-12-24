@@ -301,7 +301,7 @@ func TestProjectTranscriptBudget(t *testing.T) {
 	msgs := []ProjectChatMsg{{Role: "user", Text: "one"}, {Role: "assistant", Error: "broke"}, {Role: "assistant", Tasks: []string{"task_1", "task_2"}},
 		{Role: "assistant", Text: "report", Question: "why?", Research: &ResearchRun{}, Saved: "R.md"}, {Role: "user", Text: "last"}}
 	all := projectChatTranscript(msgs, 100000)
-	want := "Owner: one\n\nYou: \n(started task task_1, task_2)\n\nResearch report: (question: why?)\nreport\n(the full report is in the project's Stash as R.md)\n\nOwner: last"
+	want := "Owner: one\n\nYou: \n(started task task_1, task_2)\n\nResearch report: (question: why?)\nreport\n(the full report is in the project's Artifacts as R.md)\n\nOwner: last"
 	if _, got, _ := strings.Cut(all, "\n\n"); got != want {
 		t.Errorf("the transcript reads\n%s\nwant\n%s", got, want)
 	}
@@ -555,7 +555,7 @@ func TestTaskFinishedReportsToItsChat(t *testing.T) {
 	waitChatIdle(t, main, 6) // the thread's answer to it
 	c.researchFinishedToChat(main.ID, "why?", "R.md")
 	waitChatIdle(t, main, 8)
-	if m := main.Messages[6]; m.Auto != "Research finished" || !m.Outside || !strings.Contains(m.Text, `The research on "why?" finished. Its report is in the conversation above and saved in the project's Stash as R.md.`) || !strings.HasSuffix(m.Text, continueAsk) {
+	if m := main.Messages[6]; m.Auto != "Research finished" || !m.Outside || !strings.Contains(m.Text, `The research on "why?" finished. Its report is in the conversation above and saved in the project's Artifacts as R.md.`) || !strings.HasSuffix(m.Text, continueAsk) {
 		t.Errorf("after research: %+v", m)
 	}
 	// Three messages of Outpost in a row are the limit.

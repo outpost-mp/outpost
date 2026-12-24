@@ -15,27 +15,11 @@ import (
 	"time"
 )
 
-// Price is USD per million tokens. Source: platform.claude.com pricing,
-// checked 2026-10-24. Haiku 5.5 costs more above 100k input tokens.
-type Price struct {
-	Label                       string
-	In, Out, CacheWrite, CacheR float64
-	LongIn, LongOut             float64 // for prompts over 100k tokens (Haiku only); 0 = same
-}
-
-var ClaudePrices = map[string]Price{
-	"claude-sonnet-5-5": {Label: "Claude Sonnet 5.5", In: 2, Out: 10, CacheWrite: 2.5, CacheR: 0.10},
-	"claude-opus-5-5":   {Label: "Claude Opus 5.5", In: 4, Out: 20, CacheWrite: 5, CacheR: 0.20},
-	"claude-haiku-5-5":  {Label: "Claude Haiku 5.5", In: 0.10, Out: 0.50, CacheWrite: 0.125, CacheR: 0.01, LongIn: 0.50, LongOut: 2.50},
-}
-
-var ClaudeModelOrder = []string{"claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"}
-
 type Request struct {
 	System      string
 	User        string
 	MaxTokens   int
-	Temperature float64
+	Temperature float64 // not sent to Claude (claude.go)
 	Label       string
 	WebSearch   bool    // Claude only: allow the web search tool (priced per search)
 	Sub         string  // subtask id, for the live view
@@ -64,7 +48,7 @@ type Response struct {
 
 // UsageCost prices one Claude response.
 func UsageCost(model string, in, out, cacheW, cacheR int) float64 {
-	p := ClaudePrices[model]
+	p := PriceOf(model)
 	inP, outP := p.In, p.Out
 	if p.LongIn > 0 && in+cacheW+cacheR > 100000 {
 		inP, outP = p.LongIn, p.LongOut
@@ -83,6 +67,19 @@ type claudeError struct {
 }
 
 func (e *claudeError) Error() string { return fmt.Sprintf("Claude API %d: %s", e.Status, e.Message) }
+
+func claudeErrorOf(status int, raw []byte) *claudeError {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	if e.Error.Message == "" {
+		e.Error.Message = strings.TrimSpace(string(raw))
+	}
+	return &claudeError{Status: status, Message: e.Error.Message}
+}
 
 func anthropicBaseURL() string {
 	if u := os.Getenv("OUTPOST_ANTHROPIC_URL"); u != "" { // for testing against a stub
@@ -112,9 +109,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 	if len(req.Tools) > 0 {
 		body["tools"] = claudeTools(req.Tools)
 	}
-	if req.Temperature > 0 {
-		body["temperature"] = req.Temperature
-	}
+	// No temperature: Claude models from Opus 4.7 and Sonnet 5 on answer 400 to any value but the default.
 	if req.Live != nil {
 		body["stream"] = true
 	}
@@ -197,16 +192,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 				r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 				return r, nil
 			}
-			var e struct {
-				Error struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			_ = json.Unmarshal(raw, &e)
-			ce := &claudeError{Status: resp.StatusCode, Message: e.Error.Message}
-			if ce.Message == "" {
-				ce.Message = strings.TrimSpace(string(raw))
-			}
+			ce := claudeErrorOf(resp.StatusCode, raw)
 			if resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
 				return nil, ce // 400/401/403/404: retrying will not help
 			}

@@ -120,7 +120,7 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 		out.StashID = s.ID
 		s.mu.RLock()
 		for _, x := range s.Resources {
-			out.Artifacts = append(out.Artifacts, projectArtifact{Kind: "resource", Name: x.Name, URL: "#/stash/" + s.ID, Bytes: x.Bytes, Time: x.Added})
+			out.Artifacts = append(out.Artifacts, projectArtifact{Kind: "resource", Name: x.Name, URL: "#/artifacts/" + s.ID, Bytes: x.Bytes, Time: x.Added})
 		}
 		s.mu.RUnlock()
 	}

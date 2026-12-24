@@ -102,7 +102,7 @@ func TestImportKeepsEveryKeepSetting(t *testing.T) {
 		switch cur.Kind() {
 		case reflect.Bool:
 			file[name] = !cur.Bool()
-		case reflect.Int:
+		case reflect.Int, reflect.Int64:
 			file[name] = cur.Int() + 7
 		case reflect.String:
 			file[name] = cur.String() + "changed"

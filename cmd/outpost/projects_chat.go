@@ -415,8 +415,8 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 		}
 	}
 	model, orModel, maxUSD = set.ClaudeModel, set.OpenRouterModel, set.DefaultCapUSD
-	if _, ok := claudePrices[model]; !ok {
-		model = "claude-sonnet-5-5"
+	if !set.knowsClaude(model) {
+		model = defaultClaudeModel
 	}
 	if isCloudPlanner(planner) && !c.userMayPay(uid) {
 		err = errors.New("this project's planner is a paid cloud model and you do not have permission to use those; pick a node as the planner in the project's settings, or ask an admin")
@@ -810,7 +810,7 @@ func projectChatTranscript(msgs []ProjectChatMsg, budget int) string {
 			who = "Research report"
 			text = "(question: " + m.Question + ")\n" + clip(m.Text, 3000)
 			if m.Saved != "" {
-				text += "\n(the full report is in the project's Stash as " + m.Saved + ")"
+				text += "\n(the full report is in the project's Artifacts as " + m.Saved + ")"
 			}
 		}
 		line := who + ": " + text

@@ -102,6 +102,8 @@ async function loadSettings() {
   $('set-hf-state').innerHTML = settings.has_hf_token ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
   $('set-model').innerHTML = claudeModelOptions(settings.claude_model);
   $('set-cap').value = settings.default_cap_usd;
+  $('set-mcap').value = settings.monthly_cap_usd || '';
+  claudeTestReady();
   $('set-autoresume').checked = !!settings.auto_resume;
   $('set-bestofn').value = settings.best_of_n || 'hard';
   $('set-instr').value = settings.instructions || '';
@@ -144,6 +146,7 @@ async function loadSettings() {
   if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
   loadCalls();
   SaveBar.putBack(unsaved);
+  claudeModelNote(); // for the model now in the box, saved or not
   markDefaults();
   if (!unsaved.length) Guard.settingsReset();
 }
@@ -320,18 +323,19 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Usage.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time here or under Usage.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
-    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Usage.');
+    $('set-mcap').value = cap || '';
+    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time here or under Usage.');
     refresh();
   } catch (e) { toast(e.message); }
 }
-$('set-key-save').onclick = () => { const v = needText('set-key', 'Paste the API key first'); if (!v) return; $('set-key').value = ''; return saveSettings({ anthropic_key: v }, 'API key saved'); };
-$('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) saveSettings({ anthropic_key: '' }, 'API key removed'); };
+$('set-key-save').onclick = () => { const v = needText('set-key', 'Paste the API key first'); if (!v) return; return saveSettings({ anthropic_key: v }, 'API key saved').then((ok) => { if (ok) { $('set-key').value = ''; claudeTest(); } return ok; }); };
+$('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) { claudeTestSay(''); saveSettings({ anthropic_key: '' }, 'API key removed'); } };
 $('set-or-key-save').onclick = () => { const v = needText('set-or-key', 'Paste the OpenRouter key first'); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
 $('set-searxng-save').onclick = () => { const v = needText('set-searxng', 'Type the SearXNG address first'); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
@@ -414,7 +418,45 @@ $('set-model-source-save').onclick = async () => {
 };
 $('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
-$('set-claude-save').onclick = () => saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and cap saved');
+$('set-claude-save').onclick = async () => {
+  const raw = $('set-mcap').value.trim(), cap = raw === '' ? 0 : Number(raw);
+  if ($('set-mcap').validity.badInput || !Number.isFinite(cap) || cap < 0) return toast('The monthly cap is a number of dollars, for example 25. Leave it empty for no cap');
+  if (cap !== (settings.monthly_cap_usd || 0)) {
+    try { await post('/api/spending/cap', { cap_usd: cap }); } catch (e) { toast(e.message); return; }
+    settings.monthly_cap_usd = cap;
+  }
+  return saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and caps saved');
+};
+
+// The key test (claude_settings.go): the typed key, or the saved one when the box is empty. Saving a key tests it too.
+let claudeTestSeq = 0;
+function claudeTestReady() { $('set-key-test').disabled = !$('set-key').value.trim() && !(settings && settings.has_anthropic_key); }
+function claudeTestSay(html) {
+  claudeTestSeq++; // an answer still on its way is about something else now
+  setHTML('set-key-out', html || 'Test checks the key and asks the default model for one word, which costs far less than a cent.');
+}
+async function claudeTest() {
+  claudeTestSay('Testing…');
+  const seq = claudeTestSeq, b = $('set-key-test'); b.disabled = true;
+  let r;
+  try { r = await post('/api/claude/test', { key: $('set-key').value.trim(), model: $('set-model').value }); } catch (e) { r = { error: e.message }; }
+  claudeTestReady();
+  if (seq !== claudeTestSeq) return;
+  claudeTestSay(r.reply ? `<span class="st-done">✓ The key works and ${esc(r.model)} answered.</span> ${r.models} model${r.models === 1 ? '' : 's'} available.`
+    : `<b class="st-failed">${r.key ? 'The key is right, but ' + esc(r.model) + ' did not answer' : 'Not working'}</b> · ${esc(r.error || 'no reason given')}`);
+}
+$('set-key-test').onclick = claudeTest;
+$('set-key').addEventListener('input', () => { claudeTestSay(''); claudeTestReady(); });
+claudeTestSay('');
+
+// What the picked model's line in the list cannot say: a price that is a guess, or a model that is going away.
+function claudeModelNote() {
+  const m = ((settings && settings.claude_models) || []).find((x) => x.id === $('set-model').value);
+  $('set-model-note').textContent = !m ? '' : m.gone ? 'Anthropic no longer lists this model for your key. Pick another one.'
+    : (m.retires ? (m.retires === 'soon' ? 'Anthropic is retiring this model. ' : `Anthropic retires this model on ${new Date(m.retires + 'T12:00:00').toLocaleDateString()}. `) : '')
+    + (m.guess ? 'This model is newer than this version of Outpost, so its price is not known yet. Costs are counted at the highest known price of its kind, so a cap may stop work early but not late.' : '');
+}
+$('set-model').addEventListener('change', claudeModelNote);
 $('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_skills: $('set-chatskills').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
 // Cards made only of switches and dropdowns save themselves: no Save button to forget. Text boxes, keys and
 // numbers keep their Save button, because half-typed text must not be sent.
