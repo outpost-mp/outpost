@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -517,7 +518,11 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 	if req.Target == "instructions" && rulesChat != nil {
 		where, err := c.addRuleToInstructions(rulesChat, req.Text)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			code := 500
+			if errors.Is(err, errInstructionsFull) {
+				code = 400
+			}
+			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
 		}
 		clearCard()

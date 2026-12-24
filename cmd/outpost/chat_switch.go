@@ -404,10 +404,14 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 // evictCandsLocked lists the models on a node for pickEvictions. c.mu must be held.
 func (c *Controller) evictCandsLocked(id string, n *NodeRec, hb *Heartbeat) []evictCand {
 	var out []evictCand
+	use := c.useStore() // its times survive a restart of the controller
 	for _, sm := range n.Hello.Models {
 		m := c.models[sm.Name]
 		kind := c.modelKindLocked(sm.Name)
 		ec := evictCand{Name: sm.Name, Kind: kind, Bytes: sm.Bytes, Last: c.chatSw.lastUsed(id, sm.Name)}
+		if t := use.lastOn(id, sm.Name); t.After(ec.Last) {
+			ec.Last = t
+		}
 		if m != nil {
 			ec.Label = m.Label
 			ec.Restorable = m.Storage != "direct" && m.Status == "ready"
@@ -481,19 +485,20 @@ func (c *Controller) loadedFallback() string {
 // finished answer when the user cancelled. It does nothing for a pinned node
 // or model, or when the chat page is not the asker.
 func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist []ChatMessage) (need, note string, abort *ChatMsg) {
+	chosen := ""
+	ch := c.getChat(chatID)
+	if ch != nil {
+		ch.mu.Lock()
+		chosen, ch.needOverride = ch.needOverride, "" // for this answer only, also when a pinned node does not need it
+		ch.mu.Unlock()
+	}
 	if pref != "" && pref != "auto" {
 		return "", "", nil
 	}
-	need = classifyNeed(hist)
-	ch := c.getChat(chatID)
+	need = firstNonEmpty(chosen, classifyNeed(hist))
 	if ch == nil {
 		return need, "", nil
 	}
-	ch.mu.Lock()
-	if ch.needOverride != "" {
-		need, ch.needOverride = ch.needOverride, ""
-	}
-	ch.mu.Unlock()
 	if need == needGeneral {
 		return need, "", nil
 	}
