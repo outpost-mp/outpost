@@ -67,11 +67,15 @@ func trayDetachConsole(dataDir string) {
 
 // startNodeProcess runs the node in the background with no window; its log
 // goes to <data>/node.log.
+//
+// It starts the installed outpost.exe, not this program: the tray may run from <data>\agent (tray_newest_windows.go),
+// and a node started from there has no launcher above it, so it could neither be rolled back nor end a failed trial.
 func startNodeProcess(dataDir string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	self = nodeLauncher(dataDir, self)
 	logf, err := openNodeConsoleLog(dataDir)
 	if err != nil {
 		return err
