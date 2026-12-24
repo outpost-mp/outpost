@@ -418,7 +418,9 @@ def main():
     else:
         print("building this tree as", new_ver, flush=True)
         new_bin = build_new(new_ver)
-    claude = subprocess.Popen([sys.executable, HERE + "/mock_claude.py", str(CLAUDE_PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Old releases send Claude a temperature, which the stub otherwise refuses as today's models do.
+    claude = subprocess.Popen([sys.executable, HERE + "/mock_claude.py", str(CLAUDE_PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              env=dict(os.environ, MOCK_CLAUDE_OLD_CLIENTS="1"))
     results = {}
     try:
         for old in olds:

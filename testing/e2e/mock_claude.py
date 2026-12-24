@@ -1,5 +1,5 @@
 # Stub of the Claude Messages API for testing Outpost's planner, cost meter and cap.
-import json, re, sys, time
+import json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PLAN = {
@@ -65,7 +65,9 @@ class H(BaseHTTPRequestHandler):
         if not self.headers.get("anthropic-version") or not body.get("max_tokens"):
             return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "anthropic-version and max_tokens are required"}})
         self.stream = bool(body.get("stream"))
-        if body.get("temperature", 1) != 1:
+        # MOCK_CLAUDE_OLD_CLIENTS=1 (upgrade_drill.py): releases up to 1.5.16 send a temperature when they plan,
+        # and the drill runs those releases against this stub.
+        if body.get("temperature", 1) != 1 and not os.environ.get("MOCK_CLAUDE_OLD_CLIENTS"):
             return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "temperature is not supported for this model"}})
         if self.headers.get("x-api-key") == "sk-no-credit":
             return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}})
