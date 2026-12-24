@@ -124,11 +124,7 @@ func (s *webStats) seedFrom(m ChatMessage) {
 		s.carried = true
 		return
 	}
-	text := m.Content
-	if m.excerpt != "" {
-		text = strings.Replace(text, m.excerpt, "", 1)
-	}
-	s.seedUserURLs(text)
+	s.seedUserURLs(m.withoutExcerpt())
 	s.carried = s.carried || m.carried
 }
 

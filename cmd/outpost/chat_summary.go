@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // When a chat outgrows the model's context, two things stand in for the messages that are cut (docs/roadmap/long-chat-memory.md
@@ -119,8 +121,11 @@ func summaryRequest(prev string, msgs []ChatMessage, room int) string {
 	}
 	for _, m := range msgs {
 		who := "User"
-		if m.Role == "assistant" {
+		switch {
+		case m.Role == "assistant":
 			who = "Assistant"
+		case m.auto: // nobody typed it, so it sets no rules
+			who = "Report"
 		}
 		b.WriteString(who + ": " + cutMiddle(strings.TrimSpace(m.Content), clipOf(m)) + "\n\n")
 	}
@@ -145,10 +150,14 @@ func noteLines(text string, cut bool) []string {
 	if cut && len(lines) > 1 {
 		lines = lines[:len(lines)-1]
 	}
+	isNote := func(l string) bool {
+		return strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "* ") || strings.HasPrefix(l, "• ")
+	}
+	marked := slices.ContainsFunc(lines, func(l string) bool { return isNote(strings.TrimSpace(l)) })
 	for _, l := range lines {
 		l = strings.TrimSpace(l)
 		bare := strings.ToLower(strings.Trim(l, "-*•. \t"))
-		if bare == "" || bare == "none" || strings.HasPrefix(l, "```") {
+		if bare == "" || bare == "none" || strings.HasPrefix(l, "```") || marked && !isNote(l) {
 			continue
 		}
 		out = append(out, l)
@@ -191,6 +200,16 @@ func trimNotes(notes string, n int) string {
 	return cutMiddle(strings.Join(lines, "\n"), n)
 }
 
+// excerptMarks are what a passage could pass itself off with as the end of the passages or as somebody else's message.
+var excerptMarks = regexp.MustCompile(`(?mi)\[(from earlier in this conversation|end of the earlier passages)|^[ \t]*\[(user|assistant|report)\]`)
+
+// excerptPlain takes Outpost's own marks out of an old message's text.
+func excerptPlain(t string) string {
+	return bgDefang(excerptMarks.ReplaceAllStringFunc(t, func(m string) string {
+		return strings.NewReplacer("[", "(", "]", ")").Replace(m)
+	}))
+}
+
 // excerpts returns the passages of msgs that share the most telling words with ask, word for word and in their order, in
 // about room bytes; "" when none does.
 func excerpts(msgs []ChatMessage, ask string, room int) string {
@@ -200,12 +219,18 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 	ix := &stashIndex{}
 	who := make([]string, 0, len(msgs))
 	for _, m := range msgs {
+		// Room is counted in bytes and passages in characters, of which Chinese has three bytes each.
+		size := max(excerptChunk*utf8.RuneCountInString(m.Content)/max(len(m.Content), 1), 100)
 		name := "User"
-		if m.Role == "assistant" {
+		switch {
+		case m.Role == "assistant":
 			name = "Assistant"
+		case m.auto:
+			name = "Report"
 		}
 		// Not the list of an old answer's code runs: next to a new question it reads as if they had just been made.
-		for _, p := range chunkText("", stripFakeRunSummary(m.Content), excerptChunk, 0) {
+		for _, p := range chunkText("", stripFakeRunSummary(m.Content), size, 0) {
+			p.Text = excerptPlain(p.Text)
 			ix.ps = append(ix.ps, p)
 			who = append(who, name)
 		}
@@ -291,15 +316,25 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 	if ch == nil || len(hist) < 4 || fitStart(hist, histBudget, most) <= 1 {
 		return hist, ""
 	}
+	last := len(hist) - 1
 	notesMax, excerptMax := notesRoom(histBudget)
-	reserve := notesMax + 200
+	if tps := c.nodeSpeed(node); tps > 0 { // writing the notes anew may take a minute and a half
+		notesMax = min(notesMax, max(int(tps*400), summaryReserve-200))
+	}
+	// A long system message or a long newest one (a document) leaves less: the passages give way first.
+	spare := most - len(hist[0].Content) - len(hist[last].Content) - 200
+	notesFit := max(min(notesMax, spare), summaryReserve-200)
+	if excerptMax = min(excerptMax, spare-notesFit); excerptMax < excerptChunk || hist[last].Role != "user" {
+		excerptMax = 0
+	}
+	reserve := notesFit + 200
 	if histBudget+excerptMax+200 > most { // a plain answer has nothing to spare (histRoom)
 		reserve += excerptMax
 	}
 	budget := histBudget - reserve
 	whole := hist
-	hist = shortenHistory(hist, budget, most-notesMax-excerptMax-200)
-	start := fitStart(hist, budget, most-notesMax-excerptMax-200)
+	hist = shortenHistory(hist, budget, most-notesFit-excerptMax-200)
+	start := fitStart(hist, budget, most-notesFit-excerptMax-200)
 	if start <= 1 {
 		return hist, historyShortNote
 	}
@@ -312,9 +347,9 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 	}
 	covered := whole[1:start]
 	out := append([]ChatMessage(nil), hist...)
-	if last := len(out) - 1; out[last].Role == "user" {
-		// Defanged as an attached document is: an old message cannot pose as Outpost's notes.
-		if x := bgDefang(excerpts(covered, firstNonEmpty(out[last].typed, out[last].Content), excerptMax)); x != "" {
+	if excerptMax > 0 {
+		out[last].excerptRoom = excerptMax
+		if x := excerpts(covered, firstNonEmpty(out[last].typed, out[last].Content), excerptMax-len(excerptHead)-len(excerptTail)); x != "" {
 			out[last].excerpt = excerptHead + x + excerptTail
 			out[last].addFront(out[last].excerpt)
 		}
@@ -323,8 +358,11 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 	if !ok {
 		return out, lost
 	}
+	if notes == "" && out[last].excerpt == "" { // the model found nothing worth keeping in them
+		return out, lost
+	}
 	if notes != "" {
-		out[0].Content += notesHead + trimNotes(notes, notesMax)
+		out[0].Content += notesHead + trimNotes(notes, notesFit)
 	}
 	return out, "Earlier messages summarized to fit the model's context."
 }
@@ -345,9 +383,9 @@ func (c *Controller) chatNotes(ctx context.Context, ch *Chat, node string, whole
 	if count > 0 && count <= len(covered) && summaryKey(covered[:count]) == have {
 		prev, add = sum, covered[count:] // only the messages cut since the last time
 	}
-	sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
-	defer cancel()
 	call := func(system, text string, maxTok int) (string, bool) {
+		sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
+		defer cancel()
 		spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: text}},
 			Params: InferenceParams{MaxTokens: maxTok, NoThink: true, Temperature: &notesTemp}}
 		out, err := fitWhenFull(spec, func(spec InferenceSpec) (*InferenceOutput, error) {
@@ -374,6 +412,9 @@ func (c *Controller) chatNotes(ctx context.Context, ch *Chat, node string, whole
 		if len(notes) > room {
 			notes = trimNotes(notes, goal)
 		}
+	}
+	if ctx.Err() != nil { // stopped: the notes are made again, not kept as they came out
+		return "", false
 	}
 	ch.mu.Lock()
 	ch.Summary, ch.SumCount, ch.SumKey = notes, len(covered), key

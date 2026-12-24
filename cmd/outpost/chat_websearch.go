@@ -119,7 +119,7 @@ func searchConversation(hist []ChatMessage) string {
 		if hist[i].Role == "system" {
 			continue
 		}
-		s := hist[i].Role + ": " + searchClip(hist[i].Content, 1500) + "\n\n"
+		s := hist[i].Role + ": " + searchClip(hist[i].withoutExcerpt(), 1500) + "\n\n"
 		if out != "" && len(s)+len(out) > searchConvoMax {
 			break
 		}

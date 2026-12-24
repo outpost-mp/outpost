@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -733,7 +734,17 @@ type ChatMessage struct {
 	auto bool
 	// excerpt is the part of Content that Outpost brought back from the conversation's older messages (chat_summary.go).
 	// Its addresses are not counted as the person's: it may quote an answer or a page. Never sent on its own.
-	excerpt string
+	// excerptRoom is what the history was cut for: the most the excerpt could have taken, so that the cut does not move with it.
+	excerpt     string
+	excerptRoom int
+}
+
+// withoutExcerpt is the message without what Outpost brought back from older ones.
+func (m ChatMessage) withoutExcerpt() string {
+	if m.excerpt == "" {
+		return m.Content
+	}
+	return strings.Replace(m.Content, m.excerpt, "", 1)
 }
 
 // addFront puts text Outpost adds for one request in front of a message.
