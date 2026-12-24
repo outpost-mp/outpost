@@ -76,6 +76,9 @@ func TestPicturesAfterARestart(t *testing.T) {
 	writeAt(t, filepath.Join(c.genDir(), "gen_bad/meta.json"), "{half")
 	writeAt(t, filepath.Join(c.genDir(), "gen_copy/meta.json"), `{"id":"gen_mixed"}`)
 
+	after := genController(t) // another one, as after a restart: the first may still be cleaning up for the new settings
+	after.dataDir = c.dataDir
+	c = after
 	c.loadGens()
 	if len(c.gens.recs) != 1 {
 		t.Fatalf("%d requests after the restart, want 1", len(c.gens.recs))
