@@ -38,25 +38,34 @@ var (
 	nodeAwayMax = time.Minute      // a node that is back sooner, still running, goes on with what it was doing
 )
 
-// movingConn is a network connection that remembers when bytes last moved on it.
+// movingConn is a network connection that remembers when bytes last moved on it. The times are counted by the program
+// (monoNow), not read off the clock: a clock that is set forward must not make a working link look silent, and one
+// that is set back must not hide a dead one.
 type movingConn struct {
 	net.Conn
-	in, out atomic.Int64  // Unix nanoseconds
+	in, out atomic.Int64  // monoNow
+	busy    atomic.Bool   // whoever reads the connection is handling a message, and reads nothing meanwhile
+	free    atomic.Int64  // monoNow when that last ended
 	stuck   time.Duration // writeStuck when it was made
 }
 
 func newMovingConn(c net.Conn) *movingConn {
 	m := &movingConn{Conn: c, stuck: writeStuck}
-	now := time.Now().UnixNano()
+	now := monoNow()
 	m.in.Store(now)
 	m.out.Store(now)
 	return m
 }
 
+// monoTime is the time at a count of monoNow. It can be compared with time.Now() whatever the clock did in between, and
+// its date is today's clock less the time that passed: counting on from the date the program started with would show
+// and save (LastSeenAt) a wrong day once the clock has been set.
+func monoTime(at int64) time.Time { return time.Now().Add(time.Duration(at - monoNow())) }
+
 func (m *movingConn) Read(p []byte) (int, error) {
 	k, err := m.Conn.Read(p)
 	if k > 0 {
-		m.in.Store(time.Now().UnixNano())
+		m.in.Store(monoNow())
 	}
 	return k, err
 }
@@ -64,7 +73,7 @@ func (m *movingConn) Read(p []byte) (int, error) {
 func (m *movingConn) Write(p []byte) (int, error) {
 	k, err := m.Conn.Write(p)
 	if k > 0 {
-		m.out.Store(time.Now().UnixNano())
+		m.out.Store(monoNow())
 	}
 	return k, err
 }
@@ -74,7 +83,23 @@ func (m *movingConn) lastIn() time.Time {
 	if m == nil {
 		return time.Time{}
 	}
-	return time.Unix(0, m.in.Load())
+	return monoTime(m.in.Load())
+}
+
+// handling marks the reader of the connection as busy with a message until reading is called. Bytes are only seen
+// to arrive when the reader reads, so the time a message takes to handle says nothing about the link.
+func (m *movingConn) handling() {
+	if m != nil {
+		m.busy.Store(true)
+	}
+}
+
+// reading ends handling: the reader is about to read again. Silence is counted from here.
+func (m *movingConn) reading() {
+	if m != nil && m.busy.Load() {
+		m.free.Store(monoNow())
+		m.busy.Store(false)
+	}
 }
 
 // movingListener hands out connections that are movingConns.
@@ -129,7 +154,7 @@ func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 			}
 			last := start
 			if m != nil {
-				if out := time.Unix(0, m.out.Load()); out.After(last) {
+				if out := monoTime(m.out.Load()); out.After(last) {
 					last = out
 				}
 			}
@@ -150,7 +175,7 @@ func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 type nodeMail struct {
 	mu    sync.Mutex
 	shut  bool // the controller has given this node's jobs up: their reports are not kept until the next welcome
-	keep  bool // the controller of the last welcome confirms reports
+	keep  bool // the controller of the last welcome confirms reports (mu)
 	open  bool // this connection has had its welcome (Node.connMu)
 	seq   int64
 	items []mailItem
@@ -244,15 +269,25 @@ func (n *Node) dropJobMail(job string) {
 	n.mail.drop(func(it mailItem) bool { return it.job != "" && (job == "" || it.job == job) })
 }
 
+// welcomed notes what the controller's welcome says about reports: whether it confirms them, and that jobs' reports
+// are kept again. It is called before the first message after the welcome is read, so a job that is dispatched and
+// ends at once has its result kept; it takes only mu, which nothing holds while it writes.
+func (m *nodeMail) welcomed(keep bool) {
+	m.mu.Lock()
+	m.keep, m.shut = keep, false
+	m.mu.Unlock()
+}
+
+func (m *nodeMail) keeps() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.keep
+}
+
 // openMail runs when the controller has said welcome: everything it does not have yet (reports after number got) is sent, in
 // order, before any new report. The reader of the connection must not wait for that, so this runs beside it; heartbeats and
 // answers go in between.
 func (n *Node) openMail(conn *websocket.Conn, keep bool, got int64) {
-	n.connMu.Lock()
-	n.mail.mu.Lock()
-	n.mail.keep, n.mail.shut = keep, false
-	n.mail.mu.Unlock()
-	n.connMu.Unlock()
 	n.mailConfirmed(got)
 	for sent := int64(0); n.mailNext(conn, keep, &sent); {
 	}
@@ -293,17 +328,32 @@ func (n *Node) mailNext(conn *websocket.Conn, keep bool, sent *int64) bool {
 }
 
 // heard is when the other side last gave a sign of life. While a message is being written (writing is held for that long),
-// bytes that leave count as well: whoever reads the connection may be waiting for the writer.
+// bytes that leave count as well: whoever reads the connection may be waiting for the writer. While the reader handles a
+// message it reads nothing, so that time is no silence either: it is counted from when the reader reads again.
 func (m *movingConn) heard(writing *sync.Mutex) time.Time {
 	in := m.lastIn()
 	if m == nil {
 		return in
 	}
+	if m.busy.Load() {
+		// Unless the busy reader is itself waiting for a writer (some handlers answer at once): a write that is stuck
+		// on a dead link must still be noticed, by the bytes that leave.
+		if writing.TryLock() {
+			writing.Unlock()
+			return time.Now()
+		}
+		return monoTime(m.out.Load())
+	}
+	if f := m.free.Load(); f != 0 { // the reader has been busy on this connection
+		if free := monoTime(f); free.After(in) {
+			in = free
+		}
+	}
 	if writing.TryLock() {
 		writing.Unlock()
 		return in
 	}
-	if out := time.Unix(0, m.out.Load()); out.After(in) {
+	if out := monoTime(m.out.Load()); out.After(in) {
 		return out
 	}
 	return in
@@ -463,6 +513,11 @@ func (c *Controller) hearLocked(node string, nc *nodeConn) {
 func (c *Controller) takeMail(node, run string, seq int64) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.takeMailLocked(node, run, seq)
+}
+
+// takeMailLocked is takeMail for a caller that acts on the report before it lets go of c.mu (handleNodeMail).
+func (c *Controller) takeMailLocked(node, run string, seq int64) bool {
 	b := c.mail[node]
 	if b == nil || b.run != run {
 		return true // an earlier run of the node's program: its numbers are its own

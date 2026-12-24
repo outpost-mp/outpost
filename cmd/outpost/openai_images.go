@@ -65,6 +65,9 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		if c.admitted(w, r) {
+			return
+		}
 		h(w, r)
 	}
 }

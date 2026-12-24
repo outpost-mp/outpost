@@ -18,7 +18,7 @@ func TestLiveStreamKeepAliveReachesThePage(t *testing.T) {
 	livePingEvery = 30 * time.Millisecond
 	t.Cleanup(func() { livePingEvery = every })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serveLive(w, r, w.(http.Flusher), "chat_ping_test")
+		serveLive(w, r, w.(http.Flusher), "chat_ping_test", nil)
 	}))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL)

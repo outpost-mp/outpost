@@ -357,13 +357,14 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.mcpFromNode(n.ID, &env)
 			continue
 		}
-		if mail && env.Seq > 0 && !c.takeMail(n.ID, hello.RunID, env.Seq) {
-			continue
-		}
 		if env.Type == "node.mail_sent" {
 			c.mu.Lock()
 			nc.behind = false
 			c.mu.Unlock()
+			continue
+		}
+		if mail && env.Seq > 0 {
+			c.handleNodeMail(n.ID, hello.RunID, &env)
 			continue
 		}
 		c.handleNodeMessage(n.ID, &env)
@@ -373,6 +374,21 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.handleNodeMessageLocked(nodeID, env)
+}
+
+// handleNodeMail handles a numbered report unless the controller has it already. Taking its number and acting on it
+// are one step: a replaced connection's reader may still hold report 7 when the new connection brings 8, and an old
+// "loading" must not land after the "done" that followed it.
+func (c *Controller) handleNodeMail(nodeID, run string, env *Envelope) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.takeMailLocked(nodeID, run, env.Seq) {
+		c.handleNodeMessageLocked(nodeID, env)
+	}
+}
+
+func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 	if c.nodes[nodeID] == nil {
 		return // removed in the web UI: its connection stays open for a moment, and must not bring its records back
 	}
@@ -444,14 +460,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			return
 		}
 		j := c.jobs[o.JobID]
-		if j != nil && j.NodeID != nodeID {
-			return // only the node a job was sent to may report on it
+		if j == nil || j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it, and never on a job nobody knows
 		}
 		taskLive.jobOutput(o)
 		c.genJobOutput(o)
-		if j == nil {
-			return
-		}
 		if j.Status == "dispatched" {
 			j.Status = "running"
 		}
@@ -469,6 +482,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		j := c.jobs[res.JobID]
 		if j == nil || j.NodeID != nodeID {
 			return // only the node a job was sent to may report on it
+		}
+		if j.Ended != nil {
+			// Given up as lost, or reported once already: whoever waited has had that answer and has acted on it
+			// (finishJobLocked), so a result that arrives late, with what a node kept through a cut, changes nothing.
+			return
 		}
 		switch res.Status {
 		case "succeeded", "failed", "cancelled", "timed_out", "lost":

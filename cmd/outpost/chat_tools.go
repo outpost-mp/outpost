@@ -72,6 +72,11 @@ type webStats struct {
 	// AT-11: once the answer holds outside text, read_page opens only an address the person wrote or a search
 	// result of this answer gave. Private text could otherwise be sent out in an address.
 	userURLs, foundURLs map[string]bool
+	// carried: the conversation holds text the person brought in but did not type: an uploaded document, a
+	// picture, passages of their saved documents, a project file. It is theirs, so cards and Always allow work
+	// as usual, but they may never have read it, so the ways text can leave quietly close as for outside text:
+	// read_page follows the AT-11 address rule, and connector calls follow connectorTools.run's rules.
+	carried bool
 }
 
 var pageURLRe = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `)\]]+`)
@@ -88,7 +93,10 @@ func pageKey(raw string) string {
 	return strings.TrimRight(u.String(), "/")
 }
 
-// seedUserURLs records the addresses in the person's own messages.
+// bareHostRe finds an address typed without http:// in front (docs.example.com/guide).
+var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'])((?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s<>"'` + "`" + `)\]]*)`)
+
+// seedUserURLs records the addresses in the person's own messages and what they attached to them.
 func (s *webStats) seedUserURLs(texts ...string) {
 	if s.userURLs == nil {
 		s.userURLs = map[string]bool{}
@@ -99,7 +107,25 @@ func (s *webStats) seedUserURLs(texts ...string) {
 				s.userURLs[k] = true
 			}
 		}
+		for _, m := range bareHostRe.FindAllStringSubmatch(t, -1) {
+			for _, scheme := range []string{"https://", "http://"} {
+				if k := pageKey(scheme + m[2]); k != "" {
+					s.userURLs[k] = true
+				}
+			}
+		}
 	}
+}
+
+// seedFrom takes one user message of the conversation: its addresses when the person wrote it, and whether
+// it brings text nobody typed (an attachment, or a message Outpost or another conversation wrote).
+func (s *webStats) seedFrom(m ChatMessage) {
+	if m.auto {
+		s.carried = true
+		return
+	}
+	s.seedUserURLs(m.Content)
+	s.carried = s.carried || m.carried
 }
 
 func (s *webStats) addFound(res []searchResult) {
@@ -115,8 +141,8 @@ func (s *webStats) addFound(res []searchResult) {
 
 // pageBlocked: the answer holds outside text and the address is neither the person's nor from this answer's search.
 func (c *Controller) pageBlocked(ctx context.Context, st *webStats, raw string) bool {
-	marked := st.tainted() || projectCtxFrom(ctx).tainted()
-	if ct := clusterToolsFrom(ctx); ct != nil && ct.isTainted() {
+	marked := c.outsideMarked(ctx, st) || st.holdsCarried() || projectCtxFrom(ctx).carried()
+	if ct := clusterToolsFrom(ctx); ct != nil && ct.isCarried() {
 		marked = true
 	}
 	if !marked {
@@ -124,6 +150,23 @@ func (c *Controller) pageBlocked(ctx context.Context, st *webStats, raw string) 
 	}
 	k := pageKey(raw)
 	return k == "" || !(st.userURLs[k] || st.foundURLs[k])
+}
+
+// outsideMarked: this answer holds outside text, by any of the marks an answer can carry.
+func (c *Controller) outsideMarked(ctx context.Context, st *webStats) bool {
+	if st.tainted() || projectCtxFrom(ctx).tainted() {
+		return true
+	}
+	ct := clusterToolsFrom(ctx)
+	return ct != nil && ct.isTainted()
+}
+
+// holdsCarried: text the person brought in but did not type is in this conversation. Nil-safe.
+func (s *webStats) holdsCarried() bool { return s != nil && s.carried }
+
+// knownURL: the person wrote this address, or a search of this answer gave it.
+func (s *webStats) knownURL(key string) bool {
+	return s != nil && key != "" && (s.userURLs[key] || s.foundURLs[key])
 }
 
 // taint records that outside text is in this answer.
@@ -184,6 +227,9 @@ func (s *webStats) fail(msg string) {
 	}
 }
 
+// chatPageFetch reads one page for read_page; a test puts its own in.
+var chatPageFetch = fetchPageText
+
 type inferFn func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error)
 
 // runTool executes one tool call and returns the text the model sees.
@@ -198,6 +244,10 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 	}
 	switch call.Function.Name {
 	case "web_search":
+		if c.pageBlocked(ctx, st, "") {
+			// The answer holds text nobody typed here: a query is a few words, never a page of that text sent to a search engine.
+			args.Query = strings.TrimSuffix(searchClip(oneLine(args.Query), 200), "…")
+		}
 		res, engine, err := c.webSearch(ctx, args.Query)
 		if err != nil {
 			st.fail(err.Error())
@@ -210,11 +260,19 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		return clipTool(formatResults(res), capChars, "search again with a more specific query for the rest")
 	case "read_page":
 		if c.pageBlocked(ctx, st, args.URL) {
+			if !c.outsideMarked(ctx, st) {
+				return "Error: this conversation holds a document, picture or project file that nobody typed here, so only an address the person wrote or attached, or one from this answer's search results, can be opened. Use web_search to find the page, or ask the person to paste the address."
+			}
 			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
+		}
+		if c.pageBlocked(ctx, st, "") {
+			// A marked answer opens the address in the form that was compared: nothing rides along in a
+			// fragment or in punctuation at its end.
+			args.URL = pageKey(args.URL)
 		}
 		// Always refuses internal addresses, whatever the pasted-links setting says: a search result
 		// is untrusted and could tell the model to fetch something on the home network.
-		text, err := fetchPageText(ctx, args.URL, false)
+		text, err := chatPageFetch(ctx, args.URL, false)
 		if err != nil {
 			st.fail(err.Error())
 			return "Error: the page could not be read (" + err.Error() + ")."
@@ -251,7 +309,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	st := &webStats{}
 	for _, m := range hist {
 		if m.Role == "user" {
-			st.seedUserURLs(m.Content)
+			st.seedFrom(m)
 		}
 	}
 	defer func() {
@@ -263,6 +321,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		ts.cluster = clusterToolsFrom(ctx)
 	}
 	if ts.cluster != nil { // web results in this answer make the cluster tools ask even when Always allow is on
+		ts.cluster.setAddresses(st.carried, st.knownURL)
 		st.onTaint = ts.cluster.setTainted
 		if pj := projectCtxFrom(ctx); pj != nil {
 			pj.ws.onTaint = ts.cluster.setTainted

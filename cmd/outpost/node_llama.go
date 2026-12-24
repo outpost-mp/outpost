@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/internal/store"
@@ -298,6 +299,8 @@ type llamaMgr struct {
 	wakeMu    sync.Mutex // one reload at a time
 	yieldMu   sync.Mutex // guards yield (gpu_yield.go)
 	yield     gpuYield
+
+	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
@@ -1315,7 +1318,7 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	outer := ctx
 	ctx, cancelReq := context.WithCancel(ctx)
 	defer cancelReq()
-	dog := l.startWatchdog(ctx, cancelReq)
+	dog := l.startWatchdog(ctx, cancelReq, len(spec.Tools) > 0)
 	req, err := http.NewRequestWithContext(ctx, "POST", l.baseURL()+"/v1/chat/completions", bytes.NewReader(b))
 	if err != nil {
 		return nil, errf("bad_request", false, "%v", err)
@@ -1331,7 +1334,8 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		if ctx.Err() != nil {
 			return nil, nil // cancelled or timed out; caller sets status
 		}
-		return nil, errf("inference_unavailable", true, "%v", err)
+		log.Printf("llama-server took the request and did not answer: %v", err)
+		return nil, errf("inference_unavailable", true, "the model server closed the connection without answering")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 400 && len(spec.Params.JSONSchema) > 0 {
@@ -1346,10 +1350,9 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	}
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		retry := resp.StatusCode >= 500
-		return nil, errf("inference_failed", retry, "llama-server %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return nil, refusedErr("llama-server", resp.Status, resp.StatusCode, msg)
 	}
-	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, start: start, alive: dog.alive,
+	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, maxTokens: spec.Params.MaxTokens, start: start, alive: dog.alive,
 		hung: func() *ErrInfo {
 			if dog.hung() {
 				return dog.err()
@@ -1385,7 +1388,7 @@ const minGenForSpeed = 8
 // genSpeed is the writing speed in tokens a second, 0 when too little was written to tell. n counts every token
 // (thinking, answer and tool calls) and secs runs from the first of them, so n tokens span n-1 steps.
 func genSpeed(n int, secs float64) float64 {
-	if n < minGenForSpeed || secs <= 0 {
+	if n < minGenForSpeed || secs < minGenSecs.Seconds() {
 		return 0
 	}
 	return math.Round(10*float64(n-1)/secs) / 10
@@ -1395,8 +1398,9 @@ func genSpeed(n int, secs float64) float64 {
 type chatStreamOpts struct {
 	model       string
 	thinkBudget int             // stop when thinking passes this many chunks with no answer (0 = no limit)
+	maxTokens   int             // the length limit the server was given (0 = none): one that ignores it is cut off
 	start       time.Time       // when the request was sent
-	alive       func()          // called for every line the server sends (the hung-model watchdog); may be nil
+	alive       func(bool)      // called for every piece of data the server sends (the hung-model watchdog), true once the model has begun to write; may be nil
 	hung        func() *ErrInfo // non-nil once the watchdog gave up on the server; may be nil
 	cut         func() string   // the pooled node whose connection was just lost, or ""; may be nil
 }
@@ -1417,7 +1421,7 @@ func (o chatStreamOpts) stopped() string {
 // outer is the caller's context and ctx the request's own, which cancelReq ends.
 func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, body io.Reader, o chatStreamOpts, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
 	if o.alive == nil {
-		o.alive = func() {}
+		o.alive = func(bool) {}
 	}
 	if o.hung == nil {
 		o.hung = func() *ErrInfo { return nil }
@@ -1431,35 +1435,81 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
 	var think strings.Builder     // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
-	done := false // the server said [DONE]
+	done := false                     // the server said [DONE]
+	var inline thinkSplitter          // thinking the server left in the answer
+	pieces, size, over := 0, 0, false // pieces and characters written; past the limit, so the server ignores it
+	maxSize := answerBytes(o.maxTokens)
+	events, torn, junk := 0, 0, 0 // pieces of data read, ones that were no JSON, and characters that were no data
+	var whole strings.Builder     // a reply that is no stream but one JSON object
+	addThink := func(s string) {
+		if s == "" {
+			return
+		}
+		emit(true, s)
+		if thinkStart.IsZero() {
+			thinkStart = time.Now()
+		}
+		thinkEnd = time.Now()
+		if think.Len() < maxThinkKeep {
+			think.WriteString(s)
+		}
+		reasonN++
+		if b := o.thinkBudget; b > 0 && reasonN > b && text.Len() == 0 && len(calls) == 0 {
+			thinkCut = true
+		}
+	}
+	addText := func(s string) {
+		if s != "" {
+			text.WriteString(s)
+			emit(false, s)
+		}
+	}
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
-		o.alive()
-		line := sc.Text()
-		if !strings.HasPrefix(line, "data: ") {
+	type delta struct {
+		Content    *string `json:"content"`
+		Reasoning  *string `json:"reasoning_content"` // thinking models: shown live, never part of the answer
+		Reasoning2 *string `json:"reasoning"`         // the same under the name newer vLLM versions use
+		ToolCalls  []struct {
+			Index    int    `json:"index"`
+			ID       string `json:"id"`
+			Function struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	}
+	for eof := false; !eof; {
+		data, isData := "", false
+		if sc.Scan() {
+			line := sc.Text()
+			if data, isData = sseData(line); !isData {
+				if events == 0 && (whole.Len() > 0 || strings.HasPrefix(strings.TrimSpace(line), "{")) && whole.Len() < maxAnswerBytes {
+					whole.WriteString(line + "\n")
+				} else if !strings.HasPrefix(line, ":") { // a comment: the server's keep-alive
+					junk += len(strings.TrimSpace(line))
+				}
+				continue
+			}
+		} else {
+			eof = true
+			if events > 0 || sc.Err() != nil || !json.Valid([]byte(whole.String())) {
+				break
+			}
+			data, done = whole.String(), true // the server does not stream
+		}
+		if data == "" {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		events++
 		if data == "[DONE]" {
 			done = true
 			break
 		}
 		var chunk struct {
 			Choices []struct {
-				Delta struct {
-					Content    *string `json:"content"`
-					Reasoning  *string `json:"reasoning_content"` // thinking models: shown live, never part of the answer
-					Reasoning2 *string `json:"reasoning"`         // the same under the name newer vLLM versions use
-					ToolCalls  []struct {
-						Index    int    `json:"index"`
-						ID       string `json:"id"`
-						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"delta"`
+				Delta        delta   `json:"delta"`
+				Message      *delta  `json:"message"` // the whole answer at once
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
 			Usage *struct {
@@ -1471,9 +1521,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			} `json:"usage"`
 			Progress *promptProgress `json:"prompt_progress"`
 			// An error the server sends in the stream (llama-server does, then stops).
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
+			Error json.RawMessage `json:"error"`
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
@@ -1484,18 +1532,21 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				GenMS     float64 `json:"predicted_ms"`
 			} `json:"timings"`
 		}
-		if json.Unmarshal([]byte(data), &chunk) != nil {
+		// A field of the wrong kind is left out and the rest is used; text that is no JSON at all is lost.
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+			torn, junk = torn+1, junk+len(data)
 			continue
 		}
-		if chunk.Error != nil {
-			if serverGoingAway(chunk.Error.Message) {
+		if e := string(chunk.Error); e != "" && e != "null" && e != `""` {
+			said := streamError(chunk.Error)
+			if serverGoingAway(said) {
 				// llama-server being stopped mid-answer (unload, restart) says so
 				// in the stream: the server is gone, so another node may answer.
-				return nil, errf("inference_unavailable", true, "%s (%s)", o.stopped(), chunk.Error.Message)
+				return nil, errf("inference_unavailable", true, "%s (%s)", o.stopped(), said)
 			}
 			// The model's own refusal (context full, bad request): not a node
 			// problem, so it is not retried elsewhere; the error carries its words.
-			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))
+			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(said, "error in the answer stream"))
 		}
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
@@ -1506,36 +1557,34 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			}
 		}
 		for _, c := range chunk.Choices {
+			if c.Message != nil {
+				c.Delta = *c.Message
+				for i := range c.Delta.ToolCalls {
+					c.Delta.ToolCalls[i].Index = i
+				}
+			}
 			if c.Delta.Reasoning == nil {
 				c.Delta.Reasoning = c.Delta.Reasoning2
 			}
-			if firstAny.IsZero() && ((c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") || (c.Delta.Content != nil && *c.Delta.Content != "") || len(c.Delta.ToolCalls) > 0) {
-				firstAny = time.Now()
-			}
-			if c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
-				emit(true, *c.Delta.Reasoning)
-				if thinkStart.IsZero() {
-					thinkStart = time.Now()
-				}
-				thinkEnd = time.Now()
-				if think.Len() < maxThinkKeep {
-					think.WriteString(*c.Delta.Reasoning)
-				}
-				reasonN++
-				if b := o.thinkBudget; b > 0 && reasonN > b && text.Len() == 0 && len(calls) == 0 {
-					thinkCut = true
-				}
+			was := size
+			if c.Delta.Reasoning != nil {
+				size += len(*c.Delta.Reasoning)
+				addThink(*c.Delta.Reasoning)
 			}
 			if c.Delta.Content != nil && *c.Delta.Content != "" {
-				text.WriteString(*c.Delta.Content)
-				emit(false, *c.Delta.Content)
+				size += len(*c.Delta.Content)
+				inThink, inText := inline.feed(*c.Delta.Content)
+				addThink(inThink)
+				addText(inText)
 			}
 			for _, tc := range c.Delta.ToolCalls { // arrives in pieces, keyed by index
 				if tc.Index < 0 || tc.Index >= maxToolCalls {
 					continue // the server may be any program the node's owner attached: its number must not end this one
 				}
+				args := argPiece(tc.Function.Arguments)
+				size += len(args) + len(tc.Function.Name) + 1
 				if tool != nil {
-					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
+					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: args})
 				}
 				for len(calls) <= tc.Index {
 					calls = append(calls, WireToolCall{Type: "function"})
@@ -1545,14 +1594,26 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 					w.ID = tc.ID
 				}
 				w.Function.Name += tc.Function.Name
-				w.Function.Arguments += tc.Function.Arguments
+				w.Function.Arguments += args
+			}
+			if size > was {
+				if pieces++; firstAny.IsZero() {
+					firstAny = time.Now()
+				}
 			}
 			if c.FinishReason != nil {
 				out.FinishReason = *c.FinishReason
 			}
 		}
+		o.alive(pieces > 0)
 		if thinkCut {
 			cancelReq() // stop generating; the caller asks again without thinking
+			break
+		}
+		if size > maxSize || o.maxTokens > 0 && pieces > o.maxTokens+answerSlack {
+			over = true
+			cancelReq()
+			log.Printf("the model server went on past the length limit (%d tokens, %d characters so far); cut off", o.maxTokens, size)
 			break
 		}
 		if t := chunk.Timings; t != nil && t.PromptN >= minPromptForSpeed && t.PromptTPS > 0 {
@@ -1582,15 +1643,26 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	if e := o.hung(); e != nil {
 		return nil, e
 	}
-	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
-		return nil, errf("inference_failed", false, "stream: a line longer than 16 MB")
+	inThink, inText := inline.end()
+	addThink(inThink)
+	addText(inText)
+	if over && outer.Err() == nil {
+		out.FinishReason, out.OutputTokens, done = "length", max(out.OutputTokens, pieces), true
+	} else if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, errf("inference_failed", false, "the model server sent a single piece of more than 16 MB, which is no answer: load the model again")
 	} else if err != nil && ctx.Err() == nil {
 		// The model server went away mid-answer (crashed, or was killed for
 		// memory). A node problem, so a chat or task tries another node.
 		return nil, errf("inference_unavailable", true, "%s (%v)", o.stopped(), err)
 	}
-	if outer.Err() != nil || ctx.Err() != nil {
+	if outer.Err() != nil || ctx.Err() != nil && !over {
 		return nil, nil
+	}
+	if size == 0 && len(calls) == 0 && (torn > 0 || events == 0 && junk+whole.Len() > 0) {
+		return nil, notAnAnswer(o.model, junk+whole.Len())
+	}
+	if torn > 0 {
+		log.Printf("%d pieces of the answer could not be read and are missing from it", torn)
 	}
 	if !done && out.FinishReason == "" {
 		// The stream just ended: no [DONE] and no finish reason. A server
@@ -1600,13 +1672,16 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	}
 	out.Text = text.String()
 	out.Reasoning = think.String()
+	if out.Reasoning == "" {
+		out.Reasoning, out.Text = splitClosedThink(out.Text)
+	}
 	if !thinkStart.IsZero() {
 		out.ThinkSecs = max(int(thinkEnd.Sub(thinkStart).Seconds()+0.5), 1)
 	}
 	// One line per call so a missing reuse count can be told apart from a real miss in node.log.
 	log.Printf("chat prompt %d tokens, %d reused from cache (%s)", out.PromptTokens, out.CachedTokens, cacheSource)
 	for _, w := range calls {
-		if w.Function.Name != "" {
+		if !over || json.Valid([]byte(w.Function.Arguments)) { // the call that ran past the limit is no use to anybody
 			out.ToolCalls = append(out.ToolCalls, w)
 		}
 	}
@@ -1619,6 +1694,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	case !firstAny.IsZero():
 		out.TokensPerSec = genSpeed(out.OutputTokens, time.Since(firstAny).Seconds())
 	}
+	tidyOutput(out)
 	return out, nil
 }
 

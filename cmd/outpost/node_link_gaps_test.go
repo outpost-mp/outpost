@@ -384,7 +384,9 @@ func TestReconnectReformsPools(t *testing.T) {
 func TestLinkSurvivesNonsenseAndReadsLargeResults(t *testing.T) {
 	g := newNodeLink(t)
 	g.c.jobs["j"] = &JobRec{ID: "j", NodeID: "n1", Kind: "exec", Status: "running"}
-	l := g.connect("k1", helloNow())
+	h := helloNow()
+	h.RunningJobs = []string{"j"} // a job the node does not name is given up at the hello, and its result is then left alone
+	l := g.connect("k1", h)
 	_ = l.Write(context.Background(), websocket.MessageText, []byte("not json"))
 	l.say("node.sleep_request", struct{}{}) // refused or not, the connection goes on
 	l.say("job.result", JobResult{JobID: "j", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 1<<20) + `"}`)})

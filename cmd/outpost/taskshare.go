@@ -152,8 +152,12 @@ func (c *Controller) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	owner := t.Owner
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
+	if p := c.getProject(pid); p != nil && !owns(ownerID(owner), p.Owner) { // shareLookup would never serve it
+		writeJSON(w, 403, map[string]string{"error": msgNeedOwnerPub})
+		return
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "the system gave no random numbers, so nothing safe could be made: try again, and restart the machine if it repeats"})
@@ -237,9 +241,13 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		return nil
 	}
 	t.mu.Lock()
-	owner := t.Owner
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
 	if !owns(found.Owner, owner) || c.currentUser(ownerID(owner)) == nil { // the owner must still be an active account
+		return nil
+	}
+	// A task in a project shows the project's files, so its link works only while the task's owner owns the project.
+	if p := c.getProject(pid); p != nil && c.projectAccess(owner, p) != "owner" {
 		return nil
 	}
 	if countView {
