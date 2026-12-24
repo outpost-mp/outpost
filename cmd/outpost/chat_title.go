@@ -58,7 +58,7 @@ func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string)
 		hist = append(append([]ChatMessage(nil), hist...), ChatMessage{Role: "assistant", Content: answer}, ChatMessage{Role: "user", Content: chatTitleAsk})
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(forItem(context.Background(), ch.ID), 90*time.Second) // forItem: the record goes with the chat
 		defer cancel()
 		spec := InferenceSpec{Messages: fitHistory(hist, (c.nodeCtx(node)-64)*3), Params: InferenceParams{MaxTokens: 32, NoThink: true}}
 		out, err := c.runInferenceJob(ctx, node, spec, "Chat: title", time.Minute)

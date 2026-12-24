@@ -168,6 +168,7 @@ func (c *Controller) saveSettingsLocked() error {
 	err := writeFileAtomicBackup(c.settingsPath(), b, 0o600)
 	if err == nil {
 		c.settingsSaved = b
+		refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
 		return nil
 	}
 	if c.settingsSaved != nil {
