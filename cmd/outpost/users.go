@@ -432,10 +432,28 @@ func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
 }
 
+// inviteOpen: a link made while the clock was ahead does not stay good until then.
+func inviteOpen(exp, now time.Time) bool {
+	return now.Before(exp) && exp.Sub(now) <= inviteLife+clockFuture
+}
+
+// clampInvitesLocked ends links from the future: without it they would work again shortly before the date they carry.
+func (c *Controller) clampInvitesLocked(now time.Time) {
+	changed := false
+	for _, u := range c.users {
+		if u.InviteHash != "" && now.Before(u.InviteExp) && !inviteOpen(u.InviteExp, now) {
+			u.InviteExp, changed = now.Add(inviteLife), true
+		}
+	}
+	if changed {
+		c.saveUsersLocked()
+	}
+}
+
 func (c *Controller) inviteUserLocked(tok string) *User {
 	h := hashAPIToken(tok)
 	for _, u := range c.users {
-		if u.InviteHash != "" && subtle.ConstantTimeCompare([]byte(u.InviteHash), []byte(h)) == 1 && time.Now().Before(u.InviteExp) && !u.Disabled {
+		if u.InviteHash != "" && subtle.ConstantTimeCompare([]byte(u.InviteHash), []byte(h)) == 1 && inviteOpen(u.InviteExp, time.Now()) && !u.Disabled {
 			return u
 		}
 	}

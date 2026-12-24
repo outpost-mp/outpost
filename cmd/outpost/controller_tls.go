@@ -93,7 +93,7 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if time.Now().After(leaf.NotAfter) {
-		writeJSON(w, 400, map[string]string{"error": "that certificate has expired"})
+		writeJSON(w, 400, map[string]string{"error": "that certificate expired on " + leaf.NotAfter.Format("2 January 2006") + " (this machine's clock says " + time.Now().Format("2 January 2006") + ")"})
 		return
 	}
 	tlsSwapMu.Lock()

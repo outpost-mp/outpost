@@ -102,37 +102,27 @@ func (c *Controller) weeklyText(now time.Time) string {
 
 // nextWeekly is the next Monday at hour h after now.
 func nextWeekly(now time.Time, h int) time.Time {
-	t := time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, now.Location())
-	for t.Weekday() != time.Monday || !t.After(now) {
-		t = t.AddDate(0, 0, 1)
+	for i := 0; ; i++ {
+		if t := time.Date(now.Year(), now.Month(), now.Day()+i, h, 0, 0, 0, now.Location()); t.Weekday() == time.Monday && t.After(now) || i > 14 {
+			return t
+		}
 	}
-	return t
 }
 
 func (c *Controller) weeklyLoop() {
+	var sent time.Time // the Monday the last report was for
 	for {
-		c.mu.Lock()
-		h := c.settings.Notify.digestHour()
-		c.mu.Unlock()
-		due := nextWeekly(time.Now(), h)
-		for time.Now().Before(due) {
-			time.Sleep(min(time.Until(due), 5*time.Minute))
-			c.mu.Lock()
-			nh := c.settings.Notify.digestHour()
-			c.mu.Unlock()
-			if nh != h {
-				break
-			}
+		next := afterSent(nextWeekly, sent, 7*24*time.Hour)
+		due := next(time.Now(), c.digestHour())
+		if !waitForHour(due, c.digestHour, next) {
+			continue
 		}
-		if time.Now().Before(due) {
-			continue // the hour changed
-		}
+		sent = due
 		c.mu.Lock()
 		on := c.settings.Notify.eventOn(weeklyEvent)
 		c.mu.Unlock()
 		if on {
 			c.deliverNotification(weeklyEvent, "Outpost weekly report", c.weeklyText(time.Now()), "")
 		}
-		time.Sleep(time.Minute) // never twice for the same Monday
 	}
 }

@@ -146,7 +146,7 @@ func (c *Controller) storageLoop() {
 	var lastClean time.Time
 	for {
 		c.checkDisk()
-		if time.Since(lastClean) > 24*time.Hour {
+		if time.Since(lastClean) > 24*time.Hour && c.clk.settled(time.Now()) {
 			c.mu.Lock()
 			days, builds := c.settings.CleanupDays, c.settings.CleanupBuilds
 			c.mu.Unlock()

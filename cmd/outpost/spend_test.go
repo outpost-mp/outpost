@@ -79,13 +79,6 @@ func TestSpendSeedsFromTasks(t *testing.T) {
 	}
 }
 
-func TestUntilNextMonth(t *testing.T) {
-	now := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
-	if d := untilNextMonth(now); d != time.Hour {
-		t.Fatalf("got %v", d)
-	}
-}
-
 // A cloud call that would pass the monthly cap pauses the task with cap_kind
 // "monthly"; raising the cap on the Spending page lets it continue, and the call
 // is added to the ledger.

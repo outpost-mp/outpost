@@ -52,6 +52,7 @@ type spendMonth struct {
 type spendLedger struct {
 	mu     sync.Mutex
 	path   string
+	clk    *clockWatch            // nil (tests) trusts the clock
 	Months map[string]*spendMonth `json:"months"` // "2026-11"
 }
 
@@ -110,6 +111,9 @@ func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner s
 }
 
 func (l *spendLedger) pruneLocked(now time.Time) {
+	if l.clk != nil && !l.clk.settled(now) {
+		return
+	}
 	oldest := monthKey(time.Date(now.Year(), now.Month()-spendKeepMonths+1, 1, 0, 0, 0, 0, now.Location()))
 	for k := range l.Months {
 		if k < oldest {
@@ -144,7 +148,7 @@ func (l *spendLedger) monthTotal(now time.Time) float64 {
 // spendLedger returns the controller's ledger, loading (or seeding) it on first use.
 func (c *Controller) spendLedger() *spendLedger {
 	c.spendOnce.Do(func() {
-		l := &spendLedger{}
+		l := &spendLedger{clk: &c.clk}
 		if c.dataDir != "" {
 			l.path = filepath.Join(c.dataDir, "spend.json")
 		}
@@ -277,12 +281,6 @@ func (c *Controller) monthlyCap() (limit, spent float64) {
 		return 0, 0
 	}
 	return limit, c.spendLedger().monthTotal(time.Now())
-}
-
-// untilNextMonth is how long until the first moment of next month.
-func untilNextMonth(now time.Time) time.Duration {
-	next := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, now.Location())
-	return next.Sub(now)
 }
 
 // wakeMonthlyPaused nudges tasks paused by the monthly cap so they check it again

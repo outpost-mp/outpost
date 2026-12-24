@@ -56,9 +56,10 @@ func (c *Controller) nodeEventsStore() *nodeEvents {
 	return c.nodeEv
 }
 
-func trimNodeEvents(list []nodeEvent, now time.Time) []nodeEvent {
+// trimNodeEvents drops what is too old (unless the clock may be wrong) and what is over the limit.
+func trimNodeEvents(list []nodeEvent, now time.Time, byAge bool) []nodeEvent {
 	cut := 0
-	for cut < len(list) && now.Sub(list[cut].T) > nodeEventsAge {
+	for byAge && cut < len(list) && now.Sub(list[cut].T) > nodeEventsAge {
 		cut++
 	}
 	list = list[cut:]
@@ -83,7 +84,7 @@ func (c *Controller) recordNodeEventAt(node string, ev nodeEvent) {
 	e := c.nodeEventsStore()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	list := trimNodeEvents(e.events[node], time.Now())
+	list := trimNodeEvents(e.events[node], time.Now(), c.clk.settled(time.Now()))
 	i := len(list)
 	for i > 0 && list[i-1].T.After(ev.T) {
 		i--
@@ -155,10 +156,14 @@ func (c *Controller) handleNodeEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	e := c.nodeEventsStore()
 	e.mu.Lock()
-	list := trimNodeEvents(append([]nodeEvent(nil), e.events[id]...), time.Now())
+	now := time.Now()
+	list := trimNodeEvents(append([]nodeEvent(nil), e.events[id]...), now, c.clk.settled(now))
 	e.mu.Unlock()
 	out := make([]nodeEvent, 0, len(list))
 	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].T.After(now.Add(clockFuture)) {
+			continue // written while the clock was ahead
+		}
 		out = append(out, list[i])
 	}
 	writeJSON(w, 200, map[string]any{"events": out})

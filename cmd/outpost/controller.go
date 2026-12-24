@@ -243,6 +243,7 @@ type Controller struct {
 	modelServes   map[string]int           // model name -> files of it being streamed to nodes right now (c.mu; model_release_guard.go)
 	releasing     map[string]string        // model name -> node it is being released to (c.mu; model_release_guard.go)
 	relUploads    atomic.Int64             // release uploads being received right now
+	clk           clockWatch               // is this machine's clock to be trusted (clockwatch.go)
 	clockSkew     map[string]time.Duration // node clock minus controller clock, from heartbeats
 	projects      map[string]*Project      // see projects.go
 	chats         map[string]*Chat         // chat.go, guarded by chatMu
@@ -335,7 +336,8 @@ func runController(args []string) error {
 		os.Exit(quitCode())
 	}
 	writeStateMark(c.dataDir)
-	migrateControllerUnit(c.dataDir) // an install from before the confined unit gets it now (install_migrate.go)
+	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age
+	migrateControllerUnit(c.dataDir)   // an install from before the confined unit gets it now (install_migrate.go)
 	c.loadReleases()
 	c.loadSessions()
 	c.loadAPITokens()
@@ -393,6 +395,7 @@ func runController(args []string) error {
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
 	go c.offlineSweeper()
+	go c.clockLoop()
 	go c.poolKeeper()
 	go c.backupLoop()
 	go c.heartbeatLoop()

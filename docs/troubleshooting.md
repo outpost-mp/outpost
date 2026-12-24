@@ -35,6 +35,7 @@ Find what you see, then follow the link.
 | Node run by the controller itself | `local-node/node.log` in the controller's data folder (`/var/lib/outpost/controller`) |
 | Check one machine | `outpost doctor --controller https://192.0.2.10:8443` on that machine: data folder, disk, whether the controller answers, its certificate, the clock, port 8444, CPU, RAM, GPU and Vulkan. On a Linux node that has joined, run it without `sudo` (or pass `--data ~/.outpost/node`) so it reads the node's own folder |
 | Check every node | **Check cluster** on the Nodes page: a short model call, a command (if allowed), the file-sharing port, disk, clock, version and llama.cpp build of every online node, with a fix for each problem |
+| A clock that is wrong | *Clock off* on the Nodes page names a node; a red line at the top of the page means the controller's own clock ([what it does then](operations.md#where-things-live)) |
 | Version | `outpost version` on any machine; the sidebar shows the controller's |
 
 ## Installing the controller

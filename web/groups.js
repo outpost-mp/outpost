@@ -153,7 +153,7 @@ function sfKeep(it) {
   }
   if (pr && (pr === '_none' ? t && t.project_id : !t || t.project_id !== pr)) return false;
   if (age) {
-    const upd = new Date(t ? t.updated : it.c.updated).getTime(), days = (Date.now() - upd) / 864e5;
+    const upd = new Date(t ? t.updated : it.c.updated).getTime(), days = (srvNow() - upd) / 864e5;
     if (age === 'old' ? days < 30 : days > +age) return false;
   }
   const words = sfWords();

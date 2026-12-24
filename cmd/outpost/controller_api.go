@@ -154,6 +154,7 @@ type nodeView struct {
 	Update      *UpdateStatus `json:"update,omitempty"`
 	Health      string        `json:"health,omitempty"` // amber or red when unreliable this week (node_health.go)
 	HealthNote  string        `json:"health_note,omitempty"`
+	ClockOff    int64         `json:"clock_off,omitempty"` // seconds its clock is ahead (or behind, below 0), when that is worth a word (clockwatch.go)
 }
 
 type jobSummary struct {
@@ -218,6 +219,7 @@ type stateDisk struct {
 // (stateJSON). c.mu must be held. snaps is templateTaskSnaps, and disk what is read from the disk, both taken before c.mu.
 func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDisk) map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
+	clockWarning := c.clockWarningLocked(time.Now())
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: c.runningLocked(id),
 			IdleNow: formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, n.IdleUnload))}
@@ -230,6 +232,9 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		}
 		v.Heartbeat = c.lastHB[id]
 		v.OffHours = !n.Hours.open(time.Now())
+		if clockWarning == "" { // else it is the controller's clock that is off
+			v.ClockOff = c.clockOffLocked(id)
+		}
 		if _, col, note := c.healthOf(id); col != "green" {
 			v.Health, v.HealthNote = col, note
 		}
@@ -282,6 +287,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"github_updates":        c.ghViewLocked(),
 		"recovered":             c.recoveredList(),
 		"disk_warning":          disk.warning,
+		"clock_warning":         clockWarning,
 		"rollout":               c.rollout,
 		"update_everything":     c.everything,
 		"restart_hold":          c.restartHold,

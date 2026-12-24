@@ -111,7 +111,7 @@ func (c *Controller) modelVerifyLoop() {
 		if b, err := os.ReadFile(c.verifyStatePath()); err == nil {
 			_ = json.Unmarshal(b, &st)
 		}
-		if time.Since(st.Last) >= modelVerifyEvery {
+		if isDue(st.Last, time.Now(), modelVerifyEvery) {
 			problems := c.verifyStore()
 			st.Last = time.Now()
 			if b, err := json.Marshal(st); err == nil {

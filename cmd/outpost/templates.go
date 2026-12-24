@@ -70,6 +70,7 @@ type Template struct {
 	Created  time.Time  `json:"created"`
 	Schedule *Schedule  `json:"schedule,omitempty"`
 	NextRun  *time.Time `json:"next_run,omitempty"`
+	LastSlot *time.Time `json:"last_slot,omitempty"` // the scheduled time that was handled last, so a clock set back does not repeat it
 	LastRun  *time.Time `json:"last_run,omitempty"`
 	LastTask string     `json:"last_task,omitempty"`
 	LastNote string     `json:"last_note,omitempty"` // why the last scheduled run did not start, or started late
@@ -151,7 +152,7 @@ func (s *Schedule) next(t time.Time) time.Time {
 	loc := t.Location()
 	if s.Every == "monthly" {
 		for i := 0; i < 14; i++ {
-			first := time.Date(t.Year(), t.Month()+time.Month(i), 1, 0, 0, 0, 0, loc)
+			first := time.Date(t.Year(), t.Month()+time.Month(i), 1, 12, 0, 0, 0, loc)
 			day := min(s.Day, first.AddDate(0, 1, -1).Day())
 			if d := time.Date(first.Year(), first.Month(), day, m/60, m%60, 0, 0, loc); d.After(t) {
 				return d
@@ -163,7 +164,7 @@ func (s *Schedule) next(t time.Time) time.Time {
 		step = s.Hours * 60
 	}
 	for i := 0; i < 9; i++ {
-		day := time.Date(t.Year(), t.Month(), t.Day()+i, 0, 0, 0, 0, loc)
+		day := time.Date(t.Year(), t.Month(), t.Day()+i, 12, 0, 0, 0, loc) // noon: in some places the clocks change at midnight, which then does not exist
 		if !s.onDay(day.Weekday()) {
 			continue
 		}
@@ -174,6 +175,18 @@ func (s *Schedule) next(t time.Time) time.Time {
 		}
 	}
 	return t.Add(24 * time.Hour) // not reached for a checked schedule
+}
+
+// lateNoted: a run that starts this long after its time says so.
+const lateNoted = 5 * time.Minute
+
+// nextSlot is the next run after now that has not been handled yet: a clock that was a little ahead and is set back
+// must not repeat the runs it already started.
+func (t *Template) nextSlot(now time.Time) time.Time {
+	if t.LastSlot != nil && t.LastSlot.After(now) && t.LastSlot.Sub(now) <= 24*time.Hour {
+		return t.Schedule.next(t.LastSlot.In(now.Location()))
+	}
+	return t.Schedule.next(now)
 }
 
 func (c *Controller) templatesPath() string { return filepath.Join(c.dataDir, "templates.json") }
@@ -206,7 +219,10 @@ func (c *Controller) loadTemplates() {
 			t.LastNote = fmt.Sprintf("Missed the run at %s: the controller was off.", t.NextRun.Format("Mon 15:04"))
 			t.addRunLocked(TplRun{At: *t.NextRun, Kind: "missed", Note: "The controller was off."})
 		}
-		n := t.Schedule.next(now)
+		n := t.nextSlot(now)
+		if t.NextRun != nil && t.NextRun.After(n) {
+			continue // planned with a later date than the clock has now: which one is wrong shows soon (runDue)
+		}
 		t.NextRun = &n
 	}
 	c.mu.Lock()
@@ -551,7 +567,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		// Runs started while this edit was checked (a schedule, a chain or an event trigger) stay recorded.
 		cp.Runs, cp.LastRun, cp.LastTask, cp.LastNote = t.Runs, t.LastRun, t.LastTask, t.LastNote
 		if req.Schedule == nil && req.Paused == nil { // and a run that came due meanwhile is not started again
-			cp.Schedule, cp.Paused, cp.NextRun, cp.lateFrom = t.Schedule, t.Paused, t.NextRun, t.lateFrom
+			cp.Schedule, cp.Paused, cp.NextRun, cp.LastSlot, cp.lateFrom = t.Schedule, t.Paused, t.NextRun, t.LastSlot, t.lateFrom
 		}
 		*t = cp
 		c.saveTemplatesLocked()
@@ -659,29 +675,51 @@ func (c *Controller) runDue(now time.Time) {
 	}
 	var list []due
 	changed := false
+	if c.clk.impossible(now) {
+		return // the clock was not set yet after a start: every plan stays until it is
+	}
+	steady := c.clk.steady(now)
 	c.mu.Lock()
 	if c.settings.SchedulesPaused {
 		c.mu.Unlock()
 		return
 	}
 	for _, t := range c.templates {
-		if t.Schedule == nil || t.NextRun == nil || t.NextRun.After(now) || t.Paused != nil {
+		if t.Schedule == nil || t.NextRun == nil || t.Paused != nil {
 			continue
 		}
+		if t.NextRun.After(now) {
+			// Later than the schedule asks for: planned while the clock was ahead. Once nobody has set the clock for a
+			// while, today's date is taken as the right one.
+			if n := t.nextSlot(now); steady && t.NextRun.After(n) {
+				t.NextRun, changed = &n, true
+			}
+			continue
+		}
+		slot := *t.NextRun
 		n := t.Schedule.next(now)
-		t.NextRun = &n
+		t.NextRun, changed = &n, true
+		if now.Sub(slot) > catchUpWindow { // as after a restart: too late to make up for
+			t.LastNote = fmt.Sprintf("Missed the run at %s: the controller was asleep, or its clock was set forward.", slot.Format("Mon 15:04"))
+			t.addRunLocked(TplRun{At: slot, Kind: "missed", Note: "The controller was asleep, or its clock was set forward."})
+			t.lateFrom = time.Time{}
+			continue
+		}
+		t.LastSlot = &slot // a missed one is not noted: it may still come, if the clock was wrong
+		if t.lateFrom.IsZero() && now.Sub(slot) > lateNoted {
+			t.lateFrom = slot
+		}
 		if c.activeUserLocked(ownerID(t.Owner)) == nil {
 			// Disabling an account stops its schedules too; they pick up
 			// again at the next time once the account is enabled.
 			t.addRunLocked(TplRun{At: now, Kind: "not_started", Note: "Did not start: the account that owns this saved task is disabled."})
 			t.lateFrom = time.Time{}
-			changed = true
 			continue
 		}
 		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom, t.Owner})
 		t.lateFrom = time.Time{}
 	}
-	if len(list) > 0 || changed {
+	if changed {
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()
@@ -696,7 +734,7 @@ func (c *Controller) runDue(now time.Time) {
 			taskID = tk.ID
 		}
 		if taskID != "" && !d.late.IsZero() {
-			note = fmt.Sprintf("Started late: the controller was off at %s.", d.late.Format("15:04"))
+			note = fmt.Sprintf("Started late: the controller was off or asleep at %s.", d.late.Format("15:04"))
 		}
 		run := TplRun{At: now, Task: taskID, Kind: "scheduled"}
 		switch {

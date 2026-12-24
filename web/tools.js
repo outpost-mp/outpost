@@ -201,7 +201,7 @@ $('btn-check').onclick = async () => {
   let ck = null;
   try { ck = await api('/api/cluster/check'); } catch (e) {}
   // Show the last run if it is recent or still going; otherwise start a new one.
-  if (ck && (ck.running || (ck.ended && Date.now() - new Date(ck.ended) < 5 * 60e3))) { renderCheck(ck); pollCheck(); } else startCheck();
+  if (ck && (ck.running || (ck.ended && srvNow() - new Date(ck.ended) < 5 * 60e3))) { renderCheck(ck); pollCheck(); } else startCheck();
 };
 $('check-again').onclick = startCheck;
 $('modal-check').addEventListener('click', (e) => { const b = e.target.closest('[data-copytext]'); if (b) { copyText(b.dataset.copytext); toast('Copied'); } });

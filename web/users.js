@@ -13,7 +13,7 @@ async function loadUsers() {
 
 function usAgo(t) {
   if (!t || t.startsWith('0001')) return 'never';
-  const s = (Date.now() - new Date(t).getTime()) / 1000;
+  const s = (srvNow() - new Date(t).getTime()) / 1000;
   if (s < 90) return 'just now';
   if (s < 5400) return Math.round(s / 60) + ' min ago';
   if (s < 129600) return Math.round(s / 3600) + ' h ago';

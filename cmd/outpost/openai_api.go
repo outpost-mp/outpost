@@ -49,7 +49,7 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		if !ok {
 			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
-				if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
+				if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[i].LastUsed = time.Now()
 					c.saveAPITokensLocked()
 				}

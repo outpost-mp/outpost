@@ -20,7 +20,7 @@ async function freshAddToken() {
   if (addToken && addToken.id) {
     try {
       const st = await api(`/api/tokens/${addToken.id}`);
-      const left = st.expires ? new Date(st.expires) - Date.now() : 0;
+      const left = st.expires ? new Date(st.expires) - srvNow() : 0;
       if (st.status === 'valid' && left > 5 * 60 * 1000) return null;
       if (st.status === 'used') {
         addToken = await post('/api/tokens');
@@ -149,7 +149,7 @@ async function pollJob() {
   const live = j.status === 'running' || j.status === 'dispatched';
   $('job-cancel').classList.toggle('hidden', !live);
   $('job-cancel').onclick = () => post(`/api/jobs/${id}/cancel`).then(() => toast('Cancel sent')).catch((e) => toast(e.message));
-  const recent = j.ended && (Date.now() - new Date(j.ended)) < 15000;
+  const recent = j.ended && (srvNow() - new Date(j.ended)) < 15000;
   if (live || (j.kind === 'exec' && !j.cleaned && recent)) jobTimer = setTimeout(pollJob, live ? 500 : 1500);
 }
 

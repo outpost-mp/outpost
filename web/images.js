@@ -71,7 +71,7 @@ function imgRender() {
   setHTML('img-busy', busy.length ? `<div class="section-head"><h2>Now generating</h2></div>` + busy.map((g) => {
     const its = g.items || [], done = its.filter((i) => i.status === 'done').length;
     const run = its.find((i) => i.status === 'running'), prep = its.find((i) => i.status === 'preparing');
-    const secs = run && run.started ? Math.max(0, Math.round((Date.now() - new Date(run.started)) / 1000)) : 0;
+    const secs = run && run.started ? Math.max(0, Math.round((srvNow() - new Date(run.started)) / 1000)) : 0;
     const where = run ? (imgIsVideo(g) ? `${esc(run.node_name || 'a node')} · working for ${Math.floor(secs / 60)}m ${secs % 60}s (a clip takes minutes)` : `${esc(run.node_name || 'a node')} · step ${run.step || 0} of ${run.steps || '?'}`) : prep ? `Getting ${esc(prep.node_name || 'a node')} ready (download or load)…` : 'Waiting for a free node…';
     return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt">${esc(g.prompt)}</b><span class="spacer"></span><button type="button" class="small" data-act="cancel" data-id="${esc(g.id)}">Stop</button></div>
       <div class="sub">${esc(g.label)} · ${g.width}×${g.height}${imgIsVideo(g) ? ' · ' + g.frames + ' frames' : ''} · ${done} of ${its.length} done · ${where}</div>${imgIsVideo(g) ? '' : bar(imgGenPct(g), 'good')}</div>`;

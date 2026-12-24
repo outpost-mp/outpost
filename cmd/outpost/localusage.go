@@ -29,13 +29,14 @@ type localDay struct {
 type localUsage struct {
 	mu   sync.Mutex
 	path string
+	clk  *clockWatch          // nil (tests) trusts the clock
 	Days map[string]*localDay `json:"days"` // "2026-11-24"
 	last time.Time
 }
 
 func (c *Controller) localUsage() *localUsage {
 	c.localOnce.Do(func() {
-		l := &localUsage{Days: map[string]*localDay{}}
+		l := &localUsage{Days: map[string]*localDay{}, clk: &c.clk}
 		if c.dataDir != "" {
 			l.path = filepath.Join(c.dataDir, "local-usage.json")
 			if b, err := os.ReadFile(l.path); err == nil {
@@ -80,8 +81,9 @@ func (c *Controller) recordLocal(out *InferenceOutput) {
 
 func (l *localUsage) saveLocked(now time.Time) {
 	cut := now.AddDate(0, 0, -localUsageDays).Format("2006-01-02")
+	settled := l.clk == nil || l.clk.settled(now)
 	for k := range l.Days {
-		if k < cut {
+		if settled && k < cut {
 			delete(l.Days, k)
 		}
 	}

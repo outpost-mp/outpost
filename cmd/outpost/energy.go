@@ -90,9 +90,9 @@ func (c *Controller) saveEnergy() {
 		c.mu.Unlock()
 		return
 	}
-	cut := time.Now().AddDate(0, 0, -energyKeepDays).Format("2006-01-02")
+	cut, settled := time.Now().AddDate(0, 0, -energyKeepDays).Format("2006-01-02"), c.clk.settled(time.Now())
 	for d := range e.Days {
-		if d < cut {
+		if settled && d < cut {
 			delete(e.Days, d)
 		}
 	}

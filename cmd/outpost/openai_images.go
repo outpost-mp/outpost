@@ -44,7 +44,7 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 			}
 			if tok >= 0 {
 				scope = c.apiTokens[tok].Scope
-				if time.Since(c.apiTokens[tok].LastUsed) > time.Minute {
+				if isDue(c.apiTokens[tok].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[tok].LastUsed = time.Now()
 					c.saveAPITokensLocked()
 				}

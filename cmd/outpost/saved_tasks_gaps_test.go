@@ -258,7 +258,7 @@ func TestRunDueOutcomes(t *testing.T) {
 		t.Fatalf("%d tasks, %+v", len(tasks), got)
 	}
 	got = run(func(x *Template) { x.lateFrom = time.Date(2026, 11, 3, 2, 5, 0, 0, time.Local) })
-	if r := got.Runs[0]; r.Kind != "late" || r.Task == "" || !strings.Contains(r.Note, "off at 02:05") || got.LastNote != r.Note {
+	if r := got.Runs[0]; r.Kind != "late" || r.Task == "" || !strings.Contains(r.Note, "off or asleep at 02:05") || got.LastNote != r.Note {
 		t.Errorf("late: %+v", got)
 	}
 	last := got.LastTask
