@@ -20,10 +20,17 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 ## Limits and untested details
 
-- Cluster size: the controller has been measured with up to 200 simulated nodes (`sh testing/run_all.sh perf`; at 200,
-  state answers take 5 to 20 ms and every node reconnecting at once takes about 25 ms), but no real cluster larger than 8
-  nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
-  200 nodes, ten times that for a browser or proxy that does not take gzip).
+- Cluster size: no real cluster larger than 8 nodes has been tried. With simulated nodes on a 4-core machine that also
+  ran the simulation (`sh testing/run_all.sh perf`), 1,000 nodes are comfortable: they are all back within 2 seconds
+  after a cut, the Nodes page redraws in 70 ms and 400 API calls sent at once are answered in 3.6 seconds plus the time
+  the models take. 5,000 nodes stay connected, but pages then wait 1 to 2 seconds. Updating hundreds of nodes at once
+  makes the web UI slow (up to 8 seconds for an answer at 500) until the downloads are done. The state each open tab
+  receives grows with the node count (about 25 KB a second compressed at 200 nodes, ten times that for a browser or
+  proxy that does not take gzip).
+- Models on one node: 5,000 and 20,000 stored models were fine for a simulated node; from about 25,000 its report is
+  over the 4 MB limit and the controller refuses the node, with the reason in its log.
+- Nodes in one pool: llama.cpp spreads a model over at most 16 graphics cards and processors, the main node's processor
+  included, so at most 15 helpers with one graphics card (or none) each. Outpost refuses a bigger pool.
 - Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
   controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
   everything in a quarter of a second and makes a 316 MB backup in 9 seconds. Not measured on a small board or a slow

@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"outpost/internal/store"
 	"outpost/transfer"
 )
 
@@ -263,7 +264,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 			if f.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256) {
 				return out, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", f.Path)
 			}
-			if err := os.WriteFile(p, data, 0o600); err != nil {
+			if err := writeFileAtomic(p, data, 0o600); err != nil {
 				return out, err
 			}
 		}
@@ -366,12 +367,11 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 		t.logf("warn", "The build ran but its files could not be collected: %v", err)
 		return fail(output + "\n\nCollecting the artifacts failed: " + err.Error())
 	}
-	os.RemoveAll(t.artifactsDir())
-	if len(arts) > 0 {
-		if err := os.Rename(tmp, t.artifactsDir()); err != nil {
-			t.logf("warn", "Could not store the artifacts: %v", err)
-			return fail(output + "\n\nStoring the artifacts failed: " + err.Error())
-		}
+	if len(arts) == 0 {
+		os.RemoveAll(t.artifactsDir())
+	} else if err := store.SwapDir(tmp, t.artifactsDir()); err != nil {
+		t.logf("warn", "Could not store the artifacts: %v", err)
+		return fail(output + "\n\nStoring the artifacts failed: " + err.Error())
 	}
 	os.RemoveAll(tmp)
 	sort.Slice(arts, func(i, j int) bool { return arts[i].Path < arts[j].Path })

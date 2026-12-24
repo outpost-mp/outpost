@@ -78,7 +78,9 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		h = r.RemoteAddr
 	}
-	return forwardedClient(h, r.Header.Get("X-Forwarded-For"))
+	// All of them: some proxies (HAProxy) add a line of their own instead of adding to the client's, and reading
+	// only the first line would take the client's word for its address.
+	return forwardedClient(h, strings.Join(r.Header.Values("X-Forwarded-For"), ","))
 }
 
 // sweepAuthLocked drops expired sessions and old failed-sign-in records; must hold c.mu. They are otherwise only
@@ -405,8 +407,14 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
+	if u := c.userByIDLocked(who.ID); u == nil || u.Disabled || u.Pw != who.Pw { // changed since the check: that ended every session, and this one must not outlive it
+		c.mu.Unlock()
+		writeJSON(w, 401, map[string]string{"error": "this account was changed just now: sign in again"})
+		return
+	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.auditAs(who.ID, who.Name, ip, "login", "")
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -419,6 +427,7 @@ func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(c.sessMeta, k)
 		c.saveSessionsLocked()
 		c.mu.Unlock()
+		c.signInsSavedNow()
 	}
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -455,6 +464,7 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -469,6 +479,7 @@ func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -552,6 +563,7 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	c.apiTokens = append(c.apiTokens, t)
 	c.saveAPITokensLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.audit(r, "token.create", name)
 	writeJSON(w, 200, map[string]any{"id": t.ID, "name": t.Name, "token": secret})
 }
@@ -579,5 +591,6 @@ func (c *Controller) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request
 	c.apiTokens = keep
 	c.saveAPITokensLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

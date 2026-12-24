@@ -495,6 +495,7 @@ type GenNode struct {
 // frames frames (0 for a picture). c.mu must be held.
 func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []GenNode {
 	var out []GenNode
+	lenders := c.lendersLocked()
 	for id, n := range c.nodes {
 		gn := GenNode{ID: id, Name: displayName(n), Online: c.conns[id] != nil, Fit: fitNo}
 		hello := n.Hello
@@ -529,7 +530,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
 		hb := c.lastHB[id]
 		gn.Paused = hb != nil && hb.Paused
-		gn.Busy = c.gens.busy[id] || (hb != nil && hb.InferenceBusy != 0) || c.pipelines[id] != nil || c.lendingToLocked(id) != ""
+		gn.Busy = c.gens.busy[id] || (hb != nil && hb.InferenceBusy != 0) || c.pipelines[id] != nil || lenders[id] != ""
 		switch {
 		case !gn.Online:
 			gn.Why = "offline"
@@ -913,7 +914,7 @@ func (c *Controller) deleteGen(id string) {
 	c.gens.saveMu.Lock() // a save under way ends first
 	forgetUnsaved(filepath.Join(c.genDir(), id))
 	c.gens.saveMu.Unlock()
-	os.RemoveAll(filepath.Join(c.genDir(), id))
+	removeForGood(filepath.Join(c.genDir(), id))
 }
 
 // ---------- creating a request ----------

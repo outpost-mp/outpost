@@ -113,7 +113,13 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	var env Envelope
 	var hello Hello
-	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || nodeBodyTooBig(env.Type, env.Body) || json.Unmarshal(env.Body, &hello) != nil {
+	if json.Unmarshal(msg, &env) == nil && env.Type == "node.hello" && nodeBodyTooBig(env.Type, env.Body) {
+		// About 20,000 model files. The node logs this reason each time it tries again, so it names the cure.
+		log.Printf("node %s: refused, its report of %d MB is over the limit of %d MB", nodeInLog(displayName(n), n.ID), len(env.Body)>>20, nodeBodyLimit[env.Type]>>20)
+		conn.Close(websocket.StatusPolicyViolation, "this node holds too many model files to report: remove some")
+		return
+	}
+	if json.Unmarshal(msg, &env) != nil || env.Type != "node.hello" || json.Unmarshal(env.Body, &hello) != nil {
 		conn.Close(websocket.StatusPolicyViolation, "expected node.hello")
 		return
 	}
@@ -147,6 +153,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.recordNodeEvent(n.ID, "renamed", "Host name changed from "+from+" to "+to, "")
 		}
 	}
+	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
+	_, seenBefore := c.lastSeen[n.ID]
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	delete(c.restarts, n.ID)
@@ -166,9 +174,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
-	if main := c.lendingToLocked(n.ID); main != "" {
+	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun || c.nodes[main].PoolDue) {
 		// A helper came back: the main node's llama-server lost its connection
-		// to it and must be started again (the pool keeper does that).
+		// to it and must be started again (the pool keeper does that). Not when it
+		// is the controller that was away and the helper's program ran on: the two
+		// nodes are connected to each other directly, and loading a large pooled
+		// model again after every controller restart takes many minutes.
 		c.poolStale[main] = time.Now()
 	}
 	// Only on the switch to "done": its time marks when the update finished

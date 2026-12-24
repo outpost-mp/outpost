@@ -638,6 +638,9 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 		if old := c.poolTLSBlockerLocked(main, pool); old != "" {
 			return fmt.Errorf("%s runs an older Outpost that cannot pool memory: update it on the Nodes page first", old)
 		}
+		if msg := c.poolTooBigLocked(main, pool); msg != "" {
+			return errors.New(msg)
+		}
 	}
 	return nil
 }
@@ -652,6 +655,36 @@ func (c *Controller) lendingToLocked(helper string) string {
 		}
 	}
 	return ""
+}
+
+// lendersLocked is lendingToLocked for every node at once: helper -> the main node it lends to. Code that asks about
+// each node in turn uses this: lendingToLocked looks through all nodes, so asking it per node made the state and the
+// Models page take seconds, with c.mu held, on a cluster of a thousand nodes.
+func (c *Controller) lendersLocked() map[string]string {
+	out := map[string]string{}
+	for id, n := range c.nodes {
+		for _, h := range n.Pool {
+			out[h] = id
+		}
+	}
+	return out
+}
+
+// poolLoaded ends the need to set the pool up, once its model was loaded with every helper still there.
+func (c *Controller) poolLoaded(main string, pool []string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[main]
+	if err != nil || n == nil || !slices.Equal(n.Pool, pool) || !c.poolStale[main].IsZero() {
+		return
+	}
+	for _, h := range pool {
+		if c.conns[h] == nil {
+			return
+		}
+	}
+	n.PoolDue = false
+	c.saveNodesSoonLocked()
 }
 
 // releaseHelpers tells helpers that left a pool to stop lending.

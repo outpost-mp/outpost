@@ -88,6 +88,10 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 - Helpers stop their own model while lending. Their details say **Lending memory to X**. A helper that was
   offline when its pool was unloaded and starts lending again after a restart is told to stop when it reports in.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
+- **At most 16 devices:** llama.cpp spreads a model over at most 16 graphics cards and processors. The main node's
+  processor is one, each of its graphics cards is one, and a helper counts once per graphics card, built-in graphics included, or once if it has none.
+  That makes at most 15 helpers with one device each; a bigger pool is refused with the number to leave out. Fewer
+  is faster: with a tiny model on one test machine, 1 helper wrote 88 tokens a second, 4 wrote 20 and 15 wrote 7.
 - **Over TLS:** the helper's RPC server listens on
   `127.0.0.1` only. The main node reaches it through the helper's model-transfer port (8444) over a TLS
   connection pinned to the helper's certificate, and must present a token the controller made for that
@@ -96,7 +100,8 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
-  loads the pooled model again once everyone is online (usually within 15 seconds).
+  loads the pooled model again once everyone is online (usually within 15 seconds). A restart of the controller
+  alone leaves the model loaded: the nodes of a pool are connected to each other directly.
 - **Unload** on the main node ends the pool and frees the helpers. Switching pooling off in Settings
   dissolves every pool, unloads the pooled models and tells all nodes to stop lending.
 - **Upgrading:** if a pool was already configured when you upgraded, pooling is left on so it keeps

@@ -62,6 +62,16 @@ var errRPCSuperseded = errors.New("lending was stopped or restarted while the RP
 // rpcPortFree is portFree; a variable so a test can stand in for a port taken just after the look.
 var rpcPortFree = portFree
 
+// The RPC server listens on the first free loopback port of these.
+const rpcPortBase, rpcPorts = 50152, 148
+
+// rpcFirst is where the look for a free port starts: at the first one, except on a machine that runs several nodes
+// (tests give each its own OUTPOST_PEER_PORT), where all of them starting to lend at once would pick the same port.
+func rpcFirst() int {
+	p, _ := strconv.Atoi(os.Getenv("OUTPOST_PEER_PORT"))
+	return max(p, 0) % rpcPorts
+}
+
 // rpcSettle is how long a starting RPC server must stay up after its port first answers.
 const rpcSettle = 2 * time.Second
 
@@ -141,7 +151,8 @@ func (r *rpcMgr) start(rs RPCStart) {
 // so no stray RPC server keeps lending memory.
 func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error {
 	local := 0
-	for p := 50152; p < 50300; p++ {
+	for i := range rpcPorts {
+		p := rpcPortBase + (rpcFirst()+i)%rpcPorts
 		if rpcPortFree("127.0.0.1", p) {
 			local = p
 			break

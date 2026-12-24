@@ -386,6 +386,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.saveTemplatesLocked()
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.nodesSavedNow()
 	if fx.kvChanged {
 		go c.kvForgetAll()
 	}

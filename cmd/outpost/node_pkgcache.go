@@ -25,6 +25,7 @@ package main
 import (
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -36,6 +37,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -358,8 +360,7 @@ func promoteGoVersion(srcV, dstV, modPath, escPath, ver, escVer string) (int, er
 	zipSrc := filepath.Join(srcV, escVer+".zip")
 	modDst := filepath.Join(dstV, escVer+".mod")
 	zipDst := filepath.Join(dstV, escVer+".zip")
-	_, zerr := os.Stat(zipSrc)
-	haveZip := zerr == nil
+	haveZip := isPlainFile(zipSrc)
 	needMod := !fileExists(modDst)
 	needZip := haveZip && !fileExists(zipDst)
 	if !needMod && !needZip {
@@ -375,7 +376,7 @@ func promoteGoVersion(srcV, dstV, modPath, escPath, ver, escVer string) (int, er
 	}
 	added := 0
 	if needMod {
-		b, err := os.ReadFile(modSrc)
+		b, err := readPlainFile(modSrc, maxGoMod)
 		if err != nil {
 			return 0, err
 		}
@@ -393,7 +394,7 @@ func promoteGoVersion(srcV, dstV, modPath, escPath, ver, escVer string) (int, er
 		added++
 	}
 	if needZip {
-		err := copyFileChecked(zipSrc, zipDst, func(tmp string) error {
+		err := copyFileChecked(zipSrc, zipDst, maxPackage, func(tmp string) error {
 			h, err := hashZip(tmp)
 			if err == nil && h != sums[modPath+" "+ver] {
 				err = fmt.Errorf("zip hash %s does not match the checksum database", h)
@@ -469,6 +470,11 @@ func hash1Bytes(name string, b []byte) string {
 
 // hashZip is dirhash.HashZip: the h1 hash of every file in a module zip.
 func hashZip(p string) (string, error) {
+	if n, err := zipEntries(p); err != nil {
+		return "", err
+	} else if n > maxModFiles {
+		return "", errPackageTooBig
+	}
 	z, err := zip.OpenReader(p)
 	if err != nil {
 		return "", err
@@ -483,7 +489,48 @@ func hashZip(p string) (string, error) {
 		files[f.Name] = f
 		names = append(names, f.Name)
 	}
-	return hash1(names, func(name string) (io.ReadCloser, error) { return files[name].Open() })
+	left := &io.LimitedReader{N: maxPackage + 1} // unpacked size of the whole zip: a few KB can unpack to many GB
+	return hash1(names, func(name string) (io.ReadCloser, error) {
+		rc, err := files[name].Open()
+		if err != nil {
+			return nil, err
+		}
+		left.R = rc
+		return struct {
+			io.Reader
+			io.Closer
+		}{readerFunc(func(b []byte) (int, error) {
+			n, err := left.Read(b)
+			if left.N <= 0 {
+				return n, errPackageTooBig
+			}
+			return n, err
+		}), rc}, nil
+	})
+}
+
+// zipEntries counts the file headers in a zip without reading them into memory, as opening it does: 500 MB of empty
+// entries would take more than a small node has. The number the zip itself gives cannot be trusted.
+func zipEntries(p string) (int, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	sig := []byte("PK\x01\x02")
+	buf := make([]byte, 1<<20)
+	n, kept := 0, 0
+	for {
+		r, err := f.Read(buf[kept:])
+		b := buf[:kept+r]
+		n += bytes.Count(b, sig)
+		kept = copy(buf, b[max(0, len(b)-len(sig)+1):]) // one may be cut in two
+		if err == io.EOF {
+			return n, nil
+		} else if err != nil {
+			return 0, err
+		}
+	}
 }
 
 // unescapeModPath undoes the module cache's case encoding ("!a" is "A").
@@ -634,10 +681,7 @@ func npmIndexed(cacache string) []npmTarball {
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.Size() > 4<<20 {
-			return nil
-		}
-		b, err := os.ReadFile(p)
+		b, err := readPlainFile(p, 4<<20)
 		if err != nil {
 			return nil
 		}
@@ -718,7 +762,7 @@ func promoteNPM(cacache, storeCacache string) int {
 	for _, t := range npmIndexed(cacache) {
 		if dst := filepath.Join(storeCacache, t.file()); fileExists(dst) {
 			touch(dst) // the index names what this task fetched, not what it was seeded with
-		} else if _, no := npmRefused.Load(t); !no && fileExists(filepath.Join(cacache, t.file())) {
+		} else if _, no := npmRefused.Load(t); !no && isPlainFile(filepath.Join(cacache, t.file())) {
 			ask = append(ask, t)
 		}
 	}
@@ -763,7 +807,7 @@ func keepNPM(cacache, storeCacache string, t npmTarball) error {
 		npmRefused.Store(t, true)
 		return errors.New("its hash is not the one the npm registry publishes")
 	}
-	return copyFileChecked(filepath.Join(cacache, t.file()), filepath.Join(storeCacache, t.file()), func(tmp string) error {
+	return copyFileChecked(filepath.Join(cacache, t.file()), filepath.Join(storeCacache, t.file()), maxPackage, func(tmp string) error {
 		f, err := os.Open(tmp)
 		if err != nil {
 			return err
@@ -828,15 +872,74 @@ func writeAtomic(p string, b []byte) error {
 	return os.Rename(tmp, p)
 }
 
-func copyFileAtomic(src, dst string) error { return copyFileChecked(src, dst, nil) }
+func copyFileAtomic(src, dst string) error {
+	return copyFileChecked(src, dst, math.MaxInt64-1, nil)
+}
+
+// The go command refuses larger ones too.
+const (
+	maxGoMod   = 16 << 20
+	maxPackage = 500 << 20 // a module zip, packed and unpacked; also used for npm's
+)
+
+var maxModFiles = 200000 // more files than any real module has; a test lowers it
+
+var errPackageTooBig = errors.New("larger than any real package")
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// isPlainFile is false for links, pipes and devices.
+func isPlainFile(p string) bool {
+	st, err := os.Lstat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// openPlainFile opens a file that a sandboxed command left behind. The node reads it outside the sandbox, so what
+// is there may be anything: opening a named pipe waits forever, and a link can lead to a file without an end.
+func openPlainFile(p string, max int64) (*os.File, error) {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a plain file")
+	}
+	if st.Size() > max {
+		return nil, errPackageTooBig
+	}
+	f, err := os.OpenFile(p, os.O_RDONLY|openNoWait, 0) // a pipe put there just now must not hold this up either
+	if err != nil {
+		return nil, err
+	}
+	if now, err := f.Stat(); err != nil || !os.SameFile(st, now) {
+		f.Close()
+		return nil, errors.New("replaced while it was opened")
+	}
+	return f, nil
+}
+
+func readPlainFile(p string, max int64) ([]byte, error) {
+	f, err := openPlainFile(p, max)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err == nil && int64(len(b)) > max {
+		err = errPackageTooBig
+	}
+	return b, err
+}
 
 // copyFileChecked copies src and puts the copy in place only if check accepts it. Checking the copy, not
-// the source, means nothing can change it in between.
-func copyFileChecked(src, dst string, check func(tmp string) error) error {
+// the source, means nothing can change it in between. src must be a plain file of at most max bytes.
+func copyFileChecked(src, dst string, max int64, check func(tmp string) error) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	in, err := os.Open(src)
+	in, err := openPlainFile(src, max)
 	if err != nil {
 		return err
 	}
@@ -846,7 +949,11 @@ func copyFileChecked(src, dst string, check func(tmp string) error) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	n, err := io.Copy(out, io.LimitReader(in, max+1))
+	if err == nil && n > max {
+		err = errPackageTooBig
+	}
+	if err != nil {
 		out.Close()
 		os.Remove(tmp)
 		return err

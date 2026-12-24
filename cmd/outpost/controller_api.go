@@ -187,6 +187,17 @@ func (c *Controller) runningLocked(nodeID string) int {
 	return k
 }
 
+// runningByNodeLocked is runningLocked for every node at once, for code that asks about each of them.
+func (c *Controller) runningByNodeLocked() map[string]int {
+	out := map[string]int{}
+	for _, j := range c.jobs {
+		if j.Status == "dispatched" || j.Status == "running" {
+			out[j.NodeID]++
+		}
+	}
+	return out
+}
+
 func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
 	writeBytesGzip(w, r, 200, c.stateJSON(c.me(r)))
 }
@@ -220,8 +231,9 @@ type stateDisk struct {
 func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDisk) map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
 	clockWarning := c.clockWarningLocked(time.Now())
+	lenders, running := c.lendersLocked(), c.runningByNodeLocked()
 	for id, n := range c.nodes {
-		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: c.runningLocked(id),
+		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: running[id],
 			IdleNow: formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, n.IdleUnload))}
 		if nc, ok := c.conns[id]; ok {
 			v.Online, v.Addr = true, nc.addr
@@ -244,7 +256,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 			v.UpdateTo = rel.Version
 		}
 		v.Update = c.updates[id]
-		if l := c.lendingToLocked(id); l != "" {
+		if l := lenders[id]; l != "" {
 			v.LendingTo = displayName(c.nodes[l])
 		}
 		for _, h := range n.Pool {
@@ -545,9 +557,10 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	nc := c.conns[id]
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
-	if nc != nil {
+	if nc != nil { // before the wait: two changes at once would reach the node in any order after it
 		_ = nc.send("node.settings", settings)
 	}
+	c.nodesSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -602,6 +615,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	c.nt.mu.Unlock()
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.nodesSavedNow()
 	c.forgetNodeEvents(id)
 	if nc != nil {
 		_ = nc.send("node.remove", map[string]string{"reason": "removed in UI"})

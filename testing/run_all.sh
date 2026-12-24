@@ -5,14 +5,14 @@
 #   sh testing/run_all.sh fast     gofmt check, go vet, unit tests, JavaScript syntax check, cross-build of all five platforms
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
-#   sh testing/run_all.sh perf     the controller under 10 to 200 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
+#   sh testing/run_all.sh perf     the controller under 10 to 1,000 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
 #   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py).
+# E2E_FULL=1 adds every other browser script and the slow ones (flow.py, soak.py, chaos.py, crash.py).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -63,7 +63,7 @@ fast() {
 
 perf() {
 	step "controller with many simulated nodes (go test -tags perf)"
-	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
+	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200,1000}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
 	step "controller with years of data (go test -tags perf)"
 	go test -tags perf -count=1 -timeout 10m -run TestControllerWithYearsOfData -v ./cmd/outpost
 }
@@ -109,9 +109,9 @@ e2e() {
 	# only ran by hand, so they had gone stale unseen
 	# (TestE2EScriptsAreRun fails for a script in no list). shots.py is a screenshot helper, not a test, and stays out.
 	if [ "${E2E_FULL:-}" = 1 ]; then
-		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py"
+		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py safariphone.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py"
 		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py errorwords.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py labbench.py"
-		scripts="$scripts flow.py soak.py chaos.py"
+		scripts="$scripts flow.py soak.py chaos.py crash.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
 	scripts="$scripts backup_restore.py update_rollback.py"

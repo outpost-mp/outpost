@@ -441,10 +441,13 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
   .side.open { transform: none; }
   .side-close { display: inline-block; }
   .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 25; }
-  .page-task { height: calc(100vh - 49px); height: calc(100dvh - 49px); }
+  /* The window less the top bar (47 to 49 px): a taller page scrolls by the bar's height and leaves an empty strip under the message box. */
+  .content { min-height: calc(100vh - 49px); min-height: calc(100dvh - 49px); }
+  .page-task { height: calc(100vh - 49px); height: calc(var(--vvh, 100dvh) - 49px); }
   /* On a task the title bar carries the menu button, so the global top bar steps aside. */
   .on-task .topbar { display: none; }
-  .on-task .page-task { height: 100vh; height: 100dvh; }
+  .on-task .content { min-height: 0; }
+  .on-task .page-task { height: 100vh; height: var(--vvh, 100dvh); }
   .task-menu { display: inline-block; flex: none; margin-left: -8px; }
   .starters { grid-template-columns: 1fr; }
   .page-new { padding-top: 6vh; padding-left: 16px; padding-right: 16px; }
@@ -831,7 +834,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nst tbody tr:hover td { background: var(--tint); }
 .nst td b { font-weight: 600; }
 .nst .nst-box { width: 28px; cursor: default; } .nst .nst-box label { margin: 0; }
-.nst .nst-name { position: sticky; left: 0; background: var(--panel); }
+.nst .nst-name { position: sticky; left: 0; background: var(--panel); } .nst .nst-name .dot { margin-right: 5px; }
 .nst .nst-focus { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .nst th.nst-focus { color: var(--accent); }
 @media (max-width: 700px) {
@@ -1108,6 +1111,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .pill.pj-work { color: var(--good); border-color: color-mix(in srgb, var(--work) 45%, var(--line)); }
 
 .page-project { height: 100vh; height: 100dvh; min-height: 0; }
+@media (max-width: 860px) { .page-project { height: var(--vvh, 100dvh); } }
 .pj-wrap { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
 .pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 380px), 62vw); }
 .pj-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
@@ -1395,7 +1399,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .md .md-code code { background: none; padding: 0; border-radius: 0; font-size: 12.5px; line-height: 1.5; color: inherit; }
 .md .md-table { overflow-x: auto; margin: 0 0 10px; }
 .md table { width: auto; max-width: none; border-radius: 0; background: none; overflow: visible; }
-.md th, .md td { padding: 6px 10px; border: 1px solid var(--line); font-size: inherit; vertical-align: top; }
+.md th, .md td { overflow-wrap: break-word; padding: 6px 10px; border: 1px solid var(--line); font-size: inherit; vertical-align: top; }
 .md th { font-size: inherit; text-transform: none; letter-spacing: 0; color: var(--ink); font-weight: 600; background: var(--bar); }
 .md .md-c { text-align: center; }
 .md .md-r { text-align: right; }
@@ -2249,6 +2253,7 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 /* Slash commands: the "/" list and the /help card (chatcmds.js) */
 .cmd-menu { display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--panel, var(--bg)); margin-bottom: 6px; overflow: hidden; max-height: 40vh; overflow-y: auto; }
 .cmd-opt { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; text-align: left; border: 0; background: none; color: inherit; padding: 7px 10px; font: inherit; cursor: pointer; }
+.cmd-opt .sub { flex: 1 1 180px; min-width: 0; white-space: normal; } /* on a phone it moves under the command and wraps instead of being cut off */
 .cmd-opt.on, .cmd-opt:hover { background: var(--tint); }
 .help-card { max-height: 45vh; overflow-y: auto; gap: 4px; }
 .help-h { font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 6px; }
@@ -2517,7 +2522,8 @@ textarea.sk-code { flex: 1; min-height: 400px; border: 0; border-radius: 0 0 var
 .sb-bar .spacer { flex: 1; }
 /* Chat sidebar date headings sit inside a group section. */
 .side-day { padding-top: 10px; }
-.side-morerow .link-btn, .chat-earlier .link-btn { color: var(--accent); }
+.side-morerow .link-btn, .chat-earlier .link-btn, .nv-more .link-btn { color: var(--accent); }
+.nv-more { color: var(--muted); font-size: 12.5px; margin: 6px 0 14px; }
 .chat-earlier { text-align: center; color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
 /* Nodes, Recent jobs: the Background tick box beside the filters. */
 .jobs-bg { font-size: 12.5px; color: var(--muted); margin: 0; }
@@ -2821,3 +2827,22 @@ input:placeholder-shown { text-overflow: ellipsis; }
   .nd-jobs td.cmd { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
   .nd-jobs td:last-child { white-space: nowrap; }
 }
+/* ---- Safari and phone walk (2026-12-24) ---- */
+/* Dropdowns draw their own arrow: WebKit's native ones came as gray boxes, also inside a pill, whatever background they were given */
+select:not([multiple]):not([size]) { -webkit-appearance: none; appearance: none; padding-right: 22px; background-repeat: no-repeat; background-position: right 8px center; background-size: 9px 6px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 6'%3E%3Cpath d='M1 1l3.5 3.5L8 1' fill='none' stroke='%23858585' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.chip-input select:not([multiple]):not([size]), .chat-acts select:not([multiple]):not([size]), .need-tag select:not([multiple]):not([size]) { padding-right: 16px; background-position: right 3px center; }
+/* An example in an empty field looks the same in every browser: Safari's was as bright as typed text in dark mode and too faint in light mode */
+::placeholder { color: color-mix(in srgb, var(--muted) 85%, var(--bg)); opacity: 1; }
+label > select.small { margin-left: 4px; }
+.pj-greet { text-wrap: balance; }
+.us-table .us-paid { margin: 0; } .us-paid input { vertical-align: middle; }
+@media (max-width: 700px) {
+  /* A node's settings on a phone: the close button stays on the first line, at its end */
+  .nset-top { position: relative; padding-right: 56px; } .nset-top > [data-act=nset-close] { position: absolute; right: 12px; top: 12px; min-width: 32px; }
+}
+/* Load model: the marks under the context slider keep apart, and the note below the last field has room */
+.ctx-ticks { gap: 6px; width: 0; min-width: 100%; box-sizing: border-box; } .ctx-ticks > span { white-space: nowrap; } .ctx-ticks > button.small { padding: 0 8px; font-size: 11px; min-height: 0; border-radius: 999px; }
+#load-ctx-hint { margin-top: 10px; } #logs-note { margin: 8px 0; }
+/* A long list of nodes to answer with uses the height there is */
+.mpick-list { max-height: max(240px, 40vh); }

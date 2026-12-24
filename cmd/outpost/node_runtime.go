@@ -165,7 +165,7 @@ func extractTarGz(src, dest string) error {
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			return syncTree(dest)
 		}
 		if err != nil {
 			return err
@@ -256,7 +256,7 @@ func extractZip(src, dest string) error {
 			return err
 		}
 	}
-	return nil
+	return syncTree(dest)
 }
 
 func llamaEnv(dir string) []string {

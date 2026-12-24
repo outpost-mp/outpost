@@ -185,7 +185,7 @@ const probeBytes = 64 << 10
 
 // ProbeSave reports whether a small file can be written in dir now.
 func ProbeSave(dir string) error {
-	f, err := os.CreateTemp(dir, ".save-check.tmp-*")
+	f, err := CreateTemp(dir, ".save-check.tmp-*")
 	if err != nil {
 		return namedError(dir, err)
 	}

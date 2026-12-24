@@ -47,6 +47,7 @@ type NodeRec struct {
 	YieldGPU    *bool         `json:"yield_gpu,omitempty"`     // unload the model while another program uses the GPU (gpu_yield.go); nil = on (yieldOn)
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
+	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
 	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).
 	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`
@@ -407,6 +408,12 @@ func runController(args []string) error {
 	go c.netRetryLoop()
 	go c.storageLoop()
 	go c.unsavedLoop()
+	// The address first: a second controller started by mistake must end before it takes the first one's files for leftovers.
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	go sweepTemps(c.dataDir, "local-node", "agent") // the built-in node sweeps its own folder
 	go c.modelUseLoop()
 	go c.kvLoop()
 	go c.recallIndexLoop()
@@ -441,7 +448,7 @@ func runController(args []string) error {
 	}
 	done := make(chan struct{})
 	go c.handleSignals(srv, done)
-	err = srv.ListenAndServeTLS("", "")
+	err = srv.ServeTLS(ln, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		<-done
 		return nil

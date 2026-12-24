@@ -892,7 +892,9 @@ func repoSnapshot(repo string, budget int) string {
 
 // repoSnapshotFirst is repoSnapshot, but files whose names appear in hint (a
 // test output) come first, so they are the last to be left out of a small
-// prompt.
+// prompt. When not all files fit, a third of the budget is for the declarations
+// of the others, and what has no room even for those is counted, so the text
+// stays within budget for any number of files.
 func repoSnapshotFirst(repo string, budget int, hint string) string {
 	files := promptFiles(repo)
 	if hint != "" {
@@ -900,18 +902,46 @@ func repoSnapshotFirst(repo string, budget int, hint string) string {
 			return strings.Contains(hint, path.Base(files[i].Path)) && !strings.Contains(hint, path.Base(files[j].Path))
 		})
 	}
-	var b strings.Builder
+	const lastLine = 60 // room for the count at the end
+	whole, rest := budget, 0
+	var total int64
 	for _, f := range files {
+		total += f.Bytes + int64(len(f.Path)+len("<<<FILE >>>\n<<<END>>>\n"))
+	}
+	if total > int64(budget) {
+		whole = budget * 2 / 3
+		rest = budget - whole - lastLine
+	}
+	var b strings.Builder
+	left := 0
+	for _, f := range files {
+		size := int(f.Bytes) + len(f.Path) + len("<<<FILE >>>\n<<<END>>>\n")
+		if size > whole && rest <= 0 {
+			left++ // no room for any of it: not worth reading
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path)))
 		if err != nil {
 			continue
 		}
-		s := string(data)
-		if b.Len()+len(s) > budget {
-			fmt.Fprintf(&b, "<<<FILE %s>>>\n(omitted: too large for this prompt; declarations follow)\n%s<<<END>>>\n", f.Path, declsText(repo, f.Path))
+		if block := fmt.Sprintf("<<<FILE %s>>>\n%s<<<END>>>\n", f.Path, data); len(block) <= whole {
+			b.WriteString(block)
+			whole -= len(block)
 			continue
 		}
-		fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f.Path, s)
+		block := fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt; declarations follow)\n%s<<<END>>>\n", f.Path, declsText(repo, f.Path))
+		if len(block) > rest {
+			block = fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt)\n<<<END>>>\n", f.Path)
+		}
+		if len(block) > rest {
+			left++
+			continue
+		}
+		b.WriteString(block)
+		rest -= len(block)
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "(%s not shown: no room)\n", countOf(left, "more file"))
 	}
 	return b.String()
 }
