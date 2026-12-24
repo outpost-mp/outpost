@@ -457,7 +457,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		return out
 	}
 	parseFails, badCalls := 0, 0
-	faked, runsBefore := false, 0
+	faked, askedAgain, runsBefore := false, false, 0
 	if ts.run != nil {
 		runsBefore = len(ts.run.done())
 	}
@@ -522,6 +522,16 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			msgs = append(msgs, ChatMessage{Role: "assistant", Content: out.Text},
 				ChatMessage{Role: "user", Content: "You wrote a code run summary, but nothing ran: Outpost writes that block only after a real run. Call the run_code tool to run the code now."})
 			continue
+		}
+		if len(out.ToolCalls) == 0 && !final && round+1 < rounds && ts.run != nil && !askedAgain && len(ts.run.done()) == runsBefore {
+			askedAgain = true
+			call, err := ts.run.askRunAgain(ctx, infer, spec, stripFakeRunSummary(out.Text)) // chat_run_again.go
+			if ctx.Err() != nil {
+				return nil, st, ctx.Err()
+			}
+			if err == nil && call != nil {
+				out = call
+			}
 		}
 		if len(out.ToolCalls) == 0 || final {
 			out.Text = stripFakeRunSummary(out.Text)

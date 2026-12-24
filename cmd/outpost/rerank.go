@@ -95,7 +95,7 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		return nil, errors.New("node went offline")
+		return nil, errNodeAway
 	}
 	if !c.nodeHasModel(id, m.Name) {
 		// Copy in the background only when the node is not busy with a model operation of the owner's (the

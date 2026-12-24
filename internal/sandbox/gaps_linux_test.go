@@ -20,8 +20,15 @@ import (
 func withCaps(t *testing.T, c sandboxCaps) {
 	t.Helper()
 	old := sandboxProbe()
-	capsVal = c
-	t.Cleanup(func() { capsVal = old })
+	capsMu.Lock()
+	oldDone := capsDone
+	capsVal, capsDone = c, [2]bool{true, true} // kept: a probe that got no answer on this machine must not replace it a minute later
+	capsMu.Unlock()
+	t.Cleanup(func() {
+		capsMu.Lock()
+		capsVal, capsDone = old, oldDone
+		capsMu.Unlock()
+	})
 }
 
 func TestLayersSayWhatIsThere(t *testing.T) {

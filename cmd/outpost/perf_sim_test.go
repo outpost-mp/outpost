@@ -67,7 +67,7 @@ func TestSimulatedCluster(t *testing.T) {
 			for i := range next {
 				var tok struct{ Token string }
 				s.post("/api/tokens", map[string]string{}, &tok)
-				cfg, err := doJoin(tok.Token, fmt.Sprintf("sim%04d", i))
+				cfg, err := doJoin(tok.Token, fmt.Sprintf("sim%04d", i), nil)
 				if err != nil {
 					t.Error(err)
 					continue

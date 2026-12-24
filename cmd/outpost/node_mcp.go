@@ -780,7 +780,7 @@ func (n *Node) mcpInstall(q MCPInstall) MCPInstallStatus {
 	if err := os.MkdirAll(n.mcpDir(), 0o700); err != nil {
 		return fail(err, "")
 	}
-	if diskFree(n.mcpDir()) < 2*mcpInstallMax {
+	if free := diskLeft(n.mcpDir()); free > 0 && free < 2*mcpInstallMax { // 0 is "not known", as everywhere else: not a reason to refuse
 		return fail(errors.New("this node has less than 1 GB of free space"), "")
 	}
 	stage, err := os.MkdirTemp(n.mcpDir(), "new-")

@@ -46,6 +46,12 @@ type RunFile struct {
 	Name  string `json:"name"`
 	File  string `json:"file"` // stored name in <chat>-runs/
 	Bytes int64  `json:"bytes"`
+	// Lost is what the document it was made from holds and this one does not (chat_run_files.go).
+	Lost []string `json:"lost,omitempty"`
+	// Totals are sums in it that an edit left as they were (officetotal.go).
+	Totals []string `json:"totals,omitempty"`
+	// Broken is a file Word, Excel or PowerPoint would call damaged (officecheck.go).
+	Broken bool `json:"broken,omitempty"`
 }
 
 var chatRunTimeout = 60 * time.Second
@@ -95,6 +101,7 @@ type codeRunner struct {
 	// connector) can steer it, so its programs only ever run on a node whose sandbox confines them.
 	auto bool
 	codeTries
+	chatFiles
 }
 
 // quiet reports whether Run code was switched on by default rather than by the owner, so a missing node
@@ -133,6 +140,15 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	var docs []DocInfo
 	for _, m := range ch.Messages {
 		docs = append(docs, m.Docs...)
+		for _, d := range m.Docs {
+			if d.Orig != "" && !strings.ContainsAny(d.Orig, `/\`) {
+				r.addAttached(ch, d, strings.ReplaceAll(filepath.Base(d.Name), " ", "_"))
+			}
+		}
+		for _, run := range m.Runs {
+			r.addMade(ch, run)
+			r.prior = append(r.prior, run)
+		}
 	}
 	ch.mu.Unlock()
 	// The files are read without the chat's lock: they are written once and never changed.
@@ -170,6 +186,7 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 		// Kept in the order the files were sent.
 		r.inputs, r.names = append(ins, r.inputs...), append(names, r.names...)
 	}
+	r.room = min(maxRunCarry, int(origLeft))
 	return r
 }
 
@@ -222,7 +239,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 	desc := fmt.Sprintf("Run a short program on a cluster machine and get its output. Languages available now: %s. "+
 		"Use it to compute, check or test something instead of guessing, or to make a chart or a file, and for any exact data (hex or binary such as an EDID, checksums, hashes, encodings, conversions). "+
 		"The program runs in an empty folder with a %d-second limit and, where the machine's sandbox can turn it off, no network; print results to stdout. "+
-		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder; files written there are in out/ again for the next run in this answer. "+
+		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder; files written there are in out/ again for later runs in this chat. "+
 		"Go: a single main package file. Python: only the standard library and what the machine has installed; to start Python from inside a program use sys.executable (there may be no \"python\" command).",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if r.stub == nil && len(r.c.pyLibsFirstOnly(r.langs()["python"])) > 0 {
@@ -384,11 +401,20 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 				skipped = append(skipped, name)
 				continue
 			}
-			r.keep(name, data)
-			if p := officeFileProblem(name, data); p != "" {
-				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, p))
+			r.mu.Lock()
+			old := r.untouched(run, name, data)
+			r.mu.Unlock()
+			if old {
+				continue
 			}
-			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data))}
+			r.keep(name, data)
+			broken := officeFileProblem(name, data)
+			if broken != "" {
+				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, broken))
+			}
+			lost, totals, tell := r.checkEdit(name, data)
+			problems = append(problems, tell...)
+			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data)), Lost: lost, Totals: totals, Broken: broken != ""}
 			if os.MkdirAll(r.ch.runsDir(), 0o700) == nil && writeFileAtomic(filepath.Join(r.ch.runsDir(), rf.File), data, 0o600) == nil {
 				run.Files = append(run.Files, rf)
 			}
@@ -401,6 +427,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 	fmt.Fprintf(&b, "Ran on %s. Exit code %d.\n", run.Node, run.Exit)
 	if out.SandboxDenied {
 		b.WriteString("The sandbox seems to have blocked something (no network, files only in the work folder). " + out.SandboxNote + "\n")
+	}
+	for _, p := range problems { // before the output, whose end is cut when the whole is too long
+		b.WriteString("Problem: " + p + "\n")
 	}
 	if s := strings.TrimSpace(run.Stdout); s != "" {
 		b.WriteString("stdout:\n" + clipTail(s, runOutCap) + "\n")
@@ -420,9 +449,6 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 	if len(skipped) > 0 {
 		b.WriteString("Not returned: " + strings.Join(skipped, ", ") + "\n")
 	}
-	for _, p := range problems {
-		b.WriteString("Problem: " + p + "\n")
-	}
 	return b.String()
 }
 
@@ -432,6 +458,7 @@ func (r *codeRunner) runInputs(file, code string) []FileEntry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	inputs = append(inputs, r.skillIn...)
+	inputs = append(inputs, r.earlierFiles()...)
 	names := make([]string, 0, len(r.carry))
 	for name := range r.carry {
 		names = append(names, name)
@@ -538,7 +565,7 @@ func (r *codeRunner) done() []CodeRun {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]CodeRun(nil), r.runs...)
+	return onlyNewest(slices.Clone(r.runs))
 }
 
 // runsSummaryHead starts the block later turns see of an answer's runs. A model sometimes copies it

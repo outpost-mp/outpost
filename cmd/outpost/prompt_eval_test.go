@@ -356,6 +356,44 @@ func TestPromptEvalReviewIntent(t *testing.T) {
 	}
 }
 
+// A review or an investigation gets a reminder at the end of the prompt; a question, a change and "answer here" do not.
+func TestPromptEvalThreadReminder(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"Please review the whole parser module and write up how it handles errors, with examples.": true,
+		"Can you look into how parser.py treats empty lines?":                                      true,
+		"Investigate why startup takes so long on Windows":                                         true,
+		"Why does parse() fail on a line without '='?":                                             false,
+		"Explain what the parser does":                                                             false,
+		"Review the parser and fix what you find":                                                  false, // a change: the task rules decide
+		"Review parse() briefly":                                                                   false,
+		"Review the parser here, no thread":                                                        false,
+		"":                                                                                         false,
+	} {
+		if got := threadReminder(msg) != ""; got != want {
+			t.Errorf("threadReminder(%q) = %v, want %v", msg, got, want)
+		}
+	}
+	c := chatController(t)
+	p := &Project{ID: "proj_x", Name: "dice", dir: t.TempDir()}
+	ask := ChatMsg{ID: "m1", Role: "user", Text: "Review the parser module."}
+	for name, tc := range map[string]struct {
+		ch   *Chat
+		want bool
+	}{
+		"project chat": {&Chat{ID: "chat_a", Owner: "admin", ProjectID: "proj_x", Messages: []ChatMsg{ask}}, true},
+		"a thread":     {&Chat{ID: "chat_b", Owner: "admin", ProjectID: "proj_x", ParentID: "chat_a", Messages: []ChatMsg{ask}}, false},
+		"a report came in": {&Chat{ID: "chat_c", Owner: "admin", ProjectID: "proj_x", Messages: []ChatMsg{ask, {ID: "m2", Role: "assistant", Text: "Started."},
+			{ID: "m3", Role: "user", Text: "review done", Auto: "Thread answered: Parser"}}}, false},
+	} {
+		c.chatMu.Lock()
+		c.chats[tc.ch.ID] = tc.ch
+		c.chatMu.Unlock()
+		if got := strings.Contains(c.newProjectCtx(tc.ch, p).state, "asks for a review or an investigation"); got != tc.want {
+			t.Errorf("%s: reminder %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 // The main project chat's prompt shows the choice (with the thread example) before the task rules; a
 // thread gets no routing text; "checked" no longer sends reviews to tasks.
 func TestPromptEvalProjectGuidance(t *testing.T) {

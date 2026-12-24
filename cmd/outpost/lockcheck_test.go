@@ -77,6 +77,11 @@ type lockScan struct {
 	funcs map[string]*lockFunc // "Type.name"
 	edges map[[2]string]string // held -> taken, with one place it happens
 	self  []string
+	// underLock, when set, is told every statement and expression that runs with a lock held (blockcheck_test.go).
+	underLock func(lf *lockFunc, vt map[string]string, held heldSet, n ast.Node)
+	// everyStmt, when set, is told every statement the walk reaches, with what is held at that point, whether or
+	// not anything is (fieldguard_test.go). It is called before the statement changes what is held.
+	everyStmt func(lf *lockFunc, vt map[string]string, held heldSet, st ast.Stmt)
 	// deferred is the locks the function being walked lets go of in a defer it has already passed.
 	deferred heldSet
 	fields   map[string]string // "Type.field" -> the field's type, or the element type of a map, slice or pointer
@@ -428,6 +433,22 @@ func endsFlow(list []ast.Stmt) bool {
 				return true
 			}
 		}
+	case *ast.SelectStmt:
+		// A select waits until one of its cases runs, so when every case ends the flow, the select does.
+		if len(x.Body.List) == 0 {
+			return false
+		}
+		for _, c := range x.Body.List {
+			cc, ok := c.(*ast.CommClause)
+			if !ok || !endsFlow(cc.Body) {
+				return false
+			}
+			// A break with no label leaves only the select: what follows the select still runs.
+			if b, ok := cc.Body[len(cc.Body)-1].(*ast.BranchStmt); ok && b.Tok == token.BREAK && b.Label == nil {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -474,6 +495,9 @@ func (s *lockScan) branches(lf *lockFunc, vt map[string]string, bodies [][]ast.S
 }
 
 func (s *lockScan) stmt(lf *lockFunc, vt map[string]string, st ast.Stmt, held heldSet) {
+	if s.everyStmt != nil {
+		s.everyStmt(lf, vt, held, st)
+	}
 	switch x := st.(type) {
 	case *ast.BlockStmt:
 		s.walk(lf, vt, x.List, held)
@@ -495,10 +519,16 @@ func (s *lockScan) stmt(lf *lockFunc, vt map[string]string, st ast.Stmt, held he
 		s.exprs(lf, vt, held, x.Cond)
 		s.branches(lf, vt, [][]ast.Stmt{x.Body.List}, false, held)
 	case *ast.RangeStmt:
+		if s.underLock != nil && len(held) > 0 {
+			s.underLock(lf, vt, held, x)
+		}
 		s.exprs(lf, vt, held, x.X)
 		s.learn(vt, x)
 		s.branches(lf, vt, [][]ast.Stmt{x.Body.List}, false, held)
 	case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		if _, sel := st.(*ast.SelectStmt); sel && s.underLock != nil && len(held) > 0 {
+			s.underLock(lf, vt, held, st)
+		}
 		var body *ast.BlockStmt
 		switch y := x.(type) {
 		case *ast.SwitchStmt:
@@ -572,6 +602,9 @@ func (s *lockScan) stmt(lf *lockFunc, vt map[string]string, st ast.Stmt, held he
 	case *ast.ReturnStmt:
 		s.exprs(lf, vt, held, x.Results...)
 	case *ast.DeclStmt, *ast.IncDecStmt, *ast.SendStmt, *ast.BranchStmt, *ast.EmptyStmt:
+		if _, send := st.(*ast.SendStmt); send && s.underLock != nil && len(held) > 0 {
+			s.underLock(lf, vt, held, st)
+		}
 		ast.Inspect(st, func(n ast.Node) bool {
 			if e, ok := n.(ast.Expr); ok {
 				s.exprs(lf, vt, held, e)
@@ -592,6 +625,11 @@ func (s *lockScan) exprs(lf *lockFunc, vt map[string]string, held heldSet, es ..
 			continue
 		}
 		ast.Inspect(e, func(n ast.Node) bool {
+			if s.underLock != nil && n != nil {
+				if _, lit := n.(*ast.FuncLit); !lit {
+					s.underLock(lf, vt, held, n)
+				}
+			}
 			switch x := n.(type) {
 			case *ast.FuncLit:
 				return false
@@ -645,7 +683,13 @@ func (s *lockScan) check() []string {
 		s.directTakes(lf)
 	}
 	s.spread()
-	for _, lf := range funcs {
+	s.walkAll()
+	return s.report()
+}
+
+// walkAll walks every function with what it holds.
+func (s *lockScan) walkAll() {
+	for _, lf := range s.sorted() {
 		held := heldSet{}
 		if g := s.guardOf(lf); g != "" {
 			held[g] = true // a "...Locked" method runs with its lock held
@@ -664,6 +708,10 @@ func (s *lockScan) check() []string {
 			return true
 		})
 	}
+}
+
+// report returns what the walk found wrong, sorted.
+func (s *lockScan) report() []string {
 	var bad []string
 	seen := map[string]bool{}
 	for _, m := range s.self {

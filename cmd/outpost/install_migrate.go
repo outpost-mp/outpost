@@ -262,7 +262,9 @@ var confinementWorks = func(unit, program string) error {
 	defer cancel()
 	args := append([]string{"--wait", "--collect", "--quiet", "--unit=outpost-confinement-check-" + strconv.Itoa(os.Getpid())}, confinementProps(unit)...)
 	args = append(args, program, "version")
-	out, err := exec.CommandContext(ctx, "systemd-run", args...).CombinedOutput()
+	run := exec.CommandContext(ctx, "systemd-run", args...)
+	run.WaitDelay = childWaitDelay
+	out, err := run.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, shortText(strings.TrimSpace(string(out)), 300))
 	}

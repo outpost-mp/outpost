@@ -437,7 +437,7 @@ func (c *Controller) unloadForTask(id string) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return errors.New("the node stayed busy with other work")
+			return errNodeStayedBusy
 		}
 	}
 	c.mu.Lock()

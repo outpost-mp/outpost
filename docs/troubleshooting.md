@@ -224,7 +224,12 @@ run the `outpost repin --fingerprint ...` command that the log shows, on that no
 Security and tokens → HTTPS certificate** tells connected nodes by itself, and nodes that were offline pick it up
 when they return.) If the controller was reinstalled with a fresh data folder, it is a new controller: join the node
 again with a new command from **Add node**. If you did neither, do not repin until you know why the certificate is
-different.
+different. If an older backup of the controller was restored, see [Moving the controller](moving.md).
+
+**Every node is offline after the controller got a new address or port, or moved to another machine.** Nodes look for
+the controller at the address they were joined with. On each node run `outpost repin --controller https://NEW-ADDRESS:PORT`
+(it saves the address only if the controller the node trusts answers there), or the **Add node** command again; the node
+keeps its name, settings and pools either way. [Moving the controller](moving.md) has the rest.
 
 **A tool or script rejects the certificate.** Either install a certificate it trusts (**Settings → Security and tokens
 → HTTPS certificate**), or tell that one tool to trust the controller's: `NODE_EXTRA_CA_CERTS` for Node-based editors,

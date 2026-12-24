@@ -35,6 +35,7 @@ func (c *Controller) handleDismissRecovered(w http.ResponseWriter, r *http.Reque
 	c.recovered.mu.Lock()
 	c.recovered.notes = nil
 	c.recovered.mu.Unlock()
+	c.dismissMoveNotes()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

@@ -603,7 +603,7 @@ func TestJoinTriesAgainAfterACut(t *testing.T) {
 	}))
 	defer srv.Close()
 	token := encodeJoinToken(srv.URL, certFingerprint(srv.Certificate().Raw), "s")
-	if cfg, err := doJoin(token, "box"); err != nil || cfg.NodeID != "nd" || asked.Load() != 3 {
+	if cfg, err := doJoin(token, "box", nil); err != nil || cfg.NodeID != "nd" || asked.Load() != 3 {
 		t.Fatalf("join: %+v %v after %d requests", cfg, err, asked.Load())
 	}
 	asked.Store(0)
@@ -611,11 +611,11 @@ func TestJoinTriesAgainAfterACut(t *testing.T) {
 		w.WriteHeader(403)
 		_ = json.NewEncoder(w).Encode(errf("forbidden", false, "used"))
 	}
-	if _, err := doJoin(token, "box"); err == nil || !strings.Contains(err.Error(), "make a new one") {
+	if _, err := doJoin(token, "box", nil); err == nil || !strings.Contains(err.Error(), "make a new one") {
 		t.Errorf("the code was used up by a try that was cut: %v", err)
 	}
 	asked.Store(10)
-	if _, err := doJoin(token, "box"); err == nil || !strings.Contains(err.Error(), "join refused") || asked.Load() != 11 {
+	if _, err := doJoin(token, "box", nil); err == nil || !strings.Contains(err.Error(), "join refused") || asked.Load() != 11 {
 		t.Errorf("a plain refusal: %v", err)
 	}
 }

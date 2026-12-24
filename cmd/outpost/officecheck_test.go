@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -32,6 +34,13 @@ func TestOfficeFileProblem(t *testing.T) {
 		return officeZip("", parts)
 	}
 	p := `<w:p><w:r><w:t>Hello</w:t></w:r></w:p>`
+	var twice bytes.Buffer
+	zw := zip.NewWriter(&twice)
+	for _, name := range []string{"[Content_Types].xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet1.xml"} {
+		w, _ := zw.Create(name)
+		w.Write([]byte("<x/>"))
+	}
+	zw.Close()
 	cases := []struct {
 		name string
 		data []byte
@@ -51,6 +60,7 @@ func TestOfficeFileProblem(t *testing.T) {
 		{"sharedmiss.xlsx", sheet(`<row r="1"><c r="A1" t="s"><v>0</v></c></row>`, ""), "no xl/sharedStrings.xml"},
 		{"sharedhigh.xlsx", sheet(`<row r="1"><c r="A1" t="s"><v>3</v></c></row>`, `<si><t>a</t></si>`), "has 1"},
 		{"ok.pptx", officeZip("", map[string]string{"ppt/presentation.xml": `<p:presentation xmlns:p="x"/>`}), ""},
+		{"twice.xlsx", twice.Bytes(), "sheet1.xml twice"},
 		{"notes.txt", []byte("anything"), ""},
 		{"data.csv", []byte("a,b"), ""},
 	}
