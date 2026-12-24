@@ -383,17 +383,54 @@ func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghR
 // compatTagPrefix comes before the llama.cpp tag in the name of a compatible build's release.
 const compatTagPrefix = "llama-compat-"
 
+// compatFiles keeps, of the files in our release llama-compat-<tag>, only what a compatible build of llama.cpp <tag>
+// is made of: the archives llama-compat.yml publishes, under the one name each may have (llama-<tag><suffix> for
+// the variants called "-compat"), and the signed checksums. Everything else is dropped before the release is used.
+//
+// The files of that release are added to llama.cpp's own release of the same tag (mergeCompat). Without this, a
+// file there with the name of an ordinary build would have stood in for llama.cpp's own whenever that one was not
+// listed, and ordinary builds are not checked against the release signature (verifyCompatSigned). The exact name
+// also keeps an older signed archive from being offered again under a newer tag.
+func compatFiles(tag string, r ghRelease) ghRelease {
+	out := ghRelease{TagName: r.TagName}
+	if !llamaBuildRe.MatchString(tag) {
+		return out
+	}
+	for _, a := range r.Assets {
+		ok := a.Name == "SHA256SUMS" || a.Name == sumsSigName
+		for variant, suffix := range runtimeAssets {
+			ok = ok || isCompatVariant(variant) && a.Name == "llama-"+tag+suffix
+		}
+		if ok {
+			out.Assets = append(out.Assets, a)
+		}
+	}
+	return out
+}
+
+// compatBuildName is the only name the archive of a compatible build may have, or "" when variant is not one.
+func compatBuildName(variant, build string) string {
+	if !isCompatVariant(variant) || runtimeAssets[variant] == "" {
+		return ""
+	}
+	return "llama-" + build + runtimeAssets[variant]
+}
+
 // mergeCompat adds the compatible builds to the matching upstream releases, so every
 // later lookup (newest, older, common build) treats them as one more asset of that release.
 // Releases there are tagged llama-compat-<upstream tag>. When the upstream release is not
 // in the recent list (llama.cpp publishes many builds a day, so a tag can scroll off, or
 // the newest tag may not be the newest release) the compatible build is added as a release
-// of its own, after the upstream ones.
+// of its own, after the upstream ones. Only the files of a compatible build are taken (compatFiles).
 func mergeCompat(rels, compat []ghRelease) []ghRelease {
 	merged := map[string]bool{}
 	for _, r := range compat { // newest first, as GitHub lists them
 		t, ok := strings.CutPrefix(r.TagName, compatTagPrefix)
-		if !ok || len(r.Assets) == 0 {
+		if !ok {
+			continue
+		}
+		r = compatFiles(t, r)
+		if len(r.Assets) == 0 {
 			continue
 		}
 		found := false
@@ -572,6 +609,9 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 			if err != nil && !errors.Is(err, errNoRelease) {
 				return nil, fmt.Errorf("looking up llama.cpp %s: %w", wantBuild, err)
 			}
+			if isCompatVariant(variant) {
+				r = compatFiles(wantBuild, r)
+			}
 			rels = []ghRelease{{TagName: wantBuild, Assets: r.Assets}}
 			name, url, size = assetFor(rels, variant, wantBuild)
 		}
@@ -745,6 +785,9 @@ func (c *Controller) clearRuntimeBlocked(node, variant, build string) {
 func verifyCompatSigned(ctx context.Context, rels []ghRelease, variant, build, name, sum string) error {
 	if !strings.Contains(variant, "-compat") || releaseSigningKey == "" || compatRepo() != ghDefaultRepo {
 		return nil
+	}
+	if name != compatBuildName(variant, build) {
+		return fmt.Errorf("compatible build %s is not the file of llama.cpp %s for this kind of machine, so it was not installed: try again after the next compatible build", name, build)
 	}
 	fetch := func(want string) ([]byte, error) {
 		for _, r := range rels {
