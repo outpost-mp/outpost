@@ -71,6 +71,6 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 - *Asking the planner to check its plan* (listing the problems, or going rule by rule) missed most of the real mistakes and "corrected" formulas that were right, at 1 to 4 minutes a plan. Dropped: a wrong correction is worse than none.
 - *Telling the planner that workers see the request, so it need not retell the rules:* it retold them all the same. In 7 runs from request to graded program there was no gain. Dropped; the planner's prompt is unchanged.
 
-**A planner's node that crashes** (found by the bad-model tests, 2026-12-24) is asked again twice, after 5 and 30 seconds, before the task fails; the error shows no internal code, and an empty answer is called empty when the planner is asked again.
+**A planner's node that crashes** (found by the bad-model tests, 2026-12-24) is waited for, up to 10 minutes, and asked again, up to twice, as in fix rounds; then the task fails with the first error; the error shows no internal code, and an empty answer is called empty when the planner is asked again.
 
 **Untested:** Windows and macOS nodes as workers or for grading.

@@ -384,8 +384,8 @@ to pending and run again, finished ones are kept. Nothing can be edited or re-ru
 cap. Design-variant (mockup) plans cannot be edited.
 
 **When the planner's node drops out.** If the model server of a planner on your nodes crashes, or its node
-drops out while it plans, Outpost asks it again after 5 and after 30 seconds before the task fails. This
-does not count as a wrong answer.
+drops out while it plans, Outpost waits up to 10 minutes for it to come back with its model and asks it
+again, up to twice. This does not count as a wrong answer.
 
 **When the planner cannot make a plan.** If a local planner's answer is still not a usable plan after its
 retries, the task no longer just fails. The plan card says "The planner could not make a usable plan. Run it

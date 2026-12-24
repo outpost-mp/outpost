@@ -57,11 +57,17 @@ const plannerIndexHelp = `
 
 This project is large, so you see an index (each file's path, size and top-level declarations) instead of the file contents. If you need to read some files before planning, answer once with only {"need_files": ["path/one", "path/two"]} (at most 12 paths) and they will be added. Otherwise plan from the index; a worker is given the current content of every file its subtask changes and the declarations of the files it depends on.`
 
-// plannerRetryWaits are the waits before a planner's node that crashed or dropped out is asked again: long enough for its
-// model server to start again. After plannerRetryFor no more tries begin, so a node that hangs cannot hold the task for long.
-var plannerRetryWaits = []time.Duration{5 * time.Second, 30 * time.Second}
+// maxPlannerCrashes is how often planning waits for a planner's node that crashed or dropped out, as fix rounds do.
+const maxPlannerCrashes = 2
 
-const plannerRetryFor = 20 * time.Minute
+// plannerMayReturn reports whether a planner's node that failed a call can be ready again by itself. A model server that
+// crashed keeps its model's name and starts again; with no model loaded, somebody has to load one first.
+func (c *Controller) plannerMayReturn(node string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hb := c.lastHB[node]
+	return c.conns[node] == nil || hb == nil || hb.LoadedModel != "" || c.restartingLocked(node, time.Now())
+}
 
 func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.mu.Lock()
@@ -92,7 +98,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	testFirst := t.TestFirst && t.Round == 1 && !t.Seeded
 	t.mu.Unlock()
 	fetched, temp := false, 0.2
-	broken, began := 0, time.Now() // answers lost to a crash or a dropped node, not to the model
+	crashes := 0
+	var crash error // the first call lost to a crash or a dropped node
 	var plan *Plan
 	var lastErr error
 	for attempt := 0; attempt < 3 && plan == nil; attempt++ {
@@ -122,18 +129,23 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
-		if err != nil && ctx.Err() == nil && broken < len(plannerRetryWaits) && !t.cloudPlanner() && isNodeProblem(err) && time.Since(began) < plannerRetryFor {
+		if err != nil && ctx.Err() == nil && !t.cloudPlanner() && isNodeProblem(err) {
 			// The task is pinned to this planner, so it has no other node to go to, as a chat has.
-			wait := plannerRetryWaits[broken]
-			broken++
-			t.logf("warn", "Planning: %s. Asking again in %s.", withoutErrCode(err.Error()), wait)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
+			if crash == nil {
+				crash = err
 			}
-			attempt-- // not the model's fault
-			continue
+			t.mu.Lock()
+			node := strings.TrimPrefix(t.Planner, "node:")
+			t.mu.Unlock()
+			if crashes < maxPlannerCrashes && c.plannerMayReturn(node) {
+				crashes++
+				t.logf("warn", "%s stopped while planning (%s). Waiting for it to come back, then asking it again.", c.nodeLabel(node), withoutErrCode(err.Error()))
+				if c.waitNodeBack(ctx, node) {
+					attempt-- // not the model's fault
+					continue
+				}
+			}
+			err = crash // what went wrong, not "no model is loaded" while it still starts
 		}
 		if err != nil {
 			if ctx.Err() == nil {
