@@ -340,6 +340,7 @@ before = {k: call("/api/settings").get(k) for k in ("instance_name", "keep_calls
 node_before = next(n for n in call("/api/state")["nodes"] if n["id"] == NODE)
 call(f"/api/nodes/{NODE}/settings", {"exec_enabled": True})
 call("/api/settings", {"keep_calls": 50})  # the fullest setting: model calls are kept in memory for a day
+wait("the node's model to be loaded", lambda: [n for n in call("/api/state")["nodes"] if n["id"] == NODE and (n.get("heartbeat") or {}).get("loaded_model")], 180, 1)  # a rig that was started a moment ago
 print(f"marker {TAG}")
 
 
@@ -392,7 +393,7 @@ st = call("/api/stash", {"name": "Notes " + mark("stashname"), "description": "A
 ids["stash"] = st["id"]
 for place in ("stashdoc", "stashdoc2"):
     call(f"/api/stash/{st['id']}/resources?name=" + mark(place + "name") + ".txt", raw=("The harbour light is called " + mark(place) + ". " * 3).encode() * 4, ctype="text/plain")
-wait("the knowledge base to be read", lambda: (lambda r: len(r) == 2 and all(x.get("status") in ("ready", "error") for x in r))(call("/api/stash/" + st["id"]).get("resources") or []), 120, 1)
+wait("the knowledge base to be read", lambda: (lambda r: len(r) == 2 and all(x.get("status") in ("ready", "error", "failed") for x in r))(call("/api/stash/" + st["id"]).get("resources") or []), 120, 1)
 call(f"/api/stash/{st['id']}/search", {"q": mark("stashquery") + " harbour light", "k": 3}, ok=None)
 say(cid, "What is the harbour light called? " + mark("chatstash"), stashes=[st["id"]])
 
@@ -503,12 +504,19 @@ sp = call("/api/speech/transcribe", {"audio": b64(wav(mark("speech")))}, ok=None
 ids["cad"] = ""
 if shutil.which("openscad"):
     made_cad = call("/api/cad", {"prompt": "A phone stand, 70 mm wide base, called " + mark("cadprompt")}, ok=None) or {}
-    ids["cad"] = made_cad.get("id", "")
+    ids["cad"] = (made_cad.get("model") or {}).get("id", "") or made_cad.get("id", "")
     if ids["cad"]:
-        wait("the 3D model", lambda: not call("/api/cad/" + ids["cad"]).get("busy") and call("/api/cad/" + ids["cad"]).get("status") not in ("working", "queued", "rendering"), 180, 1)
-        call(f"/api/cad/{ids['cad']}/ask", {"text": "Make it wider, " + mark("cadask")}, ok=None)
+        def cad_done():
+            got = call("/api/cad/" + ids["cad"], ok=None) or {}
+            got = got.get("model") or got
+            return got.get("status") in ("done", "failed", "stopped")
+
+        wait("the 3D model", cad_done, 180, 1)
+        asked = call(f"/api/cad/{ids['cad']}/ask", {"text": "Make it wider, " + mark("cadask")}, ok=None)
+        if asked is None or asked.get("error"):
+            print(f"3D model: the change was not taken ({asked})")
         time.sleep(1)
-        wait("the 3D model change", lambda: call("/api/cad/" + ids["cad"]).get("status") not in ("working", "queued", "rendering"), 180, 1)
+        wait("the 3D model change", cad_done, 180, 1)
     else:
         print(f"3D model: not made ({made_cad})")
 else:
