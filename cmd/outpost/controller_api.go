@@ -3,11 +3,14 @@ package main
 // Persistence, the UI API (state, tokens, node settings) and one-off jobs. Split out of controller.go.
 
 import (
+	"cmp"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/maphash"
 	"io"
 	"log"
 	"net/http"
@@ -102,6 +105,26 @@ func writeJSONGzip(w http.ResponseWriter, r *http.Request, code int, v any) {
 		return
 	}
 	writeBytesGzip(w, r, code, b)
+}
+
+var answerSeed = maphash.MakeSeed()
+
+// writeJSONIfNew is writeJSONGzip for a big answer that a page asks for again and again: one that is what the page already
+// has (If-None-Match) is not sent again.
+func writeJSONIfNew(w http.ResponseWriter, r *http.Request, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		writeJSONGzip(w, r, 200, v) // says so
+		return
+	}
+	tag := fmt.Sprintf(`"%016x"`, maphash.Bytes(answerSeed, b))
+	w.Header().Set("ETag", tag)
+	if strings.TrimPrefix(r.Header.Get("If-None-Match"), "W/") == tag { // W/: a proxy that compresses marks it so
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	writeBytesGzip(w, r, 200, b)
 }
 
 // writeBytesGzip sends b, already JSON, compressed when the client takes gzip.
@@ -204,17 +227,26 @@ func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
 // handlers change under c.mu, and encoding it after the unlock was a data race (found by perf_nodes_test.go under
 // -race; a map changed while it was encoded can stop the controller).
 func (c *Controller) stateJSON(u *User) []byte {
+	out := []byte("{}")
+	c.withState(u, func(st map[string]any) {
+		b, err := json.Marshal(st)
+		if err != nil {
+			log.Printf("encoding the cluster state failed: %v", explainErr(err))
+			return
+		}
+		out = b
+	})
+	return out
+}
+
+// withState builds the state view as u may see it and hands it to encode, under c.mu: the view holds pointers to live records.
+func (c *Controller) withState(u *User, encode func(map[string]any)) {
 	// Read before c.mu is taken: a slow or hung data disk must not hold up everything that waits for c.mu.
 	disk := stateDisk{rollbackTo: previousVersion(c.agentDir()), warning: c.diskWarning()}
 	snaps := c.templateTaskSnaps() // task locks are never taken under c.mu, so the saved tasks' statuses are read first
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked(snaps, disk)))
-	if err != nil {
-		log.Printf("encoding the cluster state failed: %v", explainErr(err))
-		return []byte("{}")
-	}
-	return b
+	encode(c.stateFor(u, c.stateViewLocked(snaps, disk)))
 }
 
 // stateDisk is the part of the state view that is read from the controller's disk.
@@ -267,7 +299,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		}
 		nodes = append(nodes, v)
 	}
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Added.Before(nodes[j].Added) })
+	slices.SortFunc(nodes, func(a, b nodeView) int { return cmp.Or(a.Added.Compare(b.Added), cmp.Compare(a.ID, b.ID)) })
 	jobs := []jobSummary{}
 	for i := len(c.jobOrder) - 1; i >= 0 && len(jobs) < 50; i-- {
 		j := c.jobs[c.jobOrder[i]]

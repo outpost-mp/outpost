@@ -30,7 +30,7 @@ async function pollTask() {
   filesPendingOpen(taskDetail);
   // With the live stream open, "changed" events trigger refreshes; polling is only the fallback.
   const live = liveES && liveES.readyState === 1;
-  taskTimer = setTimeout(pollTask, live ? 15000 : WORKING.includes(taskDetail.status) ? 1500 : 4000);
+  taskTimer = pollLater(pollTask, live ? 15000 : WORKING.includes(taskDetail.status) ? 1500 : 4000);
 }
 
 // The task on the page was deleted, here in another tab or by somebody else.

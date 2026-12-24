@@ -107,7 +107,10 @@ done
 failed=""
 for p in $PIDS; do wait "$p" || failed=1; done
 [ -z "$failed" ] || die "a platform build failed (see the errors above)"
-case " $TARGETS " in *windows-amd64*) sh winres/sign.sh "$D/bin/outpost-windows-amd64.exe" ;; esac
+case " $TARGETS " in *windows-amd64*)
+  # Installed copies are replaced by comparing this text (cmd/outpost/launcher_refresh.go).
+  LC_ALL=C grep -q 'OUTPOST_LAUNCHER|[0-9][0-9]*|' "$D/bin/outpost-windows-amd64.exe" || die "the Windows program does not say its launcher generation"
+  sh winres/sign.sh "$D/bin/outpost-windows-amd64.exe" ;; esac
 echo "built Outpost $V into $D/bin"
 echo "SHA-256:"
 for f in $OUT; do sha256 "$f"; done

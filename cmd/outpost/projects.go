@@ -22,6 +22,7 @@ package main
 // Schema version 1. The large codebase index lives under projects/<id>/ next to repo/.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,7 +316,10 @@ func (c *Controller) projectViews(uid string) []projectView {
 		p.mu.Unlock()
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	// By ID where names are equal: an order that changes by chance would send the whole list to every open page each second.
+	slices.SortFunc(out, func(a, b projectView) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
+	})
 	return out
 }
 
