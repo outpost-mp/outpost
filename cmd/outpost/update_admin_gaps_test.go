@@ -68,9 +68,6 @@ func newTalkingNode(t *testing.T, c *Controller, id string, on func(Envelope) (k
 	t.Cleanup(func() { conn.CloseNow() })
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lastSeen == nil {
-		c.lastSeen = map[string]time.Time{}
-	}
 	c.conns[id] = &nodeConn{conn: conn, addr: "192.0.2.7:51000"}
 	return n
 }
@@ -191,13 +188,13 @@ func TestUpdateChosenNodes(t *testing.T) {
 		t.Fatalf("two nodes: %d %s", code, got)
 	}
 	c.mu.Lock()
-	u := c.updates["b"]
+	u := c.peekLiveLocked("b").update
 	c.mu.Unlock()
 	if u == nil || u.Version != "9.9.9" || u.State != "sent" || lastEvent(t, c, "b") != "Update to 9.9.9 sent" {
 		t.Fatalf("the first node: %+v, History %q", u, lastEvent(t, c, "b"))
 	}
 	c.mu.Lock()
-	c.updates["b"] = &UpdateStatus{State: "failed", Error: "stop here", Updated: time.Now()}
+	c.liveLocked("b").update = &UpdateStatus{State: "failed", Error: "stop here", Updated: time.Now()}
 	c.mu.Unlock()
 	waitRollout(t, c)
 	if code, got := pressNode(c.handleUpdateNode, "d", ""); code != 409 || !strings.Contains(got, msgNodeOffline) {

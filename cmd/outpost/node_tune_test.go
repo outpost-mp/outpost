@@ -188,7 +188,7 @@ func TestSlotLimit(t *testing.T) {
 func TestTuneBlocked(t *testing.T) {
 	free := func() *Controller {
 		return &Controller{
-			conns: map[string]*nodeConn{"n": {}}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+			conns: map[string]*nodeConn{"n": {}}, pipelines: map[string]*pipeline{},
 			nodes:  map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
 			lastHB: map[string]*Heartbeat{"n": {}},
 		}
@@ -199,7 +199,7 @@ func TestTuneBlocked(t *testing.T) {
 		"older Outpost":           func(c *Controller) { c.nodes["n"].Hello.Features = nil },
 		"already going":           func(c *Controller) { c.nodes["n"].Benching = true },
 		"busy":                    func(c *Controller) { c.lastHB["n"].InferenceBusy = 1 },
-		"busy (reserved)":         func(c *Controller) { c.reserved["n"] = 1 },
+		"busy (reserved)":         func(c *Controller) { c.liveLocked("n").reserved = 1 },
 		"pooled model":            func(c *Controller) { c.nodes["n"].Pool = []string{"x"} },
 		"not stored on this node": func(c *Controller) { c.nodes["n"].Hello.Models = nil },
 	}

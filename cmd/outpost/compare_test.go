@@ -57,8 +57,8 @@ func TestCompareTwoNodes(t *testing.T) {
 	if b.Status != "done" || b.Node != "big-ram" || b.Text != "echo: Say hi" {
 		t.Fatalf("side b = %+v", b)
 	}
-	if c.reserved["n"] != 0 || c.reserved["m"] != 0 {
-		t.Fatalf("slots not released: %v", c.reserved)
+	if c.peekLiveLocked("n").reserved != 0 || c.peekLiveLocked("m").reserved != 0 {
+		t.Fatalf("slots not released: %v", reservedView(c))
 	}
 	if rec := do("GET", "/api/compare/nope", ""); rec.Code != 404 {
 		t.Fatalf("missing -> %d", rec.Code)

@@ -203,7 +203,7 @@ func (c *Controller) rerankHits(ctx context.Context, q string, hits []hitView, k
 func (c *Controller) nodeOpBusy(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	st := c.nodeOps[id]
+	st := c.peekLiveLocked(id).op
 	if st == nil || time.Since(st.Updated) > 10*time.Minute {
 		return false
 	}

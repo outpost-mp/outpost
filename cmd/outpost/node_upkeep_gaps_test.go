@@ -307,7 +307,7 @@ func TestLastReportInWords(t *testing.T) {
 func TestWhyANodeDroppedOut(t *testing.T) {
 	now := time.Now()
 	rig := func(hello *Hello) (*Controller, *nodeConn) {
-		return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: hello}}, lastSeen: map[string]time.Time{},
+		return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", Hello: hello}},
 			lastHB: map[string]*Heartbeat{"n": {RAMUsedBytes: 95, RAMTotalBytes: 100, recv: now.Add(-7 * time.Second)}}}, &nodeConn{since: now.Add(-time.Hour)}
 	}
 	for os, full := range map[string]bool{"linux": true, "darwin": false} {
@@ -343,7 +343,7 @@ func TestWhyANodeDroppedOut(t *testing.T) {
 func TestAwayAtTheEdges(t *testing.T) {
 	now := time.Now()
 	away := func(run string, h Hello) (string, *nodeWhy) {
-		c := &Controller{lastSeen: map[string]time.Time{"n": now.Add(-time.Minute)}}
+		c := &Controller{lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-time.Minute)}}}
 		w := c.whyLocked("n")
 		w.runID, w.seen, w.crashes = run, true, 3
 		return c.awayLocked("n", &h, false, now), w
@@ -401,8 +401,8 @@ func TestChartEdges(t *testing.T) {
 	c.recordCallSpeed("n", &InferenceOutput{}, time.Now())
 	c.recordCallSpeed("gone", &InferenceOutput{FirstTokenMS: 1500}, time.Now())
 	c.recordCallSpeed("", &InferenceOutput{FirstTokenMS: 1500}, time.Now())
-	if w := c.whyLocked("n"); w.calls != 1 || w.firstToken != 1.5 || len(c.hist) != 1 || time.Since(time.Unix(c.hist["n"].pts[0].T, 0)) > time.Minute {
-		t.Errorf("calls %d, %v s, %d charts", w.calls, w.firstToken, len(c.hist))
+	if w := c.whyLocked("n"); w.calls != 1 || w.firstToken != 1.5 || histCount(c) != 1 || time.Since(time.Unix(c.peekLiveLocked("n").hist.pts[0].T, 0)) > time.Minute {
+		t.Errorf("calls %d, %v s, %d charts", w.calls, w.firstToken, histCount(c))
 	}
 }
 
@@ -457,7 +457,7 @@ func TestReconnectStory(t *testing.T) {
 		if j.Status != "lost" || j.Result == nil || !strings.Contains(j.Result.Error.Message, want) || !j.Result.Error.Retryable {
 			t.Errorf("%s: %s %+v, want %q", id, j.Status, j.Result, want)
 		}
-		_, mail := c.mail["n1"]
+		mail := c.peekLiveLocked("n1").mail != nil
 		c.mu.Unlock()
 		if mail != (h.RunID != "") {
 			t.Errorf("%s: numbered reports kept: %v", id, mail)

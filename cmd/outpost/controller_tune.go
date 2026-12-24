@@ -45,7 +45,7 @@ func (c *Controller) tuneBlockedLocked(id, model string) string {
 		return "the node runs an older Outpost that cannot tune; update it first"
 	case n.Benching:
 		return "a benchmark or tuning run is already going"
-	case hb.InferenceBusy != 0 || c.reserved[id] > 0 || c.pipelines[id] != nil:
+	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil:
 		return "the node is busy"
 	case len(n.Pool) > 0:
 		return "the node serves a pooled model"
@@ -83,13 +83,10 @@ func (c *Controller) handleStartTune(w http.ResponseWriter, r *http.Request) {
 	if req.Ctx == 0 && n.LoadPrefs != nil && n.LoadPrefs.Name == req.Model {
 		req.Ctx = n.LoadPrefs.Ctx
 	}
-	c.reserved[id] = exclusive
+	c.liveLocked(id).reserved = exclusive
 	n.Benching = true
-	if c.tunes == nil {
-		c.tunes = map[string]*tuneRun{}
-	}
 	run := &tuneRun{Model: req.Model, State: "running", Started: time.Now()}
-	c.tunes[id] = run
+	c.liveLocked(id).tune = run
 	c.mu.Unlock()
 	go c.runTune(id, req, run)
 	writeJSON(w, 202, map[string]bool{"ok": true})
@@ -135,7 +132,7 @@ func (c *Controller) runTune(id string, req TuneArgs, run *tuneRun) {
 
 func (c *Controller) handleGetTune(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	run := c.tunes[r.PathValue("id")]
+	run := c.peekLiveLocked(r.PathValue("id")).tune
 	var cp *tuneRun
 	if run != nil {
 		v := *run
@@ -149,7 +146,7 @@ func (c *Controller) handleCancelTune(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
 	nc := c.conns[id]
-	run := c.tunes[id]
+	run := c.peekLiveLocked(id).tune
 	c.mu.Unlock()
 	if nc == nil || run == nil || run.State != "running" {
 		writeJSON(w, 409, map[string]string{"error": "No tuning run is going on this node."})

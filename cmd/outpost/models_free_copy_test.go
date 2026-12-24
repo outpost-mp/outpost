@@ -9,7 +9,7 @@ import (
 func TestFreeControllerCopy(t *testing.T) {
 	c := chatController(t)
 	c.nodes["n"].Hello = &Hello{Models: []ModelInfo{{Name: "m1"}}}
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.models["m1"] = &ModelRec{Name: "m1", Repo: "org/repo", HFFiles: []string{"a.gguf"}, Storage: "controller", Status: "ready"}
 	dir := filepath.Join(c.modelsStoreDir(), "m1")
 	os.MkdirAll(dir, 0o755)
@@ -23,12 +23,12 @@ func TestFreeControllerCopy(t *testing.T) {
 	c.freeControllerCopy("n", "m1")
 	c.settings.LocalOnly = false
 	c.freeControllerCopy("n", "nothere")
-	c.nodeOps["other"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "m1", State: "downloading"}}
+	c.liveLocked("other").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "m1", State: "downloading"}}
 	c.freeControllerCopy("n", "m1")
 	if c.models["m1"].Storage != "controller" {
 		t.Fatalf("copy was freed too early: %s", c.models["m1"].Storage)
 	}
-	delete(c.nodeOps, "other")
+	c.peekLiveLocked("other").op = nil
 	c.freeControllerCopy("n", "m1")
 	if c.models["m1"].Storage != "direct" {
 		t.Fatalf("copy was not freed: %s", c.models["m1"].Storage)
@@ -44,7 +44,7 @@ func TestFreeControllerCopyWaitsForQueuedSends(t *testing.T) {
 	c.nodes["n"].Hello = &Hello{Models: []ModelInfo{{Name: "m1"}}}
 	c.models["m1"] = &ModelRec{Name: "m1", Repo: "org/repo", HFFiles: []string{"a.gguf"}, Storage: "controller", Status: "ready"}
 	os.MkdirAll(filepath.Join(c.modelsStoreDir(), "m1"), 0o755)
-	c.nodeOps = map[string]*nodeOpView{"other": {OpStatus: OpStatus{Op: "model.load", Target: "m1", State: "preparing"}}}
+	setOps(c, map[string]*nodeOpView{"other": {OpStatus: OpStatus{Op: "model.load", Target: "m1", State: "preparing"}}})
 	c.freeControllerCopy("n", "m1")
 	if c.models["m1"].Storage != "controller" {
 		t.Fatal("a queued load on another node must keep the controller's copy")

@@ -68,13 +68,13 @@ func TestReleaseGuardDetails(t *testing.T) {
 	c.dataDir = t.TempDir()
 	m := &ModelRec{Name: "m", Storage: "controller", Status: "ready"}
 	c.models["m"] = m
-	c.nodeOps = map[string]*nodeOpView{"b": {OpStatus: OpStatus{Op: "model.push", Target: "m", State: "downloading"}, Updated: time.Now()}}
+	setOps(c, map[string]*nodeOpView{"b": {OpStatus: OpStatus{Op: "model.push", Target: "m", State: "downloading"}, Updated: time.Now()}})
 	// A copy announced after the caller's own check still counts.
 	if err := c.unstoreModel("m", m); err == nil || !strings.Contains(err.Error(), "copying it") {
 		t.Errorf("while a node copies it: %v", err)
 	}
 	// A copy from other nodes does not need the controller's files.
-	c.peerCopies = map[string][]string{"b": {"a"}}
+	setPeerCopies(c, map[string][]string{"b": {"a"}})
 	if who := c.copyingNodesLocked("m"); len(who) != 0 {
 		t.Errorf("a copy from another node counts: %v", who)
 	}

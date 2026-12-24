@@ -189,8 +189,8 @@ func TestChatNodeDropsMidReply(t *testing.T) {
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("took %s", time.Since(start))
 	}
-	if c.reserved["n"] != 0 || c.reserved["n2"] != 0 {
-		t.Fatalf("slots not released: %v", c.reserved)
+	if c.peekLiveLocked("n").reserved != 0 || c.peekLiveLocked("n2").reserved != 0 {
+		t.Fatalf("slots not released: %v", reservedView(c))
 	}
 	if ch := c.getChat("c1"); ch.aff.node != "n2" {
 		t.Fatalf("affinity %+v", ch.aff)

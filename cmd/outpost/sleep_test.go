@@ -38,10 +38,10 @@ func sleepController(t *testing.T) *Controller {
 		nodes: map[string]*NodeRec{
 			"a": {ID: "a", SleepAfter: "30m", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}},
 			"b": {ID: "b", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}}},
-		lastHB:   map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
-		lastSeen: map[string]time.Time{"a": seen, "b": seen},
-		jobs:     map[string]*JobRec{}, reserved: map[string]int{}, updates: map[string]*UpdateStatus{},
-		pipelines: map[string]*pipeline{}, nodeOps: map[string]*nodeOpView{}}
+		lastHB:    map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
+		lives:     map[string]*nodeLive{"a": {lastSeen: seen}, "b": {lastSeen: seen}},
+		jobs:      map[string]*JobRec{},
+		pipelines: map[string]*pipeline{}}
 }
 
 // The controller says no while it has anything for the node, and each reason
@@ -53,35 +53,35 @@ func TestSleepRefusals(t *testing.T) {
 		"is off":       func(c *Controller) { c.nodes["a"].SleepAfter = "" },
 		"network card": func(c *Controller) { c.nodes["a"].Hello.MACs = nil },
 		"job":          func(c *Controller) { c.jobs["j"] = &JobRec{ID: "j", NodeID: "a", Status: "running"} },
-		"holding":      func(c *Controller) { c.reserved["a"] = 1 },
+		"holding":      func(c *Controller) { c.liveLocked("a").reserved = 1 },
 		"speed test":   func(c *Controller) { c.nodes["a"].Benching = true },
 		"memory pool":  func(c *Controller) { c.nodes["b"].Pool = []string{"a"} },
 		"pool":         func(c *Controller) { c.lastHB["a"].RPCEndpoint = "192.0.2.17:50052" },
 		"set up":       func(c *Controller) { c.pipelines["a"] = &pipeline{} },
 		"restart":      func(c *Controller) { c.liveLocked("a").restarts = now },
-		"update is":    func(c *Controller) { c.updates["a"] = &UpdateStatus{State: "downloading", Updated: now} },
+		"update is":    func(c *Controller) { c.liveLocked("a").update = &UpdateStatus{State: "downloading", Updated: now} },
 		"update run":   func(c *Controller) { c.everything = &everythingState{State: "nodes"} },
 		"operation": func(c *Controller) {
-			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now}
+			c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now}
 		},
-		"copying a model from this node": func(c *Controller) { c.peerCopies = map[string][]string{"b": {"a"}} },
-		"\x00copy between other nodes":   func(c *Controller) { c.peerCopies = map[string][]string{"b": {"c"}} },
+		"copying a model from this node": func(c *Controller) { setPeerCopies(c, map[string][]string{"b": {"a"}}) },
+		"\x00copy between other nodes":   func(c *Controller) { setPeerCopies(c, map[string][]string{"b": {"c"}}) },
 		"\x00download from Hugging Face on another node": func(c *Controller) { // NC-5: not a copy from this node
-			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "downloading"}, Updated: now}
+			c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "downloading"}, Updated: now}
 		},
 		"\x00copy from the controller to another node": func(c *Controller) {
-			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "downloading"}, Updated: now}
+			c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "downloading"}, Updated: now}
 		},
-		"tuning":                       func(c *Controller) { c.tunes = map[string]*tuneRun{"a": {State: "running"}} },
+		"tuning":                       func(c *Controller) { c.liveLocked("a").tune = &tuneRun{State: "running"} },
 		"only node that runs commands": func(c *Controller) { c.nodes["a"].ExecEnabled = true },
 		"\x00second exec node":         func(c *Controller) { c.nodes["a"].ExecEnabled, c.nodes["b"].ExecEnabled = true, true },
 		"\x00exec elsewhere":           func(c *Controller) { c.nodes["b"].ExecEnabled = true },
 		"":                             func(c *Controller) {},
 		"\x00stale op": func(c *Controller) {
-			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now.Add(-time.Hour)}
+			c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now.Add(-time.Hour)}
 		},
 		"\x00done op": func(c *Controller) {
-			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "done"}, Updated: now}
+			c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "done"}, Updated: now}
 		},
 		"\x00other job": func(c *Controller) { c.jobs["j"] = &JobRec{ID: "j", NodeID: "b", Status: "running"} },
 	}
@@ -175,12 +175,12 @@ func TestSleepRequestGrant(t *testing.T) {
 	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
 	now := time.Now()
 	c.mu.Lock()
-	c.reserved["a"] = 1
+	c.liveLocked("a").reserved = 1
 	c.sleepRequestLocked("a", c.conns["a"], now)
 	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
 		t.Fatal("a held node was put to sleep")
 	}
-	c.reserved["a"] = 0
+	c.liveLocked("a").reserved = 0
 	c.sleepRequestLocked("a", &nodeConn{}, now) // a request left on a replaced connection
 	if c.conns["a"] == nil {
 		t.Fatal("a stale connection put the node to sleep")

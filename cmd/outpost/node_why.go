@@ -56,13 +56,10 @@ type nodeDrop struct {
 }
 
 func (c *Controller) whyLocked(id string) *nodeWhy {
-	if c.why == nil {
-		c.why = map[string]*nodeWhy{}
-	}
-	w := c.why[id]
+	w := c.peekLiveLocked(id).why
 	if w == nil {
 		w = &nodeWhy{drops: map[string]uint64{}, jobs: map[[2]string]uint64{}}
-		c.why[id] = w
+		c.liveLocked(id).why = w
 	}
 	return w
 }
@@ -135,10 +132,10 @@ func (c *Controller) markDropLocked(id string, nc *nodeConn, reason string, now 
 	hb := c.lastHB[id]
 	switch reason {
 	case dropTimeout:
-		d.text = fmt.Sprintf("Connection lost: no heartbeat for %s", now.Sub(c.lastSeen[id]).Round(time.Second))
+		d.text = fmt.Sprintf("Connection lost: no heartbeat for %s", now.Sub(c.peekLiveLocked(id).lastSeen).Round(time.Second))
 	case dropReplaced:
 		d.text = "Connection lost; the node was back before that was noticed"
-		if t := c.lastSeen[id]; !t.IsZero() {
+		if t := c.peekLiveLocked(id).lastSeen; !t.IsZero() {
 			d.at = t // the last sign of life on the old connection: the history shows it before the new "connected"
 		}
 	default:
@@ -182,8 +179,8 @@ func (c *Controller) awayLocked(id string, h *Hello, slept bool, now time.Time) 
 		w.seen = false // it reported no counts until now, so the first ones are a starting point
 	}
 	w.runID = h.RunID
-	last, ok := c.lastSeen[id]
-	if !ok || slept {
+	last := c.peekLiveLocked(id).lastSeen
+	if last.IsZero() || slept {
 		return ""
 	}
 	gone := now.Sub(last)

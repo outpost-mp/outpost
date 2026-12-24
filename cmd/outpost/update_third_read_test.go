@@ -43,7 +43,7 @@ func TestAutoInstallWaitsForANodeOfItsOwnSystem(t *testing.T) {
 	go func() { c.autoInstall(); close(done) }()
 	for i := 0; ; i++ {
 		c.mu.Lock()
-		started := c.updates["c"] != nil
+		started := c.peekLiveLocked("c").update != nil
 		c.mu.Unlock()
 		if started {
 			break
@@ -60,7 +60,7 @@ func TestAutoInstallWaitsForANodeOfItsOwnSystem(t *testing.T) {
 		t.Fatalf("rollout %+v", r)
 	}
 	c.mu.Lock()
-	c.updates["c"].State = "done"
+	c.peekLiveLocked("c").update.State = "done"
 	c.mu.Unlock()
 	select {
 	case <-done:
@@ -101,7 +101,7 @@ func TestFailedTrialOfTheSentVersionIsHeld(t *testing.T) {
 	if c.settings.GitHubHoldVersion != "" {
 		t.Fatalf("a version nobody sent this node is held: %q", c.settings.GitHubHoldVersion)
 	}
-	c.updates["a"] = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: time.Now()}
+	c.liveLocked("a").update = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: time.Now()}
 	c.trialFailedLocked(n, "9.9.9\nOutpost 9.9.9 could not connect")
 	if c.settings.GitHubHoldVersion != "9.9.9" {
 		t.Fatalf("hold = %q, want 9.9.9: the next automatic check would send it again", c.settings.GitHubHoldVersion)
@@ -118,7 +118,7 @@ func TestFirstNodeThatDoesNotComeBackHoldsTheVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.mu.Lock()
-		c.updates["a"].State, c.updates["a"].Error = state, "1 job still running; try again when the node is idle"
+		c.peekLiveLocked("a").update.State, c.peekLiveLocked("a").update.Error = state, "1 job still running; try again when the node is idle"
 		c.mu.Unlock()
 		if r := waitRollout(t, c); r.State != "failed" {
 			t.Fatalf("rollout %+v", r)

@@ -61,7 +61,7 @@ func TestRunCodeAutoOnlyOnConfinedNodes(t *testing.T) {
 	c.conns["n"] = &nodeConn{}
 	c.nodes["n"].ExecEnabled = true
 	c.nodes["n"].Hello = &Hello{Shell: shellSh, OS: "windows"}
-	c.lastSeen["n"] = time.Now()
+	c.liveLocked("n").lastSeen = time.Now()
 	ch := &Chat{ID: "c1", RunCode: true, RunCodeAuto: true, dir: t.TempDir()}
 	if r := c.newCodeRunner(ch, nil); r == nil {
 		t.Fatal("no runner at all")

@@ -120,14 +120,11 @@ func TestControllerRecordsANodesOwnRollback(t *testing.T) {
 	n := &NodeRec{ID: "n1", Name: "alpha"}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates == nil {
-		c.updates = map[string]*UpdateStatus{}
-	}
-	if got := c.trialFailedLocked(n, ""); got != "" || c.updates["n1"] != nil {
+	if got := c.trialFailedLocked(n, ""); got != "" || c.peekLiveLocked("n1").update != nil {
 		t.Fatal("no report, no change")
 	}
 	note := c.trialFailedLocked(n, Version+"\nOutpost "+Version+" could not connect")
-	u := c.updates["n1"]
+	u := c.peekLiveLocked("n1").update
 	if u == nil || u.State != "failed" || u.Version != Version || !strings.Contains(note, "could not connect") {
 		t.Fatalf("status = %+v, note = %q", u, note)
 	}

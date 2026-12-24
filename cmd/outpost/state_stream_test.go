@@ -18,7 +18,7 @@ func TestStateStreamPushesChanges(t *testing.T) {
 	statePushEvery = 20 * time.Millisecond
 	defer func() { statePushEvery = old }()
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
-		lastSeen: map[string]time.Time{}, jobs: map[string]*JobRec{}, releases: map[string]*Release{}, updates: map[string]*UpdateStatus{},
+		jobs: map[string]*JobRec{}, releases: map[string]*Release{},
 		tasks: map[string]*Task{}, projects: map[string]*Project{}, models: map[string]*ModelRec{}}
 	srv := httptest.NewServer(http.HandlerFunc(c.handleStateEvents))
 	defer srv.Close()

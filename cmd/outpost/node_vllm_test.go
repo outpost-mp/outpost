@@ -940,7 +940,7 @@ func TestNewestVLLMFromPyPI(t *testing.T) {
 	}
 	c.nodes["a"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Version: vllmVersion, Eligible: true}}
 	c.nodes["a"].Hello.Tools = []ToolInfo{{Name: "uv"}} // nothing to fetch for the node
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	post := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/api/nodes/a/engine", strings.NewReader(body))

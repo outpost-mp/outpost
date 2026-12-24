@@ -518,7 +518,7 @@ func (c *Controller) clusterStatusFor(uid string, all bool) string {
 	for _, id := range nodes {
 		c.mu.Lock()
 		hb := c.lastHB[id]
-		busy := c.reserved[id] > 0
+		busy := c.peekLiveLocked(id).reserved > 0
 		c.mu.Unlock()
 		model, state := "no model loaded", "free"
 		if hb != nil && hb.LoadedModel != "" {

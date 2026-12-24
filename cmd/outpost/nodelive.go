@@ -16,7 +16,20 @@ type nodeLive struct {
 	updateTold time.Time // when its last failed update was notified (updateNoteDueLocked)
 	poolStale  time.Time // a pooled main node: when it or a helper reconnected (controller_models_pool.go)
 	peerBad    time.Time // skipped as a source of model files until then: it served data that failed its hash
+	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
 	decideRan  time.Time // its last answer from the decision model (decide.go)
+
+	update  *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)
+	op      *nodeOpView         // the operation it reported last: a download, a load, a runtime install
+	opFinal map[string]OpStatus // by op+"\x00"+target: the last final status of each operation, so a later one cannot hide it from its waiter
+	tune    *tuneRun            // its last "Tune this model" run (controller_tune.go)
+	hist    *nodeHist           // its charts: the last hour, and seven days of 5 minute points saved in nodehist.json
+	why     *nodeWhy            // its drops, crashes and job results (node_why.go)
+	mail    *mailBox            // which of its reports have arrived (link.go)
+
+	reserved   int      // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
+	peerCopies []string // while it copies a model from other nodes: those nodes (sleep.go)
+	placing    *placing // an automatic load under way on it (chat_switch.go)
 
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come
@@ -26,6 +39,35 @@ func (lv *nodeLive) setSkew(d time.Duration) { lv.clockSkew, lv.hasSkew = d, tru
 
 // skew is how far the node's clock is off, and whether that is known.
 func (lv *nodeLive) skew() (time.Duration, bool) { return lv.clockSkew, lv.hasSkew }
+
+// finals is the node's map of final operation statuses, made when there is none. Call it on a record from liveLocked.
+func (lv *nodeLive) finals() map[string]OpStatus {
+	if lv.opFinal == nil {
+		lv.opFinal = map[string]OpStatus{}
+	}
+	return lv.opFinal
+}
+
+// opsViewLocked is every node's last reported operation by node id, as the web UI reads it. c.mu must be held.
+func (c *Controller) opsViewLocked() map[string]*nodeOpView {
+	out := map[string]*nodeOpView{}
+	for id, lv := range c.lives {
+		if lv.op != nil {
+			out[id] = lv.op
+		}
+	}
+	return out
+}
+
+// placingAnyLocked says whether an automatic load is under way on any node. c.mu must be held.
+func (c *Controller) placingAnyLocked() bool {
+	for _, lv := range c.lives {
+		if lv.placing != nil {
+			return true
+		}
+	}
+	return false
+}
 
 // liveLocked returns the node's record to write to, making it when there is none. c.mu must be held.
 func (c *Controller) liveLocked(id string) *nodeLive {

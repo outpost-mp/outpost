@@ -93,10 +93,10 @@ func TestRemovedNodeLeavesNothing(t *testing.T) {
 	}
 	c.mu.Lock()
 	_, hb := c.lastHB["n1"]
-	_, seen := c.lastSeen["n1"]
-	_, hist := c.hist["n1"]
-	_, op := c.nodeOps["n1"]
-	_, why := c.why["n1"]
+	seen := !c.peekLiveLocked("n1").lastSeen.IsZero()
+	hist := c.peekLiveLocked("n1").hist != nil
+	op := c.peekLiveLocked("n1").op != nil
+	why := c.peekLiveLocked("n1").why != nil
 	c.mu.Unlock()
 	e := c.nodeEventsStore()
 	e.mu.Lock()

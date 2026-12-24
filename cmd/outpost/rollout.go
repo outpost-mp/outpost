@@ -378,7 +378,7 @@ func (c *Controller) waitCanaryBack(id, version string) (tried bool, err error) 
 		c.mu.Lock()
 		n := c.nodes[id]
 		online := c.conns[id] != nil
-		u := c.updates[id]
+		u := c.peekLiveLocked(id).update
 		ver, failed, failMsg := "", false, "" // read under the lock: a reconnect replaces Hello and the update status
 		if n != nil && n.Hello != nil {
 			ver = n.Hello.AgentVersion
@@ -493,7 +493,7 @@ func (c *Controller) rollBackCanary(id, version string) string {
 	}
 	c.holdAfterRollbackLocked(version)
 	if to != "" && nc != nil {
-		c.updates[id] = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
 	}
 	c.mu.Unlock()
 	if to == "" || nc == nil {

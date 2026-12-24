@@ -43,11 +43,15 @@ func (c *Controller) serveEnd(name string) {
 // c.mu must be held.
 func (c *Controller) copyingNodesLocked(name string) []string {
 	var out []string
-	for id, op := range c.nodeOps {
+	for id, lv := range c.lives {
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		if op == nil || op.Target != name || time.Since(op.Updated) > opStale {
 			continue
 		}
-		if c.peerCopies[id] != nil && op.Op == "model.push" {
+		if c.peekLiveLocked(id).peerCopies != nil && op.Op == "model.push" {
 			continue // from other nodes; a file it does take from the controller counts in modelServes
 		}
 		switch op.Op {

@@ -30,7 +30,7 @@ func TestInspectBinaryReadsPlatformAndVersion(t *testing.T) {
 func updateController(t *testing.T) *Controller {
 	c := chatController(t)
 	c.releases = map[string]*Release{}
-	c.updates = map[string]*UpdateStatus{}
+	clearUpdates(c)
 	return c
 }
 
@@ -53,8 +53,8 @@ func TestStartNodeUpdateRefusals(t *testing.T) {
 	if err := c.startNodeUpdate("n"); err == nil || !strings.Contains(err.Error(), "running jobs") {
 		t.Fatalf("busy node: %v", err)
 	}
-	if len(c.updates) != 0 {
-		t.Fatalf("a refused update must leave no status behind: %+v", c.updates)
+	if len(updatesView(c)) != 0 {
+		t.Fatalf("a refused update must leave no status behind: %+v", updatesView(c))
 	}
 }
 

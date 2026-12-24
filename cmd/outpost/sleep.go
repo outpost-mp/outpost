@@ -78,7 +78,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 		return "the node has not reported a network card to wake it by"
 	case c.runningLocked(id) > 0:
 		return "a job is running on it"
-	case c.reserved[id] > 0:
+	case c.peekLiveLocked(id).reserved > 0:
 		return "a call is holding it"
 	case n.Benching:
 		return "a speed test is running"
@@ -94,13 +94,17 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 	if !c.peekLiveLocked(id).restarts.IsZero() {
 		return "a restart is in progress"
 	}
-	if u := c.updates[id]; u != nil && u.State != "done" && u.State != "failed" && now.Sub(u.Updated) < opStaleAfter {
+	if u := c.peekLiveLocked(id).update; u != nil && u.State != "done" && u.State != "failed" && now.Sub(u.Updated) < opStaleAfter {
 		return "an update is in progress"
 	}
-	if t := c.tunes[id]; t != nil && t.Ended == nil {
+	if t := c.peekLiveLocked(id).tune; t != nil && t.Ended == nil {
 		return "a tuning run is in progress"
 	}
-	for other, op := range c.nodeOps {
+	for other, lv := range c.lives {
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		if op == nil || finalOpState(op.State) || now.Sub(op.Updated) > opStaleAfter {
 			continue
 		}
@@ -108,7 +112,8 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 			return "an operation is in progress on it (" + op.Op + ")"
 		}
 	}
-	for _, sources := range c.peerCopies { // set by copyFromPeers for as long as the copy runs
+	for _, lv := range c.lives {
+		sources := lv.peerCopies // set by copyFromPeers for as long as the copy runs
 		for _, src := range sources {
 			if src == id {
 				return "another node is copying a model from this node"

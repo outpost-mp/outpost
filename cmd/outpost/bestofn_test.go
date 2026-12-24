@@ -99,7 +99,7 @@ type bonRig struct {
 func newBonRig(t *testing.T, nodes map[string]string) *bonRig {
 	t.Helper()
 	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, nodes: map[string]*NodeRec{},
-		models: map[string]*ModelRec{}, reserved: map[string]int{}, pipelines: map[string]*pipeline{}}
+		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}}
 	for id, model := range nodes {
 		c.conns[id] = &nodeConn{}
 		c.lastHB[id] = &Heartbeat{InferenceRdy: true, LoadedModel: model}

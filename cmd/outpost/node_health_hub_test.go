@@ -18,9 +18,9 @@ func hubController(t *testing.T) (*Controller, string) {
 	c := &Controller{
 		dataDir: t.TempDir(),
 		nodes:   map[string]*NodeRec{"n1": {ID: "n1", KeyHash: hashSecret("node", key), Name: "n1"}},
-		conns:   map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
-		jobs: map[string]*JobRec{}, updates: map[string]*UpdateStatus{}, waiters: map[string]chan *JobResult{},
-		nodeOps: map[string]*nodeOpView{}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+		conns:   map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
+		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
+		pipelines: map[string]*pipeline{},
 	}
 	return c, key
 }
@@ -119,9 +119,9 @@ func TestUpdateRestartIsNotADisconnect(t *testing.T) {
 func TestReconnectKeepsUpdateDoneTime(t *testing.T) {
 	c, key := hubController(t)
 	old := time.Now().Add(-time.Hour)
-	c.updates["n1"] = &UpdateStatus{Version: Version, State: "done", Updated: old}
+	c.liveLocked("n1").update = &UpdateStatus{Version: Version, State: "done", Updated: old}
 	connectAndDrop(t, c, key, nil, 0)
-	if got := c.updates["n1"].Updated; !got.Equal(old) {
+	if got := c.peekLiveLocked("n1").update.Updated; !got.Equal(old) {
 		t.Fatalf("reconnect moved the update time to %v", got)
 	}
 	if s := healthScore(c); s != 1 {

@@ -137,11 +137,11 @@ func TestPlanChatLoad(t *testing.T) {
 		t.Errorf("on-disk plan: %+v", p)
 	}
 	// Busy nodes and nodes chat switched a moment ago are left alone.
-	c.reserved = map[string]int{"n": 1}
+	setReserved(c, map[string]int{"n": 1})
 	if p, _ := c.planChatLoadWith(needCoding, false); p != nil {
 		t.Errorf("planned on a busy node")
 	}
-	c.reserved = nil
+	clearReserved(c)
 	c.lastHB["n"].LoadedModel = "something"
 	c.chatSw.noteSwitch("n")
 	if p, _ := c.planChatLoadWith(needCoding, false); p != nil {

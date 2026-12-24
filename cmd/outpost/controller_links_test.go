@@ -16,9 +16,9 @@ func linkRig() *Controller {
 		return &NodeRec{ID: id, Hello: &Hello{Features: []string{"link.test"}, Peer: &PeerInfo{Port: 8444, Fingerprint: strings.Repeat("a", 64)}}}
 	}
 	return &Controller{
-		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+		conns: map[string]*nodeConn{"a": {}, "b": {}}, pipelines: map[string]*pipeline{},
 		nodes:  map[string]*NodeRec{"a": node("a"), "b": node("b")},
-		lastHB: map[string]*Heartbeat{"a": {}, "b": {}}, nodeOps: map[string]*nodeOpView{},
+		lastHB: map[string]*Heartbeat{"a": {}, "b": {}},
 	}
 }
 
@@ -33,7 +33,7 @@ func TestLinkBlocked(t *testing.T) {
 		"serves a pool": func(c *Controller) { c.nodes["a"].Pool = []string{"b"} },
 		"pipeline":      func(c *Controller) { c.pipelines["a"] = &pipeline{} },
 		"model copy": func(c *Controller) {
-			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "copying"}, Updated: time.Now()}
+			c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "copying"}, Updated: time.Now()}
 		},
 	}
 	for name, mod := range cases {
@@ -44,7 +44,7 @@ func TestLinkBlocked(t *testing.T) {
 		}
 	}
 	c := linkRig()
-	c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "done"}, Updated: time.Now()}
+	c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "done"}, Updated: time.Now()}
 	if c.linkBlockedLocked("a") != "" {
 		t.Error("a finished copy does not block")
 	}

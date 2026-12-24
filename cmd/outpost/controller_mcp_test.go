@@ -71,9 +71,6 @@ func newMCPCluster(t *testing.T) *mcpCluster {
 	c.mu.Lock()
 	c.settings.MCPPrograms = true
 	c.nodes["box"] = &NodeRec{ID: "box", Name: "box", KeyHash: hashSecret("node", "key-box"), ExecEnabled: true}
-	if c.lastSeen == nil {
-		c.lastSeen = map[string]time.Time{}
-	}
 	c.mu.Unlock()
 	base.cfg.NodeID, base.cfg.NodeKey = "box", "key-box"
 	base.cfg.Controller, base.cfg.Fingerprint = srv.URL, certFingerprint(srv.Certificate().Raw)

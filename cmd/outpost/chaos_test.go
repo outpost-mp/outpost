@@ -119,7 +119,7 @@ func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 // meanwhile waits for it instead of saying that no node is online.
 func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	c := chatController(t)
-	c.lives, c.updates = nil, map[string]*UpdateStatus{}
+	c.lives = nil
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
 	if ids := c.workerNodes(); len(ids) != 1 {
@@ -140,7 +140,7 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	}
 	// An update that restarts: the same until the node says hello on a newer connection.
 	c.peekLiveLocked("n").restarts = time.Time{}
-	c.updates["n"] = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: now}
+	c.liveLocked("n").update = &UpdateStatus{Version: "9.9.9", State: "restarting", Updated: now}
 	c.mu.Lock()
 	r := c.restartingLocked("n", now)
 	c.conns["n"] = &nodeConn{since: now.Add(time.Second)} // back (an update that failed and went back keeps "restarting")
@@ -168,7 +168,7 @@ func TestNodeRestartMessages(t *testing.T) {
 // and is answered there once it is back, with a note saying so.
 func TestChatWaitsForRestartingNode(t *testing.T) {
 	c := chatController(t)
-	c.lives, c.updates = nil, map[string]*UpdateStatus{}
+	c.lives = nil
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 	silentNode(t, c, "n")
 	c.chats["c1"] = &Chat{ID: "c1"}
@@ -230,7 +230,7 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 
 	c := chatController(t)
-	c.lives, c.updates = nil, map[string]*UpdateStatus{}
+	c.lives = nil
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
 	c.liveLocked("n").restarts = now.Add(-restartNeverCame - time.Second)

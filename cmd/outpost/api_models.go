@@ -269,7 +269,11 @@ func (l *apiLoad) wait(ctx context.Context) error {
 // loadingLocked finds a setup already under way for this model; the channel
 // closes when it ends. c.mu must be held.
 func (c *Controller) loadingLocked(model string) <-chan struct{} {
-	for _, p := range c.placing {
+	for _, lv := range c.lives {
+		p := lv.placing
+		if p == nil {
+			continue
+		}
 		if p.model == model {
 			return p.done
 		}
@@ -330,7 +334,7 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			if code == 404 {
 				why = "making room for it would remove other models, which only an admin's full access token may do"
 			}
-		case hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.nodeMakingPicture(id):
+		case hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.nodeMakingPicture(id):
 			why, code = "every node that can run it is busy, paused or outside its working hours; try again later", 503
 		case hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool:
 			if code == 404 {

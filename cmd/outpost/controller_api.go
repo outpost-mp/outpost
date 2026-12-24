@@ -285,7 +285,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 			v.UpdateTo = rel.Version
 		}
 		v.VersionGap = c.versionGapLocked(n)
-		v.Update = c.updates[id]
+		v.Update = c.peekLiveLocked(id).update
 		if l := lenders[id]; l != "" {
 			v.LendingTo = displayName(c.nodes[l])
 		}
@@ -319,7 +319,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"version":      Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": disk.rollbackTo,
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
-		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
+		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.opsViewLocked(), "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
 		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner,
 		"default_cap_usd": c.settings.DefaultCapUSD, "claude_model": c.settings.ClaudeModel,
@@ -613,7 +613,6 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	nc := c.conns[id]
 	delete(c.nodes, id)
 	delete(c.lives, id) // everything in its nodeLive record at once
-	delete(c.opFinal, id)
 	delete(c.conns, id)
 	for _, other := range c.nodes {
 		kept := other.Pool[:0]
@@ -625,15 +624,8 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		other.Pool = kept
 	}
 	delete(c.lastHB, id)
-	delete(c.why, id)
-	delete(c.mail, id)
-	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored
 	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).
-	delete(c.updates, id)
-	delete(c.hist, id)
-	delete(c.nodeOps, id)
-	delete(c.tunes, id)
 	c.nt.mu.Lock()
 	delete(c.nt.offlined, id)
 	c.nt.mu.Unlock()

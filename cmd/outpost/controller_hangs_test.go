@@ -32,7 +32,7 @@ func quietNode(t *testing.T, c *Controller, id string) <-chan string {
 		defer conn.CloseNow()
 		c.mu.Lock()
 		c.conns[id] = &nodeConn{conn: conn}
-		c.lastSeen[id] = time.Now()
+		c.liveLocked(id).lastSeen = time.Now()
 		c.mu.Unlock()
 		holdConn(conn)
 	}))
@@ -106,7 +106,7 @@ func TestJobTheNodeNeverReportsIsGivenUp(t *testing.T) {
 		t.Errorf("the job is due %s from now, want about %s", time.Duration(job.due-monoNow()), time.Minute+jobLateGrace)
 	}
 	job.due = monoNow() - 1 // its limit and the grace have passed
-	c.lastSeen["n"] = time.Now()
+	c.liveLocked("n").lastSeen = time.Now()
 	c.mu.Unlock()
 	c.sweepOnce(time.Now())
 
