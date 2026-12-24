@@ -37,13 +37,15 @@ type LoadOption struct {
 }
 
 // need is Need as the fit check takes it.
-func (o *LoadOption) need() memNeed { return memNeed{o.Need, o.ramOnly} }
+func (o *LoadOption) need() memNeed { return memNeed{Total: o.Need, RAMOnly: o.ramOnly} }
 
 // size is what the ranking takes for how good a model is: the weights it thinks with. A vision projector or
 // a lookup table makes the download bigger, not the answers better.
 func (o *LoadOption) size() int64 {
 	if o.shape != nil && o.shape.WeightBytes > 0 {
-		return min(o.shape.WeightBytes, o.Bytes) - o.shape.LookupBytes
+		if size := min(o.shape.WeightBytes, o.Bytes) - o.shape.LookupBytes; size > 0 {
+			return size
+		}
 	}
 	return o.Bytes
 }
@@ -87,7 +89,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
-		need := needOf(o.Name, o.Bytes, o.Ctx, o.shape)
+		need := needOf(o.Name, o.Bytes, o.Ctx, o.shape).on(n.Hello)
 		o.Need, o.ramOnly = need.Total, need.RAMOnly
 		o.Fit = fitNo
 		if buildOK {

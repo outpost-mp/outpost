@@ -1145,13 +1145,16 @@ function showMoe(m) {
 }
 // A lookup table over 4 GB is read from disk as it is needed, and what is left of it stays in system RAM with the
 // token embedding even when the model runs on a GPU (OnDiskBytes and RAMOnlyBytes in internal/gguf).
-function residentBytes(m) {
-  const l = (m.shape && m.shape.lookup_bytes) || 0;
-  return (m.bytes_total || 0) - (l > 4 * (1 << 30) ? l : 0);
+function onDiskBytes(m) {
+  const s = m.shape || {}, l = s.lookup_bytes || 0, h = (nodeById(loadNodeId) || {}).hello || {};
+  if (l <= 4 * 1024 ** 3 || l >= m.bytes_total || !['gemma4', 'qwen4exp', 'deepseek41'].includes(s.arch)) return 0;
+  // With only integrated graphics llama.cpp cannot map the file, so the table is read into RAM.
+  return (h.integrated_gpus || []).length && !(h.gpus || []).some((g) => g.vendor !== 'apple') ? 0 : l;
 }
+function residentBytes(m) { return (m.bytes_total || 0) - onDiskBytes(m); }
 function ramOnlyBytes(m) {
-  const s = m.shape || {}, l = s.lookup_bytes || 0;
-  return (s.embed_bytes || 0) + (l > 4 * (1 << 30) ? 0 : l);
+  const s = m.shape || {};
+  return (s.embed_bytes || 0) + (s.lookup_bytes || 0) - onDiskBytes(m);
 }
 // Weights plus the draft model plus a fixed allowance for buffers.
 function loadWeights(m) {
@@ -1172,11 +1175,11 @@ function largestFit() {
   const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
   const n = nodeById(loadNodeId);
   if (!m || !n || !n.hello || !m.bytes_total) return 0;
-  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0, w = loadWeights(m) - moe - (vram ? ramOnlyBytes(m) : 0);
+  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0, inRAM = vram ? ramOnlyBytes(m) : 0, w = loadWeights(m) - moe - inRAM;
   let room;
-  if (moe) room = moe <= ram * 0.75 ? vram * 0.9 : 0; // experts live in RAM; the rest and the cache must fit the GPU
+  if (moe) room = moe + inRAM <= ram * 0.75 ? vram * 0.9 : 0; // experts live in RAM; the rest and the cache must fit the GPU
   else if (vram && w < vram * 0.9) room = vram * 0.9;
-  else if (vram) room = (vram + ram) * 0.8;
+  else if (vram) room = (vram + ram) * 0.8 - inRAM;
   else room = ram * 0.75;
   const max = CTX_STOPS[CTX_STOPS.length - 1] || 131072;
   if (w + kvEstimate(m, 2048).kv > room) return 0;

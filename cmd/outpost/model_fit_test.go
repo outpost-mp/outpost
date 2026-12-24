@@ -93,3 +93,32 @@ func TestResidentBytesShrinkTheFit(t *testing.T) {
 		t.Error("by file size alone it would not fit, which is what resident bytes corrects")
 	}
 }
+
+func TestNeedOfLookupTables(t *testing.T) {
+	const gb = int64(1) << 30
+	s := &ModelShape{Arch: "qwen4exp", LookupBytes: 11 * gb, EmbedBytes: gb / 2, WeightBytes: 26 * gb, FullBytesPerToken: 1024}
+	need := needOf("", 27*gb, 8192, s)
+	if need.Total >= 17*gb || need.OnDisk != 11*gb || need.RAMOnly != gb/2 {
+		t.Errorf("the table is read from disk: %+v", need)
+	}
+	plain := &Hello{OS: "linux", Arch: "amd64", VulkanAvailable: true}
+	laptop := &Hello{OS: "linux", Arch: "amd64", VulkanAvailable: true, IntegratedGPUs: []GPUInfo{{Vendor: "intel"}}}
+	if need.on(plain) != need || need.on(nil) != need {
+		t.Error("a CPU machine maps the file")
+	}
+	if on := need.on(laptop); on.Total != need.Total+11*gb || on.on(laptop) != on {
+		t.Errorf("a machine with only integrated graphics reads the table into RAM: %+v", on)
+	}
+	laptop.VulkanAvailable = false // the CPU build
+	if need.on(laptop) != need {
+		t.Error("without a driver it runs the CPU build, which maps the file")
+	}
+	// A damaged or made-up header must not make a model look free.
+	lie := &ModelShape{Arch: "qwen4exp", LookupBytes: 1 << 50, WeightBytes: 1 << 50, ActiveFrac: 1e-11}
+	if need := needOf("", gb, 8192, lie); need.Total < gb || need.RAMOnly > need.Total {
+		t.Errorf("made-up header: %+v", need)
+	}
+	if o := (&LoadOption{Bytes: gb, shape: lie}); o.size() != gb {
+		t.Errorf("size %d", o.size())
+	}
+}

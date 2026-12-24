@@ -184,7 +184,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 		if !buildOK {
 			continue
 		}
-		need := needOf(name, m.BytesTotal, ctx, shape)
+		need := needOf(name, m.BytesTotal, ctx, shape).on(n.Hello)
 		o := LoadOption{Name: name, Bytes: m.BytesTotal, Ctx: ctx, OnNode: nodeHasModel(n, name), Need: need.Total, ramOnly: need.RAMOnly, shape: shape}
 		if !o.OnNode && (!mayDownload || o.Bytes > placementAutoBytes(c.settings) || o.Bytes > c.freeForModelsLocked(id, n)) {
 			continue

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -411,9 +413,12 @@ func TestLookupTables(t *testing.T) {
 	if s.LookupBytes != 432000 || s.EmbedBytes != 144000 || s.RAMOnlyBytes() != 576000 || s.OnDiskBytes() != 0 || s.ActiveBytes(s.WeightBytes) != 144000 {
 		t.Errorf("%+v", s)
 	}
-	big := &Shape{LookupBytes: 5 << 30, EmbedBytes: 1 << 20}
+	big := &Shape{Arch: "qwen4exp", LookupBytes: 5 << 30, EmbedBytes: 1 << 20}
 	if big.OnDiskBytes() != 5<<30 || big.RAMOnlyBytes() != 1<<20 {
 		t.Error("a table over 4 GiB stays on the disk")
+	}
+	if big.Arch = "gemma3n"; big.OnDiskBytes() != 0 || big.RAMOnlyBytes() != 5<<30+1<<20 {
+		t.Error("llama.cpp keeps the table of other models in memory")
 	}
 	if (*Shape)(nil).OnDiskBytes() != 0 || (*Shape)(nil).RAMOnlyBytes() != 0 {
 		t.Error("nil shape")
@@ -454,5 +459,27 @@ func TestCacheRules(t *testing.T) {
 		if s := mustShape(t, g); s.FullBytesPerToken != c.full || s.SWABytesPerToken != c.swa {
 			t.Errorf("%s: %d and %d sliding, want %d and %d", c.name, s.FullBytesPerToken, s.SWABytesPerToken, c.full, c.swa)
 		}
+	}
+}
+
+// The parts of a split model share one limit on how much is read: a name may claim 500 of them.
+func TestPartsShareTheHeaderLimit(t *testing.T) {
+	g := moeHeader("qwen3moe", 1)
+	head := g.bytes()
+	read := 0
+	_, err := ReadShapeParts(maxParts, func(i int) (io.ReadCloser, error) {
+		if i == 0 {
+			return io.NopCloser(bytes.NewReader(head)), nil
+		}
+		var h ggufBuilder // a key of the longest length allowed, over and over
+		for j := 0; j < 64; j++ {
+			h.str("k", strings.Repeat("x", 1<<20))
+		}
+		b := h.bytes()
+		read += len(b)
+		return io.NopCloser(bytes.NewReader(b)), nil
+	})
+	if err == nil || read > maxHeaderBytes+128<<20 {
+		t.Errorf("read %d bytes, err %v", read, err)
 	}
 }

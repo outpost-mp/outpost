@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -102,17 +103,33 @@ func fitOnNode(need memNeed, vram, ram int64) string {
 }
 
 // memNeed is what a loaded model takes: Total, of which RAMOnly stays in system RAM on a node with a GPU
-// (the token embedding and lookup tables).
-type memNeed struct{ Total, RAMOnly int64 }
+// (the token embedding and lookup tables). OnDisk is a lookup table that llama.cpp reads from disk, not in Total.
+type memNeed struct{ Total, RAMOnly, OnDisk int64 }
+
+// on is the need on one node. With only integrated graphics and a GPU build, llama.cpp cannot map model files,
+// so the whole lookup table is read into RAM (llama-model.cpp turns its lazy mode off).
+func (m memNeed) on(h *Hello) memNeed {
+	if m.OnDisk == 0 || h == nil || len(h.IntegratedGPUs) == 0 || slices.ContainsFunc(h.GPUs, func(g GPUInfo) bool { return g.Vendor != "apple" }) {
+		return m
+	}
+	if v, _ := nodeVariant(h); strings.Contains(v, "cpu") {
+		return m
+	}
+	return memNeed{Total: m.Total + m.OnDisk, RAMOnly: m.RAMOnly + m.OnDisk}
+}
 
 // needOf is the memory a model takes when loaded with a ctx-token context. bytes is its size on disk;
 // without a header (shape) the context's share is a rule of thumb.
 func needOf(name string, bytes int64, ctx int, shape *ModelShape) memNeed {
-	resident := min(memBytes(name, bytes), bytes-shape.OnDiskBytes())
-	if shape == nil || ctx <= 0 {
-		return memNeed{Total: estimateModelBytes(resident, ctx)}
+	disk := shape.OnDiskBytes()
+	if disk >= bytes {
+		disk = 0 // a header that claims more than the file holds
 	}
-	return memNeed{resident + shape.KVBytes(ctx) + overheadFor(resident), shape.RAMOnlyBytes()}
+	resident := min(memBytes(name, bytes), bytes-disk)
+	if shape == nil || ctx <= 0 {
+		return memNeed{Total: estimateModelBytes(resident, ctx), OnDisk: disk}
+	}
+	return memNeed{Total: resident + shape.KVBytes(ctx) + overheadFor(resident), RAMOnly: min(shape.RAMOnlyBytes(), resident), OnDisk: disk}
 }
 
 // fitWith is fitOnNode with the usable amounts given, so the ranking can pass

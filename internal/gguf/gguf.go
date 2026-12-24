@@ -67,12 +67,16 @@ const ShapeRules = 1
 const lazyLookupMin = 4 << 30
 
 // OnDiskBytes is the part of the weights that takes no memory: a lookup table big enough to be read from
-// disk row by row.
+// disk row by row, of a kind of model that llama.cpp does this for.
 func (s *Shape) OnDiskBytes() int64 {
 	if s == nil || s.LookupBytes <= lazyLookupMin {
 		return 0
 	}
-	return s.LookupBytes
+	switch s.Arch {
+	case "gemma4", "qwen4exp", "deepseek41":
+		return s.LookupBytes
+	}
+	return 0
 }
 
 // RAMOnlyBytes is the part of the weights that needs memory but stays in system RAM on a GPU node.
@@ -746,13 +750,16 @@ func ReadShapeParts(n int, open func(i int) (io.ReadCloser, error)) (*Shape, err
 	var meta map[string]ggufValue
 	var tensors []ggufTensor
 	complete := true
+	left := int64(maxHeaderBytes) // for all headers together: a file name alone may claim hundreds of parts
 	for i := 0; i < n; i++ {
 		r, err := open(i)
 		if err != nil {
 			return nil, err
 		}
-		h, err := readHeader(io.LimitReader(r, maxHeaderBytes), true)
+		lr := &io.LimitedReader{R: r, N: left}
+		h, err := readHeader(lr, true)
 		r.Close()
+		left = lr.N
 		if err != nil {
 			return nil, err
 		}

@@ -98,7 +98,7 @@ func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, r
 			}
 			own = opts[i].Need
 			if lp := n.LoadPrefs; lp != nil && lp.Name == hb.LoadedModel && lp.Ctx > 0 && lp.Ctx != opts[i].Ctx {
-				own = needOf(opts[i].Name, opts[i].Bytes, lp.Ctx, opts[i].shape).Total
+				own = needOf(opts[i].Name, opts[i].Bytes, lp.Ctx, opts[i].shape).on(n.Hello).Total
 			}
 		}
 		if own < 0 {

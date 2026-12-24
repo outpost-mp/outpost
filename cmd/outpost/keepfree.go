@@ -43,5 +43,5 @@ func (n *NodeRec) usableMemory(vram, ram int64) (uv, ur int64) {
 // fitFor classifies a model needing `need` bytes on this node (see fitOnNode) with the reserve applied.
 func (n *NodeRec) fitFor(need memNeed, vram, ram int64) string {
 	uv, ur := n.usableMemory(vram, ram)
-	return fitWith(need, vram, uv, ur)
+	return fitWith(need.on(n.Hello), vram, uv, ur)
 }
