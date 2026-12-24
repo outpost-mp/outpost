@@ -13,7 +13,10 @@ package main
 //
 // Admins are not held by the gate, as everywhere.
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // lostAllowed are the routes left to the owner of a task or conversation whose project they can no longer open.
 var lostAllowed = map[string]bool{
@@ -30,6 +33,7 @@ var itemRouteNeeds = map[string]string{
 const (
 	msgProjectLost  = "you no longer have access to this project, so this can only be read, stopped or deleted; ask the project's owner to share it with you again"
 	msgNeedEdit     = "you can use this project but not change its files by hand; ask its owner for edit access"
+	msgNeedZipEdit  = "you can use this project but not unpack a zip over its files; ask its owner for edit access, or attach the files one by one"
 	msgNeedOwnerPub = "only the project's owner can make a public link to a task in it"
 )
 
@@ -56,7 +60,38 @@ func (c *Controller) itemProject(kind, id string) string {
 // its tasks keep their conversation only, and nothing of anyone else's is left to reach.
 func (c *Controller) projectLost(uid, projectID string) bool {
 	p := c.getProject(projectID)
-	return p != nil && c.projectAccess(uid, p) == ""
+	if p == nil || c.projectAccess(uid, p) != "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.ownerIsAdminLocked(uid) // an admin opens every project, shared with them or not
+}
+
+// accountOff reports whether the owner's account is switched off or gone: nothing new starts in its name.
+func (c *Controller) accountOff(owner string) bool {
+	return c.currentUser(ownerID(owner)) == nil
+}
+
+// taskRoutes is where the routes of one task start.
+const taskRoutes = "/api/tasks/{id}/"
+
+// msgTaskLost is what an admin is told who tries to run a task whose owner lost its project.
+const msgTaskLost = "this task's owner no longer has access to its project, so it can only be read, stopped or deleted; share the project with them again first"
+
+// lostTaskForAdmin answers false (and writes the refusal) when an admin's request would start work on a task
+// whose owner lost its project. startTask would not run it, but the handlers change things first (a re-run
+// rewinds the project's files) and would still answer ok.
+func (c *Controller) lostTaskForAdmin(w http.ResponseWriter, r *http.Request, pat string) bool {
+	if !strings.HasPrefix(pat, http.MethodPost+" "+taskRoutes) || lostAllowed[pat] {
+		return true
+	}
+	t := c.getTask(pathParam(pat, r.URL.EscapedPath(), "id"))
+	if t == nil || !c.taskProjectLost(t) {
+		return true
+	}
+	writeJSON(w, 409, map[string]string{"error": msgTaskLost})
+	return false
 }
 
 // taskProjectLost is projectLost for the task's owner. t.mu must not be held.

@@ -659,6 +659,10 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 // and unlocks ch.mu. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	if c.accountOff(ch.Owner) { // a message queued before the account was switched off: nothing answers in its name
+		ch.mu.Unlock()
+		return
+	}
 	ch.stopAskLocked()
 	pref := ch.Node
 	timeout := lineLongest(chatWait) + chatTimeout
@@ -677,7 +681,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {
 		proj = c.getProject(ch.ProjectID)
-		if proj != nil && c.projectAccess(ch.Owner, proj) == "" {
+		if proj != nil && c.projectLost(ch.Owner, ch.ProjectID) {
 			proj = nil // the owner of this conversation lost the project: no instructions, files or searchable files of it
 		}
 	}

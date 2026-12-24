@@ -103,8 +103,78 @@ func TestCanUseDoesNotWriteByHand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.projectsDir(), "pA", "repo", "x.txt")); err == nil {
 		t.Error("the file was written")
 	}
-	if code, body := call("C", "POST", "/api/tasks/tC/file", `{"path":"x.txt","content":"hi"}`); code == 403 {
-		t.Errorf("hand edit by a Can edit member refused: %s", body)
+	if code, body := call("C", "POST", "/api/tasks/tC/file", `{"path":"x.txt","content":"hi"}`); code != 200 {
+		t.Errorf("hand edit by a Can edit member: %d %s", code, body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "x.txt")); string(b) != "hi" {
+		t.Errorf("the editor's file: %q", b)
+	}
+	// A zip attached to a new task is unpacked over the project's files as it is: the same kind of change.
+	zip := []attachedFile{{Name: "Site.ZIP", Data: []byte("PK")}}
+	if _, code, err := c.createTask(createReq{Project: "pA", Prompt: "use my files"}, zip, createOpts{Owner: "uB"}); code != 403 || err == nil || !strings.Contains(err.Error(), "edit access") {
+		t.Errorf("zip attached by a Can use member: %d %v", code, err)
+	}
+	if _, code, _ := c.createTask(createReq{Project: "pA", Prompt: "use my files"}, zip, createOpts{Owner: "uC"}); code == 403 {
+		t.Error("zip attached by a Can edit member was refused")
+	}
+}
+
+// What an admin does to a task whose owner lost its project is refused before anything changes, a public
+// link that would never open is not made, and a lost project conversation keeps no facts for the project.
+func TestLostProjectAlsoHoldsForAdminsAndCards(t *testing.T) {
+	c, call := shareFixture(t)
+	if code, body := call("A", "POST", "/api/tasks/tB/shares", ""); code != 403 || !strings.Contains(body, "only the project's owner") {
+		t.Errorf("admin making a link to a member's project task: %d %s", code, body)
+	}
+	c.chats = map[string]*Chat{"cB": {ID: "cB", Owner: "uB", ProjectID: "pA", Title: "member's"}, "cA": {ID: "cA", Owner: adminID, ProjectID: "pA"}}
+	if code, body := call("A", "DELETE", "/api/projects/pA/share/uB", ""); code != 200 {
+		t.Fatalf("unshare: %d %s", code, body)
+	}
+	for _, path := range []string{"/api/tasks/tB/rerun", "/api/tasks/tB/resume", "/api/tasks/tB/messages"} {
+		if code, body := call("A", "POST", path, `{"text":"go on"}`); code != 409 || !strings.Contains(body, "owner no longer has access") {
+			t.Errorf("admin POST %s on a lost task: %d %s", path, code, body)
+		}
+	}
+	if _, body := call("A", "POST", "/api/tasks/tB/cancel", ""); strings.Contains(body, "owner no longer has access") {
+		t.Error("an admin cannot stop a lost task")
+	}
+	for _, path := range []string{"/api/memory/suggestion", "/api/setting-offer"} {
+		if code, body := call("B", "POST", path, `{"chat":"cB","msg":"m1","act":"apply","do":"save","key":"web_search"}`); code != 403 || !strings.Contains(body, "no longer have access") {
+			t.Errorf("%s from a lost project conversation: %d %s", path, code, body)
+		}
+	}
+	// An admin opens every project, so an admin's conversation in a project that is not shared with them keeps it.
+	c.projects["pA"].Owner = "uC"
+	if c.projectLost(adminID, "pA") {
+		t.Error("an admin counts as having lost a project that is somebody else's")
+	}
+	if !c.projectLost("uB", "pA") {
+		t.Error("the removed member has not lost the project")
+	}
+}
+
+// Nothing starts in the name of an account that is switched off, also not what was queued before.
+func TestNothingStartsForASwitchedOffAccount(t *testing.T) {
+	c, _ := shareFixture(t)
+	c.mu.Lock()
+	c.users[1].Disabled = true // uB
+	c.mu.Unlock()
+	c.tasks["tB"].ProjectID = ""
+	c.tasks["tB"].setStatus("planning")
+	ran := false
+	c.startTask(c.tasks["tB"], func(context.Context, *Task) { ran = true })
+	time.Sleep(20 * time.Millisecond)
+	if ran || taskStatusOf(c.tasks["tB"]) != "cancelled" {
+		t.Errorf("a round started for a switched-off account (ran %v, status %q)", ran, taskStatusOf(c.tasks["tB"]))
+	}
+	ch := &Chat{ID: "cB", Owner: "uB", Messages: []ChatMsg{{Role: "user", Text: "queued"}}}
+	ch.mu.Lock()
+	c.beginAnswerLocked(ch, nil, 0) // unlocks
+	ch.mu.Lock()
+	busy := ch.Busy
+	ch.mu.Unlock()
+	if busy != "" {
+		t.Errorf("an answer started for a switched-off account: busy %q", busy)
 	}
 }
 
@@ -141,6 +211,24 @@ func TestSharedProjectCountsAsItsLeastTrustedMember(t *testing.T) {
 	if got := c.execNodesAmong(c.tasks["tA"], []string{"open"}); len(got) != 0 {
 		t.Errorf("the admin's task in the shared project may use %v; an ordinary member's files would run there", got)
 	}
+	// The owner counts too: an ordinary account's project shared with an admin.
+	p := c.projects["pA"]
+	p.mu.Lock()
+	keep := p.Members
+	p.Owner, p.Members = "uD", []ProjectMember{{UserID: adminID, Role: shareEdit}}
+	p.mu.Unlock()
+	if got := c.execNodesAmong(c.tasks["tA"], []string{"open"}); len(got) != 0 {
+		t.Errorf("the admin's task in an ordinary account's project may use %v", got)
+	}
+	c.mu.Lock()
+	c.conns = map[string]*nodeConn{"open": {}}
+	c.mu.Unlock()
+	if note := c.noExecNote(c.tasks["tA"], "tests are skipped"); !strings.Contains(note, "safely for this account") {
+		t.Errorf("the reason given: %q", note)
+	}
+	p.mu.Lock()
+	p.Owner, p.Members = "", keep
+	p.mu.Unlock()
 	c.users[1].Role, c.users[2].Role = roleAdmin, roleAdmin // uB and uC
 	if got := c.execNodesAmong(c.tasks["tA"], []string{"open"}); len(got) != 1 {
 		t.Errorf("with only admins in the project: %v", got)

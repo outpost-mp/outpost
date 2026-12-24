@@ -253,6 +253,9 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 		if u != nil && r.Method == http.MethodPost {
 			c.noteChatSender(mux, r, u) // recall.go: whose turn the next answer is
 		}
+		if u != nil && u.isAdmin() && !c.lostTaskForAdmin(w, r, pat) {
+			return
+		}
 		if u == nil || u.isAdmin() {
 			mux.ServeHTTP(w, r)
 			return

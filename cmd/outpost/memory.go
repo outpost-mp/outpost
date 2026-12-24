@@ -449,6 +449,10 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, 404, map[string]string{"error": gone("chat")})
 			return
 		}
+		if c.projectLost(c.me(r).ID, c.itemProject("chat", ch.ID)) { // the fact would be kept for a project they can no longer open
+			writeJSON(w, 403, map[string]string{"error": msgProjectLost})
+			return
+		}
 		rulesChat = ch
 		clearCard = func() {
 			ch.mu.Lock()

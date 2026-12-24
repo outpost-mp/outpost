@@ -202,6 +202,7 @@ func (c *Controller) handleUnshare(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := ownerID(r.PathValue("uid"))
 	p.mu.Lock()
+	before := p.Members
 	keep := p.Members[:0:0]
 	for _, m := range p.Members {
 		if m.UserID != uid {
@@ -211,6 +212,9 @@ func (c *Controller) handleUnshare(w http.ResponseWriter, r *http.Request) {
 	p.Members = keep
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
+		p.mu.Lock()
+		p.Members = before // not saved: the person would be back after a restart, so they stay now and the owner is told
+		p.mu.Unlock()
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

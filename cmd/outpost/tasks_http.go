@@ -188,6 +188,15 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		owner = proj.Owner
 	}
 	owner = ownerID(owner)
+	// A zip is unpacked over the project's files as it is: chosen bytes at chosen paths, which is a change by
+	// hand ("Can edit"), not a task's work. Other attachments stay in the task's own folder.
+	if proj != nil && accessRank[c.projectAccess(owner, proj)] < accessRank[shareEdit] {
+		for _, f := range files {
+			if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
+				return nil, 403, errors.New(msgNeedZipEdit)
+			}
+		}
+	}
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
@@ -1032,10 +1041,17 @@ func (t *Task) lastSaidByUserLocked() bool {
 }
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
-	if c.taskProjectLost(t) { // every round starts here, also a queued or resumed one: see projectlost.go
+	t.mu.Lock()
+	owner := t.Owner
+	t.mu.Unlock()
+	if lost, off := c.taskProjectLost(t), c.accountOff(owner); lost || off { // every round starts here, also a queued or resumed one: see projectlost.go
+		why := "the task's owner no longer has access to its project"
+		if off {
+			why = "the task's owner's account is switched off"
+		}
 		t.setStatus("cancelled")
-		t.logf("warn", "Not started: the task's owner no longer has access to its project.")
-		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Not started: you no longer have access to this task's project."})
+		t.logf("warn", "Not started: %s.", why)
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Not started: " + why + "."})
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1055,6 +1071,11 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	done := make(chan struct{})
 	t.done = done
 	t.mu.Unlock()
+	// The right may have ended between the check above and now, after stopWorkOf looked at this task: check
+	// again now that stopWorkOf would find this run's cancel.
+	if c.taskProjectLost(t) || c.accountOff(owner) {
+		cancel()
+	}
 	go func() {
 		defer close(done)
 		defer func() {

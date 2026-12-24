@@ -41,15 +41,20 @@ confine files.
 
 **A project member with Can use** chats in the project, runs tasks there (which write to the shared files), and reads
 and downloads its files. **Can edit** adds changing the instructions and the ordinary settings, writing and deleting
-files by hand, and the searchable files. **Only the owner** renames, pins, deletes, duplicates or shares the project,
+files by hand, attaching a zip to a new task (it is unpacked over the project's files as it is), and the searchable
+files. **Only the owner** renames, pins, deletes, duplicates or shares the project,
 changes its git settings, its planner, its test and format commands and its Agent commands setting, and makes a public
-link to a task in it. When a project is shared with anyone who is not an admin, every task in it, the owner's too,
-runs its commands only on nodes that confine files, because the files those commands run are partly written by that
-person.
+link to a task in it. When a project's owner or anyone it is shared with is not an admin, every task in it, an admin's
+too, runs its commands only on nodes that confine files, because the files those commands run are partly written by
+that person.
 
 **A person removed from a project** (or lowered) loses it at once, also through the tasks and conversations they made
 there: those stay theirs to read, stop and delete, but no longer show, read or write the project's files, their
-running tasks in it are stopped, and public links they made stop working.
+running tasks in it are stopped, and public links they made stop working. An admin cannot run such a task again
+either until the project is shared with its owner again.
+
+**A switched-off account** starts nothing: its running tasks and chats are stopped, and a message or round that was
+waiting in line for it does not start.
 
 **An admin** does everything an ordinary account does, plus the cluster. Some things take a browser session and
 never an API token: accounts, sign-ins, API tokens, certificates, backups, settings export and import, connectors,

@@ -152,8 +152,12 @@ func (c *Controller) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.mu.Lock()
-	owner := t.Owner
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
+	if p := c.getProject(pid); p != nil && !owns(ownerID(owner), p.Owner) { // shareLookup would never serve it
+		writeJSON(w, 403, map[string]string{"error": msgNeedOwnerPub})
+		return
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		writeJSON(w, 500, map[string]string{"error": "the system gave no random numbers, so nothing safe could be made: try again, and restart the machine if it repeats"})

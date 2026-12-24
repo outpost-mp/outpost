@@ -28,7 +28,15 @@ func (c *Controller) execNodesAmong(t *Task, all []string) []string {
 		return all
 	}
 	t.mu.Lock()
-	unattended, owner, pid := t.Unattended, t.Owner, t.ProjectID
+	unattended := t.Unattended
+	t.mu.Unlock()
+	return c.filterExecNodes(all, c.execOwnerOf(t), unattended)
+}
+
+// execOwnerOf is the person whose trust decides which nodes run t's commands.
+func (c *Controller) execOwnerOf(t *Task) string {
+	t.mu.Lock()
+	owner, pid := t.Owner, t.ProjectID
 	t.mu.Unlock()
 	// The files of a shared project are partly written by the people it is shared with (their tasks, their
 	// edits), and a test or build command runs whatever is in them. So an admin's task there gets the nodes
@@ -37,7 +45,7 @@ func (c *Controller) execNodesAmong(t *Task, all []string) []string {
 	if plain := c.projectPlainMember(pid); plain != "" {
 		owner = plain
 	}
-	return c.filterExecNodes(all, owner, unattended)
+	return owner
 }
 
 // execNodesForOwner is execNodes for commands run on behalf of a person (chat
@@ -73,7 +81,8 @@ func (c *Controller) filterExecNodes(all []string, owner string, unattended bool
 	return out
 }
 
-// projectPlainMember is a person the project is shared with who is not an admin ("" for none, or no project).
+// projectPlainMember is the project's owner, or a person it is shared with, who is not an admin ("" for
+// none, or no project).
 // A switched-off member counts: what they wrote is still in the files.
 func (c *Controller) projectPlainMember(pid string) string {
 	p := c.getProject(pid)
@@ -81,10 +90,14 @@ func (c *Controller) projectPlainMember(pid string) string {
 		return ""
 	}
 	p.mu.Lock()
+	owner := p.Owner
 	ms := append([]ProjectMember(nil), p.Members...)
 	p.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if owner != "" && !c.userByIDLocked(owner).isAdmin() {
+		return owner
+	}
 	for _, m := range ms {
 		if !c.userByIDLocked(m.UserID).isAdmin() {
 			return m.UserID
@@ -121,9 +134,7 @@ func (c *Controller) nodeConfinesLocked(n *NodeRec) bool {
 // to ask an admin.
 func (c *Controller) noExecNote(t *Task, what string) string {
 	if t != nil {
-		t.mu.Lock()
-		owner := t.Owner
-		t.mu.Unlock()
+		owner := c.execOwnerOf(t)
 		if len(c.execNodes()) > 0 {
 			c.mu.Lock()
 			admin := c.ownerIsAdminLocked(owner)
