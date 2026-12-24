@@ -368,6 +368,26 @@ func TestExcerptKeepsItsFrame(t *testing.T) {
 	}
 }
 
+// Notes that take longer than their time limit are lost, so a slow node is asked for fewer at a time.
+func TestSlowNodeWritesFewerNotes(t *testing.T) {
+	c := chatController(t)
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	msgs := []ChatMessage{{Role: "user", Content: "a"}, {Role: "assistant", Content: "b"}, {Role: "user", Content: "c"}}
+	for i, w := range []struct {
+		tps  float64
+		most int
+	}{{0, 450}, {1, 100}, {3, 180}, {40, 450}} {
+		c.mu.Lock()
+		c.nodes["n"].Bench = &NodeBench{GenTPS: w.tps}
+		c.mu.Unlock()
+		if _, ok := c.chatNotes(t.Context(), putChat(c, &Chat{ID: fmt.Sprint("s", i)}), "n", msgs, msgs[:2], 1800); !ok || specs[len(specs)-1].Params.MaxTokens != w.most {
+			t.Errorf("%v tok/s: %v, asked for %d tokens, want %d", w.tps, ok, specs[len(specs)-1].Params.MaxTokens, w.most)
+		}
+	}
+}
+
 func TestNoteLines(t *testing.T) {
 	for in, want := range map[string]string{
 		"Here are the missing notes:\n- Nib is an otter\n\n- none": "- Nib is an otter",

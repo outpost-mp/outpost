@@ -70,6 +70,9 @@ const notesHead = "\n\nThe start of this conversation no longer fits, so these n
 // notesTemp keeps the notes close to what was said.
 var notesTemp = 0.2
 
+// notesWait limits each call that writes notes. The graded test raises it, so that a slow test machine doesn't count against the notes.
+var notesWait = 3 * time.Minute
+
 // excerptHead and excerptTail stand around the passages that go with the newest message. They go in front of it: with an old
 // question behind the new one, a small model answered the old one.
 const (
@@ -412,19 +415,24 @@ func (c *Controller) chatNotes(ctx context.Context, ch *Chat, node string, whole
 		prev, add = sum, covered[count:] // only the messages cut since the last time
 	}
 	call := func(system, text string, maxTok int) (string, bool) {
-		sctx, cancel := context.WithTimeout(withoutCapture(ctx), 3*time.Minute)
+		sctx, cancel := context.WithTimeout(withoutCapture(ctx), notesWait)
 		defer cancel()
 		spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: system}, {Role: "user", Content: text}},
 			Params: InferenceParams{MaxTokens: maxTok, NoThink: true, Temperature: &notesTemp}}
 		out, err := fitWhenFull(spec, func(spec InferenceSpec) (*InferenceOutput, error) {
-			return c.runInferenceJob(sctx, node, spec, "Chat: summary", 2*time.Minute)
+			return c.runInferenceJob(sctx, node, spec, "Chat: summary", notesWait*2/3)
 		})
 		if err != nil || out == nil || strings.TrimSpace(out.Text) == "" || ctx.Err() != nil {
 			return "", false
 		}
 		return strings.Join(noteLines(out.Text, out.FinishReason == "length"), "\n"), true
 	}
-	const addTokens = 450
+	// A slow node writes fewer notes at a time, so that it gets done: notes not finished in time are lost and every
+	// later message would wait for them again. What they leave out can still come back as a passage.
+	addTokens := 450
+	if tps := c.nodeSpeed(node); tps > 0 {
+		addTokens = min(addTokens, max(int(tps*60), 100))
+	}
 	text, ok := call(notesSystem, summaryRequest(prev, add, (c.nodeCtx(node)-addTokens)*3-len(notesSystem)), addTokens)
 	if !ok {
 		return "", false

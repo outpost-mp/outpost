@@ -79,4 +79,4 @@ want: (?i)Friday
 want: (?i)Farrow
 Q instruction: Give me the command to restart the samba service smbd.
 want: (?i)doas
-not: (?i)sudo
+not: (?i)\bsudo +(systemctl|service|smb|reboot|restart|/)

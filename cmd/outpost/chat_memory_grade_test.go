@@ -193,6 +193,8 @@ func TestChatMemoryGrade(t *testing.T) {
 	if url == "" {
 		t.Skip("set OUTPOST_MEMORY_URL to a llama-server (testing/chat_memory/README.md)")
 	}
+	defer func(d time.Duration) { notesWait = d }(notesWait)
+	notesWait = time.Hour // the test measures what is remembered, not how fast this machine is
 	model := firstNonEmpty(os.Getenv("OUTPOST_MEMORY_MODEL"), "qwen3.5")
 	ctxTok, runs, first, times := envInt("OUTPOST_MEMORY_CTX", 8192), envInt("OUTPOST_MEMORY_RUNS", 1), envInt("OUTPOST_MEMORY_FIRST", 1), envInt("OUTPOST_MEMORY_FILL", 1)
 	mode := firstNonEmpty(os.Getenv("OUTPOST_MEMORY_MODE"), "chat") // chat: as Outpost answers; full: everything is sent; cut: old messages are dropped
