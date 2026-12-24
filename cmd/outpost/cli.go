@@ -332,9 +332,9 @@ func cliUsage(w io.Writer) int {
   outpost models load MODEL [--node NODE] [--ctx N] [--wait]
   outpost models unload NODE
   outpost models catalog [--coding]
-  outpost models add CATALOG_ID | https://.../model.gguf | OWNER/REPO --file F.gguf | OWNER/REPO --vllm  [--name N] [--store] [--wait]
+  outpost models add CATALOG_ID | https://.../model.gguf | OWNER/REPO --file F.gguf [--mmproj F.gguf] | OWNER/REPO --vllm  [--name N] [--sha256 HEX] [--store] [--wait]
   outpost projects [list] | projects get ID --files DIR
-  outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
+  outpost ask "PROMPT" [--model M] [--system TEXT] [--think] [--timeout 10m]   (piped input is added below the prompt; a "Chat only" token is enough)
   outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
   outpost ssh                                     (admins; the saved SSH servers)
   outpost ssh SERVER [--timeout 60s] -- COMMAND [ARGS...]   (admins; the controller runs it on that server and this exits with its exit code)
