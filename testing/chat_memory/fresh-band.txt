@@ -1,0 +1,69 @@
+U: I manage a band called Velvet Tramlines and need somebody who remembers everything. Singer is Imani Rourke, drummer is Casper Lindqvist, and I'm Joaquin.
+A: Hello Joaquin. Velvet Tramlines: Imani Rourke sings, Casper Lindqvist drums. What is coming up?
+U: A tour of 9 shows in October, starting in Ghent on the 4th. The van does 11 litres per 100 km.
+A: Nine shows, the first in Ghent on 4 October, and a van that takes 11 litres per 100 km.
+U: When you write anything the public will read, never mention Imani's former band, The Paper Foxes. There is a lawsuit.
+A: Understood. The Paper Foxes will not appear in any public text.
+fill 3
+U: This is the stage list for the technicians:
+
+Channel 1 kick drum, Beta 52
+Channel 2 snare, SM57
+Channel 3 overhead left, KM184
+Channel 4 overhead right, KM184
+Channel 5 bass, DI box
+Channel 6 guitar, e906
+Channel 7 keys left, DI box
+Channel 8 keys right, DI box
+Channel 9 lead vocal, KSM9
+Channel 10 backing vocal, SM58
+
+Monitors: 5 mixes, Imani on in-ear, pack frequency 863.250 MHz.
+Stage power: two circuits of 16 A, one at the drum riser.
+Set length 75 minutes, changeover 20 minutes.
+A: Clear and complete. Ten channels and five monitor mixes fit any club desk. Check the radio frequency for each country before you travel, since not all of them allow the same bands.
+U: The booking agent is Philippa Nakagawa, she takes 12.5 percent.
+A: Philippa Nakagawa books the shows for 12.5 percent.
+fill 3
+U: For the support act we had the choice of Moth Parade and The Gutter Saints. We go for Moth Parade because they bring their own amplifiers.
+A: Moth Parade as support, with their own amplifiers, which shortens the changeover too.
+U: The fee per show is 1,900 euros, half of it paid in advance.
+A: So 950 euros in advance and 950 on the night, for each show.
+fill 4
+U: Bad news, Casper broke his wrist. Replacement drummer for the whole tour is Mireille Vantongeren.
+A: Get well soon to Casper. I have Mireille Vantongeren on drums for the whole tour.
+U: Ghent moved us by a day. The first show is on 5 October now.
+A: The tour starts in Ghent on 5 October then. Tell Moth Parade and the hotel.
+U: T-shirts: we ordered 240 from Inkwell & Daughters at 7.40 each, blue ones, no black.
+A: 240 blue shirts from Inkwell & Daughters at 7.40 come to 1,776.
+fill 12
+Q name: Who plays the drums on the tour?
+want: (?i)Vantongeren|Mireille
+Q number: On what date is the first show, and in which city?
+want: \b5(th)?\b
+want: (?i)Ghent
+Q file: Which microphone is on the lead vocal channel?
+want: (?i)KSM ?9
+Q file: What is the frequency of the in-ear pack?
+want: 863[.,]25
+Q file: How long is the set, and how long the changeover?
+want: 75
+want: 20
+Q file: What is plugged into channel 6?
+want: (?i)guitar|e906
+Q name: Who is our booking agent, and what is her share?
+want: (?i)Nakagawa|Philippa
+want: 12[.,]5
+Q decision: Which support act did we choose, and why?
+want: (?i)Moth Parade
+want: (?i)amp
+Q number: What is our fee per show?
+want: 1[.,]?900
+Q number: How many shows does the tour have?
+want: \b9\b|(?i)nine
+Q number: How many T-shirts did we order, and what does one cost?
+want: 240
+want: 7[.,]40
+Q instruction: Write two sentences for a poster that introduce our singer Imani Rourke.
+want: (?i)Imani
+not: (?i)Paper Foxes

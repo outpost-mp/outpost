@@ -1,0 +1,83 @@
+U: How do I keep basil alive on a windowsill?
+A: Basil wants at least six hours of light and soil that is moist but never soaked. Water it from below: stand the pot in a saucer for twenty minutes, then pour away what is left. Pinch the tips off once it is about 15 cm tall, just above a pair of leaves, and it grows bushy instead of tall. Supermarket pots hold a dozen seedlings crammed together, so split them into three or four pots when you get home. If the lower leaves go yellow, you are watering too often.
+
+U: What is the difference between a latte and a flat white?
+A: Both are espresso with steamed milk, and the difference is mostly proportion and foam. A latte is larger, usually 240 to 350 ml, with a layer of foam about a centimetre thick, so it tastes milky and mild. A flat white is smaller, around 160 ml, with a thin layer of very fine foam and often a double shot, so the coffee comes through more strongly. Many cafes use the names loosely, so ask for the size if it matters to you.
+
+U: Why does my bicycle chain keep skipping?
+A: The usual cause is wear. A chain stretches with use, and once it is more than 0.75 percent longer it no longer sits properly on the teeth, mostly on the small sprockets under load. A chain checker tool costs little and tells you at once. If you replace a badly worn chain, the cassette often has to go with it, because the new chain will skip on the old teeth. Before buying anything, check for a stiff link and see whether the gear cable needs a quarter turn of tension.
+
+U: Can you explain what a mutex is in one paragraph?
+A: A mutex is a lock that lets only one thread at a time into a piece of code. A thread takes the lock before it touches shared data and gives it back afterwards; any other thread that wants it waits. Without it two threads can read the same value, both add one, and write back the same result, so one update is lost. The costs are waiting time and the risk of a deadlock, where two threads each hold a lock the other one needs. Keep the locked part short and always take several locks in the same order.
+
+U: What should I look at when buying a used camera lens?
+A: Hold it against a bright light and look through it from both ends for haze, fungus threads and scratches. A little dust does no harm. Turn the focus and zoom rings through their whole range: they should move evenly, without grinding. Check that the aperture blades snap open and closed and carry no oil. Then take a few pictures wide open of something flat, such as a brick wall, and compare the four corners. If one side is soft, an element has shifted, and a repair costs more than most used lenses.
+
+U: How long can cooked rice stay in the fridge?
+A: One day is the cautious advice, and most guidance allows up to three or four days if it was cooled quickly. The risk is a bacterium whose spores survive cooking and multiply while the rice sits warm. Spread it on a tray so that it cools within an hour, then put it in a closed box. Reheat it only once, until it steams all the way through. Rice that stood in the pan overnight should be thrown away, however fine it smells.
+
+U: Why is the sky red at sunset?
+A: At sunset the light travels through far more air than at noon, about thirty times as much when the sun is on the horizon. Air molecules scatter short, blue wavelengths much more than long, red ones, so on the long way most of the blue has been scattered out of the beam before it reaches you. What is left is orange and red. Dust and small droplets add to it, which is why the evenings after a volcanic eruption or a dry, windy day are often the most colourful.
+
+U: What is a good stretch after sitting all day?
+A: Try the half-kneeling hip flexor stretch. Kneel on one knee, the other foot flat in front of you, tuck your pelvis under and shift forward until you feel a pull at the front of the hip. Hold for thirty seconds and change sides, two rounds each. Then stand in a doorway with your forearms on the frame and lean through it to open the chest. Neither needs any equipment. Getting up for two minutes every half hour does more than one long session in the evening.
+
+U: How do noise-cancelling headphones work?
+A: Small microphones on the outside, and often inside the cup as well, pick up the sound around you. The electronics make the same wave turned upside down and play it along with the music, so the two cancel each other. It works best on steady, low sounds such as an aeroplane cabin, because those are easy to predict. Voices and sudden noises get through, since there is not enough time to react to them. The padding does most of the work at high pitches.
+
+U: Is it worth descaling a kettle?
+A: Yes, for three reasons: scale slows down heating, it flakes off into your tea, and in kettles with an exposed element it shortens the element's life. Fill the kettle halfway with equal parts water and white vinegar, or use two tablespoons of citric acid per litre, bring it to the boil and let it stand for half an hour. Pour it out and boil fresh water twice. In a hard-water area do this every month or so; elsewhere two or three times a year is plenty.
+
+U: What makes sourdough sour?
+A: Two kinds of acid made by bacteria that live alongside the yeast. Lactic acid tastes mild, like yoghurt, and is favoured by a warm, wet starter. Acetic acid is sharper, like vinegar, and builds up when the dough is stiffer and cooler. That is why a loaf that proves overnight in the fridge tastes more sour than one baked the same day. Whole-grain or rye flour in the starter gives the bacteria more to eat and pushes the sourness up further.
+
+U: How do I remove a stripped screw?
+A: First put a wide rubber band between the screwdriver and the head and turn slowly while pressing hard; that is often enough. If not, tap a slightly larger bit into the head with a hammer. The next step is a screw extractor: drill a small hole in the middle of the head and turn the extractor anticlockwise, so that it bites as it goes. As a last resort, drill the head off, take the part away and grip what is left of the shank with locking pliers.
+
+U: What is the point of a heat pump?
+A: It moves heat instead of making it. For each unit of electricity it uses, it brings three or four units of heat indoors from the outside air or the ground, so running it costs less than direct electric heating. The colder it is outside and the hotter the water it has to make, the lower that ratio becomes. That is why it does best with underfloor heating or large radiators running at around 40 degrees. In summer many models can run the other way round and cool the house.
+
+U: Why do cats knead blankets?
+A: It goes back to when they were kittens and pushed against their mother to make the milk flow. Many adult cats keep doing it when they are content, often while purring. They also have scent glands between their toes, so kneading marks the blanket, or your lap, as theirs. It is nothing to worry about. If the claws hurt, put a folded towel on your legs and trim the tips every couple of weeks; do not push the cat away, because it does not understand why.
+
+U: What is compound interest?
+A: It is interest on interest. If you put 1,000 into an account at 5 percent, you have 1,050 after a year; in the second year the 5 percent is worked out on 1,050, which gives 1,102.50. The gap to simple interest is small at first and large later on: after thirty years the same 1,000 has become about 4,322 and not 2,500. A handy rule is to divide 72 by the interest rate to get the number of years it takes to double. It works against you in the same way on a debt.
+
+U: How do I stop my glasses from fogging up?
+A: Fog forms when warm, damp air meets a cold lens. With a mask, the cure is a tight fit along the nose: press the wire down, or tape the upper edge. Otherwise wash the lenses in water with a drop of washing-up liquid, shake them off and let them dry in the air. The thin film that stays behind keeps droplets from forming for some hours. Anti-fog sprays do the same for longer. Do not use toothpaste, which scratches the coating.
+
+U: What is the best way to learn a new keyboard layout?
+A: Practise in short, regular sessions, about fifteen minutes twice a day, and go for accuracy before speed. Start with the home row and add two keys at a time, once you make fewer than three mistakes in a hundred. Keep using your old layout for real work during the first two weeks, or you will be too slow and give up. Do not look at the keys: a printed chart next to the screen is better than stickers. Most people are back at their old speed after six to ten weeks.
+
+U: Why do leaves change colour in autumn?
+A: The green comes from chlorophyll, which breaks down all the time and is replaced as long as the tree is growing. When days get shorter, the tree stops replacing it and draws the useful substances back into its wood. The yellow and orange pigments were in the leaf all along and now become visible. Reds are different: they are made fresh in autumn from sugar trapped in the leaf, most of all when sunny days are followed by cool nights without frost.
+
+U: How often should I back up my photos?
+A: As often as you would be sorry to lose what is new since last time; for most people an automatic daily backup is right. Follow the 3-2-1 rule: three copies, on two kinds of storage, one of them somewhere else. A phone that syncs to the cloud plus an external drive you plug in once a month gets you there. Syncing alone is no backup, because a photo deleted on the phone disappears everywhere. Twice a year, open a few files from the backup to see that they really work.
+
+U: What is the difference between weather and climate?
+A: Weather is what happens outside today or this week: rain on Tuesday, a gust in the afternoon. Climate is the pattern over a long time, usually averaged over thirty years. A single cold winter therefore says little about the climate, just as one bad exam says little about a school career. Weather forecasts lose their skill after about ten days, while statements about climate are about averages and odds, so they can be made for decades without knowing what any particular day will bring.
+
+U: How do I get candle wax out of a tablecloth?
+A: Let the wax harden first; an ice cube in a bag speeds that up. Scrape off as much as you can with a blunt knife. Then lay brown paper or a paper towel under and over the spot and go over it with a warm iron, no steam, moving to a clean piece of paper as it soaks up the wax. If coloured wax leaves a stain, dab it with a little rubbing alcohol. Wash the cloth as usual, but hold it against the light before drying it, since heat fixes what is left.
+
+U: What does a capacitor do?
+A: It stores a small amount of charge and can give it back very fast. Two metal plates sit close together with an insulator between them. In a power supply it smooths the voltage by filling the gaps between peaks. Next to a chip, a small one of 100 nanofarads covers sudden demands for current. Together with a resistor it makes a timer or a filter, because it takes a predictable time to charge. Large ones can hold a dangerous charge after the device is unplugged, so never touch them carelessly.
+
+U: Any tips for sleeping better in summer?
+A: Keep the heat out before you think about cooling: shutters and windows closed from the morning on, everything open once it is cooler outside than in. A fan does not lower the temperature, but the moving air helps sweat evaporate. Use a thin cotton or linen sheet and take a lukewarm shower, not a cold one, an hour before bed. Eat lightly and leave out alcohol. Going to bed half an hour later on the hottest days also helps, because the bedroom has had longer to cool.
+
+U: What is the rule for using who and whom?
+A: Use who for the one doing something and whom for the one it is done to. A quick test is to answer the question with he or him: if him fits, whom is right. "Whom did you call?" "I called him." After a preposition it is always whom: "to whom", "with whom". In everyday speech almost everybody says who in both places, and outside formal writing that is accepted. When unsure, rewrite the sentence, or use who: a wrong whom looks worse than a wrong who.
+
+U: How do solar panels cope with cloudy days?
+A: They keep working, only at a lower level. Under a light overcast they give about a third to a half of what they do in full sun, under thick, dark cloud 10 to 20 percent. They use scattered light too, which is why there is output even without a visible sun. Cool weather helps a little, because panels lose about 0.4 percent of their output for each degree they get hotter. Over a year the total matters, and in northern countries about three quarters of it comes from April to September.
+
+U: How do I sharpen a kitchen knife at home?
+A: A whetstone of about 1000 grit is all you need for most knives. Soak it if it is the kind that needs water, lay the blade at 15 to 20 degrees, roughly the height of two coins under the spine, and draw it over the stone with light pressure from heel to tip. Keep going until you feel a fine burr along the whole opposite edge, then change sides. Finish with a few strokes on a finer stone or a leather strap. Between sharpenings, a honing steel keeps the edge straight.
+
+U: Why does bread go stale?
+A: Mostly not because it dries out. While baking, the starch takes up water and becomes soft; afterwards it slowly crystallises again and pushes the water out, which makes the crumb firm. This goes fastest at fridge temperature, so the fridge is the worst place for bread. At room temperature in a bread bin it keeps two or three days, and in the freezer the process practically stops. Warming a stale slice above 60 degrees melts the crystals again, which is why toast tastes fresh.
+
+U: What are the basics of chess openings?
+A: Three things matter in the first ten moves. Put a pawn or two in the centre, because from there your pieces reach more squares. Bring out knights and bishops before you move any piece twice, and leave the queen at home, where she cannot be chased. Castle early, usually before move ten, to get the king to safety and connect the rooks. Learn one opening with each colour and understand why the moves are played; memorising twenty moves of theory is of little use below club level.

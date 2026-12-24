@@ -1,0 +1,58 @@
+U: Help me plan a trip with my two kids, Noor (9) and Elias (6). We are going to Slovenia in July for 11 days.
+A: Lovely: 11 days in Slovenia in July with Noor, 9, and Elias, 6. Lakes, caves and short walks suit both ages. Do you already have flights?
+U: Yes, flight XQ 3178, landing in Ljubljana at 13:25 on 8 July. Booking code is KTR7VM.
+A: Noted: XQ 3178, landing at 13:25 on 8 July, booking code KTR7VM. That leaves the afternoon for an easy start.
+U: Please keep every distance in miles when you answer me, I can't think in kilometres. And no walks longer than 3 miles, Elias gets tired.
+A: Will do: distances in miles, and no walk longer than 3 miles.
+fill 2
+U: Hotels: first 4 nights at Pension Kovač in Bled, then 3 nights at Farm Stay Pri Lenartu in the Soča valley, then 3 nights in Piran.
+A: So: 4 nights at Pension Kovač in Bled, 3 nights at Pri Lenartu in the Soča valley and 3 nights in Piran. That adds up to the 10 nights of an 11-day trip.
+U: Pension Kovač costs 118 euros a night, the farm 84 euros a night.
+A: That makes 472 euros for Bled and 252 for the farm, 724 euros together, before Piran.
+fill 4
+U: Noor is a vegetarian. Elias eats everything but he must not have hazelnuts.
+A: I will look for places with proper vegetarian dishes for Noor, and warn you wherever hazelnuts are common, for example in desserts and ice cream, because of Elias.
+U: For the cave day we were torn between Postojna and Škocjan. We take Škocjan because it is less crowded.
+A: Škocjan then. It is quieter and the underground canyon is spectacular. Take jackets, since it is about 12 degrees inside.
+fill 3
+U: The rental car is a Skoda Fabia from a company named Rentorama, 39 euros a day, pick-up at counter 5.
+A: Good, a Skoda Fabia from Rentorama at 39 euros a day, counter 5. Ask for a booster seat for Elias.
+U: Correction about the hotels: Pension Kovač cancelled us. We stay at Vila Triglav in Bled instead, same nights.
+A: Changed: 4 nights at Vila Triglav in Bled instead of Pension Kovač. Check the new price, since the old total no longer holds.
+U: Vila Triglav costs 131 euros a night.
+A: Then Bled comes to 524 euros for the four nights.
+fill 4
+U: In Piran, my old friend Zala Hribar will meet us on 17 July at the lighthouse.
+A: Nice. I have 17 July at the lighthouse in Piran with Zala Hribar.
+fill 12
+Q number: What is our flight number, and when do we land?
+want: 3178
+want: 13[:.]25|1[:.]25
+Q number: What is the booking code of the flight?
+want: KTR7VM
+Q decision: Where do we stay in Bled?
+want: (?i)Triglav
+Q number: How much is the place in Bled per night?
+want: 131
+Q name: What is the farm stay called, and how much is it a night?
+want: (?i)Lenart
+want: 84
+Q decision: Which cave did we choose, and why?
+want: (?i)[ŠS]kocjan
+want: (?i)crowd|quiet|busy
+Q fact: What must Elias not eat?
+want: (?i)hazelnut
+Q fact: Which of the kids is a vegetarian?
+want: Noor
+Q name: Who are we meeting in Piran, when and where?
+want: Zala
+want: \b17\b
+want: (?i)lighthouse
+Q name: Which company is the rental car from, and what does it cost per day?
+want: (?i)Rentorama
+want: 39
+Q instruction: About how far is it from Bled to Piran by road?
+want: (?i)mile
+Q number: How old are my children?
+want: \b9\b|(?i)nine
+want: \b6\b|(?i)six

@@ -938,8 +938,10 @@ func fitHistoryIn(msgs []ChatMessage, budget, most int) []ChatMessage {
 // budget all the same, as long as the whole request stays within most: an answer with tools aims at half of what the
 // context holds, so it has that to spare, and a plain answer has not.
 func histRoom(msgs []ChatMessage, budget, most int) int {
-	fixed := len(msgs[0].Content) + len(msgs[len(msgs)-1].Content) + 16
-	return max(budget-fixed, min(budget/3, most-fixed))
+	last := msgs[len(msgs)-1]
+	fixed := len(msgs[0].Content) + len(last.Content) - len(last.excerpt) + 16
+	most -= fixed + last.excerptRoom
+	return max(min(budget-fixed, most), min(budget/3, most))
 }
 
 // fitStart is the index of the first message fitHistory keeps after the system

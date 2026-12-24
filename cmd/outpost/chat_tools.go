@@ -152,7 +152,7 @@ func (s *webStats) seedFrom(m ChatMessage) {
 		s.carried = true
 		return
 	}
-	s.seedUserURLs(m.Content)
+	s.seedUserURLs(m.withoutExcerpt())
 	s.carried = s.carried || m.carried
 }
 

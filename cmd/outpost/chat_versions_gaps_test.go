@@ -402,10 +402,10 @@ func TestChatTitles(t *testing.T) {
 }
 
 func TestSummaryIsContinuedNotRepeated(t *testing.T) {
-	if s := summaryRequest("", []ChatMessage{{Role: "user", Content: " hi "}, {Role: "assistant", Content: "yo"}}, 9000); s != "Conversation to summarize:\nUser: hi\n\nAssistant: yo\n\n" {
+	if s := summaryRequest("", []ChatMessage{{Role: "user", Content: " hi "}, {Role: "assistant", Content: "yo"}}, 9000); s != "Messages to take notes of:\nUser: hi\n\nAssistant: yo\n\n"+notesAsk {
 		t.Errorf("first: %q", s)
 	}
-	if s := summaryRequest("notes", []ChatMessage{{Role: "user", Content: "hi"}}, 9000); s != "Summary so far:\nnotes\n\nMessages to add to it:\nUser: hi\n\n" {
+	if s := summaryRequest("notes", []ChatMessage{{Role: "user", Content: "hi"}}, 9000); s != "Notes so far:\nnotes\n\nMessages to add notes of:\nUser: hi\n\n"+notesAsk {
 		t.Errorf("next: %q", s)
 	}
 	g := newChatRig(t)
@@ -417,21 +417,22 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 			hist = append(hist, ChatMessage{Role: "user", Content: fmt.Sprintf("question %d. %s", i, strings.Repeat("q", 300))}, ChatMessage{Role: "assistant", Content: fmt.Sprintf("answer %d. %s", i, strings.Repeat("a", 300))})
 		}
 	}
-	reply := strings.Repeat("s", summaryMaxChars+50)
+	reply := "- The boat is called Nib.\n- none\n\n```\n- It is 7 m long."
 	f := func(InferenceSpec) string { return reply }
 	fakeInferHold.Store(&f)
 	t.Cleanup(func() { fakeInferHold.Store(nil) })
 	grow(0, 20)
+	const firstNotes = "- The boat is called Nib.\n- It is 7 m long."
 	out, note := c.withSummary(t.Context(), "long", "n", hist, 6000, 6000)
-	if note == "" || !strings.HasSuffix(out[0].Content, strings.Repeat("s", 9)+"…") {
-		t.Fatalf("%q", note)
+	if note == "" || !strings.HasSuffix(out[0].Content, notesHead+firstNotes) {
+		t.Fatalf("%q %q", note, out[0].Content)
 	}
 	d := onDisk(t, c, "long")
-	if len([]rune(d.Summary)) != summaryMaxChars+1 || d.SumCount == 0 || d.SumKey == "" {
-		t.Fatalf("saved: %d characters, %d messages", len(d.Summary), d.SumCount)
+	if d.Summary != firstNotes || d.SumCount == 0 || d.SumKey == "" {
+		t.Fatalf("saved: %q, %d messages", d.Summary, d.SumCount)
 	}
 	first := d.SumCount
-	reply = "second"
+	reply = "- It is 7 m long.\n- It is 8 m long now (not 7 m)."
 	g.asked()
 	grow(20, 30)
 	if _, note = c.withSummary(t.Context(), "long", "n", hist, 6000, 6000); note == "" {
@@ -442,13 +443,16 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 		t.Fatalf("%d calls", len(sent))
 	}
 	q := sent[0].Messages[1].Content
-	if !strings.HasPrefix(q, "Summary so far:\nsss") || strings.Contains(q, "question 0.") || !strings.Contains(q, fmt.Sprintf("question %d.", first/2)) || onDisk(t, c, "long").Summary != "second" {
-		t.Errorf("only the messages cut since then are added: %.200q", q)
+	if !strings.HasPrefix(q, "Notes so far:\n- The boat") || strings.Contains(q, "question 0.") || !strings.Contains(q, fmt.Sprintf("question %d.", first/2)) {
+		t.Errorf("only the messages cut since then are read: %.200q", q)
+	}
+	if got := onDisk(t, c, "long").Summary; got != firstNotes+"\n- It is 8 m long now (not 7 m)." {
+		t.Errorf("only the new line is added: %q", got)
 	}
 	// An earlier message was edited: the notes no longer hold, so all of it is read again.
 	hist[1].Content = "question 0. changed " + strings.Repeat("q", 300)
 	c.withSummary(t.Context(), "long", "n", hist, 6000, 6000)
-	if sent = g.asked(); len(sent) != 1 || !strings.HasPrefix(sent[0].Messages[1].Content, "Conversation to summarize:") {
+	if sent = g.asked(); len(sent) != 1 || !strings.HasPrefix(sent[0].Messages[1].Content, "Messages to take notes of:") {
 		t.Errorf("after an edit: %+v", sent)
 	}
 	// No summary to be had: the chat goes on as it was, and the old notes are not claimed.

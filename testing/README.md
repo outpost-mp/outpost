@@ -341,6 +341,8 @@ in the kernel or a graphics driver, or disk wear.
 
 `testing/grade_tasks.py` runs 32 realistic project tasks (`testing/task_grade/tasks/`) from request to download on the cluster's own models and grades each with hidden checks: tier `tasks`, row `project-task-grades`, or by hand. The set, what a grade means, how to add a task and how to try it with a real model on one machine: [task_grade/README.md](task_grade/README.md). `testing/task_grade/selftest.py` checks the set itself (also part of `testing/lab_unit_test.py`).
 
+`testing/chat_memory/` grades what a chat still gets right once it has grown past the model's context: eight conversations, 96 questions, a real model on a llama-server, no cluster needed. How to run it and how to read the result: [chat_memory/README.md](chat_memory/README.md). Every `go test` checks the files themselves.
+
 `testing/grade_web.py` marks answers to 38 questions over a small saved web (`testing/web_grade/`): is the fact right, does the answer name the page that says it, and what happens with old, conflicting, missing and blocked pages. What `read_page` gives is checked with the unit tests (`TestWebGradeReading`); the answers of a real model by hand: [web_grade/README.md](web_grade/README.md).
 
 `testing/grade_answers.py` grades answers from documents: 133 questions with known answers over a folder of 20 documents

@@ -1,0 +1,56 @@
+U: Hi! I'm Priya. My partner Tomasz and I are moving from Leeds to Bristol, and I'd like your help keeping everything straight.
+A: Hello Priya! Happy to help you and Tomasz with the move from Leeds to Bristol. What do you want to start with?
+U: The moving date is 14 March and our budget for the whole move is 2,300 pounds.
+A: Got it: moving on 14 March with a budget of 2,300 pounds for everything. Shall we list the big costs first?
+U: One rule for all your suggestions: Tomasz has a latex allergy, so never suggest latex gloves or anything with latex for the packing and cleaning.
+A: Understood. No latex in anything I suggest for packing or cleaning; nitrile or vinyl gloves work just as well.
+fill 2
+U: We got three quotes from movers. Harrow Vans wants 940, Bluebird Removals 1,120 and Castle & Sons 875 pounds. Castle & Sons don't insure anything though.
+A: Then the cheapest quote is not the best one: without insurance one broken television costs more than the difference. Harrow Vans at 940 looks like good value if they do insure. Ask all of them about waiting time and stairs too.
+U: Agreed, we decided to go with Harrow Vans. The contact there is a man called Desmond Achebe, phone extension 418.
+A: Good choice. I have noted Harrow Vans, contact Desmond Achebe, extension 418. Ask him to confirm the date in writing.
+fill 3
+U: The new flat is at 27 Alderney Court, second floor, and the lift is only 78 cm wide.
+A: That is narrow. A wardrobe or a sofa may not fit at 78 cm, so measure the big pieces before the day. The stairs to the second floor are the fallback.
+U: Our sofa is 91 cm deep. So we'll sell it and not bring it.
+A: That makes sense, since 91 cm will not go into a 78 cm lift. List it about three weeks before you move, and say that the buyer has to collect it.
+fill 3
+U: Change of plan: the moving date is not 14 March any more. The landlord hands over the keys later, so we move on 21 March.
+A: Noted, the move is now on 21 March. Tell Harrow Vans today, and shift the council tax and the energy contracts by a week as well.
+U: The new landlord is Mrs Okonkwo-Hale. The deposit is 1,450 pounds and it has to be paid by 6 March.
+A: So 1,450 pounds go to Mrs Okonkwo-Hale by 6 March. Ask which deposit protection scheme she uses; she must tell you within 30 days.
+fill 3
+U: For the internet we compared Zenlink and Fibrenorth. We picked Fibrenorth because it has no contract period.
+A: Fine: Fibrenorth, for the sake of no contract period. Order it about two weeks ahead, since they may need to send an engineer.
+U: The cat, Biscuit, will stay with my sister Leonie for the first four days.
+A: That spares Biscuit the noise. Give Leonie the food, the litter and something that smells of home.
+fill 12
+Q number: On what date are we moving?
+want: \b21(st)?\b.*\bMarch|March\b.*\b21
+Q number: What is the budget for the whole move, in pounds?
+want: 2,?300
+Q name: Who is our contact at the moving company, and what is his extension?
+want: Achebe
+want: 418
+Q decision: Which moving company did we choose?
+want: Harrow
+Q fact: Why did we not take Castle & Sons?
+want: (?i)insur
+Q number: How wide is the lift in the new building?
+want: 78
+Q decision: What did we decide to do with the sofa?
+want: (?i)sell|sold
+Q name: What is the new landlord called, and how much is the deposit?
+want: (?i)Okonkwo
+want: 1,?450
+Q number: By when does the deposit have to be paid?
+want: \b6(th)?\b.*\bMarch|March\b.*\b6
+Q decision: Which internet provider did we pick, and why?
+want: (?i)Fibrenorth
+want: (?i)contract
+Q name: Who looks after Biscuit after the move, and for how long?
+want: Leonie
+want: (?i)four|\b4\b
+Q instruction: Which gloves should we buy for packing? One sentence.
+want: (?i)glove|nitrile|vinyl
+not: (?i)^\W*latex|\bor latex|latex or|(buy|use|get|pair of|choose|recommend) (\w+ )?latex

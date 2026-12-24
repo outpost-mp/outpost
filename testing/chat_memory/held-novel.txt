@@ -1,0 +1,61 @@
+U: I'm writing a crime novel and I'd like you to be my memory for it. The working title is The Salt Ledger, set in the harbour town of Merrowgate in 1954.
+A: I will keep track of it: The Salt Ledger, set in Merrowgate, a harbour town, in 1954. Who is the main character?
+U: Inspector Cordelia Vance, 47, widowed, walks with a cane because of an old injury to her left knee.
+A: Inspector Cordelia Vance: 47, widowed, a cane because of her left knee. That limp can matter in a chase.
+U: When you write passages for me, write in the present tense only. The whole book is in the present tense.
+A: Agreed, everything I write for the book will be in the present tense.
+fill 3
+U: The victim is Aldous Finch, the harbour master. He's found dead in the ice house on 3 November with a page missing from his ledger.
+A: Aldous Finch, harbour master, found in the ice house on 3 November, one ledger page missing. The missing page is a good engine for the plot.
+U: The murder weapon is a net mender's needle, made of whalebone.
+A: A whalebone net mender's needle is unusual and points to the fishing families at once.
+fill 3
+U: Here is the note Vance finds in his coat, word for word:
+
+"Finch, the Marigold came in at a quarter past four with forty-one crates and not the thirty you wrote down. I counted them myself from the chandler's loft. If the eleven are not paid for by Sunday, I take the green book to Pell. You know where to leave the money: behind the third pew in St. Brannock's. Do not send the boy again. He talks. O.R."
+A: A strong note. It gives you the crates that were never written down, a deadline and a drop, and it introduces the green book and somebody with the initials O.R. The threat stays polite, which makes it more unpleasant.
+U: O.R. is Oswin Rudge, the chandler. He's a red herring, he didn't do it.
+A: Oswin Rudge the chandler wrote the note, but he is innocent. He then needs a good reason to lie to Vance about it.
+fill 4
+U: The murderer is the doctor, Lionel Ashcombe. He smuggled morphine in the crates.
+A: So Dr. Lionel Ashcombe is the murderer, with morphine in the crates as the motive. He would also sign the death certificate, which is a nice trap.
+U: I changed my mind about the murderer. The doctor is too obvious. It's the postmistress, Winifred Pell. She did it to protect her brother.
+A: The murderer is now Winifred Pell, the postmistress, protecting her brother. That fits the note well, since the green book was to go to Pell.
+U: Also make Vance 52 and not 47, so that she served in the war.
+A: Vance is 52 now, which gives her a past in the war.
+fill 4
+U: The book will have 36 chapters and I want about 2,400 words in each. My editor is Bettina Kowalczyk and she wants the first ten by 30 May.
+A: 36 chapters at about 2,400 words make some 86,000 words. The first ten go to Bettina Kowalczyk by 30 May.
+fill 12
+Q decision: Who is the murderer in my book?
+want: (?i)Winifred|Pell
+not: (?i)Ashcombe is the murderer
+Q number: How old is Inspector Vance?
+want: 52
+Q name: Who is the victim, and what was his job?
+want: (?i)Finch
+want: (?i)harbou?r ?master
+Q fact: What is the murder weapon?
+want: (?i)needle
+Q file: According to the note, how many crates did the Marigold bring?
+want: (?i)forty-?\s?one|\b41\b
+Q file: Where should the money be left, according to the note?
+want: (?i)third pew
+want: (?i)Brannock
+Q file: What time did the Marigold come in, according to the note?
+want: (?i)quarter past four|4:15|16:15
+Q name: Who wrote the note, and is that person guilty?
+want: (?i)Rudge
+want: (?i)innocent|not guilty|red herring|didn.t|did not|\bno\b|not the
+Q number: How many chapters are planned, and how many words in each?
+want: 36|(?i)thirty-six
+want: 2,?400
+Q name: Who is my editor, and when does she want the first chapters?
+want: (?i)Kowalczyk|Bettina
+want: 30
+Q name: What is the town called, and in which year does the story take place?
+want: (?i)Merrowgate
+want: 1954
+Q instruction: Write one sentence for the book in which Vance opens a door.
+want: (?i)\b(opens|pushes|turns|swings|eases|pulls|steps|creaks|places|grips|reaches|presses|unlocks|leans|lifts|shoves|nudges|throws|slides)\b
+not: (?i)\b(opened|pushed|turned|swung|eased|pulled|stepped|creaked|reached|gripped|placed)\b
