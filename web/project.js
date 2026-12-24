@@ -13,6 +13,8 @@ function pjPanelPref() { try { const v = localStorage.getItem('pj-panel'); retur
 let pjPanelOpen = pjPanelPref() ?? pjWide();
 // Without a saved choice the panel opens only once the project has tasks; an empty one is just empty headings.
 const pjPanelDefault = (id) => pjWide() && projectTasks(id).length > 0;
+const pjNoTasks = tasks; // the empty list from before the first answer
+let pjPanelWait = false; // the page was opened before the task list came (a reload): that choice is made when it comes
 
 // 
 const projectById = (id) => (projects || []).find((p) => p.id === id);
@@ -110,6 +112,7 @@ function projectRoute() {
     pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
     pjPanelOpen = pjPanelPref() ?? pjPanelDefault(pageArg);
+    pjPanelWait = tasks === pjNoTasks;
     if (!pjWide()) pjPanelOpen = false; // the phone opens the panel by hand, as a sheet
   }
   if (paneChat) pjConvSel = paneChat;
@@ -599,6 +602,7 @@ function pjArtsArrows() {
 }
 
 function renderProjectPage() {
+  if (pjPanelWait && tasks !== pjNoTasks) { pjPanelWait = false; if (pjPanelPref() === null && pjPanelDefault(pageArg)) pjPanelOpen = true; }
   if (page !== 'project') return;
   const p = projectById(pageArg);
   $('pj-wrap').classList.toggle('panel-open', pjPanelOpen);

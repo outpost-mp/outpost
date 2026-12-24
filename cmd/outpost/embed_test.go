@@ -169,7 +169,7 @@ func TestEmbeddingsEndpoint(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(*batches) != 3 { // the two good calls and the base64 one
+	if len(*batches) != 4 { // the two good calls, the base64 one and the one whose dimensions turned out too many
 		t.Errorf("node saw %d batches: %v", len(*batches), *batches)
 	}
 

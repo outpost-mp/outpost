@@ -3,7 +3,9 @@
 #
 #   sh testing/run_all.sh          same as "fast"
 #   sh testing/run_all.sh fast     gofmt check, go vet, unit tests, JavaScript syntax check, cross-build of all five platforms
-#   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
+#   sh testing/run_all.sh test     only the unit tests, cmd/outpost's in several processes at once (testing/split_test.sh)
+#   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo); RACE_PART=1/2, 2/2 or rest runs
+#                                  one part of them, as CI does on three machines
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
 #   sh testing/run_all.sh perf     the controller under 10 to 1,000 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
 #   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
@@ -19,6 +21,27 @@ cd "$ROOT"
 
 step() { printf '\n== %s\n' "$*"; }
 
+# gotest [-race] [part]: every Go test. cmd/outpost has most of them and goes through split_test.sh, several processes
+# at once; the other packages run the usual way. With a part, 1/2 is every other test of cmd/outpost, 2/2 the ones
+# between, and "rest" the other packages.
+gotest() {
+	flag=""
+	if [ "${1:-}" = -race ]; then flag=-race; shift; export CGO_ENABLED=1; fi
+	part=${1:-}
+	others=$(go list ./...) || return 1
+	others=$(printf '%s\n' "$others" | grep -v '/cmd/outpost$')
+	bad=0
+	if [ "$part" != rest ]; then
+		SPLIT_SHARD=${part:-1/1} sh testing/split_test.sh $flag ./cmd/outpost || bad=1
+	fi
+	case "$part" in
+	"" | rest)
+		# shellcheck disable=SC2086 # a list of packages
+		go test $flag -timeout 15m $others || bad=1 ;;
+	esac
+	return "$bad"
+}
+
 fast() {
 	step "gofmt"
 	unformatted=$(gofmt -l cmd internal transfer ./*.go)
@@ -32,7 +55,7 @@ fast() {
 	go vet -tags perf ./cmd/outpost # keeps the many-nodes perf test compiling
 	GOOS=windows go vet ./... # keeps the Windows code and the tests compiling for Windows
 	step "go test"
-	go test -timeout 15m ./... # the default of 10 minutes is close to what the controller package needs in CI
+	gotest
 	if [ "${GITHUB_ACTIONS:-}" = true ]; then # changes a kernel setting, so only on a throwaway machine
 		step "attack tests of the sealed space (testing/sealed.sh)"
 		sh testing/sealed.sh
@@ -90,9 +113,8 @@ fuzz() {
 }
 
 race() {
-	step "go test -race"
-	# The default 10 minutes is no longer enough for cmd/outpost with the race detector on a CI runner.
-	CGO_ENABLED=1 go test -race -timeout 25m ./...
+	step "go test -race ${RACE_PART:-}"
+	gotest -race "${RACE_PART:-}"
 }
 
 e2e() {
@@ -113,6 +135,7 @@ e2e() {
 	if [ "${E2E_FULL:-}" = 1 ]; then
 		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py newuser.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py toolscript.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py tightfit.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py webfixes.py webfixes2.py webfixes3.py nodebulk.py nodesscale.py nodesettings.py manyperf.py yearsdata.py safariphone.py languages.py notifyact.py callcapture.py launch.py routedecide.py secondcopy.py manyusers.py worklimits.py"
 		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py errorwords.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py labbench.py"
+		scripts="$scripts clientlibs.py"
 		scripts="$scripts flow.py soak.py chaos.py crash.py damage.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
@@ -156,11 +179,12 @@ e2e() {
 
 case "${1:-fast}" in
 fast) fast ;;
+test) step "go test"; gotest ;;
 race) race ;;
 e2e) e2e ;;
 perf) perf ;;
 fuzz) fuzz ;;
 all) fast; race; e2e ;;
-*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|fuzz|all]" >&2; exit 2 ;;
+*) echo "usage: sh testing/run_all.sh [fast|test|race|e2e|perf|fuzz|all]" >&2; exit 2 ;;
 esac
 step "done: ${1:-fast} passed"
