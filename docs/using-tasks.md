@@ -383,6 +383,10 @@ again. *Try again* on a failed task does the same for a task that stopped mid-ru
 to pending and run again, finished ones are kept. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
 cap. Design-variant (mockup) plans cannot be edited.
 
+**When the planner's node drops out.** If the model server of a planner on your nodes crashes, or its node
+drops out while it plans, Outpost waits up to 10 minutes for it to come back with its model and asks it
+again, up to twice. This does not count as a wrong answer.
+
 **When the planner cannot make a plan.** If a local planner's answer is still not a usable plan after its
 retries, the task no longer just fails. The plan card says "The planner could not make a usable plan. Run it
 as a single agent task instead?" with one button, **Run as one agent task**: one agent with the tools above
