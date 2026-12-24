@@ -78,7 +78,9 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		h = r.RemoteAddr
 	}
-	return forwardedClient(h, r.Header.Get("X-Forwarded-For"))
+	// All of them: some proxies (HAProxy) add a line of their own instead of adding to the client's, and reading
+	// only the first line would take the client's word for its address.
+	return forwardedClient(h, strings.Join(r.Header.Values("X-Forwarded-For"), ","))
 }
 
 // sweepAuthLocked drops expired sessions and old failed-sign-in records; must hold c.mu. They are otherwise only

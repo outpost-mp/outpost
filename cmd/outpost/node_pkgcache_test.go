@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -448,4 +449,34 @@ func TestCacheReacquiredWhileRetiring(t *testing.T) {
 	rel2()
 	n.closeCacheScope("task_r")
 	waitGone(t, d2)
+}
+
+// A zip of a few KB can unpack to many GB; the check stops at the size the go command allows.
+func TestHashZipStopsAtTheSizeLimit(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.zip")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	block := make([]byte, 1<<20)
+	for i := range 3 { // each under the limit, together over it
+		w, _ := z.Create(fmt.Sprint("f", i))
+		for range maxPackage >> 20 / 2 {
+			w.Write(block)
+		}
+	}
+	z.Close()
+	f.Close()
+	if _, err := hashZip(p); !errors.Is(err, errPackageTooBig) {
+		t.Fatalf("a zip that unpacks to %d MB: %v", 3*(maxPackage>>20/2), err)
+	}
+	small := filepath.Join(t.TempDir(), "go.mod")
+	os.WriteFile(small, []byte("0123456789"), 0o644)
+	if _, err := readPlainFile(small, 9); !errors.Is(err, errPackageTooBig) {
+		t.Errorf("a file over its limit: %v", err)
+	}
+	if b, err := readPlainFile(small, 10); err != nil || len(b) != 10 {
+		t.Errorf("a file at its limit: %d bytes, %v", len(b), err)
+	}
 }

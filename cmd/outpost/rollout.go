@@ -97,6 +97,7 @@ type canaryInfo struct {
 	id       string
 	name     string
 	platform string
+	sum      string // SHA-256 of the build it tests; the other nodes of its system get that one or none
 	hadModel bool
 	exec     bool
 }
@@ -165,7 +166,8 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 				lastErr = errors.New("there is no newer release for this node's system")
 				continue
 			}
-			if err := c.startNodeUpdate(id); err != nil {
+			info.sum = rel.SHA256
+			if err := c.startNodeUpdateTo(id, info.sum); err != nil {
 				lastErr = err
 				continue // busy or refused by the preflight: not a sign the build is bad, so try the next node
 			}
@@ -231,6 +233,15 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 	c.mu.Unlock()
 	go c.runRollout(infos, versions, rest)
 	return infos[0].id, nil
+}
+
+func (c *Controller) nodePlatform(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.nodes[id]; n != nil && n.Hello != nil {
+		return platformKey(n.Hello.OS, n.Hello.Arch)
+	}
+	return ""
 }
 
 func (c *Controller) setRollout(state, text string) {
@@ -301,9 +312,13 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 	}
 	who := strings.Join(names, ", ")
 	c.setRollout("rolling", fmt.Sprintf("%s passed; updating the other %d node(s)", who, len(rest)))
+	tested := map[string]string{}
+	for _, in := range infos {
+		tested[in.platform] = in.sum
+	}
 	var skipped []string
 	for _, id := range rest {
-		if err := c.startNodeUpdate(id); err != nil {
+		if err := c.startNodeUpdateTo(id, tested[c.nodePlatform(id)]); err != nil {
 			skipped = append(skipped, c.nodeLabel(id)+" ("+err.Error()+")")
 		}
 	}

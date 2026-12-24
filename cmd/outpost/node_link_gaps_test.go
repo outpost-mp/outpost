@@ -348,6 +348,27 @@ func TestReconnectReformsPools(t *testing.T) {
 	if got := stale(pool, loaded, "k2"); got != "n1" {
 		t.Errorf("a helper came back: %q", got)
 	}
+	// A helper that ran on while only the controller was away still serves the pool.
+	run := helloNow()
+	run.RunID = "r1"
+	had := func(id string, seen bool) func(c *Controller) {
+		return func(c *Controller) {
+			pool(c)
+			c.nodes["n2"].Hello = &Hello{RunID: id}
+			if seen {
+				c.lastSeen["n2"] = time.Now()
+			}
+		}
+	}
+	if got := stale(had("r1", false), run, "k2"); got != "" {
+		t.Errorf("the controller restarted, the helper did not: %q", got)
+	}
+	if got := stale(had("r0", false), run, "k2"); got != "n1" {
+		t.Errorf("the helper restarted while the controller was away: %q", got)
+	}
+	if got := stale(had("r1", true), run, "k2"); got != "n1" {
+		t.Errorf("the helper itself was away: %q", got)
+	}
 	if got := stale(func(c *Controller) { c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "m"} }, helloNow(), "k1"); got != "" {
 		t.Errorf("a node without a pool: %q", got)
 	}
