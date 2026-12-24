@@ -47,6 +47,7 @@ type NodeRec struct {
 	YieldGPU    *bool         `json:"yield_gpu,omitempty"`     // unload the model while another program uses the GPU (gpu_yield.go); nil = on (yieldOn)
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
+	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
 	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).
 	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`

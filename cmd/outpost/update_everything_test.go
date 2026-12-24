@@ -256,3 +256,26 @@ func TestAutoInstallLeavesControllerWhenFirstNodeFails(t *testing.T) {
 		t.Fatalf("the controller was updated (%d) although the first node failed", *restarts)
 	}
 }
+
+// A build that arrives while the nodes update was tested on none of them, so the controller must not take it either.
+func TestUpdateEverythingKeepsToTheTestedBuild(t *testing.T) {
+	c, restarts := everythingRig(t)
+	p := thisPlatform()
+	c.releases[p].SHA256 = "tested"
+	if _, _, _, err := c.startEverything(); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.rollout.tested[p] = "tested" // also where the nodes' system is not the controller's
+	c.releases[p] = &Release{Platform: p, Version: "9.9.10", SHA256: "newer"}
+	for _, n := range c.nodes {
+		n.Hello.AgentVersion = "9.9.9"
+	}
+	c.mu.Unlock()
+	if e := waitEverything(t, c); e.State != "failed" || !strings.Contains(e.Text, "replaced the tested one") {
+		t.Errorf("%s: %s", e.State, e.Text)
+	}
+	if *restarts != 0 {
+		t.Error("the controller restarted into a build that no node tested")
+	}
+}

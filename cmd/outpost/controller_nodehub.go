@@ -147,6 +147,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.recordNodeEvent(n.ID, "renamed", "Host name changed from "+from+" to "+to, "")
 		}
 	}
+	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
+	_, seenBefore := c.lastSeen[n.ID]
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	delete(c.restarts, n.ID)
@@ -166,9 +168,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
-	if main := c.lendingToLocked(n.ID); main != "" {
+	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun || c.nodes[main].PoolDue) {
 		// A helper came back: the main node's llama-server lost its connection
-		// to it and must be started again (the pool keeper does that).
+		// to it and must be started again (the pool keeper does that). Not when it
+		// is the controller that was away and the helper's program ran on: the two
+		// nodes are connected to each other directly, and loading a large pooled
+		// model again after every controller restart takes many minutes.
 		c.poolStale[main] = time.Now()
 	}
 	// Only on the switch to "done": its time marks when the update finished

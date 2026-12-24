@@ -275,7 +275,9 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		out.Close()
 		return err
 	}
-	if err := out.Sync(); err != nil { // an empty program with the newest version's name would be started after a power cut
+	// On disk before the caller renames it into place: after a power cut a program that was renamed but not
+	// written is an empty file under the right name, and the service cannot start from it.
+	if err := out.Sync(); err != nil {
 		out.Close()
 		return err
 	}
