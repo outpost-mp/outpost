@@ -160,8 +160,25 @@ func ciJobLog(ctx context.Context, repo, token string, id int64) string {
 	if resp.StatusCode != 200 {
 		return ""
 	}
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return strings.ReplaceAll(string(b), token, "***")
+	return strings.ReplaceAll(string(tailOf(resp.Body, ciLogTail)), token, "***")
+}
+
+const ciLogTail = 1 << 20 // of a failing job's log
+
+// tailOf reads all of r and returns its last n bytes: a long log says at its end what failed.
+func tailOf(r io.Reader, n int) []byte {
+	var out []byte
+	buf := make([]byte, 64<<10)
+	for {
+		k, err := r.Read(buf)
+		out = append(out, buf[:k]...)
+		if len(out) > 2*n {
+			out = append(out[:0], out[len(out)-n:]...)
+		}
+		if err != nil {
+			return out[max(0, len(out)-n):]
+		}
+	}
 }
 
 // ciOutput joins the failures into the text a fix round reads, newest-relevant end of each kept.

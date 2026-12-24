@@ -76,11 +76,9 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 			t.logf("warn", "%s: review skipped, no second node was free.", spec.ID)
 			return
 		}
-		select {
-		case <-ctx.Done():
+		c.awaitTurn(ctx, spot, woke, time.Second)
+		if ctx.Err() != nil {
 			return
-		case <-woke:
-		case <-time.After(time.Second):
 		}
 	}
 	defer c.releaseNode(reviewer)

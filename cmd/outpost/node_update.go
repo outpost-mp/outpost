@@ -64,7 +64,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 	err := n.fetchFileWatched("/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
 		_ = n.send("node.update_status", UpdateStatus{Version: u.Version, State: "downloading", BytesDone: d, BytesTotal: u.Bytes})
-	}, nil)
+	}, nil, fetchGiveUp)
 	if err != nil {
 		os.Remove(tmp)
 		fail("download: %v", err)

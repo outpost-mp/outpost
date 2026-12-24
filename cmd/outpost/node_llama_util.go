@@ -86,10 +86,10 @@ func (n *Node) autoload() {
 // missingLibRe matches the dynamic loader's message for a missing library.
 var missingLibRe = regexp.MustCompile(`error while loading shared libraries: ([^:\s]+)`)
 
-// aptPackage names the Debian/Ubuntu package for libraries llama.cpp needs.
+// aptPackage names the Debian/Ubuntu package for libraries llama.cpp and Node.js need.
 var aptPackage = map[string]string{
 	"libgomp.so.1": "libgomp1", "libvulkan.so.1": "libvulkan1", "libssl.so.3": "libssl3",
-	"libcrypto.so.3": "libssl3", "libstdc++.so.6": "libstdc++6", "libgcc_s.so.1": "libgcc-s1",
+	"libcrypto.so.3": "libssl3", "libstdc++.so.6": "libstdc++6", "libgcc_s.so.1": "libgcc-s1", "libatomic.so.1": "libatomic1",
 }
 
 // glibcTooOldMarker starts the message for a build that needs a newer glibc

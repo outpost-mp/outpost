@@ -80,13 +80,14 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 	case ct == "" || strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "xml"):
 		text := string(body)
 		name := base
+		page := false
 		if strings.Contains(ct, "html") || (ct == "" && strings.Contains(text[:min(len(text), 512)], "<html")) {
 			if m := reTitle.FindStringSubmatch(text); m != nil {
 				if t := strings.TrimSpace(reSpace.ReplaceAllString(html.UnescapeString(m[1]), " ")); t != "" {
 					name = t
 				}
 			}
-			text = htmlToText(text)
+			text, page = htmlToText(text), true
 		}
 		if name == "" {
 			name = final.Hostname()
@@ -100,7 +101,8 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 		if r := []rune(name); len(r) > 60 {
 			name = string(r[:60])
 		}
-		if docKind(name) == "" && !isTextFile(name) {
+		// A page about report.pdf holds text, whatever its title or address ends with.
+		if docKind(name) == "" && !isTextFile(name) || page && docKind(name) != "" {
 			name = strings.TrimSpace(name) + ".txt"
 		}
 		return name, []byte(strings.TrimSpace(text)), nil

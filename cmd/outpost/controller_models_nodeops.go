@@ -145,11 +145,14 @@ var errDownloadPaused = errors.New("the download was paused")
 
 func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target string, timeout time.Duration, okStates ...string) error {
 	deadline := time.Now().Add(timeout)
+	c.mu.Lock()
+	watch := c.watchOpLocked(nodeID, op, target)
+	c.mu.Unlock()
 	for time.Now().Before(deadline) {
 		woke := c.opWake.wait() // before the look below, so a report that lands in between still wakes us
 		c.mu.Lock()
 		st := c.opResultLocked(nodeID, op, target)
-		online := c.conns[nodeID] != nil
+		gone := c.goneLocked(watch, time.Now())
 		c.mu.Unlock()
 		if st != nil {
 			if st.State == "failed" {
@@ -164,8 +167,8 @@ func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target str
 				}
 			}
 		}
-		if !online {
-			return errors.New("node went offline")
+		if gone != nil {
+			return gone
 		}
 		select {
 		case <-ctx.Done():
@@ -334,6 +337,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		case gpuN < 2:
 			writeJSON(w, 400, map[string]string{"error": "this node has fewer than two GPUs, so there is nothing to split across"})
 			return
+		case c.tooOld(id, sinceSplitMode):
+			writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that cannot do a tensor split: update it on the Nodes page first, or choose layers"})
+			return
 		}
 	}
 	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
@@ -419,7 +425,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		return errors.New("the node is not connected, or the model is no longer in the library")
 	}
 	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
-		return c.loadVLLMPipeline(ctx, id, nc, m, ml)
+		return c.loadVLLMPipeline(ctx, id, m, ml)
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()
@@ -465,7 +471,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		ml.RPC, ml.RPCPeers = endpoints, peers
 	}
 	// 2. model files (and the draft model's, for speculative decoding)
-	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
+	if err := c.ensureModelOnNode(ctx, id, m); err != nil {
 		return err
 	}
 	if ml.Draft != "" {
@@ -475,7 +481,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		if dm == nil || dm.Status != "ready" {
 			return fmt.Errorf("the draft model %s is not ready in the library: check its download on the Models page, or load without it", ml.Draft)
 		}
-		if err := c.ensureModelOnNode(ctx, id, nc, dm); err != nil {
+		if err := c.ensureModelOnNode(ctx, id, dm); err != nil {
 			return fmt.Errorf("draft model: %w", err)
 		}
 	}
@@ -483,6 +489,10 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the copy may have outlasted a connection
+		return err
+	}
+	ml = c.loadForNode(id, ml)
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err != nil {
 		return err
@@ -492,7 +502,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		go c.proveTrial(id) // when this node is trying a newer llama.cpp build, one short call proves it
 	}
 	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && strings.Contains(loadErr.Error(), "llama-server exited") {
-		if c.rollBackRuntime(ctx, id, nc, ml, fresh, loadErr) {
+		if c.rollBackRuntime(ctx, id, ml, fresh, loadErr) {
 			return nil
 		}
 	}
@@ -503,7 +513,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 // for this load: the node goes back to the build it had, the new one is not tried again there
 // for an hour, and the load is repeated once. When that fails too, the model (not the build)
 // is the likely cause, so the node returns to the new build and the first error stands.
-func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeConn, ml ModelLoad, f *freshBuild, loadErr error) bool {
+func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoad, f *freshBuild, loadErr error) bool {
 	label := c.nodeLabel(id)
 	log.Printf("%s: %s did not load on llama.cpp %s (%v); going back to %s", label, ml.Name, f.build, loadErr, f.prev)
 	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
@@ -514,6 +524,10 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 	}
 	c.takeFreshBuild(id) // going back is not a fresh build
 	if ctx.Err() != nil {
+		return false
+	}
+	nc, err := c.nodeConnSoon(ctx, id)
+	if err != nil {
 		return false
 	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
@@ -536,7 +550,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 // ensureModelOnNode gets a library model's files onto the node: from another
 // node first (checked against the controller's hash), else from Hugging Face
 // or the controller.
-func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeConn, m *ModelRec) error {
+func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelRec) error {
 	// 2. model files: from another node first, checked against the controller's hash
 	if !c.nodeHasModel(id, m.Name) {
 		if err := c.copyFromPeers(ctx, id, m); err != nil && ctx.Err() == nil {
@@ -553,6 +567,10 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 			files[i] = ModelFetchFile{ModelFile: f, URL: hfURLAt(base, m.Repo, m.HFFiles[i])}
 		}
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		nc, err := c.nodeConnSoon(ctx, id)
+		if err != nil {
 			return err
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
@@ -572,6 +590,10 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		c.mu.Unlock()
 		if off {
 			return fmt.Errorf("%s is kept in the network folder %s, which is not responding; check that the share is mounted on the controller", m.Name, c.shareName(share))
+		}
+		nc, err := c.nodeConnSoon(ctx, id)
+		if err != nil {
+			return err
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
@@ -664,10 +686,13 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePauseNodeDownload stops the model download a node is doing for a load: the setup on the controller
-// ends and the node keeps the partial files. Loading the model again (Resume) continues from them. A node
-// on an older version ignores the stop and finishes the download.
+// ends and the node keeps the partial files. Loading the model again (Resume) continues from them.
 func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if c.tooOld(id, sinceFetchStop) { // it would ignore the stop and finish the download
+		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that cannot pause a download: let it finish, or update the node on the Nodes page first"})
+		return
+	}
 	c.mu.Lock()
 	op := c.nodeOps[id]
 	var target string

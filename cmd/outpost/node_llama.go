@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log"
 	"math"
@@ -91,11 +92,13 @@ func (n *Node) controllerClient(timeout time.Duration) *http.Client {
 // fetchFile downloads path from the controller into dst, resuming a partial
 // dst+".part" and verifying size and SHA-256. progress is called periodically.
 func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64)) error {
-	return n.fetchFileWatched(urlPath, dst, wantSHA, wantBytes, progress, watchRoom(dst))
+	return n.fetchFileWatched(urlPath, dst, wantSHA, wantBytes, progress, watchRoom(dst), fetchGiveUp)
 }
 
 // fetchFileWatched is fetchFile with a choice of room: nil for a job's inputs and for Outpost's own updates, which may use what is kept free for them.
-func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch) error {
+// giveUp is how long it may get nothing at all.
+func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch, giveUp time.Duration) error {
+	defer n.oneCopy("file " + dst)() // two writers would mix their bytes in the .part
 	part := dst + ".part"
 	h := sha256.New()
 	var have int64
@@ -118,30 +121,81 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		h.Reset()
 		have = 0
 	}
+	// A cut in the network does not end a download: it goes on where it stopped, until nothing has arrived for
+	// giveUp. The .part stays for the next try even then.
+	done := have
+	last := time.Now()
+	for try, moved := 1, time.Now(); ; try++ {
+		before := done
+		var again bool
+		var err error
+		done, again, err = n.fetchRest(urlPath, part, h, done, func(d int64) {
+			if progress != nil && time.Since(last) > 2*time.Second {
+				progress(d)
+				last = time.Now()
+			}
+		}, room)
+		if err == nil {
+			break
+		}
+		if done > before {
+			try, moved = 1, time.Now()
+		}
+		if !again || time.Since(moved) > giveUp {
+			return err
+		}
+		if try == 1 {
+			log.Printf("download %s stopped at %s, trying again: %v", filepath.Base(dst), humanBytes(done), explainErr(err))
+		}
+		time.Sleep(min(time.Duration(try)*time.Second, 10*time.Second))
+	}
+	if wantBytes > 0 && done != wantBytes {
+		return fmt.Errorf("the copy is incomplete (%d of %d bytes): try again", done, wantBytes)
+	}
+	if wantSHA != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
+		os.Remove(part)
+		return errors.New("the copy is damaged (its SHA-256 differs) and was not kept: try again")
+	}
+	if st, err := os.Stat(part); err != nil || st.Size() != done { // the hash is of what arrived, not of what is on the disk
+		os.Remove(part)
+		return errors.New("the copy was disturbed by another program and was not kept: try again")
+	}
+	return renameSynced(part, dst)
+}
+
+// fetchGiveUp is how long a download from the controller may get nothing at all before it fails. A connection that
+// is silent for fetchSilent is replaced by a new one.
+var fetchGiveUp, fetchSilent = 5 * time.Minute, 45 * time.Second
+
+// fetchRest appends what is missing after the first have bytes to part (hashed in h) and returns how many bytes part has
+// then. again says that the link was the trouble, so that asking again can help.
+func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress func(done int64), room *roomWatch) (done int64, again bool, err error) {
 	// If the controller goes silent without closing the connection (powered off,
 	// a dropped network path), no read would ever return. Drop the request after
-	// downloadStallTimeout without data; the .part stays for the next try.
+	// fetchSilent without data.
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	stall := time.AfterFunc(downloadStallTimeout, func() { cancel(errDownloadStalled) })
+	stall := time.AfterFunc(fetchSilent, func() { cancel(errDownloadStalled) })
 	defer stall.Stop()
 	why := func(err error) error {
 		if context.Cause(ctx) == errDownloadStalled {
-			return fmt.Errorf("the controller sent nothing for %s, connection dropped", downloadStallTimeout)
+			return fmt.Errorf("the controller sent nothing for %s, connection dropped", fetchSilent)
 		}
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(n.cfg.Controller, "/")+urlPath, nil)
 	if err != nil {
-		return err
+		return have, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+n.cfg.NodeKey)
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := n.controllerClient(0).Do(req)
+	client := n.controllerClient(0)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
-		return why(err)
+		return have, !strings.Contains(err.Error(), "fingerprint mismatch"), why(err)
 	}
 	defer resp.Body.Close()
 	switch {
@@ -152,7 +206,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 			have = 0
 		}
 	default:
-		return fmt.Errorf("the controller answered %s", resp.Status)
+		return have, resp.StatusCode >= 502 && resp.StatusCode <= 504, fmt.Errorf("the controller answered %s", resp.Status)
 	}
 	flags := os.O_CREATE | os.O_WRONLY
 	if have > 0 && resp.StatusCode == http.StatusPartialContent {
@@ -162,49 +216,37 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 	}
 	f, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
-		return err
+		return have, false, err
 	}
-	done := have
-	last := time.Now()
+	done = have
 	buf := make([]byte, 1<<20)
 	for {
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
-			stall.Reset(downloadStallTimeout)
+			stall.Reset(fetchSilent)
 			if err := room.check(); err != nil {
 				f.Close()
-				return err
+				return done, false, err
 			}
 			if _, werr := f.Write(buf[:k]); werr != nil {
 				f.Close()
-				return werr
+				return done, false, werr
 			}
 			h.Write(buf[:k])
 			done += int64(k)
-			if progress != nil && time.Since(last) > 2*time.Second {
-				progress(done)
-				last = time.Now()
-			}
+			progress(done)
 		}
 		if rerr == io.EOF {
 			break
 		}
 		if rerr != nil {
-			f.Close()
-			return why(rerr) // keep .part for resume
+			if cerr := f.Close(); cerr != nil {
+				return done, false, cerr
+			}
+			return done, true, why(rerr) // keep .part for resume
 		}
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if wantBytes > 0 && done != wantBytes {
-		return fmt.Errorf("the copy is incomplete (%d of %d bytes): try again", done, wantBytes)
-	}
-	if wantSHA != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
-		os.Remove(part)
-		return errors.New("the copy is damaged (its SHA-256 differs) and was not kept: try again")
-	}
-	return renameSynced(part, dst)
+	return done, false, f.Close()
 }
 
 // ---------- llama-server supervision ----------
@@ -984,6 +1026,9 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
+	if h := cutHelper(l.fwds); h != "" {
+		lastErr = fmt.Sprintf("the connection to %s, which lends this model memory, was lost, and llama-server stops then (%v)", h, err)
+	}
 	l.lastErr = lastErr
 	l.mu.Unlock()
 	l.n.kvAfterStop(kv)
@@ -1289,6 +1334,11 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 				return dog.err()
 			}
 			return nil
+		},
+		cut: func() string {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return cutHelper(l.fwds)
 		}}, emit, prog, tool)
 }
 
@@ -1327,6 +1377,17 @@ type chatStreamOpts struct {
 	start       time.Time       // when the request was sent
 	alive       func()          // called for every line the server sends (the hung-model watchdog); may be nil
 	hung        func() *ErrInfo // non-nil once the watchdog gave up on the server; may be nil
+	cut         func() string   // the pooled node whose connection was just lost, or ""; may be nil
+}
+
+// stopped says why an answer stopped halfway: errModelStopped, and the pooled node that went away if one did.
+func (o chatStreamOpts) stopped() string {
+	if o.cut != nil {
+		if h := o.cut(); h != "" {
+			return errModelStopped + ", because the connection to " + h + ", which lends it memory, was lost"
+		}
+	}
+	return errModelStopped
 }
 
 // readChatStream reads a streamed /v1/chat/completions answer (server-sent events) into an
@@ -1409,7 +1470,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			if serverGoingAway(chunk.Error.Message) {
 				// llama-server being stopped mid-answer (unload, restart) says so
 				// in the stream: the server is gone, so another node may answer.
-				return nil, errf("inference_unavailable", true, "%s (%s)", errModelStopped, chunk.Error.Message)
+				return nil, errf("inference_unavailable", true, "%s (%s)", o.stopped(), chunk.Error.Message)
 			}
 			// The model's own refusal (context full, bad request): not a node
 			// problem, so it is not retried elsewhere; the error carries its words.
@@ -1505,7 +1566,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	} else if err != nil && ctx.Err() == nil {
 		// The model server went away mid-answer (crashed, or was killed for
 		// memory). A node problem, so a chat or task tries another node.
-		return nil, errf("inference_unavailable", true, "%s (%v)", errModelStopped, err)
+		return nil, errf("inference_unavailable", true, "%s (%v)", o.stopped(), err)
 	}
 	if outer.Err() != nil || ctx.Err() != nil {
 		return nil, nil
@@ -1514,7 +1575,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		// The stream just ended: no [DONE] and no finish reason. A server
 		// that closes the connection when it dies looks like this, and keeping
 		// the text would save half an answer as if it were whole.
-		return nil, errf("inference_unavailable", true, "%s", errModelStopped)
+		return nil, errf("inference_unavailable", true, "%s", o.stopped())
 	}
 	out.Text = text.String()
 	out.Reasoning = think.String()

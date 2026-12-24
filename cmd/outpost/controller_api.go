@@ -152,6 +152,7 @@ type nodeView struct {
 	OffHours    bool          `json:"off_hours,omitempty"`   // outside its working hours now (hours.go)
 	CanWake     bool          `json:"can_wake,omitempty"`    // offline with a known MAC (wol.go)
 	Waking      bool          `json:"waking,omitempty"`      // asleep, a wake packet is out and it has not connected yet (sleep.go)
+	VersionGap  *versionGap   `json:"version_gap,omitempty"` // on another version than the controller (node_behind.go)
 	Update      *UpdateStatus `json:"update,omitempty"`
 	Health      string        `json:"health,omitempty"` // amber or red when unreliable this week (node_health.go)
 	HealthNote  string        `json:"health_note,omitempty"`
@@ -256,6 +257,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		if rel := c.updateCandidateLocked(n); rel != nil {
 			v.UpdateTo = rel.Version
 		}
+		v.VersionGap = c.versionGapLocked(n)
 		v.Update = c.updates[id]
 		if l := lenders[id]; l != "" {
 			v.LendingTo = displayName(c.nodes[l])
@@ -594,6 +596,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(c.lastHB, id)
 	delete(c.why, id)
+	delete(c.mail, id)
 	delete(c.decideRan, id)
 	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored

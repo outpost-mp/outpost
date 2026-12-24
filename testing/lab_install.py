@@ -18,6 +18,10 @@ original node back:
      the service runs, the firewall rule and Defender exclusion are back, and testing/windows/check-windows.ps1
      -NoPrompts passes on the fresh install; after 4b it runs with -PlantedFolder, which also checks that the
      planted program, rule and ownership are gone, tests the folder lock as that same account, and removes it
+  6b. removes the fresh install and installs per user: a throwaway standard account runs the same release with
+     `install node --no-service` (check-windows.ps1 -PerUserInstall), the node must run and connect as that account,
+     a second standard account must be kept out of its folder, and Quit and a new start must work. The tray icon
+     itself is not tested: the runner has no desktop. OUTPOST_LAB_INSTALL_PERUSER=0 skips this
   7. always, even after a failure: uninstalls the fresh node, deletes the fresh folder, moves the kept folder
      back, runs the kept outpost.exe `install node` (no join code: it reuses node.json), checks the original
      node comes back online with the same version, model files and settings, and deletes the fresh node's
@@ -131,6 +135,55 @@ def plant(lab, root):
     return False
 
 
+def per_user(lab, root, exe, rel):
+    """Installs again, per user (--no-service), as a throwaway standard account. Leaves no Outpost behind."""
+    public = root + "-lab-installer"  # every account may read it; the original folder is locked
+    known, code, got = None, None, False
+    try:
+        shutil.rmtree(public, ignore_errors=True)
+        os.makedirs(public)
+        shutil.copy2(exe, os.path.join(public, "outpost.exe"))  # the release the one-paste command installed
+        if not uninstall(lab, exe, "fresh install"):
+            return
+        stop_programs(root)
+        shutil.rmtree(root)
+        known = {n.get("id") for n in nodes(lab)}
+        status, tok = lab.call("POST", "/api/tokens", {})
+        join = (tok or {}).get("token") if status == 200 else None
+        if not join:
+            lab.fail(f"per-user install: POST /api/tokens returned {status} without a join code")
+            return
+        os.environ["OUTPOST_LAB_JOIN"] = join  # not on the command line, which lands in logs
+        got = True
+        code, out = check_script("-PerUserInstall", "-InstallerExe", os.path.join(public, "outpost.exe"))
+        print(out.replace(join, "<join code>"), flush=True)
+        if code == 0:
+            lab.say("ok", "per-user install (--no-service) passed")
+        else:
+            lab.fail("per-user install (--no-service) failed (see above)")
+    except OSError as e:
+        lab.fail(f"per-user install: {e}")
+    finally:
+        os.environ.pop("OUTPOST_LAB_JOIN", None)
+        if got:
+            check_script("-RemoveProbeAccount", timeout=120)  # for a check that was cut off
+            host = os.environ.get("COMPUTERNAME", "").lower()
+            mine = [n for n in nodes(lab) if n.get("id") not in known
+                    and ((n.get("hello") or {}).get("hostname") or n.get("name") or "").lower().startswith(host)]
+            if code == 0 and not mine:
+                lab.fail("per-user install: the controller lists no new node from this PC")
+            for n in mine:
+                v = (n.get("hello") or {}).get("agent_version")
+                if v == rel:
+                    lab.say("ok", f"the controller saw the per-user node {n['id']} on {v}")
+                else:
+                    lab.fail(f"the controller saw the per-user node {n['id']} on {v}, expected {rel}")
+                status, res = lab.call("DELETE", f"/api/nodes/{n['id']}")
+                if status != 200:
+                    lab.fail(f"could not remove the per-user node {n['id']} ({status}: {res}); remove it on the Nodes page")
+        shutil.rmtree(public, ignore_errors=True)
+
+
 def nodes(lab):
     code, st = lab.call("GET", "/api/state")
     return (st.get("nodes") or []) if code == 200 and isinstance(st, dict) else []
@@ -160,6 +213,9 @@ def uninstall(lab, exe, what):
         lab.fail(f"{what}: firewall rule '{FIREWALL_RULE}' still there after uninstall")
     else:
         lab.say("ok", f"{what}: uninstall removed the firewall rule")
+    lnk = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", r"Microsoft\Windows\Start Menu\Programs\Outpost.lnk")
+    if os.path.exists(lnk):
+        lab.fail(f"{what}: the Start menu entry is still there after uninstall")
     return st == "missing"
 
 
@@ -276,6 +332,12 @@ def run_stage(lab):
             lab.fail(f"{what} failed on the fresh install (see above)")
         else:
             lab.say("ok", f"{what} passed on the fresh install")
+        # 6b. the other kind of install, for one person without administrator rights
+        if os.environ.get("OUTPOST_LAB_INSTALL_PERUSER", "1").strip() != "0":
+            if fresh_id:
+                per_user(lab, root, exe, rel)
+            else:
+                lab.fail("per-user install not tested: the one-paste install did not work")
     finally:
         if planted:  # the check removes the account; this is for a run that stopped before it
             code, out = check_script("-RemoveProbeAccount", timeout=120)

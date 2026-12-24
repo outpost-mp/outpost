@@ -265,11 +265,18 @@ func (t *Task) retire() {
 	if t.cancel != nil {
 		t.cancel()
 	}
-	done := t.done
 	t.mu.Unlock()
 	if t.dir != "" {
 		forgetUnsaved(t.dir)
 	}
+	t.waitStopped()
+}
+
+// waitStopped waits, up to retireWait, for the task's goroutine to end.
+func (t *Task) waitStopped() {
+	t.mu.Lock()
+	done := t.done
+	t.mu.Unlock()
 	if done != nil {
 		select {
 		case <-done:

@@ -126,9 +126,9 @@ func TestDownloadResumableFinishesCompletePart(t *testing.T) {
 // A node download from a controller that goes silent must give up and keep the
 // partial file, instead of holding the model, runtime or update step for ever.
 func TestNodeFetchFileGivesUpOnSilentController(t *testing.T) {
-	old := downloadStallTimeout
-	downloadStallTimeout = 300 * time.Millisecond
-	defer func() { downloadStallTimeout = old }()
+	old := fetchSilent
+	fetchSilent = 300 * time.Millisecond
+	defer func() { fetchSilent = old }()
 
 	data := bytes.Repeat([]byte("outpost "), 4096)
 	half := len(data) / 2

@@ -160,6 +160,7 @@ async function pjArtUpload(pid, files) {
   const fd = new FormData();
   let total = 0;
   for (const f of files) { fd.append('files', f, f.webkitRelativePath || f.name); total += f.size; }
+  if (total > 4 * 1024 ** 3) { toast(`That is ${bytes(total)}, and one upload holds at most 4 GB. Send the files in parts.`, 8000); return; }
   toast(`Uploading ${files.length} file${files.length === 1 ? '' : 's'} (${bytes(total)})…`, 60000);
   try {
     const r = await send(`/api/projects/${encodeURIComponent(pid)}/artifacts`, { method: 'POST', body: fd });

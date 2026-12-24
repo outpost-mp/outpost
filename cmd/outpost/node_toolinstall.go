@@ -186,6 +186,57 @@ func installChromeLibsLocal(stage string) error {
 	return os.WriteFile(filepath.Join(stage, "bin", "chrome"), []byte(chromeWrapper()), 0o755)
 }
 
+// nodeWrapper is the script that starts Node.js with the libraries of supplyNodeLibs. What Node.js starts itself
+// (process.execPath) is libexec/node, which inherits the library path; only a program that gives its child an
+// environment of its own has to start "node" from PATH instead.
+const nodeWrapper = "#!/bin/sh\nd=\"$(dirname \"$(readlink -f \"$0\")\")/..\"\nLD_LIBRARY_PATH=\"$d/syslib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" exec \"$d/libexec/node\" \"$@\"\n"
+
+// supplyNodeLibs gives an unpacked Node.js the libraries that this machine lacks and Outpost carries. All
+// stays inside the tool's folder. It reports whether Node.js has everything it needs now.
+func supplyNodeLibs(stage string) bool {
+	bin, dir, real := filepath.Join(stage, "bin"), filepath.Join(stage, "syslib"), filepath.Join(stage, "libexec")
+	libs := missingLibs(filepath.Join(bin, "node"))
+	if len(libs) == 0 {
+		return false
+	}
+	for _, l := range libs {
+		if bundledLibs[l] == nil {
+			return false
+		}
+	}
+	err := errors.Join(os.MkdirAll(dir, 0o755), os.MkdirAll(real, 0o755))
+	for _, l := range libs {
+		if err == nil {
+			err = writeGunzip(filepath.Join(dir, l), bundledLibs[l])
+		}
+	}
+	if err == nil {
+		err = os.Rename(filepath.Join(bin, "node"), filepath.Join(real, "node"))
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(bin, "node"), []byte(nodeWrapper), 0o755)
+	}
+	if err != nil {
+		log.Printf("the libraries Node.js needs were not supplied: %v", explainErr(err))
+		return false
+	}
+	log.Printf("supplied %s for Node.js from the Outpost binary", strings.Join(libs, ", "))
+	return true
+}
+
+// missingLibsText says which libraries a tool lacks, and the command that installs them where that is known.
+func missingLibsText(name string, libs []string) string {
+	msg := fmt.Sprintf("%s cannot start on this node: missing %s", name, strings.Join(libs, ", "))
+	var pkgs []string
+	for _, l := range libs {
+		if aptPackage[l] == "" {
+			return msg + ". Install them with the system's package manager, then install " + name + " again"
+		}
+		pkgs = append(pkgs, aptPackage[l])
+	}
+	return msg + ". On Debian and Ubuntu run: sudo apt-get install " + strings.Join(pkgs, " ") + ", then install " + name + " again"
+}
+
 func toolSpecFor(name string) toolSpec {
 	for _, s := range toolSpecs {
 		if s.name == name {
@@ -357,8 +408,19 @@ func (n *Node) installTool(ti ToolInstall) {
 			ver, ok = toolVersion(test, toolSpecFor(ti.Tool))
 		}
 	}
+	if !ok && ti.Tool == "node" {
+		if supplied := supplyNodeLibs(stage); supplied {
+			ver, ok = toolVersion(test, toolSpecFor(ti.Tool))
+		}
+	}
 	if !ok {
-		if libs := missingLibs(test); len(libs) > 0 {
+		libs := missingLibs(test)
+		if len(libs) > 0 && ti.Tool != "chromium" {
+			os.RemoveAll(stage)
+			fail("", "%s", missingLibsText(name, libs))
+			return
+		}
+		if len(libs) > 0 {
 			fail("libs", "%s is unpacked but cannot start: missing %s. Outpost could not fetch them itself; all of them can be installed at once with: sudo apt-get install %s",
 				name, strings.Join(libs, ", "), strings.Join(resolveChromePkgs(), " "))
 			return // the unpacked copy stays for the retry

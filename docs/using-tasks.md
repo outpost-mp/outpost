@@ -329,7 +329,7 @@ continues with whatever it changed. Investigations a plan would run side by side
   `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
   to the task's log with the reason. By default the command still runs. In **Project settings → Agent commands**
   you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
-  the task thread with **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
+  the task thread, with the whole command, **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
   A scheduled run nobody is watching skips such commands instead of waiting.
 - **Turn it off** in Settings → Tasks (**Agent mode for fixes**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
@@ -522,7 +522,7 @@ press Shift+F10 / the menu key on a focused one. It has **Pin** / **Unpin**, **R
 project), **Instructions…** (the instructions box and any suggested rules), **Settings…** (the name, the task defaults
 and git), **Share…**, **Open in new tab**, **New task in this project**, **Duplicate** (a new project named "… (copy)" with the same files, git history, settings and instructions; tasks, the conversation, suggested rules and the pin are not copied, pushing and pull requests start off, and it is refused while a task is working in the project; for a project with a git repository a dialog first warns that the copy would share the repository and its branch, and offers **Keep the repository attached** or **Disconnect the copy**, which makes it a plain folder with the same files but no git history or git settings), **Copy link**, **Download
 files (.zip)**, **Clear project chat…** and **Delete…** (Del). Delete asks whether you are sure you want to delete
-the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet) and the project's searchable files stay as an ordinary Artifacts folder named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
+the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet; if a folder cannot be moved, nothing is deleted and the project stays as it was) and the project's searchable files stay as an ordinary Artifacts folder named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
 something in them is waiting on you; the pin is stored on the controller, so it shows on every device.
 
 - **Auto planners.** *Auto (local)* only ever uses a ready node's model. *Auto (local + API)* tries a ready node,

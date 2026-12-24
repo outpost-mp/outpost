@@ -247,7 +247,7 @@ func (t *Task) handoffText(patchFiles int) string {
 	if t.TestOutput != "" && t.TestStatus != "passed" {
 		out := t.TestOutput
 		if len(out) > 12000 {
-			out = "…\n" + out[len(out)-12000:]
+			out = "…\n" + strings.ToValidUTF8(out[len(out)-12000:], "") // not half a character
 		}
 		fmt.Fprintf(&b, "## Last test output\n\n```\n%s\n```\n\n", strings.TrimRight(out, "\n"))
 	}

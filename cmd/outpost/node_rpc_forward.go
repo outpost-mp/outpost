@@ -7,11 +7,14 @@ package main
 // the helper's RPC server except through its token check.
 
 import (
+	"cmp"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/transfer"
@@ -21,6 +24,18 @@ type rpcForward struct {
 	ln   net.Listener
 	peer RPCPeer
 	once sync.Once
+	cut  atomic.Int64 // unix nanoseconds when the helper's end was lost while llama-server still used it
+}
+
+// cutHelper names the helper whose connection was lost just now, "" for none. llama.cpp ends the whole server then,
+// and says so only with an assertion and a stack trace.
+func cutHelper(fwds []*rpcForward) string {
+	for _, f := range fwds {
+		if at := f.cut.Load(); at != 0 && time.Since(time.Unix(0, at)) < 30*time.Second {
+			return cmp.Or(f.peer.Name, f.peer.Addr)
+		}
+	}
+	return ""
 }
 
 // startRPCForwards listens on a free loopback port per helper and returns the forwarders and
@@ -58,19 +73,48 @@ func (f *rpcForward) serve() {
 	}
 }
 
+// writeFailed tells which side of a copy ended it.
+func writeFailed(err error) bool {
+	for err != nil { // io.Copy puts a "readfrom" or "writeto" around the error that says it
+		if op, ok := err.(*net.OpError); ok && op.Op == "write" {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
 func (f *rpcForward) pipe(in net.Conn) {
 	defer in.Close()
 	out, err := transfer.DialStream(f.peer.Addr, f.peer.Fingerprint, f.peer.Token, 10*time.Second)
 	if err != nil {
 		log.Printf("pooling: cannot reach the helper at %s over TLS: %v", f.peer.Addr, explainErr(err))
+		f.cut.Store(time.Now().UnixNano())
 		return
 	}
 	defer out.Close()
 	if tc, ok := in.(*net.TCPConn); ok {
 		tc.SetNoDelay(true)
 	}
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(out, in); done <- struct{}{} }()
-	go func() { io.Copy(in, out); done <- struct{}{} }()
-	<-done
+	done := make(chan error, 2)
+	go func() {
+		_, err := io.Copy(out, in)
+		if !writeFailed(err) {
+			err = nil // llama-server closed its end
+		}
+		done <- err
+	}()
+	go func() {
+		_, err := io.Copy(in, out)
+		if err == nil {
+			err = io.EOF
+		} else if writeFailed(err) {
+			err = nil // llama-server closed its end
+		}
+		done <- err
+	}()
+	if err := <-done; err != nil {
+		log.Printf("pooling: lost the connection to the helper at %s: %v", f.peer.Addr, explainErr(err))
+		f.cut.Store(time.Now().UnixNano()) // before llama-server sees its end close and stops
+	}
 }

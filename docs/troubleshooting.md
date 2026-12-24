@@ -148,6 +148,12 @@ prompts in RAM so it can pick them up again; Outpost limits that to a sixteenth 
 `--cache-ram` and a size in MiB (0 turns it off) to the model's extra arguments. If the RAM is still nearly full,
 use a smaller model or context length.
 
+**A node on a slow or shaky connection (Wi-Fi, a VPN, another building).**
+Outpost puts up with a lot: seconds of delay, a third of the packets lost, or a line as slow as an old modem only make it
+slower. When the connection breaks for less than a minute, the node goes on with its work and hands in the results
+once it is back; copies and updates go on where they stopped. After a minute it stops its commands. A pool is the
+exception: it needs a wired connection ([Pooling](cluster.md#pooling-memory-experimental-off-by-default)).
+
 ## A node keeps dropping out or misbehaves
 
 Open the node on the Nodes page and read **History**: it is kept on the controller, so it is there while the node is
@@ -162,6 +168,7 @@ offline. Under the time it happened you see:
 | **back after ...: Outpost restarted there** | Outpost stopped and its service started it again. The node log says why; with an *out of memory* entry beside it, the system stopped it |
 | **back after ...: Outpost kept running there** | The network between them, or a machine that froze or slept for a while. The line below it says how the node saw the break |
 | **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host. The model server is the first to go, so the node itself stays online; load a smaller model, or this one with a smaller context ([what fits on which machine](install.md#how-small-a-machine-can-be)) |
+| **... the connection to X, which lends this model memory, was lost** | The link between two pooled nodes broke, or the helper stopped. The model is loaded again by itself |
 | **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest |
 
 **Several restarts within a few minutes, early in the morning, on Ubuntu or Debian:** the system's automatic package
@@ -315,7 +322,8 @@ for downloads, uploads and model copies to finish. **Restart now** cuts them off
 **A node's update failed or was rolled back.** One node of each system updates first; if it does not come back or
 fails its check it returns to its previous version and the others are left alone. A node that cannot connect for 10
 minutes after an update rolls itself back, and the reason shows in **Details**. Read that node's log, then try the next
-release; automatic install skips the failed one.
+release; automatic install skips the failed one. If the reason says the version **could not be started on this machine**, a
+Windows node found its program blocked or damaged: check the antivirus history on that PC, then update the node again.
 
 **A new version misbehaves.** **Details → Roll back** puts the controller or a node on its previous version.
 

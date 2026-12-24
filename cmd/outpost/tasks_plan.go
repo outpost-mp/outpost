@@ -189,6 +189,13 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			lastErr = &parseError{fmt.Errorf("not valid JSON (%v)", err)}
 			continue
 		}
+		if where := planInCommand(p); where != "" {
+			if attempt < 2 {
+				lastErr = fmt.Errorf("%s has other fields of the plan in it; it must be one shell command, and each field belongs in the JSON object itself", where)
+				continue
+			}
+			t.logf("warn", "The planner wrote other parts of the plan into %s; they were cut off, so check what the plan deletes and tests.", where)
+		}
 		p.Assumptions = cleanAssumptions(p.Assumptions)
 		dropWrapUps(p)
 		mergeSharedFiles(p)
@@ -813,6 +820,28 @@ func singleAgentPlan(t *Task, why error) *Plan {
 		Note:     "The planner could not make a usable plan (" + firstLine(why.Error(), 160) + "). Run the request as a single agent task instead?",
 		Subtasks: []PlanSubtask{{ID: "t1", Title: "Do the whole request", Kind: "investigate", Edits: true, Difficulty: "hard", Files: []string{}, DependsOn: []string{}, Instructions: req}},
 	}
+}
+
+// planFieldRe finds a line that starts with the name of a plan field, as in "preview_page: ”".
+var planFieldRe = regexp.MustCompile(`(?m)^[ \t"'{,-]*(title|summary|language|setup_command|test_command|build_command|artifacts|preview_page|preview_command|preview_url|note|assumptions|delete|rename|subtasks|depends_on)["']?[ \t]*:([ \t]|$)`)
+
+// planInCommand cuts off the rest of a plan that a model wrote into one of the plan's commands, which could then never
+// pass, and names the last field it did that for ("" when there is none).
+func planInCommand(p *Plan) string {
+	where := ""
+	for _, f := range []struct {
+		name string
+		cmd  *string
+	}{{"setup_command", &p.SetupCommand}, {"test_command", &p.TestCommand}, {"build_command", &p.BuildCommand}, {"preview_command", &p.PreviewCommand}} {
+		first, rest, more := strings.Cut(*f.cmd, "\n")
+		if !more {
+			continue
+		}
+		if at := planFieldRe.FindStringIndex(rest); at != nil {
+			*f.cmd, where = strings.TrimSpace(first+"\n"+rest[:at[0]]), f.name
+		}
+	}
+	return where
 }
 
 // roundRequestText is what the person asked in the current round, in their

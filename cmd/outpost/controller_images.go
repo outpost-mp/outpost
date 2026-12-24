@@ -430,6 +430,9 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 		if err != nil {
 			return fmt.Errorf("looking up %s: %w", d.Label, err)
 		}
+		if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the install before this may have outlasted a connection
+			return err
+		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "downloading", BytesTotal: totalFetch(fetch)})
 		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Base: c.modelBase(), Token: c.hfTokenFor(c.modelBase()), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
 			return err
@@ -893,10 +896,8 @@ func (c *Controller) pruneGens() {
 			if total <= limit {
 				break
 			}
-			if !del[r.ID] {
-				del[r.ID] = true
-				total -= dirBytes(filepath.Join(c.genDir(), r.ID))
-			}
+			del[r.ID] = true // those past the age limit are the oldest, so they are counted off first
+			total -= dirBytes(filepath.Join(c.genDir(), r.ID))
 		}
 	}
 	for id := range del {

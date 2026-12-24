@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -515,9 +516,18 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if req.Target == "instructions" && rulesChat != nil {
+		// A project's instructions are everyone's: the same access as editing them on the project page.
+		if p := c.getProject(rulesChat.ProjectID); rulesChat.ProjectID != "" && p != nil && accessRank[c.projectAccess(c.me(r).ID, p)] < accessRank[shareEdit] {
+			writeJSON(w, 403, map[string]string{"error": "you can use this project but not change its instructions: ask its owner for Can edit, or save the rule to memory instead"})
+			return
+		}
 		where, err := c.addRuleToInstructions(rulesChat, req.Text)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			code := 500
+			if errors.Is(err, errInstructionsFull) {
+				code = 400
+			}
+			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
 		}
 		clearCard()

@@ -32,10 +32,14 @@ func (c *Controller) warmTarget(pref, last string) string {
 		hb := c.lastHB[id]
 		return c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.IdleUnloaded && !hb.GPUYielding && (model == "" || hb.LoadedModel == model)
 	}
-	if last != "" && pref != chatPlanner && pref != chatResearch && slices.Contains(ids, last) && cold(last) && (pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref)) {
-		return last
-	}
 	model := ""
+	if last != "" && slices.Contains(ids, last) && cold(last) {
+		// Its cached start of this chat is worth more than another warm node, unless a model was picked that it does not hold.
+		want, picked := strings.CutPrefix(pref, chatModelPref)
+		if pref == "" || pref == "auto" || picked && c.lastHB[last].LoadedModel == want {
+			return last
+		}
+	}
 	switch {
 	case pref == chatPlanner || pref == chatResearch:
 		return ""

@@ -71,12 +71,15 @@ type sealedCommand struct {
 	Writable  []string
 }
 
-// sealedAddrs gives each listed name its own address inside. 127.0.0.0/8 is local to the space.
+// sealedAddrs gives each listed name its own address inside, 11.11.0.x. The space has no way out, so these reach
+// only its own listeners. They look like public addresses because many programs refuse to fetch from a name
+// that has a loopback or private one; that check is made on the real address, by internal/gate.
 func sealedAddrs(exits []SealedExit) (map[string]netip.Addr, error) {
 	if len(exits) > 64 {
 		return nil, errors.New("too many sites")
 	}
 	m := map[string]netip.Addr{}
+	next := netip.AddrFrom4([4]byte{11, 11, 0, 0})
 	for _, e := range exits {
 		switch {
 		case e.Port == 0:
@@ -89,7 +92,10 @@ func sealedAddrs(exits []SealedExit) (map[string]netip.Addr, error) {
 			return nil, fmt.Errorf("%q cannot be a site", e.Name)
 		default:
 			if _, ok := m[e.Name]; !ok {
-				m[e.Name] = netip.AddrFrom4([4]byte{127, 1, 0, byte(len(m) + 1)})
+				for next = next.Next(); slices.ContainsFunc(exits, func(o SealedExit) bool { return o.Addr == next }); {
+					next = next.Next()
+				}
+				m[e.Name] = next
 			}
 		}
 	}
@@ -337,7 +343,8 @@ func openSockets(l *sealedLayout) error {
 		a := e.Addr
 		if e.Name != "" {
 			a = addrs[e.Name]
-		} else if !added[a] {
+		}
+		if !added[a] {
 			if err := addLoopback(a, len(added)+1); err != nil {
 				return fmt.Errorf("%s: %w", a, err)
 			}
@@ -392,8 +399,8 @@ func receiveSockets(f *os.File, n int, until time.Time) (files []*os.File, err e
 	return files, nil
 }
 
-// addLoopback gives the space's loopback interface a listed address, so that a program that connects to
-// the address itself reaches its listener.
+// addLoopback gives the space's loopback interface the address of a site, so that a program that connects to
+// it reaches its listener.
 func addLoopback(a netip.Addr, n int) error {
 	if a.Is4() {
 		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)

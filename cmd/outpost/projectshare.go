@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -162,10 +163,10 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.mu.Lock()
-	found := false
+	old, found := "", false
 	for i := range p.Members {
 		if p.Members[i].UserID == uid {
-			p.Members[i].Role, found = req.Role, true
+			old, p.Members[i].Role, found = p.Members[i].Role, req.Role, true
 		}
 	}
 	if !found {
@@ -173,6 +174,15 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
+		p.mu.Lock() // it was not saved, so it does not count now either
+		if i := slices.IndexFunc(p.Members, func(m ProjectMember) bool { return m.UserID == uid }); i >= 0 {
+			if found {
+				p.Members[i].Role = old
+			} else {
+				p.Members = slices.Delete(slices.Clone(p.Members), i, i+1)
+			}
+		}
+		p.mu.Unlock()
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

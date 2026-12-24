@@ -289,13 +289,20 @@ function showApp() {
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
 // is the fallback when the stream does not work (a buffering proxy, an old controller).
-let stateES = null, stateFails = 0, statePushed = 0;
+let stateES = null, stateFails = 0, statePushed = 0, stateHeard = 0;
 function startStateStream() {
   if (stateES || stateTimer) return;
   if (!window.EventSource) { stateTimer = setInterval(refresh, 2000); return; }
+  stateOpen();
+  // A stream that opened but stays silent (buffered by a proxy) also falls back.
+  setTimeout(() => { if (stateES && !statePushed) { stateES.close(); stateES = null; if (!stateTimer) stateTimer = setInterval(refresh, 2000); } }, 8000);
+}
+function stateOpen() {
+  stateHeard = Date.now();
   stateES = new EventSource('/api/state/events');
+  stateES.addEventListener('ping', () => { stateHeard = Date.now(); });
   stateES.addEventListener('state', (e) => {
-    stateFails = 0; statePushed = Date.now();
+    stateFails = 0; statePushed = stateHeard = Date.now(); stateSilent = 0; $('offline-banner').classList.add('hidden');
     let d; try { d = JSON.parse(e.data); } catch (x) { return; }
     applyPushed(d);
   });
@@ -304,9 +311,15 @@ function startStateStream() {
     stateES.close(); stateES = null;
     if (!stateTimer) stateTimer = setInterval(refresh, 2000);
   };
-  // A stream that opened but stays silent (buffered by a proxy) also falls back.
-  setTimeout(() => { if (stateES && !statePushed) { stateES.close(); stateES = null; if (!stateTimer) stateTimer = setInterval(refresh, 2000); } }, 8000);
 }
+// A cut network ends nothing: the stream only goes quiet, for many minutes. It says something at least every 20 s, so
+// after 30 s a new one is opened, and again until one answers; the page says that what it shows is old.
+let stateSilent = 0; // streams opened in vain
+setInterval(() => {
+  if (!stateES || !statePushed || Date.now() - stateHeard < 30000) return;
+  if (stateSilent++) $('offline-banner').classList.remove('hidden');
+  stateES.close(); stateOpen(); stateHeard += Math.min(stateSilent * 10000, 60000) - 30000; // the next one has 10 s to answer, then 20, 30...
+}, 2000);
 function stopStateStream() { if (stateES) { stateES.close(); stateES = null; } statePushed = 0; stateFails = 0; }
 $('login-form').onsubmit = async (e) => {
   e.preventDefault(); $('login-err').classList.add('hidden');
