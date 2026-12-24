@@ -268,7 +268,7 @@ func (n *Node) fetchPyLibsNow() error {
 	defer cancel()
 	args := append([]string{"pip", "install", "--quiet", "--no-config", "--only-binary", ":all:", "--python", py.Path, "--target", stage}, pyLibPins...)
 	cmd := exec.CommandContext(ctx, uv, args...)
-	cmd.Env = append(append(envNoSecrets(os.Environ()), sandbox.QuietEnv...), "UV_CACHE_DIR="+cache, "UV_LINK_MODE=copy", "UV_NO_CONFIG=1", "UV_PYTHON_DOWNLOADS=never")
+	cmd.Env = append(append(uvBaseEnv(), sandbox.QuietEnv...), "UV_CACHE_DIR="+cache, "UV_LINK_MODE=copy", "UV_NO_CONFIG=1", "UV_PYTHON_DOWNLOADS=never")
 	setProcGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()

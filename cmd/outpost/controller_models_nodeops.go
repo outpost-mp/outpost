@@ -574,7 +574,7 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelR
 			return err
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
-		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Base: base, Token: c.hfTokenForNode(ctx, base, firstFetchURL(files)), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
+		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Base: base, Token: c.hfTokenForNode(ctx, base, files), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
 		}
 		if err := c.waitNodeOp(ctx, id, "model.fetch", m.Name, 24*time.Hour); err != nil {

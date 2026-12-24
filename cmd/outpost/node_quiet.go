@@ -44,15 +44,37 @@ var llamaOutboundArgs = map[string]bool{
 // llamaTellingArgs are llama-server arguments that make it write people's prompts to the node's log or disk, or
 // that replace the key Outpost gives it. A node keeps nothing of a job, and its log is shown in the web UI.
 var llamaTellingArgs = map[string]bool{
-	"-v": true, "--verbose": true, "--log-verbose": true, "-lv": true, "--verbosity": true, "--log-verbosity": true,
-	"--log-file": true, "--api-key": true, "--api-key-file": true,
+	"-v": true, "--verbose": true, "--log-verbose": true, "--log-file": true, "--log-prompts-dir": true, "--api-key": true, "--api-key-file": true,
 }
 
-// tellingArg returns the first extra argument of llamaTellingArgs, or "".
+// llamaVerbosityArgs take a level: up to 3 (llama.cpp's own default, "info") says nothing of prompts, and lower
+// numbers make it quieter. 4 and above is its debug output, which prints them.
+var llamaVerbosityArgs = map[string]bool{"-lv": true, "--verbosity": true, "--log-verbosity": true}
+
+// argName is an argument's name the way llama.cpp reads it: without a value joined by "=", and with "_" in a long
+// name read as "-" (--log_file is --log-file).
+func argName(a string) (name, value string, joined bool) {
+	name, value, joined = strings.Cut(a, "=")
+	if strings.HasPrefix(name, "--") {
+		name = strings.ReplaceAll(name, "_", "-")
+	}
+	return name, value, joined
+}
+
+// tellingArg returns the first extra argument that would record prompts or replace the key, or "".
 func tellingArg(args []string) string {
-	for _, a := range args {
-		if name, _, _ := strings.Cut(a, "="); llamaTellingArgs[name] {
+	for i, a := range args {
+		name, value, joined := argName(a)
+		if llamaTellingArgs[name] {
 			return name
+		}
+		if llamaVerbosityArgs[name] {
+			if !joined && i+1 < len(args) {
+				value = args[i+1]
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(value)); err != nil || n > 3 {
+				return name
+			}
 		}
 	}
 	return ""
@@ -62,7 +84,7 @@ func tellingArg(args []string) string {
 // on its own, or "". The "-default" presets (--fim-qwen-7b-default and the like) download a model.
 func outboundArg(args []string) string {
 	for _, a := range args {
-		name, _, _ := strings.Cut(a, "=")
+		name, _, _ := argName(a)
 		if llamaOutboundArgs[name] || strings.HasPrefix(name, "--") && strings.HasSuffix(name, "-default") && name != "--spec-default" {
 			return name
 		}

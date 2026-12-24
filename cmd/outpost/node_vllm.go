@@ -267,7 +267,7 @@ func vllmBin(dir string) string { return filepath.Join(dir, "venv", "bin", "vllm
 // installEnv is the environment of the uv commands: everything uv downloads or builds stays
 // inside the engine's own folder.
 func vllmInstallEnv(root, dir string) []string {
-	return append(envNoSecrets(os.Environ()),
+	return append(uvBaseEnv(),
 		"UV_CACHE_DIR="+filepath.Join(root, ".uv-cache"),
 		"UV_PYTHON_INSTALL_DIR="+filepath.Join(dir, "python"),
 		"UV_NO_CONFIG=1",

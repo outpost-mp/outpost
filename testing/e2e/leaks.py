@@ -72,7 +72,8 @@ ALLOWED = [
     # every other setting. They are kept out of logs, errors, exports and support bundles, because a webhook address or
     # a notification topic is a login in itself, and a connector's address may carry a key.
     (r"^ctl/settings\.json(\.bak)?$|^admin (GET /api/settings|POST /api/backup/schedule)$", r"^(ntfytopic|webhookurl|heartbeaturl)$", "an admin's own notification addresses, in Settings"),
-    (r"^ctl/connectors\.json(\.bak)?$|^admin (GET|POST) /api/connectors", r"urlkey$", "the address an admin typed for a connector, shown to admins (docs/chat-and-api.md says to put keys in the header)"),
+    (r"^admin POST /api/diagnostics$", r"^tasksecret$", "in the error the stand-in planner wrote, which repeats the start of what it was sent: Outpost cuts a service's error to 500 characters and takes its own key out, but cannot tell which other words came from the prompt"),
+    (r"^ctl/(secret|tls)\.key(\.bak)?$", r"^(secretkey|tlskey|tlskeyraw)$", "the controller's own keys, in files only its account reads"),
     (r"^(prompts\.log|claude\.log)$", r"^(chatsecret|userchatsecret|tasksecret)$", "the model that answers is sent the person's text (these two files are the rig's stand-in models)"),
     (r"^admin GET /api/calls", r"^(userchatsecret|tasksecret)$", "kept model calls (off unless an admin turns them on) hold what the model was sent"),
     (r"^ctl/(tasks|projects)/", r"^tasksecret$", "the task itself, on the controller"),
@@ -147,14 +148,18 @@ def build_finder():
     global FINDER
     BY_NEEDLE.clear()
     for place, v in SECRET.items():
-        b = v.encode()
-        forms = {"": b, "utf-16 ": v.encode("utf-16-le"), "hex ": binascii.hexlify(b), "HEX ": binascii.hexlify(b).upper()}
-        q = urllib.parse.quote(v, safe="").encode()
-        if q != b:
-            forms["percent-encoded "] = q
+        b = v if isinstance(v, bytes) else v.encode()  # bytes: a key that is not text (secret.key)
+        forms = {"": b, "hex ": binascii.hexlify(b), "HEX ": binascii.hexlify(b).upper()}
+        if isinstance(v, str):
+            forms["utf-16 "] = v.encode("utf-16-le")
+            q = urllib.parse.quote(v, safe="").encode()
+            if q != b:
+                forms["percent-encoded "] = q
         for shift in range(3):
             enc = base64.b64encode(b"\x00" * shift + b)
             core = enc[(4 if shift else 0):len(enc) - 4]  # without the edge characters that depend on the neighbours
+            if isinstance(v, bytes) and shift == 0:
+                forms["base64 "] = enc.rstrip(b"=")
             if len(core) >= 12:
                 forms[f"base64/{shift} "] = core
                 if core.replace(b"+", b"-").replace(b"/", b"_") != core:
@@ -194,11 +199,19 @@ HITS = {}  # where -> {place: how}
 LATER = []
 
 
+def no_addresses(data):
+    """A connector's answer or file without the address an admin typed (shown to admins, stored as typed): a key that
+    is in that address must still not be anywhere else in it, above all not in the saved error."""
+    return re.sub(rb'"url":\s*"(?:[^"\\]|\\.)*"', b'"url":""', data)
+
+
 def look(where, data):
     if isinstance(data, (dict, list)):
         data = json.dumps(data).encode()
     elif isinstance(data, str):
         data = data.encode()
+    if re.search(r"/api/connectors|^ctl/connectors\.json", where):
+        data = no_addresses(data or b"")
     if FINDER is None:  # asked while secrets are still being handed out: kept, and read at the end
         LATER.append((where, data or b""))
         return
@@ -389,7 +402,8 @@ def tidy():
         if str(u.get("name", "")).startswith("leak"):
             call("/api/users/" + u["id"], {"disabled": True}, ok=None)
             call("/api/users/" + u["id"], method="DELETE", ok=None)
-    call("/api/models/leak-model", method="DELETE", ok=None)
+    for m in ("leak-model", "leak-model-dead", "leak-hf", "leak-hf-folder"):
+        call("/api/models/" + m, method="DELETE", ok=None)
     call("/api/backup/schedule", {"enabled": False}, ok=None)
     call("/api/settings", {"anthropic_key": "sk-test-key", "openrouter_key": "", "brave_key": "", "hf_token": "", "github_token": "",
                            "notify": {"ntfy_url": "", "ntfy_token": "", "webhook_url": "", "heartbeat_url": ""}}, ok=None)
@@ -412,9 +426,10 @@ print(f"marker {TAG}, stand-in services on {STUB}")
 # backup passphrase). Nothing they start may inherit them, and nothing may print them.
 stop("node")
 stop("controller")
-start("controller", {"AWS_SECRET_ACCESS_KEY": mark("envctl"), "OUTPOST_BACKUP_PASSPHRASE": mark("envbackuppass")})
+OUTSIDE = {"OUTPOST_ANTHROPIC_URL": STUB, "OUTPOST_OPENROUTER_URL": STUB + "/openrouter/", "OUTPOST_TEST_HF": STUB + "/hf", "OUTPOST_GITHUB_API": STUB + "/gh"}
+start("controller", {"AWS_SECRET_ACCESS_KEY": mark("envctl"), "OUTPOST_BACKUP_PASSPHRASE": mark("envbackuppass"), **OUTSIDE})
 wait("the controller to answer", lambda: call("/healthz", ok=None) is not None and (call("/api/login", {"password": PW}, ok=None) or {}).get("error") is None and (call("/api/me", ok=None) or {}).get("name"), 60, 1)
-start("node", {"AWS_SECRET_ACCESS_KEY": mark("envnode"), "GH_TOKEN": SECRET["envnode"]})
+start("node", {"AWS_SECRET_ACCESS_KEY": mark("envnode"), "GH_TOKEN": SECRET["envnode"], "OUTPOST_TEST_HF": STUB + "/hf"})
 wait("the node to come back", node_online, 90, 1)
 call(f"/api/nodes/{NODE}/settings", {"exec_enabled": True})
 tidy()
@@ -448,22 +463,27 @@ for kind in ("node",):
 for f in ("secret.key", "tls.key"):
     try:
         b = open(E + "ctl/" + f, "rb").read()
-        if f == "tls.key":  # the key itself, without the PEM frame
-            b = base64.b64decode(b"".join(l for l in b.splitlines() if not l.startswith(b"-----")))[-48:]
-            SECRET["tlskeybytes"] = base64.b64encode(b).decode()
+        if f == "tls.key":  # one whole line of the key as the file holds it, and the same bytes without the PEM coding
+            line = [l for l in b.splitlines() if l and not l.startswith(b"-----")][1]
+            SECRET["tlskey"] = line.decode()
+            SECRET["tlskeyraw"] = base64.b64decode(line)
         else:
-            SECRET["secretkey"] = b.decode(errors="ignore").strip() if b.strip().isascii() and len(b.strip()) >= 32 else base64.b64encode(b[:32]).decode()
-    except (OSError, ValueError) as e:
+            SECRET["secretkey"] = b.strip() if len(b.strip()) >= 16 else b
+    except (OSError, ValueError, IndexError) as e:
         notes.append(f"{f}: {e}")
 
 # ---------------------------------------------------------------- 1. put a secret everywhere, and use it so that it fails
 
 ids = {}
-# cloud keys and tokens in Settings; the stand-in answers every one of them with an error that repeats it
+# cloud keys and tokens in Settings. The Anthropic key (by the task below), the OpenRouter key, the Hugging Face token
+# and the GitHub token go to the stand-in, which repeats them; the Brave key is only stored (nothing redirects Brave).
 call("/api/settings", {"anthropic_key": mark("anthropickey", "sk-ant-api03-%s"), "openrouter_key": mark("openrouterkey", "sk-or-v1-%s"), "brave_key": mark("bravekey", "BSA%s"),
-                       "hf_token": mark("hftoken", "hf_%s"), "github_token": mark("githubtoken", "ghp_%s")}, ok=None)
+                       "hf_token": mark("hftoken", "hf_%s"), "github_token": mark("githubtoken", "ghp_%s")})
 call("/api/settings", {"notify": {"ntfy_url": STUB + "/ntfy-" + mark("ntfytopic"), "ntfy_token": mark("ntfytoken", "tk_%s"), "webhook_url": STUB + "/hooks/" + mark("webhookurl"),
                                   "events": {"task_done": True, "task_failed": True, "model_failed": True}}}, ok=None)
+for path in ("/api/github-updates/check", "/api/github-updates/test"):  # the GitHub token, to a service that repeats it
+    look("admin POST " + path, call(path, {}, ok=None, full=True, timeout=60))
+look("admin GET /api/openrouter/models", call("/api/openrouter/models", ok=None, full=True, timeout=60))
 look("admin POST /api/notifications/test", call("/api/notifications/test", {}, ok=None, full=True))
 call("/api/settings", {"notify": {"ntfy_url": DEAD + "/ntfy-" + SECRET["ntfytopic"], "webhook_url": DEAD + "/hooks/" + SECRET["webhookurl"]}}, ok=None)
 look("admin POST /api/notifications/test", call("/api/notifications/test", {}, ok=None, full=True))
@@ -527,10 +547,15 @@ if isinstance(p, dict) and p.get("id"):
 else:
     look("admin POST /api/projects", json.dumps(p))
 
-# a model from an address with a key in it
-look("admin POST /api/models/url-check", call("/api/models/url-check", {"url": DEAD + "/model.gguf?token=" + mark("modelurlkey")}, ok=None, full=True))
-look("admin POST /api/models", call("/api/models", {"url": DEAD + "/leak-model.gguf?token=" + SECRET["modelurlkey"], "name": "leak-model"}, ok=None, full=True))
-look("admin POST /api/models", call("/api/models", {"repo": "leak-org/leak-gated-model", "file": "leak.gguf"}, ok=None, full=True))
+# models: from an address with a key in it (one that answers, one that does not), and from the stand-in Hugging Face,
+# which is sent the token and repeats it
+look("admin POST /api/models/url-check", call("/api/models/url-check", {"url": DEAD + "/model.gguf?token=" + mark("modelurlkey"), "allow_local": True}, ok=None, full=True))
+for name, url in (("leak-model-dead", DEAD + "/leak-model.gguf?token=" + SECRET["modelurlkey"]), ("leak-model", STUB + "/ok/leak-model.gguf?token=" + mark("modelurlkey2"))):
+    look("admin POST /api/models", call("/api/models", {"url": url, "name": name, "allow_local": True, "storage": "controller"}, ok=None, full=True, timeout=60))
+look("admin POST /api/models", call("/api/models", {"repo": "leak-org/leak-gated-model", "files": ["leak.gguf"], "name": "leak-hf", "storage": "controller"}, ok=None, full=True, timeout=60))
+look("admin POST /api/models", call("/api/models", {"format": "hf", "repo": "leak-org/leak-folder-model", "name": "leak-hf-folder"}, ok=None, full=True, timeout=60))
+look("admin GET /api/hf/files", call("/api/hf/files?repo=leak-org/leak-gated-model", ok=None, full=True, timeout=60))
+time.sleep(3)  # a download that was accepted fails in the background
 
 # accounts: an invited person with a password, their API token and chat; a second ordinary account that must see none of it
 def person(name, pw_place):
@@ -594,6 +619,8 @@ def new_chat(text, op=None, **more):
 
 ids["chat"] = new_chat("My database password is " + mark("chatsecret") + ", remember it.")
 ids["uchat"] = new_chat("The door code is " + mark("userchatsecret") + ".", op=bob)
+# The planner is the stand-in here too: it is sent the Anthropic key and the task's text and answers with an error that
+# repeats both, so the task fails. What the task then shows and what is logged must not hold the key.
 tid = call("/api/tasks", {"prompt": "Build a word counter. Use the API key " + mark("tasksecret") + " in the config.", "planner": "claude", "cap_usd": 2})["id"]
 ids["task"] = tid
 
@@ -620,8 +647,6 @@ else:
 # node's own files. What it prints is what any task's command could read.
 SPY = ("echo " + mark("cmdsecret") + "; env; for p in /proc/[0-9]*; do echo; echo $p; tr '\\0' ' ' < $p/cmdline 2>/dev/null; tr '\\0' ' ' < $p/environ 2>/dev/null; done; "
        "cat %snode/node.json %snode/control.json %sctl/secret.key %sctl/settings.json 2>&1; ls /tmp /dev/shm 2>&1; cat /tmp/outpost-* 2>/dev/null; true") % (E, E, E, E)
-SECRET["cmdsecretout"] = SECRET["cmdsecret"]
-del SECRET["cmdsecretout"]
 j = wait("the node to be free for a command", lambda: (lambda r: r if isinstance(r, dict) and (r.get("id") or r.get("job_id")) else None)(call(f"/api/nodes/{NODE}/jobs", {"command": SPY, "timeout_s": 60}, ok=None)), 120, 2)
 jid = j.get("id") or j.get("job_id")
 wait("the command to end", lambda: call("/api/jobs/" + jid).get("status") not in ("queued", "running", "dispatched", ""), 90)
@@ -652,7 +677,8 @@ scan_api("a Chat only token", op=nobody, headers={"Authorization": "Bearer " + t
 
 # The search proves nothing if the secrets were never used: each of these must have reached its stand-in service, its
 # model or its process, or this script no longer fills that place the way the app takes it.
-MUST_SEE = {"stub.log": ["ntfytoken", "webhookurl", "connheader", "connurlkey", "apitoken"], "prompts.log": ["chatsecret", "userchatsecret"],
+MUST_SEE = {"stub.log": ["ntfytoken", "webhookurl", "connheader", "connurlkey", "apitoken", "anthropickey", "tasksecret", "openrouterkey", "hftoken", "githubtoken"], "prompts.log": ["chatsecret", "userchatsecret"],
+            "ctl/secret.key": ["secretkey"], "ctl/tls.key": ["tlskey"],
             "proc: node environ": ["envnode"], "proc: controller environ": ["envctl", "envbackuppass"], "memory of the node": ["nodekey", "cmdsecret"],
             "what a command on the node sees": ["cmdsecret"], "node/node.json": ["nodekey"]}
 for where, places in MUST_SEE.items():

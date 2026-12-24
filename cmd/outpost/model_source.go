@@ -55,39 +55,37 @@ func (c *Controller) hfTokenFor(base string) string {
 	return c.hfToken()
 }
 
-// hfTokenForNode is the token a node is sent with a download of its own: only when the file cannot be had without
-// it. The controller asks for the file without the token first; an open model answers, and then no node ever holds
-// the token. A gated or private one is refused (401, 403, or 404 for a private one), and the node that fetches it
-// gets the token, in memory, for that download. When the question itself fails the token is sent, as before: a
-// download must not fail because of a check.
-func (c *Controller) hfTokenForNode(ctx context.Context, base, fileURL string) string {
+// hfTokenForNode is the token a node is sent with a download of its own: only when a file cannot be had without
+// it. The controller asks for every file without the token first; an open model answers for all of them, and then
+// no node ever holds the token. A gated or private repository refuses at least one (401, 403, or 404 for a private
+// one; its licence file may still be open, so one file does not speak for the rest), and the node that fetches it
+// gets the token, in memory, for that download. When a question itself fails, or is answered in any other way
+// (a server that takes no HEAD, too many requests), the token is sent, as before: a download must not fail because
+// of a check.
+func (c *Controller) hfTokenForNode(ctx context.Context, base string, files []ModelFetchFile) string {
 	tok := c.hfTokenFor(base)
-	if tok == "" || fileURL == "" {
+	if tok == "" || len(files) == 0 {
 		return tok
 	}
-	hctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	hctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(hctx, "HEAD", fileURL, nil)
-	if err != nil {
-		return tok
-	}
 	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := cl.Do(req)
-	if err != nil {
-		return tok
+	defer cl.CloseIdleConnections()
+	for _, f := range files {
+		req, err := http.NewRequestWithContext(hctx, "HEAD", f.URL, nil)
+		if err != nil {
+			return tok
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			return tok
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 && resp.StatusCode/100 != 3 {
+			return tok
+		}
 	}
-	resp.Body.Close()
-	if resp.StatusCode/100 == 2 || resp.StatusCode/100 == 3 {
-		return ""
-	}
-	return tok
-}
-
-func firstFetchURL(files []ModelFetchFile) string {
-	if len(files) == 0 {
-		return ""
-	}
-	return files[0].URL
+	return ""
 }
 
 // srcName names the server of base in messages: "Hugging Face" for Hugging Face, else its host.

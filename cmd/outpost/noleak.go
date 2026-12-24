@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 )
@@ -120,8 +121,8 @@ func keyLike(name, v string) bool {
 			return true
 		}
 	}
-	if len(v) < 16 {
-		return false
+	if len(v) < 16 || strings.ContainsAny(v, "/\\ ") {
+		return false // short, or a folder, an address or a sentence
 	}
 	letters, digits := false, false
 	for _, r := range v {
@@ -164,15 +165,17 @@ func hideSecretsErr(err error, forms []string) error {
 	return &secretHidden{msg: hideSecrets(err.Error(), forms), err: err}
 }
 
-// hideSecretsJSON takes the forms out of every string of a JSON value, names included, and leaves the rest of it
-// as it was. Text that is not JSON is treated as plain text.
+// hideSecretsJSON takes the forms out of every text value of a JSON value and leaves the rest of it, names
+// included, as it was. Text that is not JSON is treated as plain text.
 func hideSecretsJSON(raw json.RawMessage, forms []string) json.RawMessage {
 	if len(raw) == 0 || len(forms) == 0 {
 		return raw
 	}
-	found := false
+	// Without a backslash the text of every string is in raw as it is, so a search of raw settles it. With one, a
+	// server may have written the key in another way ("\/" for "/", "\u002b" for "+"): then it is decoded first.
+	found := bytes.IndexByte(raw, '\\') >= 0
 	for _, f := range forms {
-		if bytes.Contains(raw, []byte(f)) {
+		if found || bytes.Contains(raw, []byte(f)) {
 			found = true
 			break
 		}
@@ -196,12 +199,8 @@ func hideSecretsJSON(raw json.RawMessage, forms []string) json.RawMessage {
 				t[i] = walk(t[i])
 			}
 		case map[string]any:
-			for k, val := range t {
-				nk := hideSecrets(k, forms)
-				if nk != k {
-					delete(t, k)
-				}
-				t[nk] = walk(val)
+			for k, val := range t { // names stay as they are: a schema's property or a tool's argument must still match
+				t[k] = walk(val)
 			}
 		}
 		return x
@@ -261,6 +260,9 @@ func secretDropped(before, after []byte) bool {
 // or the way to somebody's SSH agent.
 func secretEnvName(name string) bool {
 	n := strings.ToUpper(name)
+	if n == "TOKENIZERS_PARALLELISM" { // a switch of the Hugging Face tokenizers, no token
+		return false
+	}
 	if n == "SSH_AUTH_SOCK" || n == "KEY" || strings.HasSuffix(n, "_KEY") || strings.HasSuffix(n, "_KEYS") || strings.HasSuffix(n, "_AUTH") {
 		return true
 	}
@@ -270,6 +272,27 @@ func secretEnvName(name string) bool {
 		}
 	}
 	return false
+}
+
+// envKeep adds back the variables of from whose names begin with one of the prefixes: the few logins a program is
+// meant to have, such as uv's login for a private package index (UV_INDEX_NAME_PASSWORD).
+func envKeep(env, from []string, prefixes ...string) []string {
+	for _, kv := range from {
+		name, _, _ := strings.Cut(kv, "=")
+		for _, p := range prefixes {
+			if strings.HasPrefix(strings.ToUpper(name), p) && secretEnvName(name) {
+				env = append(env, kv)
+				break
+			}
+		}
+	}
+	return env
+}
+
+// uvBaseEnv is the environment uv starts from: no logins but its own for a private package index.
+func uvBaseEnv() []string {
+	env := os.Environ()
+	return envKeep(envNoSecrets(env), env, "UV_INDEX_")
 }
 
 // envNoSecrets is env without the variables that hold a login by their name. Programs that Outpost downloads and runs (llama.cpp, vLLM, uv, a

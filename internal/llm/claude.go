@@ -94,6 +94,11 @@ func anthropicBaseURL() string {
 // CallClaude sends one Messages API request (non-streaming) with the system
 // prompt cached, retrying overload and rate-limit errors.
 func CallClaude(ctx context.Context, key, model string, req Request) (*Response, error) {
+	r, err := callClaude(ctx, key, model, req)
+	return r, keyHidden(err, key)
+}
+
+func callClaude(ctx context.Context, key, model string, req Request) (*Response, error) {
 	if key == "" {
 		return nil, errors.New("no Claude API key: add one in Settings, or pick a planner on your nodes")
 	}
@@ -207,6 +212,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 			if ce.Message == "" {
 				ce.Message = strings.TrimSpace(string(raw))
 			}
+			ce.Message = shortMsg(ce.Message)
 			if resp.StatusCode != 429 && resp.StatusCode != 529 && resp.StatusCode < 500 {
 				return nil, ce // 400/401/403/404: retrying will not help
 			}

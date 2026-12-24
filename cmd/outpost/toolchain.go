@@ -268,7 +268,9 @@ func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
 func toolVersion(path string, spec toolSpec) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, path, spec.versionArg...).CombinedOutput()
+	probe := exec.CommandContext(ctx, path, spec.versionArg...)
+	probe.Env = envNoSecrets(os.Environ())
+	b, err := probe.CombinedOutput()
 	if err != nil {
 		return "", false
 	}

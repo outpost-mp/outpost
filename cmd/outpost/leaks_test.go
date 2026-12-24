@@ -88,10 +88,22 @@ func TestSecretFormsCoverHowServicesRepeatAKey(t *testing.T) {
 
 func TestHideSecretsJSONKeepsTheShape(t *testing.T) {
 	forms := secretForms(leakKey)
-	raw := json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":"key %s refused"}],"n":12345678901234567890,%q:true,"ok":null}`, leakKey, "k-"+leakKey))
+	raw := json.RawMessage(fmt.Sprintf(`{"content":[{"type":"text","text":"key %s refused"}],"n":12345678901234567890,"ok":null}`, leakKey))
 	out := hideSecretsJSON(raw, forms)
 	if strings.Contains(string(out), leakKey) || !json.Valid(out) {
 		t.Fatalf("got %s", out)
+	}
+	// the same key the way other servers write JSON: "/" as "\/", "+" as "\u002b"
+	for _, esc := range []string{strings.ReplaceAll(leakKey, "/", `\/`), strings.ReplaceAll(leakKey, "+", `\u002b`)} {
+		var back struct{ Text string }
+		got := hideSecretsJSON(json.RawMessage(`{"text":"key `+esc+` refused"}`), forms)
+		if err := json.Unmarshal(got, &back); err != nil || strings.Contains(back.Text, leakKey) || !strings.Contains(back.Text, hiddenMark) {
+			t.Errorf("escaped as %s the key comes back: %s (%v)", esc, got, err)
+		}
+	}
+	// names are left alone: a tool's argument or a schema's property must still match what the server knows
+	if got := hideSecretsJSON(json.RawMessage(`{"search_dir":{"type":"string"},"v":"search_dir"}`), secretForms("search_dir")); !strings.Contains(string(got), `"search_dir":`) {
+		t.Errorf("a name was rewritten: %s", got)
 	}
 	if !strings.Contains(string(out), "12345678901234567890") || !strings.Contains(string(out), `"ok":null`) {
 		t.Errorf("numbers and the rest must stay as they were: %s", out)
@@ -177,13 +189,18 @@ func TestConnectorClientNeverRepeatsItsOwnSecrets(t *testing.T) {
 
 func TestEnvNoSecretsDropsLoginsByName(t *testing.T) {
 	in := []string{"PATH=/bin", "HOME=/root", "CUDA_VISIBLE_DEVICES=0", "LD_LIBRARY_PATH=/x", "HTTPS_PROXY=http://proxy.example.local:3128", "LANG=C", "XAUTHORITY=/x", "GOFLAGS=-mod=vendor",
-		"AWS_SECRET_ACCESS_KEY=s", "AWS_ACCESS_KEY_ID=s", "AWS_SESSION_TOKEN=s", "GH_TOKEN=s", "GITHUB_TOKEN=s", "HF_TOKEN=s", "OUTPOST_TOKEN=s", "OUTPOST_MCP_TOKEN=s", "OUTPOST_BACKUP_PASSPHRASE=s",
+		"TOKENIZERS_PARALLELISM=false", "AWS_SECRET_ACCESS_KEY=s", "AWS_ACCESS_KEY_ID=s", "AWS_SESSION_TOKEN=s", "GH_TOKEN=s", "GITHUB_TOKEN=s", "HF_TOKEN=s", "OUTPOST_TOKEN=s", "OUTPOST_MCP_TOKEN=s", "OUTPOST_BACKUP_PASSPHRASE=s",
 		"OUTPOST_SIGNING_KEY=s", "OUTPOST_KEY=s", "OUTPOST_SECRET=s", "OPENAI_API_KEY=s", "ANTHROPIC_API_KEY=s", "LLAMA_API_KEY=s", "DB_PASSWORD=s", "PGPASSWD=s", "SSH_AUTH_SOCK=/run/agent",
 		"GOOGLE_APPLICATION_CREDENTIALS=/x.json", "NPM_CONFIG__AUTH=s", "client_secret=s", "MY_COOKIE=s"}
 	got := strings.Join(envNoSecrets(in), " ")
-	want := "PATH=/bin HOME=/root CUDA_VISIBLE_DEVICES=0 LD_LIBRARY_PATH=/x HTTPS_PROXY=http://proxy.example.local:3128 LANG=C XAUTHORITY=/x GOFLAGS=-mod=vendor"
+	want := "PATH=/bin HOME=/root CUDA_VISIBLE_DEVICES=0 LD_LIBRARY_PATH=/x HTTPS_PROXY=http://proxy.example.local:3128 LANG=C XAUTHORITY=/x GOFLAGS=-mod=vendor TOKENIZERS_PARALLELISM=false"
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// uv keeps its login for a private package index, and nothing else that looks like one
+	from := []string{"UV_INDEX_CORP_PASSWORD=p", "UV_INDEX_URL=https://pypi.example.local", "GH_TOKEN=s"}
+	if kept := strings.Join(envKeep(envNoSecrets(from), from, "UV_INDEX_"), " "); kept != "UV_INDEX_URL=https://pypi.example.local UV_INDEX_CORP_PASSWORD=p" {
+		t.Errorf("uv's environment: %s", kept)
 	}
 	// what Outpost hands over itself is added after the filter: the model server still gets its own key
 	env := strings.Join(llamaServerEnvForTest(), " ")
@@ -347,13 +364,19 @@ func TestDeployKeyIsWrittenOnlyForTheRemoteAndSweptAtStart(t *testing.T) {
 }
 
 func TestLlamaArgumentsThatRecordPromptsAreRefused(t *testing.T) {
-	for _, a := range []string{"--verbose", "-v", "--log-file=/tmp/x", "--log-file", "--api-key=abc", "--api-key-file", "-lv", "--verbosity"} {
-		if tellingArg([]string{"-c", "4096", a}) == "" {
-			t.Errorf("%s is let through", a)
+	for _, a := range [][]string{{"--verbose"}, {"-v"}, {"--log-file=/tmp/x"}, {"--log-file", "/tmp/x"}, {"--log_file", "/tmp/x"}, {"--api-key=abc"}, {"--api_key", "abc"}, {"--api-key-file", "f"},
+		{"-lv", "4"}, {"--verbosity", "5"}, {"--log-verbosity=9"}, {"--verbosity"}, {"--log-prompts-dir", "/tmp"}} {
+		if tellingArg(append([]string{"-c", "4096"}, a...)) == "" {
+			t.Errorf("%v is let through", a)
 		}
 	}
-	if bad := tellingArg([]string{"-c", "4096", "--mlock", "--threads", "8", "-ngl", "99"}); bad != "" {
-		t.Errorf("%s is refused", bad)
+	for _, a := range [][]string{{"--mlock", "--threads", "8", "-ngl", "99"}, {"--verbosity", "0"}, {"-lv", "1"}, {"--log-verbosity=3"}} {
+		if bad := tellingArg(append([]string{"-c", "4096"}, a...)); bad != "" {
+			t.Errorf("%v: %s is refused", a, bad)
+		}
+	}
+	if outboundArg([]string{"--hf_repo", "x/y"}) == "" {
+		t.Error("--hf_repo is read by llama.cpp as --hf-repo and must be refused like it")
 	}
 }
 
@@ -367,6 +390,8 @@ func TestNodeGetsHFTokenOnlyForGatedFiles(t *testing.T) {
 		switch {
 		case strings.Contains(r.URL.Path, "/gated/"):
 			w.WriteHeader(401)
+		case strings.Contains(r.URL.Path, "/busy/"):
+			w.WriteHeader(429)
 		case strings.Contains(r.URL.Path, "/moved/"):
 			w.Header().Set("Location", "https://cdn.example.local/file")
 			w.WriteHeader(302)
@@ -386,16 +411,34 @@ func TestNodeGetsHFTokenOnlyForGatedFiles(t *testing.T) {
 	}
 	c.settings.HFTokenEnc = enc
 	ctx := context.Background()
-	for path, want := range map[string]bool{"/open/model/resolve/main/a.gguf": false, "/moved/model/resolve/main/a.gguf": false, "/gated/model/resolve/main/a.gguf": true} {
-		if got := c.hfTokenForNode(ctx, srv.URL, srv.URL+path); (got != "") != want {
-			t.Errorf("%s: token sent = %v, want %v", path, got != "", want)
+	files := func(paths ...string) (out []ModelFetchFile) {
+		for _, p := range paths {
+			out = append(out, ModelFetchFile{URL: srv.URL + p})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		files []ModelFetchFile
+		want  bool
+	}{
+		"open":     {files("/open/model/resolve/main/a.gguf", "/moved/model/resolve/main/b.gguf"), false},
+		"gated":    {files("/gated/model/resolve/main/a.gguf"), true},
+		"no files": {nil, true},
+		// a gated repository serves its licence to everyone: the first file must not speak for the rest
+		"gated, licence open": {files("/open/model/resolve/main/LICENSE.txt", "/gated/model/resolve/main/config.json", "/gated/model/resolve/main/model.safetensors"), true},
+	} {
+		if got := c.hfTokenForNode(ctx, srv.URL, tc.files); (got != "") != tc.want {
+			t.Errorf("%s: token sent = %v, want %v", name, got != "", tc.want)
 		}
 	}
-	if got := c.hfTokenForNode(ctx, "https://mirror.example.local", "https://mirror.example.local/x"); got != "" {
+	if got := c.hfTokenForNode(ctx, "https://mirror.example.local", files("/open/x")); got != "" {
 		t.Error("a mirror never gets the token")
 	}
-	if got := c.hfTokenForNode(ctx, srv.URL, "http://127.0.0.1:1/x"); got == "" {
+	if got := c.hfTokenForNode(ctx, srv.URL, []ModelFetchFile{{URL: "http://127.0.0.1:1/x"}}); got == "" {
 		t.Error("when the question cannot be asked the download must still work: the token is sent, as before")
+	}
+	if got := c.hfTokenForNode(ctx, srv.URL, files("/busy/model/resolve/main/a.gguf")); got == "" {
+		t.Error("an answer that is neither yes nor a refusal (429, 405) must not cost the download its token")
 	}
 	if sawToken {
 		t.Error("the question itself carried the token")
@@ -411,5 +454,52 @@ func TestOldNodeConfigCopyIsRemovedWithTheNode(t *testing.T) {
 	removeNodeConfig(cfg)
 	if left, _ := filepath.Glob(cfg + "*"); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// A program used as a connector: only its settings that are logins are hidden in what it answers, so a folder or a
+// region it was given is not cut out of every result. The version that still runs during an update counts too.
+func TestProgramSettingsHiddenOnlyWhenTheyAreLogins(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir()}
+	c.settings = defaultSettings()
+	enc := func(s string) string {
+		e, err := c.encrypt(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	old := &LocalProgram{Secrets: map[string]string{"API_TOKEN": enc("old-" + leakKey)}}
+	c.conn.items = []*Connector{{ID: "c1", Name: "notes", Local: &LocalProgram{Previous: old, Secrets: map[string]string{
+		"API_TOKEN": enc("tok-12"), "NOTES_DIR": enc("/home/me/notes"), "MODE": enc("search"), "REGION": enc("eu-central-1"), "OPAQUE": enc("Zx81kQ0pLm42nB7vT")}}}}
+	c.conn.loaded = true
+	got := strings.Join((&mcpRunner{c: c, conn: "c1"}).secrets(), " ")
+	for _, want := range []string{"tok-12", "Zx81kQ0pLm42nB7vT", "old-" + leakKey} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q is not hidden: %q", want, got)
+		}
+	}
+	for _, not := range []string{"/home/me/notes", "search", "eu-central-1"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%q would be cut out of every answer: %q", not, got)
+		}
+	}
+}
+
+// The controller does not offer its built-in node for commands when that node cannot keep them out of the
+// controller's own files; the node refuses them too (node.go).
+func TestBuiltInNodeWithoutFileConfinementGetsNoCommands(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}}
+	c.settings = defaultSettings()
+	for id, n := range map[string]*NodeRec{
+		"local-open":     {ID: "local-open", Local: true, ExecEnabled: true, Hello: &Hello{}},
+		"local-landlock": {ID: "local-landlock", Local: true, ExecEnabled: true, Hello: &Hello{SandboxLayers: []string{"landlock-v3"}}},
+		"other-open":     {ID: "other-open", ExecEnabled: true, Hello: &Hello{}},
+	} {
+		c.nodes[id], c.conns[id] = n, &nodeConn{}
+	}
+	out, _ := c.execNodesSplit()
+	if got := strings.Join(out, " "); got != "local-landlock other-open" {
+		t.Errorf("nodes offered for commands: %q", got)
 	}
 }
