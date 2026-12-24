@@ -407,6 +407,21 @@ func (l *llamaMgr) stopIf(ticket int) (int, bool) {
 	return l.stopCore(func() bool { return ticket > l.acted }, true, ticket)
 }
 
+// stopForLoad is stopIf for a request that takes the model away to put another in its place (a load, a tuning run).
+// It also does nothing while a request is being answered, and says so (busy). That look and the stop are one locked
+// step, and a request counts itself under the same lock (takeTurn): the look a load takes when it begins is minutes
+// old by the time its model has been hashed, and a request that began since was cut off in the middle of its answer.
+func (l *llamaMgr) stopForLoad(ticket int) (epoch int, ok, busy bool) {
+	epoch, ok = l.stopCore(func() bool {
+		if ticket <= l.acted {
+			return false
+		}
+		busy = l.busy > 0
+		return !busy
+	}, true, ticket)
+	return epoch, ok, busy
+}
+
 // stopEpoch stops the server only if no stop has happened since epoch was read (the idle unload).
 func (l *llamaMgr) stopEpoch(epoch int) bool {
 	_, ok := l.stopCore(func() bool { return l.epoch == epoch }, false, -1)
@@ -548,7 +563,23 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}
-	epoch, ok := l.stopIf(want)
+	l.at("load:checked")
+	l.mu.Lock()
+	stale := want <= l.acted
+	l.mu.Unlock()
+	if stale { // before the look at the other engine: a load that was replaced says so, and is not a failure
+		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
+		return false
+	}
+	if l.n.vllm.busyNow() > 0 { // again: the check above can have taken minutes
+		fail("the model is answering a request: try again when the node is idle")
+		return true
+	}
+	epoch, ok, busyNow := l.stopForLoad(want)
+	if busyNow {
+		fail("the model is answering a request: try again when the node is idle")
+		return true
+	}
 	if !ok {
 		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
 		return false

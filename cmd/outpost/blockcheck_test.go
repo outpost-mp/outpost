@@ -67,8 +67,8 @@ var waitOwn = map[string]string{
 	"nodeConn.writeHeld": "writes to a node's connection",
 }
 
-// waitLocks are the locks the check is about: the controller's. Node-side locks have their own
-// rules (docs/roadmap/node-timing-bugs.md).
+// waitLocks are the controller's locks the check is about. The node's state locks are checked too: they are
+// named in nodeLockKind (nodeguard_test.go), beside the turn locks, which are held through long work on purpose.
 var waitLocks = map[string]bool{
 	"Controller.mu": true, "Controller.chatMu": true, "Task.mu": true, "Chat.mu": true, "Project.mu": true,
 	"Stash.mu": true, "fairLine.mu": true, "userStore.mu": true,
@@ -201,7 +201,7 @@ func (w *waitScan) nodeWait(vt map[string]string, n ast.Node) string {
 			}
 			if why := w.waits[c]; why != "" {
 				sel := x.Fun.(*ast.SelectorExpr)
-				return "calls " + sel.X.(*ast.Ident).Name + "." + c.name + "(), which " + strings.TrimPrefix(why, "calls ")
+				return "calls " + recvText(sel.X) + "." + c.name + "(), which " + strings.TrimPrefix(why, "calls ")
 			}
 		}
 	}
@@ -257,7 +257,7 @@ func (w *waitScan) check() []string {
 		}
 		hs := make([]string, 0, len(held))
 		for h := range held {
-			if waitLocks[h] {
+			if waitLocks[h] || s.nodeStateLock(h) {
 				hs = append(hs, h)
 			}
 		}

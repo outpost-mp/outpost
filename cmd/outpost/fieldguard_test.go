@@ -194,7 +194,8 @@ func TestControllerFieldsHaveAGuard(t *testing.T) {
 
 // fieldGuardScan walks the package and returns every use of a lock-guarded Controller field where the scan sees
 // its lock not held, as "file: Func: uses c.field without c.lock (line n)".
-func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map[string]string) []string {
+func fieldGuardScan(s *lockScan, typ string, guard, heldByCaller, startOnly, notFollowed map[string]string) []string {
+	short := strings.ToLower(typ[:1]) // how the messages name a value of the type: c.mu, n.mu
 	funcs := s.sorted()
 	for _, lf := range funcs {
 		s.directTakes(lf)
@@ -204,8 +205,8 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 	// different locks in this package (a store's, a chat's), so the name alone does not say that c.mu is meant.
 	needMu := map[*lockFunc]bool{}
 	isHelper := func(lf *lockFunc) bool {
-		return lf.recv == "Controller" && strings.HasSuffix(lf.name, "Locked") && heldByCaller["Controller."+lf.name] == "" &&
-			lockedGuard["Controller."+lf.name] == "" && len(lf.decl.Recv.List[0].Names) == 1
+		return lf.recv == typ && strings.HasSuffix(lf.name, "Locked") && heldByCaller[typ+"."+lf.name] == "" &&
+			lockedGuard[typ+"."+lf.name] == "" && len(lf.decl.Recv.List[0].Names) == 1
 	}
 	for changed := true; changed; { // until nothing changes: a helper that needs c.mu only through another helper needs it too
 		changed = false
@@ -267,7 +268,7 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 			}
 			if es, ok := st.(*ast.ExprStmt); ok {
 				if call, ok := es.X.(*ast.CallExpr); ok {
-					if root, field, op, ok := lockCall(call); ok && vt[root] == "Controller" {
+					if root, field, op, ok := lockCall(call); ok && vt[root] == typ {
 						if field == g {
 							cs.released = op == "Unlock"
 						}
@@ -279,10 +280,10 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 			}
 			held = held.clone()
 			if g != gMu && !cs.tookMu {
-				delete(held, "Controller.mu")
+				delete(held, typ+".mu")
 			}
 			if !cs.released && innermost(lr, st.Pos()) == nil {
-				held["Controller."+g] = true
+				held[typ+"."+g] = true
 			}
 		}
 		if gs, ok := st.(*ast.GoStmt); ok { // go c.dropLocked(): the call runs later, with nothing held
@@ -292,7 +293,7 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 					if g == "" {
 						g = gMu
 					}
-					key := fmt.Sprintf("%s: %s: calls %s() without c.%s", lf.file, name, c.name, g)
+					key := fmt.Sprintf("%s: %s: calls %s() without %s.%s", lf.file, name, c.name, short, g)
 					if !seen[key] {
 						seen[key] = true
 						out = append(out, fmt.Sprintf("%s (line %d)", key, s.fset.Position(gs.Pos()).Line))
@@ -311,10 +312,10 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 						why := ""
 						if startOnly[cn] != "" {
 							why = "calls " + c.name + "(), which is only for the start"
-						} else if g := heldByCaller[cn]; g != "" && !held["Controller."+g] {
-							why = "calls " + c.name + "() without c." + g
-						} else if g == "" && needMu[c] && !held["Controller.mu"] {
-							why = "calls " + c.name + "() without c.mu"
+						} else if g := heldByCaller[cn]; g != "" && !held[typ+"."+g] {
+							why = "calls " + c.name + "() without " + short + "." + g
+						} else if g == "" && needMu[c] && !held[typ+".mu"] {
+							why = "calls " + c.name + "() without " + short + ".mu"
 						}
 						if in := innermost(lr, call.Pos()); why != "" && (in == nil || in.alone) {
 							key := fmt.Sprintf("%s: %s: %s", lf.file, name, why)
@@ -330,20 +331,20 @@ func fieldGuardScan(s *lockScan, guard, heldByCaller, startOnly, notFollowed map
 					return true
 				}
 				id, ok := sel.X.(*ast.Ident)
-				if !ok || vt[id.Name] != "Controller" {
+				if !ok || vt[id.Name] != typ {
 					return true
 				}
 				g := guard[sel.Sel.Name]
 				if g == "" || g == gOwn || g == gStart || g == gIsLock {
 					return true
 				}
-				if held["Controller."+g] {
+				if held[typ+"."+g] {
 					return true
 				}
 				if in := innermost(lr, sel.Pos()); in != nil && !in.alone {
 					return true // a callback: it may run under its caller's lock, which this scan cannot tell
 				}
-				key := fmt.Sprintf("%s: %s: uses %s.%s without c.%s", lf.file, name, id.Name, sel.Sel.Name, g)
+				key := fmt.Sprintf("%s: %s: uses %s.%s without %s.%s", lf.file, name, id.Name, sel.Sel.Name, short, g)
 				if !seen[key] {
 					seen[key] = true
 					out = append(out, fmt.Sprintf("%s (line %d)", key, s.fset.Position(sel.Pos()).Line))
@@ -453,7 +454,7 @@ func ownExprs(st ast.Stmt) []ast.Node {
 func TestGuardedFieldsAreUsedUnderTheirLock(t *testing.T) {
 	s := newLockScan()
 	s.load(t)
-	found := fieldGuardScan(s, controllerFieldGuard, fieldGuardHeldByCaller, fieldGuardStartOnly, fieldGuardNotFollowed)
+	found := fieldGuardScan(s, "Controller", controllerFieldGuard, fieldGuardHeldByCaller, fieldGuardStartOnly, fieldGuardNotFollowed)
 	used := map[string]bool{}
 	for _, m := range found {
 		key := m[:strings.LastIndex(m, " (line")]
@@ -556,7 +557,7 @@ func nameOf(c *Controller, id string) int { return c.jobs[id] }
 		}
 		heldHere := maps.Clone(held)
 		heldHere["Controller.peek2"] = gMu
-		got := strings.Join(fieldGuardScan(s, guard, heldHere, start, nil), "\n")
+		got := strings.Join(fieldGuardScan(s, "Controller", guard, heldHere, start, nil), "\n")
 		if (x.want == "") != (got == "") || !strings.Contains(got, x.want) {
 			t.Errorf("%s: the scan said %q, want %q", x.name, got, x.want)
 		}

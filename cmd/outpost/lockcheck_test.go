@@ -35,10 +35,7 @@ import (
 )
 
 // lockCheckAllow lists findings that were looked at and are not real, as "file.go: Func: text".
-var lockCheckAllow = map[string]string{
-	"node_llama_idle.go: llamaMgr.idleCheck: holds llamaMgr.mu and calls l.finishCold(), which locks llamaMgr.mu again": "goCold, called just before, releases l.mu",
-	"node_llama_idle.go: llamaMgr.unloadNow: holds llamaMgr.mu and calls l.finishCold(), which locks llamaMgr.mu again": "goCold, called just before, releases l.mu",
-}
+var lockCheckAllow = map[string]string{}
 
 // lockCheckNever lists orders that are not allowed at all, whether or not the opposite order
 // exists today, as {held, taken} with the reason. Artifacts: stashStatusLocked is called with
@@ -343,11 +340,27 @@ func (s *lockScan) callee(vt map[string]string, call *ast.CallExpr) *lockFunc {
 	if !ok {
 		return nil
 	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok || vt[id.Name] == "" {
-		return nil
+	if id, ok := sel.X.(*ast.Ident); ok {
+		if vt[id.Name] == "" {
+			return nil
+		}
+		return s.funcs[vt[id.Name]+"."+sel.Sel.Name]
 	}
-	return s.funcs[vt[id.Name]+"."+sel.Sel.Name]
+	// n.llama.stop(): a method of what a field holds, as far as the source says the field's type.
+	if _, ok := sel.X.(*ast.SelectorExpr); ok {
+		if typ := s.typeOf(vt, sel.X); typ != "" {
+			return s.funcs[typ+"."+sel.Sel.Name]
+		}
+	}
+	return nil
+}
+
+// recvText is how a call's receiver is written, for messages: n, or n.llama.
+func recvText(e ast.Expr) string {
+	if p := selPath(e); p != nil {
+		return strings.Join(p, ".")
+	}
+	return "?"
 }
 
 // calleeTakes is what a caller is charged for calling c: the locks c takes, apart from the one a
@@ -637,7 +650,7 @@ func (s *lockScan) exprs(lf *lockFunc, vt map[string]string, held heldSet, es ..
 				if c := s.callee(vt, x); c != nil {
 					for _, k := range s.calleeTakes(c) {
 						sel := x.Fun.(*ast.SelectorExpr)
-						s.take(lf, held, k, x.Pos(), "calls "+sel.X.(*ast.Ident).Name+"."+c.name+"(), which locks "+k)
+						s.take(lf, held, k, x.Pos(), "calls "+recvText(sel.X)+"."+c.name+"(), which locks "+k)
 					}
 				}
 			}

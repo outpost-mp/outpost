@@ -44,7 +44,8 @@ func (l *llamaMgr) idleCheck(now time.Time) bool {
 		return false
 	}
 	idle := l.idleAfter
-	name, epoch := l.goCold()
+	name, epoch := l.goColdLocked()
+	l.mu.Unlock()
 	log.Printf("model %s was idle for %s; unloading it (it loads again on the next request)", name, formatIdleDuration(idle))
 	l.finishCold(epoch)
 	return true
@@ -59,17 +60,15 @@ func (l *llamaMgr) askedLocked() ModelLoad {
 	return l.opts
 }
 
-// goCold remembers the loaded model for reloading and returns its name. It must be
-// called with l.mu held and releases it; finishCold then stops the process.
-func (l *llamaMgr) goCold() (string, int) {
+// goColdLocked remembers the loaded model for reloading and returns its name. l.mu must be held; the caller lets
+// it go and then calls finishCold, which stops the process.
+func (l *llamaMgr) goColdLocked() (string, int) {
 	ml := l.askedLocked()
 	l.cold = &ml // set before stopping, so a request arriving now waits and reloads
-	name, epoch := l.model, l.epoch
-	l.mu.Unlock()
-	return name, epoch
+	return l.model, l.epoch
 }
 
-// finishCold stops the process unless a newer request (a load, an unload) came in since goCold.
+// finishCold stops the process unless a newer request (a load, an unload) came in since goColdLocked.
 func (l *llamaMgr) finishCold(epoch int) {
 	if l.stopEpoch(epoch) {
 		l.n.resendHello()
@@ -104,7 +103,8 @@ func (l *llamaMgr) unloadNow(why string) (string, error) {
 		l.mu.Unlock()
 		return "", errUnloadBusy
 	}
-	name, epoch := l.goCold()
+	name, epoch := l.goColdLocked()
+	l.mu.Unlock()
 	log.Printf("unloading model %s (%s); it loads again on the next request", name, why)
 	l.finishCold(epoch)
 	return name, nil
