@@ -706,13 +706,36 @@ func (s *webStats) strangeFigures(answer string) []string {
 	plain := func(t string) string { return strings.NewReplacer(",", "", "\u00a0", " ", "\u202f", " ").Replace(t) }
 	text := plain(foldText(all.String()))
 	var out []string
+	var known []float64 // the answer's figures that are on a page
+	for _, f := range reAnswerNumber.FindAllString(answer, -1) {
+		if n, err := strconv.ParseFloat(plain(f), 64); err == nil && holdsWord(text, plain(f)) {
+			known = append(known, n)
+		}
+	}
 	for _, f := range answerFacts(pageURLRe.ReplaceAllString(answer, " "), "") {
-		if f[0] < '0' || f[0] > '9' || holdsWord(text, plain(f)) || slices.Contains(out, f) {
+		if f[0] < '0' || f[0] > '9' || holdsWord(text, plain(f)) || slices.Contains(out, f) || addsUp(plain(f), known) {
 			continue
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// addsUp says whether figure is the sum or the difference of two that the answer names beside it: 23 and 6.2 metres deep, so
+// 16.8 metres deeper.
+func addsUp(figure string, known []float64) bool {
+	n, err := strconv.ParseFloat(figure, 64)
+	if err != nil {
+		return false
+	}
+	for i, a := range known {
+		for _, b := range known[i+1:] {
+			if a != b && (math.Abs(math.Abs(a-b)-n) < 1e-6 || math.Abs(a+b-n) < 1e-6) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ---- a second look at the answer ----
@@ -757,7 +780,7 @@ func (s *webStats) secondLook(answer string) string {
 	if d := s.passedDate(answer); d != "" {
 		about = "Today is " + chatNow().Format("2 January 2006") + ", so " + d + " has passed. The next one is the first date after today that the pages give."
 	} else if odd := s.strangeFigures(answer); len(odd) > 0 && !s.otherText {
-		about = "These figures are on none of the pages you were given: " + strings.Join(odd[:min(len(odd), 6)], ", ") + ". Keep one only if you added or subtracted figures that are on the pages, and say so. " +
+		about = "These figures are on none of the pages you were given: " + strings.Join(odd[:min(len(odd), 6)], ", ") + ". Keep one only if you worked it out from figures that are on the pages, and say how. " +
 			"Never guess a figure from a pattern or from memory: if the pages do not give what was asked, say that they do not."
 	}
 	if about == "" {

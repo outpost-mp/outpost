@@ -377,13 +377,15 @@ func TestAnswerIsLookedAtAgain(t *testing.T) {
 		{"When was the club founded?", "In 2016.", "", "In 2016.", "2016"},
 		{"When was the club founded?", "In 2016.", "In 2016 or 2017.", "In 2016.", "2016"},
 		{"When was the club founded?", "The T12 one has 40 members.", "", "The T12 one has 40 members.", ""},
+		{"How many more members?", "The clubs have 1,240 and 865 members, so 375 more.", "", "The clubs have 1,240 and 865 members, so 375 more.", ""},
+		{"How many more members?", "The clubs have 1,240 and 865 members, so 385 more.", "It is 375 more.", "It is 375 more.", ": 385."},
 		{"When is the next race?", "On 11 October 2026.", "On 10 October 2027.", "On 10 October 2027.", "11 October 2026 has passed"},
 		{"When is the next race?", "On October 11, 2026, then on 10 October 2027.", "The one on 2026-10-11 was the last; the next is on 10 October 2027.", "The one on 2026-10-11 was the last; the next is on 10 October 2027.", "October 11, 2026 has passed"},
 		{"When is the next race?", "On October 10th, 2027, a year after 11 October 2026.", "", "On October 10th, 2027, a year after 11 October 2026.", ""},
 		{"When was the last race?", "On 11 October 2026.", "", "On 11 October 2026.", ""},
 	} {
 		st := &webStats{searches: 1, ask: x.ask}
-		st.keep("http://club.example/", webPage{Text: "40 members. Races: 11 October 2026, 10 October 2027."})
+		st.keep("http://club.example/", webPage{Text: "40 members, once 865 and 1,240. Races: 11 October 2026, 10 October 2027."})
 		asked := ""
 		out := st.lookAgain(context.Background(), func(_ context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			asked = spec.Messages[len(spec.Messages)-1].Content
