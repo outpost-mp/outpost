@@ -150,7 +150,9 @@ Defender does to a fresh update. Windows 10 or 11 is the closer match when one i
      named like a newer agent program; `OUTPOST_LAB_INSTALL_PLANT=0` skips this), runs the controller's own one-paste Windows
      command as a new user would, checks the fresh node (joins on the release version, service, firewall rule, Defender
      exclusion, the node check, and that the planted program, rule and ownership are gone and that same account cannot
-     write to the folders or open `node.json`), then always puts the original folder and node back and deletes the fresh node from the
+     write to the folders or open `node.json`), then removes it again and installs per user: a throwaway standard account runs
+     the same release with `install node --no-service`, the node must run and connect as that account, a second standard
+     account must be kept out, and Quit and a new start must work (`OUTPOST_LAB_INSTALL_PERUSER=0` skips this), then always puts the original folder and node back and deletes the fresh node from the
      controller. If it says **RESTORE** failed: delete the fresh `C:\ProgramData\outpost`, rename `outpost.lab-keep` back,
      run `C:\ProgramData\outpost\outpost.exe install node` as administrator, remove the extra node on the Nodes page; or roll
      back the snapshot. A left-over `outpost.lab-keep` stops the next run before it changes anything.
@@ -164,7 +166,7 @@ Defender does to a fresh update. Windows 10 or 11 is the closer match when one i
      is back, run the workflow again with `afterreboot`: Windows restarted, the service came back before anyone signed in,
      and the same node is online on the same version with its model files, settings and loaded model. Two runs, because the
      runner goes down with the restart.
-Never give this runner `ubuntu-24.04` or `windows-latest` as a label. The tray and a per-user (`--no-service`) node stay
+Never give this runner `ubuntu-24.04` or `windows-latest` as a label. The tray icon and its menu stay
 by hand (`testing/windows/check-windows.ps1` with prompts).
 
 ## macOS lab runner
