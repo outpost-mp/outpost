@@ -238,7 +238,10 @@ func shortStalls(t *testing.T) {
 	fastWatchdog(t)
 	st, bl, sp, re := watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck
 	watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = 400*time.Millisecond, 400*time.Millisecond, 100*time.Millisecond, 30*time.Millisecond
-	t.Cleanup(func() { watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = st, bl, sp, re })
+	t.Cleanup(func() {
+		waitWatchdogs(t)
+		watchdogStall, watchdogBlocked, watchdogStopped, watchdogRecheck = st, bl, sp, re
+	})
 }
 
 func ask(l *llamaMgr, ctx context.Context) (*InferenceOutput, *ErrInfo) {

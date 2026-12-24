@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -44,6 +45,9 @@ var (
 	watchdogStopped = 3 * time.Second  // a request ended after this long without a word is worth a look at the server
 	watchdogRecheck = 5 * time.Second
 )
+
+// watchdogsOut counts the checks that run in the background, so that a test can wait for the last one before it sets the times back.
+var watchdogsOut sync.WaitGroup
 
 // quietClock says how long a stream has been quiet, and whether the model had begun to write.
 type quietClock struct {
@@ -92,7 +96,9 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc,
 	l.mu.Lock()
 	cmd := l.cmd
 	l.mu.Unlock()
+	watchdogsOut.Add(1)
 	go func() {
+		defer watchdogsOut.Done()
 		t := time.NewTicker(watchdogTick)
 		defer t.Stop()
 		strikes := 0
@@ -169,7 +175,9 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 	if cmd == nil || !l.rechecking.CompareAndSwap(false, true) {
 		return
 	}
+	watchdogsOut.Add(1)
 	go func() {
+		defer watchdogsOut.Done()
 		defer l.rechecking.Store(false)
 		dead := 0
 		probe := l.askSlots(context.Background())
@@ -335,7 +343,9 @@ func watchStall(ctx context.Context, cancel context.CancelFunc, tools bool) *qui
 	if tools {
 		return d
 	}
+	watchdogsOut.Add(1)
 	go func() {
+		defer watchdogsOut.Done()
 		t := time.NewTicker(watchdogTick)
 		defer t.Stop()
 		for {
