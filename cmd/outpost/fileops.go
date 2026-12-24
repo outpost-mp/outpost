@@ -349,7 +349,7 @@ func nearestLines(content, want string) string {
 	}
 	near := strings.TrimSpace(lines[best])
 	if len(near) > 100 {
-		near = near[:100] + "…"
+		near = near[:cutRune(near, 100)] + "…"
 	}
 	return fmt.Sprintf("The nearest match is line %d: %q. Read lines %d-%d with read_file.", best+1, near, lo+1, hi)
 }

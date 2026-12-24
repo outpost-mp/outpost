@@ -236,7 +236,7 @@ func (s *Stash) saveLocked() error {
 	return writeFileAtomic(filepath.Join(s.dir, "stash.json"), b, 0o600)
 }
 
-// saveIndexLocked writes the passages and their vectors (s.mu held).
+// saveIndexLocked writes the passages and their vectors (s.mu held, for reading is enough).
 func (s *Stash) saveIndexLocked() error {
 	if s.gone {
 		return nil
@@ -249,6 +249,7 @@ func (s *Stash) saveIndexLocked() error {
 	if err := writeFileAtomic(filepath.Join(s.dir, "passages.json"), pb, 0o600); err != nil {
 		return err
 	}
+	pb = nil // a big index is held twice while it is written: not three times
 	vb := make([]byte, 4*len(ix.vecs))
 	for i, x := range ix.vecs {
 		binary.LittleEndian.PutUint32(vb[4*i:], math.Float32bits(x))
@@ -404,8 +405,46 @@ func (c *Controller) stashKick(s *Stash) {
 	go c.stashWork(s)
 }
 
+// stashSaveShare: the index is written whole, so while many files are being indexed it is written only when that keeps
+// the disk busy for about one part in this many. After every file, 500 files wrote 6.5 GB for an index of 23 MB.
+const stashSaveShare = 20
+
+// stashSaveNew writes the index with the resources in fresh in it and marks them ready. Until then they stay "indexing",
+// also in stash.json, because after a restart their passages would be gone.
+func (c *Controller) stashSaveNew(s *Stash, fresh []*Resource) {
+	s.mu.RLock() // searches go on meanwhile
+	err := s.saveIndexLocked()
+	s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range fresh {
+		if r.Status != resIndexing {
+			continue
+		}
+		if r.Status = resReady; err != nil {
+			r.Status, r.Error = resFailed, explainErr(err)
+		}
+	}
+	s.Updated = time.Now()
+	_ = s.saveLocked()
+}
+
 // stashWork indexes queued resources one at a time, then returns.
 func (c *Controller) stashWork(s *Stash) {
+	var fresh []*Resource // indexed, but not on disk yet
+	var saved time.Time   // when the index was last written, and how long that took
+	var took time.Duration
+	save := func() {
+		start := time.Now()
+		c.stashSaveNew(s, fresh)
+		saved, fresh = time.Now(), nil
+		took = saved.Sub(start)
+	}
+	saveDue := func() { // also while a long file is being indexed: the files before it are ready
+		if len(fresh) > 0 && time.Since(saved) >= stashSaveShare*took {
+			save()
+		}
+	}
 	for {
 		s.mu.Lock()
 		var r *Resource
@@ -414,6 +453,11 @@ func (c *Controller) stashWork(s *Stash) {
 				r = x
 				break
 			}
+		}
+		if r == nil && len(fresh) > 0 && !s.gone {
+			s.mu.Unlock()
+			save()
+			continue // another file may have come meanwhile
 		}
 		if r == nil || s.gone {
 			s.working, s.curRes, s.cancel = false, "", nil
@@ -431,24 +475,28 @@ func (c *Controller) stashWork(s *Stash) {
 					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
 				}
 			}()
-			return c.stashIndexResource(ctx, s, r)
+			return c.stashIndexResource(ctx, s, r, saveDue)
 		}()
 		cancel()
 		s.mu.Lock()
-		if err != nil && r.Status != resReady {
+		if err != nil {
 			// Its passages from an earlier index stay (stashIndexResource swaps
 			// them only when it has the new ones): dropping them here emptied
 			// the search in memory while passages.json still held them.
 			r.Status, r.Error = resFailed, explainErr(err)
+			s.Updated = time.Now()
+			_ = s.saveLocked()
+		} else {
+			fresh = append(fresh, r)
 		}
-		s.Updated = time.Now()
-		_ = s.saveLocked()
 		s.mu.Unlock()
+		saveDue()
 	}
 }
 
-// stashIndexResource reads, cuts and embeds one resource and adds its passages.
-func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resource) error {
+// stashIndexResource reads, cuts and embeds one resource and adds its passages in memory; stashSaveNew writes them.
+// It calls between now and then while it embeds, without a lock held.
+func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resource, between func()) error {
 	data, err := os.ReadFile(filepath.Join(s.dir, "files", r.File))
 	if err != nil {
 		return err
@@ -514,6 +562,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		s.mu.Lock()
 		r.Done = i + len(grp)
 		s.mu.Unlock()
+		between()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -538,11 +587,10 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	s.dropPassagesLocked(r.ID)
 	s.idx.ps = append(s.idx.ps, ps...)
 	s.idx.vecs = append(s.idx.vecs, vecs...)
-	s.idx.post = nil
-	if err := s.saveIndexLocked(); err != nil {
-		return err // not ready: after a restart its passages would be gone
+	if s.idx.post != nil {
+		s.idx.build() // adds the new ones
 	}
-	r.Status, r.Passages, r.Done = resReady, len(ps), len(ps)
+	r.Passages, r.Done = len(ps), len(ps)
 	return nil
 }
 
@@ -552,20 +600,7 @@ func (s *Stash) dropPassagesLocked(resID string) {
 	if ix == nil {
 		return
 	}
-	var ps []Passage
-	var vecs []float32
-	for i, p := range ix.ps {
-		if p.Res == resID {
-			continue
-		}
-		ps = append(ps, p)
-		if ix.dim > 0 && len(ix.vecs) == ix.dim*len(ix.ps) {
-			vecs = append(vecs, ix.vecs[i*ix.dim:(i+1)*ix.dim]...)
-		}
-	}
-	if len(ps) != len(ix.ps) {
-		ix.ps, ix.vecs, ix.post = ps, vecs, nil
-	}
+	ix.drop(func(p Passage) bool { return p.Res == resID })
 }
 
 // stashRemoveResource deletes a resource, its file and its passages.
@@ -686,7 +721,7 @@ func (c *Controller) stashReembed(s *Stash) error {
 		return errors.New("the stash changed while it was being re-indexed; try again")
 	}
 	oldModel, oldDim, oldVecs := s.Model, s.Dim, s.idx.vecs
-	s.Model, s.Dim, s.idx.dim, s.idx.vecs, s.idx.post = model, dim, dim, vecs, nil
+	s.Model, s.Dim, s.idx.dim, s.idx.vecs = model, dim, dim, vecs
 	if err := s.saveIndexLocked(); err != nil { // the new vectors are not on disk, so the new model's name must not be either
 		s.Model, s.Dim, s.idx.dim, s.idx.vecs = oldModel, oldDim, oldDim, oldVecs
 		return err

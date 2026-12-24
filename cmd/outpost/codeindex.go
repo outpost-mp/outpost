@@ -200,7 +200,7 @@ func declsText(repo, rel string) string {
 	if len(d) == 0 {
 		s := string(data)
 		if len(s) > 1500 {
-			s = s[:1500] + "\n…(truncated)\n"
+			s = s[:cutRune(s, 1500)] + "\n…(truncated)\n"
 		}
 		return s
 	}

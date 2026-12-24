@@ -9,6 +9,7 @@ package main
 // origin (pages go through the sandboxed preview panel instead).
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -112,6 +113,11 @@ func (c *Controller) handleProjectArtifactUpload(w http.ResponseWriter, r *http.
 		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
+	tooBig := fmt.Sprintf("one upload holds at most %d GB: send the files in parts", maxArtifactUpload>>30)
+	if r.ContentLength > maxArtifactUpload { // said at once, not after all of it was sent
+		writeJSON(w, 413, map[string]string{"error": tooBig})
+		return
+	}
 	root := p.artifactsDir()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -154,6 +160,10 @@ func (c *Controller) handleProjectArtifactUpload(w http.ResponseWriter, r *http.
 			dst, err := safeJoin(root, rel)
 			if err == nil {
 				err = writeUpload(dst, part)
+			}
+			if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) { // sent without its size
+				fail(413, rel+": "+tooBig)
+				return
 			}
 			if err != nil {
 				fail(500, rel+": "+err.Error())

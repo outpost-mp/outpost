@@ -301,9 +301,9 @@ function questionsCard(m, live) {
 // A question an agent asked while working; the answer goes straight back to it.
 function agentQuestionCard(m) {
   const q = (m.questions || [])[0] || { question: m.text, options: [] };
-  if (!m.pending) return `<div class="card-msg quiet"><div class="card-head">A worker asked</div><p>${esc(q.question)}</p></div>`;
+  if (!m.pending) return `<div class="card-msg quiet"><div class="card-head">A worker asked</div><p class="ask-text">${esc(q.question)}</p></div>`;
   const opts = (q.options || []).map((o) => `<button class="small" data-act="task-agent-answer" data-msg="${esc(m.id)}" data-answer="${esc(o)}">${esc(o)}</button>`).join('');
-  return `<div class="card-msg"><div class="card-head">A worker needs a decision</div><p>${esc(q.question)}</p>
+  return `<div class="card-msg"><div class="card-head">A worker needs a decision</div><p class="ask-text">${esc(q.question)}</p>
     ${opts ? `<div class="card-actions">${opts}</div>` : ''}
     <div class="card-actions"><input class="opt-other" id="aq-${esc(m.id)}" placeholder="Your answer…" aria-label="Your answer"><button class="primary" data-act="task-agent-answer" data-msg="${esc(m.id)}">Send answer</button><span class="hint">Only that worker waits; the rest keeps going.</span></div></div>`;
 }

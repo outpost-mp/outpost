@@ -99,7 +99,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(req.Note) > 4000 {
-		req.Note = req.Note[:4000]
+		req.Note = req.Note[:cutRune(req.Note, 4000)]
 	}
 	sid := r.PathValue("sid")
 	t.mu.Lock()

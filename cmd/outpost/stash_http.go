@@ -413,9 +413,15 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 	var all []hitView
 	words := 0
 	for _, s := range stashes {
-		s.mu.Lock()
-		if s.idx != nil && s.idx.post == nil {
-			s.idx.build()
+		s.mu.RLock()
+		for s.idx != nil && !s.idx.built() {
+			s.mu.RUnlock()
+			s.mu.Lock()
+			if s.idx != nil {
+				s.idx.build()
+			}
+			s.mu.Unlock()
+			s.mu.RLock()
 		}
 		ix := s.idx
 		var hits []StashHit
@@ -433,7 +439,7 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 			h.Stash = s.ID
 			all = append(all, hitView{StashHit: h, ResName: s.resourceNameLocked(h.Res)})
 		}
-		s.mu.Unlock()
+		s.mu.RUnlock()
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Fused > all[j].Fused })
 	if rr {
