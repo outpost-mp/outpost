@@ -402,10 +402,10 @@ func TestChatTitles(t *testing.T) {
 }
 
 func TestSummaryIsContinuedNotRepeated(t *testing.T) {
-	if s := summaryRequest("", []ChatMessage{{Role: "user", Content: " hi "}, {Role: "assistant", Content: "yo"}}); s != "Conversation to summarize:\nUser: hi\n\nAssistant: yo\n\n" {
+	if s := summaryRequest("", []ChatMessage{{Role: "user", Content: " hi "}, {Role: "assistant", Content: "yo"}}, 9000); s != "Conversation to summarize:\nUser: hi\n\nAssistant: yo\n\n" {
 		t.Errorf("first: %q", s)
 	}
-	if s := summaryRequest("notes", []ChatMessage{{Role: "user", Content: "hi"}}); s != "Summary so far:\nnotes\n\nMessages to add to it:\nUser: hi\n\n" {
+	if s := summaryRequest("notes", []ChatMessage{{Role: "user", Content: "hi"}}, 9000); s != "Summary so far:\nnotes\n\nMessages to add to it:\nUser: hi\n\n" {
 		t.Errorf("next: %q", s)
 	}
 	g := newChatRig(t)
@@ -422,7 +422,7 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 	fakeInferHold.Store(&f)
 	t.Cleanup(func() { fakeInferHold.Store(nil) })
 	grow(0, 20)
-	out, note := c.withSummary(t.Context(), "long", "n", hist, 6000)
+	out, note := c.withSummary(t.Context(), "long", "n", hist, 6000, 6000)
 	if note == "" || !strings.HasSuffix(out[0].Content, strings.Repeat("s", 9)+"…") {
 		t.Fatalf("%q", note)
 	}
@@ -434,7 +434,7 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 	reply = "second"
 	g.asked()
 	grow(20, 30)
-	if _, note = c.withSummary(t.Context(), "long", "n", hist, 6000); note == "" {
+	if _, note = c.withSummary(t.Context(), "long", "n", hist, 6000, 6000); note == "" {
 		t.Fatal("no summary")
 	}
 	sent := g.asked()
@@ -447,17 +447,17 @@ func TestSummaryIsContinuedNotRepeated(t *testing.T) {
 	}
 	// An earlier message was edited: the notes no longer hold, so all of it is read again.
 	hist[1].Content = "question 0. changed " + strings.Repeat("q", 300)
-	c.withSummary(t.Context(), "long", "n", hist, 6000)
+	c.withSummary(t.Context(), "long", "n", hist, 6000, 6000)
 	if sent = g.asked(); len(sent) != 1 || !strings.HasPrefix(sent[0].Messages[1].Content, "Conversation to summarize:") {
 		t.Errorf("after an edit: %+v", sent)
 	}
 	// No summary to be had: the chat goes on as it was, and the old notes are not claimed.
 	hist[1].Content = "question 0. again " + strings.Repeat("q", 300)
 	reply = "  "
-	if out, note = c.withSummary(t.Context(), "long", "n", hist, 6000); note != "" || out[0].Content != "sys" {
+	if out, note = c.withSummary(t.Context(), "long", "n", hist, 6000, 6000); note != historyLostNote || out[0].Content != "sys" {
 		t.Errorf("an empty summary: %q %q", note, out[0].Content)
 	}
-	if out, note = c.withSummary(t.Context(), "gone", "n", hist, 6000); note != "" || len(out) != len(hist) {
+	if out, note = c.withSummary(t.Context(), "gone", "n", hist, 6000, 6000); note != "" || len(out) != len(hist) {
 		t.Error("a chat that is gone was summarized")
 	}
 	_ = ch

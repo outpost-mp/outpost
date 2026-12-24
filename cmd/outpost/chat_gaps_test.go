@@ -493,12 +493,12 @@ func TestHistoryCutToFit(t *testing.T) {
 		{21, 100 + 13*each, 9},
 		{21, 100 + 13*each - 1, 17},
 		{21, 100 + 5*each, 17},
-		{21, 100 + 5*each - 1, 21}, // the grid would be past the end
+		{21, 100 + 5*each - 1, 19}, // the grid would be past the end, so it is finer and the last exchange stays
 		{21, 0, 21},
 		{4, 0, 3 + 1}, // the last one is an answer: still sent
 	} {
 		msgs := mk(tc.n, 84)
-		if got := fitStart(msgs, tc.budget); got != tc.want {
+		if got := fitStart(msgs, tc.budget, tc.budget); got != tc.want {
 			t.Errorf("%d messages, room %d: from %d, want %d", tc.n, tc.budget, got, tc.want)
 		}
 		if got := fitHistory(msgs, tc.budget); len(got) != len(msgs)-tc.want+1 || got[0].Role != "system" {
@@ -508,7 +508,7 @@ func TestHistoryCutToFit(t *testing.T) {
 	// Two answers in a row where the cut falls: it starts with the next question.
 	msgs := mk(21, 84)
 	msgs[9].Role = "assistant"
-	if got := fitStart(msgs, 100+20*each); got != 11 {
+	if got := fitStart(msgs, 100+20*each, 100+20*each); got != 11 {
 		t.Errorf("starts at %d", got)
 	}
 }

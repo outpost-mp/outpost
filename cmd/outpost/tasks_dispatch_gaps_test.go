@@ -380,7 +380,7 @@ func TestNodesWithRoomForTheFiles(t *testing.T) {
 		writeAt(t, filepath.Join(r.task.repoDir(), "own.txt"), strings.Repeat("x", own))
 		writeAt(t, filepath.Join(r.task.repoDir(), "dep.txt"), strings.Repeat("x", dep))
 		var ids []string
-		for _, n := range c.roomyNodes(r.task, r.task.Plan.Subtasks[1], ns, all, waited) {
+		for _, n := range c.roomyNodes(r.task, r.task.Plan.Subtasks[1], ns, all, waited, nil) {
 			ids = append(ids, n.ID)
 		}
 		return strings.Join(ids, " ")
