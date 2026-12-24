@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestControllerHostFromURL(t *testing.T) {
@@ -39,22 +38,18 @@ func TestBuildNotes(t *testing.T) {
 // The built-in node refuses commands when no sandbox keeps them out of the controller's files. The check
 // used to send one anyway and then advised "try Sandbox: basic", which cannot help there.
 func TestClusterCheckSkipsCommandOnOpenBuiltinNode(t *testing.T) {
-	c := &Controller{
-		nodes: map[string]*NodeRec{"l": {ID: "l", Name: "built-in", Local: true, ExecEnabled: true,
-			Hello: &Hello{AgentVersion: Version, ModelsFreeBytes: 1 << 40, OS: "darwin"}}},
-		conns:    map[string]*nodeConn{"l": {}},
-		lastSeen: map[string]time.Time{},
-		lastHB:   map[string]*Heartbeat{},
-		lives:    map[string]*nodeLive{},
+	c := &Controller{}
+	local := &NodeRec{ID: "l", Local: true, ExecEnabled: true, Hello: &Hello{OS: "darwin"}}
+	if c.nodeConfinesLocked(local) {
+		t.Fatal("a built-in node without Landlock counts as confined")
 	}
-	rows := c.checkRowsInit()
-	c.check.Rows = rows
-	c.checkNode(rows[0])
-	if st := rows[0].Steps["command"]; st.State != "skip" || !strings.Contains(st.Text, "built-in") {
+	row := &checkRow{ID: "l", Name: "built-in", Online: true, Steps: map[string]checkStep{}}
+	c.checkCommand(row, true, true, *local.Hello)
+	if st := row.Steps["command"]; st.State != "skip" || !strings.Contains(st.Text, "built-in") {
 		t.Fatalf("command step = %+v, want a skip that names the built-in node", st)
 	}
 	var notes string
-	for _, n := range rows[0].Notes {
+	for _, n := range row.Notes {
 		notes += n.Text + "\n"
 	}
 	if !strings.Contains(notes, "runs commands only when its sandbox") || strings.Contains(notes, "Sandbox: basic") {
