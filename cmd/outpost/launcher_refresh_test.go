@@ -209,3 +209,38 @@ func TestHeldNameWhenTheOldOneStays(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// Cut off without an outpost.exe, and the node was updated before it could go on: the new version finishes with a
+// copy of itself (prepareLauncher accepts no other version).
+func TestLauncherSwapGoesOnAsAnotherVersion(t *testing.T) {
+	r := newSwapRig(t)
+	func() {
+		defer func() { recover() }()
+		r.done = func(step int) {
+			if step == 3 {
+				panic("killed")
+			}
+		}
+		r.run()
+	}()
+	r.done = nil
+	r.bootable(t, "after the kill")
+	const next = newProgram + " next version"
+	if err := os.WriteFile(r.self, []byte(next), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.prepare = func(p string) error {
+		if b, _ := os.ReadFile(p); string(b) != next {
+			return fmt.Errorf("another version: %s", b)
+		}
+		return nil
+	}
+	for range 2 {
+		if _, err := r.run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(r.exe); r.service != r.exe || string(b) != next {
+		t.Errorf("service %s, outpost.exe %q", r.service, b)
+	}
+}

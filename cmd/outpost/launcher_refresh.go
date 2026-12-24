@@ -17,7 +17,7 @@ package main
 //	1. outpost.new.exe is written, checked, run once (`version`)   service -> outpost.exe (old)
 //	2. the service is set to start outpost.new.exe                 service -> outpost.new.exe
 //	3. outpost.exe is renamed to outpost.old-<n>.exe               service -> outpost.new.exe
-//	4. outpost.exe is made as a copy of outpost.new.exe            service -> outpost.new.exe
+//	4. outpost.exe is written, another copy of this version         service -> outpost.new.exe
 //	5. the service is set to start outpost.exe                     service -> outpost.exe (new)
 //
 // Whatever is left of a swap that was cut off is finished or cleaned up at the next connection. The running service
@@ -148,7 +148,7 @@ func (s launcherSwap) run() (bool, error) {
 				return false, err
 			}
 		}
-		if err := s.writeNew(); err != nil {
+		if err := s.writeCopy(s.newExe(), 2); err != nil { // room for the second copy as well
 			os.Remove(s.newExe())
 			return false, err
 		}
@@ -174,9 +174,9 @@ func (s launcherSwap) run() (bool, error) {
 	}
 	// A second copy, not a second name (hard link) for the first: Windows removes no name of a running program, so
 	// outpost.new.exe would stay for as long as the service runs outpost.exe.
-	if err := s.copyNew(); err != nil {
+	if err := s.writeCopy(s.exe, 1); err != nil {
 		if aside != "" {
-			if s.rename(aside, s.exe) == nil && s.setServicePath(s.exe) == nil {
+			if s.rename(aside, s.exe) == nil && flushNames(filepath.Dir(s.exe)) == nil && s.setServicePath(s.exe) == nil {
 				os.Remove(s.newExe())
 			}
 		}
@@ -190,24 +190,17 @@ func (s launcherSwap) run() (bool, error) {
 	return true, nil // the other name is removed at a later start: by then the service's setting is surely on disk
 }
 
-// writeNew puts a checked copy of the running version at outpost.new.exe.
-func (s launcherSwap) writeNew() error {
+// writeCopy puts a checked copy of the running version at dst, if there is room for that many. It never copies
+// outpost.new.exe: after a cut-off swap that can be an older version than the one that goes on with it.
+func (s launcherSwap) writeCopy(dst string, copies int64) error {
 	want, size, err := fileSHA256(s.self)
 	if err != nil {
 		return err
 	}
-	if err := roomForUpdate(filepath.Dir(s.exe), 2*size); err != nil {
+	if err := roomForUpdate(filepath.Dir(s.exe), copies*size); err != nil {
 		return err
 	}
-	return s.place(s.self, s.newExe(), want)
-}
-
-func (s launcherSwap) copyNew() error {
-	want, _, err := fileSHA256(s.newExe())
-	if err != nil {
-		return err
-	}
-	return s.place(s.newExe(), s.exe, want)
+	return s.place(s.self, dst, want)
 }
 
 // place copies src to dst so that dst is never there half written, and only with the right to run it.
