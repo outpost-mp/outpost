@@ -66,7 +66,7 @@ other than your own LAN.
   hashed; you can list and end them, and sign out everywhere. API tokens are shown once, stored hashed, and cannot manage tokens, sessions, the
   certificate or backups.
 - **Browser hardening.** A strict `Content-Security-Policy` (no inline script or style), plus
-  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `X-Frame-Options: SAMEORIGIN` (the page shows its own threads in a frame), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Cross-Origin-Opener-Policy` and a restrictive `Permissions-Policy`. There is deliberately no HSTS
   because the certificate is self-signed by default.
 - **Memory pooling is off by default.** llama.cpp's RPC protocol has no authentication or encryption of
@@ -100,7 +100,7 @@ These are real gaps. Please do not treat them as fixed.
   semi-trusted code, not a multi-tenant sandbox: jobs still share the kernel, there is no memory or process
   cap yet (no cgroups), a job that runs as root keeps the node's uid, and a job can poison the files and the
   shared build cache of its own task. Kernels without Landlock get a reduced sandbox in *basic* (reported on
-  the node card) and a refused job in *strict*. **Windows and macOS nodes run commands unsandboxed**, with the
+  the node's sandbox setting) and a refused job in *strict*. **Windows and macOS nodes run commands unsandboxed**, with the
   node's own rights, as before: use an ordinary user, enable exec only on machines you can wipe and keep
   valuables off them. The design for those platforms is not in this repository yet (roadmap row 70 only covers who may use unconfined nodes).
 - **Text from outside is data, but a model can still be fooled.** Web pages, documents, git repositories

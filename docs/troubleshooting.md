@@ -36,7 +36,7 @@ Find what you see, then follow the link.
 | Check one machine | `outpost doctor --controller https://192.0.2.10:8443` on that machine: data folder, disk, whether the controller answers, its certificate, the clock, port 8444, CPU, RAM, GPU and Vulkan. On a Linux node that has joined, run it without `sudo` (or pass `--data ~/.outpost/node`) so it reads the node's own folder |
 | Check every node | **Check cluster** on the Nodes page: a short model call, a command (if allowed), the file-sharing port, disk, clock, version and llama.cpp build of every online node, with a fix for each problem |
 | A clock that is wrong | *Clock off* on the Nodes page names a node; a red line at the top of the page means the controller's own clock ([what it does then](operations.md#where-things-live)) |
-| Version | `outpost version` on any machine; the sidebar shows the controller's |
+| Version | `outpost version` on any machine; the account menu at the bottom of the sidebar shows the controller's |
 
 ## Installing the controller
 
@@ -228,7 +228,7 @@ internet access to it.
   downloads it once and copies it to the nodes over your network.
 - **A gated model** (the download fails with 401 or 403 from Hugging Face): accept the model's terms on Hugging
   Face and add your Hugging Face token under Settings → API keys → Hugging Face (or in the setup wizard's Models step).
-- **A mirror or proxy:** Settings → Models → *Advanced: where models are downloaded from*.
+- **A mirror or proxy:** Settings → Models → Model copies on the controller → *Advanced: keep the controller's copy, download address*.
 - **No internet anywhere:** download the `.gguf` file elsewhere and use **Add a model → Upload** on the Models page, or
   a model folder on a NAS ([install.md](install.md#model-folders-on-the-network)).
 
@@ -239,7 +239,7 @@ join code, load and unload models that are on a node or on the controller, copy 
 Artifacts, run tasks on local models and make backups.
 
 - **The first model load can take about 10 seconds longer** (up to 30 with some connection faults), once every few
-  minutes, because Outpost looks for a newer llama.cpp first. A node then stays on the build it runs.
+  minutes, because Outpost checks the list of llama.cpp releases first. A node then stays on the build it runs.
 - **What needs the internet says so.** The message names the service, such as "Hugging Face could not be reached (its name
   could not be looked up)". That covers new models, web search, the update check, Claude and OpenRouter.
 - **What comes back by itself:** a model whose look-up or download to the controller failed for want of a connection starts
@@ -282,7 +282,7 @@ the node, which only suggests models expected to reach your target speed (8 toke
 
 **The first answer after a load takes long, later ones are quick.** The node reads Outpost's own instructions once and
 then keeps them in memory until the model unloads. On a node without a GPU that first read can take from half a minute
-to a few minutes. A longer idle unload time (Settings → Nodes) makes it happen less often, and web search, Run code,
+to a few minutes. A longer idle unload time (Settings → Models → Idle unload) makes it happen less often, and web search, Run code,
 connectors and past-chat lookups each add to what is read.
 
 **The load fails with a llama.cpp message about an unknown model architecture.** That model family needs a newer
@@ -331,7 +331,7 @@ On Linux nodes, commands for tasks and chats run in a sandbox. See
 [Letting nodes run commands](install.md#letting-nodes-run-commands).
 
 **A task never runs its tests.** No online node allows commands. On the Nodes page click a node and turn on
-**Allow commands**. If the tests need a tool such as Go, **Install Go** on that node's tools line.
+**Allow commands**. If the tests need a tool such as Go, use **Install** under **Tools** in the node's **All settings…** (Commands).
 
 **A test fails with a "permission denied" or "not found" for a tool in your home folder.** Linux commands run in a
 sandbox that hides your home folder. Install the tool under `/usr/local` or `/opt`, or see the sandbox section in

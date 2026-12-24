@@ -1030,7 +1030,7 @@
         <div class="card">
           <p class="hint">llama.cpp, the program that runs the models, is not inside Outpost's binary, so it updates without an Outpost release. By default the controller keeps one settled build for all nodes and moves it about once a week: one node tries the newest release first, and the others follow at their next model load once it has loaded a model and passed a check. A build that cannot start on a machine leaves that machine on the build it had, and a model that will not load on a build installed just for it sends the machine back to its previous build.</p>
           <label for="set-llbuild">Hold every node to this build <span class="hint">(a release tag such as <code>b6789</code>; empty means the settled build, the default)</span></label>
-          <input id="set-llbuild" placeholder="newest" autocomplete="off" spellcheck="false">
+          <input id="set-llbuild" placeholder="settled build" autocomplete="off" spellcheck="false">
           <label for="set-llrepo">Download builds from <span class="hint">(a GitHub <code>owner/name</code>; empty uses <code>ggml-org/llama.cpp</code>)</span></label>
           <input id="set-llrepo" placeholder="ggml-org/llama.cpp" autocomplete="off" spellcheck="false">
           <div class="note warn"><b>Whatever this repository publishes runs on your nodes.</b> A repository must name its release files like llama.cpp's (<code>llama-&lt;tag&gt;-bin-ubuntu-x64.tar.gz</code> and so on). A node that cannot run a pinned build keeps the build it has.</div>

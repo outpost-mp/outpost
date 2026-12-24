@@ -850,7 +850,7 @@ function renderPjFiles(p) {
   const files = (pjData && pjDataFor === p.id && pjData.files) || [];
   const total = (pjData && pjData.files_total) || files.length;
   const sug = (p.suggestions || []).length;
-  setHTML('pj-files-body', `<p class="hint">Project instructions are under <b>Edit</b>: right-click the project, or press <b>⋯</b> at the top of its page.${sug ? ` <button class="link-btn" data-act="proj-edit" data-id="${esc(p.id)}">${sug} suggested rule${sug === 1 ? '' : 's'} waiting</button>` : ''}</p>
+  setHTML('pj-files-body', `<p class="hint">Project instructions are under <b>Instructions…</b> in the project's menu: click its name at the top of the page.${sug ? ` <button class="link-btn" data-act="proj-edit" data-id="${esc(p.id)}">${sug} suggested rule${sug === 1 ? '' : 's'} waiting</button>` : ''}</p>
     <h4 class="pj-h4">Files <span class="muted">${total}</span></h4>
     ${files.length ? `<ul class="pj-files">${files.map((f) => `<li><a href="#" class="mono" data-act="proj-file" data-path="${esc(f.path)}">${esc(f.path)}</a><span class="muted">${bytes(f.bytes)}</span></li>`).join('')}</ul>${total > files.length ? `<p class="hint">Showing the first ${files.length}. The .zip has them all.</p>` : ''}` : '<p class="hint">No files yet. The first task writes them.</p>'}`);
 }
