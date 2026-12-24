@@ -57,8 +57,10 @@ func newMovingConn(c net.Conn) *movingConn {
 	return m
 }
 
-// monoTime is the time at a count of monoNow. It can be compared with time.Now() whatever the clock did in between.
-func monoTime(at int64) time.Time { return procStarted.Add(time.Duration(at)) }
+// monoTime is the time at a count of monoNow. It can be compared with time.Now() whatever the clock did in between, and
+// its date is today's clock less the time that passed: counting on from the date the program started with would show
+// and save (LastSeenAt) a wrong day once the clock has been set.
+func monoTime(at int64) time.Time { return time.Now().Add(time.Duration(at - monoNow())) }
 
 func (m *movingConn) Read(p []byte) (int, error) {
 	k, err := m.Conn.Read(p)
@@ -334,7 +336,13 @@ func (m *movingConn) heard(writing *sync.Mutex) time.Time {
 		return in
 	}
 	if m.busy.Load() {
-		return time.Now()
+		// Unless the busy reader is itself waiting for a writer (some handlers answer at once): a write that is stuck
+		// on a dead link must still be noticed, by the bytes that leave.
+		if writing.TryLock() {
+			writing.Unlock()
+			return time.Now()
+		}
+		return monoTime(m.out.Load())
 	}
 	if f := m.free.Load(); f != 0 { // the reader has been busy on this connection
 		if free := monoTime(f); free.After(in) {

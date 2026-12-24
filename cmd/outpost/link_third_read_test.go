@@ -131,6 +131,12 @@ func TestWorkspaceCloseRunsBesideTheReader(t *testing.T) {
 // A report is taken and acted on in one step, so that two connections of one node (the old one still has reports in
 // hand when the new one brings the next) cannot act on them out of order.
 func TestReportsOfTwoConnectionsStayInOrder(t *testing.T) {
+	for range 10 { // one round alone lets the fault through now and then
+		reportsStayInOrder(t)
+	}
+}
+
+func reportsStayInOrder(t *testing.T) {
 	c := newNodeLink(t).c
 	c.mu.Lock()
 	c.jobs["j"] = &JobRec{ID: "j", NodeID: "n1", Kind: "exec", Status: "running"}

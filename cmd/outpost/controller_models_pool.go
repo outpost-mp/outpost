@@ -217,6 +217,10 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			}
 			return nil
 		}
+		if errors.Is(err, errNodeAway) {
+			// The node or the link went away: that says nothing about the build, so nothing is held against it.
+			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)
+		}
 		if variant == "win-x64-cuda" && !explicit {
 			log.Printf("%s: the CUDA build of llama.cpp did not install (%v); staying on Vulkan", c.nodeLabel(id), err)
 			c.markCUDABad(id)
