@@ -51,6 +51,8 @@ func newBadLink(t *testing.T, to string) *badLink {
 				in.Close()
 				continue
 			}
+			smallBuffers(in)
+			smallBuffers(out)
 			b.mu.Lock()
 			b.open = append(b.open, in, out)
 			b.mu.Unlock()
@@ -60,6 +62,15 @@ func newBadLink(t *testing.T, to string) *badLink {
 	}()
 	t.Cleanup(func() { l.Close(); b.cut() })
 	return b
+}
+
+// smallBuffers makes a writer notice what a slow link carries as it goes. In the megabytes that the system gives a local
+// connection a third must be free before a waiting write goes on: two thirds of a second at 2 MB/s, with nothing moving.
+func smallBuffers(c net.Conn) {
+	if t, ok := c.(*net.TCPConn); ok {
+		_ = t.SetReadBuffer(64 << 10)
+		_ = t.SetWriteBuffer(64 << 10)
+	}
 }
 
 func (b *badLink) addr() string { return b.l.Addr().String() }
@@ -373,9 +384,10 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 // A big message on a slow link takes longer than the limit for silence, on both sides, and still arrives; one that does not
 // move at all ends.
 func TestBigMessageOnASlowLink(t *testing.T) {
-	quickLink(t, 50*time.Millisecond, 700*time.Millisecond)
+	const limit = 700 * time.Millisecond
+	quickLink(t, 50*time.Millisecond, limit)
 	old := writeStuck
-	writeStuck = 700 * time.Millisecond
+	writeStuck = limit
 	t.Cleanup(func() { writeStuck = old }) // after the rig is gone
 	r := newMailRig(t)
 	r.c.jobs["big"] = &JobRec{ID: "big", NodeID: "n1", Kind: "exec", Status: "running"}
@@ -383,6 +395,7 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	r.run(t)
 	r.n.connMu.Lock()
 	first := r.n.conn
+	smallBuffers(r.n.link.Conn)
 	r.n.connMu.Unlock()
 	r.link.rate.Store(2 << 20)
 	start := time.Now()
