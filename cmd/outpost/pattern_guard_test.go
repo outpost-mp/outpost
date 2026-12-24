@@ -402,6 +402,7 @@ var droppedReads = map[string]struct {
 	"agent.go":                  {1, "a project file the agent shows to the model"},
 	"node_toolinstall.go":       {1, "apt-get's output, for an error message"},
 	"cad.go":                    {1, "shows a model's code; an empty answer when it is gone"},
+	"chat_run_files.go":         {1, "a file an earlier answer made, handed to a new run: one that is gone is left out"},
 	"catalog_shapes.go":         {1, "a cache of model headers, read again from the source when missing"},
 	"clockwatch.go":             {1, "the last seen time; without it the clock counts as not checked"},
 	"codeindex.go":              {1, "a project's ignore file, which most projects do not have"},
