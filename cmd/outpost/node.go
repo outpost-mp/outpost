@@ -68,6 +68,9 @@ type Node struct {
 	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
 	conn        *websocket.Conn
 	connMu      sync.Mutex
+	link        *movingConn    // the network connection below conn (connMu)
+	mail        nodeMail       // reports the controller has not confirmed (connMu; link.go)
+	opsNow      map[string]int // operations under way (mu; opBegin)
 	stats       *statSampler
 	updating    bool
 	restarting  bool // updating was set for a plain restart, not an update (only changes what jobs are told)
@@ -312,9 +315,10 @@ func runNode(args []string) error {
 				time.Sleep(2 * time.Second)
 				n.sweepWorkRoot()
 			}
+			n.dropJobMail("") // the controller has given these jobs up too
 			swept = true
 		}
-		if !fast && backoff < 30*time.Second {
+		if !fast && backoff < 15*time.Second {
 			backoff *= 2
 		}
 	}
@@ -391,6 +395,9 @@ func (n *Node) trialFailedNote() string {
 
 var errRemoved = errors.New("node removed")
 
+// joinPause is the wait after a join that did not reach the controller, longer after each try.
+var joinPause = 2 * time.Second
+
 func doJoin(token, name string) (NodeConfig, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
 	if err != nil {
@@ -405,7 +412,17 @@ func doJoin(token, name string) (NodeConfig, error) {
 	}
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: pinnedTLS(jt.Fingerprint)}}
 	body, _ := json.Marshal(JoinRequest{Secret: jt.Secret, Hostname: name})
-	resp, err := client.Post(strings.TrimRight(jt.URL, "/")+"/v1/node/join", "application/json", bytes.NewReader(body))
+	var resp *http.Response
+	cut := false // a try ended after the request went out, so the controller may have used the code already
+	for try := 1; ; try++ {
+		resp, err = client.Post(strings.TrimRight(jt.URL, "/")+"/v1/node/join", "application/json", bytes.NewReader(body))
+		if err == nil || try == 4 || strings.Contains(err.Error(), "fingerprint mismatch") {
+			break
+		}
+		cut = cut || !netguard.NeverSent(err)
+		log.Printf("cannot reach the controller at %s, trying again: %v", jt.URL, explainErr(err))
+		time.Sleep(time.Duration(try) * joinPause)
+	}
 	if err != nil {
 		return NodeConfig{}, fmt.Errorf("cannot reach the controller at %s: %w", jt.URL, err)
 	}
@@ -413,6 +430,9 @@ func doJoin(token, name string) (NodeConfig, error) {
 	if resp.StatusCode != 200 {
 		var e ErrInfo
 		_ = json.NewDecoder(resp.Body).Decode(&e)
+		if cut {
+			return NodeConfig{}, fmt.Errorf("the connection was cut while joining, and the join code may be used up by that: make a new one with Add node in the web UI (%s)", e.Message)
+		}
 		return NodeConfig{}, fmt.Errorf("join refused (%d): %s", resp.StatusCode, e.Message)
 	}
 	var jr JoinResponse
@@ -444,37 +464,52 @@ func (n *Node) setPin(fp string) error {
 }
 
 func (n *Node) send(typ string, body any) error {
-	b, err := newEnvelope(typ, body)
+	job, mail := isMail(typ, body)
+	env, err := makeEnvelope(typ, body)
 	if err != nil {
 		return err
 	}
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
+	if mail = mail && n.mail.keep; mail {
+		n.mail.seq++
+		env.Seq = n.mail.seq
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return err
+	}
+	if mail {
+		// Kept until the controller confirms it (link.go): when it cannot be sent now, or is lost on
+		// the way, it goes out after the next welcome. Until that welcome nothing may overtake what waits.
+		n.mail.add(mailItem{seq: env.Seq, typ: typ, job: job, b: b})
+		if n.conn != nil && n.mail.open {
+			_ = writeMoving(n.conn, n.link, b)
+		}
+		return nil
+	}
 	if n.conn == nil {
 		return errors.New("not connected")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return n.conn.Write(ctx, websocket.MessageText, b)
+	return writeMoving(n.conn, n.link, b)
 }
 
 // sendHelloFirst writes the hello on a fresh connection and only then lets other senders use it.
 // The list of running jobs is taken at the last moment, under the send lock: a job that ends
 // from here on sends its result after the hello.
-func (n *Node) sendHelloFirst(conn *websocket.Conn, h Hello) error {
+func (n *Node) sendHelloFirst(conn *websocket.Conn, link *movingConn, h Hello) error {
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
-	h.RunningJobs = n.runningIDs()
+	h.Ops = n.opsUnderWay()
+	h.RunningJobs = append(n.runningIDs(), n.mail.finishedJobs()...) // one whose result still waits here is not lost
 	b, err := newEnvelope("node.hello", h)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := conn.Write(ctx, websocket.MessageText, b); err != nil {
+	if err := writeMoving(conn, link, b); err != nil {
 		return err
 	}
-	n.conn = conn
+	n.conn, n.link = conn, link
 	return nil
 }
 
@@ -486,8 +521,17 @@ func (n *Node) session() (bool, error) {
 
 func (n *Node) sessionInner(welcomed *bool) error {
 	wsURL := strings.Replace(strings.TrimRight(n.cfg.Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
-	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(n.pin())}}
-	dctx, dcancel := context.WithTimeout(context.Background(), 20*time.Second)
+	var link *movingConn
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		link = newMovingConn(c)
+		return link, nil
+	}
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(n.pin()), DialContext: dial}}
+	dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
 	conn, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
 		HTTPClient: hc,
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + n.cfg.NodeKey}},
@@ -502,7 +546,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	conn.SetReadLimit(256 << 20)
 	defer func() {
 		n.connMu.Lock()
-		n.conn = nil
+		n.conn, n.link, n.mail.open = nil, nil, false
 		n.connMu.Unlock()
 		conn.CloseNow()
 	}()
@@ -512,13 +556,15 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	// heartbeats), and the hello takes a while to build, so it is built before anything else can
 	// see the connection and written under the send lock, which is released with the connection
 	// in place.
-	if err := n.sendHelloFirst(conn, n.hello()); err != nil {
+	if err := n.sendHelloFirst(conn, link, n.hello()); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	noWelcome := time.AfterFunc(time.Minute, func() { conn.CloseNow() }) // the link died right after the hello
 	_, msg, err := conn.Read(ctx)
+	noWelcome.Stop()
 	if err != nil {
 		return err
 	}
@@ -541,6 +587,15 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	defer n.setOnline(false)
 	defer n.mcpStopAll("the connection to the controller was lost")
 	n.applySettings(wel.Settings)
+	if wel.Mail {
+		go watchLink(ctx, link, func() {
+			log.Printf("nothing arrived from the controller for %s; connecting again", linkDead)
+			conn.CloseNow()
+		})
+	}
+	if err := n.openMail(wel.Mail); err != nil {
+		return err
+	}
 	log.Printf("connected to %s (exec %s)", n.cfg.Controller, onOff(wel.Settings.ExecEnabled))
 
 	go n.heartbeatLoop(ctx)
@@ -553,6 +608,13 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		}
 		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
+			continue
+		}
+		if env.Type == "node.alive" { // not a use of this node
+			var a NodeAlive
+			if json.Unmarshal(env.Body, &a) == nil {
+				n.mailConfirmed(a.Got)
+			}
 			continue
 		}
 		n.sleepTouch(env.Type) // anything the controller asks for counts as use (node_sleep.go)
@@ -578,6 +640,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					c()
 				}
 				n.mu.Unlock()
+				n.dropJobMail(jc.JobID) // nobody waits for it
 			}
 		case "node.settings":
 			var s NodeSettings
@@ -609,11 +672,12 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "runtime.install":
 			var ri RuntimeInstall
 			if json.Unmarshal(env.Body, &ri) == nil {
+				op, install := "runtime", n.installRuntime
 				if ri.Runtime == "sd" {
-					go n.installSDRuntime(ri)
-				} else {
-					go n.installRuntime(ri)
+					op, install = "runtime.sd", n.installSDRuntime
 				}
+				end := n.opBegin(op, ri.Variant)
+				go func() { defer end(); install(ri) }()
 			}
 		case "toolchain.install":
 			var ti ToolInstall
@@ -645,7 +709,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.push":
 			var mp ModelPush
 			if json.Unmarshal(env.Body, &mp) == nil {
-				go n.pushModel(mp)
+				end := n.opBegin("model.push", mp.Name)
+				go func() { defer end(); n.pushModel(mp) }()
 			}
 		case "peer.grant":
 			var pg PeerGrant
@@ -665,7 +730,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.fetch":
 			var mf ModelFetch
 			if json.Unmarshal(env.Body, &mf) == nil {
-				go n.fetchModel(mf)
+				end := n.opBegin("model.fetch", mf.Name)
+				go func() { defer end(); n.fetchModel(mf) }()
 			}
 		case "model.load":
 			var ml ModelLoad
@@ -677,7 +743,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.vllm.forget() // an explicit load replaces an idle-unloaded vLLM model at once, before any wake
 				if ml.Engine == engineVLLM {
 					vt, lt := n.vllm.begin(), n.llama.begin() // both tickets in arrival order, here
-					go n.vllm.load(ml, vt, lt)
+					end := n.opBegin("model.load", ml.Name)
+					go func() { defer end(); n.vllm.load(ml, vt, lt) }()
 					break
 				}
 				if ml.Engine != "" {
@@ -685,7 +752,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					break
 				}
 				want := n.llama.beginLoad(ml.Name) // the ticket is taken in arrival order, here, not in the goroutine
+				end := n.opBegin("model.load", ml.Name)
 				go func() {
+					defer end()
 					if !n.llama.loadAt(ml, want) {
 						// Replaced by a newer request, which saves its own state. Tell the controller's waiter,
 						// unless the newer request is a load of this same model: that one reports its own result.
@@ -707,7 +776,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			if n.ext.attached() || n.vllm.active() { // an attached server's memory is not Outpost's to lend; vLLM has taken the whole card
 				n.opStatus("rpc", "serve", "failed", 0, 0, "another model server uses this node's memory, so it cannot lend it: pick another helper, or stop that server first")
 			} else {
-				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
+				end := n.opBegin("rpc", "serve")
+				n.rpc.ops.add(func() { defer end(); n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":
 			n.rpc.ops.add(func() {
@@ -864,7 +934,7 @@ func (n *Node) hello() Hello {
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
-		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(),
+		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(), Ops: n.opsUnderWay(),
 		IntegratedGPUs: hw.Integrated, MissingDrivers: detectMissingDrivers(hw), VulkanAvailable: vulkanAvailable(), NvidiaDriver: nvidiaDriverVersion(), Glibc: localGlibc(), NoAVX2: cpuLacksAVX2(),
 		RollbackTo:  previousVersion(n.agentDir()),
 		TrialFailed: n.trialFailedNote(),

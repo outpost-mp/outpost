@@ -49,15 +49,21 @@ type Envelope struct {
 	ID      string          `json:"id"`
 	ReplyTo string          `json:"reply_to,omitempty"`
 	TS      time.Time       `json:"ts"`
+	Seq     int64           `json:"seq,omitempty"` // numbers a node's reports that must arrive (link.go)
 	Body    json.RawMessage `json:"body"`
 }
 
 func newEnvelope(typ string, body any) ([]byte, error) {
-	b, err := json.Marshal(body)
+	env, err := makeEnvelope(typ, body)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(Envelope{V: ProtocolVersion, Type: typ, ID: newID("msg"), TS: time.Now().UTC(), Body: b})
+	return json.Marshal(env)
+}
+
+func makeEnvelope(typ string, body any) (Envelope, error) {
+	b, err := json.Marshal(body)
+	return Envelope{V: ProtocolVersion, Type: typ, ID: newID("msg"), TS: time.Now().UTC(), Body: b}, err
 }
 
 // newID returns prefix_ + 13 hex chars of millisecond time + 12 random hex chars,
@@ -205,6 +211,7 @@ type Hello struct {
 	RunID             string       `json:"run_id,omitempty"`           // random, new each time this program starts
 	UptimeS           int64        `json:"uptime_s,omitempty"`         // seconds since this program started (node_uptime.go)
 	MachineUptimeS    int64        `json:"machine_uptime_s,omitempty"` // seconds since the machine started; 0 = unknown
+	Ops               []string     `json:"ops,omitempty"`              // operations under way here (opKey), so a wait for one survives a lost connection (link.go)
 	LinkStory         string       `json:"link_story,omitempty"`       // how this run lost its last connection to the controller, in the node's words
 }
 
@@ -277,6 +284,13 @@ type Welcome struct {
 	Protocol int          `json:"protocol"`
 	Error    *ErrInfo     `json:"error,omitempty"`
 	Settings NodeSettings `json:"settings"`
+	Mail     bool         `json:"mail,omitempty"` // this controller sends node.alive and confirms reports (link.go)
+}
+
+// NodeAlive is "node.alive", sent to nodes with the feature linkFeature: the connection works, and every numbered report
+// up to Got has arrived.
+type NodeAlive struct {
+	Got int64 `json:"got"`
 }
 
 type Heartbeat struct {
@@ -627,6 +641,7 @@ type RPCPeer struct {
 	Addr        string `json:"addr"`        // the helper's peer server, host:port
 	Fingerprint string `json:"fingerprint"` // its pinned certificate
 	Token       string `json:"token"`       // the pool's stream token
+	Name        string `json:"name,omitempty"`
 }
 
 // RPCStart asks a node to lend its memory: run llama.cpp's RPC server.
@@ -786,4 +801,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run"}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", linkFeature}, kvFeatures()...)

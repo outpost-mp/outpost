@@ -93,6 +93,7 @@ func (n *NodeRec) yieldOn() bool      { return boolOr(n.YieldGPU, true) }
 
 type nodeConn struct {
 	conn  *websocket.Conn
+	link  *movingConn // the network connection below conn; nil when it is not watched
 	mu    sync.Mutex
 	addr  string
 	since time.Time // when this connection said hello
@@ -114,9 +115,7 @@ func (nc *nodeConn) send(typ string, body any) error {
 
 // writeHeld writes one message. The caller holds nc.mu.
 func (nc *nodeConn) writeHeld(b []byte) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return nc.conn.Write(ctx, websocket.MessageText, b)
+	return writeMoving(nc.conn, nc.link, b)
 }
 
 type outChunk struct {
@@ -273,6 +272,7 @@ type Controller struct {
 	cooldown   map[string]time.Time
 	warmed     map[string]time.Time // when each node was last asked to load its idle-unloaded model back (chat_warm.go)
 	restarts   map[string]time.Time
+	mail       map[string]*mailBox  // which reports of each node have arrived (c.mu; link.go)
 	why        map[string]*nodeWhy  // drops, crashes and job results per node (c.mu; node_why.go)
 	poolStale  map[string]time.Time // main node -> when a helper reconnected
 	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)
@@ -395,6 +395,7 @@ func runController(args []string) error {
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
+		ConnContext:       withMoving,
 	}
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
@@ -440,7 +441,11 @@ func runController(args []string) error {
 	}
 	done := make(chan struct{})
 	go c.handleSignals(srv, done)
-	err = srv.ListenAndServeTLS("", "")
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	err = srv.ServeTLS(movingListener{ln}, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		<-done
 		return nil

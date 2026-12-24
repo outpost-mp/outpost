@@ -83,7 +83,7 @@ func (c *Controller) vllmLoadCheck(id string, m *ModelRec) error {
 
 // loadVLLMPipeline is loadPipeline for a Hugging Face folder model: no llama.cpp build, no pool,
 // the files straight from their source, then vllm serve on the node.
-func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, nc *nodeConn, m *ModelRec, ml ModelLoad) error {
+func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, m *ModelRec, ml ModelLoad) error {
 	if err := c.vllmLoadCheck(id, m); err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, nc *nodeCo
 	if pooled {
 		return errors.New("vLLM models cannot use memory pooling")
 	}
-	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
+	if err := c.ensureModelOnNode(ctx, id, m); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -101,6 +101,10 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, nc *nodeCo
 	}
 	ml = ModelLoad{Name: ml.Name, Engine: engineVLLM, Ctx: ml.Ctx, Parallel: ml.Parallel}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	nc, err := c.nodeConnSoon(ctx, id)
+	if err != nil {
+		return err
+	}
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}

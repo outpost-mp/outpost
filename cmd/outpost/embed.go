@@ -210,7 +210,7 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 			return nil, err
 		}
 		if i == 0 {
-			err = c.ensureModelOnNode(ctx, id, nc, m)
+			err = c.ensureModelOnNode(ctx, id, m)
 		}
 		var out *EmbedOutput
 		if err == nil {

@@ -431,6 +431,9 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return fmt.Errorf("looking up %s: %w", d.Label, err)
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "downloading", BytesTotal: totalFetch(fetch)})
+		if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the install before this may have outlasted a connection
+			return err
+		}
 		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Base: c.modelBase(), Token: c.hfTokenFor(c.modelBase()), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
 			return err
 		}

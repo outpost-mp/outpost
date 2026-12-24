@@ -128,12 +128,9 @@ func TestCancelledSetupSendsNothing(t *testing.T) {
 	c := loadTestController(t)
 	got := recordingNode(t, c, "a")
 	m := &ModelRec{Name: "d", Status: "ready", Storage: "direct", Repo: "x/y", HFFiles: []string{"f.gguf"}, Files: []ModelFile{{Path: "f.gguf", Bytes: 1}}}
-	c.mu.Lock()
-	nc := c.conns["a"]
-	c.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := c.ensureModelOnNode(ctx, "a", nc, m); err != context.Canceled {
+	if err := c.ensureModelOnNode(ctx, "a", m); err != context.Canceled {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	time.Sleep(150 * time.Millisecond)

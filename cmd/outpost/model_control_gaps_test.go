@@ -223,10 +223,7 @@ func TestLoadAFolderModel(t *testing.T) {
 
 	c, g = vllmFixture(t)
 	c.nodes["a"].Pool = []string{"b"}
-	c.mu.Lock()
-	nc := c.conns["a"]
-	c.mu.Unlock()
-	if err := c.loadVLLMPipeline(context.Background(), "a", nc, c.models["folder"], ModelLoad{Name: "folder"}); err == nil || !strings.Contains(err.Error(), "pooling") {
+	if err := c.loadVLLMPipeline(context.Background(), "a", c.models["folder"], ModelLoad{Name: "folder"}); err == nil || !strings.Contains(err.Error(), "pooling") {
 		t.Errorf("on a pool: %v", err)
 	}
 	if l := g.told(); len(l) != 0 {

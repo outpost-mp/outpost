@@ -335,3 +335,5 @@ func TestFetchSaysThatThisDiskFailed(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func init() { giveUpAfter = time.Second } // a peer that is really gone must not hold a test up

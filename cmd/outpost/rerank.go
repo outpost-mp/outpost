@@ -106,7 +106,7 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 					defer rerankWarming.Delete(id)
 					wctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 					defer cancel()
-					if err := c.ensureModelOnNode(wctx, id, nc, m); err != nil {
+					if err := c.ensureModelOnNode(wctx, id, m); err != nil {
 						rerankCoolDown()
 					}
 				}()

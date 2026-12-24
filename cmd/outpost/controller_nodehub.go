@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -103,7 +104,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(32 << 20)
-	nc := &nodeConn{conn: conn, addr: r.RemoteAddr, since: time.Now()}
+	nc := &nodeConn{conn: conn, link: movingOf(r.Context()), addr: r.RemoteAddr, since: time.Now()}
 	ctx := r.Context()
 
 	// First message must be node.hello.
@@ -182,6 +183,13 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if trialNote != "" && !c.updateNoteDueLocked(n.ID, time.Now()) {
 		trialNote = ""
 	}
+	mail := hello.RunID != "" && slices.Contains(hello.Features, linkFeature)
+	sameRun := hello.RunID != "" && c.whyLocked(n.ID).runID == hello.RunID
+	if mail {
+		c.openBoxLocked(n.ID, &hello)
+	} else {
+		delete(c.mail, n.ID)
+	}
 	away := c.awayLocked(n.ID, &hello, n.AsleepSince != nil, time.Now())
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
 	// From here others can find the connection and send on it (the pool keeper, a settings broadcast, a
@@ -211,7 +219,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, j := range c.jobs {
 		if j.NodeID == n.ID && (j.Status == "dispatched" || j.Status == "running") && !running[j.ID] {
-			c.finishJobLocked(j, "lost", errf("lost", true, "%s restarted and no longer had this job", displayName(n)))
+			why := "%s restarted and no longer had this job"
+			if sameRun {
+				why = "the connection to %s was lost, and with it this job"
+			}
+			c.finishJobLocked(j, "lost", errf("lost", true, why, displayName(n)))
 		}
 	}
 	// Jobs the node still runs but the controller no longer tracks (it
@@ -220,7 +232,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	orphans := orphanJobsLocked(c.jobs, hello.RunningJobs)
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
-	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings})
+	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings, Mail: mail})
 	if welcomeErr == nil {
 		welcomeErr = nc.writeHeld(welcome)
 	}
@@ -296,6 +308,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		conn.CloseNow()
 		return
 	}
+	if mail {
+		go c.keepAlive(ctx, n.ID, hello.RunID, nc)
+	}
 	c.mcpNodeUp(n.ID, nc, hello.Features)
 	for _, id := range orphans {
 		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
@@ -322,6 +337,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.HasPrefix(env.Type, "mcp.") {
 			c.mcpFromNode(n.ID, &env)
+			continue
+		}
+		if mail && env.Seq > 0 && !c.takeMail(n.ID, hello.RunID, env.Seq) {
 			continue
 		}
 		c.handleNodeMessage(n.ID, &env)
@@ -550,7 +568,11 @@ func (c *Controller) offlineSweeper() {
 func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
 	for id, nc := range c.conns {
-		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
+		seen := c.lastSeen[id]
+		if in := nc.link.lastIn(); in.After(seen) {
+			seen = in // part of a big message on a slow link: the heartbeats wait behind it
+		}
+		if now.Sub(seen) > 3*heartbeatSeconds*time.Second {
 			name := id
 			if n := c.nodes[id]; n != nil {
 				name = displayName(n)

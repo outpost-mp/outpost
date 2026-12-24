@@ -197,7 +197,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 					defer decideWarming.Delete(id)
 					wctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 					defer cancel()
-					if err := c.ensureModelOnNode(wctx, id, nc, m); err != nil {
+					if err := c.ensureModelOnNode(wctx, id, m); err != nil {
 						decideCoolDown()
 					}
 				}()
