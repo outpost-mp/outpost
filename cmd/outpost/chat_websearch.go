@@ -85,6 +85,32 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	return "Web search results (from a research helper, with sources; cite the URLs when you use them):\n" + text, note
 }
 
+// searchOnce holds the brief of one answer over all its tries, so that a node that drops out does not make
+// the same question be searched, and paid for, a second time (answerChatNode).
+type searchOnce struct {
+	done        bool
+	brief, note string
+}
+
+type searchOnceKey struct{}
+
+func withSearchOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, searchOnceKey{}, &searchOnce{})
+}
+
+// searchBriefOnce is chatSearchBrief, looked up once per answer. The tries of an answer run one after the other.
+func (c *Controller) searchBriefOnce(ctx context.Context, chatID string, hist []ChatMessage) (brief, note string) {
+	s, _ := ctx.Value(searchOnceKey{}).(*searchOnce)
+	if s != nil && s.done {
+		return s.brief, s.note
+	}
+	brief, note = c.chatSearchBrief(ctx, chatID, hist)
+	if s != nil && ctx.Err() == nil {
+		s.done, s.brief, s.note = true, brief, note
+	}
+	return brief, note
+}
+
 // searchConversation is the end of the conversation, for the search helper: the latest question is always in it,
 // and earlier messages are left out once it gets long.
 func searchConversation(hist []ChatMessage) string {
