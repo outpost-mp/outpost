@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -497,8 +500,7 @@ func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
 		}
 	}()
 	taken, asked := held.Addr().(*net.TCPAddr).Port, 0
-	t.Cleanup(func() { llamaPort = freePort })
-	llamaPort = func() (int, error) {
+	s.llama.pickPort = func() (int, error) {
 		if asked++; asked <= 2 {
 			return taken, nil
 		}
@@ -509,14 +511,46 @@ func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
 		t.Errorf("model %q, ready %v after %d ports: %s", m, ready, asked, s.lastErr())
 	}
 	// It does not try for ever.
-	llamaPort = func() (int, error) { asked++; return taken, nil }
+	s.llama.pickPort = func() (int, error) { asked++; return taken, nil }
 	asked = 0
 	e, _ := s.llama.stopIf(s.llama.begin())
 	err = s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e)
 	if err == nil || asked != 3 || !strings.Contains(err.Error(), "couldn't bind") {
 		t.Errorf("after %d ports: %v", asked, err)
 	}
-	s.llama.stop() // or it is started again while the port function changes back
+	s.llama.stop()
+}
+
+// The program that has the port may be a model server too and say that it is ready: that is not the end of the load's
+// server by a crash either.
+func TestPortTakenByAnotherModelServer(t *testing.T) {
+	s := newStartNode(t)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer other.Close()
+	var asked atomic.Int32
+	s.llama.pickPort = func() (int, error) {
+		if asked.Add(1) == 1 {
+			return other.Listener.Addr().(*net.TCPAddr).Port, nil
+		}
+		return freePort()
+	}
+	e, _ := s.llama.stopIf(s.llama.begin())
+	if err := s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the server on its own port", func() bool {
+		s.llama.mu.Lock()
+		defer s.llama.mu.Unlock()
+		return asked.Load() == 2 && s.llama.cmd != nil
+	})
+	if err := s.llama.waitReady(e, 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.crashes != 0 {
+		t.Errorf("counted as a crash: %s", s.lastCrash)
+	}
 }
 
 // Pause and Resume pressed right after each other: what a restart finds is what the node says.
