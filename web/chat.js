@@ -141,6 +141,7 @@ function setupCardHTML() {
 function chatPickRender() {
   $('chat-main').classList.toggle('chat-fresh', !chatCur && !chatProject); // a new plain chat: the message box sits mid-page under the model choice (style.css, .chat-fresh)
   if (chatCur) return;
+  chatJumpSync(); // the chat left behind may have been scrolled up
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
   const card = (c, extra) => `<button type="button" class="mcard ${c.id === sel ? 'sel' : ''}" data-model="${esc(c.id)}" aria-pressed="${c.id === sel}"><span class="tdot ${c.tone === 'on' ? 'work' : 'needs'}"></span><span class="mt">${esc(c.t)}</span><span class="mr">${c.id === sel ? '✓ selected' : esc(c.note)}</span><span class="ms">${esc(c.s)}${extra || ''}</span></button>`;
   // Research is a mode of the message box (Ask | Task | Research), as in a project, so it is not a card here.
@@ -481,7 +482,7 @@ function chatMsgsHTML() {
 // The jump-to-latest button shows while the conversation is scrolled well above its end.
 function chatJumpSync() {
   const box = $('chat-msgs'), b = $('chat-jump');
-  if (box && b) b.classList.toggle('hidden', box.scrollHeight - box.scrollTop - box.clientHeight < 240);
+  if (box && b) b.classList.toggle('hidden', !chatCur || !chatCur.messages.length || box.scrollHeight - box.scrollTop - box.clientHeight < 240);
 }
 // Screen readers hear when an answer starts and what it says once it is finished, instead of every redraw of the
 // conversation while it is written. A long answer is cut: the rest is in the conversation to read at leisure.
@@ -1020,13 +1021,15 @@ function chatPlaceholder() {
 }
 chatPlaceholder();
 // Keep the page the size of what is really visible: Chrome on Android lets the keyboard cover the page,
-// which used to scroll the header away. Size the chat page to the visual viewport and keep the page at the top.
+// which used to scroll the header away, and Safari on an iPhone always does. Size the pages with a message box at the
+// bottom to the visual viewport and keep the page at the top.
 (function () {
   const vv = window.visualViewport;
   if (!vv) return;
   const fit = () => {
+    if (vv.scale > 1.01) return; // zoomed in with two fingers: what is visible is smaller, the page is not
     document.documentElement.style.setProperty('--vvh', vv.height + 'px');
-    if (page === 'chat' && chatPhone() && (vv.offsetTop || window.scrollY)) window.scrollTo(0, 0);
+    if (['chat', 'task', 'project'].includes(page) && chatPhone() && (vv.offsetTop || window.scrollY)) window.scrollTo(0, 0);
   };
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 })();
