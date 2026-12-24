@@ -447,6 +447,11 @@ func TestStorageNumbersAndSettings(t *testing.T) {
 
 func TestDiskWarningTurnsOnAndOff(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir()}
+	// Tests that ran before in this process may have left saves that failed: drop them, and one that works ends the count.
+	forgetUnsaved(filepath.Dir(filepath.Dir(c.dataDir)))
+	if err := writeFileAtomic(filepath.Join(c.dataDir, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if s := c.diskWarning(); s != "" {
 		t.Errorf("without trouble: %q", s)
 	}

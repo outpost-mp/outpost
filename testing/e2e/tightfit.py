@@ -26,7 +26,7 @@ async def main():
                 resp = await r.fetch(); await r.fulfill(response=resp, json=many(await resp.json(), 25))
             await ctx.route("**/api/state/events*", lambda r: r.abort()); await ctx.route("**/api/state", route)
             async def longname(r):  # "<node> · runs on CPU" under a model: a long computer name must wrap, not widen the table
-                resp = await r.fetch(); d = await resp.json()
+                resp = await r.fetch(headers={**r.request.headers, "if-none-match": ""}); d = await resp.json()
                 for fits in (d.get("fits") or {}).values():
                     for f in fits: f["name"] = "workstation-in-the-basement"
                 await r.fulfill(response=resp, json=d)

@@ -14,7 +14,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -148,8 +150,21 @@ func (n *Node) verifyModel(name string) error {
 			continue // nothing trusted to compare with
 		}
 		sum, size, err := fileSHA256(filepath.Join(dir, f.Path))
+		damaged := false
 		if err == nil && (!strings.EqualFold(sum, f.SHA256) || (f.Bytes > 0 && size != f.Bytes)) {
+			damaged = true
 			err = fmt.Errorf("%s does not match its recorded SHA-256: the file on disk is damaged, and if it happens again check the disk", f.Path)
+		}
+		if err != nil && !damaged && !errors.Is(err, fs.ErrNotExist) {
+			// The file could not be read just now (too many open files, a disk or network folder that is away for a
+			// moment, a changed permission). That says nothing about what is in it: the model stays, the load fails,
+			// and the next one checks again. Deleting here cost many GB for a passing fault, and a model adopted
+			// from a folder made by hand cannot be fetched again.
+			n.markVerified(name, false)
+			log.Printf("model %s could not be checked, so it was left as it is: %v", name, explainErr(err))
+			err = fmt.Errorf("%s could not be read to check it (%v); the model was left as it is", f.Path, explainErr(err))
+			n.opStatus("model.verify", name, "failed", 0, 0, err.Error())
+			return err
 		}
 		if err != nil {
 			n.markVerified(name, false)

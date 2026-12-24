@@ -132,8 +132,8 @@ func (pc *projectChat) view() projectChatView {
 func (c *Controller) projectChatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/chat", c.auth(c.handleProjectChat))
 	mux.HandleFunc("POST /api/projects/{id}/chat/stop", c.auth(c.handleProjectChatStop))
-	mux.HandleFunc("POST /api/chats/{id}/task", c.auth(c.handleChatTask))
-	mux.HandleFunc("POST /api/chats/task", c.auth(c.handleNewChatTask))
+	mux.HandleFunc("POST /api/chats/{id}/task", c.auth(c.once(c.handleChatTask)))
+	mux.HandleFunc("POST /api/chats/task", c.auth(c.once(c.handleNewChatTask)))
 	mux.HandleFunc("DELETE /api/projects/{id}/chat", c.auth(c.handleProjectChatClear))
 	mux.HandleFunc("GET /api/projects/{id}/file", c.auth(c.handleProjectFile))
 	mux.HandleFunc("POST /api/projects/{id}/file", c.auth(c.handleProjectSaveFile))

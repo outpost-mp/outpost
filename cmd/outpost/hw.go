@@ -439,6 +439,7 @@ type statSampler struct {
 	gpuDevices []string
 	win        winStats
 	rapl       raplSampler
+	macRAM     uint64 // the size of this Mac's RAM, once read
 }
 
 func newStatSampler() *statSampler {

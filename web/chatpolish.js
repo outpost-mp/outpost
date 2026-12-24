@@ -64,10 +64,17 @@ function chatPrint() {
   setTimeout(() => window.print(), 50);
 }
 
-$('chat-export-btn').onclick = () => openModal('modal-chat-export');
-$('exp-md').onclick = () => { chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
-$('exp-txt').onclick = () => { chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
-$('exp-pdf').onclick = () => { closeModal('modal-chat-export'); chatPrint(); };
+// No chat: a new one, one that was deleted, or one that was left while the dialog opened.
+function chatExportCan() {
+  if (chatCur) return true;
+  closeModal('modal-chat-export'); toast('No chat is open here, so there is nothing to export.');
+  return false;
+}
+function chatExportOpen() { if (chatExportCan()) openModal('modal-chat-export'); }
+$('chat-export-btn').onclick = chatExportOpen;
+$('exp-md').onclick = () => { if (!chatExportCan()) return; chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
+$('exp-txt').onclick = () => { if (!chatExportCan()) return; chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
+$('exp-pdf').onclick = () => { if (!chatExportCan()) return; closeModal('modal-chat-export'); chatPrint(); };
 
 // ---------- compare ----------
 let cmpId = null, cmpTimer = null;

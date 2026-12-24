@@ -171,7 +171,7 @@ function scRow(t) {
   </div>`;
   if (!scOpen.has(t.id)) return row;
   const r = t.request;
-  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', `${r.fix_rounds || state.default_fix_rounds} fix rounds`, `tests ${r.test_minutes || state.default_test_minutes} min`];
+  const opts = [r.review === false ? 'Peer review off' : 'Peer review on', ...(r.fix_rounds ? [`${r.fix_rounds} fix round${r.fix_rounds === 1 ? '' : 's'}`] : []), ...(r.test_minutes ? [`tests up to ${r.test_minutes} min`] : [])]; // what is not set follows the project or the default
   if (r.test_first) opts.push('tests first');
   if (r.mockup) opts.push('mockups first');
   const hist = (t.runs || []).length ? `<table class="sc-hist">${t.runs.map((x) => `<tr><td class="t">${esc(ctlTime(x.at, farFromNow(x.at)))}</td><td>${runLabel(x)}</td><td class="d">${runTook(x)}</td><td class="n">${runNote(x)}</td></tr>`).join('')}</table>`
@@ -191,7 +191,7 @@ function renderScheduled() {
   const all = !!state.schedules_paused;
   const sw = $('sc-pause-all'); sw.classList.toggle('on', all); sw.setAttribute('aria-checked', String(all));
   $('sc-tz').textContent = `A saved task is a request kept to run again. Schedules are planned on your nodes, so they never spend money. Times are the controller's clock (${utcLabel(state.controller_utc_offset || 0)})${clocksDiffer() ? `; this browser is on ${utcLabel(browserOffset())}, so next runs also show your time` : ''}.`;
-  setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
+  setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-admin data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
   const sched = list.filter(startsOnOwn), plain = list.filter((t) => !startsOnOwn(t));
   let h = '';
   if (!list.length) h = `<div class="card sh-empty"><p><b>No saved tasks yet</b></p><p class="sub wrap">Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
@@ -235,6 +235,8 @@ $('sc-ctx').addEventListener('keydown', (e) => {
 
 // ---------- edit the saved request ----------
 let editTpl = null;
+let tplWas = {}; // what the dialog showed when it was opened
+const tplFields = () => ({ name: $('tpl-edit-name').value, prompt: $('tpl-edit-prompt').value, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
 function openTplEdit(id) {
   editTpl = (state.templates || []).find((t) => t.id === id);
   if (!editTpl) return;
@@ -245,13 +247,17 @@ function openTplEdit(id) {
   $('tpl-edit-when').value = editTpl.then_when || 'passed';
   ensureTrigSection();
   drawTrigRows((editTpl.triggers || []).map((x) => ({ ...x })));
+  tplWas = tplFields();
   $('tpl-edit-err').classList.add('hidden');
   openModal('modal-tpl-edit');
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
   try {
-    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
+    // Only what was changed here is sent, so that a change made elsewhere while this was open stays.
+    const now = tplFields(), body = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(tplWas[k])));
+    if ('prompt' in body) { body.request = { ...((state.templates || []).find((t) => t.id === editTpl.id) || editTpl).request, prompt: body.prompt }; delete body.prompt; }
+    if (Object.keys(body).length) await post(`/api/templates/${editTpl.id}`, body);
     closeModal('modal-tpl-edit'); toast('Saved'); refresh();
   } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };

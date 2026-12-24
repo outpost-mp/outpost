@@ -593,7 +593,7 @@ func (c *Controller) genKick() {
 
 // genLoop hands queued pictures to free nodes and applies retention. It ends when stop closes (tests); nil runs for good.
 func (c *Controller) genLoop(stop <-chan struct{}) {
-	t := time.NewTicker(3 * time.Second)
+	t := time.NewTicker(genPoll)
 	prune := time.NewTicker(time.Hour)
 	defer t.Stop()
 	defer prune.Stop()
@@ -607,11 +607,19 @@ func (c *Controller) genLoop(stop <-chan struct{}) {
 			c.pruneGens()
 			continue
 		}
-		c.dispatchGens()
+		// With nothing in the queue there is no free node to look for: whatever adds a picture kicks, and the slow look is the backstop.
+		if c.dispatchGens() {
+			t.Reset(genPoll)
+		} else {
+			t.Reset(10 * genPoll)
+		}
 	}
 }
 
-func (c *Controller) dispatchGens() {
+const genPoll = 3 * time.Second
+
+// dispatchGens starts what can start now and reports whether pictures still wait for a node.
+func (c *Controller) dispatchGens() (waiting bool) {
 	type todo struct {
 		rec  *GenRec
 		it   *GenItem
@@ -623,7 +631,7 @@ func (c *Controller) dispatchGens() {
 	pause := c.gens.settings.PauseForTasks
 	c.gens.mu.Unlock()
 	if pause && c.anyTaskWorking() {
-		return // picture work waits for the coding tasks (gen_priority.go)
+		return true // picture work waits for the coding tasks (gen_priority.go)
 	}
 	c.mu.Lock()
 	c.gens.mu.Lock()
@@ -664,11 +672,15 @@ func (c *Controller) dispatchGens() {
 		it.active, it.again, it.jobID = true, false, ""
 		start = append(start, *next)
 	}
+	for _, rec := range c.gens.recs {
+		waiting = waiting || slices.ContainsFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
+	}
 	c.gens.mu.Unlock()
 	c.mu.Unlock()
 	for _, t := range start {
 		c.gens.making.Go(func() { c.runGenItem(t.rec, t.it, t.node, t.def) })
 	}
+	return waiting
 }
 
 var errGenCancelled = errors.New("cancelled")

@@ -49,7 +49,7 @@ async def main():
             assert w <= 390, f"Settings, {sec} is {w} px wide on a 390 px phone"
         # Models: a pick recommended for three nodes with long names wraps instead of widening the page (it ran 24 px past it)
         async def recommend(r):
-            resp = await r.fetch(); m = await resp.json()
+            resp = await r.fetch(headers={**r.request.headers, "if-none-match": ""}); m = await resp.json()
             m["recommended"] = {n["id"]: {"name": m["catalog"][0]["id"]} for n in long_nodes}
             await r.fulfill(response=resp, json=m)
         async def long_names(r):

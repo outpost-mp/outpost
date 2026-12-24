@@ -1,6 +1,6 @@
 ---
 title: Third read of the risky code
-status: Built (this PR); untested on the real cluster
+status: Built (PR 885 and the PR after it); untested on the real cluster
 size: S
 manual: Faults of timing between a node and the controller over a bad network; unit tests and the link tests with a real node and controller cover them (`link_third_read_test.go`), no lab check does
 ---
@@ -33,4 +33,61 @@ Left as they are, with the same gap as the last point (they send on a connection
 is just back): copies between nodes, a release sent to a node, the image runtime install, removing and adopting a model, attaching a
 model server, and tool installs.
 
-Untested on the real cluster, on Windows and on macOS.
+## One controller per data folder
+
+A second controller started by mistake on a data folder that is in use (another port, a copy started by hand beside the
+service) ran beside the first, and its clean-ups at the start removed files the first one was using. The controller now
+holds a lock on `controller.lock` in its data folder, as a node holds `node.lock`, and a second one ends with a clear message
+before it reads, writes or removes anything (`controller_lock.go`, `LockFile` in `internal/platform`). It is a lock of the
+operating system on the open file, so a crash or a power cut leaves nothing that blocks the next start. A start waits up to
+20 seconds for the lock, so an update or a restart hands over. On a network folder without file locks the controller starts
+anyway and says so in its log.
+
+## Taking turns
+
+A task that waited for a big model also stood in line for the node of a tiny model, which tasks leave out while a bigger one
+is there. Its place kept everybody else off that idle node until their calls gave up with "every node was busy". The task now
+stands in line only for nodes it can take (`wouldTake` in `tasks_dispatch.go`). A panic while a node computes embeddings lets
+go of that node's turn (`embed.go`).
+
+## Updates
+
+- Automatic install updated the controller to a build no node had tried when every node was busy and the first update could
+  not start. It now leaves the controller alone until a node has tried the version; and when nodes with the controller's own
+  system are connected, until one of those has (`autoInstall` in `controller_ghupdate.go`). A node of that system that
+  already runs the version counts, so one node that cannot update does not keep the controller back.
+- A first node that was sent the version, tried it and went back by itself, or restarted into it and never came back, did
+  not put that version on hold, because it is newer than the controller's own. Every automatic check then sent it to a first
+  node again. Both now hold it (`trialFailedLocked`, `runRollout`). A version this controller did not send to that node
+  holds nothing, and neither does a node that refused the update before restarting (busy, a broken download, no room).
+
+## Leftovers at the start
+
+The sweep at the start now also removes a task's `artifacts.new` and a project's `.connect` folder that a crash left
+(`internal/store/temps.go`). They are told from a running controller's own by their age. (Cut-off release uploads and
+downloads were already removed when the releases are loaded.)
+
+## Found and passed on
+
+- A person taken off a shared project could still read and change its files through their old tasks and conversations
+  there. Older than these merges; fixed in the access review's PR 886.
+
+## Found and left
+
+- "Ask before risky commands" is a hint, not a control: the list of risky commands is easy to pass (quoting, a script written
+  first, PowerShell forms), and the plan's own setup, test, build and preview commands are not asked about at all. Only "ask
+  before every command" covers the agent's commands. For the owner to decide.
+- Update everything, started by a person, still updates the controller when no node of its own system could try the build.
+- On Windows a controller started by hand first runs as the launcher, which reads the key files and may remove a stale
+  pin before its child takes the lock.
+- A clock set back while the start-up sweep still runs can make a just-made scratch folder look old.
+- A rollout is only in memory: a controller restart in the middle leaves the first node on the new version, unchecked.
+- On a full disk "revoked" and "removed" are answered while the change is only in memory (the banner says saving fails).
+- After ten wrong sign-ins with made-up names from one address, a made-up name is refused at once and a real one is not,
+  which tells names apart. `loginDone` is not deferred.
+- Sign-ins and invite links made while the clock was far off end at the next restart.
+- `nodes.json.bak` keeps a removed node's key until the next save of the node list.
+- A hostile node that reads very slowly can hold one controller writer; node settings are sent to nodes one after another.
+- A sealed command can leave very many package files and make the node look each one up while it holds its store lock.
+
+Untested on the real cluster, on Windows and on macOS (the lock on Windows and macOS is only compiled).

@@ -218,6 +218,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		Plan   *Plan   `json:"plan"`
 		Run    bool    `json:"run"`
 		CapUSD float64 `json:"cap_usd"`
+		Seen   string  `json:"seen"` // the message id of the plan that was edited
 	}
 	if err := readJSONBody(w, r, &req); err != nil || req.Plan == nil {
 		writeJSON(w, 400, map[string]string{"error": "the plan is missing from the request: reload the page and save it again"})
@@ -265,6 +266,10 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if t.staleCard("plan", req.Seen) {
+		writeJSON(w, 409, map[string]string{"error": "the plan has changed since you opened it, so your edit was not saved: compare it with the new plan"})
+		return
+	}
 	heldBlocked := c.heldPlanBlocked(r) // takes c.mu, so read it before t.mu
 	t.mu.Lock()
 	if t.Status != status {

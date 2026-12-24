@@ -67,8 +67,7 @@ func trialRollbackTarget(agentDir, running string) (agentCopy, bool) {
 		writeTrial(agentDir, t)
 		return agentCopy{}, false
 	}
-	os.Remove(trialPath(agentDir))
-	target, err := prepareRollback(agentDir, t.From)
+	target, err := prepareRollback(agentDir, t.From) // also ends the trial; when it fails, the next start tries again
 	if err != nil {
 		log.Printf("update trial: %s failed to start %d times but cannot roll back to %s: %v", running, t.Starts-1, t.From, explainErr(err))
 		return agentCopy{}, false

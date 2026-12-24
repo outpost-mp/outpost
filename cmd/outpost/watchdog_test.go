@@ -12,6 +12,7 @@ import (
 )
 
 func fastWatchdog(t *testing.T) {
+	waitWatchdogs(t) // of the test before, whose request has only just ended
 	q, tick, probe := watchdogQuiet, watchdogTick, watchdogProbe
 	watchdogQuiet, watchdogTick, watchdogProbe = 150*time.Millisecond, 50*time.Millisecond, 100*time.Millisecond
 	t.Cleanup(func() { waitWatchdogs(t); watchdogQuiet, watchdogTick, watchdogProbe = q, tick, probe })

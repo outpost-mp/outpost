@@ -42,7 +42,12 @@ type ghUpdateState struct {
 	Catalog string    `json:"catalog,omitempty"` // release whose model catalog is in use (catalog_remote.go); "" = built in
 	// AddNodeTried is when the controller's own version was last fetched for Add node (controller_addnode.go).
 	AddNodeTried time.Time `json:"-"`
+	// run is the check these values are from (Controller.ghRuns). Choosing another repository or branch clears the state,
+	// and with it run: a check that is still under way then changes nothing any more.
+	run int
 }
+
+var errSourceChanged = errors.New("the update source was changed during the check, so its result was dropped")
 
 type ghAsset struct {
 	Name   string `json:"name"`
@@ -228,10 +233,15 @@ func (c *Controller) neededPlatformsLocked() []string {
 	return out
 }
 
-func (c *Controller) setGH(f func(s *ghUpdateState)) {
+// setGH changes the state for the check run and says whether that check still counts.
+func (c *Controller) setGH(run int, f func(s *ghUpdateState)) bool {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ghState.run != run {
+		return false
+	}
 	f(&c.ghState)
-	c.mu.Unlock()
+	return true
 }
 
 // checkGitHub looks up the latest release and stores any newer binaries. It returns the version
@@ -245,13 +255,15 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 		c.mu.Unlock()
 		return "", errors.New("a check is already running: wait for it to finish")
 	}
-	c.ghState.Busy = "checking"
+	c.ghRuns++
+	run := c.ghRuns
+	c.ghState.Busy, c.ghState.run = "checking", run
 	c.mu.Unlock()
-	latest, fetched, err := c.checkGitHubRun(ctx)
-	if !netguard.Unreachable(err) {
-		c.fetchAddNodeCopies(ctx)
+	latest, fetched, err := c.checkGitHubRun(ctx, run)
+	if !netguard.Unreachable(err) && !errors.Is(err, errSourceChanged) {
+		c.fetchAddNodeCopies(ctx, run)
 	}
-	c.setGH(func(s *ghUpdateState) {
+	counts := c.setGH(run, func(s *ghUpdateState) {
 		s.Busy, s.Checked, s.Latest = "", time.Now(), latest
 		s.Fetched = fetched
 		s.Error = ""
@@ -259,6 +271,10 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 			s.Error = explainErr(err)
 		}
 	})
+	if !counts {
+		log.Printf("the check for a new release: %v", errSourceChanged)
+		return "", errSourceChanged
+	}
 	if err != nil {
 		when := "at the next interval"
 		if netguard.Unreachable(err) {
@@ -278,7 +294,7 @@ type fetchFailed struct {
 func (e *fetchFailed) Error() string { return e.msg }
 func (e *fetchFailed) Unwrap() error { return e.down }
 
-func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched []string, err error) {
+func (c *Controller) checkGitHubRun(ctx context.Context, run int) (latest string, fetched []string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	src, token, err := c.updResolved(ctx)
@@ -303,7 +319,7 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 		rel = b
 	}
 	latest = strings.TrimPrefix(rel.Tag, "v")
-	if compareVersions(latest, "0.0.1") <= 0 {
+	if !usableVersion(latest) {
 		return "", nil, fmt.Errorf("unexpected release tag %q", rel.Tag)
 	}
 	c.mu.Lock()
@@ -343,7 +359,7 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 	}
 	sums := parseSums(sumBytes)
 	if branch == "" { // a branch build never changes the suggested-models list
-		if err := c.updateCatalog(ctx, src, rel, latest, sums, token); err != nil {
+		if err := c.updateCatalog(ctx, run, src, rel, latest, sums, token); err != nil {
 			log.Printf("the model catalog was not updated; the current one stays: %v", explainErr(err))
 		}
 	}
@@ -360,8 +376,13 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 			errs = append(errs, name+" is not in release "+rel.Tag)
 			continue
 		}
-		c.setGH(func(s *ghUpdateState) { s.Busy = "downloading " + p })
-		if err := c.fetchReleaseAsset(ctx, src, a, wantSum, latest, token); err != nil {
+		if !c.setGH(run, func(s *ghUpdateState) { s.Busy = "downloading " + p }) {
+			return "", nil, errSourceChanged
+		}
+		if err := c.fetchReleaseAsset(ctx, run, src, a, wantSum, latest, token); err != nil {
+			if errors.Is(err, errSourceChanged) {
+				return "", nil, err
+			}
 			if netguard.Unreachable(err) && ctx.Err() == nil { // not: a slow line that used up this check's time
 				down = err
 			}
@@ -429,13 +450,18 @@ func (c *Controller) downloadReleaseAsset(ctx context.Context, src updSource, a 
 
 // fetchReleaseAsset downloads one binary next to the stored releases, verifies its SHA-256 and
 // that it is an Outpost binary of the announced version, then stores it like an upload.
-func (c *Controller) fetchReleaseAsset(ctx context.Context, src updSource, a ghAsset, wantSum, wantVersion, token string) error {
+func (c *Controller) fetchReleaseAsset(ctx context.Context, run int, src updSource, a ghAsset, wantSum, wantVersion, token string) error {
 	tmp, err := c.downloadReleaseAsset(ctx, src, a, wantSum, wantVersion, token)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	_, err = c.installRelease(tmp, a.Name)
+	_, err = c.installReleaseIf(tmp, a.Name, func() error { // the download took a while: this may no longer be the chosen source
+		if c.ghState.run != run {
+			return errSourceChanged
+		}
+		return nil
+	})
 	return err
 }
 
@@ -565,10 +591,17 @@ func (c *Controller) autoInstall() {
 	hold := c.settings.GitHubHoldVersion
 	wasOn := !c.settings.GitHubUpdatesOff && c.settings.GitHubAutoInstall
 	var ids []string
+	sameSystem := false // a node that runs the controller's own build is among them
+	// proven: a connected node of the controller's system runs the new version already (an earlier check updated it and
+	// put the controller off), so a node that still cannot update must not keep the controller back for good.
+	proven, own := false, c.releases[thisPlatform()]
 	for id, n := range c.nodes {
+		same := n.Hello != nil && platformKey(n.Hello.OS, n.Hello.Arch) == thisPlatform()
 		if rel := c.updateCandidateLocked(n); rel != nil && c.conns[id] != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) {
 			ids = append(ids, id)
+			sameSystem = sameSystem || same
 		}
+		proven = proven || same && !n.Local && c.conns[id] != nil && own != nil && n.Hello.AgentVersion == own.Version
 	}
 	c.mu.Unlock()
 	sort.Strings(ids)
@@ -577,7 +610,13 @@ func (c *Controller) autoInstall() {
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
 		if _, err := c.startRollout(ids); err != nil {
-			log.Printf("the automatic update did not install; install it from the Nodes page: %v", explainErr(err))
+			if !proven {
+				// No node tried the new version (all busy, or refused before the start), so the controller does not take
+				// it either: it used to go on and update itself to a build nothing had run. The next check tries again.
+				log.Printf("the automatic update did not install, and the controller stays on %s; the next check tries again, or install it from the Nodes page: %v", Version, explainErr(err))
+				return
+			}
+			log.Printf("the automatic update of the remaining nodes did not start; install it from the Nodes page: %v", explainErr(err))
 		} else {
 			// The rollout runs on for minutes after startRollout returns. Wait for it here, as Update
 			// everything does: without this the controller check below always saw a running rollout
@@ -613,6 +652,12 @@ func (c *Controller) autoInstall() {
 	rel := c.releases[thisPlatform()]
 	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active() &&
 		!ran.untestedLocked(rel) // a newer build arrived meanwhile: the next check tests it on one node first
+	if ok && sameSystem && !proven && ran.skippedLocked(thisPlatform()) {
+		// Nodes of other systems passed, but none that runs the controller's own build could start (all busy): that
+		// build is still untried, and a node here could have tried it.
+		ok = false
+		log.Printf("auto-install: no node with the controller's system (%s) tried %s, so the controller stays on %s until one has", thisPlatform(), rel.Version, Version)
+	}
 	if ok {
 		for id, u := range c.updates {
 			if ours[id] && u.State == "restarting" {
@@ -876,9 +921,9 @@ func (c *Controller) handleGitHubHold(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c.ghView())
 }
 
-// holdVersionRe accepts a release ("1.5.2") or a branch build ("1.5.2-dev.93"), which a rollback on the
+// holdVersionRe accepts a release ("1.5.2") or a branch build ("1.5.2-dev.93", "1.5.2-my-branch.7"), which a rollback on the
 // dev channel sets and the lab check must be able to put back.
-var holdVersionRe = regexp.MustCompile(`^\d+(\.\d+){1,3}(-[0-9A-Za-z]+(\.[0-9A-Za-z]+){0,3})?$`)
+var holdVersionRe = regexp.MustCompile(`^\d+(\.\d+){1,3}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+){0,3})?$`)
 
 // handleGitHubChannel switches between Stable ("") and a branch, then checks at once.
 func (c *Controller) handleGitHubChannel(w http.ResponseWriter, r *http.Request) {

@@ -102,13 +102,19 @@ func (c *Controller) fireEvent(ev ctlEvent) {
 // triggerLoop matches queued events and starts runs whose debounce has ended.
 func (c *Controller) triggerLoop() {
 	c.trig.init()
-	tick := time.NewTicker(2 * time.Second)
-	defer tick.Stop()
+	next := time.After(2 * time.Second)
 	for {
+		var tick <-chan time.Time // only while a run waits: this loop is the only one that adds and removes them
+		c.trig.mu.Lock()
+		if len(c.trig.pending) > 0 {
+			tick = next
+		}
+		c.trig.mu.Unlock()
 		select {
 		case ev := <-c.trig.ch:
 			c.matchEvent(ev, time.Now())
-		case now := <-tick.C:
+		case now := <-tick:
+			next = time.After(2 * time.Second)
 			if !c.safeMode {
 				c.startDueTriggers(now)
 			}

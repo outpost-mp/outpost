@@ -20,6 +20,8 @@ var (
 	osInterrupt             = platform.OSInterrupt
 	windowsRAM              = platform.WindowsRAM
 	acquireNodeLock         = platform.AcquireNodeLock
+	lockFile                = platform.LockFile
+	errFileLocked           = platform.ErrLocked
 	peerFirewallAddArgs     = platform.PeerFirewallAddArgs
 	peerFirewallPowerShell  = platform.PeerFirewallPowerShell
 	peerFirewallDeleteArgs  = platform.PeerFirewallDeleteArgs
