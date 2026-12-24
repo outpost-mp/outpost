@@ -369,6 +369,10 @@ func TestReconnectReformsPools(t *testing.T) {
 	if got := stale(had("r1", true), run, "k2"); got != "n1" {
 		t.Errorf("the helper itself was away: %q", got)
 	}
+	due := func(c *Controller) { had("r1", false)(c); c.nodes["n1"].PoolDue = true }
+	if got := stale(due, run, "k2"); got != "n1" {
+		t.Errorf("the pool was not whole when the controller restarted: %q", got)
+	}
 	if got := stale(func(c *Controller) { c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "m"} }, helloNow(), "k1"); got != "" {
 		t.Errorf("a node without a pool: %q", got)
 	}
@@ -905,5 +909,38 @@ func TestControllerHeartbeatPing(t *testing.T) {
 		if got, err := checkHeartbeatURL(in); (err == nil) != ok || got != strings.TrimSpace(got) {
 			t.Errorf("%q: %q %v", in, got, err)
 		}
+	}
+}
+
+// What a restarted controller must still know: a pool that lost a helper, or was only half set up.
+func TestPoolDueLastsUntilThePoolIsLoaded(t *testing.T) {
+	g := newNodeLink(t)
+	g.c.nodes["n1"].Pool, g.c.nodes["n1"].LoadPrefs = []string{"n2"}, &ModelLoad{Name: "m"}
+	due := func() bool {
+		g.c.mu.Lock()
+		defer g.c.mu.Unlock()
+		return g.c.nodes["n1"].PoolDue
+	}
+	l := g.connect("k2", helloNow())
+	g.c.mu.Lock()
+	clear(g.c.poolStale)
+	g.c.mu.Unlock()
+	l.CloseNow()
+	g.eventually("the lost helper is noted", func(*Controller) bool { return due() })
+	if g.c.poolLoaded("n1", []string{"n2"}, nil); !due() {
+		t.Error("the helper is offline, so the pool is not whole")
+	}
+	g.connect("k2", helloNow())
+	if g.c.poolLoaded("n1", []string{"n2"}, nil); !due() {
+		t.Error("the helper came back during the load, so the pool must be set up again")
+	}
+	g.c.mu.Lock()
+	clear(g.c.poolStale) // as the pool keeper does when it starts
+	g.c.mu.Unlock()
+	if g.c.poolLoaded("n1", []string{"n2"}, errors.New("no")); !due() {
+		t.Error("a failed load ended the need")
+	}
+	if g.c.poolLoaded("n1", []string{"n2"}, nil); due() {
+		t.Error("loaded, and still due")
 	}
 }

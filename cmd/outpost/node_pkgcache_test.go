@@ -480,3 +480,24 @@ func TestHashZipStopsAtTheSizeLimit(t *testing.T) {
 		t.Errorf("a file at its limit: %d bytes, %v", len(b), err)
 	}
 }
+
+func TestHashZipRefusesCountlessFiles(t *testing.T) {
+	defer func(n int) { maxModFiles = n }(maxModFiles)
+	maxModFiles = 3000
+	for n, ok := range map[int]bool{3000: true, 3001: false} {
+		p := filepath.Join(t.TempDir(), "x.zip")
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z := zip.NewWriter(f)
+		for i := range n {
+			z.Create(fmt.Sprintf("a/long/enough/name/for/headers/to/cross/a/megabyte/of/reading/%0400d", i))
+		}
+		z.Close()
+		f.Close()
+		if _, err := hashZip(p); (err == nil) != ok || err != nil && !errors.Is(err, errPackageTooBig) {
+			t.Errorf("%d files: %v", n, err)
+		}
+	}
+}

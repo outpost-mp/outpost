@@ -25,6 +25,7 @@ package main
 import (
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -469,6 +470,11 @@ func hash1Bytes(name string, b []byte) string {
 
 // hashZip is dirhash.HashZip: the h1 hash of every file in a module zip.
 func hashZip(p string) (string, error) {
+	if n, err := zipEntries(p); err != nil {
+		return "", err
+	} else if n > maxModFiles {
+		return "", errPackageTooBig
+	}
 	z, err := zip.OpenReader(p)
 	if err != nil {
 		return "", err
@@ -501,6 +507,30 @@ func hashZip(p string) (string, error) {
 			return n, err
 		}), rc}, nil
 	})
+}
+
+// zipEntries counts the file headers in a zip without reading them into memory, as opening it does: 500 MB of empty
+// entries would take more than a small node has. The number the zip itself gives cannot be trusted.
+func zipEntries(p string) (int, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	sig := []byte("PK\x01\x02")
+	buf := make([]byte, 1<<20)
+	n, kept := 0, 0
+	for {
+		r, err := f.Read(buf[kept:])
+		b := buf[:kept+r]
+		n += bytes.Count(b, sig)
+		kept = copy(buf, b[max(0, len(b)-len(sig)+1):]) // one may be cut in two
+		if err == io.EOF {
+			return n, nil
+		} else if err != nil {
+			return 0, err
+		}
+	}
 }
 
 // unescapeModPath undoes the module cache's case encoding ("!a" is "A").
@@ -651,10 +681,7 @@ func npmIndexed(cacache string) []npmTarball {
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.Size() > 4<<20 {
-			return nil
-		}
-		b, err := os.ReadFile(p)
+		b, err := readPlainFile(p, 4<<20)
 		if err != nil {
 			return nil
 		}
@@ -855,6 +882,8 @@ const (
 	maxPackage = 500 << 20 // a module zip, packed and unpacked; also used for npm's
 )
 
+var maxModFiles = 200000 // more files than any real module has; a test lowers it
+
 var errPackageTooBig = errors.New("larger than any real package")
 
 type readerFunc func([]byte) (int, error)
@@ -880,7 +909,7 @@ func openPlainFile(p string, max int64) (*os.File, error) {
 	if st.Size() > max {
 		return nil, errPackageTooBig
 	}
-	f, err := os.Open(p)
+	f, err := os.OpenFile(p, os.O_RDONLY|openNoWait, 0) // a pipe put there just now must not hold this up either
 	if err != nil {
 		return nil, err
 	}

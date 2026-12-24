@@ -168,7 +168,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
-	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun) {
+	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun || c.nodes[main].PoolDue) {
 		// A helper came back: the main node's llama-server lost its connection
 		// to it and must be started again (the pool keeper does that). Not when it
 		// is the controller that was away and the helper's program ran on: the two

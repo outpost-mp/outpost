@@ -572,6 +572,7 @@ func (c *Controller) autoInstall() {
 	}
 	c.mu.Unlock()
 	sort.Strings(ids)
+	var ran *rolloutState     // the rollout of this run
 	ours := map[string]bool{} // nodes whose update this run started and then waited for
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
@@ -595,6 +596,9 @@ func (c *Controller) autoInstall() {
 			for _, id := range ids {
 				ours[id] = true
 			}
+			c.mu.Lock()
+			ran = c.rollout
+			c.mu.Unlock()
 		}
 	}
 	c.mu.Lock()
@@ -607,7 +611,8 @@ func (c *Controller) autoInstall() {
 		return
 	}
 	rel := c.releases[thisPlatform()]
-	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active()
+	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active() &&
+		!ran.untestedLocked(rel) // a newer build arrived meanwhile: the next check tests it on one node first
 	if ok {
 		for id, u := range c.updates {
 			if ours[id] && u.State == "restarting" {

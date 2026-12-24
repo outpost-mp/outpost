@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -211,7 +212,7 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 	}
 	if sum != "" && rel.SHA256 != sum {
 		c.mu.Unlock()
-		return errors.New("v" + rel.Version + " replaced the tested release meanwhile: start the update again to test that one first")
+		return fmt.Errorf("%w: v%s", errReplaced, rel.Version)
 	}
 	if c.runningLocked(id) > 0 {
 		c.mu.Unlock()

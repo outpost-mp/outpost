@@ -407,6 +407,11 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
+	if u := c.userByIDLocked(who.ID); u == nil || u.Disabled || u.Pw != who.Pw { // changed since the check: that ended every session, and this one must not outlive it
+		c.mu.Unlock()
+		writeJSON(w, 401, map[string]string{"error": "this account was changed just now: sign in again"})
+		return
+	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()
 	c.auditAs(who.ID, who.Name, ip, "login", "")

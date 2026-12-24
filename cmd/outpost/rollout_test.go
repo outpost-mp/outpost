@@ -298,7 +298,7 @@ func TestRolloutKeepsToTheTestedBuild(t *testing.T) {
 			t.Errorf("%s was sent v%s, which no first node tested", id, u.Version)
 		}
 	}
-	if !strings.Contains(r.Text, "9.9.10 replaced the tested release") {
+	if !strings.Contains(r.Text, "a newer release replaced the tested one: v9.9.10") || r.State != "failed" {
 		t.Errorf("the page does not say why: %s", r.Text)
 	}
 }
