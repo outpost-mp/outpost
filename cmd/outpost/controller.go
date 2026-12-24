@@ -144,6 +144,7 @@ type JobRec struct {
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
 	workspace  string
+	due        int64  // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
 	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
 	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
 }
@@ -426,12 +427,13 @@ func runController(args []string) error {
 	mux := c.controllerRoutes()
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
+		Handler:           dropStuckReaders(logRequests(secureHeaders(c.scopeGate(mux)))),
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 		ConnContext:       withMoving,
 	}
+	limitStuckWrites(srv)
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
 	go c.offlineSweeper()

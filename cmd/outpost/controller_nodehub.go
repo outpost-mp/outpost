@@ -663,6 +663,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 		}
 	}
+	tell := c.sweepOverdueJobsLocked()
 	c.sweepSleepLocked(now)
 	c.sweepOfflineNodes(now)
 	for s, exp := range c.tokens {
@@ -677,6 +678,9 @@ func (c *Controller) sweepOnce(now time.Time) {
 		}
 	}
 	c.mu.Unlock()
+	for _, f := range tell {
+		go f() // a write to a node may take up to writeStuck
+	}
 }
 
 // updateNoteEvery is the least time between two "update failed" notifications about one node. The node's history
