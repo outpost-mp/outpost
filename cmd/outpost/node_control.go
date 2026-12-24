@@ -547,12 +547,11 @@ func runRepin(args []string) error {
 		return errors.New("--fingerprint must be the 64-character SHA-256 fingerprint")
 	}
 	p := filepath.Join(*data, "node.json")
-	b, err := os.ReadFile(p)
-	if err != nil {
+	if nodeConfigMissing(p) {
 		return fmt.Errorf("no node config in %s (use --data DIR)", *data)
 	}
-	var cfg NodeConfig
-	if err := json.Unmarshal(b, &cfg); err != nil {
+	cfg, _, err := readNodeConfig(p)
+	if err != nil {
 		return err
 	}
 	cfg.Fingerprint = f

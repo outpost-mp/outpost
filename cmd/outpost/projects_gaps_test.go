@@ -76,10 +76,16 @@ func TestProjectsLoadAfterARestart(t *testing.T) {
 
 	again := &Controller{dataDir: c.dataDir}
 	again.loadProjects()
-	if len(again.projects) != 2 || again.projects["proj_good"] == nil || again.projects["proj_bak"] == nil {
+	if len(again.projects) != 3 || again.projects["proj_good"] == nil || again.projects["proj_bak"] == nil || again.projects["proj_bad"] == nil {
 		t.Fatalf("loaded projects: %v", again.projects)
 	}
 	good, bak := again.projects["proj_good"], again.projects["proj_bak"]
+	if bad := again.projects["proj_bad"]; bad.Name != "Recovered project _bad" || bad.Owner != "" || bad.dir == "" { // its files and chats stay within reach
+		t.Errorf("a project with nothing left of its record came back as %+v", bad)
+	}
+	if b, _ := os.ReadFile(filepath.Join(c.projectsDir(), "proj_bad", "project.json.bad")); string(b) != "{damaged" {
+		t.Errorf("the damaged record is not kept: %q", b)
+	}
 	if good.TestCommand != "make test" || good.Name != "Name proj_good" || good.dir == "" || cap(good.slot) != 1 {
 		t.Errorf("a good project came back as %+v", good)
 	}
@@ -87,7 +93,7 @@ func TestProjectsLoadAfterARestart(t *testing.T) {
 		t.Errorf("the previous copy came back as %q %q", bak.Name, bak.TestCommand)
 	}
 	notes := strings.Join(again.recoveredList(), "\n")
-	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy") ||
+	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy, so the last change may be missing. The damaged file is kept as projects/proj_bak/project.json.bad.") ||
 		!strings.Contains(notes, "project proj_bad: project.json could not be read") {
 		t.Errorf("the recovery notes say:\n%s", notes)
 	}

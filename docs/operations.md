@@ -235,6 +235,11 @@ sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 
 (On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
 
+**A damaged backup** is refused, and the message tells a wrong passphrase from a file that is damaged or cut off (a backup under about
+1 MB cannot tell the two apart). Try another copy first. Without one, add `--partial`: it restores everything before the
+damage and names the last file it could read. Accounts, keys, the certificate, nodes and settings come first in a backup, then chats, projects and tasks,
+so a cut-off one usually still brings back the cluster itself. A backup made before this version has them in alphabetical order.
+
 (add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
@@ -264,7 +269,8 @@ sign-ins were stored hashed signs browsers out; see *Sign-in security*.)
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
 "read back and verified (N files)" or why it failed. A failed or unreadable copy also sends a *Backup failed*
-notification (once per distinct failure). Saving the schedule makes the first copy straight away.
+notification (once per distinct failure). A file that cannot be read does not stop the backup: the card and the
+notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away.
 
 ## Notifications
 
@@ -359,10 +365,20 @@ A build that cannot start on a machine is refused by the node's own check and le
 
 **Safe saves.** Settings, nodes, sessions, tokens, projects, model records and each task's `task.json` are written to a
 temporary file, flushed to disk and renamed into place, so a power cut or a full disk leaves the old file or the new one,
-never half of each. `settings.json`, `nodes.json`, `project.json`, `task.json` and the node's `node.json` also keep the
-previous save as `.bak`. If a file is damaged at start-up, the previous save is loaded instead; a task that cannot be read
-at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
-until you dismiss it.
+never half of each. 
+**Damaged files.** Every file that holds something you made has a second copy beside it, ending in `.bak`: the previous save for settings, nodes,
+chats, projects, tasks and models, and the same contents for lists you remove things from (accounts, API tokens, share links, memories, skills,
+connectors, SSH servers, HTTP APIs, Artifacts), so that something you removed is in neither. `secret.key` and the certificate have one too, and so do the node's
+`node.json` and its record of the installed llama.cpp. A file that is damaged, missing or unreadable at the start is put back from its copy.
+
+- **What a notice at the top of the web UI means.** It names the file, whether its copy was used, and what is missing. It stays until you dismiss it.
+- **The damaged file is kept** as `<name>.bad` when Outpost has to write a new one. Delete it once you do not need it.
+- **When both copies are damaged,** only what that file held is lost: a chat is left out and its file stays where it is; a project is listed as *Recovered project* with its files, tasks and chats and default settings;
+  a task is moved to `tasks/_damaged/`; a list starts empty. Take the file from a backup and restart the controller to get it back.
+- **Four things stop the start,** because going on would do harm: accounts, `secret.key` or the certificate with both copies damaged, and a `chats`, `projects` or `tasks` folder that cannot be listed.
+- **What cannot be noticed:** a changed letter that still leaves a readable file (a word in a chat, a number in a setting), and damage inside your own project files and Artifacts. Model files are checked against their SHA-256.
+- **After an update from an older version** a file gets its second copy the next time it is saved; the keys, the certificate and `node.json` get theirs at the first start.
+
 A new password, sign-in, API token, share link or node setting is answered only once it is on the disk, so what the web UI
 says is saved survives a crash or a power cut one moment later, and a token you revoked stays revoked. Uploads, models and
 programs are flushed before they get their final name. This relies on the disk telling the truth about flushing, which some

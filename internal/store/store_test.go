@@ -52,6 +52,13 @@ func TestReadWithBackupFallsBack(t *testing.T) {
 	if err != nil || !used || v.V != 7 {
 		t.Fatalf("used=%v err=%v v=%d", used, err, v.V)
 	}
+	if b, _ := os.ReadFile(p); string(b) != `{"v":7}` { // put back, and what was damaged is kept
+		t.Fatalf("the file holds %q", b)
+	}
+	if b, _ := os.ReadFile(p + ".bad"); string(b) != `{"v":` {
+		t.Fatalf(".bad holds %q", b)
+	}
+	os.WriteFile(p, []byte(`{"v":`), 0o600)
 	os.WriteFile(p+".bak", []byte(`nope`), 0o600)
 	if _, err := ReadWithBackup(p, func(b []byte) error { return json.Unmarshal(b, &v) }); err != ErrBothDamaged {
 		t.Fatalf("want ErrBothDamaged, got %v", err)
@@ -368,10 +375,10 @@ func TestBackupSkipsFileThatVanished(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "kept.json"), []byte("kept"), 0o600)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	if err := addBackupFile(tw, dir, filepath.Join(dir, "gone.json")); err != nil {
+	if _, err := addBackupFile(tw, dir, filepath.Join(dir, "gone.json")); err != nil {
 		t.Fatalf("a vanished file failed the backup: %v", err)
 	}
-	if err := addBackupFile(tw, dir, filepath.Join(dir, "kept.json")); err != nil {
+	if _, err := addBackupFile(tw, dir, filepath.Join(dir, "kept.json")); err != nil {
 		t.Fatal(err)
 	}
 	if err := tw.Close(); err != nil {

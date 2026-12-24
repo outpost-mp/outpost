@@ -61,17 +61,28 @@ func (n *Node) modelSig(name string) string {
 	return b.String()
 }
 
-// verifiedFresh reports that a model needs no hashing now: this version checked it, or an earlier one did within
-// verifyEvery and the files are as they were then.
+// verifiedFresh reports that a model needs no hashing now: its files are as they were at the last check, and that was by
+// this version or within verifyEvery.
 func (n *Node) verifiedFresh(name string) bool {
+	st, ok := n.readStamps()[name]
+	if !ok || st.Sig == "" || st.Sig != n.modelSig(name) {
+		return false // never checked, or a file is not what it was then: cut short, replaced, gone
+	}
 	if n.readVerified()[name] == Version {
 		return true
 	}
-	st, ok := n.readStamps()[name]
-	if !ok || st.Sig == "" || time.Since(time.Unix(st.At, 0)) > verifyEvery || time.Unix(st.At, 0).After(time.Now().Add(time.Hour)) {
-		return false
+	return time.Since(time.Unix(st.At, 0)) <= verifyEvery && !time.Unix(st.At, 0).After(time.Now().Add(time.Hour))
+}
+
+// verifyAfterFailure hashes a model that did not start, unless that was done within the last hour: damage that leaves size and
+// time as they were is only found this way, and llama.cpp's own message rarely says that the file is bad.
+func (n *Node) verifyAfterFailure(name string) error {
+	if st, ok := n.readStamps()[name]; !ok || time.Since(time.Unix(st.At, 0)).Abs() < time.Hour {
+		return nil // not checked yet, so the load just did, or checked a moment ago
 	}
-	return st.Sig == n.modelSig(name)
+	log.Printf("model %s did not start: checking that its files are not damaged", name)
+	n.markVerified(name, false)
+	return n.verifyModel(name)
 }
 
 // verifiedPath records, per model, the Outpost version that last verified it.

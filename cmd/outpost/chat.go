@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
 )
 
 type ChatMsg struct {
@@ -204,16 +205,32 @@ func (c *Controller) loadChats() {
 	defer c.chatMu.Unlock()
 	c.chats = map[string]*Chat{}
 	ents, _ := os.ReadDir(c.chatsDir())
+	var lost []string
+	defer func() { c.noteItemsLost("chat", lost) }()
 	for _, e := range ents {
+		if main, ok := strings.CutSuffix(e.Name(), ".json.bak"); ok {
+			// Not taken back by itself: an older version deletes a chat without its second copy.
+			if _, err := os.Lstat(filepath.Join(c.chatsDir(), main+".json")); errors.Is(err, os.ErrNotExist) {
+				c.noteRecovered(fmt.Sprintf("chats/%s.json is missing and its second copy is still there. If you did not delete that chat, rename chats/%s to %s.json and restart the controller; otherwise delete it.", main, e.Name(), main))
+			}
+			continue
+		}
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(c.chatsDir(), e.Name()))
-		if err != nil {
-			continue
-		}
 		ch := &Chat{}
-		if json.Unmarshal(b, ch) != nil || ch.ID+".json" != e.Name() {
+		if err := c.loadItem(func() string { return fmt.Sprintf("chat %q", ch.Title) }, filepath.Join(c.chatsDir(), e.Name()), func(b []byte) error {
+			*ch = Chat{}
+			if err := json.Unmarshal(b, ch); err != nil {
+				return err
+			}
+			if ch.ID+".json" != e.Name() {
+				return fmt.Errorf("it holds the chat %q", ch.ID)
+			}
+			return nil
+		}); err != nil {
+			lost = append(lost, "chats/"+e.Name())
+			log.Printf("chat %s could not be read and is left out: %v", e.Name(), explainErr(err))
 			continue
 		}
 		if n := len(ch.Messages); ch.Busy != "" && n > 0 && ch.Messages[n-1].Role == "user" {

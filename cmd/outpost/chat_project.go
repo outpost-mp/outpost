@@ -252,6 +252,12 @@ func (c *Controller) removeChat(id string) bool {
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
+	if bad, _ := filepath.Glob(filepath.Join(c.chatsDir(), id+".json.bad*")); len(bad) > 0 { // damaged ones that were kept (store.KeepBad)
+		for _, p := range bad {
+			os.Remove(p)
+		}
+	}
+	os.Remove(filepath.Join(c.chatsDir(), id+".json.bak")) // before the chat itself, or it would be left as a missing chat
 	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
 	syncDir(c.chatsDir()) // or a power cut brings the deleted chat back
 	c.recallForget(id)    // its search vectors too

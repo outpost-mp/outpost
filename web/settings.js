@@ -254,7 +254,7 @@ async function loadSecurity() {
       const lb = settings.last_backup, el = $('bk-last');
       el.classList.toggle('hidden', !lb);
       if (lb) setHTML('bk-last', lb.verified
-        ? `Last nightly copy <code>${esc(lb.file)}</code>, ${ago(lb.at)}: read back and verified (${lb.files} files).`
+        ? `Last nightly copy <code>${esc(lb.file)}</code>, ${ago(lb.at)}: read back and verified (${lb.files} files).${lb.error ? ` <b class="st-failed">But ${esc(lb.error)}.</b>` : ''}`
         : `<b class="st-failed">${lb.file ? `Last nightly copy <code>${esc(lb.file)}</code>` : 'The nightly backup'} failed ${ago(lb.at)}:</b> ${esc(lb.error)}. Check the folder and passphrase.`);
     }
   } catch (e) {}

@@ -55,9 +55,9 @@ confinement (an unprivileged Proxmox LXC container without "nesting"). The contr
 without confinement. To have it confined, turn on nesting for the container and run the install line again.
 
 **The controller does not start and the log names `secret.key`, or `tls.crt` and `tls.key`.** The file is there but
-damaged or unreadable. The controller no longer replaces it with a new one, because a new `secret.key` cannot read the
+damaged or unreadable, and so is its second copy (`.bak`), which is otherwise used by itself. The controller no longer replaces it with a new one, because a new `secret.key` cannot read the
 stored keys and passwords and a new certificate cuts every node off. Restore the file from a backup. With no backup:
-delete `secret.key` and enter the keys again in Settings, or delete both `tls.crt` and `tls.key` and run
+delete `secret.key` and `secret.key.bak` and enter the keys again in Settings, or delete `tls.crt`, `tls.key` and their `.bak` copies and run
 `outpost repin --fingerprint ...` on each node.
 
 **The `Web UI:` address is wrong** (another network card, a VPN address, `<this-machine's-IP>`). Run the install

@@ -104,6 +104,7 @@ type Node struct {
 	fetchMu     sync.Mutex             // guards fetchStops
 	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
 	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
+	otherCfg    *NodeConfig            // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
 	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
 	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
@@ -136,11 +137,73 @@ func (n *Node) agentDir() string { return filepath.Join(n.dataDir, "agent") }
 func writeNodeConfig(path string, cfg NodeConfig) error {
 	_ = os.Remove(path + ".removed") // joined again
 	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return writeFileAtomicBackup(path, b, 0o600)
+	return writeFileAtomicTwice(path, b, 0o600)
+}
+
+// readNodeConfig reads node.json, or its second copy when it is damaged or missing.
+func readNodeConfig(path string) (cfg NodeConfig, usedBak bool, err error) {
+	usedBak, err = readWithBackup(path, func(b []byte) error { return parseNodeConfig(b, &cfg) })
+	return cfg, usedBak, err
+}
+
+func parseNodeConfig(b []byte, cfg *NodeConfig) error {
+	*cfg = NodeConfig{}
+	if err := json.Unmarshal(b, cfg); err != nil {
+		return err
+	}
+	if cfg.Controller == "" || cfg.NodeID == "" || cfg.NodeKey == "" {
+		return errors.New("the controller's address, the node's id or its key is missing")
+	}
+	return nil
+}
+
+// otherNodeConfig returns the second copy when it reads well and one value in it is not that of cfg. Both copies are written
+// with the same contents, so one of them was damaged in a way that still reads well (one letter of the key, say), and
+// only the controller can tell which. A copy that differs in more is of an older version's earlier join, and not to be tried.
+func otherNodeConfig(path string, cfg NodeConfig) *NodeConfig {
+	b, err := os.ReadFile(path + ".bak")
+	var o NodeConfig
+	if err != nil || parseNodeConfig(b, &o) != nil {
+		return nil
+	}
+	differs := 0
+	for _, same := range []bool{o.Controller == cfg.Controller, o.Fingerprint == cfg.Fingerprint, o.NodeID == cfg.NodeID, o.NodeKey == cfg.NodeKey} {
+		if !same {
+			differs++
+		}
+	}
+	if differs != 1 {
+		return nil
+	}
+	return &o
+}
+
+// tryOtherConfig switches to the other copy of node.json for the next try, after one that failed.
+func (n *Node) tryOtherConfig() {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	if n.otherCfg != nil {
+		was := n.cfg
+		n.cfg, n.otherCfg = *n.otherCfg, &was
+	}
+}
+
+// settleConfig keeps the copy the controller accepted.
+func (n *Node) settleConfig() {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	if n.otherCfg == nil {
+		return
+	}
+	n.otherCfg = nil
+	log.Printf("the two copies of node.json were not the same, so one was damaged; the one that the controller accepts is kept")
+	if err := writeNodeConfig(filepath.Join(n.dataDir, "node.json"), n.cfg); err != nil {
+		log.Printf("node.json could not be written: %v", explainErr(err))
+	}
 }
 
 // removeNodeConfig deletes a removed node's config together with the copy kept beside it
-// (writeNodeConfig keeps the last version as .bak). Left behind, the next start would take the
+// (writeNodeConfig writes it twice, the second as .bak). Left behind, the next start would take the
 // copy for a damaged config and come back with the removed key, or the one of an earlier controller.
 func removeNodeConfig(cfgPath string) {
 	_ = os.Remove(cfgPath)
@@ -238,13 +301,16 @@ func runNode(args []string) error {
 		}
 		return fmt.Errorf("no node config at %s: run once with --join TOKEN (get one from Add node in the web UI)", cfgPath)
 	}
-	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
+	cfg, usedBak, err := readNodeConfig(cfgPath)
 	if err != nil {
-		return fmt.Errorf("%s: %w", cfgPath, err)
+		return fmt.Errorf("%s is damaged (%v), and so is its second copy or there is none: join this node again with a new code from Add node in the web UI; its models stay", cfgPath, err)
 	}
+	n.cfg = cfg
 	if usedBak {
-		log.Printf("%s was damaged; using the previous copy (%s.bak)", cfgPath, cfgPath)
-		_ = writeNodeConfig(cfgPath, n.cfg)
+		log.Printf("%s was damaged or missing; using its second copy (%s.bak)", cfgPath, cfgPath)
+	}
+	if n.otherCfg = otherNodeConfig(cfgPath, cfg); n.otherCfg == nil {
+		_ = writeNodeConfig(cfgPath, cfg) // a config from an older version has no second copy yet, or an outdated one
 	}
 
 	n.loadPaused()
@@ -298,6 +364,7 @@ func runNode(args []string) error {
 			n.clearProblem()
 		} else {
 			n.noteConnectError(err)
+			n.tryOtherConfig()
 		}
 		n.noteLink(welcomed, err)
 		// For the first minute after losing the controller, retry every
@@ -451,7 +518,7 @@ func (n *Node) pin() string {
 	defer n.fpMu.Unlock()
 	if b, err := os.ReadFile(filepath.Join(n.dataDir, "node.json")); err == nil {
 		var c NodeConfig
-		if json.Unmarshal(b, &c) == nil && c.Fingerprint != "" {
+		if json.Unmarshal(b, &c) == nil && c.Fingerprint != "" && n.otherCfg == nil {
 			n.cfg.Fingerprint = c.Fingerprint
 		}
 	}
@@ -595,6 +662,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return fmt.Errorf("the controller refused this node: %v", wel.Error)
 	}
 	*welcomed = true
+	n.settleConfig()
 	if !n.local {
 		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
 	}
