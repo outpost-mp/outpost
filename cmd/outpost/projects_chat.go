@@ -545,8 +545,10 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	ws := &webStats{}
 	for _, m := range hist {
-		if m.Role == "user" {
+		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
+		} else if m.Role == "user" {
+			ws.carried = true // a report Outpost wrote: not the person's words or addresses
 		}
 	}
 	if webOn {
@@ -577,6 +579,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		u := user
 		if files, names := namedFiles(repo, last, budget/3); files != "" {
 			u += "\n\nProject files the owner's last message names:\n" + files
+			pr.outside, pr.carried = pr.outside || pr.fromGit, true
 			for _, n := range names {
 				pr.note("Read " + n)
 			}

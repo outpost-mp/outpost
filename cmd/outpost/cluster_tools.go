@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -126,7 +127,10 @@ func (ct *clusterTools) isTainted() bool {
 // setAddresses hands over what the answer's web tools know (chatWithToolset).
 func (ct *clusterTools) setAddresses(carried bool, known func(string) bool) {
 	ct.mu.Lock()
-	ct.carried, ct.knownURL = ct.carried || carried, known
+	ct.carried = ct.carried || carried
+	if known != nil {
+		ct.knownURL = known
+	}
 	ct.mu.Unlock()
 }
 
@@ -136,24 +140,30 @@ func (ct *clusterTools) isCarried() bool {
 	return ct.carried
 }
 
-// sawAddresses records the addresses a result showed, so a later call may use one of them as it stands.
-func (ct *clusterTools) sawAddresses(text string) {
+// sawAddresses records the addresses a result showed, so a later call may use one of them as it stands. An
+// address the call itself handed over in another form (without https:// in front, say) is not one the result
+// showed: a tool that repeats its input must not make a made-up address known.
+func (ct *clusterTools) sawAddresses(text string, args any) {
+	sent := strings.ToLower(strings.Join(argTexts(args), "\n"))
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
 	for _, m := range pageURLRe.FindAllString(text, -1) {
-		if k := pageKey(m); k != "" && len(ct.shownURLs) < 2000 {
-			if ct.shownURLs == nil {
-				ct.shownURLs = map[string]bool{}
-			}
-			ct.shownURLs[k] = true
+		k := pageKey(m)
+		if k == "" || len(ct.shownURLs) >= 2000 {
+			continue
 		}
+		if _, rest, ok := strings.Cut(k, "://"); ok && strings.Contains(sent, strings.ToLower(rest)) {
+			continue
+		}
+		if ct.shownURLs == nil {
+			ct.shownURLs = map[string]bool{}
+		}
+		ct.shownURLs[k] = true
 	}
 }
 
-// madeUpAddress returns the first web address in a call's arguments that nobody gave: not written by the
-// person, not from this answer's search, not shown word for word by a connector result of this answer. Such
-// an address may have been put together from text the answer read, with private text inside it.
-func (ct *clusterTools) madeUpAddress(args any) string {
+// argTexts are all the names and string values in a call's arguments.
+func argTexts(args any) []string {
 	var texts []string
 	var walk func(v any)
 	walk = func(v any) {
@@ -172,17 +182,91 @@ func (ct *clusterTools) madeUpAddress(args any) string {
 		}
 	}
 	walk(args)
+	return texts
+}
+
+var (
+	// argURLRe finds anything address-like in an argument: any letter case, one or more slashes of either kind,
+	// up to the next blank. Wider than pageURLRe on purpose: what a tool on another machine makes of a string
+	// is not known here.
+	argURLRe = regexp.MustCompile(`(?i)https?:[\\/]+\S+`)
+	// argHostRe is an address without http in front: host.tld/path or host.tld?query.
+	argHostRe = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?[/?]\S*$`)
+	// argBareHostRe is a host name alone or with anything after it (in an argument named as an address).
+	argBareHostRe = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$`)
+	// argURLNameRe: names of arguments that hold an address.
+	argURLNameRe = regexp.MustCompile(`(?i)url|uri|link|href|address|endpoint|site|page|host|domain`)
+)
+
+// argKey is pageKey for an address in a call's arguments, and "" when it has anything that the compared
+// form would drop or that a known address cannot have: a fragment, a quote or bracket, a backslash, more
+// than one punctuation mark at its end.
+func argKey(raw string) string {
+	if strings.ContainsAny(raw, "#<>\"'`()[]{}\\|^") {
+		return ""
+	}
+	if t := strings.TrimRight(raw, ".,;:!?"); len(raw)-len(t) > 1 {
+		return ""
+	}
+	i := strings.Index(raw, ":")
+	if i < 0 || !strings.HasPrefix(raw[i:], "://") || strings.HasPrefix(raw[i:], ":///") {
+		return ""
+	}
+	return pageKey(raw)
+}
+
+// madeUpAddress returns the first web address in a call's arguments that nobody gave: it is not in the
+// person's messages or attachments, not from this answer's search, and not shown word for word by a connector
+// result of this answer. Such an address may have been put together from text the answer read, with private
+// text inside it. Text sent beside a known address (another argument, a body) is not judged here: tools that
+// can change things have their own rules (connectorTools.run).
+func (ct *clusterTools) madeUpAddress(args any) string {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
-	for _, t := range texts {
-		for _, m := range pageURLRe.FindAllString(t, -1) {
-			k := pageKey(m)
-			if k == "" || !(ct.shownURLs[k] || (ct.knownURL != nil && ct.knownURL(k))) {
-				return m
+	known := func(k string) bool {
+		return k != "" && (ct.shownURLs[k] || (ct.knownURL != nil && ct.knownURL(k)))
+	}
+	var check func(name string, v any) string
+	check = func(name string, v any) string {
+		switch x := v.(type) {
+		case []any:
+			for _, e := range x {
+				if m := check(name, e); m != "" {
+					return m
+				}
+			}
+		case map[string]any:
+			for k, e := range x {
+				if m := check(k, e); m != "" {
+					return m
+				}
+				if m := check("", k); m != "" {
+					return m
+				}
+			}
+		case string:
+			whole := strings.TrimSpace(x)
+			if loc := argURLRe.FindStringIndex(whole); loc != nil && loc[0] == 0 && loc[1] != len(whole) {
+				return whole // an address with blanks in it: a tool may send all of it
+			}
+			for _, m := range argURLRe.FindAllString(x, -1) {
+				if !known(argKey(m)) {
+					return m
+				}
+			}
+			if argURLRe.MatchString(x) || whole == "" {
+				return ""
+			}
+			// no http in front: judged when the argument is named as an address, or the value is nothing but one
+			if (argURLNameRe.MatchString(name) && argBareHostRe.MatchString(whole)) || argHostRe.MatchString(whole) {
+				if !(known(argKey("https://"+whole)) || known(argKey("http://"+whole))) {
+					return whole
+				}
 			}
 		}
+		return ""
 	}
-	return ""
+	return check("", args)
 }
 
 // setConnTainted marks the answer as holding outside text from one connector.
@@ -343,6 +427,16 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	// What the project's read tools read in this answer counts here too: a cloned project's file is outside
+	// text, and any project file is text nobody typed.
+	if pj := projectCtxFrom(ctx); pj != nil {
+		if pj.tainted() {
+			ct.setTainted()
+		}
+		if pj.carried() {
+			ct.setAddresses(true, nil)
+		}
 	}
 	if ct.recall.has(call.Name) {
 		return clipTool(ct.recall.run(ctx, ct, call.Name, args), capChars, "call read_chat again with from= to read on")

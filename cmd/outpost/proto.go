@@ -728,6 +728,9 @@ type ChatMessage struct {
 	// carried: the person attached a document or a picture to this message, or Outpost put passages of their
 	// saved documents with it. Text they brought in but did not type (webStats.carried). Never sent.
 	carried bool
+	// auto: a user message the person did not write: Outpost's report of a finished task, or a brief or report
+	// from another conversation of the project. Its addresses are not the person's. Never sent.
+	auto bool
 }
 
 // addFront puts text Outpost adds for one request in front of a message.

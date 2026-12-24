@@ -377,8 +377,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	pj.reads.web = nil
 	for _, m := range hist {
 		if m.Role == "user" {
-			pj.ws.seedUserURLs(m.Content)
-			pj.ws.carried = pj.ws.carried || m.carried
+			pj.ws.seedFrom(m)
 		}
 	}
 	if pj.webOn {

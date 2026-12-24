@@ -93,7 +93,10 @@ func pageKey(raw string) string {
 	return strings.TrimRight(u.String(), "/")
 }
 
-// seedUserURLs records the addresses in the person's own messages.
+// bareHostRe finds an address typed without http:// in front (docs.example.com/guide).
+var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'])((?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s<>"'` + "`" + `)\]]*)`)
+
+// seedUserURLs records the addresses in the person's own messages and what they attached to them.
 func (s *webStats) seedUserURLs(texts ...string) {
 	if s.userURLs == nil {
 		s.userURLs = map[string]bool{}
@@ -104,7 +107,25 @@ func (s *webStats) seedUserURLs(texts ...string) {
 				s.userURLs[k] = true
 			}
 		}
+		for _, m := range bareHostRe.FindAllStringSubmatch(t, -1) {
+			for _, scheme := range []string{"https://", "http://"} {
+				if k := pageKey(scheme + m[2]); k != "" {
+					s.userURLs[k] = true
+				}
+			}
+		}
 	}
+}
+
+// seedFrom takes one user message of the conversation: its addresses when the person wrote it, and whether
+// it brings text nobody typed (an attachment, or a message Outpost or another conversation wrote).
+func (s *webStats) seedFrom(m ChatMessage) {
+	if m.auto {
+		s.carried = true
+		return
+	}
+	s.seedUserURLs(m.Content)
+	s.carried = s.carried || m.carried
 }
 
 func (s *webStats) addFound(res []searchResult) {
@@ -225,7 +246,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 	case "web_search":
 		if c.pageBlocked(ctx, st, "") {
 			// The answer holds text nobody typed here: a query is a few words, never a page of that text sent to a search engine.
-			args.Query = searchClip(oneLine(args.Query), 200)
+			args.Query = strings.TrimSuffix(searchClip(oneLine(args.Query), 200), "…")
 		}
 		res, engine, err := c.webSearch(ctx, args.Query)
 		if err != nil {
@@ -243,6 +264,11 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 				return "Error: this conversation holds a document, picture or project file that nobody typed here, so only an address the person wrote or attached, or one from this answer's search results, can be opened. Use web_search to find the page, or ask the person to paste the address."
 			}
 			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
+		}
+		if c.pageBlocked(ctx, st, "") {
+			// A marked answer opens the address in the form that was compared: nothing rides along in a
+			// fragment or in punctuation at its end.
+			args.URL = pageKey(args.URL)
 		}
 		// Always refuses internal addresses, whatever the pasted-links setting says: a search result
 		// is untrusted and could tell the model to fetch something on the home network.
@@ -283,8 +309,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	st := &webStats{}
 	for _, m := range hist {
 		if m.Role == "user" {
-			st.seedUserURLs(m.Content)
-			st.carried = st.carried || m.carried
+			st.seedFrom(m)
 		}
 	}
 	defer func() {

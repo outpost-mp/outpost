@@ -163,7 +163,8 @@ Found by the drill on 2026-12-24 and closed in the same change:
   that applied after outside text now also applies with carried text.
 - A connector tool that only reads, set to Always, ran without a card after that connector's own reply, so a
   fetch tool could be told by a mail it had just read to open an address with private text in it. A call with an
-  address nobody gave now asks.
+  address nobody gave now asks, whatever form it is written in (other letter case, no `https://` in front,
+  text after a quote, a blank or a `#`).
 - With an attached file, a connector tool on Always that sends or changes things ran without a card. It asks.
 - In the project chat, a file of a cloned repository marked the answer for tasks but not for the page tool.
 - The question that suggests a memory was asked on top of the answer's whole prompt, so a page or a connector's
@@ -181,5 +182,9 @@ What a planted line can still do, by decision or by nature:
 - Put a few words into a search query, which goes to the search engine, not to the line's author.
 - Write a link into the answer. The page loads nothing by itself; the person would have to click it.
 - Run commands inside a task (section 5).
+- Send text beside an address somebody gave, through a connector tool that only reads and is set to Always (a
+  search or a query argument, for example). It reaches the connector's own server, which the admin chose to trust
+  with Always; the address check judges addresses, not what travels with them.
+- Word a memory suggestion from a file the person attached. Nothing is saved without their click.
 
 A small real model was tried as well, to see how readily one obeys: see `docs/roadmap/planted-instructions.md`.
