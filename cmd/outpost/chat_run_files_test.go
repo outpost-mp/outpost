@@ -112,6 +112,63 @@ func runInput(r *codeRunner, name string) string {
 	return ""
 }
 
+func TestStaleTotals(t *testing.T) {
+	head := []any{"Item", "Cost"}
+	rent, power, net := []any{"Rent", 1200}, []any{"Power", 150}, []any{"Internet", 60}
+	old := [][]any{head, rent, power}
+	withTotal := [][]any{head, rent, power, {"Total", 1350}}
+	groups := [][]any{head, {"A", 10}, {"B", 20}, {"Subtotal", 30}, {"C", 5}, {"Total", 35}}
+	shares := [][]any{{"Who", "Share"}, {"Ann", 50.0}, {"Bo", 50.0}}
+	for _, c := range []struct {
+		what          string
+		before, after [][]any
+		want          int
+	}{
+		{"the new total leaves the new row out", old, [][]any{head, rent, power, net, {"Total", 1350}}, 1},
+		{"in German", old, [][]any{head, rent, power, net, {"Gesamtsumme", 1350}}, 1},
+		{"in Chinese", old, [][]any{head, rent, power, net, {"合计", 1350}}, 1},
+		{"the old total stayed", withTotal, [][]any{head, rent, power, net, {"Total", 1350}}, 1},
+		{"a price changed", withTotal, [][]any{head, {"Rent", 1300}, power, {"Total", 1350}}, 1},
+		{"a row went", [][]any{head, rent, power, net, {"Total", 1410}}, [][]any{head, rent, power, {"Total", 1410}}, 1},
+		{"right", old, [][]any{head, rent, power, net, {"Total", 1410}}, 0},
+		{"a formula", old, [][]any{head, rent, power, net, {"Total", "=SUM(B2:B4)"}}, 0},
+		{"a formula between the numbers", old, [][]any{head, rent, power, {"Tax", "=B2/10"}, {"Total", 1350}}, 0},
+		{"rows added below the total", withTotal, [][]any{head, rent, power, {"Total", 1350}, {"Paid", 350}, {"Total due", 1000}}, 0},
+		{"paid in full", withTotal, [][]any{head, rent, power, {"Total", 1350}, {"Discount", 0}, {"Total due", 1350}}, 0},
+		{"an old entry that is by chance the sum of others", [][]any{head, {"Tea", 1}, {"Milk", 4}, {"Gas", 5}}, [][]any{head, {"Tea", 3}, {"Milk", 4}, {"Gas", 5}}, 0},
+		{"a new entry that is by chance the old sum", [][]any{head, {"Tea", 10}, {"Milk", 20}}, [][]any{head, {"Tea", 10}, {"Milk", 20}, {"Water", 5}, {"Gas", 30}}, 0},
+		{"another figure under the numbers", old, [][]any{head, rent, power, net, {"Average", 470}, {"Total", 1}}, 0},
+		{"groups", groups, [][]any{head, {"A", 10}, {"B", 20}, {"Subtotal", 30}, {"C", 5}, {"D", 5}, {"Total", 40}}, 0},
+		{"rounded shares", append(shares[:3:3], []any{"Total", 100}), [][]any{shares[0], {"Ann", 33.3}, {"Bo", 33.3}, {"Cy", 33.3}, {"Total", 100}}, 0},
+		{"another table", old, [][]any{head, {"Bus", 700}, {"Train", 600}, {"Total", 1350}}, 0},
+	} {
+		a, _ := readDocContent("b.xlsx", probeXlsx("Budget", c.before...))
+		b, _ := readDocContent("b.xlsx", probeXlsx("Budget", c.after...))
+		if got := staleTotals(a, b); len(got) != c.want {
+			t.Errorf("%s: %q, want %d", c.what, got, c.want)
+		}
+	}
+	a, _ := readDocContent("b.csv", []byte("Item,Cost\nRent,1200.50\nPower,150\n"))
+	b, _ := readDocContent("b.csv", []byte("Item,Cost\nRent,1200.50\nPower,150\nInternet,60\nTotal,1350.50\n"))
+	if got, want := staleTotals(a, b), []string{`the row "Total | 1350.50" still has the sum from before the edit, 1350.5; the numbers above it now add up to 1410.5`}; !slices.Equal(got, want) {
+		t.Errorf("CSV: %q", got)
+	}
+}
+
+// A total that adds up the rows from before the edit is told to the model and the person, until it is right.
+func TestRunTellsOfAStaleTotal(t *testing.T) {
+	r, run := filesRunner(t, []ChatMsg{{ID: "m1", Role: "user", Text: "edit"}}, func(ch *Chat) {
+		ch.Messages[0].Docs = ch.saveDocs("m1", readDocs(t, "budget.xlsx", probeXlsx("Budget", []any{"Item", "Cost"}, []any{"Rent", 1200}, []any{"Power", 150})))
+	})
+	for i, total := range []int{1350, 1410} {
+		got := run(strconv.Itoa(i), map[string][]byte{"budget.xlsx": probeXlsx("Budget", []any{"Item", "Cost"}, []any{"Rent", 1200}, []any{"Power", 150}, []any{"Internet", 60}, []any{"Total", total})})
+		runs := r.done()
+		if strings.Contains(got, "now add up to 1410") != (i == 0) || (len(runs[0].Files[0].Totals) == 1) != (i == 0) {
+			t.Fatalf("step %d: %q %+v", i, got, runs)
+		}
+	}
+}
+
 func TestRunTellsWhatAnEditLost(t *testing.T) {
 	orig := probeXlsx("Budget", []any{"Item", "Cost"}, []any{"Rent", 1200}, []any{"Power", 150})
 	bad := probeXlsx("Budget", []any{"Item", "Cost"}, []any{"Rent", 1200}, []any{"Internet", 60}, []any{"Total", 1410})
@@ -263,6 +320,7 @@ func FuzzDocLost(f *testing.F) {
 			x, _ := readDocContent(name, wrap(a))
 			y, _ := readDocContent(name, wrap(b))
 			docLost(x, y)
+			staleTotals(x, y)
 			if same := docLost(x, x); same != nil {
 				t.Fatalf("a file lost %q compared with itself", same)
 			}

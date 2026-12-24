@@ -389,12 +389,12 @@ def agent_turn(self, body):
         return
     if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and "Add a row for " in str(
             next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user" and "No program ran" not in str(m["content"])), "")):
-        # An edit that drops a row (runcode.py). The model is told, and here it does nothing about it.
+        # An edit that drops a row and has the old sum as its total (runcode.py). The model is told, and here it does nothing about it.
         if done == 0:
-            code = "rows = open('files/costs.csv').read().split('\\n')\nopen('out/costs.csv', 'w').write('\\n'.join(rows[:2] + ['Internet,60', '']))\nprint('saved')"
+            code = "rows = open('files/costs.csv').read().split('\\n')\nopen('out/costs.csv', 'w').write('\\n'.join(rows[:2] + ['Internet,60', 'Total,1350', '']))\nprint('saved')"
             stream_tool_calls(self, [("run_code", {"language": "python", "code": code})], "")
         else:
-            told = "Missing: the row" in body["messages"][-1]["content"]
+            told = "Missing: the row" in body["messages"][-1]["content"] and "now add up to 1260" in body["messages"][-1]["content"]
             stream_tool_calls(self, [], "Added the row. " + ("I was told what is missing." if told else "Nobody told me anything."))
         return
     if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and any(
