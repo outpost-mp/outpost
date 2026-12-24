@@ -462,6 +462,7 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 	defer c.leaveLine(spot)
 	deadline := time.Now().Add(bonJudgeWait)
 	for judge == "" {
+		woke := c.nodeWake.wait()
 		all := withoutTiny(c.scoreNodes(c.taskWorkers(t)))
 		c.wantReviewer(spot, best, all, "")
 		if w := pickReviewer(best, c.inTurn(spot, c.freeScores(all, ""))); w != "" && c.takeSlot(spot, w) {
@@ -474,6 +475,7 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 		select {
 		case <-ctx.Done():
 			return fallback, "", ""
+		case <-woke:
 		case <-time.After(time.Second):
 		}
 	}

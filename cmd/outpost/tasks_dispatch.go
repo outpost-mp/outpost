@@ -62,6 +62,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
+	var gaveWay time.Time // when a spare copy last ended for another person
 	for {
 		if ctx.Err() != nil {
 			return
@@ -178,7 +179,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			wouldTake := func(node string) bool {
 				one := roomy([]nodeScore{scoreOf(scores, node)})
 				if len(one) > 0 && prefer != "" && prefer != "strongest" {
-					return node == prefer || since > preferWait // as preferredNode
+					return node == prefer || since > preferWait && slices.ContainsFunc(scores, func(n nodeScore) bool { return n.ID == node }) // as preferredNode
 				}
 				return len(one) > 0 && chooseNodeSteered(diff, one, scores, since, prefer == "") != ""
 			}
@@ -322,12 +323,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				need -= c.cancelExtras(t, g, ids[i], need, on)
 			}
 		}
-		// A spare copy is not worth somebody else's wait either: one gives way per pass.
-		groupsMu.Lock()
-		spare := maps.Clone(groups)
-		groupsMu.Unlock()
+		// A spare copy is not worth another person's wait either. One gives way at a time, and has a moment to end.
+		spare := map[string]*bonGroup{}
+		if time.Since(gaveWay) > 2*time.Second {
+			groupsMu.Lock()
+			maps.Copy(spare, groups)
+			groupsMu.Unlock()
+		}
 		for id, g := range spare {
-			if c.cancelExtras(t, g, id, 1, func(node string) bool { return c.line.wanted(spot, node) }) > 0 {
+			if c.cancelExtras(t, g, id, 1, func(node string) bool { return c.line.wantedByOthers(spot, node) }) > 0 {
+				gaveWay = time.Now()
 				break
 			}
 		}
@@ -368,6 +373,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				err := c.canSave("the task's files")
 				if err == nil {
 					t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
+					c.line.want(spot, nil) // or the planner's own call would wait behind this task's place for good
 					err = c.plannerWritesSubtask(ctx, t, specs[m.id])
 				} else {
 					t.logf("error", "Subtask %s failed: %v", m.id, err)
@@ -391,6 +397,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	c.leaveLine(spot) // what follows makes calls of its own
 	c.visualCheck(ctx, t)
 	if ctx.Err() != nil {
 		return

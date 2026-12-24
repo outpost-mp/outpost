@@ -316,7 +316,7 @@ func (c *Controller) restoreTaskModels(t *Task) {
 			if s.PrevLoad != nil {
 				ml = *s.PrevLoad
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), taskModelWait)
+			ctx, cancel := context.WithTimeout(asUser(context.Background(), t.Owner), taskModelWait)
 			err = c.loadWithPrefs(ctx, s.Node, ml, restoreFreeWait)
 			cancel()
 		}
@@ -370,6 +370,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	c.line.want(spot, []string{id})
 	deadline := time.Now().Add(freeWait)
 	for {
+		woke := c.nodeWake.wait()
 		blocked := c.line.blocked(spot, id) // before c.mu: the line's lock is never taken under it
 		c.mu.Lock()
 		if c.reserved[id] == 0 && !blocked || time.Now().After(deadline) || ctx.Err() != nil {
@@ -378,6 +379,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
+		case <-woke:
 		case <-time.After(time.Second):
 		}
 	}
@@ -416,6 +418,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	n.LoadPrefs = &prefs
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.leaveLine(spot)
 	defer c.endPipeline(id, p)
 	err := c.loadPipeline(pctx, id, ml)
 	if err != nil && pctx.Err() == nil {

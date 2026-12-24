@@ -255,3 +255,41 @@ func TestScriptPlacesPerPerson(t *testing.T) {
 		t.Error("a has more places than two")
 	}
 }
+
+// A subtask the planner has to write itself uses the only node while another subtask waits for it: the task must not
+// stand in its own way.
+func TestPlannerFallbackIsNotBlockedByItsOwnTask(t *testing.T) {
+	r := newBonRig(t, map[string]string{"n1": "big-32b"})
+	tk := r.task
+	tk.Planner, tk.Plan.Subtasks, tk.Subtasks = "node:n1", nil, nil
+	for _, id := range []string{"s1", "s2", "s3"} {
+		how := "write it"
+		if id == "s1" {
+			how = "write the first one" // the workers' answers to this one are useless
+		}
+		tk.Plan.Subtasks = append(tk.Plan.Subtasks, PlanSubtask{ID: id, Title: id, Files: []string{id + ".py"}, Instructions: how, Difficulty: "normal"})
+		tk.Subtasks = append(tk.Subtasks, &SubtaskState{ID: id, Status: "pending"})
+	}
+	r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		all := ""
+		for _, m := range spec.Messages {
+			all += m.Content
+		}
+		if spec.Messages[0].Content == workerSystem && strings.Contains(all, "write the first one") {
+			return &InferenceOutput{Text: "Sure, here is how.", FinishReason: "stop"}, nil
+		}
+		var out strings.Builder
+		for _, id := range []string{"s1", "s2", "s3"} {
+			out.WriteString("<<<FILE " + id + ".py>>>\nx = 1\n<<<END>>>\n")
+		}
+		return &InferenceOutput{Text: out.String(), FinishReason: "stop"}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	r.c.executeTask(ctx, tk)
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
+	if ctx.Err() != nil || !tk.Subtasks[0].ByPlanner || slices.ContainsFunc(tk.Subtasks, func(s *SubtaskState) bool { return s.Status != "done" }) {
+		t.Errorf("the task did not finish with s1 by the planner\n%s", r.logs())
+	}
+}

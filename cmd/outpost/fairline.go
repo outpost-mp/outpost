@@ -97,6 +97,13 @@ func (l *fairLine) wanted(s *lineSpot, id string) bool {
 	return slices.ContainsFunc(l.in, func(o *lineSpot) bool { return o != s && o.wants[id] })
 }
 
+// wantedByOthers says whether another person's call wants the node.
+func (l *fairLine) wantedByOthers(s *lineSpot, id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.ContainsFunc(l.in, func(o *lineSpot) bool { return o.uid != s.uid && o.wants[id] })
+}
+
 // count is how many waiting calls want the node.
 func (l *fairLine) count(id string) int {
 	l.mu.Lock()
