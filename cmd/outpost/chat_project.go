@@ -318,6 +318,12 @@ func (pj *projectCtx) tainted() bool {
 	return pj != nil && (pj.ws.tainted() || pj.reads.outside)
 }
 
+// carried: the answer read a file of the project, or the conversation holds a document the person added:
+// text nobody typed here (webStats.carried). Nil-safe.
+func (pj *projectCtx) carried() bool {
+	return pj != nil && (pj.ws.holdsCarried() || pj.reads.carried)
+}
+
 func (pj *projectCtx) notes() []string {
 	if pj == nil || len(pj.reads.Notes) == 0 {
 		return nil
@@ -380,7 +386,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	pj.reads.web = nil
 	for _, m := range hist {
 		if m.Role == "user" {
-			pj.ws.seedUserURLs(m.Content)
+			pj.ws.seedFrom(m)
 		}
 	}
 	if pj.webOn {
@@ -416,6 +422,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
 		h2[last].addOwn("\n\nProject files the owner's last message names:\n" + files)
 		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
+		pj.reads.carried = true
 		for _, n := range names {
 			pj.reads.note("Read " + n)
 		}

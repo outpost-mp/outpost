@@ -434,7 +434,7 @@ func TestAnswerStreamIsPutTogether(t *testing.T) {
 	if !reflect.DeepEqual(out.ToolCalls, want) || len(tools) != 3 || tools[2].Args != `"a"}` {
 		t.Errorf("tool calls %+v, live %+v", out.ToolCalls, tools)
 	}
-	if out.FinishReason != "tool_calls" || out.PromptTokens != 900 || out.OutputTokens != 40 || out.CachedTokens != 700 || out.TokensPerSec <= 0 || out.FirstTokenMS < 900 {
+	if out.FinishReason != "tool_calls" || out.PromptTokens != 900 || out.OutputTokens != 40 || out.CachedTokens != 700 || out.TokensPerSec != 0 /* it came in one go */ || out.FirstTokenMS < 900 {
 		t.Errorf("%+v", out)
 	}
 
