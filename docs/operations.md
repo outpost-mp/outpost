@@ -372,12 +372,12 @@ connectors, SSH servers, HTTP APIs, Artifacts), so that something you removed is
 `node.json` and its record of the installed llama.cpp. A file that is damaged, missing or unreadable at the start is put back from its copy.
 
 - **What a notice at the top of the web UI means.** It names the file, whether its copy was used, and what is missing. It stays until you dismiss it.
-- **The damaged file is kept** as `<name>.bad` when Outpost has to write a new one. Delete it once you do not need it.
+- **The damaged file is kept** beside the new one: as `<name>.damaged` when the copy was used, as `<name>.bad` when nothing could be. Delete it once you do not need it.
 - **When both copies are damaged,** only what that file held is lost: a chat is left out and its file stays where it is; a project is listed as *Recovered project* with its files, tasks and chats and default settings;
   a task is moved to `tasks/_damaged/`; a list starts empty. Take the file from a backup and restart the controller to get it back.
 - **Four things stop the start,** because going on would do harm: accounts, `secret.key` or the certificate with both copies damaged, and a `chats`, `projects` or `tasks` folder that cannot be listed.
 - **What cannot be noticed:** a changed letter that still leaves a readable file (a word in a chat, a number in a setting), and damage inside your own project files and Artifacts. Model files are checked against their SHA-256.
-- **After an update from an older version** a file gets its second copy the next time it is saved; the keys, the certificate and `node.json` get theirs at the first start.
+- **After an update from an older version** chats, projects, tasks and models get their second copy the next time they are saved; everything else gets it at the first start.
 
 A new password, sign-in, API token, share link or node setting is answered only once it is on the disk, so what the web UI
 says is saved survives a crash or a power cut one moment later, and a token you revoked stays revoked. Uploads, models and

@@ -395,7 +395,7 @@ func (n *Node) controlMux(token string) *http.ServeMux {
 func (n *Node) controlStatus() controlStatus {
 	host, _ := os.Hostname()
 	model, ready, _, _ := n.llama.status()
-	st := controlStatus{Version: Version, NodeID: n.cfg.NodeID, Name: host, Controller: n.cfg.Controller,
+	st := controlStatus{Version: Version, NodeID: n.config().NodeID, Name: host, Controller: n.config().Controller,
 		Online: n.isOnline(), Paused: n.isPaused(), Model: model, ModelReady: ready, RunningJobs: n.runningCount(),
 		Service: os.Getenv("INVOCATION_ID") != "" || os.Getenv("OUTPOST_SERVICE") == "1"}
 	if ep := n.rpc.current(); ep != "" {

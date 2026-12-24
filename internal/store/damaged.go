@@ -2,7 +2,7 @@ package store
 
 // Files that are already bad when they are read: bad blocks, a copy that was cut off, a file somebody deleted or whose
 // permissions went wrong. ReadState uses the second copy (.bak) and puts it back in the file's place, and the damaged
-// file is kept beside it as .bad: it can hold more than the copy, and the next save would have written over it.
+// file is kept beside it as .damaged (.bad when there was no copy to use): it can hold more than the copy, and the next save would have written over it.
 
 import (
 	"bytes"
@@ -29,7 +29,7 @@ func ReadState(path string, parse func([]byte) error) (st StateRead, err error) 
 	}
 	if !st.Missing {
 		var kerr error
-		if st.Kept, kerr = KeepBad(path); kerr != nil {
+		if st.Kept, kerr = KeepDamaged(path); kerr != nil {
 			return st, nil // in use all the same; the file stays as it is until the next save
 		}
 	}
@@ -70,11 +70,28 @@ func readEither(path string, parse func([]byte) error) (st StateRead, bak []byte
 // KeepBad keeps a damaged file as path+".bad" (with the time in the name when there is another one already) and returns
 // that name, "" for an empty file. A file that can be read is copied and stays where it is; one that cannot is moved.
 func KeepBad(path string) (string, error) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) { // missing, and its copy cannot be used
+		if _, err := os.Lstat(path + ".bak"); err != nil {
+			return "", nil
+		}
+		bad := path + ".bad"
+		if _, err := os.Lstat(bad); err == nil {
+			bad += "-" + time.Now().Format("20060102-150405.000")
+		}
+		return bad, os.Rename(path+".bak", bad)
+	}
+	return keepAs(path, ".bad")
+}
+
+// KeepDamaged is KeepBad for a file whose copy is in use: it is path+".damaged", so that nobody takes it for the only one.
+func KeepDamaged(path string) (string, error) { return keepAs(path, ".damaged") }
+
+func keepAs(path, suffix string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err == nil && len(b) == 0 {
 		return "", nil
 	}
-	bad := path + ".bad"
+	bad := path + suffix
 	if old, oerr := os.ReadFile(bad); oerr == nil || !errors.Is(oerr, os.ErrNotExist) {
 		if err == nil && oerr == nil && bytes.Equal(old, b) {
 			return bad, nil

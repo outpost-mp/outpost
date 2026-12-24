@@ -40,6 +40,9 @@ func (n *Node) saveAutoload(ml *ModelLoad) {
 
 // savedAutoload is the load saved for the next restart, or nil.
 func (n *Node) savedAutoload() *ModelLoad {
+	if _, err := os.Lstat(n.autoloadPath()); err != nil {
+		return nil // an older version removes the file and not its copy: nothing is to be loaded
+	}
 	var ml ModelLoad
 	if _, err := store.ReadEither(n.autoloadPath(), func(b []byte) error { ml = ModelLoad{}; return json.Unmarshal(b, &ml) }); err != nil || ml.Name == "" {
 		return nil

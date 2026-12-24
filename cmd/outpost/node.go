@@ -159,15 +159,17 @@ func parseNodeConfig(b []byte, cfg *NodeConfig) error {
 
 // otherNodeConfig returns the second copy when it reads well and one value in it is not that of cfg. Both copies are written
 // with the same contents, so one of them was damaged in a way that still reads well (one letter of the key, say), and
-// only the controller can tell which. A copy that differs in more is of an older version's earlier join, and not to be tried.
+// only the controller can tell which. A copy that differs in more is of an earlier join, and not to be tried. Nor is one with
+// another fingerprint: older versions kept the previous config as .bak, and after a certificate was replaced that is
+// the pin of a certificate that must not be trusted any more.
 func otherNodeConfig(path string, cfg NodeConfig) *NodeConfig {
 	b, err := os.ReadFile(path + ".bak")
 	var o NodeConfig
-	if err != nil || parseNodeConfig(b, &o) != nil {
+	if err != nil || parseNodeConfig(b, &o) != nil || o.Fingerprint != cfg.Fingerprint {
 		return nil
 	}
 	differs := 0
-	for _, same := range []bool{o.Controller == cfg.Controller, o.Fingerprint == cfg.Fingerprint, o.NodeID == cfg.NodeID, o.NodeKey == cfg.NodeKey} {
+	for _, same := range []bool{o.Controller == cfg.Controller, o.NodeID == cfg.NodeID, o.NodeKey == cfg.NodeKey} {
 		if !same {
 			differs++
 		}
@@ -176,6 +178,13 @@ func otherNodeConfig(path string, cfg NodeConfig) *NodeConfig {
 		return nil
 	}
 	return &o
+}
+
+// config is who this node is and which controller it belongs to. It can change between two tries to connect (tryOtherConfig).
+func (n *Node) config() NodeConfig {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	return n.cfg
 }
 
 // tryOtherConfig switches to the other copy of node.json for the next try, after one that failed.
@@ -206,8 +215,8 @@ func (n *Node) settleConfig() {
 // (writeNodeConfig writes it twice, the second as .bak). Left behind, the next start would take the
 // copy for a damaged config and come back with the removed key, or the one of an earlier controller.
 func removeNodeConfig(cfgPath string) {
+	_ = os.Remove(cfgPath + ".bak") // first, or a power cut in between would bring the node back
 	_ = os.Remove(cfgPath)
-	_ = os.Remove(cfgPath + ".bak")
 }
 
 // markNodeRemoved deletes a removed node's config and leaves a note that it was removed. Without the note a missing
@@ -316,7 +325,7 @@ func runNode(args []string) error {
 	n.loadPaused()
 	n.startControl()
 	freed := n.sweepWorkRoot()
-	log.Printf("outpost node %s starting; node id %s; work root %s (startup sweep freed %d bytes)", Version, n.cfg.NodeID, n.workRoot, freed)
+	log.Printf("outpost node %s starting; node id %s; work root %s (startup sweep freed %d bytes)", Version, n.config().NodeID, n.workRoot, freed)
 	go n.workspaceJanitor()
 	go n.sweepCaches()
 	go n.storageLoop()
@@ -434,7 +443,7 @@ func (n *Node) trialWatch() {
 // controllerReachable reports whether the controller answers a TLS handshake
 // with the pinned certificate. It sends no key and asks for nothing.
 func (n *Node) controllerReachable() bool {
-	u, err := url.Parse(n.cfg.Controller)
+	u, err := url.Parse(n.config().Controller)
 	if err != nil || u.Host == "" {
 		return false
 	}
@@ -518,7 +527,7 @@ func (n *Node) pin() string {
 	defer n.fpMu.Unlock()
 	if b, err := os.ReadFile(filepath.Join(n.dataDir, "node.json")); err == nil {
 		var c NodeConfig
-		if json.Unmarshal(b, &c) == nil && c.Fingerprint != "" && n.otherCfg == nil {
+		if json.Unmarshal(b, &c) == nil && c.Fingerprint != "" {
 			n.cfg.Fingerprint = c.Fingerprint
 		}
 	}
@@ -600,7 +609,7 @@ func linkTransport(pin string) *http.Transport {
 }
 
 func (n *Node) sessionInner(welcomed *bool) error {
-	wsURL := strings.Replace(strings.TrimRight(n.cfg.Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
+	wsURL := strings.Replace(strings.TrimRight(n.config().Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
 	var link *movingConn
 	tr := linkTransport(n.pin())
 	dial := tr.DialContext
@@ -616,7 +625,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
 	conn, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
 		HTTPClient: hc,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + n.cfg.NodeKey}},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + n.config().NodeKey}},
 	})
 	dcancel()
 	if err != nil {
@@ -677,7 +686,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		})
 	}
 	go n.openMail(conn, wel.Mail, wel.Got)
-	log.Printf("connected to %s (exec %s)", n.cfg.Controller, onOff(wel.Settings.ExecEnabled))
+	log.Printf("connected to %s (exec %s)", n.config().Controller, onOff(wel.Settings.ExecEnabled))
 
 	go n.heartbeatLoop(ctx)
 	go n.toolsLoop(ctx)
@@ -1011,7 +1020,7 @@ func (n *Node) hello() Hello {
 	limitNote, limitAt := n.limitNote, n.limitAt
 	n.mu.Unlock()
 	h := Hello{
-		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.cfg.NodeID,
+		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID,
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),

@@ -98,6 +98,32 @@ func TestKeyFilesComeBackFromTheirCopies(t *testing.T) {
 	}
 }
 
+// An older version, after a rollback, saves a list without its second copy. What was removed then must not come back later.
+func TestCopiesAreBroughtUpToDate(t *testing.T) {
+	c := testController(t)
+	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u2", Name: "eve", Role: roleUser}}
+	c.saveUsersLocked()
+	b, _ := json.Marshal(c.users[:1])
+	writeAt(t, c.usersPath(), string(b))
+	writeAt(t, c.apiTokensPath(), "[]")
+	writeAt(t, c.apiTokensPath()+".bak", `[{"id":"revoked"}]`)
+	again := &Controller{dataDir: c.dataDir}
+	if err := again.loadUsers(); err != nil {
+		t.Fatal(err)
+	}
+	again.loadAPITokens()
+	for _, p := range []string{c.usersPath(), c.apiTokensPath()} {
+		if !bytes.Equal(fileBytes(t, p), fileBytes(t, p+".bak")) {
+			t.Errorf("%s: the copy still holds what was removed", filepath.Base(p))
+		}
+	}
+	n := newTestPeerNode(t)
+	writeAt(t, n.autoloadPath()+".bak", `{"name":"unloaded"}`)
+	if ml := n.savedAutoload(); ml != nil {
+		t.Errorf("a model that was unloaded comes back: %+v", ml)
+	}
+}
+
 // users.json gone with its copy there used to look like a first start: one admin, and everybody else locked out.
 func TestAccountsMissingUseTheCopy(t *testing.T) {
 	c := testController(t)
@@ -194,6 +220,14 @@ func TestNodeTriesItsOtherConfig(t *testing.T) {
 	if n.tryOtherConfig(); n.cfg != good {
 		t.Error("switched again after it was settled")
 	}
+	// Nor the pin of a certificate that was replaced (older versions kept the previous config as the copy).
+	pinned := good
+	pinned.Fingerprint = "old"
+	b, _ = json.Marshal(pinned)
+	writeAt(t, p+".bak", string(b))
+	if otherNodeConfig(p, good) != nil {
+		t.Error("would trust the old certificate again")
+	}
 	// The copy of an earlier join, to another controller, is not to be tried.
 	old := NodeConfig{Controller: "https://192.0.2.9:8443", Fingerprint: "bb", NodeID: "node_9", NodeKey: "zz"}
 	b, _ = json.Marshal(old)
@@ -271,6 +305,7 @@ func TestDeletedChatLeavesNoCopy(t *testing.T) {
 	ch.saveLocked()
 	c.chats = map[string]*Chat{ch.ID: ch}
 	writeAt(t, filepath.Join(c.chatsDir(), "chat_x.json.bad"), "{")
+	writeAt(t, filepath.Join(c.chatsDir(), "chat_x.json.damaged-20260102-030405.000"), "{")
 	if !c.removeChat(ch.ID) {
 		t.Fatal("not deleted")
 	}

@@ -65,6 +65,11 @@ func (n *Node) runtimeAfterFailure(rt *runtimeRecord) error {
 		buildChecked.Store(time.Now().Unix())
 		return nil
 	}
+	for _, m := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
+		if m != nil {
+			m.stop() // they run from the same folder, and Windows does not replace a running program
+		}
+	}
 	cur := filepath.Join(n.llamaDir(), "current.json")
 	os.Remove(cur + ".bak") // first, or it would be taken for the copy of a missing file
 	os.Remove(cur)

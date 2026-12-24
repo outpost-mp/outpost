@@ -5,6 +5,7 @@ package main
 // top of the web UI. testing/damage_drill.py damages every file and checks this.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,11 +64,29 @@ func (c *Controller) loadItem(what func() string, path string, parse func([]byte
 // kept before the next save writes over it. then says what follows from starting empty.
 func (c *Controller) loadList(what, path, then string, parse func([]byte) error) error {
 	err := c.loadItem(func() string { return what }, path, parse)
+	if err == nil {
+		refreshCopy(path)
+	}
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	c.noteLost(what, path, err, then)
 	return err
+}
+
+// refreshCopy makes the second copy the same as a file that was read well. There is none yet after an update from an older
+// version, and after a rollback to one and back it can hold what was removed meanwhile: a token, an account, a server.
+func refreshCopy(path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if bak, err := os.ReadFile(path + ".bak"); err == nil && bytes.Equal(b, bak) {
+		return
+	}
+	if err := writeFileAtomic(path+".bak", b, 0o600); err != nil {
+		log.Printf("no second copy of %s could be kept: %v", path, explainErr(err))
+	}
 }
 
 // noteLost keeps a damaged file that is about to be replaced and says that what it held is gone for now.
@@ -169,5 +188,5 @@ func (c *Controller) loadLazyLists() {
 	c.sshLoadLocked()
 	c.sshs.mu.Unlock()
 	// The records only: their indexes can be large and are read when a stash is used.
-	loadItems(c, "Artifacts folder", c.stashDir(), "stash.json", func(s *Stash) string { return s.ID }, func(string, *Stash) {})
+	loadItems(c, "Artifacts folder", c.stashDir(), "stash.json", func(s *Stash) string { return s.ID }, func(folder string, _ *Stash) { refreshCopy(filepath.Join(folder, "stash.json")) })
 }

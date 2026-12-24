@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"outpost/internal/netguard"
-
 )
 
 type CatalogEntry struct {
@@ -386,6 +385,7 @@ func (c *Controller) loadModels() {
 		}); err != nil {
 			if e.IsDir() && !errors.Is(err, os.ErrNotExist) {
 				c.noteLost("model "+e.Name(), rec, err, "Add the model again on the Models page.")
+				os.Remove(rec + ".bak")
 				os.Remove(rec) // kept as .bad: without a record the Models page offers to take over the files that are there
 			}
 			continue

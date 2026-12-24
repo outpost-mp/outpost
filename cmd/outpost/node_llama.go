@@ -196,11 +196,11 @@ func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress
 		}
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(n.cfg.Controller, "/")+urlPath, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(n.config().Controller, "/")+urlPath, nil)
 	if err != nil {
 		return have, false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+n.cfg.NodeKey)
+	req.Header.Set("Authorization", "Bearer "+n.config().NodeKey)
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}

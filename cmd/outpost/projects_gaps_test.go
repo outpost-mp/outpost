@@ -93,7 +93,7 @@ func TestProjectsLoadAfterARestart(t *testing.T) {
 		t.Errorf("the previous copy came back as %q %q", bak.Name, bak.TestCommand)
 	}
 	notes := strings.Join(again.recoveredList(), "\n")
-	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy, so the last change may be missing. The damaged file is kept as projects/proj_bak/project.json.bad.") ||
+	if len(again.recoveredList()) != 2 || !strings.Contains(notes, "project Name proj_bak: project.json was damaged; loaded the previous copy, so the last change may be missing. The damaged file is kept as projects/proj_bak/project.json.damaged.") ||
 		!strings.Contains(notes, "project proj_bad: project.json could not be read") {
 		t.Errorf("the recovery notes say:\n%s", notes)
 	}

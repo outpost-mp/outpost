@@ -71,6 +71,7 @@ func (c *Controller) loadUsers() error {
 	if err := c.loadItem(func() string { return "the accounts" }, c.usersPath(), decodeList(&c.users)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("the accounts in %s cannot be read (%w): put the file back from a backup, or move it and users.json.bak away to start with the first admin only", c.usersPath(), err)
 	}
+	refreshCopy(c.usersPath())
 	if len(c.users) == 0 && c.admin.Hash != "" {
 		c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin, Pw: c.admin, Created: time.Now()}}
 		c.saveUsersLocked()

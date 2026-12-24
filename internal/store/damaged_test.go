@@ -30,7 +30,7 @@ func TestReadState(t *testing.T) {
 	}{
 		"good":               {`{"v":1}`, `{"v":2}`, 1, StateRead{}, nil, "-"},
 		"good, no copy":      {`{"v":1}`, "-", 1, StateRead{}, nil, "-"},
-		"damaged":            {`{"v":`, `{"v":2}`, 2, StateRead{UsedBackup: true, Kept: ".bad"}, nil, `{"v":`},
+		"damaged":            {`{"v":`, `{"v":2}`, 2, StateRead{UsedBackup: true, Kept: ".damaged"}, nil, `{"v":`},
 		"empty":              {``, `{"v":2}`, 2, StateRead{UsedBackup: true}, nil, "-"},
 		"missing":            {"-", `{"v":2}`, 2, StateRead{UsedBackup: true, Missing: true}, nil, "-"},
 		"both damaged":       {`{"v":`, `x`, 0, StateRead{}, ErrBothDamaged, "-"},
@@ -66,9 +66,9 @@ func TestReadState(t *testing.T) {
 				readsBack(t, p, tc.bak)
 			}
 			if tc.bad != "-" {
-				readsBack(t, p+".bad", tc.bad)
-			} else if _, err := os.Stat(p + ".bad"); err == nil {
-				t.Error("a .bad file for nothing")
+				readsBack(t, p+".damaged", tc.bad)
+			} else if _, err := os.Stat(p + ".damaged"); err == nil {
+				t.Error("a kept file for nothing")
 			}
 		})
 	}
@@ -89,6 +89,17 @@ func TestKeepBadKeepsEach(t *testing.T) {
 		t.Errorf("kept %v", m)
 	}
 	readsBack(t, p+".bad", "one")
+
+	// With only a damaged copy left, that is what is kept, and it is out of the way of the next start.
+	q := filepath.Join(t.TempDir(), "s.json")
+	os.WriteFile(q+".bak", []byte("x"), 0o600)
+	if kept, err := KeepBad(q); err != nil || kept != q+".bad" {
+		t.Fatalf("%q %v", kept, err)
+	}
+	readsBack(t, q+".bad", "x")
+	if _, err := os.Stat(q + ".bak"); err == nil {
+		t.Error("the damaged copy is still there")
+	}
 }
 
 func TestWriteFileAtomicTwice(t *testing.T) {

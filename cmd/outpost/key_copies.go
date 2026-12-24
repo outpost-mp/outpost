@@ -36,6 +36,9 @@ func healSecretKey(dir string) []string {
 	secrets := storedSecrets(dir)
 	works := whole && (len(secrets) == 0 || opensAny(key, secrets))
 	switch {
+	case works && len(secrets) == 0 && len(cp) == 32 && !bytes.Equal(key, cp):
+		log.Printf("secret.key and secret.key.bak are not the same, and nothing is stored that would tell which is right: both are left as they are")
+		return nil
 	case works:
 		if !bytes.Equal(key, cp) {
 			saveCopy(p, key)
@@ -56,8 +59,12 @@ var encRe = regexp.MustCompile(`_enc":\s*"([A-Za-z0-9+/=]{20,})"`)
 // storedSecrets returns some of the encrypted values in the data folder.
 func storedSecrets(dir string) [][]byte {
 	var out [][]byte
+	files, _ := filepath.Glob(filepath.Join(dir, "projects", "*", "project.json"))
 	for _, f := range []string{"settings.json", "settings.json.bak", "ssh_servers.json", "http_apis.json", "connectors.json"} {
-		b, _ := os.ReadFile(filepath.Join(dir, f))
+		files = append(files, filepath.Join(dir, f))
+	}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
 		for _, m := range encRe.FindAllSubmatch(b, 20) {
 			if raw, err := base64.StdEncoding.DecodeString(string(m[1])); err == nil {
 				out = append(out, raw)
@@ -140,7 +147,7 @@ func putBack(what, p string, cp []byte) []string {
 	was := "damaged"
 	if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
 		was = "missing"
-	} else if _, err := store.KeepBad(p); err != nil {
+	} else if _, err := store.KeepDamaged(p); err != nil {
 		return []string{fmt.Sprintf("%s: %s is damaged and could not be put aside: %s", what, filepath.Base(p), explainErr(err))}
 	}
 	mode := os.FileMode(0o600)

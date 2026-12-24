@@ -252,8 +252,9 @@ func (c *Controller) removeChat(id string) bool {
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
-	if bad, _ := filepath.Glob(filepath.Join(c.chatsDir(), id+".json.bad*")); len(bad) > 0 { // damaged ones that were kept (store.KeepBad)
-		for _, p := range bad {
+	for _, kept := range []string{".bad", ".damaged"} { // store.KeepBad, store.KeepDamaged
+		ps, _ := filepath.Glob(filepath.Join(c.chatsDir(), id+".json"+kept+"*"))
+		for _, p := range ps {
 			os.Remove(p)
 		}
 	}

@@ -55,8 +55,8 @@ func TestReadWithBackupFallsBack(t *testing.T) {
 	if b, _ := os.ReadFile(p); string(b) != `{"v":7}` { // put back, and what was damaged is kept
 		t.Fatalf("the file holds %q", b)
 	}
-	if b, _ := os.ReadFile(p + ".bad"); string(b) != `{"v":` {
-		t.Fatalf(".bad holds %q", b)
+	if b, _ := os.ReadFile(p + ".damaged"); string(b) != `{"v":` {
+		t.Fatalf(".damaged holds %q", b)
 	}
 	os.WriteFile(p, []byte(`{"v":`), 0o600)
 	os.WriteFile(p+".bak", []byte(`nope`), 0o600)
