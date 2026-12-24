@@ -23,7 +23,6 @@ type nodeLive struct {
 }
 
 func (lv *nodeLive) setSkew(d time.Duration) { lv.clockSkew, lv.hasSkew = d, true }
-func (lv *nodeLive) clearSkew()              { lv.clockSkew, lv.hasSkew = 0, false }
 
 // skew is how far the node's clock is off, and whether that is known.
 func (lv *nodeLive) skew() (time.Duration, bool) { return lv.clockSkew, lv.hasSkew }

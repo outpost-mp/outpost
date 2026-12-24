@@ -27,10 +27,20 @@ func clearPoolStale(c *Controller) {
 	}
 }
 
+// clearCooldowns ends every node's rest after a failed job, as tests do between cases.
+func clearCooldowns(c *Controller) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, lv := range c.lives {
+		lv.cooldown = time.Time{}
+	}
+}
+
 // peekLiveLocked hands out an empty record for a node that has none, and nothing keeps it. So the only thing to
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
 	set := regexp.MustCompile(`peekLiveLocked\([^)]*\)\.\w+ (=|\+=|-=) (.*)`)
+	kept := regexp.MustCompile(`peekLiveLocked\([^)]*\)(\.setSkew\(|\s*$)`) // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
 		t.Fatalf("read %d files (%v); the test is not reading the package", len(files), err)
@@ -46,6 +56,9 @@ func TestNothingIsSetThroughPeek(t *testing.T) {
 		for i, line := range strings.Split(string(b), "\n") {
 			if m := set.FindStringSubmatch(line); m != nil && !strings.HasPrefix(m[2], "time.Time{}") {
 				t.Errorf("%s:%d sets a fact through peekLiveLocked, which may be an empty record nothing keeps: use liveLocked", f, i+1)
+			}
+			if kept.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+				t.Errorf("%s:%d keeps or sets the record from peekLiveLocked: read one fact from it in place, or use liveLocked", f, i+1)
 			}
 		}
 	}

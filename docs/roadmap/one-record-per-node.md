@@ -16,8 +16,8 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
 - **How to use it.** `c.liveLocked(id)` returns the record to set a fact in and makes it when there is none.
   `c.peekLiveLocked(id)` is for reading and for clearing a time: for a node without a record it returns an empty
   one that nothing keeps, so looking at a node never makes a record. Setting a fact through it would be lost;
-  `TestNothingIsSetThroughPeek` fails on that. A zero time means "never" or "not now"; the clock difference has
-  `setSkew`, `clearSkew` and `skew()` because zero is a real value there.
+  `TestNothingIsSetThroughPeek` fails on the plain forms of that mistake (it reads lines, so it is not proof). A zero time means "never" or "not now"; the clock difference has
+  `setSkew` and `skew()` because zero is a real value there.
 - **Nothing here is saved to disk.** These ten facts were memory only and still are, so an older data folder and a
   rollback to the last stable version see no difference from this step. The saved per-node data (history and
   last seen) moves in steps 2 and 3, and the tests of both cases come with them.
