@@ -24,9 +24,13 @@ func cleanChatTitle(s string) string {
 		s = strings.TrimSpace(s[:i])
 	}
 	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "Title:"), "title:"))
-	s = strings.Trim(s, "\"'`*#“”‘’ ")
-	s = strings.TrimRight(s, ".:;,")
-	if n := utf8.RuneCountInString(s); n < 3 || n > 80 || len(strings.Fields(s)) > 12 {
+	s = strings.Trim(s, "\"'`*#“”‘’«»„「」『』《》 ")
+	s = strings.TrimRight(s, ".:;,。．：；，、؛،।")
+	least := 3
+	if r, _ := utf8.DecodeRuneInString(s); gramLen(r) > 0 {
+		least = 2 // two characters are a whole word in Chinese
+	}
+	if n := utf8.RuneCountInString(s); n < least || n > 80 || len(strings.Fields(s)) > 12 {
 		return ""
 	}
 	return chatTitle(s)

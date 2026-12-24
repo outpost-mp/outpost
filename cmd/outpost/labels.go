@@ -9,6 +9,8 @@ package main
 import (
 	"sort"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 const maxLabels = 8
@@ -16,19 +18,16 @@ const maxLabels = 8
 // normLabel lower-cases a label and keeps letters, digits and dashes.
 func normLabel(s string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+	for _, r := range strings.ToLower(strings.TrimSpace(norm.NFC.String(s))) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+		case isWordRune(r), r == '-':
 			b.WriteRune(r)
 		case r == ' ' || r == '_':
 			b.WriteRune('-')
 		}
 	}
 	out := strings.Trim(b.String(), "-")
-	if len(out) > 24 {
-		out = out[:24]
-	}
-	return out
+	return clipRunes(out, 24)
 }
 
 // normLabels cleans a list: no blanks, no duplicates, sorted, at most maxLabels.

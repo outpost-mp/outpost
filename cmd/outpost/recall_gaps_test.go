@@ -140,7 +140,7 @@ func TestRecallSearchShowsTheRightLine(t *testing.T) {
 	if got := recallSnippet(long, []string{"valve", "gasket"}); !strings.HasPrefix(got, "gasket") {
 		t.Errorf("shown around the first word that is there: %q", got)
 	}
-	if got := recallWords("The CAT, the cat; a 3dp of x-ray 42 über!"); !slices.Equal(got, []string{"cat", "3dp", "ray", "über"}) {
+	if got := recallWords("The CAT, the cat; a 3dp of x-ray 42 über!"); !slices.Equal(got, []string{"cat", "3dp", "ray", "uber"}) {
 		t.Errorf("words: %q", got)
 	}
 }

@@ -510,9 +510,8 @@ func TestDamagedSkillIndexIsKept(t *testing.T) {
 	if len(c.skillsFor(adminID)) != len(builtinSkills()) {
 		t.Fatal("built-ins only")
 	}
-	m, _ := filepath.Glob(filepath.Join(dir, "index.json.damaged-*"))
-	if len(m) != 1 {
-		t.Fatalf("damaged index not kept aside: %v", m)
+	if b, _ := os.ReadFile(filepath.Join(dir, "index.json.bad")); string(b) != "{not json" {
+		t.Fatalf("damaged index not kept aside: %q", b)
 	}
 }
 

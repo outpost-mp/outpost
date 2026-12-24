@@ -128,7 +128,7 @@
     <nav class="side-tasks" id="side-tasks" aria-label="Tasks and chats"></nav>
     </div>
     <div class="side-foot">
-      <button class="acct-row" id="acct-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu"><span class="acct-av" id="acct-av" aria-hidden="true"></span><span class="acct-text"><span class="acct-name" id="acct-name"></span><span class="acct-sub" id="acct-sub"></span></span><span class="acct-chev" aria-hidden="true">⌃</span></button>
+      <button class="acct-row" id="acct-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu"><span class="acct-av" id="acct-av" aria-hidden="true"></span><span class="acct-text"><span class="acct-name" id="acct-name" dir="auto"></span><span class="acct-sub" id="acct-sub"></span></span><span class="acct-chev" aria-hidden="true">⌃</span></button>
       <div class="acct-menu hidden" id="acct-menu" role="menu" aria-label="Account and cluster">
       <div class="cluster" id="side-cluster"></div>
       <nav class="side-nav" aria-label="Cluster">
@@ -259,7 +259,7 @@
           <div class="task-bar pj-bar">
             <div class="task-bar-main">
               <button class="icon-btn task-menu" id="pj-menu" aria-label="Show tasks and menu">☰</button>
-              <span class="pj-title"><h2 aria-level="1"><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
+              <span class="pj-title"><h2 aria-level="1"><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name" dir="auto"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
               <span class="pj-sub" id="pj-sub"></span>
             </div>
             <div class="task-bar-tools">
@@ -292,7 +292,7 @@
       <div class="chat-wrap" id="chat-wrap">
         <div class="chat-main" id="chat-main">
           <div class="chat-top">
-            <h2 class="chat-ttl" id="chat-title" aria-level="1">New chat</h2>
+            <h2 class="chat-ttl" id="chat-title" dir="auto" aria-level="1">New chat</h2>
             <span class="spacer"></span>
             <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> <span class="hide-ph">Instructions</span></button>
             <button class="tb hidden" id="chat-cmp-btn" title="Ask two nodes the same question and read the answers side by side">⇄ <span class="hide-ph">Compare</span></button>
@@ -1476,7 +1476,7 @@
 </div>
 <div id="modal-redo" class="overlay hidden">
   <div class="modal">
-    <h3>Redo <span id="redo-title"></span></h3>
+    <h3>Redo <span id="redo-title" dir="auto"></span></h3>
     <p class="hint">Writes this subtask again and then runs the tests (and fixes) again. The other subtasks and their files stay as they are.</p>
     <label for="redo-node">Who writes it</label><select id="redo-node"></select>
     <label for="redo-note">Note for this try (optional)</label><textarea id="redo-note" rows="3" placeholder="For example: Use argparse, not click."></textarea>
@@ -1486,7 +1486,7 @@
 
 <div id="modal-bestof" class="overlay hidden">
   <div class="modal bo-modal" aria-labelledby="bo-h">
-    <h3 id="bo-h">Versions of <span id="bo-title"></span></h3>
+    <h3 id="bo-h">Versions of <span id="bo-title" dir="auto"></span></h3>
     <p class="hint" id="bo-why"></p>
     <div class="bo-files" id="bo-files" role="tablist" aria-label="File"></div>
     <div class="bo-cols" id="bo-cols"></div>

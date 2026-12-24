@@ -74,7 +74,7 @@ func failureFocus(output string) string {
 	}
 	out := strings.TrimRight(strings.Join(lines[start:end], "\n"), "\n")
 	if len(out) > focusMaxChars {
-		out = out[:focusMaxChars] + "…"
+		out = clipBytes(out, focusMaxChars) + "…"
 	}
 	if summary != "" {
 		out += "\n…\n" + summary

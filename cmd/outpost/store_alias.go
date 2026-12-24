@@ -18,6 +18,7 @@ var (
 	beingRemoved          = store.BeingRemoved
 	writeFileAtomicBackup = store.WriteFileAtomicBackup
 	readWithBackup        = store.ReadWithBackup
+	writeFileAtomicTwice  = store.WriteFileAtomicTwice
 	writeBackup           = store.WriteBackup
 	restoreStaged         = store.RestoreStagedChecked
 	backupItems           = store.BackupItems

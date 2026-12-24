@@ -322,7 +322,7 @@ function chatRsLine(stage, href, n, q, working) {
   return `<div class="chat-answer"><div class="pj-lab dn"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(live ? 'work' : bad ? 'failed' : 'done', RS_STAGE[stage] || stage)}<a class="rs-line" href="${href}" title="Open the research in the side pane">${what}</a>${live ? pjBar(working) : `<span class="muted">${bad ? esc(RS_STAGE[stage] || stage) : ''}</span>`}</div></div>`;
 }
 const rsWorking = (r) => { const l = ((r && r.lanes) || []).map((x) => x.status); return l.length ? l : ['work']; }; // one dot per sub-question; one breathing dot while the question is still being split
-function chatAskedBefore(end) { const u = (chatCur.messages || []).slice(0, end).reverse().find((x) => x.role === 'user' && !x.auto); const t = u ? u.text.trim() : ''; return t.length > 90 ? t.slice(0, 90) + '…' : t; }
+function chatAskedBefore(end) { const u = (chatCur.messages || []).slice(0, end).reverse().find((x) => x.role === 'user' && !x.auto); const t = u ? u.text.trim() : ''; return cut(t, 90); }
 function chatPaneRender() {
   if ((page !== 'chat' && page !== 'project') || paneRes === null || !chatCur) return;
   const msgs = chatCur.messages || [];
@@ -383,14 +383,14 @@ function chatQuoteText(id) {
 }
 function chatQuoteHTML(m) {
   const q = m.reply_to && chatQuoteText(m.reply_to);
-  return q ? `<a class="bubble-quote" href="#" data-quote-go="${esc(m.reply_to)}"><b>${q.who}</b> ${esc(q.text.length > 140 ? q.text.slice(0, 140) + '…' : q.text)}</a>` : '';
+  return q ? `<a class="bubble-quote" href="#" data-quote-go="${esc(m.reply_to)}"><b>${q.who}</b> ${esc(cut(q.text, 140))}</a>` : '';
 }
 function chatReplySet(id) {
   chatReplyTo = id || '';
   const bar = $('chat-reply'); if (!bar) return;
   const q = chatReplyTo && chatQuoteText(chatReplyTo);
   if (!q) { chatReplyTo = ''; bar.classList.add('hidden'); bar.textContent = ''; return; }
-  setHTML(bar, `<span class="rq-t"><b>Replying to ${q.who === 'You' ? 'yourself' : 'the assistant'}</b> ${esc(q.text.length > 160 ? q.text.slice(0, 160) + '…' : q.text)}</span><button type="button" class="rq-x" data-reply-clear aria-label="Cancel reply">✕</button>`);
+  setHTML(bar, `<span class="rq-t"><b>Replying to ${q.who === 'You' ? 'yourself' : 'the assistant'}</b> ${esc(cut(q.text, 160))}</span><button type="button" class="rq-x" data-reply-clear aria-label="Cancel reply">✕</button>`);
   bar.classList.remove('hidden');
 }
 function chatBubble(m, i, last) {
@@ -407,7 +407,7 @@ function chatBubble(m, i, last) {
     const docs = (m.docs || []).length ? `<div class="bubble-docs">${m.docs.map((d) => {
       const unit = { xlsx: 'sheet', pptx: 'slide', odp: 'slide', epub: 'chapter', zip: 'file' }[d.kind] || 'page';
       const what = [d.pages && `${d.pages} ${unit}${d.pages === 1 ? '' : 's'}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
-      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
+      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
@@ -498,7 +498,7 @@ function chatAnnounce() {
   if (m.error) { srSay(m.error === 'stopped' ? 'Answer stopped' : 'The answer failed: ' + m.error); return; }
   const el = document.querySelector(`#chat-msgs .chat-answer[data-mid="${CSS.escape(m.id)}"] .chat-text`);
   const t = (el ? el.textContent : m.text || '').replace(/\s+/g, ' ').trim();
-  srSay('Answer: ' + (t.length > 600 ? t.slice(0, 600) + '… The rest is in the chat.' : t));
+  srSay('Answer: ' + (cut(t, 600, '… The rest is in the chat.')));
 }
 // What is being typed in the messages (an edit, the note under a thumbs-down): a redraw puts it and the caret back.
 let chatTyped = {}; // 'edit' or 'note' -> { id: message, v: text }
@@ -756,7 +756,7 @@ function chatQueueButtons(busy) {
   const bar = $('chat-queued');
   if (!bar) return;
   bar.classList.toggle('hidden', !chatQueued);
-  if (chatQueued) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(chatQueued.text.length > 120 ? chatQueued.text.slice(0, 120) + '…' : chatQueued.text)}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
+  if (chatQueued) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(cut(chatQueued.text, 120))}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
 }
 async function chatQueueFlush() {
   const q = chatQueued;

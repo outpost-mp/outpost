@@ -18,7 +18,7 @@ password** (a fresh link; their old password stops working when it is used), **D
 removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
 tokens; also kept in `audit.log` in the controller data folder, rolled over at 5 MB; names are cut to 64 characters and details to 300). One person can hold 50 API tokens and the controller 500 in all, so one account cannot use up everyone's room.
 
-The last active admin cannot be demoted or disabled. Names are not case sensitive. Once there is more than one user
+The last active admin cannot be demoted or disabled. Names can be in any language, up to 40 characters, and are not case sensitive. Once there is more than one user
 the sign-in page asks for a name as well; with one user it stays password-only.
 
 ## Locked out
@@ -62,7 +62,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 ## Where it lives
 
 `users.json` and `audit.log` in the controller data folder (PBKDF2 hashes, never plain passwords). `admin.json` is still written and kept
-in step with the `admin` account, so rolling back to a 0.x controller keeps your password. `users.json.bak` is a second copy, used when `users.json` is damaged. API tokens, sessions and
+in step with the `admin` account, so rolling back to a 0.x controller keeps your password. `users.json.bak` is a second copy, used when `users.json` is damaged or missing. API tokens, sessions and
 saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
 Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).

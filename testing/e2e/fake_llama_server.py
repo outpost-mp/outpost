@@ -132,6 +132,7 @@ class H(BaseHTTPRequestHandler):
         user = body["messages"][-1]["content"]
         if isinstance(user, list) and any(p.get("type") == "input_audio" for p in user):
             return self.transcribe(user)  # speech model (Qwen3-ASR style): "language English<asr_text>words"
+        if client_turn(self, body): return
         imgs = 0
         if isinstance(user, list):  # a message with images (vision models): text part plus image_url parts
             imgs = sum(1 for p in user if p.get("type") == "image_url")
@@ -270,6 +271,49 @@ def stream_tool_calls(self, calls, text):
     if text: send({"content": text})
     send({}, "tool_calls" if calls else "stop")
     self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":400,"completion_tokens":40}}\n\ndata: [DONE]\n\n')
+
+def client_turn(self, body):
+    """The official client libraries (clientlibs.py): their requests start with "client test", and get quick, fixed answers."""
+    def text_of(m): return m["content"] if isinstance(m.get("content"), str) else " ".join(p.get("text", "") for p in m.get("content") or [])
+    asked = next((text_of(m) for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if not asked.startswith("client test"): return False
+    with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "clientlibs.log"), "a") as f: f.write(json.dumps(body) + "\n")
+    quiet = re.search(r"quiet for (\d+) s", asked)
+    last, think, text, calls, fin = body["messages"][-1], "", "Hello from the test model.", [], "stop"
+    kwargs = body.get("chat_template_kwargs") or {}
+    if "refuse" in asked:  # as llama-server refuses a prompt that does not fit
+        out = json.dumps({"error": {"code": 400, "message": "the request exceeds the available context size, try increasing it", "type": "exceed_context_size_error"}}).encode()
+        self.send_response(400); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+        return True
+    if last["role"] == "tool":
+        text = "The tools said: " + ", ".join(str(text_of(m)) for m in body["messages"] if m["role"] == "tool")
+    elif body.get("tools") and "use the tool" in asked and body.get("tool_choice") != "none":
+        calls = [("get_weather", '{"city": "%s"}' % c) for c in (("Paris", "Rome") if "twice" in asked else ("Paris",))]
+        text, fin = "", "tool_calls"
+    elif body.get("response_format"):
+        text = '{"name": "Ada", "age": 36}'
+    elif isinstance(last.get("content"), list):
+        text = "I see %d picture(s)." % sum(1 for p in last["content"] if p.get("type") == "image_url")
+    elif "count slowly" in asked:
+        text = " ".join(str(i) for i in range(1, 101))
+    elif "too long" in asked:
+        text, fin = "This answer is cut", "length"
+    if "think first" in asked and kwargs.get("enable_thinking") is not False: think = "Let me think about it."
+    self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+    def send(o): self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"); self.wfile.flush()
+    def delta(d, f=None): send({"choices": [{"index": 0, "delta": d, "finish_reason": f}]})
+    if quiet: time.sleep(int(quiet.group(1)))
+    if think: delta({"reasoning_content": think[:11]}); delta({"reasoning_content": think[11:]})
+    for i, (name, args) in enumerate(calls):
+        delta({"tool_calls": [{"index": i, "id": "call_%d" % i, "type": "function", "function": {"name": name, "arguments": ""}}]})
+        delta({"tool_calls": [{"index": i, "function": {"arguments": args[:7]}}]}); delta({"tool_calls": [{"index": i, "function": {"arguments": args[7:]}}]})
+    step = 4 if "count slowly" in asked else 8
+    for i in range(0, len(text), step):
+        delta({"content": text[i:i+step]}); time.sleep(0.2 if step == 4 else 0)
+    delta({}, fin)
+    send({"choices": [], "usage": {"prompt_tokens": 21, "completion_tokens": 9}, "timings": {"prompt_n": 21, "prompt_ms": 30.0, "prompt_per_second": 700.0, "predicted_n": 9, "predicted_ms": 90.0}})
+    self.wfile.write(b"data: [DONE]\n\n")
+    return True
 
 def from_passages(user):
     """Chats that search Artifacts (stash.py): answer from passage [1] and cite it."""

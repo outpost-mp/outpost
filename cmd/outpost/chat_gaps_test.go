@@ -30,6 +30,7 @@ func newChatRig(t *testing.T) *chatRig {
 	c.conns, c.lastHB, c.lastSeen, c.jobs, c.waiters, c.reserved, c.pipelines, c.cooldown, c.nodes, c.chats, c.models = s.conns, s.lastHB, s.lastSeen, s.jobs, s.waiters, s.reserved, s.pipelines, s.cooldown, s.nodes, s.chats, s.models
 	c.settings.MemorySuggestOff, c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = true, true, true
 	c.tasks, c.projects = map[string]*Task{}, map[string]*Project{}
+	c.spendLedger() // as at the controller's start; made on first use, it could land in the test's folder while that is removed
 	fakeInferNode(t, c, "n", &g.specs, &g.mu)
 	return g
 }

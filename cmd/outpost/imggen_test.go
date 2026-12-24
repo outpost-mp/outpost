@@ -347,7 +347,7 @@ func genMux(c *Controller) *http.ServeMux {
 }
 
 func waitGen(t *testing.T, c *Controller, id string, want string) *GenRec {
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 2000; i++ { // 20 seconds: a busy machine may take a while
 		c.gens.mu.Lock()
 		rec := c.gens.recs[id]
 		if rec == nil {

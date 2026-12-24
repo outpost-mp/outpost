@@ -155,14 +155,6 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 	}
 }
 
-// clipRunes cuts s to at most n characters without splitting one.
-func clipRunes(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 // rerankHits re-orders hits (best first, as the search had them) by reranker score and keeps k. ok is false
 // when scoring failed; the hits are then returned in their old order cut to k.
 func (c *Controller) rerankHits(ctx context.Context, q string, hits []hitView, k int) (out []hitView, ok bool) {

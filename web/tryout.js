@@ -29,7 +29,7 @@ function tryDraw(t) {
     const c = it.candidate, o = it.original;
     const stat = { waiting: 'waiting for its turn…', working: 'answering…', stopped: 'stopped', failed: 'failed' }[c.status] || '';
     const stats = (s) => [s.tok_s && `${s.tok_s.toFixed(1)} tok/s`, s.tokens && `${s.tokens} tokens`].filter(Boolean).join(' · ');
-    return `<details class="try-item"><summary><b>${esc(it.title || 'Chat')}</b> <span class="sub">${esc(it.prompt.length > 90 ? it.prompt.slice(0, 90) + '…' : it.prompt)}</span> <span class="sub try-st">${c.status === 'done' ? (c.tok_s ? c.tok_s.toFixed(1) + ' tok/s' : 'done') : esc(stat)}</span></summary>
+    return `<details class="try-item"><summary><b>${esc(it.title || 'Chat')}</b> <span class="sub">${esc(cut(it.prompt, 90))}</span> <span class="sub try-st">${c.status === 'done' ? (c.tok_s ? c.tok_s.toFixed(1) + ' tok/s' : 'done') : esc(stat)}</span></summary>
       <p class="sub wrap"><b>Question:</b> ${esc(it.prompt)}</p>
       <div class="cmp-cols"><div class="cmp-col"><div class="cmp-h"><b>Before</b> <span class="muted">${esc(o.model || 'earlier model')}</span></div><div class="chat-text md cmp-text">${md(o.text || '')}</div><div class="sub cmp-stats">${esc(stats(o))}</div></div>
       <div class="cmp-col ${c.status}"><div class="cmp-h"><b>Now</b> <span class="muted">${esc(c.model || t.model)}</span></div>${stat ? `<p class="muted cmp-st">${esc(stat)}</p>` : ''}${c.error && c.status !== 'stopped' ? `<p class="error-msg">${esc(c.error)}</p>` : ''}${c.text ? `<div class="chat-text md cmp-text">${md(c.text)}</div>` : ''}<div class="sub cmp-stats">${esc(stats(c))}</div></div></div></details>`;

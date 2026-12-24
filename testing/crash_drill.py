@@ -276,6 +276,7 @@ class Machine:
 
 def seed_controller(data):
     shutil.copytree(E2E + "/fixtures/ctl-seed", data, dirs_exist_ok=True)
+    os.sync()  # these files were not saved by Outpost: a power cut must not be able to empty them
     rt, arc = data + "/runtime/linux-x64-cpu", "llama-b99999-bin-ubuntu-x64.tar.gz"
     with tarfile.open(f"{rt}/{arc}", "w:gz") as t:
         t.add(E2E + "/fake_llama_server.py", "llama-fake/llama-server", filter=lambda i: (setattr(i, "mode", 0o755), i)[1])

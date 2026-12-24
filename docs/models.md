@@ -203,7 +203,9 @@ background and compares it with the SHA-256 recorded when the model arrived (a m
 first). A mismatch means the file is corrupt on disk: the node deletes that model and reports it, and loading
 it again fetches a fresh copy. A model whose files have the same size and modification time as at a check in
 the last 7 days is not hashed again after an update, so a node that follows every build does not hold its
-first load for minutes each time; `node.log` says when a load waits for a check.
+first load for minutes each time; `node.log` says when a load waits for a check. A model whose files changed in size or time since the
+check is hashed before the next load, and so is one that did not start (at most once an hour). The same goes for
+llama.cpp itself: when a model does not start and a file of the build is not as it was installed, the next load installs the build afresh.
 
 **Node-to-node copies:** if another online node already holds the model, the new node copies it from up
 to 3 such nodes over the LAN (TCP port 8444, 64 MiB chunks, resumable) instead of downloading again or

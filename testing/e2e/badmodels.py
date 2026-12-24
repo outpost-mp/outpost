@@ -201,7 +201,8 @@ def check_all():
         for mode, words in (("jsonbody", "A whole answer"), ("half", BROKE), ("tool_badjson", "web_search"), ("nospace", "after data.")):
             for stream in (True, False):
                 got = api(mode, route, stream, 20000)
-                check(words in got and "STILL" not in got and "NOTHING" not in got, f"API {route} {mode} stream={stream}: {got[:300]}")
+                cut = mode == "half" and not stream and "IncompleteRead" in got  # a call that failed after a long wait: its connection is cut (api_client.go)
+                check((words in got or cut) and "STILL" not in got and "NOTHING" not in got, f"API {route} {mode} stream={stream}: {got[:300]}")
     print("command line and API done", flush=True)
     def one(mode):
         t = time.time(); tid = call("POST", "/api/tasks", {"prompt": f"Build a word counter. misbehave:{mode}", "planner": "node:" + sorted(nodes())[0]})["id"]
