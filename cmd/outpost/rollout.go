@@ -35,6 +35,15 @@ type rolloutState struct {
 	Text       string          `json:"text"`
 	Started    time.Time       `json:"started"`
 	Ended      *time.Time      `json:"ended,omitempty"`
+
+	tested map[string]string // system -> SHA-256 of the build its first node runs
+}
+
+var errReplaced = errors.New("a newer release replaced the tested one")
+
+// untestedLocked says whether a rollout tested another build for rel's system than rel.
+func (r *rolloutState) untestedLocked(rel *Release) bool {
+	return r != nil && rel != nil && r.tested[rel.Platform] != "" && r.tested[rel.Platform] != rel.SHA256
 }
 
 // Timings, shortened by tests.
@@ -97,6 +106,7 @@ type canaryInfo struct {
 	id       string
 	name     string
 	platform string
+	sum      string // SHA-256 of the build it tests; the other nodes of its system get that one or none
 	hadModel bool
 	exec     bool
 }
@@ -165,7 +175,8 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 				lastErr = errors.New("there is no newer release for this node's system")
 				continue
 			}
-			if err := c.startNodeUpdate(id); err != nil {
+			info.sum = rel.SHA256
+			if err := c.startNodeUpdateTo(id, info.sum); err != nil {
 				lastErr = err
 				continue // busy or refused by the preflight: not a sign the build is bad, so try the next node
 			}
@@ -225,12 +236,23 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 	c.mu.Lock()
 	c.rollout = &rolloutState{State: "canary", Canary: infos[0].id, CanaryName: infos[0].name, Version: versions[0], Rest: len(rest),
 		Started: c.rollout.Started, Text: text}
+	c.rollout.tested = map[string]string{}
 	for i, in := range infos {
+		c.rollout.tested[in.platform] = in.sum
 		c.rollout.Canaries = append(c.rollout.Canaries, rolloutCanary{ID: in.id, Name: in.name, Platform: in.platform, Version: versions[i]})
 	}
 	c.mu.Unlock()
 	go c.runRollout(infos, versions, rest)
 	return infos[0].id, nil
+}
+
+func (c *Controller) nodePlatform(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.nodes[id]; n != nil && n.Hello != nil {
+		return platformKey(n.Hello.OS, n.Hello.Arch)
+	}
+	return ""
 }
 
 func (c *Controller) setRollout(state, text string) {
@@ -301,15 +323,25 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 	}
 	who := strings.Join(names, ", ")
 	c.setRollout("rolling", fmt.Sprintf("%s passed; updating the other %d node(s)", who, len(rest)))
+	tested := map[string]string{}
+	for _, in := range infos {
+		tested[in.platform] = in.sum
+	}
+	replaced := false
 	var skipped []string
 	for _, id := range rest {
-		if err := c.startNodeUpdate(id); err != nil {
+		if err := c.startNodeUpdateTo(id, tested[c.nodePlatform(id)]); err != nil {
+			replaced = replaced || errors.Is(err, errReplaced)
 			skipped = append(skipped, c.nodeLabel(id)+" ("+err.Error()+")")
 		}
 	}
 	msg := fmt.Sprintf("%s passed the check on v%s; started %d other update(s).", who, versions[0], len(rest)-len(skipped))
 	if len(skipped) > 0 {
 		msg += " Not started: " + strings.Join(skipped, "; ") + "."
+	}
+	if replaced { // not done: the callers would go on to the controller, and the page would say all is updated
+		c.endRollout("failed", msg+" Start the update again to test the newer release on one node first.")
+		return
 	}
 	c.endRollout("done", msg)
 }

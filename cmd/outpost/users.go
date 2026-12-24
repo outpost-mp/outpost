@@ -188,6 +188,10 @@ func (c *Controller) authenticate(name, pw string) *User {
 		return nil
 	}
 	c.mu.Lock()
+	if u.Pw != rec { // changed while this one was checked: only the new password counts from here on
+		c.mu.Unlock()
+		return c.authenticate(name, pw)
+	}
 	defer c.mu.Unlock()
 	if u.Disabled {
 		return nil
@@ -495,14 +499,26 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	// Looked up before the password is hashed, which is slow on purpose: a made-up link must cost next to
+	// nothing. The link may be used up meanwhile, so it is looked up again after it.
+	find := func() *User { // returns with c.mu held when it finds somebody
+		c.mu.Lock()
+		u := c.inviteUserLocked(r.PathValue("token"))
+		if u == nil {
+			c.loginFails[attemptKey(ip)] = append(c.loginFails[attemptKey(ip)], time.Now())
+			c.mu.Unlock()
+			writeJSON(w, 404, map[string]string{"error": "this link has expired or was already used; ask an admin for a new one"})
+		}
+		return u
+	}
+	if find() == nil {
+		return
+	}
+	c.mu.Unlock()
 	rec := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
 	rec.Hash = hashPassword(req.Password, rec.Salt, rec.Iter)
-	c.mu.Lock()
-	u := c.inviteUserLocked(r.PathValue("token"))
+	u := find()
 	if u == nil {
-		c.loginFails[attemptKey(ip)] = append(c.loginFails[attemptKey(ip)], time.Now())
-		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "this link has expired or was already used; ask an admin for a new one"})
 		return
 	}
 	u.Pw, u.InviteHash, u.InviteExp, u.LastLogin = rec, "", time.Time{}, time.Now()
