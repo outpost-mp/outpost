@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -30,12 +31,20 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		status("failed", msg)
 	}
 
+	// refuse is fail for a request that is turned down before it has begun: it must leave n.updating as it is. That
+	// flag may belong to an update that is downloading or installing right now, and clearing it for a second, refused
+	// request let jobs, a rollback or a restart in while the first was still at work.
+	refuse := func(format string, a ...any) {
+		msg := advised(fmt.Sprintf(format, a...))
+		log.Printf("update to %s refused: %s", u.Version, msg)
+		status("failed", msg)
+	}
 	if u.Platform != thisPlatform() {
-		fail("the release is for %s and this node is %s: upload the right one, or check for updates again", u.Platform, thisPlatform())
+		refuse("the release is for %s and this node is %s: upload the right one, or check for updates again", u.Platform, thisPlatform())
 		return
 	}
 	if compareVersions(u.Version, Version) <= 0 {
-		fail("release %s is not newer than the running %s, so there is nothing to install", u.Version, Version)
+		refuse("release %s is not newer than the running %s, so there is nothing to install", u.Version, Version)
 		return
 	}
 	n.mu.Lock()
@@ -43,9 +52,9 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		n.mu.Unlock()
 		return
 	}
-	if len(n.jobs) > 0 {
+	if running := len(n.jobs); running > 0 {
 		n.mu.Unlock()
-		fail("%s still running; try again when the node is idle", countOf(len(n.jobs), "job"))
+		refuse("%s still running; try again when the node is idle", countOf(running, "job"))
 		return
 	}
 	n.updating = true
@@ -88,6 +97,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 	n.connMu.Unlock()
 	relaunch(n.agentDir(), n.args)
+	n.leaving.Store(false)                                                                                  // it stays after all: models may be loaded again
 	fail("the new version is in place but the restart did not happen: restart Outpost on the node by hand") // only reached if exec failed
 }
 
@@ -146,6 +156,7 @@ func (n *Node) applyRollback(version string) {
 	}
 	n.connMu.Unlock()
 	restartInto(target.path, n.args)
+	n.leaving.Store(false) // it stays after all
 	n.mu.Lock()
 	n.updating = false
 	n.mu.Unlock()
@@ -201,7 +212,12 @@ func withDefenderHint(msg, dataDir string) string {
 // replaced (update, rollback, restart) or exits: the new process knows nothing about the old one's
 // children, so one left running keeps its memory and its port until the machine restarts.
 // forgetLending also removes the saved lending setup, so the node does not lend again at its next start.
+//
+// From the first line on nothing new is started (leavingErr): a request that arrives while this process is on its
+// way out (a load, a job for the embedding server, a pool that wants this node's memory) would otherwise start a
+// program after the stop below has passed, and that program outlives the process with nobody to stop it.
 func (n *Node) stopServers(forgetLending bool) {
+	n.leaving.Store(true)
 	n.mcpEnd()
 	n.cancelTune() // a tuning run's benchmark program
 	if n.llama != nil {
@@ -219,4 +235,17 @@ func (n *Node) stopServers(forgetLending bool) {
 	if n.rpc != nil {
 		n.rpc.stop(forgetLending)
 	}
+}
+
+// errLeaving is what a request to start a server program hears while this process is being replaced or is ending.
+var errLeaving = errors.New("the node is restarting: try again in a minute")
+
+// leavingErr is errLeaving from the moment stopServers begins. Whatever starts a server program asks it twice: before
+// it starts the program, and again in the locked step that makes the program known to its manager. stopServers sets
+// the flag before it stops that manager, so a program is either known in time to be stopped, or not kept.
+func (n *Node) leavingErr() error {
+	if n != nil && n.leaving.Load() {
+		return errLeaving
+	}
+	return nil
 }

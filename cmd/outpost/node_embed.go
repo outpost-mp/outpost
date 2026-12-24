@@ -120,6 +120,9 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	}
 	e.mu.Unlock()
 	e.stop()
+	if err := e.n.leavingErr(); err != nil {
+		return 0, errf("busy", true, "%v", err)
+	}
 	defer e.n.markModelBusy(model)() // not deleted between finding its file and the server opening it
 	rt := e.n.currentRuntime()
 	if rt == nil {
@@ -163,6 +166,12 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	go func() { _ = cmd.Wait(); close(exited) }() // Wait runs once, here
 	log.Printf("%s server started (pid %d, port %d): %s", e.what(), cmd.Process.Pid, port, strings.Join(args, " "))
 	e.mu.Lock()
+	if err := e.n.leavingErr(); err != nil { // stopServers began while it started: its stop of this manager may have passed
+		e.mu.Unlock()
+		_ = cmd.Process.Kill()
+		<-exited
+		return 0, errf("busy", true, "%v", err)
+	}
 	e.cmd, e.exited, e.port, e.model, e.lastUsed, e.key = cmd, exited, port, model, time.Now(), key
 	startWatch := !e.watching
 	e.watching = true

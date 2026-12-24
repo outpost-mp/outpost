@@ -30,7 +30,20 @@ func runFakeLlamaServer(args []string) {
 		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o644)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		// $OUTPOST_FAKE_SICK names a file: while it is there the server runs but never becomes ready.
+		if f := os.Getenv("OUTPOST_FAKE_SICK"); f != "" {
+			if _, err := os.Stat(f); err == nil {
+				w.WriteHeader(503)
+				return
+			}
+		}
+		w.WriteHeader(200)
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	})
 	os.Exit(func() int {
 		if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
 			return 1
