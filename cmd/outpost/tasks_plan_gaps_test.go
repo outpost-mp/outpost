@@ -53,6 +53,8 @@ func newPlanRig(t *testing.T, answers ...string) *planRig {
 			out.Text, out.FinishReason = s, repeatFinish
 		} else if out.Text == "error" {
 			return nil, errors.New("the model fell over")
+		} else if out.Text == "crash" {
+			return nil, errf("inference_unavailable", true, "the model server stopped")
 		}
 		return out, nil
 	}
@@ -102,6 +104,7 @@ func TestATitleThePersonGaveStays(t *testing.T) {
 func TestAnAnswerThatIsNoPlan(t *testing.T) {
 	for first, why := range map[string]string{
 		"Sure! I will write a game.": "not valid JSON",
+		" ":                          "the answer was empty",
 		"!" + goodPlan[:80]:          "reached the length limit",
 		"~" + goodPlan[:80]:          "kept repeating the same lines",
 		`{"title":"x","subtasks":[{"id":"s1","title":"a","files":[]}]}`: "lists no files",
@@ -143,6 +146,39 @@ func TestAPlannerThatNeverMakesAPlan(t *testing.T) {
 	r.c.planTask(shortCtx(t), r.task)
 	if r.kinds() != "failed: text error" || !strings.Contains(r.task.Error, "the model fell over") || len(r.asks) != 1 {
 		t.Errorf("%s after %d: %q", r.kinds(), len(r.asks), r.task.Error)
+	}
+}
+
+// A planner's model server that crashed is asked again, a few times: the task has no other node to go to.
+func TestAPlannerThatCrashesIsAskedAgain(t *testing.T) {
+	was := plannerRetryWaits
+	t.Cleanup(func() { plannerRetryWaits = was })
+	plannerRetryWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	r := newPlanRig(t, "crash", "crash", goodPlan)
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 3 || r.asks[2] != r.asks[0] || r.specs[2].Params.JSONSchema != nil {
+		t.Errorf("%s after %d calls\n%s", r.kinds(), len(r.asks), r.logs())
+	}
+	// A crash does not use up the tries for a wrong answer.
+	r = newPlanRig(t, "crash", "no", "crash", "no", goodPlan)
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 5 || r.task.Plan.Fallback {
+		t.Errorf("%s after %d calls\n%s", r.kinds(), len(r.asks), r.logs())
+	}
+	r = newPlanRig(t, "crash")
+	r.c.planTask(shortCtx(t), r.task)
+	msgs := r.task.Messages
+	if r.kinds() != "failed: text error" || len(r.asks) != 3 || !strings.HasPrefix(r.task.Error, "the model server stopped") || msgs[len(msgs)-1].Text != "the model server stopped" {
+		t.Errorf("%s after %d calls: %q %q", r.kinds(), len(r.asks), r.task.Error, msgs[len(msgs)-1].Text)
+	}
+	// Stop ends the wait.
+	plannerRetryWaits = []time.Duration{time.Hour}
+	r = newPlanRig(t, "crash")
+	ctx, cancel := context.WithCancel(shortCtx(t))
+	r.hook = func(int) { time.AfterFunc(20*time.Millisecond, cancel) }
+	r.c.planTask(ctx, r.task)
+	if r.kinds() != "planning: text" || len(r.asks) != 1 {
+		t.Errorf("%s after %d calls", r.kinds(), len(r.asks))
 	}
 }
 
