@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -297,10 +298,13 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 // userStateKeys are the parts of /api/state a plain user is not sent: releases, update and rollout details, raw jobs,
 // recovery notices and the like. Nodes, models and the placement stay: the cluster is shown read-only.
 var adminStateKeys = []string{"github_updates", "recovered", "rollout", "update_everything",
-	"controller_update_to", "controller_rollback_to", "fingerprint", "advertise", "default_fix_rounds", "default_test_minutes"}
+	"controller_update_to", "controller_rollback_to", "fingerprint", "advertise", "default_fix_rounds", "default_test_minutes", "settings_rev"}
 
 // stateFor returns the state a viewer may see: everything for admins, a trimmed copy with only their saved tasks for users.
 func (c *Controller) stateFor(u *User, st map[string]any) map[string]any {
+	if prefs, err := json.Marshal(u.Prefs); err == nil {
+		st["prefs_rev"] = textRev(prefs) // the person's own defaults changed, here or on another device
+	}
 	if u.isAdmin() {
 		if tv, ok := st["templates"].([]templateView); ok {
 			st["templates"] = filterTemplates(tv, u.ID)

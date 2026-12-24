@@ -39,13 +39,11 @@ func TestServerComesBackAfterAGoodRun(t *testing.T) {
 				_ = first.Process.Kill()
 			}
 			<-exited
-			// The node notes the end a moment after the process is gone (watch closes exited first): until then
-			// the old server still counts as ready, which is not "running again".
-			waitFor(t, func() bool {
+			for noticed := false; !noticed; time.Sleep(time.Millisecond) { // until then it still counts as running
 				l.mu.Lock()
-				defer l.mu.Unlock()
-				return l.cmd != first
-			})
+				noticed = l.cmd != first
+				l.mu.Unlock()
+			}
 			came := false
 			for end := time.Now().Add(6 * time.Second); time.Now().Before(end) && !came; time.Sleep(50 * time.Millisecond) {
 				_, came, _, _ = l.status()

@@ -299,6 +299,7 @@ type memoryReq struct {
 	Text    *string `json:"text"`
 	Project *string `json:"project"`
 	Source  string  `json:"source"`
+	Was     *string `json:"was"` // the text the person started from (writeTextChanged)
 }
 
 func (c *Controller) readMemoryReq(w http.ResponseWriter, r *http.Request) (*memoryReq, bool) {
@@ -386,6 +387,10 @@ func (c *Controller) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 			t := cleanMemory(*req.Text)
 			if t == "" {
 				writeJSON(w, 400, map[string]string{"error": "the fact is empty; use Forget to remove it"})
+				return
+			}
+			if req.Was != nil && *req.Was != was.Text && t != was.Text {
+				writeTextChanged(w, "this fact", was.Text)
 				return
 			}
 			m.list[i].Text = t

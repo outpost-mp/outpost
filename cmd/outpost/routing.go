@@ -435,8 +435,9 @@ func (c *Controller) recordSpeed(id string, tps float64) {
 // ---------- benchmark ----------
 
 const (
-	benchRetry   = 10 * time.Minute // between automatic attempts for one node and model
-	benchTimeout = 10 * time.Minute
+	benchRetry    = 10 * time.Minute // from the first automatic attempt for one node and model to the next; see benchTry
+	benchRetryMax = 24 * time.Hour
+	benchTimeout  = 10 * time.Minute
 )
 
 // BenchFail records why the last benchmark of a model did not finish.
@@ -446,6 +447,19 @@ type BenchFail struct {
 	At    time.Time `json:"at"`
 }
 
+// benchTry is when a node and model were last tried and how long to leave them alone after it: twice as long after each
+// attempt. A benchmark that never works would otherwise keep an unused node busy for as long as the model is loaded.
+type benchTry struct {
+	at   time.Time
+	wait time.Duration
+}
+
+func (t benchTry) due(now time.Time) bool { return isDue(t.at, now, t.wait) }
+
+func (t benchTry) next(now time.Time) benchTry {
+	return benchTry{now, min(max(2*t.wait, benchRetry), benchRetryMax)}
+}
+
 // benchLoop benchmarks nodes whose model has not been measured yet.
 func (c *Controller) benchLoop() {
 	c.mu.Lock()
@@ -453,7 +467,7 @@ func (c *Controller) benchLoop() {
 		n.Benching = false // a flag saved by an earlier run of the controller
 	}
 	c.mu.Unlock()
-	tried := map[string]time.Time{} // node|model -> last attempt
+	tried := map[string]benchTry{} // by node|model
 	for range time.Tick(20 * time.Second) {
 		var todo []string
 		c.mu.Lock()
@@ -465,13 +479,14 @@ func (c *Controller) benchLoop() {
 			if n := c.nodes[id]; n != nil && n.Bench != nil && n.Bench.Model == hb.LoadedModel {
 				continue
 			}
-			if time.Since(tried[id+"|"+hb.LoadedModel]) < benchRetry {
+			key := id + "|" + hb.LoadedModel
+			if !tried[key].due(time.Now()) {
 				continue
 			}
 			if c.benchBlockedLocked(id) != "" {
 				continue
 			}
-			tried[id+"|"+hb.LoadedModel] = time.Now()
+			tried[key] = tried[key].next(time.Now())
 			todo = append(todo, id)
 		}
 		c.mu.Unlock()
@@ -576,7 +591,7 @@ func (c *Controller) benchmarkNode(ctx context.Context, id string) {
 		if n := c.nodes[id]; n != nil {
 			n.Benching = false
 			n.BenchFail = &BenchFail{Model: model, Error: msg, At: time.Now()}
-			c.saveNodesLocked()
+			c.saveNodesSoonLocked()
 		}
 		c.mu.Unlock()
 	}
@@ -604,7 +619,7 @@ func (c *Controller) benchmarkNode(ctx context.Context, id string) {
 	c.mu.Lock()
 	if n := c.nodes[id]; n != nil {
 		n.Bench, n.BenchFail, n.Benching = b, nil, false
-		c.saveNodesLocked()
+		c.saveNodesSoonLocked() // every node may be measured at the same time
 	}
 	c.mu.Unlock()
 }
