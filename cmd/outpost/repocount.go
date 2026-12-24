@@ -7,6 +7,7 @@ package main
 
 import (
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"sync"
 	"time"
@@ -44,6 +45,9 @@ func countRepoFiles(dir string) int {
 		return nil
 	})
 	repoCounts.mu.Lock()
+	if len(repoCounts.m) >= 200 { // the folders of deleted projects and tasks would stay for good
+		maps.DeleteFunc(repoCounts.m, func(_ string, rc repoCount) bool { return now.Sub(rc.at) >= repoCountTTL })
+	}
 	repoCounts.m[dir] = repoCount{n, now}
 	repoCounts.mu.Unlock()
 	return n
