@@ -178,6 +178,9 @@ func TestCompatBuildHasOneName(t *testing.T) {
 	if got := names(compatFiles("v1.3.0", in)); got != want {
 		t.Errorf("kept %q\nwant %q", got, want)
 	}
+	if got := names(compatFiles("v1.4.0", in)); got != "" {
+		t.Errorf("a release with no build of its tag kept %q", got)
+	}
 	if got := names(compatFiles("../v1.3.0", in)); got != "" {
 		t.Errorf("a tag that is no build name kept %q", got)
 	}

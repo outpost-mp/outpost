@@ -396,14 +396,21 @@ func compatFiles(tag string, r ghRelease) ghRelease {
 	if !llamaBuildRe.MatchString(tag) {
 		return out
 	}
+	builds := 0
 	for _, a := range r.Assets {
 		ok := a.Name == "SHA256SUMS" || a.Name == sumsSigName
 		for variant, suffix := range runtimeAssets {
-			ok = ok || isCompatVariant(variant) && a.Name == "llama-"+tag+suffix
+			if isCompatVariant(variant) && a.Name == "llama-"+tag+suffix {
+				ok = true
+				builds++
+			}
 		}
 		if ok {
 			out.Assets = append(out.Assets, a)
 		}
+	}
+	if builds == 0 {
+		out.Assets = nil // checksums alone do not make a build
 	}
 	return out
 }
