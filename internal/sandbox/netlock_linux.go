@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -44,37 +45,60 @@ const (
 )
 
 var (
-	netLockOnce sync.Once
+	netLockMu   sync.Mutex
+	netLockDone bool      // the answer below is the machine's and is kept
+	netLockNext time.Time // the probe ran into its time limit: asked again from then on
 	netLockOK   bool
 	netLockWhy  string
 )
 
+var errNoBinary = errors.New("cannot find the node binary")
+
+// runNetLockProbe starts the helper that tries the rules on itself. timedOut: it was ended at its time
+// limit, which says nothing about the kernel. A variable for the tests.
+var runNetLockProbe = func() (out string, err error, timedOut bool) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", errNoBinary, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", netLockProbe)
+	cmd.WaitDelay = time.Second
+	b, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(b)), err, err != nil && ctx.Err() != nil
+}
+
 // NetLockAvailable reports whether this machine can lock a model program's network, and if not, why.
+// Like sandboxProbe it keeps the machine's answer, but not one that came from the probe's time limit:
+// that one stands for a minute and is then asked again, so a busy start does not leave the lock off for good.
 func NetLockAvailable() (bool, string) {
-	netLockOnce.Do(func() {
-		c := sandboxProbe()
-		switch {
-		case c.ABI < 4:
-			netLockWhy = "needs Linux kernel 6.7 or newer"
-			return
-		case !c.Seccomp || sysSocket == 0:
-			netLockWhy = "no seccomp filter for this processor"
-			return
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			netLockWhy = "cannot find the node binary"
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", netLockProbe).CombinedOutput()
-		if err != nil {
-			netLockWhy = "the kernel refused the rules: " + strings.TrimSpace(string(out))
-			return
-		}
-		netLockOK = true
-	})
+	netLockMu.Lock()
+	defer netLockMu.Unlock()
+	if netLockDone || time.Now().Before(netLockNext) {
+		return netLockOK, netLockWhy
+	}
+	c := sandboxProbe()
+	switch {
+	case c.ABI < 4:
+		netLockDone, netLockWhy = true, "needs Linux kernel 6.7 or newer"
+		return false, netLockWhy
+	case !c.Seccomp || sysSocket == 0:
+		netLockDone, netLockWhy = true, "no seccomp filter for this processor"
+		return false, netLockWhy
+	}
+	out, err, late := runNetLockProbe()
+	switch {
+	case late:
+		netLockOK, netLockWhy = false, "this machine was too busy to try the rules; it is asked again in a minute"
+		netLockNext = time.Now().Add(probeAgain)
+	case err == errNoBinary:
+		netLockDone, netLockOK, netLockWhy = true, false, err.Error()
+	case err != nil:
+		netLockDone, netLockOK, netLockWhy = true, false, "the kernel refused the rules: "+out
+	default:
+		netLockDone, netLockOK, netLockWhy = true, true, ""
+	}
 	return netLockOK, netLockWhy
 }
 

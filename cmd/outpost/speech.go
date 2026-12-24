@@ -128,7 +128,7 @@ func (c *Controller) Transcribe(ctx context.Context, wav []byte) (text, model st
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		return "", "", errors.New("node went offline")
+		return "", "", errNodeAway
 	}
 	lk, _ := speechNodeLocks.LoadOrStore(id, &sync.Mutex{})
 	mu := lk.(*sync.Mutex)

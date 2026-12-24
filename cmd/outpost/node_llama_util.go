@@ -142,6 +142,7 @@ func checkBinaryRuns(server, exeName, product, okMarker string) string {
 		cmd := exec.CommandContext(ctx, server, "--version")
 		cmd.Dir = dir
 		cmd.Env = llamaEnv(dir)
+		cmd.WaitDelay = childWaitDelay
 		out, err := cmd.CombinedOutput()
 		cancel()
 		if err == nil || bytes.Contains(bytes.ToLower(out), []byte(okMarker)) {

@@ -129,6 +129,7 @@ func prepareLauncher(path string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
+	cmd.WaitDelay = childWaitDelay
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "Outpost "+Version) {
 		return fmt.Errorf("the new outpost.exe did not run (output %q, err %v)", strings.TrimSpace(string(out)), err)
 	}

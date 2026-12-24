@@ -66,31 +66,55 @@ type sandboxCaps struct {
 }
 
 var (
-	capsOnce sync.Once
+	capsMu   sync.Mutex
 	capsVal  sandboxCaps
+	capsDone bool      // capsVal is the machine's answer and is kept
+	capsNext time.Time // a probe ran into its time limit: capsVal is what is known so far, asked again from then on
 )
 
 // probeLimit bounds the helper processes that the probes start. They finish in milliseconds; the
 // limit is there so that a probe that never returns cannot hold a node's first job, or its start.
 const probeLimit = 10 * time.Second
 
+// probeAgain is how long an answer that came from a time limit stands before the machine is asked again.
+const probeAgain = time.Minute
+
+// runProbe starts one probe helper. timedOut: it was ended at probeLimit, which says that the machine was
+// too busy to answer and nothing about what it can do. A variable for the tests.
+var runProbe = func(arg string, ns uintptr) (ok, timedOut bool) {
+	exe, err := os.Executable()
+	if err != nil {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", arg)
+	cmd.WaitDelay = time.Second
+	setNS(cmd, ns)
+	err = cmd.Run()
+	return err == nil, err != nil && ctx.Err() != nil
+}
+
+// sandboxProbe asks once what this machine can do and keeps the answer. An answer that came from a probe's
+// time limit is not kept: a node that started on a machine too busy to answer in ten seconds (out of memory,
+// a model loading) used to run every command without the layers it had not seen, and model programs
+// without the network lock, until it was restarted. Such an answer stands for a minute, then it is asked again.
 func sandboxProbe() sandboxCaps {
-	capsOnce.Do(func() {
-		capsVal.ABI = landlockABI()
-		capsVal.Seccomp = seccompArch != 0
-		if exe, err := os.Executable(); err == nil {
-			probe := func(arg string, ns uintptr) bool {
-				ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
-				defer cancel()
-				cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", arg)
-				cmd.WaitDelay = time.Second
-				setNS(cmd, ns)
-				return cmd.Run() == nil
-			}
-			capsVal.UserNetNS = probe("--probe", syscall.CLONE_NEWNET)
-			capsVal.Root = probe("--probe-root", syscall.CLONE_NEWNS)
-		}
-	})
+	capsMu.Lock()
+	defer capsMu.Unlock()
+	if capsDone || time.Now().Before(capsNext) {
+		return capsVal
+	}
+	capsVal.ABI = landlockABI()
+	capsVal.Seccomp = seccompArch != 0
+	netNS, late1 := runProbe("--probe", syscall.CLONE_NEWNET)
+	root, late2 := runProbe("--probe-root", syscall.CLONE_NEWNS)
+	capsVal.UserNetNS, capsVal.Root = netNS, root
+	if late1 || late2 {
+		capsNext = time.Now().Add(probeAgain)
+	} else {
+		capsDone = true
+	}
 	return capsVal
 }
 

@@ -50,12 +50,17 @@ func missingLibs(path string) []string {
 	if runtime.GOOS != "linux" {
 		return nil
 	}
-	out, _ := exec.Command("ldd", path).CombinedOutput()
+	ldd, done := toolCmd(quickTool, "ldd", path)
+	ldd.Env = envNoSecrets(os.Environ()) // ldd runs the program's loader
+	out, _ := ldd.CombinedOutput()
+	done()
 	libs := parseMissingLibs(string(out))
 	if len(libs) == 0 { // no ldd: the loader names the first one it misses when the program starts
-		probe := exec.Command(path, "--version")
+		// With a time limit: a browser that does start, and then waits for something, must not hold the install.
+		probe, done := toolCmd(quickTool, path, "--version")
 		probe.Env = envNoSecrets(os.Environ())
 		b, _ := probe.CombinedOutput()
+		done()
 		if m := loaderMissingRe.FindStringSubmatch(string(b)); m != nil {
 			libs = append(libs, m[1])
 		}
@@ -76,7 +81,10 @@ func resolveChromePkgs() []string {
 			continue
 		}
 		for _, p := range names {
-			if exec.Command("apt-cache", "show", p).Run() == nil {
+			show, done := toolCmd(quickTool, "apt-cache", "show", p)
+			err := show.Run()
+			done()
+			if err == nil {
 				pkgs = append(pkgs, p)
 				break
 			}
@@ -105,6 +113,9 @@ func installChromeLibs() error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, apt, append([]string{"install", "-y", "-q", "--no-install-recommends"}, pkgs...)...)
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	// Only apt-get itself is ended at the limit, not its group: dpkg is left to finish the package it is in the
+	// middle of. The wait for the output must still end, or the install shows as running for good.
+	cmd.WaitDelay = childWaitDelay
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("apt-get install failed: %v: %s", err, shortText(string(b), 400))
 	}
@@ -141,7 +152,9 @@ func installChromeLibsLocal(stage string) error {
 	}
 	// Everything the packages need, minus what is installed already.
 	args := append([]string{"depends", "--recurse", "--no-recommends", "--no-suggests", "--no-conflicts", "--no-breaks", "--no-replaces", "--no-enhances"}, resolveChromePkgs()...)
-	out, err := exec.Command("apt-cache", args...).Output()
+	deps, done := toolCmd(quickTool, "apt-cache", args...)
+	out, err := deps.Output()
+	done()
 	if err != nil {
 		return fmt.Errorf("apt-cache depends: %v", err)
 	}
@@ -153,7 +166,10 @@ func installChromeLibsLocal(stage string) error {
 			continue
 		}
 		seen[ln] = true
-		if b, _ := exec.Command("dpkg-query", "-W", "-f=${db:Status-Abbrev}", ln).Output(); strings.HasPrefix(string(b), "ii") {
+		q, done := toolCmd(quickTool, "dpkg-query", "-W", "-f=${db:Status-Abbrev}", ln)
+		b, _ := q.Output()
+		done()
+		if strings.HasPrefix(string(b), "ii") {
 			continue
 		}
 		want = append(want, ln)
@@ -172,12 +188,17 @@ func installChromeLibsLocal(stage string) error {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "apt-get", append([]string{"download", "-q"}, want...)...)
 		cmd.Dir = debs
+		setProcGroup(cmd) // apt-get fetches through helper programs that hold its output too
+		cmd.WaitDelay = childWaitDelay
 		if b, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("apt-get download: %v: %s (if the package lists are out of date, run sudo apt-get update once)", err, shortText(string(b), 300))
 		}
 		files, _ := filepath.Glob(filepath.Join(debs, "*.deb"))
 		for _, f := range files {
-			if b, err := exec.Command("dpkg", "-x", f, filepath.Join(root, "root")).CombinedOutput(); err != nil {
+			x, done := toolCmd(3*time.Minute, "dpkg", "-x", f, filepath.Join(root, "root"))
+			b, err := x.CombinedOutput()
+			done()
+			if err != nil {
 				return fmt.Errorf("dpkg -x %s: %v: %s", filepath.Base(f), err, shortText(string(b), 200))
 			}
 		}
@@ -323,6 +344,9 @@ func unpackTool(tool, archive, stage string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, img, "--appimage-extract")
 	cmd.Dir = stage
+	cmd.Env = envNoSecrets(os.Environ()) // a downloaded program: it gets no token or key of the node's account
+	setProcGroup(cmd)
+	cmd.WaitDelay = childWaitDelay
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("unpack AppImage: %v: %s", err, shortText(string(b), 300))
 	}
