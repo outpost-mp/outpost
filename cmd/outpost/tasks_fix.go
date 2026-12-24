@@ -137,7 +137,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.actEnd(st, fmt.Sprintf("Ran the tests on %s: %s", c.nodeLabel(node), testSummary(output, out.ExitCode)))
 		}
 		if len(output) > 12000 {
-			output = "…" + output[len(output)-12000:]
+			output = "…" + strings.ToValidUTF8(output[len(output)-12000:], "")
 		}
 		if !passed && err == nil && noTestsOutput(output) && !hasTestFiles(t.repoDir()) {
 			c.finishWithoutTests(ctx, t)
@@ -270,7 +270,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	// of it so the code under test still fits.
 	shown := output
 	if limit := budget / 3; len(shown) > limit && limit > 0 {
-		shown = "…" + shown[len(shown)-limit:]
+		shown = "…" + strings.ToValidUTF8(shown[len(shown)-limit:], "")
 	}
 	shown = withFocus(output, shown)
 	var earlier strings.Builder

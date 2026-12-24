@@ -654,7 +654,7 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 					room = 200
 				}
 				if len(s) > room {
-					s = s[:room] + "\n…(truncated)\n"
+					s = s[:cutRune(s, room)] + "\n…(truncated)\n"
 				}
 			}
 			fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f, s)
@@ -689,7 +689,7 @@ func (c *Controller) subtaskPromptWith(t *Task, spec PlanSubtask, budget int, wi
 				continue
 			}
 			if len(s) > remaining-100 {
-				s = s[:remaining-100] + "\n…(truncated)\n"
+				s = s[:cutRune(s, remaining-100)] + "\n…(truncated)\n"
 			}
 			fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f, s)
 			remaining -= len(s) + len(f) + 30
@@ -951,7 +951,7 @@ func (c *Controller) plannerBudget(t *Task) int {
 		return min(400000, max(8000, (ctxTok-16384)*3))
 	}
 	ctxTok := c.nodeCtx(strings.TrimPrefix(planner, "node:"))
-	return (ctxTok - 4096) * 3
+	return max(ctxTok-4096, ctxTok/2) * 3 // a 4,096-token context still leaves half for the prompt
 }
 
 const plannerWriteSystem = `You are the lead engineer. A worker could not complete a subtask, so you write its files yourself, following the plan's interfaces exactly.

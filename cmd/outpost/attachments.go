@@ -292,20 +292,22 @@ func attachmentContext(t *Task, budget int) string {
 			if b.Len() == 0 {
 				b.WriteString("Attached files for context:\n")
 			}
-			if budget -= len(s) + 80; budget < 0 {
+			if budget < len(s)+80 { // a later, shorter one may still fit
 				fmt.Fprintf(&b, "Attached document %s: left out, too long for this prompt.\n", a.Name)
 				continue
 			}
+			budget -= len(s) + 80
 			b.WriteString(docBlock(info, s) + "\n")
 			continue
 		}
-		if budget -= len(s) + 40; budget < 0 {
+		if budget < len(s)+40 {
 			if b.Len() == 0 {
 				b.WriteString("Attached files for context:\n")
 			}
 			fmt.Fprintf(&b, "<<<FILE %s>>>\n(left out: too long for this prompt)\n<<<END>>>\n", a.Name)
 			continue
 		}
+		budget -= len(s) + 40
 		if b.Len() == 0 {
 			b.WriteString("Attached files for context:\n")
 		}

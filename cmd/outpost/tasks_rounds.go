@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path"
@@ -271,10 +272,15 @@ func (t *Task) undoRound(n int) (int, error) {
 	defer snapMu.Unlock()
 	m := readManifest(dir)
 	count := 0
+	for p := range m.Files { // before anything changes: the kept originals go at the end, so none may be passed over
+		if _, err := safeJoin(t.repoDir(), p); err != nil {
+			return 0, fmt.Errorf("nothing was undone, because %s cannot be put back: %w", p, err)
+		}
+	}
 	for p, status := range m.Files {
 		cur, err := safeJoin(t.repoDir(), p)
 		if err != nil {
-			continue
+			return count, err
 		}
 		if status == "added" {
 			if err := os.Remove(cur); err != nil && !os.IsNotExist(err) {

@@ -327,7 +327,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	}
 	fail := func(output string) bool {
 		if len(output) > 12000 {
-			output = "…" + output[len(output)-12000:]
+			output = "…" + strings.ToValidUTF8(output[len(output)-12000:], "")
 		}
 		t.mu.Lock()
 		t.BuildStatus, t.BuildOutput = "failed", output

@@ -461,7 +461,7 @@ func searchIn(repo string, files []repoFile, pattern, dir string) string {
 					return b.String()
 				}
 				if len(line) > 240 {
-					line = line[:240] + "…"
+					line = line[:cutRune(line, 240)] + "…"
 				}
 				fmt.Fprintf(&b, "%s:%d: %s\n", f.Path, i+1, strings.TrimSpace(line))
 			}
@@ -480,12 +480,12 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	c, t := a.c, a.t
 	if w := outsideWorkspace(command); w != "" {
-		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, firstLine(command, 120))
+		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
 		return scopeRefusal(w)
 	}
 	risks := commandRisks(command)
 	if len(risks) > 0 {
-		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), firstLine(command, 160))
+		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), commandLine(command, 160))
 	}
 	if !a.mayRun(ctx, command, risks) {
 		t.mu.Lock()
@@ -514,7 +514,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	if limit < 10*time.Second {
 		limit = 10 * time.Second
 	}
-	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), firstLine(command, 160))
+	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), commandLine(command, 160))
 	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, command), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
@@ -845,7 +845,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	fmt.Fprintf(&b, "Project: %s\n%s\n%s\nTest command: %s\n", plan.Title, plan.Summary, fixRequest(t, c.plannerBudget(t)), cmd)
 	shown := output
 	if len(shown) > 8000 {
-		shown = "…" + shown[len(shown)-8000:]
+		shown = "…" + strings.ToValidUTF8(shown[len(shown)-8000:], "")
 	}
 	shown = withFocus(output, shown)
 	fmt.Fprintf(&b, "\nTest output:\n%s\n", shown)

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -57,7 +58,12 @@ type shotTarget struct {
 // localURL accepts only addresses on the node itself, which is where the
 // previewed app runs.
 func localURL(u string) bool {
-	return strings.HasPrefix(u, "http://127.0.0.1") || strings.HasPrefix(u, "http://localhost")
+	p, err := url.Parse(u)
+	if err != nil || p.Scheme != "http" || p.User != nil {
+		return false
+	}
+	h := strings.ToLower(p.Hostname())
+	return h == "127.0.0.1" || h == "localhost" // the whole name: 127.0.0.1.example.com is somebody's server
 }
 
 func (t *Task) shotsDir() string { return filepath.Join(t.dir, "shots") }
@@ -183,7 +189,7 @@ func (c *Controller) appBroken(ctx context.Context, t *Task, plan *Plan) string 
 		return ""
 	}
 	if len(tail) > 3000 {
-		tail = "…" + tail[len(tail)-3000:]
+		tail = "…" + strings.ToValidUTF8(tail[len(tail)-3000:], "")
 	}
 	return fmt.Sprintf("The tests pass, but the program does not work: started with `%s`, it does not answer at %s. What it printed:\n%s\n\nFind out why by running it, fix the code, and add a test that starts it.", targets[0].Cmd, targets[0].URL, tail)
 }
