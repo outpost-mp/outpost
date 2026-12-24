@@ -554,15 +554,15 @@ func TestPictureNodesSayWhyNot(t *testing.T) {
 		t.Errorf("busy with a picture: %+v", n)
 	}
 	delete(c.gens.busy, "n")
-	c.lastHB["n"] = &Heartbeat{InferenceBusy: 1}
+	c.liveLocked("n").hb = &Heartbeat{InferenceBusy: 1}
 	if n := look(0); !n.Busy {
 		t.Errorf("busy with an answer: %+v", n)
 	}
-	c.lastHB["n"] = &Heartbeat{Paused: true}
+	c.liveLocked("n").hb = &Heartbeat{Paused: true}
 	if n := look(0); n.CanRun || n.Why != "paused" {
 		t.Errorf("paused: %+v", n)
 	}
-	c.lastHB["n"] = nil
+	c.liveLocked("n").hb = nil
 	h.Features = []string{"node.gen"}
 	if n := look(33); n.CanRun || !strings.Contains(n.Why, "video") && n.Fit != fitNo {
 		t.Errorf("too old for clips: %+v", n)

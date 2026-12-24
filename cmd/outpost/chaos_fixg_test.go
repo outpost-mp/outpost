@@ -15,7 +15,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 	for _, tc := range []struct{ name, pref string }{{"image", "auto"}, {"model choice", chatModelPref + "m"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := chatController(t)
-			c.lives = nil
+			clearRestartsAndUpdates(c)
 			c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 			c.models["m"] = &ModelRec{HFFiles: []string{"m-Q4_K_M.gguf", "mmproj-F16.gguf"}}
 			silentNode(t, c, "n")
@@ -32,7 +32,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 			c.mu.Lock()
 			c.liveLocked("n").restarts = time.Now()
-			c.lastHB["n"] = &Heartbeat{}
+			c.liveLocked("n").hb = &Heartbeat{}
 			delete(c.conns, "n")
 			c.mu.Unlock()
 			time.Sleep(time.Second) // past the grace: the answer is cut off and waits
@@ -46,7 +46,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			fakeInferNode(t, c, "n", &specs, &mu)
 			c.mu.Lock()
 			c.peekLiveLocked("n").restarts = time.Time{}
-			c.lastHB["n"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+			c.liveLocked("n").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 			c.mu.Unlock()
 			select {
 			case msg := <-done:
@@ -59,7 +59,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 			// A node that is coming back with another model, or one that cannot read images, is still not waited for.
 			c.mu.Lock()
 			c.liveLocked("n").restarts = time.Now()
-			c.lastHB["n"] = &Heartbeat{}
+			c.liveLocked("n").hb = &Heartbeat{}
 			delete(c.conns, "n")
 			c.nodes["n"].LoadPrefs.Name = "other"
 			c.mu.Unlock()
@@ -79,7 +79,7 @@ func TestChatNotAnsweredAgainAfterAnAction(t *testing.T) {
 		c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 		silentNode(t, c, "n")
 		c.nodes["n2"] = &NodeRec{ID: "n2", Name: "other-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}
-		c.lastHB["n2"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+		c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 		var specs []InferenceSpec
 		var mu sync.Mutex
 		fakeInferNode(t, c, "n2", &specs, &mu)

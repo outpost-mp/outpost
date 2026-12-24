@@ -166,9 +166,9 @@ func TestEnsureModelReadyLoadsLibraryModel(t *testing.T) {
 	}
 	// A model that is already loaded is left alone; "ask" mode never loads.
 	got = ""
-	c.lastHB["n"].LoadedModel = "qwen2.5-coder-3b-q4km"
+	c.peekLiveLocked("n").hb.LoadedModel = "qwen2.5-coder-3b-q4km"
 	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km", true)
-	c.lastHB["n"].LoadedModel = ""
+	c.peekLiveLocked("n").hb.LoadedModel = ""
 	c.settings.Placement = placeAsk
 	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km", true)
 	if got != "" {

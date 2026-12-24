@@ -57,16 +57,16 @@ func TestKeepFreeCoversWhatOtherProgramsUse(t *testing.T) {
 	c.nodes["a"] = n
 	vram, ram, _ := n.loadableMemory()
 	// A game holds 3 GB: the 4 GB reserve already covers it, so it is not taken off a second time.
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.conns = map[string]*nodeConn{}
-	c.lastHB["a"] = &Heartbeat{VRAMUsedBytes: []uint64{3 << 30}}
+	c.liveLocked("a").hb = &Heartbeat{VRAMUsedBytes: []uint64{3 << 30}}
 	c.conns["a"] = &nodeConn{}
 	uv, _, _, _ := c.usableNow("a", n, nil, vram, ram)
 	if uv != 12<<30 {
 		t.Errorf("usable with game below the reserve: %d, want %d", uv, int64(12<<30))
 	}
 	// A game holding 8 GB wins over the reserve.
-	c.lastHB["a"] = &Heartbeat{VRAMUsedBytes: []uint64{8 << 30}}
+	c.liveLocked("a").hb = &Heartbeat{VRAMUsedBytes: []uint64{8 << 30}}
 	uv, _, _, _ = c.usableNow("a", n, nil, vram, ram)
 	if uv >= 8<<30 {
 		t.Errorf("usable with a big game: %d", uv)

@@ -271,7 +271,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 			t := t
 			v.LastSeen = &t
 		}
-		v.Heartbeat = c.lastHB[id]
+		v.Heartbeat = c.peekLiveLocked(id).hb
 		v.OffHours = !n.Hours.open(time.Now())
 		if clockWarning == "" { // else it is the controller's clock that is off
 			v.ClockOff = c.clockOffLocked(id)
@@ -623,7 +623,6 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		other.Pool = kept
 	}
-	delete(c.lastHB, id)
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored
 	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).
 	c.nt.mu.Lock()

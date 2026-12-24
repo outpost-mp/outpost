@@ -68,7 +68,7 @@ func (c *Controller) asleepLocked(id string) bool {
 // sleepRefusalLocked is why the node may not sleep right now ("" = it may).
 func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 	id := n.ID
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch {
 	case n.Local:
 		return "the built-in node shares the controller's machine"
@@ -131,7 +131,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 // stays awake: that is what Always ready asks for.
 func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 	fills := func(node string, cfg RoleCfg, need string) bool {
-		hb := c.lastHB[node]
+		hb := c.peekLiveLocked(node).hb
 		if c.conns[node] == nil || hb == nil || hb.LoadedModel == "" {
 			return false
 		}
@@ -173,7 +173,7 @@ func (c *Controller) onlyExecNodeLocked(id string) bool {
 			continue
 		}
 		// A paused node, or one outside its hours, takes no commands (execNodesSplit): it does not count.
-		if hb := c.lastHB[other]; (hb != nil && hb.Paused) || !o.Hours.open(now) {
+		if hb := c.peekLiveLocked(other).hb; (hb != nil && hb.Paused) || !o.Hours.open(now) {
 			continue
 		}
 		return false
@@ -326,7 +326,7 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 		if !c.asleepLocked(id) || !n.Hours.open(now) {
 			continue
 		}
-		hb := c.lastHB[id] // kept from before it slept; nil after a controller restart
+		hb := c.peekLiveLocked(id).hb // kept from before it slept; nil after a controller restart
 		if hb != nil && (hb.Paused || hb.LoadedModel == "") {
 			continue
 		}
@@ -376,7 +376,7 @@ func (c *Controller) wakeForTyping(pref string) {
 	c.mu.Lock()
 	served := false
 	for id := range c.conns {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if hb == nil || hb.Paused || hb.LoadedModel == "" {
 			continue
 		}

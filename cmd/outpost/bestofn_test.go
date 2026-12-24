@@ -98,11 +98,11 @@ type bonRig struct {
 
 func newBonRig(t *testing.T, nodes map[string]string) *bonRig {
 	t.Helper()
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, nodes: map[string]*NodeRec{},
+	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{},
 		models: map[string]*ModelRec{}, pipelines: map[string]*pipeline{}}
 	for id, model := range nodes {
 		c.conns[id] = &nodeConn{}
-		c.lastHB[id] = &Heartbeat{InferenceRdy: true, LoadedModel: model}
+		c.liveLocked(id).hb = &Heartbeat{InferenceRdy: true, LoadedModel: model}
 		c.nodes[id] = &NodeRec{ID: id, Name: id, Bench: &NodeBench{Model: model, TokPerSec: 10}}
 	}
 	dir := filepath.Join(c.tasksDir(), "t1")

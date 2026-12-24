@@ -55,7 +55,7 @@ func (c *Controller) loadedModels() []mcpModel {
 	var out []mcpModel
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		busy := c.peekLiveLocked(id).reserved > 0
 		model := ""
 		if hb != nil {

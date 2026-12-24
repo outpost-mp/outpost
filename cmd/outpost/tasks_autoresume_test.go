@@ -45,7 +45,7 @@ func TestLoadTasksMarksAutoResume(t *testing.T) {
 }
 
 func TestAutoResumeWaitsForNode(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
+	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{},
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	dir := filepath.Join(c.tasksDir(), "t1")
 	os.MkdirAll(dir, 0o755)
@@ -60,7 +60,7 @@ func TestAutoResumeWaitsForNode(t *testing.T) {
 
 func TestAutoResumeWhenNodeReady(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{"n1": {}},
-		lastHB:    map[string]*Heartbeat{"n1": {InferenceRdy: true, LoadedModel: "m"}},
+		lives:     hbLives(map[string]*Heartbeat{"n1": {InferenceRdy: true, LoadedModel: "m"}}),
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	dir := filepath.Join(c.tasksDir(), "t1")
 	os.MkdirAll(dir, 0o755)
@@ -75,7 +75,7 @@ func TestAutoResumeWhenNodeReady(t *testing.T) {
 
 func TestAutoResumeOffLeavesTask(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), settings: Settings{AutoResumeOff: true}, conns: map[string]*nodeConn{"n1": {}},
-		lastHB:    map[string]*Heartbeat{"n1": {InferenceRdy: true, LoadedModel: "m"}},
+		lives:     hbLives(map[string]*Heartbeat{"n1": {InferenceRdy: true, LoadedModel: "m"}}),
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	dir := filepath.Join(c.tasksDir(), "t1")
 	os.MkdirAll(dir, 0o755)
@@ -107,7 +107,7 @@ func TestTryAgainResetsFailedSubtasks(t *testing.T) {
 // A task waits for its own planner node, not just any ready node.
 func TestAutoResumeWaitsForPlannerNode(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{"other": {}},
-		lastHB:    map[string]*Heartbeat{"other": {InferenceRdy: true, LoadedModel: "m"}},
+		lives:     hbLives(map[string]*Heartbeat{"other": {InferenceRdy: true, LoadedModel: "m"}}),
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{},
 		resumeWake: make(chan struct{}, 1)}
 	dir := filepath.Join(c.tasksDir(), "t1")
@@ -126,7 +126,7 @@ func TestAutoResumeWaitsForPlannerNode(t *testing.T) {
 	// The planner node's first heartbeat resumes it at once (the tick is an hour).
 	c.mu.Lock()
 	c.conns["n1"] = &nodeConn{}
-	c.lastHB["n1"] = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
+	c.liveLocked("n1").hb = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
 	c.mu.Unlock()
 	c.nudgeResume()
 	select {
@@ -185,7 +185,7 @@ func TestOrphanJobs(t *testing.T) {
 // Auto-resume must not hold c.mu while it takes a task's lock: dispatch holds a
 // task's lock and then takes c.mu (nodeLabel), so the two used to deadlock.
 func TestAutoResumeLockOrder(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
+	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{},
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}, nodes: map[string]*NodeRec{}}
 	retireTasksAtCleanup(t, c) // the loop's last log line saves a moment later: stop that save too
 	c.resumeWake = make(chan struct{}, 1)

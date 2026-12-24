@@ -119,7 +119,7 @@ func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 // meanwhile waits for it instead of saying that no node is online.
 func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	c := chatController(t)
-	c.lives = nil
+	clearRestartsAndUpdates(c)
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
 	if ids := c.workerNodes(); len(ids) != 1 {
@@ -129,8 +129,8 @@ func TestRestartingNodeIsWaitedFor(t *testing.T) {
 	if ids := c.workerNodes(); len(ids) != 0 {
 		t.Fatalf("restarting node offered work: %v", ids)
 	}
-	delete(c.conns, "n")         // it went away to restart,
-	c.lastHB["n"] = &Heartbeat{} // after a last heartbeat with its model stopped
+	delete(c.conns, "n")                // it went away to restart,
+	c.liveLocked("n").hb = &Heartbeat{} // after a last heartbeat with its model stopped
 	if !c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a restarting node is not waited for")
 	}
@@ -168,7 +168,7 @@ func TestNodeRestartMessages(t *testing.T) {
 // and is answered there once it is back, with a note saying so.
 func TestChatWaitsForRestartingNode(t *testing.T) {
 	c := chatController(t)
-	c.lives = nil
+	clearRestartsAndUpdates(c)
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 	silentNode(t, c, "n")
 	c.chats["c1"] = &Chat{ID: "c1"}
@@ -179,7 +179,7 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	c.mu.Lock()
 	c.liveLocked("n").restarts = time.Now() // Restart pressed on the Nodes page;
-	c.lastHB["n"] = &Heartbeat{}            // the node stopped its model
+	c.liveLocked("n").hb = &Heartbeat{}     // the node stopped its model
 	delete(c.conns, "n")                    // and went away to restart
 	c.mu.Unlock()
 	time.Sleep(time.Second) // past the grace: the answer is cut off and waits
@@ -193,7 +193,7 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 	fakeInferNode(t, c, "n", &specs, &mu) // back, as handleNodeWS does on hello:
 	c.mu.Lock()
 	c.peekLiveLocked("n").restarts = time.Time{}
-	c.lastHB["n"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true} // its model loaded again
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true} // its model loaded again
 	c.mu.Unlock()
 	select {
 	case msg := <-done:
@@ -230,7 +230,7 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 
 	c := chatController(t)
-	c.lives = nil
+	clearRestartsAndUpdates(c)
 	now := time.Now()
 	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
 	c.liveLocked("n").restarts = now.Add(-restartNeverCame - time.Second)
@@ -239,7 +239,7 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 
 	c.peekLiveLocked("n").restarts = time.Time{}
-	c.lastHB["n"] = &Heartbeat{} // connected again, model not loaded back yet
+	c.liveLocked("n").hb = &Heartbeat{} // connected again, model not loaded back yet
 	c.conns["n"] = &nodeConn{since: now}
 	if !c.nodeMayBecomeReady("auto", nil) {
 		t.Fatal("a node loading its model back after a reconnect is not waited for")
@@ -260,7 +260,7 @@ func TestReconnectedNodeNotReadyUntilItsHeartbeat(t *testing.T) {
 	c, key := hubController(t)
 	c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "m"}
 	before := &Heartbeat{LoadedModel: "m", InferenceRdy: true}
-	c.lastHB["n1"] = before
+	c.liveLocked("n1").hb = before
 	ready := func() bool { return slices.Contains(c.workerNodes(), "n1") }
 	connectAndDrop(t, c, key, func(conn *websocket.Conn) {
 		if ready() {

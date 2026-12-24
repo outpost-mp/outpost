@@ -113,7 +113,7 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 
 func chatController(t *testing.T) *Controller {
 	c := &Controller{dataDir: t.TempDir(),
-		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
+		conns: map[string]*nodeConn{}, lives: hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
 		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, pipelines: map[string]*pipeline{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
 		chats: map[string]*Chat{}, models: map[string]*ModelRec{}}
@@ -203,7 +203,7 @@ func TestChatNoNode(t *testing.T) {
 	chatWait = 50 * time.Millisecond
 	defer func() { chatWait = old }()
 	c := chatController(t)
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	msg := c.answerChatRun(context.Background(), "x", "auto", chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hi"}}, nil, nil), false, nil, func() {})
 	if !strings.Contains(msg.Error, "no node has a model ready") {
 		t.Fatalf("error %q", msg.Error)

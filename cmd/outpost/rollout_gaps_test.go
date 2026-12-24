@@ -74,9 +74,9 @@ func TestWhichNodeIsUpdatedFirst(t *testing.T) {
 	c := rolloutRig(t)
 	for _, id := range []string{"idle", "exec", "model", "both", "busy", "paused"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: id, ExecEnabled: id == "exec" || id == "both" || id == "busy" || id == "paused"}
-		c.lastHB[id] = &Heartbeat{Paused: id == "paused"}
+		c.liveLocked(id).hb = &Heartbeat{Paused: id == "paused"}
 		if id == "model" || id == "both" || id == "busy" || id == "paused" {
-			c.lastHB[id].LoadedModel = "m"
+			c.peekLiveLocked(id).hb.LoadedModel = "m"
 		}
 	}
 	c.jobs["j"] = &JobRec{ID: "j", NodeID: "busy", Status: "running"}
@@ -156,7 +156,7 @@ func TestFirstNodeCheck(t *testing.T) {
 		return JobResult{Status: "succeeded", Output: out}
 	})
 	since := time.Now().Add(-time.Second)
-	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
+	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
 	if err := c.checkCanary("a", true, true, since); err != nil || models.Load() != 1 || commands.Load() != 1 {
 		t.Fatalf("a healthy node: %v, %d model calls, %d commands", err, models.Load(), commands.Load())
 	}

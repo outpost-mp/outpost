@@ -11,8 +11,8 @@ import (
 func TestWorkerNodesStrongestFirst(t *testing.T) {
 	hb := func(model string) *Heartbeat { return &Heartbeat{InferenceRdy: true, LoadedModel: model} }
 	c := &Controller{
-		conns:  map[string]*nodeConn{"a-small": {}, "b-big": {}, "c-unknown": {}, "d-mid": {}},
-		lastHB: map[string]*Heartbeat{"a-small": hb("qwen-3b"), "b-big": hb("qwen-32b"), "c-unknown": hb("mystery"), "d-mid": hb("qwen-14b")},
+		conns: map[string]*nodeConn{"a-small": {}, "b-big": {}, "c-unknown": {}, "d-mid": {}},
+		lives: hbLives(map[string]*Heartbeat{"a-small": hb("qwen-3b"), "b-big": hb("qwen-32b"), "c-unknown": hb("mystery"), "d-mid": hb("qwen-14b")}),
 		models: map[string]*ModelRec{
 			"qwen-3b":  {Files: []ModelFile{{Bytes: 2 << 30}}},
 			"qwen-32b": {Files: []ModelFile{{Bytes: 10 << 30}, {Bytes: 10 << 30}}},
@@ -45,14 +45,14 @@ func TestAutoPlanner(t *testing.T) {
 	hb := func(model string) *Heartbeat { return &Heartbeat{InferenceRdy: true, LoadedModel: model} }
 	c := &Controller{
 		conns:  map[string]*nodeConn{"a": {}, "b": {}},
-		lastHB: map[string]*Heartbeat{"a": hb("small"), "b": hb("big")},
+		lives:  hbLives(map[string]*Heartbeat{"a": hb("small"), "b": hb("big")}),
 		models: map[string]*ModelRec{"small": {Files: []ModelFile{{Bytes: 1 << 30}}}, "big": {Files: []ModelFile{{Bytes: 9 << 30}}}},
 		nodes:  map[string]*NodeRec{},
 	}
 	if p, err := c.autoPlanner(); err != nil || p != "node:b" {
 		t.Fatalf("got %q, %v", p, err)
 	}
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	if _, err := c.autoPlanner(); err == nil {
 		t.Fatal("want an error with no ready node")
 	}

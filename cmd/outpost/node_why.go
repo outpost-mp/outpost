@@ -129,7 +129,7 @@ func (c *Controller) markDropLocked(id string, nc *nodeConn, reason string, now 
 		c.saveNodesSoonLocked()
 	}
 	d := &nodeDrop{reason: reason, at: now}
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch reason {
 	case dropTimeout:
 		d.text = fmt.Sprintf("Connection lost: no heartbeat for %s", now.Sub(c.peekLiveLocked(id).lastSeen).Round(time.Second))

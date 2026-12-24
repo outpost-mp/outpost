@@ -22,7 +22,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 	c := poolTestController(t)
 	c.settings = defaultSettings()
 	clearOps(c)
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	for _, id := range []string{"main", "h1", "h2"} {
@@ -55,7 +55,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 	}
 	for _, id := range []string{"h2", "h1"} {
 		c.mu.Lock()
-		c.lastHB[id] = &Heartbeat{RPCEndpoint: "192.0.2.9:50052"}
+		c.liveLocked(id).hb = &Heartbeat{RPCEndpoint: "192.0.2.9:50052"}
 		c.recordNodeOpLocked(id, OpStatus{Op: "rpc", Target: "serve", State: "ready"})
 		c.mu.Unlock()
 	}
@@ -81,7 +81,7 @@ func TestPoolHelperFailureStopsOthers(t *testing.T) {
 	c := poolTestController(t)
 	c.settings = defaultSettings()
 	clearOps(c)
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	for _, id := range []string{"main", "h1", "h2"} {

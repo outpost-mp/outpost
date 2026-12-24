@@ -83,7 +83,7 @@ func TestModelsUsedBeforeARestartAreNotRemoved(t *testing.T) {
 
 func TestWhatMayBeRemovedForRoom(t *testing.T) {
 	c := tightCtl(t)
-	n, hb := c.nodes["n"], c.lastHB["n"]
+	n, hb := c.nodes["n"], c.peekLiveLocked("n").hb
 	cand := func(name string) evictCand {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -164,7 +164,7 @@ func TestWhichNodeSwitches(t *testing.T) {
 		c.dataDir = t.TempDir()
 		for _, n := range ids {
 			c.nodes[n] = &NodeRec{ID: n, Name: n, Hello: bigCPU(), ChatSwitch: bp(true)}
-			c.conns[n], c.lastHB[n] = &nodeConn{}, &Heartbeat{InferenceRdy: true}
+			c.conns[n], c.liveLocked(n).hb = &nodeConn{}, &Heartbeat{InferenceRdy: true}
 		}
 		c.nodes["n"].Name = "n"
 		return c
@@ -184,14 +184,14 @@ func TestWhichNodeSwitches(t *testing.T) {
 		why    string
 	}{
 		"offline":        {func(c *Controller) { delete(c.conns, "n") }, whyNoOptIn},
-		"no heartbeat":   {func(c *Controller) { delete(c.lastHB, "n") }, "busy"},
-		"paused":         {func(c *Controller) { c.lastHB["n"].Paused = true }, "busy"},
+		"no heartbeat":   {func(c *Controller) { c.peekLiveLocked("n").hb = nil }, "busy"},
+		"paused":         {func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true }, "busy"},
 		"being set up":   {func(c *Controller) { c.pipelines["n"] = &pipeline{} }, "busy"},
 		"working":        {func(c *Controller) { setReserved(c, map[string]int{"n": 1}) }, "busy"},
 		"pooled":         {func(c *Controller) { c.nodes["n"].Pool = []string{"x"} }, "busy"},
 		"loading":        {func(c *Controller) { setPlacing(c, map[string]*placing{"n": {}}) }, "busy"},
 		"API load":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"m": {node: "n"}} }, "busy"},
-		"just switched":  {func(c *Controller) { c.lastHB["n"].LoadedModel = "x"; c.chatSw.noteSwitch("n") }, "a moment ago"},
+		"just switched":  {func(c *Controller) { c.peekLiveLocked("n").hb.LoadedModel = "x"; c.chatSw.noteSwitch("n") }, "a moment ago"},
 		"not opted in":   {func(c *Controller) { c.nodes["n"].ChatSwitch = bp(false) }, whyNoOptIn},
 		"nothing fits":   {func(c *Controller) { c.nodes["n"].Hello.RAMBytes = 1 << 20 }, "fits that node"},
 		"no hello":       {func(c *Controller) { c.nodes["n"].Hello = nil }, whyNoOptIn},
@@ -212,7 +212,7 @@ func TestWhichNodeSwitches(t *testing.T) {
 	if p, why := c.planChatLoadWith(needCoding, false); p == nil {
 		t.Errorf("a node with nothing loaded has nothing to protect: %s", why)
 	}
-	c.lastHB["n"].LoadedModel = "x"
+	c.peekLiveLocked("n").hb.LoadedModel = "x"
 	c.chatSw.switched["n"] = time.Now().Add(-chatSwitchCool - time.Second)
 	if p, why := c.planChatLoadWith(needCoding, false); p == nil || p.Prev != "x" {
 		t.Errorf("after the pause: %+v %s", p, why)
@@ -284,7 +284,7 @@ func TestModelKinds(t *testing.T) {
 func TestSwitchCard(t *testing.T) {
 	shortAsk(t, 10*time.Second, 30*time.Second)
 	c := tightCtl(t)
-	c.lastHB["n"].LoadedModel = "qwen2.5-coder-3b-q4km"
+	c.peekLiveLocked("n").hb.LoadedModel = "qwen2.5-coder-3b-q4km"
 	h := c.nodes["n"].Hello
 	const other = "qwen2.5-coder-14b-q4km"
 	if catalogEntry(other) == nil {

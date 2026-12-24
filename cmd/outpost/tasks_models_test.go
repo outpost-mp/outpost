@@ -77,7 +77,7 @@ func TestTaskEnded(t *testing.T) {
 }
 
 func TestRestoreLeavesHandChangedModel(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"n1": {ID: "n1"}}, lastHB: map[string]*Heartbeat{"n1": {LoadedModel: "picked-by-hand"}}}
+	c := &Controller{nodes: map[string]*NodeRec{"n1": {ID: "n1"}}, lives: hbLives(map[string]*Heartbeat{"n1": {LoadedModel: "picked-by-hand"}})}
 	tk := &Task{ID: "t", AutoModels: true, dir: t.TempDir(),
 		ModelSwaps: []ModelSwap{{Node: "n1", Model: "task-model", Prev: "old", State: "loaded"}}}
 	c.restoreTaskModels(tk)

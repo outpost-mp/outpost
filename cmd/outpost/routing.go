@@ -358,7 +358,7 @@ func (c *Controller) scoreNodesLang(ids []string, lang string) []nodeScore {
 
 func (c *Controller) scoreLocked(id string) nodeScore {
 	s := nodeScore{ID: id, Tier: tierMedium}
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb == nil || hb.LoadedModel == "" {
 		return s
 	}
@@ -374,7 +374,7 @@ func (c *Controller) scoreLocked(id string) nodeScore {
 
 // speedLocked is the node's loaded model and its measured tokens per second with it, 0 when unknown.
 func (c *Controller) speedLocked(id string) (model string, speed float64) {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb == nil || hb.LoadedModel == "" {
 		return "", 0
 	}
@@ -417,7 +417,7 @@ func (c *Controller) recordSpeed(id string, tps float64) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, hb := c.nodes[id], c.lastHB[id]
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
 	if n == nil || hb == nil || hb.LoadedModel == "" {
 		return
 	}
@@ -472,7 +472,7 @@ func (c *Controller) benchLoop() {
 		var todo []string
 		c.mu.Lock()
 		for id := range c.conns {
-			hb := c.lastHB[id]
+			hb := c.peekLiveLocked(id).hb
 			if hb == nil || hb.LoadedModel == "" {
 				continue
 			}
@@ -498,7 +498,7 @@ func (c *Controller) benchLoop() {
 
 // benchBlockedLocked says why a node cannot be benchmarked now ("" if it can).
 func (c *Controller) benchBlockedLocked(id string) string {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch {
 	case c.conns[id] == nil || hb == nil:
 		return "the node is offline"
@@ -577,7 +577,7 @@ func benchPromptFor(light bool) (string, int) {
 
 func (c *Controller) benchmarkNode(ctx context.Context, id string) {
 	c.mu.Lock()
-	hb, n := c.lastHB[id], c.nodes[id]
+	hb, n := c.peekLiveLocked(id).hb, c.nodes[id]
 	model, light := "", false
 	if hb != nil && n != nil {
 		model, light = hb.LoadedModel, lightBench(n, hb.LoadedModel)

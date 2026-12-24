@@ -16,7 +16,7 @@ func copyRig(t *testing.T) (*Controller, *atomic.Int32) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nodes["n"].LoadPrefs = &ModelLoad{Name: byNameModel, Ctx: 32768}
-	c.lastHB["n"] = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
 	c.liveLocked("n").reserved = 1
 	addNode(c, "n2", "")
 	return c, loads
@@ -27,7 +27,7 @@ func addNode(c *Controller, id, loaded string) {
 	h := *c.nodes["n"].Hello
 	c.nodes[id] = &NodeRec{ID: id, Name: id, Hello: &h}
 	c.conns[id] = c.conns["n"]
-	c.lastHB[id] = &Heartbeat{LoadedModel: loaded, InferenceRdy: loaded != ""}
+	c.liveLocked(id).hb = &Heartbeat{LoadedModel: loaded, InferenceRdy: loaded != ""}
 }
 
 func fastCopies(t *testing.T) {
@@ -114,7 +114,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 	const other = "qwen2.5-coder-7b-q4km"
 	idle := func(c *Controller) { // n2's own model was stopped for idleness
 		libModel(c, other, false)
-		c.lastHB["n2"].LoadedModel, c.lastHB["n2"].InferenceRdy, c.lastHB["n2"].IdleUnloaded = other, true, true
+		c.peekLiveLocked("n2").hb.LoadedModel, c.peekLiveLocked("n2").hb.InferenceRdy, c.peekLiveLocked("n2").hb.IdleUnloaded = other, true, true
 	}
 	both := func(c *Controller) { idle(c); addNode(c, "n3", other) } // and n3 has that model too
 	for name, tc := range map[string]struct {
@@ -139,7 +139,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		}, "", 0},
 		"manual":    {func(c *Controller) { c.nodes["n2"].setModelControl("manual") }, "", 0},
 		"offline":   {func(c *Controller) { delete(c.conns, "n2") }, "", 0},
-		"paused":    {func(c *Controller) { c.lastHB["n2"].Paused = true }, "", 0},
+		"paused":    {func(c *Controller) { c.peekLiveLocked("n2").hb.Paused = true }, "", 0},
 		"busy":      {func(c *Controller) { c.liveLocked("n2").reserved = 1 }, "", 0},
 		"claimed":   {func(c *Controller) { setPlacing(c, map[string]*placing{"n2": {model: "x"}}) }, "", 0},
 		"in a pool": {func(c *Controller) { c.nodes["n"].Pool = []string{"n2"} }, "", 0},
@@ -148,10 +148,10 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			c.conns["n2"] = &nodeConn{since: time.Now()}
 		}, "", 0},
 		"too little memory":            {func(c *Controller) { c.nodes["n2"].Hello.RAMBytes = 1 * tgb }, "", 0},
-		"memory in use":                {func(c *Controller) { c.lastHB["n2"].RAMUsedBytes = 126 * tgb }, "", 0},
+		"memory in use":                {func(c *Controller) { c.peekLiveLocked("n2").hb.RAMUsedBytes = 126 * tgb }, "", 0},
 		"too slow":                     {func(c *Controller) { c.nodes["n2"].Hello.MemBWGBs = 5 }, "", 0},
 		"slow, but the owner is fine":  {func(c *Controller) { c.nodes["n2"].Hello.MemBWGBs = 5; c.nodes["n2"].TargetTPS = 1 }, "n2", 0},
-		"its model is in memory":       {func(c *Controller) { both(c); c.lastHB["n2"].IdleUnloaded = false }, "", 0},
+		"its model is in memory":       {func(c *Controller) { both(c); c.peekLiveLocked("n2").hb.IdleUnloaded = false }, "", 0},
 		"it has the only copy":         {idle, "", 0},
 		"its idle model is elsewhere":  {both, "n2", 0},
 		"the other holder is changing": {func(c *Controller) { both(c); setPlacing(c, map[string]*placing{"n3": {model: "x"}}) }, "", 0},
@@ -271,7 +271,7 @@ func TestFasterCopyGoesFirst(t *testing.T) {
 	c, _ := copyRig(t)
 	order := func(a, b float64) []string {
 		c.mu.Lock()
-		c.lastHB["n2"] = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
+		c.liveLocked("n2").hb = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
 		c.nodes["n"].Bench = &NodeBench{Model: byNameModel, TokPerSec: a}
 		c.nodes["n2"].Bench = &NodeBench{Model: byNameModel, TokPerSec: b}
 		c.mu.Unlock()

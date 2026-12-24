@@ -398,7 +398,7 @@ func (c *Controller) proveTrial(id string) {
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		on := ""
 		if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
 			on = n.Hello.Runtime.Build
@@ -423,7 +423,7 @@ func (c *Controller) proveTrial(id string) {
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Reply with the single word OK."}}, Params: InferenceParams{MaxTokens: 16}}
 	if _, err := c.runInferenceJob(ctx, id, spec, "llama.cpp trial check", rolloutCallWait); err != nil {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		c.mu.Unlock()
 		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
 			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open

@@ -171,7 +171,7 @@ func TestAPlannerThatCrashesIsAskedAgain(t *testing.T) {
 	r = newPlanRig(t, "crash")
 	r.hook = func(int) {
 		r.c.mu.Lock()
-		r.c.lastHB["n1"].LoadedModel = ""
+		r.c.peekLiveLocked("n1").hb.LoadedModel = ""
 		r.c.mu.Unlock()
 	}
 	r.c.planTask(shortCtx(t), r.task)

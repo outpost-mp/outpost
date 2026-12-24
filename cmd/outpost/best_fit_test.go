@@ -10,7 +10,7 @@ const tgb = uint64(1) << 30
 func bestFor(t *testing.T, h *Hello, prep func(c *Controller)) LoadOption {
 	t.Helper()
 	c := loadOptsCtl(map[string]*Hello{"n": h})
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.catShapes = fakeCatalogShapes()
 	if prep != nil {
 		prep(c)
@@ -67,7 +67,7 @@ func TestBestFitStorageLimit(t *testing.T) {
 	// 10 GB limit, 8 GB used, set to refuse: only a model of 2 GB or less may be picked.
 	o := bestFor(t, gamingNode(), func(c *Controller) {
 		c.nodes["n"].StorageLimitGB, c.nodes["n"].StorageFull = 10, "refuse"
-		c.lastHB["n"] = use(8 << 30)
+		c.liveLocked("n").hb = use(8 << 30)
 	})
 	if o.Bytes > 2<<30 || o.Evicts {
 		t.Errorf("refuse: picked %s (%d bytes, evicts %v)", o.Name, o.Bytes, o.Evicts)
@@ -78,7 +78,7 @@ func TestBestFitStorageLimit(t *testing.T) {
 		n.StorageLimitGB = 10
 		n.Hello.Models = []ModelInfo{{Name: "old", Bytes: 7 << 30}}
 		c.models["old"] = &ModelRec{Name: "old", Status: "ready", BytesTotal: 7 << 30, Files: []ModelFile{{}}}
-		c.lastHB["n"] = use(8 << 30)
+		c.liveLocked("n").hb = use(8 << 30)
 	})
 	if o.Name != "qwen2.5-coder-14b-q4km" || !o.Evicts || !strings.Contains(o.Reason, "storage limit") {
 		t.Errorf("remove old: picked %s evicts %v reason %q", o.Name, o.Evicts, o.Reason)
@@ -88,7 +88,7 @@ func TestBestFitStorageLimit(t *testing.T) {
 		n := c.nodes["n"]
 		n.StorageLimitGB, n.StorageFull = 10, "refuse"
 		n.Hello.Models = []ModelInfo{{Name: "qwen2.5-coder-14b-q4km", Bytes: 9 << 30}}
-		c.lastHB["n"] = use(10 << 30)
+		c.liveLocked("n").hb = use(10 << 30)
 	})
 	if o.Name != "qwen2.5-coder-14b-q4km" || o.Evicts {
 		t.Errorf("on node: picked %s evicts %v", o.Name, o.Evicts)
@@ -99,7 +99,7 @@ func TestBestFitFreeMemory(t *testing.T) {
 	// Another program holds 8 GB of the 16 GB of VRAM: nothing may claim more than is left.
 	o := bestFor(t, gamingNode(), func(c *Controller) {
 		c.catShapes = nil
-		c.lastHB["n"] = &Heartbeat{VRAMUsedBytes: []uint64{8 * tgb}, RAMUsedBytes: 6 * tgb}
+		c.liveLocked("n").hb = &Heartbeat{VRAMUsedBytes: []uint64{8 * tgb}, RAMUsedBytes: 6 * tgb}
 	})
 	if o.Fit == fitVRAM && o.Need > int64(8*tgb) {
 		t.Errorf("picked %s needing %d as all-VRAM with 8 GB taken", o.Name, o.Need)
@@ -111,14 +111,14 @@ func TestBestFitFreeMemory(t *testing.T) {
 	base := bestFor(t, gamingNode(), func(c *Controller) { c.catShapes = nil })
 	o = bestFor(t, gamingNode(), func(c *Controller) {
 		c.catShapes = nil
-		c.lastHB["n"] = &Heartbeat{LoadedModel: base.Name, VRAMUsedBytes: []uint64{uint64(base.Need)}, RAMUsedBytes: 6 * tgb}
+		c.liveLocked("n").hb = &Heartbeat{LoadedModel: base.Name, VRAMUsedBytes: []uint64{uint64(base.Need)}, RAMUsedBytes: 6 * tgb}
 	})
 	if o.Name != base.Name || o.Fit != base.Fit || strings.Contains(o.Reason, "other programs") {
 		t.Errorf("own model loaded: got %s fit %s (%q), want %s", o.Name, o.Fit, o.Reason, base.Name)
 	}
 	// Other programs fill the RAM of a CPU node: a model that no longer fits is not picked.
 	cpu := &Hello{OS: "linux", Arch: "amd64", MemBWGBs: 40, RAMBytes: 32 * tgb, ModelsFreeBytes: 500 * tgb}
-	o = bestFor(t, cpu, func(c *Controller) { c.lastHB["n"] = &Heartbeat{RAMUsedBytes: 26 * tgb} })
+	o = bestFor(t, cpu, func(c *Controller) { c.liveLocked("n").hb = &Heartbeat{RAMUsedBytes: 26 * tgb} })
 	if o.Need > int64(5*tgb) {
 		t.Errorf("CPU node with 26 of 32 GB in use: picked %s needing %d", o.Name, o.Need)
 	}
@@ -163,7 +163,8 @@ func TestBestFitTargetSpeed(t *testing.T) {
 	}
 	// The request override wins over the saved value.
 	c := loadOptsCtl(map[string]*Hello{"n": cpu})
-	c.lastHB, c.catShapes = map[string]*Heartbeat{}, fakeCatalogShapes()
+	setHB(c, nil)
+	c.catShapes = fakeCatalogShapes()
 	c.nodes["n"].TargetTPS = 2
 	opts, _ := c.loadOptionsTarget("n", 3, 13)
 	if len(opts) == 0 {
@@ -192,7 +193,8 @@ func TestBestFitMinimumSpeed(t *testing.T) {
 	run := func(bw, target float64) (opts []LoadOption) {
 		h := &Hello{OS: "linux", Arch: "amd64", MemBWGBs: bw, RAMBytes: 128 * tgb, ModelsFreeBytes: 500 * tgb}
 		c := loadOptsCtl(map[string]*Hello{"n": h})
-		c.lastHB, c.catShapes = map[string]*Heartbeat{}, fakeCatalogShapes()
+		setHB(c, nil)
+		c.catShapes = fakeCatalogShapes()
 		c.nodes["n"].TargetTPS = target
 		opts, _ = c.loadOptionsFor("n", 3)
 		return opts

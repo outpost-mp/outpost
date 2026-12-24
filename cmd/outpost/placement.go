@@ -312,7 +312,7 @@ func (c *Controller) roleStatusLocked() []RoleStatus {
 		rs := RoleStatus{RoleCfg: cfg, Nodes: []RoleNode{}}
 		for _, id := range ids {
 			n := c.nodes[id]
-			hb := c.lastHB[id]
+			hb := c.peekLiveLocked(id).hb
 			if c.conns[id] == nil || hb == nil || hb.LoadedModel == "" || !(hb.InferenceRdy || hb.IdleUnloaded || hb.GPUYielding) { // a model stopped for idleness or a game wakes on the next request
 				continue
 			}
@@ -445,7 +445,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPla
 	helpers := c.helperNodesLocked()
 	var best *chatLoadPlan
 	for id, n := range c.nodes {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
 			continue
 		}

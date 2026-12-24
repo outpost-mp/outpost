@@ -46,7 +46,7 @@ func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove boo
 	}
 	run := &apiRun{node: node, model: firstNonEmpty(want, "auto"), ctxTok: c.nodeCtx(node), release: func() { c.releaseNode(node) }}
 	c.mu.Lock()
-	if hb := c.lastHB[node]; hb != nil && hb.LoadedModel != "" {
+	if hb := c.peekLiveLocked(node).hb; hb != nil && hb.LoadedModel != "" {
 		run.model = hb.LoadedModel
 	}
 	c.mu.Unlock()

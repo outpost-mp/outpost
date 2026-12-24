@@ -43,7 +43,7 @@ func TestFitHistoryStableStart(t *testing.T) {
 
 func twoNodeChat(t *testing.T) *Controller {
 	c := chatController(t)
-	c.lastHB["n2"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "second", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}
 	return c
 }
@@ -93,13 +93,13 @@ func TestChatAffinity(t *testing.T) {
 
 	// The model changed on that node, or the node is gone: any node.
 	c.noteChatNode("c1", "n2", "m", 5000)
-	c.lastHB["n2"].LoadedModel = "other"
+	c.peekLiveLocked("n2").hb.LoadedModel = "other"
 	id, _ = c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
 	if id != "n" {
 		t.Fatalf("model changed: %q", id)
 	}
 	c.releaseNode(id)
-	c.lastHB["n2"].LoadedModel = "m"
+	c.peekLiveLocked("n2").hb.LoadedModel = "m"
 	delete(c.conns, "n2")
 	id, _ = c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
 	if id != "n" {

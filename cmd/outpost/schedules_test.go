@@ -58,7 +58,7 @@ func TestWorkHours(t *testing.T) {
 func TestWorkerNodesRespectHoursAndLabels(t *testing.T) {
 	closed := &WorkHours{From: "00:00", To: "00:01", Days: []int{(int(time.Now().Weekday()) + 3) % 7}}
 	c := &Controller{conns: map[string]*nodeConn{"a": {}, "b": {}, "c": {}},
-		lastHB:    map[string]*Heartbeat{"a": {InferenceRdy: true, LoadedModel: "m"}, "b": {InferenceRdy: true, LoadedModel: "m"}, "c": {InferenceRdy: true, LoadedModel: "m"}},
+		lives:     hbLives(map[string]*Heartbeat{"a": {InferenceRdy: true, LoadedModel: "m"}, "b": {InferenceRdy: true, LoadedModel: "m"}, "c": {InferenceRdy: true, LoadedModel: "m"}}),
 		nodes:     map[string]*NodeRec{"a": {ID: "a", Labels: []string{"gpu"}}, "b": {ID: "b", Labels: []string{"gpu"}, Hours: closed}, "c": {ID: "c"}},
 		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
 	if w := c.workerNodes(); len(w) != 2 {

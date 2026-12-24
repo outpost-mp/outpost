@@ -120,7 +120,8 @@ func useShippedCatalog(t *testing.T) {
 
 func picksOn(h *Hello, shapes map[string]*ModelShape) []LoadOption {
 	c := loadOptsCtl(map[string]*Hello{"n": h})
-	c.lastHB, c.catShapes = map[string]*Heartbeat{}, shapes
+	setHB(c, nil)
+	c.catShapes = shapes
 	opts, _ := c.loadOptionsFor("n", 3)
 	var out []LoadOption
 	for _, o := range opts {

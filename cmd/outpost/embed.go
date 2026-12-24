@@ -103,7 +103,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	c.mu.Lock()
 	for id := range c.conns {
 		n := c.nodes[id]
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
 			continue
 		}

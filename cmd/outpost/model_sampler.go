@@ -63,7 +63,7 @@ func (c *Controller) applyModelSampling(nodeID string, spec *InferenceSpec) {
 	name := spec.Model
 	c.mu.Lock()
 	if name == "" {
-		if hb := c.lastHB[nodeID]; hb != nil {
+		if hb := c.peekLiveLocked(nodeID).hb; hb != nil {
 			name = hb.LoadedModel
 		}
 	}

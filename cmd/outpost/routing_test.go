@@ -114,7 +114,7 @@ func TestPickReviewer(t *testing.T) {
 }
 
 func TestRecordSpeed(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m"}}, dataDir: t.TempDir()}
+	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, lives: hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m"}}), dataDir: t.TempDir()}
 	c.recordSpeed("n", 20)
 	if b := c.nodes["n"].Bench; b == nil || b.TokPerSec != 20 {
 		t.Fatalf("first sample should seed the figure: %+v", b)
@@ -125,7 +125,7 @@ func TestRecordSpeed(t *testing.T) {
 		t.Errorf("rolling average = %v, want 13", got)
 	}
 	// A different model resets the figure.
-	c.lastHB["n"].LoadedModel = "other"
+	c.peekLiveLocked("n").hb.LoadedModel = "other"
 	c.recordSpeed("n", 40)
 	if b := c.nodes["n"].Bench; b.Model != "other" || b.TokPerSec != 40 {
 		t.Errorf("model change should reset: %+v", b)
@@ -168,7 +168,7 @@ func TestLightBench(t *testing.T) {
 func TestBenchBlocked(t *testing.T) {
 	c := &Controller{
 		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n"}},
-		lastHB:    map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
+		lives:     hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
 		pipelines: map[string]*pipeline{},
 	}
 	c.mu.Lock()
@@ -186,7 +186,7 @@ func TestBenchBlocked(t *testing.T) {
 		t.Error("a running benchmark should block another")
 	}
 	c.nodes["n"].Benching = false
-	c.lastHB["n"].InferenceRdy = false
+	c.peekLiveLocked("n").hb.InferenceRdy = false
 	if c.benchBlockedLocked("n") == "" {
 		t.Error("a node with no ready model should be blocked")
 	}
@@ -194,7 +194,7 @@ func TestBenchBlocked(t *testing.T) {
 		t.Error("an unknown node should be blocked")
 	}
 	// A pooled main node and a lending helper are not benchmarked.
-	c.lastHB["n"].InferenceRdy = true
+	c.peekLiveLocked("n").hb.InferenceRdy = true
 	c.nodes["n"].Pool = []string{"h"}
 	if c.benchBlockedLocked("n") == "" {
 		t.Error("a pooled main node should not be benchmarked")

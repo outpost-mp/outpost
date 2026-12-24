@@ -279,7 +279,7 @@ func TestLinkTestMeasures(t *testing.T) {
 		return len(v.Links) == 1 && v.Links[0].Mbps == 940 && !v.Running
 	})
 	c.mu.Lock()
-	delete(c.lastHB, "b")
+	c.peekLiveLocked("b").hb = nil
 	c.mu.Unlock()
 	if code, got := pressNode(c.handleLinkTest, "", "{}"); code != 409 || !strings.Contains(got, "at least two") {
 		t.Fatalf("one node: %d %s", code, got)

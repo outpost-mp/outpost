@@ -98,7 +98,7 @@ func (c *Controller) affinityReady(a chatAff) bool {
 			continue
 		}
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		ok := hb != nil && hb.LoadedModel == a.model
 		c.mu.Unlock()
 		return ok

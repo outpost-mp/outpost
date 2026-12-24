@@ -20,7 +20,7 @@ const attachedNodeMsg = "this node uses a model server its owner attached; run `
 // that Outpost runs itself (Heartbeat.EngineManaged, controller_vllm.go) is not that: the
 // controller loads and unloads there. c.mu must be held.
 func (c *Controller) attachedLocked(id string) bool {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	return hb != nil && hb.Engine != "" && !hb.EngineManaged
 }
 
@@ -28,7 +28,7 @@ func (c *Controller) attachedLocked(id string) bool {
 // attached server or a vLLM that Outpost runs. What is built on llama-server (chat caches, memory
 // pooling, tuning, switching models by itself) leaves such a node alone. c.mu must be held.
 func (c *Controller) engineLocked(id string) bool {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	return hb != nil && hb.Engine != ""
 }
 
@@ -60,7 +60,7 @@ func (c *Controller) handleAttachEngine(w http.ResponseWriter, r *http.Request) 
 	n, nc := c.nodes[id], c.conns[id]
 	can := n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, "engine.attach")
 	busy := c.pipelines[id] != nil
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	working := hb != nil && hb.InferenceBusy > 0
 	pooled := n != nil && len(n.Pool) > 0 || c.lendingToLocked(id) != ""
 	c.mu.Unlock()

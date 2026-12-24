@@ -464,18 +464,18 @@ func TestMCPServerClusterStatus(t *testing.T) {
 		d.says("cluster_status", nil, want)
 	}
 	status("1 node(s) online.\n- gpu-box: m (free)\nTasks: none.")
-	d.lastHB["n"].InferenceBusy = 1
+	d.peekLiveLocked("n").hb.InferenceBusy = 1
 	status("m (busy)")
-	d.lastHB["n"].InferenceBusy = 0
+	d.peekLiveLocked("n").hb.InferenceBusy = 0
 	d.liveLocked("n").reserved = 1
 	status("m (busy)")
 	d.says("list_models", nil, "busy)")
 	d.peekLiveLocked("n").reserved = 0
-	d.lastHB["n"].LoadedModel = ""
+	d.peekLiveLocked("n").hb.LoadedModel = ""
 	status("1 node(s) online.\n- gpu-box: no model loaded (free)\nTasks") // it takes no work, but it is online
-	d.lastHB["n"].Paused = true
+	d.peekLiveLocked("n").hb.Paused = true
 	status("no model loaded (paused)")
-	d.lastHB["n"].Paused = false
+	d.peekLiveLocked("n").hb.Paused = false
 	d.nodes["away"] = &NodeRec{ID: "away", Name: "attic-box"}
 	status("(free)\nOffline: attic-box.\nTasks")
 	delete(d.nodes, "away")
@@ -495,11 +495,12 @@ func TestMCPServerClusterStatus(t *testing.T) {
 
 func TestMCPServerPicksTheModel(t *testing.T) {
 	d := newMCPDoor(t)
-	d.nodes, d.conns, d.lastHB = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]*Heartbeat{}
+	d.nodes, d.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	setHB(d.Controller, nil)
 	add := func(id, model string, busy int) {
 		d.nodes[id] = &NodeRec{ID: id, Name: "node " + id}
 		d.conns[id] = &nodeConn{}
-		d.lastHB[id] = &Heartbeat{LoadedModel: model, InferenceRdy: true, InferenceBusy: busy}
+		d.liveLocked(id).hb = &Heartbeat{LoadedModel: model, InferenceRdy: true, InferenceBusy: busy}
 	}
 	add("d", "qwen-7b", 1)
 	add("c", "qwen-7b", 0)
@@ -521,7 +522,7 @@ func TestMCPServerPicksTheModel(t *testing.T) {
 	if _, err := d.nodeForModel("qwen"); err == nil || !strings.Contains(err.Error(), "(qwen-7b, qwen-7b-coder)") {
 		t.Errorf("%v", err)
 	}
-	d.lastHB["c"].InferenceBusy = 1 // all busy: still one of them
+	d.peekLiveLocked("c").hb.InferenceBusy = 1 // all busy: still one of them
 	if id, err := d.nodeForModel("qwen-7b"); err != nil || id != "c" {
 		t.Errorf("%q %v", id, err)
 	}

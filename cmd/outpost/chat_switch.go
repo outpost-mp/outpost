@@ -310,7 +310,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 		if (!n.chatSwitchOn() && !ignoreOptIn) || c.conns[id] == nil || n.Hello == nil {
 			continue
 		}
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
 		if busy {
 			why = "the nodes that allow switching are busy"
@@ -471,7 +471,7 @@ func (c *Controller) setChatPrompt(chatID string, p *ChatPrompt) {
 func (c *Controller) loadedFallback() string {
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		c.mu.Unlock()
 		if hb != nil && hb.LoadedModel != "" {
 			return hb.LoadedModel
@@ -511,7 +511,7 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	c.mu.Unlock()
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		ok := hb != nil && hb.LoadedModel != "" && c.modelSuitsLocked(need, hb.LoadedModel)
 		if hb != nil && !ok {
 			ok, _ = c.roleServesLocked(cfg, need, hb.LoadedModel) // one of the role's fallbacks is loaded

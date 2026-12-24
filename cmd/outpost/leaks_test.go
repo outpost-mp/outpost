@@ -489,7 +489,7 @@ func TestProgramSettingsHiddenOnlyWhenTheyAreLogins(t *testing.T) {
 // The controller does not offer its built-in node for commands when that node cannot keep them out of the
 // controller's own files; the node refuses them too (node.go).
 func TestBuiltInNodeWithoutFileConfinementGetsNoCommands(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{}}
 	c.settings = defaultSettings()
 	for id, n := range map[string]*NodeRec{
 		"local-open":     {ID: "local-open", Local: true, ExecEnabled: true, Hello: &Hello{}},

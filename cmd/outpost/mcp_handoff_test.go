@@ -102,11 +102,11 @@ func TestMCPHandoffTools(t *testing.T) {
 
 	// A part of a name that fits two models is refused with both.
 	c.mu.Lock()
-	c.lastHB["n"].LoadedModel = "qwen-7b"
+	c.peekLiveLocked("n").hb.LoadedModel = "qwen-7b"
 	c.mu.Unlock()
 	fakeInferNode(t, c, "n2", specs, specMu)
 	c.mu.Lock()
-	c.lastHB["n2"] = &Heartbeat{LoadedModel: "llama-7b", InferenceRdy: true}
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "llama-7b", InferenceRdy: true}
 	c.mu.Unlock()
 	if txt, isErr := tool("start_chat", `{"prompt":"x","model":"7b"}`); !isErr || !strings.Contains(txt, "llama-7b, qwen-7b") {
 		t.Fatalf("ambiguous model %q", txt)

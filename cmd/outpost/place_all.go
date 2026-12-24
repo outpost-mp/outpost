@@ -50,7 +50,7 @@ type BestAllRow struct {
 
 // bestAllSkipLocked says why a node is left out of cluster-wide placement, or "". c.mu must be held.
 func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string]bool, now time.Time) string {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch {
 	case c.conns[id] == nil || n.Hello == nil || hb == nil:
 		return "offline"
@@ -135,7 +135,7 @@ func (c *Controller) bestAllPlanLocked() []BestAllRow {
 		taken[pick.Name] = true
 		row := BestAllRow{Node: cd.id, Name: displayName(n), State: "change", Model: pick.Name, Label: firstNonEmpty(pick.Label, pick.Name),
 			Bytes: pick.Bytes, Download: !pick.OnNode, InLib: pick.InLibrary, Fit: pick.Fit, Unified: pick.Unified, EstTPS: pick.EstTPS, Reason: pick.Reason}
-		if hb := c.lastHB[cd.id]; hb != nil {
+		if hb := c.peekLiveLocked(cd.id).hb; hb != nil {
 			row.Prev = hb.LoadedModel
 			if hb.LoadedModel == pick.Name {
 				row.State = "same"
@@ -202,11 +202,11 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 			skipped = append(skipped, map[string]string{"node": displayName(n), "why": "that model is no longer a good fit"})
 			continue
 		}
-		if hb := c.lastHB[p.Node]; hb != nil && hb.LoadedModel == o.Name {
+		if hb := c.peekLiveLocked(p.Node).hb; hb != nil && hb.LoadedModel == o.Name {
 			continue
 		}
 		plans = append(plans, &chatLoadPlan{Node: p.Node, NodeName: displayName(n), Model: o.Name, Label: firstNonEmpty(o.Label, o.Name), Bytes: o.Bytes,
-			Download: !o.OnNode, Prev: c.lastHB[p.Node].LoadedModel, Why: "Pick best for the whole cluster"})
+			Download: !o.OnNode, Prev: c.peekLiveLocked(p.Node).hb.LoadedModel, Why: "Pick best for the whole cluster"})
 	}
 	c.mu.Unlock()
 	for _, plan := range plans {
