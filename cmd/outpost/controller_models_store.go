@@ -37,12 +37,12 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 		if m.Status == "ready" && m.Format == modelFormatHF {
 			fits[m.Name] = c.vllmFitsLocked(m.Files) // vLLM cannot spill into RAM, and runs only where it is installed
 		} else if m.Status == "ready" {
-			fits[m.Name] = c.nodeFitsLocked(memBytes(m.Name, m.BytesTotal), m.Ctx)
+			fits[m.Name] = c.nodeFitsLocked(needOf(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name])))
 		}
 	}
 	cat := catalogNow()
 	for _, e := range cat {
-		catFits[e.ID] = c.nodeFitsLocked(memBytes(e.ID, e.Bytes), e.Ctx)
+		catFits[e.ID] = c.nodeFitsLocked(needOf(e.ID, e.Bytes, e.Ctx, c.catShapes[e.ID]))
 	}
 	recommended := map[string]LoadOption{}
 	for id := range c.nodes {
@@ -53,7 +53,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 			recommended[id] = opts[0]
 		}
 	}
-	advice := adviceFor(cat, c.advisorNodesLocked(), 4)
+	advice := adviceFor(cat, c.catShapes, c.advisorNodesLocked(), 4)
 	sort.Slice(models, func(i, j int) bool { return models[i].Added.Before(models[j].Added) })
 	sort.Slice(rts, func(i, j int) bool { return rts[i].Variant < rts[j].Variant })
 	// Encode the records while c.mu is held: downloads and node messages change

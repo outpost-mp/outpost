@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 
@@ -104,12 +103,7 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 			return // the load runs on the CPU (applyKeepFree)
 		}
 	}
-	f, err := os.Open(modelPath)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	shape, err := gguf.ReadShape(f)
+	shape, err := gguf.ReadShapeFile(modelPath)
 	if err != nil {
 		return
 	}
@@ -148,6 +142,12 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 	return plan
 }
 
+// gpuWeights is the part of a model's weights that a GPU run puts on the GPU: llama.cpp keeps the token
+// embedding and lookup tables in system RAM.
+func gpuWeights(shape *gguf.Shape, weights int64) int64 {
+	return max(weights-shape.EmbedBytes-shape.LookupBytes, 0)
+}
+
 // autoMoE decides, for a mixture-of-experts model that does not fit the GPU, how many layers'
 // experts to keep in system RAM (--n-cpu-moe): just enough that the rest fits, which is much
 // faster than letting llama.cpp spill whole layers, because a token reads only a few experts.
@@ -173,6 +173,7 @@ func autoMoEFree(shape *gguf.Shape, weights int64, ml ModelLoad, usable, kvCap f
 	}
 	kv := math.Min(float64(shape.KVBytes(ctx*max(ml.Parallel, 1)))*kvCacheFactor(ml.CacheType), kvCap) // fitKV keeps the rest in RAM
 	free := usable - kv
+	weights = gpuWeights(shape, weights)
 	if float64(weights) <= free {
 		return ""
 	}

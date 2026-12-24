@@ -19,15 +19,15 @@ func TestKeepFreeShrinksUsableMemory(t *testing.T) {
 	}
 	// 12 GB model: fits the card without a reserve (92% of 16 = 14.7), not with 6 GB kept free.
 	need := int64(12 << 30)
-	if f := n.fitFor(need, vram, ram); f != fitVRAM {
+	if f := n.fitFor(memNeed{Total: need}, vram, ram); f != fitVRAM {
 		t.Fatalf("no reserve: %s", f)
 	}
 	n.KeepFreeVRAMGB = 6
-	if f := n.fitFor(need, vram, ram); f != fitSplit {
+	if f := n.fitFor(memNeed{Total: need}, vram, ram); f != fitSplit {
 		t.Errorf("6 GB kept: %s, want split", f)
 	}
 	n.KeepFreeVRAMGB = 4 // 16-4 = 12 < need 12? equal fits
-	if f := n.fitFor(need, vram, ram); f != fitVRAM {
+	if f := n.fitFor(memNeed{Total: need}, vram, ram); f != fitVRAM {
 		t.Errorf("4 GB kept: %s, want vram", f)
 	}
 	// A small reserve never raises the usual limit.
@@ -41,12 +41,12 @@ func TestKeepFreeShrinksUsableMemory(t *testing.T) {
 	if vram != 0 {
 		t.Errorf("full reserve left %d of GPU memory", vram)
 	}
-	if f := n.fitFor(need, vram, ram); f != fitRAM {
+	if f := n.fitFor(memNeed{Total: need}, vram, ram); f != fitRAM {
 		t.Errorf("full reserve: %s, want ram", f)
 	}
 	// RAM reserve.
 	n.KeepFreeRAMGB = 60
-	if f := n.fitFor(need, vram, ram); f != fitNo {
+	if f := n.fitFor(memNeed{Total: need}, vram, ram); f != fitNo {
 		t.Errorf("RAM reserve: %s, want no", f)
 	}
 }

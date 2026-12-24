@@ -42,13 +42,13 @@ func ceilGB(b int64) int {
 
 // adviceFor builds the advice list. A model is worth advising on only when it is bigger than the
 // biggest one that already runs well (fully on a GPU, or from RAM when the cluster has no GPU); the nearest few steps up are returned.
-func adviceFor(catalog []CatalogEntry, nodes []advisorNode, limit int) []Advice {
+func adviceFor(catalog []CatalogEntry, shapes map[string]*ModelShape, nodes []advisorNode, limit int) []Advice {
 	if len(nodes) == 0 {
 		return []Advice{}
 	}
 	type cand struct {
 		e    CatalogEntry
-		need int64
+		need memNeed
 		fit  string
 	}
 	var cands []cand
@@ -61,7 +61,7 @@ func adviceFor(catalog []CatalogEntry, nodes []advisorNode, limit int) []Advice 
 		if e.Hidden || e.Embedding || e.Decision || e.NeedsBuild != "" {
 			continue
 		}
-		need := estimateModelBytes(memBytes(e.ID, e.Bytes), e.Ctx)
+		need := needOf(e.ID, e.Bytes, e.Ctx, shapes[e.ID])
 		best := fitNo
 		for _, n := range nodes {
 			if f := fitOnNode(need, n.VRAM, n.RAM); fitRank(f) < fitRank(best) {
@@ -87,16 +87,16 @@ func adviceFor(catalog []CatalogEntry, nodes []advisorNode, limit int) []Advice 
 			if c.fit == fitNo {
 				var add int64
 				if n.VRAM > 0 {
-					add = (c.need-n.VRAM*92/100)*100/75 - n.RAM
+					add = (c.need.Total-n.VRAM*92/100)*100/75 - n.RAM
 				} else {
-					add = c.need*100/75 - n.RAM
+					add = c.need.Total*100/75 - n.RAM
 				}
 				if add > 0 && (bestRAM < 0 || add < bestRAM) {
 					bestRAM, a.Node = add, n.Name
 				}
 			}
 			if n.CanGPU {
-				add := c.need*100/92 - n.VRAM
+				add := (c.need.Total-c.need.RAMOnly)*100/92 - n.VRAM
 				if add > 0 && (bestVRAM < 0 || add < bestVRAM) {
 					bestVRAM, a.VNode = add, n.Name
 					if !n.HasCard {
@@ -127,7 +127,7 @@ func adviceFor(catalog []CatalogEntry, nodes []advisorNode, limit int) []Advice 
 }
 
 // bestNodeFor names the node that runs a model best today.
-func bestNodeFor(need int64, nodes []advisorNode) string {
+func bestNodeFor(need memNeed, nodes []advisorNode) string {
 	best, name := fitNo, ""
 	for _, n := range nodes {
 		if f := fitOnNode(need, n.VRAM, n.RAM); fitRank(f) < fitRank(best) {
