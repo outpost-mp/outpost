@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -39,6 +40,29 @@ func repeatedFrom(b []byte) (int, bool) {
 // FinishReason repeatFinish; a loop in the thinking, before any answer, ends as "think_limit" so that withThinkBudget asks
 // again without thinking.
 func withRepeatStop(infer inferFn, live *liveHandle) inferFn {
+	return repeatStop(infer, live, false)
+}
+
+// withChatRepeatStop is withRepeatStop for an answer a person reads. A table or a map in a code block may rightly repeat a line
+// for long, so there it takes codeRepeats times as much. What is returned keeps the thinking.
+func withChatRepeatStop(infer inferFn, live *liveHandle) inferFn {
+	return repeatStop(infer, live, true)
+}
+
+const codeRepeats = 5
+
+// inCodeBlock says whether the text ends inside a ``` block.
+func inCodeBlock(b []byte) bool {
+	open := false
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if bytes.HasPrefix(bytes.TrimSpace(line), []byte("```")) {
+			open = !open
+		}
+	}
+	return open
+}
+
+func repeatStop(infer inferFn, live *liveHandle, chat bool) inferFn {
 	return func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 		run, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -55,8 +79,18 @@ func withRepeatStop(infer inferFn, live *liveHandle) inferFn {
 				}
 				var out *InferenceOutput
 				live.with(func(_ *liveTask, lc *liveCall) {
-					if at, ok := repeatedFrom(lc.abuf); ok {
+					at, ok := repeatedFrom(lc.abuf)
+					if ok && chat && len(lc.abuf)-at < codeRepeats*repeatSpan && inCodeBlock(lc.abuf[:at]) {
+						ok = false
+					}
+					if ok {
 						out = &InferenceOutput{Text: string(lc.abuf[:at]), OutputTokens: lc.tok, TokensPerSec: lc.tps()}
+						if chat {
+							out.Reasoning = strings.TrimSpace(strings.ToValidUTF8(string(lc.rbuf), ""))
+							if len(lc.abuf) >= liveBufBytes { // the live view keeps the end of a very long answer only
+								out.Text = "…" + strings.ToValidUTF8(out.Text, "")
+							}
+						}
 					} else if _, ok := repeatedFrom(lc.rbuf); ok {
 						out = &InferenceOutput{Text: string(lc.abuf), OutputTokens: lc.tok, TokensPerSec: lc.tps()}
 						if len(bytes.TrimSpace(lc.abuf)) == 0 {
