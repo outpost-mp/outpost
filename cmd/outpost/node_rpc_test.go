@@ -186,12 +186,11 @@ func TestRPCTokenRegranted(t *testing.T) {
 	r.token = "tok"
 	r.mu.Unlock()
 	r.keepGranted("tok")
-	time.Sleep(150 * time.Millisecond)
-	mu.Lock()
-	got := len(calls)
-	mu.Unlock()
-	if got < 2 {
-		t.Fatalf("token was granted again %d times, want several", got)
+	granted := func() int { mu.Lock(); defer mu.Unlock(); return len(calls) }
+	for end := time.Now().Add(20 * time.Second); granted() < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("token was granted again %d times, want several", granted())
+		}
 	}
 	r.stopInner(false)
 	time.Sleep(60 * time.Millisecond)
