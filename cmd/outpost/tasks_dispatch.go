@@ -62,6 +62,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
+	needs, measured := fileNeeds{}, time.Now()
 	var gaveWay time.Time // when a spare copy last ended for another person
 	for {
 		if ctx.Err() != nil {
@@ -124,6 +125,10 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			waitingLogged = true
 			c.wakeForWork(t.NodeLabel)
 		}
+		if time.Since(measured) > 15*time.Second { // the person may have changed a file meanwhile
+			clear(needs)
+			measured = time.Now()
+		}
 		// Hard subtasks choose first, so they get the strongest free node.
 		rank := map[string]int{"hard": 0, "normal": 1, "easy": 2}
 		sort.SliceStable(ready, func(i, j int) bool {
@@ -172,7 +177,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			}
 			roomy := func(ns []nodeScore) []nodeScore {
 				if (prefer == "" || prefer == "strongest") && !tooWeak[id] {
-					return c.roomyNodes(t, specs[id], ns, scores, since)
+					return c.roomyNodes(t, specs[id], ns, scores, since, needs)
 				}
 				return ns
 			}
@@ -278,7 +283,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				wants = append(wants, n.ID)
 			}
 		}
-		c.line.want(spot, wants)
+		c.wantNodes(spot, wants)
 		// Best-of-N: spare nodes nobody is waiting for take extra copies of a
 		// subtask that just started; if a ready subtask finds no free node,
 		// extra copies give theirs up.
@@ -339,11 +344,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		if len(waiting) == 0 {
 			woke = nil // nothing waits for a node
 		}
+		if running == 0 && len(waiting) > 0 {
+			c.awaitTurn(ctx, spot, woke, 2*time.Second)
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case m := <-done:
 			running--
+			clear(needs) // it wrote files
 			if errors.Is(m.err, errCancelled) {
 				return
 			}
@@ -373,7 +383,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				err := c.canSave("the task's files")
 				if err == nil {
 					t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
-					c.line.want(spot, nil) // or the planner's own call would wait behind this task's place for good
+					c.wantNodes(spot, nil) // or the planner's own call would wait behind this task's place for good
 					err = c.plannerWritesSubtask(ctx, t, specs[m.id])
 				} else {
 					t.logf("error", "Subtask %s failed: %v", m.id, err)

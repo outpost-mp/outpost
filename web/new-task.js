@@ -113,6 +113,8 @@ async function taskPost(url, body) {
   $('nt-err').classList.add('hidden');
   let r;
   const files = ntFiles.concat(chatDocFiles());
+  const size = files.reduce((n, f) => n + f.size, 0);
+  if (size > 50 * 1024 ** 2) throw new Error(`The attached files are ${bytes(size)} together, and a task takes at most 50 MB. Put big files in the project's Artifacts instead.`);
   if (files.length) {
     const fd = new FormData();
     fd.append('payload', JSON.stringify(body));

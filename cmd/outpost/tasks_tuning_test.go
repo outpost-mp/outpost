@@ -151,23 +151,23 @@ func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 	}
 	all := []nodeScore{{ID: "big"}, {ID: "tiny"}}
 	tiny := all[1:]
-	if got := r.c.roomyNodes(r.task, r.spec, tiny, all, 0); len(got) != 0 {
+	if got := r.c.roomyNodes(r.task, r.spec, tiny, all, 0, nil); len(got) != 0 {
 		t.Errorf("6 KB do not fit in 4096 tokens beside the answer: %v", got)
 	}
-	if got := r.c.roomyNodes(r.task, r.spec, all, all, 0); len(got) != 1 || got[0].ID != "big" {
+	if got := r.c.roomyNodes(r.task, r.spec, all, all, 0, nil); len(got) != 1 || got[0].ID != "big" {
 		t.Errorf("want only the roomy node: %v", got)
 	}
-	if got := r.c.roomyNodes(r.task, r.spec, tiny, tiny, 0); len(got) != 1 {
+	if got := r.c.roomyNodes(r.task, r.spec, tiny, tiny, 0, nil); len(got) != 1 {
 		t.Error("with no roomy node ready there is nothing to wait for")
 	}
-	if got := r.c.roomyNodes(r.task, r.spec, tiny, all, weakWait); len(got) != 1 {
+	if got := r.c.roomyNodes(r.task, r.spec, tiny, all, weakWait, nil); len(got) != 1 {
 		t.Error("the wait must end")
 	}
 	strong := []nodeScore{{ID: "big", Tier: tierSmall}, {ID: "tiny", Tier: tierLarge}}
-	if got := r.c.roomyNodes(r.task, r.spec, strong, strong, 0); len(got) != 2 {
+	if got := r.c.roomyNodes(r.task, r.spec, strong, strong, 0, nil); len(got) != 2 {
 		t.Errorf("room does not make a small model the better choice: %v", got)
 	}
-	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}}, tiny, all, 0); len(got) != 1 {
+	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}}, tiny, all, 0, nil); len(got) != 1 {
 		t.Error("a new file needs no room for old text")
 	}
 	// In a large project the worker sees only the declarations of what it builds on.
@@ -175,7 +175,7 @@ func TestSubtaskGoesWhereItsFilesFit(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.task.Plan.Subtasks = append(r.task.Plan.Subtasks, PlanSubtask{ID: "l", Files: []string{"large.py"}})
-	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}, DependsOn: []string{"l"}}, tiny, all, 0); len(got) != 1 {
+	if got := r.c.roomyNodes(r.task, PlanSubtask{ID: "n", Files: []string{"new.py"}, DependsOn: []string{"l"}}, tiny, all, 0, nil); len(got) != 1 {
 		t.Error("declarations of a large file fit anywhere")
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,8 +107,14 @@ var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?
 
 var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, TAR, CSV or email file")
 
+// docSlots limits how many documents are read at once. A big one takes over 100 MB for a moment, so sixteen dropped on a
+// chat together needed 2 GB. An archive's own documents are read inside its slot (extractDocumentMax).
+var docSlots = make(chan struct{}, min(max(runtime.NumCPU()/2, 1), 4))
+
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
+	docSlots <- struct{}{}
+	defer func() { <-docSlots }()
 	return extractDocumentMax(name, data, maxDocBytes, maxDocText)
 }
 
@@ -252,12 +259,11 @@ func pdfText(data []byte) (string, int, error) {
 
 // ---- zip + XML (DOCX, ODT, XLSX) ----
 
+// zipPart unpacks one part, or its first maxXMLPartBytes: the readers stop at maxDocText, long before that, so the start of
+// a very big part is all they need. Refusing such a part made a spreadsheet of 500,000 rows read as an empty one.
 func zipPart(zr *zip.Reader, name string) ([]byte, error) {
 	for _, f := range zr.File {
 		if f.Name == name {
-			if f.UncompressedSize64 > maxXMLPartBytes {
-				return nil, fmt.Errorf("%s is too large", name)
-			}
 			rc, err := f.Open()
 			if err != nil {
 				return nil, err
@@ -544,7 +550,11 @@ func xlsxText(data []byte) (string, int, error) {
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		start := b.Len()
 		if xlsxSheetRows(part, shared, &b, &budget) != nil {
-			b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
+			if len(part) < maxXMLPartBytes {
+				b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
+			} else {
+				b.WriteString("(not read past this point: the sheet is too large)\n")
+			}
 		}
 		if budget <= 0 { // said here, not at the next sheet: the last or only sheet is cut short too
 			b.WriteString("(not read past this point: the workbook has too many cells)\n")
@@ -682,6 +692,8 @@ func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) e
 				case "s":
 					if i, err := strconv.Atoi(string(val)); err == nil && i >= 0 && i < len(shared) {
 						v = shared[i]
+					} else if err == nil && i >= len(shared) && len(shared) > 0 {
+						v = "(text not read)" // the list of texts was longer than what is kept of it; its number would look like a value
 					} else {
 						v = string(val)
 					}

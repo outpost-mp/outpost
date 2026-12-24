@@ -6,8 +6,11 @@ package main
 
 import (
 	"math"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -30,7 +33,8 @@ type stashIndex struct {
 	vecs []float32 // len(ps)*dim; empty while a vector index is not available
 	dim  int
 	post map[string][]posting
-	lens []int
+	lens []int // words per passage, for those that are in post
+	sum  int   // of lens
 	avg  float64
 }
 
@@ -47,15 +51,19 @@ func tokenize(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
-// build prepares the word index for BM25.
+// built says whether the word index has every passage.
+func (ix *stashIndex) built() bool { return ix.post != nil && len(ix.lens) == len(ix.ps) }
+
+// build prepares the word index for BM25. Passages that are in it already stay as they are: reading all of a big stash
+// again takes seconds, and that happened at the first search after every new file.
 func (ix *stashIndex) build() {
-	ix.post = map[string][]posting{}
-	ix.lens = make([]int, len(ix.ps))
-	total := 0
-	for i, p := range ix.ps {
-		toks := tokenize(p.Text)
-		ix.lens[i] = len(toks)
-		total += len(toks)
+	if ix.post == nil {
+		ix.post, ix.lens, ix.sum = map[string][]posting{}, make([]int, 0, len(ix.ps)), 0
+	}
+	for i := len(ix.lens); i < len(ix.ps); i++ {
+		toks := tokenize(ix.ps[i].Text)
+		ix.lens = append(ix.lens, len(toks))
+		ix.sum += len(toks)
 		tf := map[string]int{}
 		for _, t := range toks {
 			if len(t) >= 2 {
@@ -67,8 +75,116 @@ func (ix *stashIndex) build() {
 		}
 	}
 	if len(ix.ps) > 0 {
-		ix.avg = float64(total) / float64(len(ix.ps))
+		ix.avg = float64(ix.sum) / float64(len(ix.ps))
 	}
+}
+
+// drop removes the passages that gone names, with their vectors and their words.
+func (ix *stashIndex) drop(gone func(Passage) bool) {
+	if !slices.ContainsFunc(ix.ps, gone) {
+		return
+	}
+	hasVecs, words := ix.dim > 0 && len(ix.vecs) == ix.dim*len(ix.ps), ix.built()
+	to := make([]int32, len(ix.ps)) // the new place of each passage, -1 for a removed one
+	n := 0
+	for i, p := range ix.ps {
+		if gone(p) {
+			to[i] = -1
+			if words {
+				ix.sum -= ix.lens[i]
+			}
+			continue
+		}
+		to[i], ix.ps[n] = int32(n), p
+		if hasVecs {
+			copy(ix.vecs[n*ix.dim:(n+1)*ix.dim], ix.vecs[i*ix.dim:(i+1)*ix.dim])
+		}
+		if words {
+			ix.lens[n] = ix.lens[i]
+		}
+		n++
+	}
+	clear(ix.ps[n:]) // lets go of their texts
+	ix.ps = ix.ps[:n]
+	if ix.vecs = ix.vecs[:0]; hasVecs {
+		ix.vecs = ix.vecs[:n*ix.dim]
+	}
+	if !words {
+		ix.post, ix.lens = nil, nil
+		return
+	}
+	ix.lens, ix.avg = ix.lens[:n], float64(ix.sum)/float64(max(n, 1))
+	for w, pl := range ix.post {
+		keep := pl[:0]
+		for _, p := range pl {
+			if to[p.doc] >= 0 {
+				keep = append(keep, posting{to[p.doc], p.tf})
+			}
+		}
+		if len(keep) == 0 {
+			delete(ix.post, w)
+		} else {
+			ix.post[w] = keep
+		}
+	}
+}
+
+// dot is the product of two vectors of the same length.
+func dot(a, b []float32) float32 {
+	b = b[:len(a)]
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+4 <= len(a); i += 4 {
+		x, y := a[i:i+4:i+4], b[i:i+4:i+4]
+		s0 += x[0] * y[0]
+		s1 += x[1] * y[1]
+		s2 += x[2] * y[2]
+		s3 += x[3] * y[3]
+	}
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return s0 + s1 + s2 + s3
+}
+
+// closeness is the cosine of every passage's vector with qvec. A big stash is shared out among a few CPU cores.
+func (ix *stashIndex) closeness(qvec []float32) []float32 {
+	cos := make([]float32, len(ix.ps))
+	part := max((len(cos)+3)/min(4, runtime.GOMAXPROCS(0)), 5000)
+	var wg sync.WaitGroup
+	for from := 0; from < len(cos); from += part {
+		wg.Go(func() {
+			for i := from; i < min(from+part, len(cos)); i++ {
+				cos[i] = dot(qvec, ix.vecs[i*ix.dim:(i+1)*ix.dim])
+			}
+		})
+	}
+	wg.Wait()
+	return cos
+}
+
+// best is the places of the n highest scores, highest first; the earlier passage wins a tie.
+func best(scores []float32, n int) []int {
+	before := func(a, b int) int {
+		switch {
+		case scores[a] > scores[b]:
+			return -1
+		case scores[a] < scores[b]:
+			return 1
+		}
+		return a - b
+	}
+	top := make([]int, 0, n+1)
+	for i := range scores {
+		if len(top) == n && before(top[n-1], i) < 0 {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(top, i, before)
+		if top = slices.Insert(top, at, i); len(top) > n {
+			top = top[:n]
+		}
+	}
+	return top
 }
 
 // bm25 scores the passages that contain any of the query's words; terms counts how many different words matched.
@@ -113,29 +229,15 @@ func (ix *stashIndex) search(query string, qvec []float32, k int) []StashHit {
 	if len(ix.ps) == 0 || k <= 0 {
 		return nil
 	}
-	if ix.post == nil {
+	if !ix.built() {
 		ix.build()
 	}
 	rank := map[int]float64{}
-	cos := map[int]float64{}
+	var cos []float32 // of every passage, when there are vectors
 	if len(qvec) == ix.dim && ix.dim > 0 && len(ix.vecs) == len(ix.ps)*ix.dim {
-		type sc struct {
-			i int
-			s float64
-		}
-		all := make([]sc, len(ix.ps))
-		for i := range ix.ps {
-			v := ix.vecs[i*ix.dim : (i+1)*ix.dim]
-			var d float64
-			for j, x := range qvec {
-				d += float64(x) * float64(v[j])
-			}
-			all[i] = sc{i, d}
-			cos[i] = d
-		}
-		sort.Slice(all, func(a, b int) bool { return all[a].s > all[b].s })
-		for r, a := range all[:min(len(all), 50)] {
-			rank[a.i] += 1 / (rrfK + float64(r+1))
+		cos = ix.closeness(qvec)
+		for r, i := range best(cos, 50) {
+			rank[i] += 1 / (rrfK + float64(r+1))
 		}
 	}
 	bs, terms := ix.bm25(query)
@@ -172,9 +274,12 @@ func (ix *stashIndex) search(query string, qvec []float32, k int) []StashHit {
 	})
 	var out []StashHit
 	for _, i := range ids[:min(len(ids), k)] {
-		h := StashHit{Passage: ix.ps[i], Index: i, Cos: math.Max(cos[i], 0), BM25: bs[i], Terms: terms[i], Fused: rank[i]}
+		h := StashHit{Passage: ix.ps[i], Index: i, BM25: bs[i], Terms: terms[i], Fused: rank[i]}
+		if cos != nil {
+			h.Cos = math.Max(float64(cos[i]), 0)
+		}
 		switch {
-		case len(cos) > 0:
+		case cos != nil:
 			h.Score = math.Min(h.Cos, 1)
 		case maxB > 0:
 			h.Score = bs[i] / maxB

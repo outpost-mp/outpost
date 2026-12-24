@@ -1445,7 +1445,7 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			}
 			cands = append(cands, id)
 		}
-		c.line.want(spot, cands)
+		c.wantNodes(spot, cands)
 		for _, id := range cands {
 			if c.takeSlot(spot, id) {
 				return id, nil
@@ -1473,11 +1473,9 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			}
 			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", time.Since(start).Round(time.Second))
 		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-woke:
-		case <-time.After(500 * time.Millisecond):
+		c.awaitTurn(ctx, spot, woke, 500*time.Millisecond)
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 	}
 }
