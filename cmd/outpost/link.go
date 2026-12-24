@@ -143,6 +143,7 @@ func writeMoving(conn *websocket.Conn, m *movingConn, b []byte) error {
 // written: the reader of the connection needs it, and would otherwise wait for a slow write and hear nothing.
 type nodeMail struct {
 	mu    sync.Mutex
+	shut  bool // the controller has given this node's jobs up: their reports are not kept until the next welcome
 	keep  bool // the controller of the last welcome confirms reports
 	open  bool // this connection has had its welcome (Node.connMu)
 	seq   int64
@@ -177,6 +178,9 @@ func isMail(typ string, body any) (job string, ok bool) {
 func (m *nodeMail) add(it mailItem) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.shut && it.job != "" {
+		return
+	}
 	m.items = append(m.items, it)
 	m.bytes += len(it.b)
 	for _, typ := range []string{"job.output", "job.result"} {
@@ -226,26 +230,60 @@ func (n *Node) mailConfirmed(got int64) {
 
 // dropJobMail forgets the reports of one job, or of all jobs ("") when the controller has given them up.
 func (n *Node) dropJobMail(job string) {
+	if job == "" { // also those of a command that is still ending
+		n.mail.mu.Lock()
+		n.mail.shut = true
+		n.mail.mu.Unlock()
+	}
 	n.mail.drop(func(it mailItem) bool { return it.job != "" && (job == "" || it.job == job) })
 }
 
-// openMail runs when the controller has said welcome: everything that waited is sent, in order, before anything new.
-func (n *Node) openMail(keep bool) error {
+// openMail runs when the controller has said welcome: everything it does not have yet (reports after number got) is sent, in
+// order, before any new report. The reader of the connection must not wait for that, so this runs beside it; heartbeats and
+// answers go in between.
+func (n *Node) openMail(conn *websocket.Conn, keep bool, got int64) {
+	n.connMu.Lock()
+	n.mail.mu.Lock()
+	n.mail.keep, n.mail.shut = keep, false
+	n.mail.mu.Unlock()
+	n.connMu.Unlock()
+	n.mailConfirmed(got)
+	for sent := int64(0); n.mailNext(conn, keep, &sent); {
+	}
+}
+
+// mailNext sends the first waiting report after number sent. When there is none the mail is open, and it returns false;
+// so it does when the connection is gone.
+func (n *Node) mailNext(conn *websocket.Conn, keep bool, sent *int64) bool {
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
-	n.mail.mu.Lock()
-	n.mail.keep, n.mail.open = keep, true
-	waiting := slices.Clone(n.mail.items)
-	n.mail.mu.Unlock()
-	for _, it := range waiting {
-		if err := writeMoving(n.conn, n.link, it.b); err != nil {
-			return err
-		}
+	if n.conn != conn {
+		return false
 	}
+	n.mail.mu.Lock()
+	var next *mailItem
+	if i := slices.IndexFunc(n.mail.items, func(it mailItem) bool { return it.seq > *sent }); i >= 0 {
+		it := n.mail.items[i]
+		next = &it
+	}
+	n.mail.mu.Unlock()
+	if next != nil {
+		*sent = next.seq
+		if writeMoving(conn, n.link, next.b) != nil {
+			conn.CloseNow()
+			return false
+		}
+		return true
+	}
+	n.mail.open = true
 	if !keep {
 		n.mail.drop(func(mailItem) bool { return true })
+		return false
 	}
-	return nil
+	if b, err := newEnvelope("node.mail_sent", struct{}{}); err == nil {
+		_ = writeMoving(conn, n.link, b)
+	}
+	return false
 }
 
 // heard is when the other side last gave a sign of life. While a message is being written (writing is held for that long),
@@ -265,17 +303,17 @@ func (m *movingConn) heard(writing *sync.Mutex) time.Time {
 	return in
 }
 
-// watchLink closes a connection on which nothing has arrived for linkDead. The controller speaks every aliveEvery, so
+// watchLink closes a connection on which nothing has arrived for dead (linkDead). The controller speaks every aliveEvery, so
 // that means the link is gone, and waiting for the system to notice can take many minutes.
-func watchLink(ctx context.Context, m *movingConn, writing *sync.Mutex, close func()) {
-	t := time.NewTicker(linkDead / 10)
+func watchLink(ctx context.Context, m *movingConn, writing *sync.Mutex, dead time.Duration, close func()) {
+	t := time.NewTicker(dead / 10)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if time.Since(m.heard(writing)) > linkDead {
+			if time.Since(m.heard(writing)) > dead {
 				close()
 				return
 			}
@@ -302,6 +340,15 @@ func (n *Node) opBegin(op, target string) (end func()) {
 	}
 }
 
+// oneCopy waits until nothing else copies the same thing to this node, and holds it until the returned function is called. A
+// copy outlasts a lost connection, so the controller may ask for one that is still going on; the second then finds the files.
+func (n *Node) oneCopy(what string) (end func()) {
+	v, _ := n.copies.LoadOrStore(what, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (n *Node) opsUnderWay() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -316,9 +363,6 @@ var errNodeAway = errors.New("node went offline")
 // opGoesOn are the operations that a node carries on with, and names in its hello (opBegin), when it loses the
 // controller. A wait for one of them outlasts a short cut.
 var opGoesOn = map[string]bool{"model.push": true, "model.fetch": true, "model.load": true, "runtime": true, "runtime.sd": true, "rpc": true}
-
-// opSettle is how long after a reconnect a report that waited on the node may take to arrive.
-var opSettle = 20 * time.Second
 
 // opWatch follows a node through lost connections while something waits for one of its operations.
 type opWatch struct {
@@ -351,7 +395,7 @@ func (c *Controller) goneLocked(w *opWatch, now time.Time) error {
 		return fmt.Errorf("%w: Outpost restarted there", errNodeAway)
 	}
 	w.away = time.Time{}
-	if n := c.nodes[w.node]; w.run != "" && nc != w.conn && now.Sub(nc.since) > opSettle && n != nil && n.Hello != nil && !slices.Contains(n.Hello.Ops, w.key) {
+	if n := c.nodes[w.node]; w.run != "" && nc != w.conn && !nc.behind && n != nil && n.Hello != nil && !slices.Contains(n.Hello.Ops, w.key) {
 		return fmt.Errorf("%w for a moment and never got this request: try again", errNodeAway)
 	}
 	return nil
@@ -364,13 +408,21 @@ type mailBox struct {
 	got int64
 }
 
-// openBoxLocked is called for a node's hello.
-func (c *Controller) openBoxLocked(node string, h *Hello) {
+// openBoxLocked is called for a node's hello and returns the number of the last report taken.
+func (c *Controller) openBoxLocked(node string, h *Hello) (got int64) {
 	if c.mail == nil {
 		c.mail = map[string]*mailBox{}
 	}
 	if b := c.mail[node]; b == nil || b.run != h.RunID {
 		c.mail[node] = &mailBox{run: h.RunID}
+	}
+	return c.mail[node].got
+}
+
+// hearLocked counts part of a big message on a slow link as a sign of life: the heartbeats wait behind it.
+func (c *Controller) hearLocked(node string, nc *nodeConn) {
+	if at := nc.link.heard(&nc.mu); at.After(c.lastSeen[node]) {
+		c.lastSeen[node] = at
 	}
 }
 
@@ -390,9 +442,9 @@ func (c *Controller) takeMail(node, run string, seq int64) bool {
 	return true
 }
 
-// keepAlive tells a node every aliveEvery that its connection works and which reports have arrived.
-func (c *Controller) keepAlive(ctx context.Context, node, run string, nc *nodeConn) {
-	t := time.NewTicker(aliveEvery)
+// keepAlive tells a node at every tick (aliveEvery) that its connection works and which reports have arrived.
+func (c *Controller) keepAlive(ctx context.Context, node, run string, nc *nodeConn, every time.Duration) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -425,16 +477,18 @@ func (c *Controller) runOfLocked(node string) string {
 	return ""
 }
 
-// nodeConnSoon is the node's connection. One that dropped out a moment ago gets nodeAwayMax to come back.
+// nodeConnSoon is the node's connection. One that dropped out a moment ago gets nodeAwayMax to come back, and one that is
+// back first sends what waited: a report about an earlier request must not pass for the answer to the next.
 func (c *Controller) nodeConnSoon(ctx context.Context, node string) (*nodeConn, error) {
 	for {
 		c.mu.Lock()
 		nc, run, seen := c.conns[node], c.runOfLocked(node), c.lastSeen[node]
+		behind := nc != nil && nc.behind
 		c.mu.Unlock()
-		if nc != nil {
+		if nc != nil && !behind {
 			return nc, nil
 		}
-		if run == "" || time.Since(seen) > nodeAwayMax {
+		if nc == nil && (run == "" || time.Since(seen) > nodeAwayMax) {
 			return nil, errNodeAway
 		}
 		select {

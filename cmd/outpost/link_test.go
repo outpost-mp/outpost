@@ -167,9 +167,9 @@ func (r *mailRig) waiting() int {
 }
 
 func quickLink(t *testing.T, alive, dead time.Duration) {
-	a, d, s := aliveEvery, linkDead, opSettle
-	aliveEvery, linkDead, opSettle = alive, dead, 300*time.Millisecond
-	t.Cleanup(func() { aliveEvery, linkDead, opSettle = a, d, s })
+	a, d := aliveEvery, linkDead
+	aliveEvery, linkDead = alive, dead
+	t.Cleanup(func() { aliveEvery, linkDead = a, d })
 }
 
 // What a node has to say while the link is down arrives once it is back, exactly once, and is then forgotten.
@@ -337,6 +337,13 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 		t.Errorf("giving up the jobs also dropped other reports: %+v", n.mail.items)
 	}
 	n.mailConfirmed(4)
+	add(6, "job.output", "late", 5) // a command that ended only after its job was given up
+	add(7, "op.status", "", 5)
+	n.mailConfirmed(5)
+	if len(n.mail.items) != 1 || n.mail.items[0].seq != 7 {
+		t.Errorf("job data is kept for a controller that gave the jobs up: %+v", n.mail.items)
+	}
+	n.mailConfirmed(7)
 	if n.mail.items != nil || n.mail.bytes != 0 {
 		t.Error("something is left after the last confirmation")
 	}
@@ -418,6 +425,13 @@ func TestSweepSeesBytesArriving(t *testing.T) {
 	c.mu.Unlock()
 	if !here {
 		t.Fatal("a node whose message is still arriving was dropped")
+	}
+	// Its jobs have a minute from the last byte, not from the last whole message.
+	c.mu.Lock()
+	seen := c.lastSeen["n"]
+	c.mu.Unlock()
+	if now.Sub(seen) > time.Second {
+		t.Errorf("last seen %s ago", now.Sub(seen))
 	}
 }
 
@@ -660,5 +674,95 @@ func TestHeardWhileWriting(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reader waits for the writer")
+	}
+}
+
+// A long backlog goes out in order, only from where the controller has it, and the node listens meanwhile.
+func TestBacklogGoesOnWhereItStopped(t *testing.T) {
+	quickLink(t, time.Hour, time.Hour)
+	r := newMailRig(t)
+	r.run(t)
+	for i := range 5 {
+		r.n.opStatus("model.push", fmt.Sprint("m", i), "done", 0, 0, "")
+	}
+	got := func() int64 { r.c.mu.Lock(); defer r.c.mu.Unlock(); return r.c.mail["n1"].got }
+	waitUntil(t, "five reports", func() bool { return got() == 5 })
+	r.link.down.Store(true)
+	r.link.cut()
+	waitUntil(t, "the node to notice", func() bool { r.n.connMu.Lock(); defer r.n.connMu.Unlock(); return r.n.conn == nil })
+	for i := range 40 {
+		r.n.opStatus("model.push", "late", fmt.Sprint("step ", i), 0, 0, strings.Repeat("x", 100<<10))
+	}
+	r.n.opStatus("model.push", "late", "done", 0, 0, "")
+	r.link.rate.Store(2 << 20)
+	r.link.down.Store(false)
+	waitUntil(t, "the welcome", func() bool { return r.waiting() == 41 }) // the first five were confirmed by it
+	r.c.mu.Lock()
+	nc := r.c.conns["n1"]
+	r.c.mu.Unlock()
+	if nc == nil {
+		t.Fatal("not connected")
+	}
+	if err := nc.send("node.alive", NodeAlive{Got: 6}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the node to hear a confirmation", func() bool { return r.waiting() == 40 })
+	if got() == 46 {
+		t.Fatal("too quick to prove anything")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := r.c.nodeConnSoon(ctx, "n1"); err != nil {
+		t.Fatal(err)
+	}
+	if got() != 46 {
+		t.Errorf("a new request goes out with %d of 46 reports in", got())
+	}
+	r.c.mu.Lock()
+	st := r.c.opResultLocked("n1", "model.push", "late")
+	r.c.mu.Unlock()
+	if st == nil || st.State != "done" {
+		t.Errorf("the last report is %+v", st)
+	}
+}
+
+// Two requests for the same file never write to it at the same time.
+func TestSameFileIsFetchedOnceAtATime(t *testing.T) {
+	data := bytes.Repeat([]byte("0123456789abcdef"), 16<<10)
+	var open, most atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		most.Store(max(most.Load(), open.Add(1)))
+		defer open.Add(-1)
+		_, _ = w.Write(data[:len(data)/2])
+		w.(http.Flusher).Flush()
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write(data[len(data)/2:])
+	}))
+	defer srv.Close()
+	n := testNode(t)
+	n.cfg.Controller, n.cfg.Fingerprint = srv.URL, certFingerprint(srv.Certificate().Raw)
+	dst := filepath.Join(t.TempDir(), "f")
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if err := n.fetchFile("/f", dst, sumHex(data), int64(len(data)), nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if b, _ := os.ReadFile(dst); !bytes.Equal(b, data) || most.Load() != 1 {
+		t.Errorf("%d at a time; the file is whole: %v", most.Load(), bytes.Equal(b, data))
+	}
+}
+
+// Which end broke is read from the error io.Copy gives, whatever it is wrapped in.
+func TestWriteFailed(t *testing.T) {
+	inner := &net.OpError{Op: "write", Err: errors.New("reset")}
+	if !writeFailed(&net.OpError{Op: "readfrom", Err: inner}) || !writeFailed(&net.OpError{Op: "writeto", Err: inner}) || !writeFailed(inner) {
+		t.Error("a failed write is not seen")
+	}
+	if writeFailed(nil) || writeFailed(io.EOF) || writeFailed(&net.OpError{Op: "writeto", Err: &net.OpError{Op: "read", Err: errors.New("reset")}}) {
+		t.Error("a failed read counts as a write")
 	}
 }

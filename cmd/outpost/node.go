@@ -71,6 +71,7 @@ type Node struct {
 	link        *movingConn    // the network connection below conn (connMu)
 	mail        nodeMail       // reports the controller has not confirmed (link.go)
 	opsNow      map[string]int // operations under way (mu; opBegin)
+	copies      sync.Map       // what is being copied to this node: name to *sync.Mutex (oneCopy)
 	stats       *statSampler
 	updating    bool
 	restarting  bool // updating was set for a plain restart, not an update (only changes what jobs are told)
@@ -601,14 +602,12 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	defer n.mcpStopAll("the connection to the controller was lost")
 	n.applySettings(wel.Settings)
 	if wel.Mail {
-		go watchLink(ctx, link, &n.connMu, func() {
+		go watchLink(ctx, link, &n.connMu, linkDead, func() {
 			log.Printf("nothing arrived from the controller for %s; connecting again", linkDead)
 			conn.CloseNow()
 		})
 	}
-	if err := n.openMail(wel.Mail); err != nil {
-		return err
-	}
+	go n.openMail(conn, wel.Mail, wel.Got)
 	log.Printf("connected to %s (exec %s)", n.cfg.Controller, onOff(wel.Settings.ExecEnabled))
 
 	go n.heartbeatLoop(ctx)
@@ -690,7 +689,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					op, install = "runtime.sd", n.installSDRuntime
 				}
 				end := n.opBegin(op, ri.Variant)
-				go func() { defer end(); install(ri) }()
+				go func() { defer end(); defer n.oneCopy(op)(); install(ri) }()
 			}
 		case "toolchain.install":
 			var ti ToolInstall
@@ -723,7 +722,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			var mp ModelPush
 			if json.Unmarshal(env.Body, &mp) == nil {
 				end := n.opBegin("model.push", mp.Name)
-				go func() { defer end(); n.pushModel(mp) }()
+				go func() { defer end(); defer n.oneCopy("model " + mp.Name)(); n.pushModel(mp) }()
 			}
 		case "peer.grant":
 			var pg PeerGrant
@@ -744,7 +743,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			var mf ModelFetch
 			if json.Unmarshal(env.Body, &mf) == nil {
 				end := n.opBegin("model.fetch", mf.Name)
-				go func() { defer end(); n.fetchModel(mf) }()
+				go func() { defer end(); defer n.oneCopy("model " + mf.Name)(); n.fetchModel(mf) }()
 			}
 		case "model.load":
 			var ml ModelLoad

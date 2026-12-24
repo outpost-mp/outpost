@@ -485,10 +485,10 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the copy may have outlasted a connection
 		return err
 	}
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
@@ -521,11 +521,11 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 	if ctx.Err() != nil {
 		return false
 	}
-	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	nc, err := c.nodeConnSoon(ctx, id)
 	if err != nil {
 		return false
 	}
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err == nil {
 		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
 			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)
@@ -564,11 +564,11 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelR
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		nc, err := c.nodeConnSoon(ctx, id)
 		if err != nil {
 			return err
 		}
+		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Base: base, Token: c.hfTokenFor(base), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
 		}
@@ -586,11 +586,11 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, m *ModelR
 		if off {
 			return fmt.Errorf("%s is kept in the network folder %s, which is not responding; check that the share is mounted on the controller", m.Name, c.shareName(share))
 		}
-		c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		nc, err := c.nodeConnSoon(ctx, id)
 		if err != nil {
 			return err
 		}
+		c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
 		}

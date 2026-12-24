@@ -285,6 +285,7 @@ type Welcome struct {
 	Error    *ErrInfo     `json:"error,omitempty"`
 	Settings NodeSettings `json:"settings"`
 	Mail     bool         `json:"mail,omitempty"` // this controller sends node.alive and confirms reports (link.go)
+	Got      int64        `json:"got,omitempty"`  // the last report of this run of the node that has arrived
 }
 
 // NodeAlive is "node.alive", sent to nodes with the feature linkFeature: the connection works, and every numbered report

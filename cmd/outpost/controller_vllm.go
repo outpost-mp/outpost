@@ -100,11 +100,11 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, m *ModelRe
 		return err
 	}
 	ml = ModelLoad{Name: ml.Name, Engine: engineVLLM, Ctx: ml.Ctx, Parallel: ml.Parallel}
-	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	nc, err := c.nodeConnSoon(ctx, id)
 	if err != nil {
 		return err
 	}
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}

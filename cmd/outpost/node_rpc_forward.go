@@ -75,8 +75,13 @@ func (f *rpcForward) serve() {
 
 // writeFailed tells which side of a copy ended it.
 func writeFailed(err error) bool {
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "write"
+	for err != nil { // io.Copy puts a "readfrom" or "writeto" around the error that says it
+		if op, ok := err.(*net.OpError); ok && op.Op == "write" {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 func (f *rpcForward) pipe(in net.Conn) {

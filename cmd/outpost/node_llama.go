@@ -98,6 +98,7 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 // fetchFileWatched is fetchFile with a choice of room: nil for a job's inputs and for Outpost's own updates, which may use what is kept free for them.
 // giveUp is how long it may get nothing at all.
 func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch, giveUp time.Duration) error {
+	defer n.oneCopy("file " + dst)() // two writers would mix their bytes in the .part
 	part := dst + ".part"
 	h := sha256.New()
 	var have int64
@@ -154,6 +155,10 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 	if wantSHA != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
 		os.Remove(part)
 		return errors.New("the copy is damaged (its SHA-256 differs) and was not kept: try again")
+	}
+	if st, err := os.Stat(part); err != nil || st.Size() != done { // the hash is of what arrived, not of what is on the disk
+		os.Remove(part)
+		return errors.New("the copy was disturbed by another program and was not kept: try again")
 	}
 	return os.Rename(part, dst)
 }

@@ -98,7 +98,9 @@ type nodeConn struct {
 	mu    sync.Mutex
 	addr  string
 	since time.Time // when this connection said hello
-	drop  *nodeDrop // why the controller gave it up, once it has (c.mu; node_why.go)
+	// behind: the node has not sent everything yet that waited for this connection (c.mu; "node.mail_sent" ends it).
+	behind bool
+	drop   *nodeDrop // why the controller gave it up, once it has (c.mu; node_why.go)
 }
 
 func (nc *nodeConn) send(typ string, body any) error {

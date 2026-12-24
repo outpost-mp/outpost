@@ -189,8 +189,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		trialNote = ""
 	}
 	mail := hello.RunID != "" && slices.Contains(hello.Features, linkFeature)
+	var got int64
 	if mail {
-		c.openBoxLocked(n.ID, &hello)
+		got = c.openBoxLocked(n.ID, &hello)
+		nc.behind = true
 	} else {
 		delete(c.mail, n.ID)
 	}
@@ -236,7 +238,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	orphans := orphanJobsLocked(c.jobs, hello.RunningJobs)
 	settings := c.nodeSettingsLocked(n)
 	c.mu.Unlock()
-	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings, Mail: mail})
+	welcome, welcomeErr := newEnvelope("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings, Mail: mail, Got: got})
 	if welcomeErr == nil {
 		welcomeErr = nc.writeHeld(welcome)
 	}
@@ -256,6 +258,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")
 		c.mu.Lock()
 		if c.conns[n.ID] == nc {
+			c.hearLocked(n.ID, nc)
 			delete(c.conns, n.ID)
 			c.saveLastSeenLocked(n.ID, 0)
 		}
@@ -313,7 +316,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mail {
-		go c.keepAlive(ctx, n.ID, hello.RunID, nc)
+		go c.keepAlive(ctx, n.ID, hello.RunID, nc, aliveEvery)
 	}
 	c.mcpNodeUp(n.ID, nc, hello.Features)
 	for _, id := range orphans {
@@ -344,6 +347,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if mail && env.Seq > 0 && !c.takeMail(n.ID, hello.RunID, env.Seq) {
+			continue
+		}
+		if env.Type == "node.mail_sent" {
+			c.mu.Lock()
+			nc.behind = false
+			c.mu.Unlock()
 			continue
 		}
 		c.handleNodeMessage(n.ID, &env)
@@ -572,11 +581,8 @@ func (c *Controller) offlineSweeper() {
 func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
 	for id, nc := range c.conns {
-		seen := c.lastSeen[id]
-		if in := nc.link.heard(&nc.mu); in.After(seen) {
-			seen = in // part of a big message on a slow link: the heartbeats wait behind it
-		}
-		if now.Sub(seen) > 3*heartbeatSeconds*time.Second {
+		c.hearLocked(id, nc)
+		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
 			name := id
 			if n := c.nodes[id]; n != nil {
 				name = displayName(n)
