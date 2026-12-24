@@ -17,7 +17,7 @@ CPU node, unified memory on an Apple Silicon Mac):
 - **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B* (no longer suggested).
 - **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B* (no longer suggested).
 - **16 GB GPU with RAM offload, or 24 to 32 GB:** *Qwen3-Coder 30B-A3B*, *Qwen3.6 35B-A3B*, *Gemma 4 26B-A4B*,
-  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*; from 32 GB also *Qwen4 35B-A3B* and *Nemotron Cascade-3 30B-A3B*.
+  *Qwen3.6 27B* (no longer suggested), *Qwen3.8 27B*, *Gemma 4 31B*; from 32 GB also *Qwen4 35B-A3B* and *Nemotron Cascade-3 30B-A3B*.
 - **64 GB and more** (large-RAM CPU servers): *Qwen3-Coder-Next 80B-A3B*, *gpt-oss 120B* (80 GB),
   *Qwen3.5 122B-A10B* (96 GB).
 
@@ -149,7 +149,7 @@ node (the biggest one, with the exceptions below), with the reason and a one-cli
   applies to CPU machines, split GPU + RAM picks and Macs. A model that fits fully in VRAM has no speed
   estimate, so the target never rules it out. The estimates behind it (memory speed x 0.7 on CPU,
   x 0.85 more for mixture-of-experts, VRAM part 8x faster when split, x 1.5 on Apple Silicon) are
-  on the careful side: six models timed on one CPU machine ran 10 to 70% faster. The GPU and Mac figures are guesses.
+  on the careful side: six models timed on one CPU machine ran 10 to 75% faster. The GPU and Mac figures are guesses.
 - The pick shows **~N tok/s** where there is an estimate; under half the target (4 tok/s by default)
   it is marked slow in orange. At or above the target (8 by default) counts as fast. A benchmark of a model on the node replaces the estimate for that
   model (and, on CPU machines and Macs, rescales the others).
