@@ -188,8 +188,8 @@ func clearCooldowns(c *Controller) {
 // write through it is "clear this fact"; anything else would be lost without a word.
 func TestNothingIsSetThroughPeek(t *testing.T) {
 	set := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:\[[^\]]*\])? (=|\+=|-=) (.*)`)
-	tuple := regexp.MustCompile(`^[^=(]*(?:peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]*|,[^=(]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:,[^=]*)?) = `) // not the last name on the left of a = with several
-	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\.\w+(?:\+\+|--)|\s*$)`)                                            // set through a method, or kept in a variable to set later
+	tuple := regexp.MustCompile(`^[^=]*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+,[^=]* = |^(?:[^=()]|\([^()]*\))*,(?:[^=()]|\([^()]*\))*peekLiveLocked\((?:[^()]|\([^()]*\))*\)\.\w+(?:,[^=]*)? = `) // one of several names on the left of a =
+	kept := regexp.MustCompile(`peekLiveLocked\((?:[^()]|\([^()]*\))*\)(\.setSkew\(|\.finals\(|\.\w+(?:\+\+|--)|\s*$)`)                                                                                 // set through a method, or kept in a variable to set later
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) < 400 {
 		t.Fatalf("read %d files (%v); the test is not reading the package", len(files), err)
