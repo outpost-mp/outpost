@@ -196,7 +196,7 @@ function renderGitHub() {
   if (g.busy) t = g.busy.startsWith('checking') ? `Checking ${g.host || 'GitHub'}…` : 'Downloading ' + g.busy.replace('downloading ', '') + '…';
   else {
     const h = g.check_hours || 6, every = h === 1 ? 'hour' : h + ' hours';
-    const mode = !g.enabled ? 'Automatic checks are off (manual only; Settings)' : g.auto_install ? `Checks every ${every} and installs automatically` : `Checks every ${every}; you press Update everything`;
+    const mode = !g.enabled ? 'Automatic checks are off (manual only; Settings)' : g.auto_install && g.branch ? `Checks every ${every}; automatic install is off while you follow a branch, so you press Update everything` : g.auto_install ? `Checks every ${every} and installs automatically` : `Checks every ${every}; you press Update everything`;
     t = `${mode}. ` + (g.repo ? `Repository: ${g.repo} (${g.host}). ` : '') + (g.checked && g.checked > '2000' ? `Last checked ${ago(g.checked)}${g.latest ? ', latest is v' + g.latest : ''}.` : 'Not checked yet.');
     if (g.hold) t += ` Auto-install skips v${g.hold} and older after a rollback.`;
     if (g.signed) t += ' Releases must carry a valid signature.';
