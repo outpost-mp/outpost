@@ -135,6 +135,21 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 
 The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data (only models, programs and encrypted chat caches), so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
 
+## What it has been tested with
+
+Measured on a 4-core cloud machine with 16 GB of memory, with made-up data and simulated nodes. These are tests of Outpost itself, not of how fast models answer: that depends on your hardware ([how to measure it](docs/BENCHMARK.md)).
+
+| Tested with | Result |
+| --- | --- |
+| **About five years of heavy use**: 8,000 chats, 5,000 tasks and 60 projects (1.1 GB) | The controller starts in 2 to 4 s and uses about 1 GB of memory. Searching everything takes about 0.2 s, the web page shows its sidebar in about 0.3 s, and a backup takes about 9 s. |
+| **Very long chats**: 4,000 messages in one chat | Opens in about 0.1 s and saves in about 30 ms. |
+| **200 nodes** reporting every second | The controller gives the cluster's status in about 20 ms and uses about a quarter of one processor core. When all 200 drop out and reconnect at once, they are back in under 0.1 s. |
+| **20 people at once** on 3 nodes, each with two browsers and an API token | Nobody was shown anyone else's data, and everyday requests such as the chat list were answered in under 5 ms. When the nodes are busy, people take turns. |
+
+It has also been run through [full disks](docs/roadmap/full-disks.md), [internet outages](docs/roadmap/internet-outage.md), [wrong clocks](docs/roadmap/wrong-clocks.md) and [nodes and controllers lost mid-answer](docs/roadmap/failure-drills.md), and every night older releases are [upgraded and rolled back](docs/roadmap/upgrade-drill.md).
+
+The largest real cluster so far has 8 nodes. A controller on a small board or a slow disk has not been measured. The tests are in the repository (`sh testing/run_all.sh perf`, and `yearsdata.py` and `manyusers.py` on the [test rig](testing/README.md)), and [known limits](docs/known-limits.md) has the details.
+
 ## Platform status
 
 Outpost is developed and tested on Linux, mostly on a small home cluster plus a local test rig with a stub Claude API and a fake model server. It is written with Claude Code and has had only the maintainers' own security reviews (see [SECURITY.md](SECURITY.md)). **Treat everything else as untested until you have tried it:**
