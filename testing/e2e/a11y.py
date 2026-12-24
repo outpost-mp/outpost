@@ -119,7 +119,7 @@ async def main():
         await pg.wait_for_selector("#side-pins .side-pin-n", timeout=15000)
 
         PAGES = ["#/chat", f"#/chat/{chat}", "#/projects", f"#/projects/{proj}", f"#/tasks/{task}/full", "#/nodes", "#/models",
-                 "#/skills", "#/scheduled", "#/spending", "#/users", "#/stash", "#/cad", "#/image"]
+                 "#/skills", "#/scheduled", "#/spending", "#/users", "#/artifacts", "#/cad", "#/image"]
 
         async def look(scheme):
             pg = await login(scheme)

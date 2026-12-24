@@ -73,7 +73,7 @@ func TestStoppedRetryClaimsNoAnswer(t *testing.T) {
 func TestCaptureOnlyTheAnswerAndFits(t *testing.T) {
 	c := &Controller{}
 	c.settings.KeepCalls = 10
-	ctx, kept := withCaptureIDs(context.Background())
+	ctx, kept := withCaptureIDs(context.Background(), "")
 	long := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: strings.Repeat(`"`, 600<<10)}}}
 	c.recordCapture(withoutCapture(ctx), "n", "Chat: summary", long, nil, nil)
 	if n := len(kept.list()); n != 0 {

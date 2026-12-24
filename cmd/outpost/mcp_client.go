@@ -47,6 +47,12 @@ type mcpClient struct {
 
 	reset func() // ends the program after a failed start: it must not get a second initialize
 
+	// hide lists what must never come back out of this client: the header value, keys in the address, sign-in
+	// tokens, a program's own settings. A careless server repeats them ("invalid key sk-..."), and what a
+	// connector says goes to models, into chats of people who are not admins, and into the saved error.
+	hide   func() []string
+	tokens []string // sign-in tokens this client has sent (under mu), newest last
+
 	initMu sync.Mutex // one initialize at a time: a program must not get two
 
 	mu      sync.Mutex
@@ -83,6 +89,28 @@ func (e *mcpTokenRefused) Error() string { return "the server refused the sign-i
 // post sends one JSON-RPC message. A notification (wantID false) expects no body. When the server refuses the
 // OAuth token it is renewed and the message sent once more.
 func (m *mcpClient) post(ctx context.Context, method string, params any, wantID bool) (json.RawMessage, error) {
+	res, err := m.postRaw(ctx, method, params, wantID)
+	forms := m.secretForms()
+	if len(forms) == 0 {
+		return res, err
+	}
+	return hideSecretsJSON(res, forms), hideSecretsErr(err, forms)
+}
+
+// secretForms is everything post takes out of answers and errors.
+func (m *mcpClient) secretForms() []string {
+	vals := []string{m.headerVal}
+	vals = append(vals, addrSecrets(m.url)...)
+	if m.hide != nil {
+		vals = append(vals, m.hide()...)
+	}
+	m.mu.Lock()
+	vals = append(vals, m.tokens...)
+	m.mu.Unlock()
+	return secretForms(vals...)
+}
+
+func (m *mcpClient) postRaw(ctx context.Context, method string, params any, wantID bool) (json.RawMessage, error) {
 	res, err := m.postOnce(ctx, method, params, wantID, "")
 	var ref *mcpTokenRefused
 	if errors.As(err, &ref) {
@@ -154,10 +182,17 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token) // after the static header: the sign-in wins over a saved Authorization
+		m.mu.Lock()
+		if !slices.Contains(m.tokens, token) {
+			if m.tokens = append(m.tokens, token); len(m.tokens) > 4 {
+				m.tokens = m.tokens[len(m.tokens)-4:]
+			}
+		}
+		m.mu.Unlock()
 	}
 	resp, err := m.hc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, hideAddr(err) // Go's error names the whole address, and many hosted servers put a key in it
 	}
 	defer resp.Body.Close()
 	if s := resp.Header.Get("Mcp-Session-Id"); s != "" && !modern {

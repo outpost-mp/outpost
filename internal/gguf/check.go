@@ -39,7 +39,9 @@ func Check(r io.Reader, size int64) []string {
 		start := (h.end + align - 1) / align * align
 		var need int64
 		for _, t := range h.tensors {
-			need = max(need, start+t.offset+t.bytes)
+			if !t.approx {
+				need = max(need, start+t.offset+t.bytes)
+			}
 		}
 		if need > size {
 			out = append(out, fmt.Sprintf("The file is shorter than its header says (%s of %s), so it was probably cut short. Download or copy it again.", sizeText(size), sizeText(need)))

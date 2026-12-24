@@ -212,7 +212,7 @@ func moeCacheSize(shape *gguf.Shape, weights int64, ml ModelLoad, usable float64
 		ctx = 8192
 	}
 	kv := float64(shape.KVBytes(ctx*max(ml.Parallel, 1))) * kvCacheFactor(ml.CacheType)
-	left := (usable - float64(weights-shape.ExpertBytes) - kv) * 0.8
+	left := (usable - float64(gpuWeights(shape, weights)-shape.ExpertBytes) - kv) * 0.8
 	want := float64(shape.ExpertBytes) * moeCacheShare
 	m := int(min(left, want)) >> 20
 	if m < moeCacheMinMiB {

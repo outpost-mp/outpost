@@ -247,14 +247,14 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 	var words []word
 	shared, rare := map[int]int{}, map[int]bool{}
 	seen := map[string]bool{}
-	for _, w := range tokenize(clipBytes(ask, 2000)) {
-		if seen[w] || tellsNothing(w) || len(words) == 60 {
-			continue
+	splitWords(clipBytes(ask, 2000), func(w textWord) {
+		if seen[stem(w)] || tellsNothing(w.text) || len(words) == 60 {
+			return
 		}
-		seen[w] = true
-		scores, _ := ix.bm25(w)
+		seen[stem(w)] = true
+		scores, _, _ := ix.bm25(w.text)
 		if len(scores) == 0 {
-			continue
+			return
 		}
 		words = append(words, word{scores, 1})
 		for i := range scores {
@@ -263,7 +263,7 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 				rare[i] = true
 			}
 		}
-	}
+	})
 	worth := func(i int) (n float64) {
 		for _, w := range words {
 			n += w.scores[i] * w.weight
@@ -278,6 +278,7 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 			top = max(top, worth(i))
 		}
 	}
+	left = slices.DeleteFunc(left, func(i int) bool { return worth(i) < top/4 })
 	slices.Sort(left)
 	for len(left) > 0 {
 		at, most := -1, 0.0
@@ -286,12 +287,13 @@ func excerpts(msgs []ChatMessage, ask string, room int) string {
 				at, most = k, n
 			}
 		}
-		if at < 0 || most < top/4 {
+		if at < 0 {
 			break
 		}
 		i := left[at]
 		left = slices.Delete(left, at, at+1)
 		take, room = append(take, i), room-len(text[i])
+		left = slices.DeleteFunc(left, func(k int) bool { return text[k] == text[i] }) // said twice in the same words
 		for k := range words {
 			if words[k].scores[i] > 0 {
 				words[k].weight *= 0.6

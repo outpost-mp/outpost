@@ -260,7 +260,7 @@ func (s updSource) releaseByTag(ctx context.Context, token, tag string) (ghLates
 
 // fetchAddNodeCopies runs after an update check: once Add node has been used, it fetches the release that
 // matches this controller for every platform that has no program of this version.
-func (c *Controller) fetchAddNodeCopies(ctx context.Context) {
+func (c *Controller) fetchAddNodeCopies(ctx context.Context, run int) {
 	c.mu.Lock()
 	on := c.ghWantAll && !c.settings.GitHubUpdatesOff
 	c.mu.Unlock()
@@ -271,13 +271,13 @@ func (c *Controller) fetchAddNodeCopies(ctx context.Context) {
 	if len(need) == 0 {
 		return
 	}
-	if err := c.fetchAddNodeTag(ctx, need); err != nil {
-		c.setGH(func(s *ghUpdateState) { s.AddNodeTried = time.Now() }) // not retried by every click
+	if err := c.fetchAddNodeTag(ctx, run, need); err != nil {
+		c.setGH(run, func(s *ghUpdateState) { s.AddNodeTried = time.Now() }) // not retried by every click
 		log.Printf("add node: could not fetch v%s for %s: %v", Version, strings.Join(need, ", "), err)
 	}
 }
 
-func (c *Controller) fetchAddNodeTag(ctx context.Context, plats []string) error {
+func (c *Controller) fetchAddNodeTag(ctx context.Context, run int, plats []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	src, token, err := c.updResolved(ctx)
@@ -326,8 +326,10 @@ func (c *Controller) fetchAddNodeTag(ctx context.Context, plats []string) error 
 			errs = append(errs, name+" is not in release "+tag)
 			continue
 		}
-		c.setGH(func(s *ghUpdateState) { s.Busy = "downloading " + p })
-		if err := c.storeAddNodeCopy(ctx, src, a, p, sums[name], token); err != nil {
+		if !c.setGH(run, func(s *ghUpdateState) { s.Busy = "downloading " + p }) {
+			return errSourceChanged
+		}
+		if err := c.storeAddNodeCopy(ctx, run, src, a, p, sums[name], token); err != nil {
 			errs = append(errs, name+": "+err.Error())
 		}
 	}
@@ -337,7 +339,7 @@ func (c *Controller) fetchAddNodeTag(ctx context.Context, plats []string) error 
 	return nil
 }
 
-func (c *Controller) storeAddNodeCopy(ctx context.Context, src updSource, a ghAsset, p, wantSum, token string) error {
+func (c *Controller) storeAddNodeCopy(ctx context.Context, run int, src updSource, a ghAsset, p, wantSum, token string) error {
 	tmp, err := c.downloadReleaseAsset(ctx, src, a, wantSum, Version, token)
 	if err != nil {
 		return err
@@ -353,6 +355,9 @@ func (c *Controller) storeAddNodeCopy(ctx context.Context, src updSource, a ghAs
 	sum, size, err := fileSHA256(tmp)
 	if err != nil {
 		return err
+	}
+	if !c.setGH(run, func(*ghUpdateState) {}) { // the download took a while: this may no longer be the chosen source
+		return errSourceChanged
 	}
 	dst := c.addNodePath(p)
 	_ = os.RemoveAll(c.addNodeDir(p))

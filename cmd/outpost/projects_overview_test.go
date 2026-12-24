@@ -127,7 +127,7 @@ func TestProjectOverview(t *testing.T) {
 	for _, a := range ov.Artifacts {
 		kinds[a.Kind] = a.URL
 	}
-	if !strings.Contains(kinds["shot"], "/api/tasks/task_a/shot?name=index-desktop.png") || !strings.Contains(kinds["build"], "path=bin%2Fapp") || kinds["result"] != "/api/tasks/task_a/download" || kinds["resource"] != "#/stash/"+st.ID {
+	if !strings.Contains(kinds["shot"], "/api/tasks/task_a/shot?name=index-desktop.png") || !strings.Contains(kinds["build"], "path=bin%2Fapp") || kinds["result"] != "/api/tasks/task_a/download" || kinds["resource"] != "#/artifacts/"+st.ID {
 		t.Fatalf("artifacts: %+v", ov.Artifacts)
 	}
 	for _, a := range ov.Artifacts { // build outputs and results open in the file browser

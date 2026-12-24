@@ -57,6 +57,7 @@ own:task                 DELETE /api/tasks/{id}/queued/{note}
 own:task/session         DELETE /api/tasks/{id}/shares/{sid}
 own:template             DELETE /api/templates/{id}
 account                  DELETE /api/tryouts/{id}  # own only, checked by the handler
+admin/session            DELETE /api/users/{id}  # with all it owns; never yourself, never the first admin
 public                   DELETE /mcp  # a fixed answer
 public                   DELETE /ollama/api/delete
 public                   GET /
@@ -157,6 +158,7 @@ admin/session            GET /api/tls
 admin                    GET /api/tokens/{id}
 account                  GET /api/tryouts/{id}  # own only, checked by the handler
 admin/session            GET /api/users
+admin/session            GET /api/users/{id}/data  # counts of what the account owns, for the delete dialog
 account                  GET /api/users/names
 public                   GET /healthz  # says only how many nodes are on and how many tasks run
 link                     GET /install.ps1
@@ -220,6 +222,7 @@ own:chat                 POST /api/chats/{id}/stash
 own:chat,lost            POST /api/chats/{id}/stop
 own:chat                 POST /api/chats/{id}/task
 own:chat                 POST /api/chats/{id}/version
+admin                    POST /api/claude/test
 admin                    POST /api/cluster/check
 account                  POST /api/compare
 admin/session            POST /api/config/import

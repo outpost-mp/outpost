@@ -131,6 +131,12 @@ func (n *Node) pyLibsConfined() bool {
 	if pyLibsTestConfined != nil {
 		return *pyLibsTestConfined
 	}
+	return n.filesConfined()
+}
+
+// filesConfined reports whether commands on this node are kept to their own folder: the sandbox is on and has its
+// file layer (Landlock).
+func (n *Node) filesConfined() bool {
 	mode := n.sandboxMode()
 	if mode == sandboxOff {
 		return false
@@ -262,7 +268,7 @@ func (n *Node) fetchPyLibsNow() error {
 	defer cancel()
 	args := append([]string{"pip", "install", "--quiet", "--no-config", "--only-binary", ":all:", "--python", py.Path, "--target", stage}, pyLibPins...)
 	cmd := exec.CommandContext(ctx, uv, args...)
-	cmd.Env = append(append(os.Environ(), sandbox.QuietEnv...), "UV_CACHE_DIR="+cache, "UV_LINK_MODE=copy", "UV_NO_CONFIG=1", "UV_PYTHON_DOWNLOADS=never")
+	cmd.Env = append(append(uvBaseEnv(), sandbox.QuietEnv...), "UV_CACHE_DIR="+cache, "UV_LINK_MODE=copy", "UV_NO_CONFIG=1", "UV_PYTHON_DOWNLOADS=never")
 	setProcGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
