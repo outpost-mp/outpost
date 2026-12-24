@@ -51,8 +51,6 @@ func newBadLink(t *testing.T, to string) *badLink {
 				in.Close()
 				continue
 			}
-			smallBuffers(in)
-			smallBuffers(out)
 			b.mu.Lock()
 			b.open = append(b.open, in, out)
 			b.mu.Unlock()
@@ -62,15 +60,6 @@ func newBadLink(t *testing.T, to string) *badLink {
 	}()
 	t.Cleanup(func() { l.Close(); b.cut() })
 	return b
-}
-
-// smallBuffers makes a writer notice what a slow link carries as it goes. In the megabytes that the system gives a local
-// connection a third must be free before a waiting write goes on: two thirds of a second at 2 MB/s, with nothing moving.
-func smallBuffers(c net.Conn) {
-	if t, ok := c.(*net.TCPConn); ok {
-		_ = t.SetReadBuffer(64 << 10)
-		_ = t.SetWriteBuffer(64 << 10)
-	}
 }
 
 func (b *badLink) addr() string { return b.l.Addr().String() }
@@ -384,7 +373,9 @@ func TestNodeMailLimitsAndDrops(t *testing.T) {
 // A big message on a slow link takes longer than the limit for silence, on both sides, and still arrives; one that does not
 // move at all ends.
 func TestBigMessageOnASlowLink(t *testing.T) {
-	const limit = 700 * time.Millisecond
+	// Linux lets a sender with a full 4 MB buffer go on only once a third of it is sent, so at 4 MB/s one write is held up
+	// for 0.33 s. The limit has to be well above that: at 2 MB/s and a limit of 0.7 s this failed one time in three.
+	const limit = 1200 * time.Millisecond
 	quickLink(t, 50*time.Millisecond, limit)
 	old := writeStuck
 	writeStuck = limit
@@ -395,11 +386,10 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 	r.run(t)
 	r.n.connMu.Lock()
 	first := r.n.conn
-	smallBuffers(r.n.link.Conn)
 	r.n.connMu.Unlock()
-	r.link.rate.Store(2 << 20)
+	r.link.rate.Store(4 << 20)
 	start := time.Now()
-	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 4<<20) + `"}`)}); err != nil {
+	if err := r.n.send("job.result", JobResult{JobID: "big", Status: "succeeded", Output: json.RawMessage(`{"stdout_tail":"` + strings.Repeat("x", 12<<20) + `"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the result", func() bool { return r.job("big") != "running" })

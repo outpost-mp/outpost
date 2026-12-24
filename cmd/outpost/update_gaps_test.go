@@ -528,7 +528,7 @@ func TestRestoreRefusesAFolderInUse(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "admin.json"), []byte("{}"), 0o600)
 	t.Setenv("OUTPOST_BACKUP_PASSPHRASE", "12345678")
-	if err := runRestore(filepath.Join(dir, "nope.opb"), dir, false, true); err == nil || !strings.Contains(err.Error(), "already holds a controller") {
+	if err := runRestore(filepath.Join(dir, "nope.opb"), dir, false, true, false); err == nil || !strings.Contains(err.Error(), "already holds a controller") {
 		t.Fatalf("restore over a controller without --force: %v", err)
 	}
 	c := updateController(t)
@@ -540,17 +540,17 @@ func TestRestoreRefusesAFolderInUse(t *testing.T) {
 	}
 	f.Close()
 	fresh := filepath.Join(t.TempDir(), "new")
-	if err := runRestore(b+".x", fresh, false, true); !errors.Is(err, os.ErrNotExist) {
+	if err := runRestore(b+".x", fresh, false, true, false); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("no such file: %v", err)
 	}
-	if err := runRestore(b, fresh, false, true); err != nil {
+	if err := runRestore(b, fresh, false, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(fresh, "settings.json")); string(got) != "{}" {
 		t.Error("nothing was restored")
 	}
 	t.Setenv("OUTPOST_BACKUP_PASSPHRASE", "wrong one")
-	if err := runRestore(b, filepath.Join(t.TempDir(), "x"), false, true); err == nil {
+	if err := runRestore(b, filepath.Join(t.TempDir(), "x"), false, true, false); err == nil {
 		t.Error("a wrong passphrase restored something")
 	}
 }

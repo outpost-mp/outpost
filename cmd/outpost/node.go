@@ -104,6 +104,7 @@ type Node struct {
 	fetchMu     sync.Mutex             // guards fetchStops
 	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
 	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
+	otherCfg    *NodeConfig            // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
 	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
 	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
@@ -136,15 +137,86 @@ func (n *Node) agentDir() string { return filepath.Join(n.dataDir, "agent") }
 func writeNodeConfig(path string, cfg NodeConfig) error {
 	_ = os.Remove(path + ".removed") // joined again
 	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return writeFileAtomicBackup(path, b, 0o600)
+	return writeFileAtomicTwice(path, b, 0o600)
+}
+
+// readNodeConfig reads node.json, or its second copy when it is damaged or missing.
+func readNodeConfig(path string) (cfg NodeConfig, usedBak bool, err error) {
+	usedBak, err = readWithBackup(path, func(b []byte) error { return parseNodeConfig(b, &cfg) })
+	return cfg, usedBak, err
+}
+
+func parseNodeConfig(b []byte, cfg *NodeConfig) error {
+	*cfg = NodeConfig{}
+	if err := json.Unmarshal(b, cfg); err != nil {
+		return err
+	}
+	if cfg.Controller == "" || cfg.NodeID == "" || cfg.NodeKey == "" {
+		return errors.New("the controller's address, the node's id or its key is missing")
+	}
+	return nil
+}
+
+// otherNodeConfig returns the second copy when it reads well and one value in it is not that of cfg. Both copies are written
+// with the same contents, so one of them was damaged in a way that still reads well (one letter of the key, say), and
+// only the controller can tell which. A copy that differs in more is of an earlier join, and not to be tried. Nor is one with
+// another fingerprint: older versions kept the previous config as .bak, and after a certificate was replaced that is
+// the pin of a certificate that must not be trusted any more.
+func otherNodeConfig(path string, cfg NodeConfig) *NodeConfig {
+	b, err := os.ReadFile(path + ".bak")
+	var o NodeConfig
+	if err != nil || parseNodeConfig(b, &o) != nil || o.Fingerprint != cfg.Fingerprint {
+		return nil
+	}
+	differs := 0
+	for _, same := range []bool{o.Controller == cfg.Controller, o.NodeID == cfg.NodeID, o.NodeKey == cfg.NodeKey} {
+		if !same {
+			differs++
+		}
+	}
+	if differs != 1 {
+		return nil
+	}
+	return &o
+}
+
+// config is who this node is and which controller it belongs to. It can change between two tries to connect (tryOtherConfig).
+func (n *Node) config() NodeConfig {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	return n.cfg
+}
+
+// tryOtherConfig switches to the other copy of node.json for the next try, after one that failed.
+func (n *Node) tryOtherConfig() {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	if n.otherCfg != nil {
+		was := n.cfg
+		n.cfg, n.otherCfg = *n.otherCfg, &was
+	}
+}
+
+// settleConfig keeps the copy the controller accepted.
+func (n *Node) settleConfig() {
+	n.fpMu.Lock()
+	defer n.fpMu.Unlock()
+	if n.otherCfg == nil {
+		return
+	}
+	n.otherCfg = nil
+	log.Printf("the two copies of node.json were not the same, so one was damaged; the one that the controller accepts is kept")
+	if err := writeNodeConfig(filepath.Join(n.dataDir, "node.json"), n.cfg); err != nil {
+		log.Printf("node.json could not be written: %v", explainErr(err))
+	}
 }
 
 // removeNodeConfig deletes a removed node's config together with the copy kept beside it
-// (writeNodeConfig keeps the last version as .bak). Left behind, the next start would take the
+// (writeNodeConfig writes it twice, the second as .bak). Left behind, the next start would take the
 // copy for a damaged config and come back with the removed key, or the one of an earlier controller.
 func removeNodeConfig(cfgPath string) {
+	_ = os.Remove(cfgPath + ".bak") // first, or a power cut in between would bring the node back
 	_ = os.Remove(cfgPath)
-	_ = os.Remove(cfgPath + ".bak")
 }
 
 // markNodeRemoved deletes a removed node's config and leaves a note that it was removed. Without the note a missing
@@ -238,19 +310,22 @@ func runNode(args []string) error {
 		}
 		return fmt.Errorf("no node config at %s: run once with --join TOKEN (get one from Add node in the web UI)", cfgPath)
 	}
-	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
+	cfg, usedBak, err := readNodeConfig(cfgPath)
 	if err != nil {
-		return fmt.Errorf("%s: %w", cfgPath, err)
+		return fmt.Errorf("%s is damaged (%v), and so is its second copy or there is none: join this node again with a new code from Add node in the web UI; its models stay", cfgPath, err)
 	}
+	n.cfg = cfg
 	if usedBak {
-		log.Printf("%s was damaged; using the previous copy (%s.bak)", cfgPath, cfgPath)
-		_ = writeNodeConfig(cfgPath, n.cfg)
+		log.Printf("%s was damaged or missing; using its second copy (%s.bak)", cfgPath, cfgPath)
+	}
+	if n.otherCfg = otherNodeConfig(cfgPath, cfg); n.otherCfg == nil {
+		_ = writeNodeConfig(cfgPath, cfg) // a config from an older version has no second copy yet, or an outdated one
 	}
 
 	n.loadPaused()
 	n.startControl()
 	freed := n.sweepWorkRoot()
-	log.Printf("outpost node %s starting; node id %s; work root %s (startup sweep freed %d bytes)", Version, n.cfg.NodeID, n.workRoot, freed)
+	log.Printf("outpost node %s starting; node id %s; work root %s (startup sweep freed %d bytes)", Version, n.config().NodeID, n.workRoot, freed)
 	go n.workspaceJanitor()
 	go n.sweepCaches()
 	go n.storageLoop()
@@ -298,6 +373,7 @@ func runNode(args []string) error {
 			n.clearProblem()
 		} else {
 			n.noteConnectError(err)
+			n.tryOtherConfig()
 		}
 		n.noteLink(welcomed, err)
 		// For the first minute after losing the controller, retry every
@@ -367,7 +443,7 @@ func (n *Node) trialWatch() {
 // controllerReachable reports whether the controller answers a TLS handshake
 // with the pinned certificate. It sends no key and asks for nothing.
 func (n *Node) controllerReachable() bool {
-	u, err := url.Parse(n.cfg.Controller)
+	u, err := url.Parse(n.config().Controller)
 	if err != nil || u.Host == "" {
 		return false
 	}
@@ -533,7 +609,7 @@ func linkTransport(pin string) *http.Transport {
 }
 
 func (n *Node) sessionInner(welcomed *bool) error {
-	wsURL := strings.Replace(strings.TrimRight(n.cfg.Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
+	wsURL := strings.Replace(strings.TrimRight(n.config().Controller, "/"), "https://", "wss://", 1) + "/v1/node/ws"
 	var link *movingConn
 	tr := linkTransport(n.pin())
 	dial := tr.DialContext
@@ -549,7 +625,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
 	conn, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{
 		HTTPClient: hc,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + n.cfg.NodeKey}},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + n.config().NodeKey}},
 	})
 	dcancel()
 	if err != nil {
@@ -595,6 +671,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return fmt.Errorf("the controller refused this node: %v", wel.Error)
 	}
 	*welcomed = true
+	n.settleConfig()
 	if !n.local {
 		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
 	}
@@ -609,7 +686,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		})
 	}
 	go n.openMail(conn, wel.Mail, wel.Got)
-	log.Printf("connected to %s (exec %s)", n.cfg.Controller, onOff(wel.Settings.ExecEnabled))
+	log.Printf("connected to %s (exec %s)", n.config().Controller, onOff(wel.Settings.ExecEnabled))
 
 	go n.heartbeatLoop(ctx)
 	go n.toolsLoop(ctx)
@@ -943,7 +1020,7 @@ func (n *Node) hello() Hello {
 	limitNote, limitAt := n.limitNote, n.limitAt
 	n.mu.Unlock()
 	h := Hello{
-		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.cfg.NodeID,
+		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID,
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),

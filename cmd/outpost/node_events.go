@@ -119,7 +119,7 @@ func (e *nodeEvents) saveLocked(c *Controller) {
 func (e *nodeEvents) writeLocked(c *Controller) {
 	e.due = false
 	if b, err := json.Marshal(e.events); err == nil {
-		c.files.write(e.path, b, 0o600, false)
+		c.files.write(e.path, b, 0o600, keepPlain)
 	}
 }
 

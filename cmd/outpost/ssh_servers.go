@@ -23,10 +23,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -86,19 +84,12 @@ func (c *Controller) sshLoadLocked() {
 		return
 	}
 	c.sshs.loaded = true
-	if b, err := os.ReadFile(c.sshPath()); err == nil {
-		if err := json.Unmarshal(b, &c.sshs.items); err != nil {
-			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
-			c.sshs.items = nil
-			_ = writeFileAtomic(c.sshPath()+".bad", b, 0o600)
-			log.Printf("ssh servers: %s cannot be read (%v); a copy is kept as ssh_servers.json.bad", c.sshPath(), explainErr(err))
-		}
-	}
+	_ = c.loadList("SSH servers", c.sshPath(), "", decodeList(&c.sshs.items))
 }
 
 func (c *Controller) sshSaveLocked() error {
 	b, _ := json.MarshalIndent(c.sshs.items, "", "  ")
-	return writeFileAtomic(c.sshPath(), b, 0o600)
+	return writeFileAtomicTwice(c.sshPath(), b, 0o600)
 }
 
 // sshByID returns a copy.

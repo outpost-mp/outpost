@@ -39,7 +39,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `projects*.go`, `project_*.go`, `attachments.go`, `stash*.go`, `memory.go` | Projects, their conversations and threads, git export, artifacts and documents, memory |
 | `node.go`, `node_*.go`, `hw*.go` | The node: connection, jobs, command execution, llama-server and stable-diffusion supervision, model files, peer copies, storage, hardware detection |
 | `install*.go`, `service_windows.go`, `relaunch_*.go`, `tray*.go`, `update*.go` | Services (systemd, Windows service, macOS LaunchDaemon), tray icons, self-update and rollback |
-| `backup.go`, `internal/store` | Encrypted backups, safe file writes. For new code: `createTemp` and `renameSynced` for a file, `syncTree` and `SwapDir` for a folder, `removeForGood` to delete one, and `settle` (`asyncwrite.go`) before answering when the write runs in the background; `testing/crash_drill.py` tests it |
+| `backup.go`, `internal/store` | Encrypted backups, safe file writes. For new code: `createTemp` and `renameSynced` for a file, `syncTree` and `SwapDir` for a folder, `removeForGood` to delete one, and `settle` (`asyncwrite.go`) before answering when the write runs in the background; to read state, `loadItem`, `loadItems` and `loadList` (`state_read.go`: second copy, notice, `.bad`), never a bare `os.ReadFile` whose error is dropped, and `keepNoOld` or `writeFileAtomicTwice` for a list where a removed entry must not come back; `testing/crash_drill.py` tests it |
 | `unsaved.go`, `internal/store/unsaved.go`, `diskroom.go` | Full disks: saves kept in memory until the disk takes them (`keepFile`), refusing what can be done again later (`canSave`), room that is always left (`roomFor`, `watchRoom`) |
 | `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `cli_exec.go`, `cli_extra.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `projects`, `ask`, `exec`, `spending`, `updates`, `completion`), `outpost doctor`, diagnostics download |
 | `cad.go`, `imggen.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
@@ -50,7 +50,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `transfer/` | The peer file server on port 8444 |
 | `web/` | The UI: plain script files loaded in order by `index.html` (`theme.js`, `guard.js`, `app.js`, one file per page, `boot.js` last). No build step, no modules. A new file must be added to `index.html` (`web_scripts_test.go` checks) |
 | `speech.go`, `node_speech.go`, `web/speech.js` | Dictation and audio files: the controller route and node job `transcribe` (`speech.go`), the node-side speech server (`node_speech.go`, the embedding server with an audio projector) and the browser recording, WAV pieces and chat chips (`speech.js`) |
-| `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices and libgomp |
+| `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices, libgomp and libatomic |
 | `docs/`, `testing/`, `scripts/`, `.github/` | Documentation, the rig and lab scripts, helper scripts, CI and release workflows |
 
 `CLAUDE.md` holds the same information in a form aimed at AI coding tools, with the owner's

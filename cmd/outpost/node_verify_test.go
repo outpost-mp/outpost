@@ -26,13 +26,18 @@ func TestVerifyModel(t *testing.T) {
 	if n.readVerified()["m1"] != Version {
 		t.Fatal("not marked verified")
 	}
-	// corrupt it; a verified model is not hashed again this version
+	// Damage that leaves size and time as they were: a verified model is not hashed again this version.
+	fi, _ := os.Stat(filepath.Join(dir, "a.gguf"))
 	os.WriteFile(filepath.Join(dir, "a.gguf"), []byte("model byteX"), 0o644)
+	os.Chtimes(filepath.Join(dir, "a.gguf"), fi.ModTime(), fi.ModTime())
 	if err := n.verifyModel("m1"); err != nil {
 		t.Fatal("re-hashed an already verified model")
 	}
-	// A new version (the record names another one): the file changed since its check, so it is hashed again.
-	os.WriteFile(n.verifiedPath(), []byte(`{"m1":"0.0.1"}`), 0o644)
+	if err := n.verifyAfterFailure("m1"); err != nil {
+		t.Fatal("re-hashed right after a check")
+	}
+	// The file changed since its check, so it is hashed again although this version did so before.
+	os.Chtimes(filepath.Join(dir, "a.gguf"), time.Now(), time.Now().Add(time.Second))
 	if err := n.verifyModel("m1"); err == nil {
 		t.Fatal("corruption not detected")
 	}

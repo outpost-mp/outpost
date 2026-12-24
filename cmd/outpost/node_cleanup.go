@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -54,13 +53,10 @@ func (n *Node) protectedModels() map[string]bool {
 	if d := n.sd.modelDir(); d != "" {
 		p[d] = true
 	}
-	if b, err := os.ReadFile(n.autoloadPath()); err == nil {
-		var ml ModelLoad
-		if json.Unmarshal(b, &ml) == nil && ml.Name != "" {
-			p[ml.Name] = true
-			if ml.Draft != "" {
-				p[ml.Draft] = true
-			}
+	if ml := n.savedAutoload(); ml != nil {
+		p[ml.Name] = true
+		if ml.Draft != "" {
+			p[ml.Draft] = true
 		}
 	}
 	n.mu.Lock()

@@ -16,7 +16,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -57,28 +56,14 @@ func (c *Controller) mem() *memoryStore {
 	p := filepath.Join(c.dataDir, "memory.json")
 	if !m.done || m.path != p { // tests use several data folders
 		m.path, m.list, m.done = p, nil, true
-		if b, err := os.ReadFile(p); err == nil {
-			if err := json.Unmarshal(b, &m.list); err != nil {
-				m.list = nil
-				keepDamaged("memory", p, b, err)
-			}
-		}
+		_ = c.loadList("memory", p, "", decodeInto(&m.list))
 	}
 	return m
 }
 
-// keepDamaged keeps a copy of a saved list that cannot be read as <file>.bad: the next save writes over the file.
-func keepDamaged(what, path string, b []byte, why error) {
-	if err := writeFileAtomic(path+".bad", b, 0o600); err != nil {
-		log.Printf("%s: %s cannot be read (%v), and no copy could be kept: %v", what, path, explainErr(why), explainErr(err))
-		return
-	}
-	log.Printf("%s: %s cannot be read (%v); a copy is kept as %s.bad", what, path, explainErr(why), filepath.Base(path))
-}
-
 func (m *memoryStore) saveLocked() error {
 	b, _ := json.MarshalIndent(m.list, "", "  ")
-	return writeFileAtomic(m.path, b, 0o600)
+	return writeFileAtomicTwice(m.path, b, 0o600)
 }
 
 func (m *memoryStore) all() []Memory {
