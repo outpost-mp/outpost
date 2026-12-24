@@ -109,7 +109,7 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 			if err != nil || total > maxAttachBytes {
 				return req, nil, fmt.Errorf("attachments are larger than %d MB", maxAttachBytes>>20)
 			}
-			files = append(files, attachedFile{Name: name, Data: data})
+			files = append(files, attachedFile{Name: tidyFileName(name), Data: data})
 		}
 	}
 	return req, files, nil
@@ -126,6 +126,10 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			}
 			docs[i] = chatDoc{info, text, nil}
 			continue
+		}
+		if text, enc, ok := decodeText(f.Data, ""); ok && enc != "" && !strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
+			f.Data = []byte(text) // kept as UTF-8, which is what the planner is shown
+			files[i].Data = f.Data
 		}
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".zip") && !looksLikeText(f.Data) {
 			return fmt.Errorf("%s is not a text file. Attach text files, documents (PDF, DOCX, XLSX, PPTX, ODT, ODP, RTF, EPUB) or a .zip; images go with the Image button", f.Name)
@@ -212,11 +216,13 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 	if err != nil {
 		return 0, errors.New("not a valid zip file: make the archive again and attach that")
 	}
+	readZipNames(zr)
 	if len(zr.File) > maxZipEntries {
 		return 0, fmt.Errorf("the archive has more than %d entries", maxZipEntries)
 	}
 	var entries []*zip.File
 	for _, f := range zr.File {
+		f.Name = tidyPath(f.Name)
 		name := strings.TrimPrefix(strings.ReplaceAll(f.Name, "\\", "/"), "./")
 		if f.FileInfo().IsDir() || f.Mode()&os.ModeSymlink != 0 || name == "" ||
 			strings.HasPrefix(name, "__MACOSX/") || path.Base(name) == ".DS_Store" || inGitDir(name) {

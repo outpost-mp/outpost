@@ -143,7 +143,7 @@ func (c *Controller) stashList() []*Stash {
 		out = append(out, s)
 	}
 	c.stash.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	sort.Slice(out, func(i, j int) bool { return foldText(out[i].Name) < foldText(out[j].Name) })
 	return out
 }
 
@@ -326,11 +326,8 @@ func textLike(name string, data []byte) bool {
 	if docKind(name) != "" {
 		return false
 	}
-	head := data[:min(len(data), 8192)]
-	for i := 0; i < 3 && len(head) > 0 && !utf8.Valid(head); i++ {
-		head = head[:len(head)-1] // the cut may fall inside a character
-	}
-	return utf8.Valid(head) && !strings.ContainsRune(string(head), 0)
+	_, _, ok := decodeText(data, "")
+	return ok
 }
 
 func cleanResourceName(name string) string {
@@ -344,10 +341,10 @@ func cleanResourceName(name string) string {
 	if name == "" || name == "." || name == "/" {
 		return "Pasted text.txt"
 	}
-	if r := []rune(name); len(r) > 120 {
-		name = string(r[:120])
+	if ext := path.Ext(name); utf8.RuneCountInString(name) > 120 && len(ext) <= 20 {
+		return tidyFileName(clipRunes(strings.TrimSuffix(name, ext), 120-utf8.RuneCountInString(ext)) + ext)
 	}
-	return name
+	return tidyFileName(clipRunes(name, 120))
 }
 
 // stashAddResource stores a file and queues it for indexing.
@@ -504,7 +501,11 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	var text string
 	warning := "" // set on the resource under the lock below: the page reads it while this runs
 	if r.Kind == "text" {
-		text = strings.TrimSpace(strings.ToValidUTF8(string(data), ""))
+		var enc string
+		if text, enc, _ = decodeText(data, ""); enc != "" {
+			warning = "This file is in an older encoding and was read as " + enc + ". If letters look wrong, save it as UTF-8 and add it again."
+		}
+		text = strings.TrimSpace(strings.ToValidUTF8(text, ""))
 		if len(text) > maxDocText {
 			text = strings.ToValidUTF8(text[:maxDocText], "") // not half a character
 			warning = "The file is longer than the text kept (400,000 characters); the rest was left out."

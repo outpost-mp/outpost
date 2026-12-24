@@ -278,11 +278,11 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 		} else if n.LendingTo != "" {
 			model = "lending memory to " + n.LendingTo
 		}
-		line := fmt.Sprintf("%-18s %-8s %-9s %-14s %-9s %-28s %s", cliClip(n.label(), 18), n.state(), cliClip(ver, 9),
+		line := fmt.Sprintf("%s %-8s %-9s %-14s %-9s %-28s %s", cliCol(n.label(), 18), n.state(), cliClip(ver, 9),
 			cliClip(plat, 14), ram, cliClip(gpu, 28), model)
 		if *wide {
-			line = fmt.Sprintf("%-18s %-8s %-9s %-14s %-9s %-28s %-32s  %-30s %s", cliClip(n.label(), 18), n.state(), cliClip(ver, 9),
-				cliClip(plat, 14), ram, cliClip(gpu, 28), cliClip(model, 32), n.ID, cpu)
+			line = fmt.Sprintf("%s %-8s %-9s %-14s %-9s %-28s %s  %-30s %s", cliCol(n.label(), 18), n.state(), cliClip(ver, 9),
+				cliClip(plat, 14), ram, cliClip(gpu, 28), cliCol(model, 32), n.ID, cpu)
 		}
 		fmt.Fprintln(out, line)
 	}

@@ -96,6 +96,16 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - The `/v1` API has had only a simple request against a real llama-server; no real editor plugin or coding tool
   has been tried with it. Streamed tool calls arrive whole at the end, not piece by piece.
 
+## Languages
+
+The interface is in English; what people type, upload and search can be in any language ([what was tried](roadmap/every-language.md)). Known gaps:
+
+- Searches compare words as they are written: endings and prefixes stay (Arabic *ال*, Russian or Hindi endings), so another form of a word is found only by meaning, with an embedding model for more than English such as Qwen3 Embedding.
+- The size of a prompt is estimated at three bytes a token. Some models take more tokens for some languages (Hebrew, Bengali, Burmese, Amharic and emoji with Llama 3; Arabic, Korean and Hindi with models of 2023). A chat then notices that the model refused the prompt and sends a shorter one, and says so; tasks, research reports and the API do not try again.
+- The encoding of a short text file that names none can be guessed wrong, above all Hungarian and Russian in capitals. Save it as UTF-8 if letters look wrong.
+- A PDF whose Hebrew or Arabic has vowel signs can show them one letter off.
+- On a Windows node, a command that prints in the old console encoding instead of UTF-8 shows wrong letters.
+
 ## Browsers
 
 The web UI is tested in Chromium, Firefox and WebKit (Safari's engine) by the browser scripts in `testing/e2e/`, with Playwright's own builds on Linux. Real Safari on a Mac or iPhone and Firefox on Windows or macOS have not been tried. Headless Firefox on a machine without a GPU library has no WebGL, so the 3D model page then offers the STL download instead of drawing the model. Names, keyboard use, contrast and announcements are checked by a script (`a11y.py`) in all three engines; no real screen reader (VoiceOver, NVDA) has been tried.

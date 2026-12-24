@@ -591,8 +591,8 @@ func (c *Controller) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 
 func chatTitle(text string) string {
 	t := strings.Join(strings.Fields(text), " ")
-	if len([]rune(t)) > 60 {
-		t = string([]rune(t)[:60]) + "…"
+	if short := clipRunes(t, 60); short != t {
+		t = short + "…"
 	}
 	return t
 }
@@ -1248,6 +1248,9 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	text := out.Text
 	if out.FinishReason == "length" {
 		text = cutOffText(text)
+	}
+	if out.shortened && note == "" {
+		note = historyShortNote
 	}
 	cut := out.FinishReason == "length" && strings.TrimSpace(out.Text) != ""
 	msg := ChatMsg{Role: "assistant", Text: text, Node: name, Model: out.Model, TPS: out.TokensPerSec, Note: note, Prompt: out.PromptTokens, Cached: out.CachedTokens, Cut: cut, Think: out.Reasoning, ThinkS: out.ThinkSecs, Reads: readsOf(pj, ct)}

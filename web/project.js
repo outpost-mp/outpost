@@ -46,13 +46,13 @@ function renderProjects() {
   if (page === 'project') { renderProjectPage(); return; }
   const all = projects || [];
   $('projects-filter').classList.toggle('hidden', all.length < PJ_FILTER_MIN);
-  const pq = pjListQ.trim().toLowerCase(), shownP = all.length < PJ_FILTER_MIN ? all : all.filter((p) => (!pq || p.name.toLowerCase().includes(pq)) && (pjListChip === 'all' || projectCounts(p.id)[pjListChip] > 0));
+  const pq = fold(pjListQ.trim()), shownP = all.length < PJ_FILTER_MIN ? all : all.filter((p) => (!pq || fold(p.name).includes(pq)) && (pjListChip === 'all' || projectCounts(p.id)[pjListChip] > 0));
   const cards = shownP.map((p) => {
     const c = projectCounts(p.id);
     const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
-    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
+    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name" dir="auto">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
       <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
       <span class="pj-card-pills">${pills}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
@@ -192,7 +192,7 @@ function pjEmptyHead() {
   if (!p) return '';
   const chips = PJ_STARTERS.map((s, i) => `<button type="button" class="pj-starter" data-starter="${i}"><span aria-hidden="true">${s.icon}</span> ${esc(s.label)}</button>`).join('');
   const who = me && me.name && me.name !== 'admin' ? `Hi ${esc(me.name)}, here` : 'Here';
-  return `<div class="pj-empty"><p class="pj-greet">${who} are a few ways to begin on ${esc(p.name)}.</p><div class="pj-starters">${chips}</div></div>`;
+  return `<div class="pj-empty"><p class="pj-greet">${who} are a few ways to begin on <bdi>${esc(cut(p.name, 60))}</bdi>.</p><div class="pj-starters">${chips}</div></div>`;
 }
 // The quiet row above the message box of the project chat once it has messages: shown while the box is empty and nothing is being answered.
 function pjStartersRow() {
@@ -422,7 +422,7 @@ function pjLinkRefs(html, known) {
   const tpl = document.createElement('template'); tpl.innerHTML = html;
   const walk = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
   const nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
-  const re = /([\w./-]{1,300}\.[A-Za-z0-9]{1,8})(?::(\d+)(?:-\d+)?)?/g;
+  const re = /([\p{L}\p{M}\p{N}_./-]{1,300}\.[A-Za-z0-9]{1,8})(?::(\d+)(?:-\d+)?)?/gu;
   nodes.forEach((n) => {
     if (n.parentElement && n.parentElement.closest('a, pre')) return;
     const s = n.nodeValue; let last = 0, frag = null, m;
@@ -498,7 +498,7 @@ function pjRow(t, f) {
   if (pr || thumb) extra += `<span class="pj-chips">${pr}</span>${thumb}`;
   const rb = canResolve(t) ? `<button class="pj-rb" data-act="proj-resolve" data-id="${esc(t.id)}" data-on="${t.resolved ? '' : '1'}" title="${t.resolved ? 'Reopen (move back to Idle)' : 'Mark resolved'}" aria-label="${t.resolved ? 'Reopen' : 'Mark resolved'}: ${esc(t.title)}">${t.resolved ? '↺' : '✓'}</button>` : '';
   return `<div class="pj-row g-${g}">${statusIcon(g === 'resolved' ? 'done' : taskIconKey(t))}
-    <a class="pj-row-main" href="#/tasks/${esc(t.id)}"><span class="pj-row-t">${esc(t.title)}</span><span class="pj-row-m ${tone === 'needs' ? 'needs' : tone === 'bad' && g !== 'resolved' ? 'bad' : ''}" title="${esc(sub)}">${esc(sub)}</span></a>
+    <a class="pj-row-main" href="#/tasks/${esc(t.id)}"><span class="pj-row-t" dir="auto">${esc(t.title)}</span><span class="pj-row-m ${tone === 'needs' ? 'needs' : tone === 'bad' && g !== 'resolved' ? 'bad' : ''}" title="${esc(sub)}">${esc(sub)}</span></a>
     <span class="pj-row-r">${pjUnread(t) ? '<i class="pj-dot" role="img" aria-label="Updated since you last looked" title="Updated since you last looked"></i>' : ''}${rb}<span>${ago(t.updated).replace(' ago', '')}</span></span>
     ${extra ? `<div class="pj-row-x">${extra}</div>` : ''}</div>`;
 }
@@ -509,7 +509,7 @@ function pjConvRow(c) {
   const active = main ? chatProject === pageArg && chatWant === c.id : paneChatSide === c.id;
   const sub = (main ? 'Project chat · ' : '') + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : c.waiting ? 'Waiting on you' : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
   return `<div class="pj-row pj-conv-row g-conv ${main ? 'pj-mainchat' : ''} ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}" ${main ? 'data-main="1"' : ''}>${c.waiting && !c.busy ? statusIcon('needs', 'Waiting on you') : statusIcon(c.busy ? 'chatbusy' : 'chat')}
-    <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1">${esc(c.title)}</span><span class="pj-row-m ${c.waiting && !c.busy ? 'needs' : ''}">${sub}</span></a>
+    <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1" dir="auto">${esc(c.title)}</span><span class="pj-row-m ${c.waiting && !c.busy ? 'needs' : ''}">${sub}</span></a>
     <span class="pj-row-r"><span>${ago(c.updated).replace(' ago', '')}</span><button class="pj-rb pj-conv-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></span></div>`;
 }
 function pjConvSection(p) {
@@ -533,7 +533,7 @@ function pjArtCard(a) {
   const fb = (a.kind === 'result' || a.kind === 'build') && a.task_id ? `data-act="proj-art-files" data-task="${esc(a.task_id)}"${a.kind === 'build' ? ` data-path="${esc(a.path || '')}"` : ''}`
     : a.kind === 'upload' || a.kind === 'folder' ? `data-act="proj-art-up" data-path="${esc(a.path || '')}"${a.kind === 'folder' ? ' data-dir="1"' : ''}` : '';
   return `<a class="pj-acard k-${esc(a.kind)}" href="${esc(a.url)}" ${ext2} ${fb} title="${esc(a.name)}${sub ? ' · ' + esc(sub) : ''}">
-    <span class="pj-apv k-${esc(a.kind)}">${pv}</span><span class="pj-acap"><span class="pj-aname">${esc(a.name)}</span>${a.time && +new Date(a.time) > 0 ? `<span class="pj-awhen">${esc(ago(a.time).replace(' ago', ''))}</span>` : ''}</span></a>`;
+    <span class="pj-apv k-${esc(a.kind)}">${pv}</span><span class="pj-acap"><span class="pj-aname" dir="auto">${esc(a.name)}</span>${a.time && +new Date(a.time) > 0 ? `<span class="pj-awhen">${esc(ago(a.time).replace(' ago', ''))}</span>` : ''}</span></a>`;
 }
 // Which Threads sections are folded, kept per browser (Resolved starts folded).
 const pjFolded = new Set((() => { try { const v = JSON.parse(localStorage.getItem('outpost.pjFolded') || 'null'); return Array.isArray(v) ? v : ['resolved']; } catch (e) { return ['resolved']; } })());
@@ -544,7 +544,7 @@ function pjFold(key) {
 // Search over the pane (titles, result notes, status words, conversation titles) and the full Resolved list.
 let pjQuery = '', pjView = '';
 const PJ_RES_PEEK = 5, PJ_RES_MAX = 150; // resolved rows shown in the group, and in the full list
-const pjTaskText = (t, f) => (t.title + ' ' + ((f && f.result) || '') + ' ' + statusWord(t)).toLowerCase();
+const pjTaskText = (t, f) => fold(t.title + ' ' + ((f && f.result) || '') + ' ' + statusWord(t));
 const PJ_ARTS_ROW = 12; // cards in the scrolling row before "View all"
 function renderPjPanel(p) {
   const list = projectTasks(p.id);
@@ -554,7 +554,7 @@ function renderPjPanel(p) {
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.updated) - new Date(x.updated)));
   const arts = (pjData && pjDataFor === p.id && pjData.artifacts) || [];
   const head = (key, name, n, extra = '') => `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="${key}" aria-expanded="${!pjFolded.has(key)}"><b>${name}</b><span class="pj-n">· ${n}</span><span class="pj-chev" aria-hidden="true">${pjFolded.has(key) ? '›' : '⌄'}</span></button>${extra}</div>`;
-  const q = pjQuery.trim().toLowerCase();
+  const q = fold(pjQuery.trim());
   const sec = (key, name, extra = '') => {
     let g = groups[key];
     if (q) g = g.filter((t) => pjTaskText(t, feed[t.id]).includes(q));
@@ -569,7 +569,7 @@ function renderPjPanel(p) {
     return `<section class="pj-sec resolved"><div class="pj-sec-h"><button class="small" data-act="proj-res-back">‹ Back</button><b>Resolved</b><span class="pj-n">· ${g.length}</span></div>${g.slice(0, PJ_RES_MAX).map((t) => pjRow(t, feed[t.id])).join('')}${g.length > PJ_RES_MAX ? `<p class="pj-none">Showing the newest ${PJ_RES_MAX}. Search above to find older ones.</p>` : ''}</section>`;
   }
   if (q) { // a search shows matches in every group, Resolved open, and the conversations that match
-    const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => c.title.toLowerCase().includes(q));
+    const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => fold(c.title).includes(q));
     const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Threads</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
     const body = cs + sec('waiting', 'Waiting on you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
@@ -738,8 +738,8 @@ function pjTree(files) {
   const count = (n) => n.files.length + Object.values(n.dirs).reduce((a, d) => a + count(d), 0);
   const rows = (n, base, depth) => Object.keys(n.dirs).sort().map((d) => {
     const path = base + d + '/', open = pjCtx.openDirs.has(path), kid = n.dirs[d];
-    return `<button class="pj-crow dir pj-d${Math.min(depth, 6)}" data-act="proj-ctx-dir" data-path="${esc(path)}" aria-expanded="${open}"><span class="pj-chev" aria-hidden="true">${open ? '⌄' : '›'}</span>${PJ_DIR_ICON}<span class="pj-cn">${esc(d)}</span><span class="pj-cm">${count(kid)}</span></button>${open ? rows(kid, path, depth + 1) : ''}`;
-  }).join('') + n.files.slice().sort((a, b) => a.path.localeCompare(b.path)).map((f) => `<button class="pj-crow pj-d${Math.min(depth, 6)}" data-act="proj-file" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="pj-chev"></span>${PJ_FILE_ICON}<span class="pj-cn">${esc(f.path.split('/').pop())}</span><span class="pj-cm">${bytes(f.bytes)}</span></button>`).join('');
+    return `<button class="pj-crow dir pj-d${Math.min(depth, 6)}" data-act="proj-ctx-dir" data-path="${esc(path)}" aria-expanded="${open}"><span class="pj-chev" aria-hidden="true">${open ? '⌄' : '›'}</span>${PJ_DIR_ICON}<span class="pj-cn" dir="auto">${esc(d)}</span><span class="pj-cm">${count(kid)}</span></button>${open ? rows(kid, path, depth + 1) : ''}`;
+  }).join('') + n.files.slice().sort((a, b) => a.path.localeCompare(b.path)).map((f) => `<button class="pj-crow pj-d${Math.min(depth, 6)}" data-act="proj-file" data-path="${esc(f.path)}" title="${esc(f.path)}"><span class="pj-chev"></span>${PJ_FILE_ICON}<span class="pj-cn" dir="auto">${esc(f.path.split('/').pop())}</span><span class="pj-cm">${bytes(f.bytes)}</span></button>`).join('');
   return rows(root, '', 0);
 }
 function renderPjContext(p) {
@@ -757,13 +757,13 @@ function renderPjContext(p) {
   const instrBody = instr
     ? `<button class="pj-crow" data-act="proj-ctx-instr"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn">Project instructions</span><span class="pj-cp">${esc(instr.replace(/\s+/g, ' ').slice(0, 160))}</span></button>`
     : '<p class="pj-cnote">No instructions yet. They are standing rules every task and the project chat follow, such as the language, test style or what never to touch. <button class="link-btn" data-act="proj-ctx-instr">Add instructions</button></p>';
-  const memBody = (pjCtx.mem === null ? '<p class="pj-cnote">Loading…</p>' : mem.map((m) => `<div class="pj-crow mem"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn wrap">${esc(m.text)}</span><span class="pj-cm">${esc(ago(m.created).replace(' ago', ''))}</span><button class="pj-rb" data-act="proj-ctx-forget" data-id="${esc(m.id)}" title="Forget" aria-label="Forget: ${esc(m.text)}">✕</button></div>`).join('')
+  const memBody = (pjCtx.mem === null ? '<p class="pj-cnote">Loading…</p>' : mem.map((m) => `<div class="pj-crow mem"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn wrap" dir="auto">${esc(m.text)}</span><span class="pj-cm">${esc(ago(m.created).replace(' ago', ''))}</span><button class="pj-rb" data-act="proj-ctx-forget" data-id="${esc(m.id)}" title="Forget" aria-label="Forget: ${esc(m.text)}">✕</button></div>`).join('')
     + `<p class="pj-cnote">${memOff ? '<b>Memory is off</b> in Settings, so none of this is used now. ' : ''}${mem.length ? '' : 'Nothing remembered for this project yet. '}The project chat and the planner of each task here start with these${shared ? `, plus ${shared} fact${shared === 1 ? '' : 's'} kept for everywhere` : ''}. <a href="#/settings">Settings → Memory</a></p>`);
   const filesBody = files.length ? `<div class="pj-tree">${pjTree(files)}</div>${total > files.length ? `<p class="pj-cnote">Showing ${files.length} of ${total} files. Download the .zip for all of them.</p>` : ''}`
     : '<p class="pj-cnote">No files yet. Tasks write the project\'s files here; each task starts from them.</p>';
   const resBody = (ov && ov.stash_id && !st ? '<p class="pj-cnote">Loading…</p>' : res.map((r) => {
     const stTxt = r.status === 'ready' ? `${r.passages} passage${r.passages === 1 ? '' : 's'}` : r.status === 'error' || r.error ? 'could not read' : r.total ? `indexing ${r.done || 0}/${r.total}` : esc(r.status || '');
-    return `<div class="pj-crow res"><span class="pj-chev"></span><span class="pj-kind">${esc((r.kind || 'text').toUpperCase().slice(0, 4))}</span><a class="pj-cn" href="#/stash/${esc(ov.stash_id)}" title="${esc(r.name)}${r.error ? ' · ' + esc(r.error) : ''}">${esc(r.name)}</a><span class="pj-cm ${r.error ? 'bad' : ''}">${stTxt}</span><button class="pj-rb" data-act="proj-ctx-unstash" data-id="${esc(r.id)}" title="Remove from searchable Artifacts" aria-label="Remove ${esc(r.name)} from searchable Artifacts">✕</button></div>`;
+    return `<div class="pj-crow res"><span class="pj-chev"></span><span class="pj-kind">${esc((r.kind || 'text').toUpperCase().slice(0, 4))}</span><a class="pj-cn" dir="auto" href="#/stash/${esc(ov.stash_id)}" title="${esc(r.name)}${r.error ? ' · ' + esc(r.error) : ''}">${esc(r.name)}</a><span class="pj-cm ${r.error ? 'bad' : ''}">${stTxt}</span><button class="pj-rb" data-act="proj-ctx-unstash" data-id="${esc(r.id)}" title="Remove from searchable Artifacts" aria-label="Remove ${esc(r.name)} from searchable Artifacts">✕</button></div>`;
   }).join(''))
     + `<p class="pj-cnote">${res.length ? '' : 'No searchable files yet. '}PDF, Word, Excel, OpenDocument, CSV or text. A task's planner on a node is given the passages that match its request; they are never sent to Claude or OpenRouter, and nodes never keep them.${ov && ov.stash_id ? ` <a href="#/stash/${esc(ov.stash_id)}">Open them as a folder</a>` : ''}</p>`;
   return `<div class="pj-ctx-top"><span class="muted">What this project's work reads from</span><span class="spacer"></span>
@@ -1134,7 +1134,7 @@ function renderSidePins() {
     const w = projectCounts(p.id).waiting;
     const cls = [page === 'project' && pageArg === p.id ? 'active' : '', ctxProjId === p.id ? 'menu-open' : ''].join(' ');
     return `<div class="side-pin ${cls}" data-proj="${esc(p.id)}"><a class="side-pin-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete">
-      <span class="side-pin-name">${esc(p.name)}</span>${w ? `<span class="side-pin-n" title="${w} waiting on you">${w}</span>` : ''}</a>
+      <span class="side-pin-name" dir="auto">${esc(p.name)}</span>${w ? `<span class="side-pin-n" title="${w} waiting on you">${w}</span>` : ''}</a>
       <button class="side-task-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join(''));
 }
@@ -1362,7 +1362,7 @@ function pjThreadCard() {
   const row = (t) => {
     const done = t.status === 'done', work = WORKING.includes(t.status);
     const mark = done ? '<span class="pj-ck done">✓</span>' : work ? statusIcon('work') : t.needs_you ? '<span class="pj-ck needs">!</span>' : '<span class="pj-ck">○</span>';
-    return `<a class="pj-step ${done ? 'done' : ''}" href="${pjTaskHref(t)}">${mark}<span class="pj-step-t">${esc(t.title)}</span><span class="pj-tmeta">${esc(pjTaskMeta(t))}</span></a>`;
+    return `<a class="pj-step ${done ? 'done' : ''}" href="${pjTaskHref(t)}">${mark}<span class="pj-step-t" dir="auto">${esc(t.title)}</span><span class="pj-tmeta">${esc(pjTaskMeta(t))}</span></a>`;
   };
   return `<div class="pj-stepcard">${list.map(row).join('')}</div>`;
 }

@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -46,9 +46,10 @@ func init() {
 	}
 }
 
-// tokenize lowercases s and splits it into words (letters and digits).
-func tokenize(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+// tokenize splits s into the words it is searched by (splitWords).
+func tokenize(s string) (out []string) {
+	splitWords(s, func(w textWord) { out = append(out, w.text) })
+	return out
 }
 
 // built says whether the word index has every passage.
@@ -192,24 +193,67 @@ func (ix *stashIndex) bm25(query string) (scores map[int]float64, terms map[int]
 	scores, terms = map[int]float64{}, map[int]int{}
 	n := float64(len(ix.ps))
 	seen := map[string]bool{}
-	for _, t := range tokenize(query) {
+	pieces := map[int]int{} // pieces of words (textWord) matched
+	splitWords(query, func(w textWord) {
+		t := w.text
 		if len(t) < 2 || stopWords[t] || seen[t] {
-			continue
+			return
 		}
 		seen[t] = true
 		pl := ix.post[t]
+		if len(pl) == 0 && w.piece {
+			pl = ix.holding(t)
+		}
 		if len(pl) == 0 {
-			continue
+			return
 		}
 		idf := math.Log(1 + (n-float64(len(pl))+0.5)/(float64(len(pl))+0.5))
 		for _, p := range pl {
 			tf := float64(p.tf)
 			dl := float64(ix.lens[p.doc])
 			scores[int(p.doc)] += idf * tf * (bm25K1 + 1) / (tf + bm25K1*(1-bm25B+bm25B*dl/math.Max(ix.avg, 1)))
-			terms[int(p.doc)]++
+			switch {
+			case !w.piece:
+				terms[int(p.doc)]++
+			case !tellsNothing(t):
+				pieces[int(p.doc)]++
+			}
 		}
+	})
+	for doc, n := range pieces { // a word of three or four characters makes two or three pieces
+		terms[doc] += n / 2
 	}
 	return
+}
+
+// holding finds the passages of the words that hold t, a word shorter than the pieces the index is made of, such as the
+// one character for "cat" in Chinese.
+func (ix *stashIndex) holding(t string) []posting {
+	if utf8.RuneCountInString(t) > 2 {
+		return nil
+	}
+	tf := map[int32]int{}
+	for w, pl := range ix.post {
+		if len(w) > len(t) && strings.HasPrefix(w, t) { // every place but the last of a run begins a piece
+			for _, p := range pl {
+				tf[p.doc] += int(p.tf)
+			}
+		}
+	}
+	for w, pl := range ix.post {
+		if len(w) > len(t) && strings.HasSuffix(w, t) {
+			for _, p := range pl {
+				if tf[p.doc] == 0 {
+					tf[p.doc] = int(p.tf)
+				}
+			}
+		}
+	}
+	out := make([]posting, 0, len(tf))
+	for doc, n := range tf {
+		out = append(out, posting{doc, uint16(min(n, 65535))})
+	}
+	return out
 }
 
 // StashHit is one passage found by a search.

@@ -642,7 +642,8 @@ func (c *Controller) handleChatRunFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.URL.Query().Get("download") != "" || ctype == "application/octet-stream" {
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", strings.SplitN(name, "-", 2)[len(strings.SplitN(name, "-", 2))-1]))
+		_, own, _ := strings.Cut(name, "-")
+		setDownload(w, firstNonEmpty(own, name))
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

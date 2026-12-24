@@ -153,7 +153,9 @@ func (c *Controller) withSummary(ctx context.Context, chatID, node string, hist 
 			{Role: "system", Content: summarySystem},
 			{Role: "user", Content: summaryRequest(prev, add, (c.nodeCtx(node)-summaryMaxTokens)*3-len(summarySystem))},
 		}, Params: InferenceParams{MaxTokens: summaryMaxTokens, NoThink: true}}
-		out, err := c.runInferenceJob(sctx, node, spec, "Chat: summary", 2*time.Minute)
+		out, err := fitWhenFull(spec, func(spec InferenceSpec) (*InferenceOutput, error) {
+			return c.runInferenceJob(sctx, node, spec, "Chat: summary", 2*time.Minute)
+		})
 		if err != nil || out == nil || strings.TrimSpace(out.Text) == "" || ctx.Err() != nil {
 			return hist, lost
 		}

@@ -306,7 +306,7 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 				behind++
 			}
 		}
-		fmt.Fprintf(out, "%-18s %-8s %-10s %s\n", cliClip(n.label(), 18), n.state(), cliClip(ver, 10), avail)
+		fmt.Fprintf(out, "%s %-8s %-10s %s\n", cliCol(n.label(), 18), n.state(), cliClip(ver, 10), avail)
 	}
 	if behind > 0 {
 		fmt.Fprintf(out, "\n%d node(s) can be updated: Nodes page, update bar\n", behind)

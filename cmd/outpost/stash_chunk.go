@@ -114,7 +114,8 @@ func splitPieces(text string, size int) []string {
 
 var paragraphBreak = regexp.MustCompile(`\n\s*\n`)
 
-var sentenceEnd = regexp.MustCompile(`[.!?。]["')\]]?\s+`)
+// sentenceEnd matches the end of a sentence. Chinese and Japanese put no space after it.
+var sentenceEnd = regexp.MustCompile(`[.!?؟۔।။።]["')\]»”]?\s+|[。！？][」』）”]?\s*`)
 
 // splitLong cuts one long paragraph, preferring lines, then sentences, then words.
 func splitLong(p string, size int) []string {

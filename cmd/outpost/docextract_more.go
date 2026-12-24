@@ -21,7 +21,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"golang.org/x/text/encoding"
 )
 
 const (
@@ -374,6 +375,7 @@ func rtfText(data []byte) (string, error) {
 	type state struct {
 		skip bool
 		uc   int // characters that stand in for each \u character
+		font int // its code page is in fonts
 	}
 	st := state{uc: 1}
 	var stack []state
@@ -381,7 +383,35 @@ func rtfText(data []byte) (string, error) {
 	var b strings.Builder
 	pendingSkip := 0 // fallback characters still to drop after a \u
 	var high rune    // first half of a surrogate pair
+	// Letters outside ASCII can come as bytes in the code page of their font, two for one letter in Chinese or Japanese.
+	// They are collected in old and turned into text once something else follows.
+	var old []byte
+	page, fontAt := encNames["cp1252"], 0
+	fonts := map[int]encoding.Encoding{}
+	endOld := func() {
+		if len(old) == 0 {
+			return
+		}
+		e := page
+		if f := fonts[st.font]; f != nil {
+			e = f
+		}
+		text, _ := e.NewDecoder().Bytes(old)
+		b.Write(text)
+		old = old[:0]
+	}
+	putByte := func(c byte) {
+		if c < 0x80 {
+			endOld()
+		}
+		if pendingSkip > 0 {
+			pendingSkip--
+		} else if !st.skip {
+			old = append(old, c)
+		}
+	}
 	put := func(r rune) {
+		endOld()
 		if pendingSkip > 0 {
 			pendingSkip--
 			return
@@ -391,6 +421,7 @@ func rtfText(data []byte) (string, error) {
 		}
 	}
 	putText := func(s string) {
+		endOld()
 		if !st.skip {
 			b.WriteString(s)
 		}
@@ -401,6 +432,7 @@ func rtfText(data []byte) (string, error) {
 		c := data[i]
 		switch c {
 		case '{':
+			endOld()
 			if len(stack) >= maxRTFDepth {
 				overflow++
 			} else {
@@ -409,6 +441,7 @@ func rtfText(data []byte) (string, error) {
 			pendingSkip = 0
 			i++
 		case '}':
+			endOld()
 			if overflow > 0 {
 				overflow--
 			} else if len(stack) > 0 {
@@ -471,6 +504,17 @@ func rtfText(data []byte) (string, error) {
 					putText("“")
 				case word == "rdblquote":
 					putText("”")
+				case word == "ansicpg" && hasParam:
+					if e := encNames["cp"+strconv.Itoa(param)]; e != nil {
+						page = e
+					}
+				case word == "f" && hasParam:
+					endOld()
+					st.font, fontAt = param, param
+				case word == "fcharset" && hasParam:
+					if e := encNames[rtfCharsets[param]]; e != nil && len(fonts) < 4096 {
+						fonts[fontAt] = e
+					}
 				case word == "uc" && hasParam:
 					st.uc = max(0, min(param, 8))
 				case word == "u" && hasParam:
@@ -498,7 +542,7 @@ func rtfText(data []byte) (string, error) {
 			case c2 == '\'':
 				if i+2 < len(data) {
 					if v, err := strconv.ParseUint(string(data[i+1:i+3]), 16, 8); err == nil {
-						put(cp1252Rune(byte(v)))
+						putByte(byte(v))
 					}
 				}
 				i += 3
@@ -524,13 +568,18 @@ func rtfText(data []byte) (string, error) {
 			if c == '\t' {
 				putText("\t")
 			} else {
-				put(cp1252Rune(c))
+				putByte(c)
 			}
 			i++
 		}
 	}
+	endOld()
 	return b.String(), nil
 }
+
+// rtfCharsets are the code pages of the numbers an RTF font table gives (\fcharset); others use the document's.
+var rtfCharsets = map[int]string{128: "cp932", 129: "cp949", 134: "cp936", 136: "cp950", 161: "cp1253", 162: "cp1254",
+	163: "cp1258", 177: "cp1255", 178: "cp1256", 186: "cp1257", 204: "cp1251", 222: "cp874", 238: "cp1250"}
 
 func utf16Pair(hi, lo rune) rune {
 	return (hi-0xD800)<<10 + (lo - 0xDC00) + 0x10000
@@ -575,6 +624,7 @@ func zipText(data []byte) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
+	readZipNames(zr)
 	return archiveText("zip", func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool) {
 		for _, f := range zr.File {
 			if f.FileInfo().IsDir() || f.Mode()&0o170000 == 0o120000 { // folders and symlinks are not files
@@ -622,11 +672,14 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 				skipped = append(skipped, name+" (could not be unpacked)")
 				return true
 			}
-			if !utf8.Valid(body) && whole {
-				skipped = append(skipped, name+" (not UTF-8 text)")
+			if !whole { // it can end in the middle of a character
+				body = body[:len(body)-halfRune(body)]
+			}
+			text, _, ok := decodeText(body, "")
+			if !ok {
+				skipped = append(skipped, name+" (not a text file)")
 				return true
 			}
-			text := strings.ToValidUTF8(string(body), "")
 			if !whole {
 				text += "\n…(cut: the file is longer)"
 			}

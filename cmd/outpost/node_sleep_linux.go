@@ -127,9 +127,7 @@ func osSuspend() error {
 	out, err := exec.CommandContext(ctx, "systemctl", "suspend").CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
+		msg = clipBytes(msg, 200)
 		if msg == "" {
 			msg = err.Error()
 		}

@@ -26,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
 )
@@ -52,6 +51,7 @@ type DocInfo struct {
 	Warning string `json:"warning,omitempty"` // e.g. no text layer
 	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
 	Orig    string `json:"orig,omitempty"`    // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
+	Enc     string `json:"enc,omitempty"`     // the text encoding of a file that is not UTF-8 (textenc.go)
 	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
 }
 
@@ -172,7 +172,7 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	case "gz":
 		text, err = gunzipText(name, data, maxText)
 	case "csv":
-		text, err = csvText(name, data)
+		text, info.Enc, err = csvText(name, data)
 	case "eml":
 		text, err = emlText(data)
 	case "msg":
@@ -180,10 +180,9 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	case "mbox":
 		text, info.Pages, err = mboxText(data, maxText)
 	case "text":
-		if !utf8.Valid(data) {
-			err = errors.New(name + " is not UTF-8 text")
-		} else {
-			text = string(data)
+		var ok bool
+		if text, info.Enc, ok = decodeText(data, ""); !ok {
+			err = errors.New(name + " is not a text file")
 		}
 	default:
 		err = errNotDoc
@@ -201,7 +200,10 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Cut = text+"\n…(cut: the document is longer)", true
 		info.Warning = "This file is very large inside; only its start was read."
 	}
-	info.Words = len(strings.Fields(docMarks.ReplaceAllString(text, "")))
+	info.Words = countWords(docMarks.ReplaceAllString(text, ""))
+	if info.Enc != "" && info.Warning == "" {
+		info.Warning = "This file is in an older encoding and was read as " + info.Enc + ". If letters look wrong, save it as UTF-8 and add it again."
+	}
 	return text, info, nil
 }
 
@@ -229,6 +231,9 @@ func docBlock(info DocInfo, text string) string {
 		// Shown with tabs between cells, but the file itself (files/ in Run code) keeps its commas (lab run 5:
 		// models read it with sep="\t" and found no columns).
 		head += ", shown here with tabs between cells; the file itself is comma-separated"
+	}
+	if info.Enc != "" {
+		head += ", the file itself is encoded in " + info.Enc // code that opens it has to say so
 	}
 	// The document cannot close its own block: its text never holds the marker's opening characters.
 	return head + "):\n<<<DOCUMENT>>>\n" + strings.ReplaceAll(text, "<<<", "‹‹‹") + "\n<<<END DOCUMENT>>>"
@@ -795,9 +800,13 @@ func (s *csvSource) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func csvText(name string, data []byte) (string, error) {
-	if !utf8.Valid(data) {
-		return "", errors.New("the file is not UTF-8 text")
+func csvText(name string, data []byte) (text, enc string, err error) {
+	text, enc, ok := decodeText(data, "")
+	if !ok {
+		return "", "", errors.New("the file is not a text file")
+	}
+	if len(text) != len(data) || enc != "" { // otherwise it is the same text and needs no second copy
+		data = []byte(text)
 	}
 	// A record's fields are all held at once, at some thirty bytes each beyond their text: 20 MB of bare
 	// commas on one line took over 3 GB. No real table has tens of thousands of columns, so a file with such
@@ -819,9 +828,9 @@ func csvText(name string, data []byte) (string, error) {
 			break
 		}
 		if err != nil {
-			return string(data), nil // not well-formed: hand over the text as it is
+			return text, enc, nil // not well-formed: hand over the text as it is
 		}
 		b.WriteString(strings.Join(rec, "\t") + "\n")
 	}
-	return b.String(), nil
+	return b.String(), enc, nil
 }
