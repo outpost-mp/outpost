@@ -743,7 +743,7 @@ func TestNodesThatKeepTheirModelForATask(t *testing.T) {
 		n.Hello = &Hello{OS: "linux", Arch: "amd64"}
 	}
 	c.nodes["label"].Labels = nil
-	c.lastHB["paused"].Paused, c.lastHB["vllm"].Engine = true, "vllm"
+	c.peekLiveLocked("paused").hb.Paused, c.peekLiveLocked("vllm").hb.Engine = true, "vllm"
 	c.nodes["pool"].Pool = []string{"helper"}
 	c.pipelines["setup"] = &pipeline{}
 	r.task.NodeLabel = "gpu"

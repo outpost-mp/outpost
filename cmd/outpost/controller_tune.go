@@ -29,7 +29,7 @@ type tuneRun struct {
 // tuneBlockedLocked says why a node cannot be tuned now ("" if it can).
 func (c *Controller) tuneBlockedLocked(id, model string) string {
 	n := c.nodes[id]
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch {
 	case n == nil:
 		return gone("node")

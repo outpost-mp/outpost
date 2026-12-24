@@ -140,7 +140,7 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 		if c.conns[id] == nil || (label != "" && !hasLabel(n.Labels, label)) {
 			continue
 		}
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		pc := pickCand{Node: id, OptIn: n.taskModelsOn(), Busy: c.pipelines[id] != nil || len(n.Pool) > 0 || helpers[id]}
 		if hb != nil && (hb.Paused || hb.Engine != "") {
 			pc.Busy = true // an attached server's model cannot be swapped, and a vLLM model is loaded by hand
@@ -298,7 +298,7 @@ func (c *Controller) restoreTaskModels(t *Task) {
 			continue
 		}
 		c.mu.Lock()
-		hb := c.lastHB[s.Node]
+		hb := c.peekLiveLocked(s.Node).hb
 		cur := ""
 		if hb != nil {
 			cur = hb.LoadedModel

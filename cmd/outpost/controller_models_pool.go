@@ -602,7 +602,7 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 	}
 	c.mu.Lock()
 	ep := ""
-	if hb := c.lastHB[h]; hb != nil {
+	if hb := c.peekLiveLocked(h).hb; hb != nil {
 		ep = hb.RPCEndpoint
 	}
 	c.mu.Unlock()
@@ -750,7 +750,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.conns[id] == nil {
 			continue
 		}
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		stale := !c.peekLiveLocked(id).poolStale.IsZero() && c.peekLiveLocked(id).poolStale.After(last[id])
 		if !stale && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") {
 			continue // running or starting

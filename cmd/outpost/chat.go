@@ -1207,7 +1207,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	var note string
 	c.mu.Lock()
 	loaded := ""
-	if hb := c.lastHB[node]; hb != nil {
+	if hb := c.peekLiveLocked(node).hb; hb != nil {
 		loaded = hb.LoadedModel
 	}
 	c.mu.Unlock()
@@ -1475,7 +1475,7 @@ func (c *Controller) chatNodeModel(id string) string {
 }
 
 func (c *Controller) chatNodeModelLocked(id string) string {
-	if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
+	if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" {
 		return hb.LoadedModel
 	}
 	return c.modelComingBackLocked(id, time.Now())
@@ -1506,7 +1506,7 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 	var ids []string
 	now := time.Now()
 	for id := range c.nodes {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		// A node that is restarting (asked from the Nodes page, or into an
 		// update) is away for a moment and loads its model again: wait for it
 		// too, so a one-node cluster does not answer "no node is online". Its

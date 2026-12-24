@@ -78,7 +78,7 @@ func isAppleSilicon(h *Hello) bool { return h != nil && h.OS == "darwin" && h.Ar
 // c.mu must be held.
 func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, ram int64) (uv, ur, otherV, otherR int64) {
 	uv, ur = n.usableMemory(vram, ram)
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if hb == nil || c.conns[id] == nil || hb.RPCEndpoint != "" {
 		return uv, ur, 0, 0
 	}
@@ -122,7 +122,7 @@ func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, r
 // free (zero when the node refuses instead). limited is false when the node has
 // no limit or has not reported its use yet. c.mu must be held.
 func (c *Controller) storageRoom(id string, n *NodeRec) (room, extra int64, limited bool) {
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	if n.StorageLimitGB <= 0 || hb == nil || hb.Storage == nil {
 		return 0, 0, false
 	}

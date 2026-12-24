@@ -345,7 +345,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 	localOnly := c.settings.LocalOnly // nothing can be downloaded again: only the controller's own copies count as a source
 	loaded := map[string]bool{}       // loaded or set to load somewhere: the controller's copy is kept too
 	for id, n := range c.nodes {
-		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
+		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" {
 			loaded[hb.LoadedModel] = true
 		}
 		if n.LoadPrefs != nil {
@@ -396,7 +396,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 			continue // its list may be stale, and it could not delete anything now
 		}
 		keep := map[string]bool{}
-		if hb := c.lastHB[id]; hb != nil {
+		if hb := c.peekLiveLocked(id).hb; hb != nil {
 			keep[hb.LoadedModel] = true
 		}
 		if n.LoadPrefs != nil {

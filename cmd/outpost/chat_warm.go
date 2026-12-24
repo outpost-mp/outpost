@@ -25,18 +25,18 @@ func (c *Controller) warmTarget(pref, last string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cold := func(id string) bool {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		return c.conns[id] != nil && hb != nil && hb.IdleUnloaded && !hb.GPUYielding && time.Since(c.peekLiveLocked(id).warmed) > warmCooldown
 	}
 	warm := func(id string, model string) bool {
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		return c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.IdleUnloaded && !hb.GPUYielding && (model == "" || hb.LoadedModel == model)
 	}
 	model := ""
 	if last != "" && slices.Contains(ids, last) && cold(last) {
 		// Its cached start of this chat is worth more than another warm node, unless a model was picked that it does not hold.
 		want, picked := strings.CutPrefix(pref, chatModelPref)
-		if pref == "" || pref == "auto" || picked && c.lastHB[last].LoadedModel == want {
+		if pref == "" || pref == "auto" || picked && c.peekLiveLocked(last).hb.LoadedModel == want {
 			return last
 		}
 	}
@@ -57,7 +57,7 @@ func (c *Controller) warmTarget(pref, last string) string {
 		}
 	}
 	for _, id := range ids {
-		if cold(id) && (model == "" || c.lastHB[id].LoadedModel == model) {
+		if cold(id) && (model == "" || c.peekLiveLocked(id).hb.LoadedModel == model) {
 			return id
 		}
 	}
@@ -104,7 +104,7 @@ func (c *Controller) handleChatWarm(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) hbOf(id string) *Heartbeat {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if hb := c.lastHB[id]; hb != nil {
+	if hb := c.peekLiveLocked(id).hb; hb != nil {
 		cp := *hb
 		return &cp
 	}

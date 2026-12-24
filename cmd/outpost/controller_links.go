@@ -50,7 +50,7 @@ type linkPair struct {
 // linkBlockedLocked says why a node cannot take part in a link test now ("" if it can).
 func (c *Controller) linkBlockedLocked(id string) string {
 	n := c.nodes[id]
-	hb := c.lastHB[id]
+	hb := c.peekLiveLocked(id).hb
 	switch {
 	case n == nil:
 		return "no longer in the cluster"

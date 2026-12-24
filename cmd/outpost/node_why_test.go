@@ -72,8 +72,8 @@ func TestPlannedDropIsCountedApart(t *testing.T) {
 
 func TestMarkDrop(t *testing.T) {
 	now := time.Now()
-	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-31 * time.Second)}},
-		lastHB: map[string]*Heartbeat{"n": {CPUPct: 50, recv: now.Add(-time.Hour)}}}
+	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}},
+		lives: map[string]*nodeLive{"n": {lastSeen: now.Add(-31 * time.Second), hb: &Heartbeat{CPUPct: 50, recv: now.Add(-time.Hour)}}}}
 	nc := &nodeConn{since: now.Add(-time.Minute)}
 	c.markDropLocked("n", nc, dropTimeout, now)
 	if nc.drop.text != "Connection lost: no heartbeat for 31s" || nc.drop.detail != "" { // the report is older than this connection
@@ -300,10 +300,11 @@ func TestReportedUptimesAreBounded(t *testing.T) {
 func TestMetricsForTrouble(t *testing.T) {
 	now := time.Now()
 	c := &Controller{
-		nodes:  map[string]*NodeRec{"a": {ID: "a", Name: "box", Hello: &Hello{AgentVersion: "1.2.3", OS: "linux", Arch: "arm64"}}, "b": {ID: "b", Name: "box"}, "g": {ID: "g", Name: "gone"}},
-		conns:  map[string]*nodeConn{"a": {}, "b": {}},
-		lives:  map[string]*nodeLive{"g": {lastSeen: time.Unix(1700000000, 0)}, "a": {clockSkew: 1500 * time.Millisecond, hasSkew: true}},
-		lastHB: map[string]*Heartbeat{"a": {RAMUsedBytes: 7987654321, SwapUsedBytes: 4096, recv: now, Storage: &StorageUse{DiskFree: 5, DiskTotal: 9}, LlamaError: "x"}, "b": {}},
+		nodes: map[string]*NodeRec{"a": {ID: "a", Name: "box", Hello: &Hello{AgentVersion: "1.2.3", OS: "linux", Arch: "arm64"}}, "b": {ID: "b", Name: "box"}, "g": {ID: "g", Name: "gone"}},
+		conns: map[string]*nodeConn{"a": {}, "b": {}},
+		lives: map[string]*nodeLive{"g": {lastSeen: time.Unix(1700000000, 0)},
+			"a": {clockSkew: 1500 * time.Millisecond, hasSkew: true, hb: &Heartbeat{RAMUsedBytes: 7987654321, SwapUsedBytes: 4096, recv: now, Storage: &StorageUse{DiskFree: 5, DiskTotal: 9}, LlamaError: "x"}},
+			"b": {hb: &Heartbeat{}}},
 	}
 	w := c.whyLocked("g")
 	w.drops[dropTimeout], w.oomTotal, w.crashTotal, w.loadFailures, w.calls, w.firstToken = 3, 1, 2, 4, 5, 2.5

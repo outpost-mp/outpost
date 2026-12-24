@@ -233,7 +233,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	c.nodes["n1"].AsleepSince = &asleep
 	c.liveLocked("n1").restarts = time.Now()
 	c.liveLocked("n1").cooldown = time.Now().Add(time.Hour)
-	c.lastHB["n1"] = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
+	c.liveLocked("n1").hb = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
 	c.liveLocked("n1").update = &UpdateStatus{Version: Version, State: "restarting"}
 	c.jobs = map[string]*JobRec{
 		"kept":   {ID: "kept", NodeID: "n1", Status: "running"},
@@ -256,7 +256,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if n.AsleepSince != nil || !c.peekLiveLocked("n1").restarts.IsZero() || !c.peekLiveLocked("n1").cooldown.IsZero() {
 		t.Error("still asleep, restarting or cooling down after it connected")
 	}
-	if hb := c.lastHB["n1"]; hb.InferenceRdy || hb.LoadedModel != "m" {
+	if hb := c.peekLiveLocked("n1").hb; hb.InferenceRdy || hb.LoadedModel != "m" {
 		t.Errorf("heartbeat from before it went away: %+v", hb)
 	}
 	if time.Since(c.peekLiveLocked("n1").lastSeen) > time.Minute || n.LastSeenAt == nil || !strings.HasPrefix(n.LastAddr, "127.0.0.1:") {
@@ -637,7 +637,7 @@ func TestStatusMessages(t *testing.T) {
 	}
 	c.liveLocked("n").lastSeen = time.Now().Add(-time.Hour)
 	raw("node.heartbeat", `{"cpu_pct":12}`, time.Now().Add(90*time.Second))
-	if hb := c.lastHB["n"]; hb == nil || hb.CPUPct != 12 || time.Since(hb.recv) > time.Minute {
+	if hb := c.peekLiveLocked("n").hb; hb == nil || hb.CPUPct != 12 || time.Since(hb.recv) > time.Minute {
 		t.Fatalf("%+v", hb)
 	}
 	if time.Since(c.peekLiveLocked("n").lastSeen) > time.Minute {
@@ -654,7 +654,7 @@ func TestStatusMessages(t *testing.T) {
 		t.Error("a heartbeat does not wake tasks waiting for a node")
 	}
 	raw("node.heartbeat", `[]`, time.Time{})
-	if c.lastHB["n"].CPUPct != 13 {
+	if c.peekLiveLocked("n").hb.CPUPct != 13 {
 		t.Error("an unreadable heartbeat replaced the last good one")
 	}
 

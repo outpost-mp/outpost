@@ -97,9 +97,9 @@ func TestSmallModelGetsNoOfferPrompt(t *testing.T) {
 		var mu sync.Mutex
 		fakeInferNode(t, c, "n", &specs, &mu)
 		c.mu.Lock()
-		hb := *c.lastHB["n"]
+		hb := *c.peekLiveLocked("n").hb
 		hb.LoadedModel = model
-		c.lastHB["n"] = &hb
+		c.liveLocked("n").hb = &hb
 		c.mu.Unlock()
 		id := newChatID(t, chatDo(chatMux(c), "POST", "/api/chats", `{"text":"List five fruits.","instructions":""}`))
 		waitChatIdle(t, c.getChat(id), 2)

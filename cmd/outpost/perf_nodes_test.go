@@ -60,7 +60,8 @@ func TestControllerUnderManyNodes(t *testing.T) {
 
 func perfController(t *testing.T) *Controller {
 	c := authTestController(t)
-	c.nodes, c.conns, c.lastHB = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]*Heartbeat{}
+	c.nodes, c.conns = map[string]*NodeRec{}, map[string]*nodeConn{}
+	setHB(c, nil)
 	clearLastSeen(c)
 	c.jobs = map[string]*JobRec{}
 	clearUpdates(c)

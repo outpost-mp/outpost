@@ -65,7 +65,7 @@ const maxPlannerCrashes = 2
 func (c *Controller) plannerMayReturn(node string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	hb := c.lastHB[node]
+	hb := c.peekLiveLocked(node).hb
 	return c.conns[node] == nil || hb == nil || hb.LoadedModel != "" || c.restartingLocked(node, time.Now())
 }
 

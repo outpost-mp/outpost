@@ -272,7 +272,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	c := poolTestController(t)
 	c.settings = defaultSettings()
 	clearOps(c)
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	c.nodes["h1"] = &NodeRec{ID: "h1", Hello: hello()}
@@ -305,7 +305,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	c.mu.Lock()
-	c.lastHB["h1"] = &Heartbeat{RPCEndpoint: "192.0.2.9:50052"}
+	c.liveLocked("h1").hb = &Heartbeat{RPCEndpoint: "192.0.2.9:50052"}
 	c.recordNodeOpLocked("h1", OpStatus{Op: "rpc", Target: "serve", State: "ready"})
 	c.mu.Unlock()
 	select {

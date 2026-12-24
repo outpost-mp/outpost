@@ -20,7 +20,7 @@ func retryRig(t *testing.T, first, second []string) (c *Controller, ch *Chat, r 
 	t.Helper()
 	c = chatController(t)
 	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "other-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}
-	c.lastHB["n2"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	for id, script := range map[string][]string{"n": first, "n2": second} {
 		execNodeRig(t, c, id, func(JobDispatch, ExecSpec) JobResult {
 			step := "nothing left to say"

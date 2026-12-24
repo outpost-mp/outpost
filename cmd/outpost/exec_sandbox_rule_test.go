@@ -18,7 +18,7 @@ func TestExecNodesPlainUserNeedsFileSandbox(t *testing.T) {
 		"off":  {ID: "off", ExecEnabled: true, Hello: linux, Sandbox: "off"},
 	}
 	c.conns = map[string]*nodeConn{"lin": {}, "win": {}, "open": {}, "off": {}}
-	c.lastHB = map[string]*Heartbeat{"lin": {}, "win": {}, "open": {}, "off": {}}
+	setHB(c, map[string]*Heartbeat{"lin": {}, "win": {}, "open": {}, "off": {}})
 	c.settings.Sandbox = "basic"
 	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser}}
 	admin := &Task{Owner: "u1"}

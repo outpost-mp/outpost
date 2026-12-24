@@ -9,7 +9,7 @@ import (
 func TestGGUFSamplerPrecedence(t *testing.T) {
 	f := func(x float64) *float64 { return &x }
 	k := 20
-	c := &Controller{models: map[string]*ModelRec{"m": {Name: "m", Shape: &ModelShape{Sampler: &gguf.Sampling{Temp: f(1.0), TopP: f(0.95), TopK: &k}}}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{models: map[string]*ModelRec{"m": {Name: "m", Shape: &ModelShape{Sampler: &gguf.Sampling{Temp: f(1.0), TopP: f(0.95), TopK: &k}}}}}
 	// the request's own value wins; the file fills the rest
 	spec := InferenceSpec{Model: "m", Params: InferenceParams{Temperature: f(0.3)}}
 	c.applyModelSampling("n", &spec)

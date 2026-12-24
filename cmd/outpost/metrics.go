@@ -71,7 +71,7 @@ func (c *Controller) renderMetrics() string {
 	names := map[string]int{}
 	for id, n := range c.nodes {
 		_, on := c.conns[id]
-		r := row{id: id, name: displayName(n), online: on, hb: c.lastHB[id]}
+		r := row{id: id, name: displayName(n), online: on, hb: c.peekLiveLocked(id).hb}
 		r.seen, _ = c.lastSeenOfLocked(id)
 		r.asleep = n.AsleepSince != nil
 		r.skew, r.hasSkew = c.peekLiveLocked(id).skew()

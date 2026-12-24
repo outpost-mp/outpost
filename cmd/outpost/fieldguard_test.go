@@ -69,7 +69,7 @@ var controllerFieldGuard = map[string]string{
 
 	// c.mu.
 	"catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
-	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "conns": gMu, "lastHB": gMu, "energy": gMu,
+	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "conns": gMu, "energy": gMu,
 	"tokens": gMu, "usedTok": gMu, "sessions": gMu, "sessMeta": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,

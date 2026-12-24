@@ -81,7 +81,7 @@ func TestRemovedNodeLeavesNothing(t *testing.T) {
 	c := g.c
 	l := g.connect("k1", helloNow())
 	l.say("node.heartbeat", Heartbeat{LoadedModel: "m"})
-	g.eventually("a heartbeat", func(c *Controller) bool { c.mu.Lock(); defer c.mu.Unlock(); return c.lastHB["n1"] != nil })
+	g.eventually("a heartbeat", func(c *Controller) bool { c.mu.Lock(); defer c.mu.Unlock(); return c.peekLiveLocked("n1").hb != nil })
 	r := httptest.NewRequest("DELETE", "/api/nodes/n1", nil)
 	r.SetPathValue("id", "n1")
 	c.handleNodeDelete(httptest.NewRecorder(), r)
@@ -92,7 +92,7 @@ func TestRemovedNodeLeavesNothing(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	c.mu.Lock()
-	_, hb := c.lastHB["n1"]
+	hb := c.peekLiveLocked("n1").hb != nil
 	seen := !c.peekLiveLocked("n1").lastSeen.IsZero()
 	hist := c.peekLiveLocked("n1").hist != nil
 	op := c.peekLiveLocked("n1").op != nil

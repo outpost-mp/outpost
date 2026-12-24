@@ -74,7 +74,7 @@ func TestTypedLoadAsksWhenItDownloadsOrReplaces(t *testing.T) {
 		t.Fatalf("no node: %q", out)
 	}
 	// Already on the disk and nothing loaded: the typed command is the OK, no card.
-	c.lastHB["n"].LoadedModel = ""
+	c.peekLiveLocked("n").hb.LoadedModel = ""
 	c.models["m"].Ctx = 4096
 	c.nodes["n"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 2e9}}
 	plan, why := c.planNamedLoad("n", &loadPick{name: "m", label: "Model M", bytes: 2e9})

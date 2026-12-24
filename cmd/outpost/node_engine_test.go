@@ -366,7 +366,7 @@ func TestEngineCommand(t *testing.T) {
 
 func TestControllerLeavesAttachedNodesAlone(t *testing.T) {
 	c := bestAllCtl()
-	c.lastHB["a"].LoadedModel, c.lastHB["a"].Engine = "org/big-model", "vLLM"
+	c.peekLiveLocked("a").hb.LoadedModel, c.peekLiveLocked("a").hb.Engine = "org/big-model", "vLLM"
 	c.mu.Lock()
 	rows := rowsByNode(c.bestAllPlanLocked())
 	c.mu.Unlock()
@@ -454,7 +454,7 @@ func TestAttachWaitsForARunningAnswerAndIgnoresGPUYield(t *testing.T) {
 
 func TestControllerKeepsTuningAndPoolsOffAttachedNodes(t *testing.T) {
 	c := bestAllCtl()
-	c.lastHB["a"].LoadedModel, c.lastHB["a"].Engine = "org/big-model", "vLLM"
+	c.peekLiveLocked("a").hb.LoadedModel, c.peekLiveLocked("a").hb.Engine = "org/big-model", "vLLM"
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if why := c.tuneBlockedLocked("a", "x"); !strings.Contains(why, "attached") {

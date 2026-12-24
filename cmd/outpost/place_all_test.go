@@ -21,12 +21,12 @@ func bestAllCtl() *Controller {
 		"man":  {OS: "linux", Arch: "amd64", MemBWGBs: 40, RAMBytes: 32 * gb, ModelsFreeBytes: 500 * gb},
 	})
 	c.catShapes = fakeCatalogShapes()
-	c.lastHB = map[string]*Heartbeat{}
+	setHB(c, map[string]*Heartbeat{})
 	for id := range c.nodes {
-		c.lastHB[id] = &Heartbeat{InferenceRdy: true}
+		c.liveLocked(id).hb = &Heartbeat{InferenceRdy: true}
 	}
 	c.conns["off"] = nil
-	c.lastHB["busy"].InferenceBusy = 1
+	c.peekLiveLocked("busy").hb.InferenceBusy = 1
 	c.nodes["man"].setModelControl("manual")
 	c.dataDir = ""
 	return c
@@ -78,7 +78,7 @@ func TestBestAllPreviewSkipsAndComplements(t *testing.T) {
 		}
 	}
 	// A node that already has its pick loaded is "same".
-	c.lastHB["tiny"].LoadedModel = "qwen2.5-coder-3b-q4km"
+	c.peekLiveLocked("tiny").hb.LoadedModel = "qwen2.5-coder-3b-q4km"
 	c.mu.Lock()
 	rows = rowsByNode(c.bestAllPlanLocked())
 	c.mu.Unlock()

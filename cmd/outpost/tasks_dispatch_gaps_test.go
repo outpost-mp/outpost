@@ -290,7 +290,7 @@ func TestATaskWithoutAPlanOrAModel(t *testing.T) {
 		r = newWorkRig(t, map[string]string{"n1": "m"}, plan.Subtasks...)
 		r.task.NodeLabel = label
 		if label == "" {
-			r.c.lastHB["n1"].LoadedModel, r.c.lastHB["n1"].InferenceRdy = "", false
+			r.c.peekLiveLocked("n1").hb.LoadedModel, r.c.peekLiveLocked("n1").hb.InferenceRdy = "", false
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		r.c.executeTask(ctx, r.task)

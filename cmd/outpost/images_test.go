@@ -137,7 +137,7 @@ func TestOpenRouterImagesAndVisionFlag(t *testing.T) {
 
 func TestLocalPlannerNeedsVisionModel(t *testing.T) {
 	c := &Controller{
-		lastHB: map[string]*Heartbeat{"text": {LoadedModel: "coder"}, "eyes": {LoadedModel: "qwen3.6"}, "none": {}},
+		lives: hbLives(map[string]*Heartbeat{"text": {LoadedModel: "coder"}, "eyes": {LoadedModel: "qwen3.6"}, "none": {}}),
 		models: map[string]*ModelRec{
 			"coder":   {HFFiles: []string{"coder-Q4_K_M.gguf"}},
 			"qwen3.6": {HFFiles: []string{"Qwen3.6-Q4_K_M.gguf", "mmproj-F16.gguf"}},

@@ -322,7 +322,7 @@ func TestResearchOfAChatIsShownAndCleared(t *testing.T) {
 func TestResearchOnASmallModel(t *testing.T) {
 	useSearchStubs(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, ddgPage) }))
 	r := newResearchRig(t, func(kind string) (*InferenceOutput, error) { return said("- fine") })
-	r.c.lastHB["n"].LoadedModel = "tiny-1b"
+	r.c.peekLiveLocked("n").hb.LoadedModel = "tiny-1b"
 	text, ws, err := r.c.researchLane(context.Background(), "n", 8192, "the whole question", "go release dates")
 	if err != nil || text != "- fine" || ws == nil || ws.searches != 1 {
 		t.Fatalf("%q %+v %v", text, ws, err)
@@ -364,7 +364,7 @@ func TestComparisonsHaveLimitsAndOwners(t *testing.T) {
 	g := newChatRig(t)
 	c := g.c
 	c.mu.Lock()
-	c.lastHB["m"] = &Heartbeat{LoadedModel: "other", InferenceRdy: true}
+	c.liveLocked("m").hb = &Heartbeat{LoadedModel: "other", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "big-ram"}
 	c.mu.Unlock()
 	hold := make(chan struct{})
@@ -448,7 +448,7 @@ func TestElectricityRecord(t *testing.T) {
 	c.dataDir = t.TempDir()
 	c.nodes = map[string]*NodeRec{"a": {ID: "a", Name: "Zed"}, "b": {ID: "b", Name: "Bo"}, "q": {ID: "q", Name: "Quiet"}, "p": {ID: "p", Name: "Alf"}, "off": {ID: "off", Name: "Off"}}
 	c.conns = map[string]*nodeConn{"a": {}, "q": {}, "p": {}}
-	c.lastHB = map[string]*Heartbeat{"a": {PowerW: 100}, "q": {}}
+	setHB(c, map[string]*Heartbeat{"a": {PowerW: 100}, "q": {}})
 	c.settings.PowerPriceKWh = 2
 	now := time.Now()
 	day := func(back int) string { return now.AddDate(0, 0, -back).Format("2006-01-02") }

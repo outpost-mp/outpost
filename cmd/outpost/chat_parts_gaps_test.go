@@ -515,7 +515,7 @@ func TestWhichNodeCanReadAPicture(t *testing.T) {
 		t.Fatal("the test's model reads no pictures")
 	}
 	c.conns["n"], c.conns["n2"] = &nodeConn{}, &nodeConn{}
-	c.lastHB["n2"].LoadedModel = "see"
+	c.peekLiveLocked("n2").hb.LoadedModel = "see"
 	for pref, want := range map[string]bool{"": true, "auto": true, "n": false, "n2": true, "model:see": true, "model:m": false, "model:gone": false} {
 		if c.anyVisionNode(pref) != want {
 			t.Errorf("%q: %v", pref, !want)
@@ -536,7 +536,7 @@ func TestPersonaLimits(t *testing.T) {
 // ---------- long and thinking answers ----------
 
 func TestSpeedAChatCountsOn(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"gen": {Bench: &NodeBench{GenTPS: 20, TokPerSec: 9}}, "old": {Bench: &NodeBench{TokPerSec: 9}}, "none": {}}, lastHB: map[string]*Heartbeat{}}
+	c := &Controller{nodes: map[string]*NodeRec{"gen": {Bench: &NodeBench{GenTPS: 20, TokPerSec: 9}}, "old": {Bench: &NodeBench{TokPerSec: 9}}, "none": {}}}
 	for id, want := range map[string]float64{"gen": 20, "old": 9, "none": 0, "gone": 0} {
 		if got := c.nodeSpeed(id); got != want {
 			t.Errorf("%s: %v", id, got)

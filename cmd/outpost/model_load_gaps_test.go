@@ -80,7 +80,7 @@ func playNode(t *testing.T, c *Controller, id string) *loadNode {
 	}
 	g.answer["rpc.start"] = func(json.RawMessage) {
 		c.mu.Lock()
-		c.lastHB[id] = &Heartbeat{RPCEndpoint: "192.0.2.1:50052"}
+		c.liveLocked(id).hb = &Heartbeat{RPCEndpoint: "192.0.2.1:50052"}
 		c.mu.Unlock()
 		g.report("rpc", "serve", "ready", "")
 	}

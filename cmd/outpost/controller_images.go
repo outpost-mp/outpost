@@ -521,7 +521,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			}
 		}
 		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
-		hb := c.lastHB[id]
+		hb := c.peekLiveLocked(id).hb
 		gn.Paused = hb != nil && hb.Paused
 		gn.Busy = c.gens.busy[id] || (hb != nil && hb.InferenceBusy != 0) || c.pipelines[id] != nil || lenders[id] != ""
 		switch {

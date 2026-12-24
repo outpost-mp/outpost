@@ -189,16 +189,16 @@ func TestTuneBlocked(t *testing.T) {
 	free := func() *Controller {
 		return &Controller{
 			conns: map[string]*nodeConn{"n": {}}, pipelines: map[string]*pipeline{},
-			nodes:  map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
-			lastHB: map[string]*Heartbeat{"n": {}},
+			nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
+			lives: hbLives(map[string]*Heartbeat{"n": {}}),
 		}
 	}
 	cases := map[string]func(c *Controller){
 		"offline":                 func(c *Controller) { delete(c.conns, "n") },
-		"paused":                  func(c *Controller) { c.lastHB["n"].Paused = true },
+		"paused":                  func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true },
 		"older Outpost":           func(c *Controller) { c.nodes["n"].Hello.Features = nil },
 		"already going":           func(c *Controller) { c.nodes["n"].Benching = true },
-		"busy":                    func(c *Controller) { c.lastHB["n"].InferenceBusy = 1 },
+		"busy":                    func(c *Controller) { c.peekLiveLocked("n").hb.InferenceBusy = 1 },
 		"busy (reserved)":         func(c *Controller) { c.liveLocked("n").reserved = 1 },
 		"pooled model":            func(c *Controller) { c.nodes["n"].Pool = []string{"x"} },
 		"not stored on this node": func(c *Controller) { c.nodes["n"].Hello.Models = nil },

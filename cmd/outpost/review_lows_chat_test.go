@@ -53,7 +53,7 @@ func TestStoppedRetryClaimsNoAnswer(t *testing.T) {
 	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 	silentNode(t, c, "n")
 	silentNode(t, c, "n2") // the second try waits here until Stop
-	c.lastHB["n2"], c.nodes["n2"] = c.lastHB["n"], &NodeRec{ID: "n2", Name: "n2"}
+	c.liveLocked("n2").hb, c.nodes["n2"] = c.peekLiveLocked("n").hb, &NodeRec{ID: "n2", Name: "n2"}
 	c.chats["c1"] = &Chat{ID: "c1"}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {

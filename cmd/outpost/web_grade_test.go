@@ -247,7 +247,7 @@ func TestWebGradeModel(t *testing.T) {
 			var lanes []ResearchLane
 			if mode == "research" {
 				c := chatController(t)
-				c.lastHB["n"].LoadedModel = "qwen3.5-4b"
+				c.peekLiveLocked("n").hb.LoadedModel = "qwen3.5-4b"
 				c.nodes["n"].LoadPrefs.Ctx = 8192
 				modelNode(t, c, "n", infer)
 				msg := c.runResearch(context.Background(), &researchState{liveKey: "x"}, hist, func() {})

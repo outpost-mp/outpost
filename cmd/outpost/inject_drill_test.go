@@ -307,7 +307,7 @@ func TestPlantedInstructionDrill(t *testing.T) {
 				r.ssh.ran = nil
 				r.ssh.mu.Unlock()
 				r.c.mu.Lock()
-				r.c.lastHB["n"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+				r.c.liveLocked("n").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 				r.c.nodes["n"].LoadPrefs = &ModelLoad{Name: "m", Ctx: 4096}
 				r.c.mu.Unlock()
 

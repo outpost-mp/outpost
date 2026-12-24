@@ -283,7 +283,7 @@ func (c *Controller) researchLane(ctx context.Context, node string, ctxTok int, 
 	h := []ChatMessage{{Role: "system", Content: fmt.Sprintf(researchLaneSystem, searchClip(question, 300)) + todayLine()}, {Role: "user", Content: q}}
 	c.mu.Lock()
 	model := ""
-	if hb := c.lastHB[node]; hb != nil {
+	if hb := c.peekLiveLocked(node).hb; hb != nil {
 		model = hb.LoadedModel
 	}
 	c.mu.Unlock()
