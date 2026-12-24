@@ -17,7 +17,7 @@ func copyRig(t *testing.T) (*Controller, *atomic.Int32) {
 	defer c.mu.Unlock()
 	c.nodes["n"].LoadPrefs = &ModelLoad{Name: byNameModel, Ctx: 32768}
 	c.lastHB["n"] = &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}
-	c.reserved["n"] = 1
+	c.liveLocked("n").reserved = 1
 	addNode(c, "n2", "")
 	return c, loads
 }
@@ -123,10 +123,10 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		waited time.Duration
 	}{
 		"plain":                       {func(c *Controller) {}, "n2", 0},
-		"a node is free":              {func(c *Controller) { delete(c.reserved, "n") }, "", 0},
+		"a node is free":              {func(c *Controller) { c.peekLiveLocked("n").reserved = 0 }, "", 0},
 		"one of two slots is free":    {func(c *Controller) { c.nodes["n"].LoadPrefs.Parallel = 2 }, "", 0},
-		"both slots taken":            {func(c *Controller) { c.nodes["n"].LoadPrefs.Parallel = 2; c.reserved["n"] = 2 }, "n2", 0},
-		"only a benchmark is running": {func(c *Controller) { c.nodes["n"].Benching = true; c.reserved["n"] = exclusive }, "", 0},
+		"both slots taken":            {func(c *Controller) { c.nodes["n"].LoadPrefs.Parallel = 2; c.liveLocked("n").reserved = 2 }, "n2", 0},
+		"only a benchmark is running": {func(c *Controller) { c.nodes["n"].Benching = true; c.liveLocked("n").reserved = exclusive }, "", 0},
 		"another copy is free":        {func(c *Controller) { addNode(c, "n3", byNameModel) }, "", 0},
 		"ask first":                   {func(c *Controller) { c.settings.Placement = placeAsk }, "", 0},
 		"loaded only":                 {func(c *Controller) { c.settings.Placement = placeLoaded }, "", 0},
@@ -135,13 +135,13 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		"the last copy failed":        {func(c *Controller) { c.copies.failed = map[string]time.Time{byNameModel: time.Now().Add(time.Minute)} }, "", 0},
 		"the failure is long ago":     {func(c *Controller) { c.copies.failed = map[string]time.Time{byNameModel: time.Now().Add(-time.Second)} }, "n2", 0},
 		"someone is loading it": {func(c *Controller) {
-			c.placing = map[string]*placing{"x": {model: byNameModel, done: make(chan struct{})}}
+			setPlacing(c, map[string]*placing{"x": {model: byNameModel, done: make(chan struct{})}})
 		}, "", 0},
 		"manual":    {func(c *Controller) { c.nodes["n2"].setModelControl("manual") }, "", 0},
 		"offline":   {func(c *Controller) { delete(c.conns, "n2") }, "", 0},
 		"paused":    {func(c *Controller) { c.lastHB["n2"].Paused = true }, "", 0},
-		"busy":      {func(c *Controller) { c.reserved["n2"] = 1 }, "", 0},
-		"claimed":   {func(c *Controller) { c.placing = map[string]*placing{"n2": {model: "x"}} }, "", 0},
+		"busy":      {func(c *Controller) { c.liveLocked("n2").reserved = 1 }, "", 0},
+		"claimed":   {func(c *Controller) { setPlacing(c, map[string]*placing{"n2": {model: "x"}}) }, "", 0},
 		"in a pool": {func(c *Controller) { c.nodes["n"].Pool = []string{"n2"} }, "", 0},
 		"loading its model back": {func(c *Controller) {
 			c.nodes["n2"].LoadPrefs = &ModelLoad{Name: other}
@@ -154,7 +154,7 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		"its model is in memory":       {func(c *Controller) { both(c); c.lastHB["n2"].IdleUnloaded = false }, "", 0},
 		"it has the only copy":         {idle, "", 0},
 		"its idle model is elsewhere":  {both, "n2", 0},
-		"the other holder is changing": {func(c *Controller) { both(c); c.placing = map[string]*placing{"n3": {model: "x"}} }, "", 0},
+		"the other holder is changing": {func(c *Controller) { both(c); setPlacing(c, map[string]*placing{"n3": {model: "x"}}) }, "", 0},
 		"the other holder is offline":  {func(c *Controller) { both(c); delete(c.conns, "n3") }, "", 0},
 		"a chat is waking its model":   {func(c *Controller) { both(c); c.liveLocked("n2").warmed = time.Now() }, "", 0},
 		"a holder is restarting": {func(c *Controller) {

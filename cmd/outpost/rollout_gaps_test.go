@@ -49,9 +49,6 @@ func answeringNode(t *testing.T, c *Controller, id string, answer func(JobDispat
 	}
 	t.Cleanup(func() { conn.CloseNow() })
 	c.mu.Lock()
-	if c.lastSeen == nil {
-		c.lastSeen = map[string]time.Time{}
-	}
 	c.conns[id] = &nodeConn{conn: conn, addr: "192.0.2.10:5000"}
 	c.mu.Unlock()
 }

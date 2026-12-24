@@ -113,8 +113,8 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 
 func chatController(t *testing.T) *Controller {
 	c := &Controller{dataDir: t.TempDir(),
-		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}, lastSeen: map[string]time.Time{},
-		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, reserved: map[string]int{}, pipelines: map[string]*pipeline{},
+		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}},
+		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, pipelines: map[string]*pipeline{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
 		chats: map[string]*Chat{}, models: map[string]*ModelRec{}}
 	c.settings.MemorySuggestOff = true    // tests that count calls; memory_test.go turns it on
@@ -159,7 +159,7 @@ func TestChatConversation(t *testing.T) {
 	if ch.Messages[1].Text != "echo: hello there" || ch.Messages[1].Node != "gpu-box" || ch.Messages[1].TPS != 12 || ch.Title != "hello there" {
 		t.Fatalf("answer %+v", ch.Messages)
 	}
-	if c.reserved["n"] != 0 {
+	if c.peekLiveLocked("n").reserved != 0 {
 		t.Fatal("node slot not released")
 	}
 	if rec := do("POST", "/api/chats/"+created.ID+"/messages", `{"text":"and again"}`); rec.Code != 200 {

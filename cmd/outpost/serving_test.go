@@ -63,7 +63,7 @@ func TestCheckServing(t *testing.T) {
 
 func TestParallelSlotsReserve(t *testing.T) {
 	c := &Controller{nodes: map[string]*NodeRec{"n": {ID: "n", LoadPrefs: &ModelLoad{Name: "m", Parallel: 3}}},
-		lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m"}}, reserved: map[string]int{}}
+		lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m"}}}
 	for i := 0; i < 3; i++ {
 		if !c.tryReserve("n") {
 			t.Fatalf("slot %d refused", i+1)
@@ -84,12 +84,12 @@ func TestParallelSlotsReserve(t *testing.T) {
 	c.releaseNode("n")
 	c.releaseNode("n")
 	c.releaseNode("n")
-	if c.reserved["n"] != 0 {
-		t.Fatalf("reserved %d", c.reserved["n"])
+	if c.peekLiveLocked("n").reserved != 0 {
+		t.Fatalf("reserved %d", c.peekLiveLocked("n").reserved)
 	}
 	// Benchmarks need the whole node.
 	c.lastHB["n"].LoadedModel = "m"
-	c.reserved["n"] = 1
+	c.liveLocked("n").reserved = 1
 	if c.benchBlockedLocked("n") == "" {
 		t.Fatal("benchmark allowed on a node with a running call")
 	}

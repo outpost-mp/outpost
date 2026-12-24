@@ -68,9 +68,6 @@ func newTalkingNode(t *testing.T, c *Controller, id string, on func(Envelope) (k
 	t.Cleanup(func() { conn.CloseNow() })
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.lastSeen == nil {
-		c.lastSeen = map[string]time.Time{}
-	}
 	c.conns[id] = &nodeConn{conn: conn, addr: "192.0.2.7:51000"}
 	return n
 }

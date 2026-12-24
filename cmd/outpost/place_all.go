@@ -68,7 +68,7 @@ func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string
 		return "outside its working hours"
 	case c.pipelines[id] != nil:
 		return "already setting up a model"
-	case c.reserved[id] > 0 || hb.InferenceBusy != 0:
+	case c.peekLiveLocked(id).reserved > 0 || hb.InferenceBusy != 0:
 		return "busy with a job"
 	}
 	return ""

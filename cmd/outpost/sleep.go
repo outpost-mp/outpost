@@ -78,7 +78,7 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 		return "the node has not reported a network card to wake it by"
 	case c.runningLocked(id) > 0:
 		return "a job is running on it"
-	case c.reserved[id] > 0:
+	case c.peekLiveLocked(id).reserved > 0:
 		return "a call is holding it"
 	case n.Benching:
 		return "a speed test is running"
@@ -112,7 +112,8 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 			return "an operation is in progress on it (" + op.Op + ")"
 		}
 	}
-	for _, sources := range c.peerCopies { // set by copyFromPeers for as long as the copy runs
+	for _, lv := range c.lives {
+		sources := lv.peerCopies // set by copyFromPeers for as long as the copy runs
 		for _, src := range sources {
 			if src == id {
 				return "another node is copying a model from this node"

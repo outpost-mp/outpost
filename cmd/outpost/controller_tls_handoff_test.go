@@ -291,7 +291,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 func TestReconnectedNodeIsToldTheNewPin(t *testing.T) {
 	quickRepin(t)
 	c, _, _ := tlsTestController(t)
-	c.lastSeen = map[string]time.Time{}
+	clearLastSeen(c)
 	next := newTestCert(t)
 	swapTo(t, c, next)
 	if v := c.tlsView()["needs_repin"].([]string); len(v) != 1 {
@@ -328,7 +328,7 @@ func TestReconnectedNodeIsToldTheNewPin(t *testing.T) {
 func TestSwapTellsConnectedNodesAfterSwitching(t *testing.T) {
 	quickRepin(t)
 	c, _, _ := tlsTestController(t)
-	c.lastSeen = map[string]time.Time{}
+	clearLastSeen(c)
 	c.nodes["n2"] = &NodeRec{ID: "n2"}
 	pins := make(chan string, 4)
 	c.conns["n1"] = repinTestNode(t, c, "n1", pins)

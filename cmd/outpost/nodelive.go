@@ -16,6 +16,7 @@ type nodeLive struct {
 	updateTold time.Time // when its last failed update was notified (updateNoteDueLocked)
 	poolStale  time.Time // a pooled main node: when it or a helper reconnected (controller_models_pool.go)
 	peerBad    time.Time // skipped as a source of model files until then: it served data that failed its hash
+	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
 	decideRan  time.Time // its last answer from the decision model (decide.go)
 
 	update  *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)
@@ -25,6 +26,10 @@ type nodeLive struct {
 	hist    *nodeHist           // its charts: the last hour, and seven days of 5 minute points saved in nodehist.json
 	why     *nodeWhy            // its drops, crashes and job results (node_why.go)
 	mail    *mailBox            // which of its reports have arrived (link.go)
+
+	reserved   int      // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
+	peerCopies []string // while it copies a model from other nodes: those nodes (sleep.go)
+	placing    *placing // an automatic load under way on it (chat_switch.go)
 
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come
@@ -52,6 +57,16 @@ func (c *Controller) opsViewLocked() map[string]*nodeOpView {
 		}
 	}
 	return out
+}
+
+// placingAnyLocked says whether an automatic load is under way on any node. c.mu must be held.
+func (c *Controller) placingAnyLocked() bool {
+	for _, lv := range c.lives {
+		if lv.placing != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // liveLocked returns the node's record to write to, making it when there is none. c.mu must be held.
