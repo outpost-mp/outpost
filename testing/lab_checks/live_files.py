@@ -156,7 +156,7 @@ def edit_xlsx(x):
                      "Write the new workbook to out/budget.xlsx.", [doc("budget.xlsx", d)])
     _, data = pick(files, ".xlsx")
     t = zip_text(data, "xl/")
-    assert has(t, "rent", "internet", "total"), f"the new workbook lacks the rows: {t[:300]!r}"
+    assert has(t, "rent", "power", "internet", "total"), f"the new workbook lacks the rows: {t[:300]!r}"
     # The total may be the number or a formula over the three costs (openpyxl saves formulas without a result).
     formula = re.search(r"SUM\(\s*\$?B\$?[12]\s*:\s*\$?B\$?4\s*\)|B2\s*\+\s*B3\s*\+\s*B4", t, re.I)
     assert "1410" in t or formula, f"the new workbook lacks the total 1410 (as a number or a SUM of the costs): {t[:300]!r}"

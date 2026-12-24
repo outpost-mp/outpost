@@ -28,9 +28,11 @@ func TestRefusedLoadLeavesNothingOpen(t *testing.T) {
 	if err := l.start(rt, ModelLoad{Name: "m", RPC: []string{"192.0.2.1:50052"}}, "/nonexistent.gguf", 0, 0); err == nil || !strings.Contains(err.Error(), "without TLS") {
 		t.Errorf("plain pooling: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if n := runtime.NumGoroutine(); n > before+2 {
-		t.Errorf("%d goroutines before, %d after", before, n)
+	for end := time.Now().Add(10 * time.Second); runtime.NumGoroutine() > before+2; time.Sleep(10 * time.Millisecond) { // what earlier tests left running is counted too, and ends by itself; a leak stays
+		if time.Now().After(end) {
+			buf := make([]byte, 1<<16)
+			t.Fatalf("%d goroutines before, %d after:\n%s", before, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
+		}
 	}
 }
 
