@@ -73,6 +73,7 @@ func (s *Server) Serve(l net.Listener) error {
 		Handler:           s.Handler(),
 		TLSConfig:         &tls.Config{NextProtos: []string{"h2", "http/1.1"}}, // lets Serve set up HTTP/2 itself
 		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       2 * time.Minute,
 	}
 	go srv.Serve(hl)
 	defer hl.Close()
