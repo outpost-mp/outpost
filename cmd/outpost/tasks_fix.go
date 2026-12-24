@@ -407,6 +407,16 @@ func (c *Controller) waitPlannerBack(ctx context.Context, t *Task, cause error, 
 	t.actEnd("warn", fmt.Sprintf("%s stopped while fixing (%s)", name, firstLine(cause.Error(), 80)))
 	t.actBegin(fmt.Sprintf("Waiting for %s to come back with its model loaded, then repeating this fix round", name), node)
 	t.logf("warn", "%s stopped while fixing (%v). Waiting for it to come back, then trying the round again.", name, cause)
+	if !c.waitNodeBack(ctx, node) {
+		return false
+	}
+	t.actEnd("ok", name+" is back")
+	t.logf("info", "%s is back; repeating the fix round.", name)
+	return true
+}
+
+// waitNodeBack waits up to 10 minutes for a node that just failed a call to be ready for work again.
+func (c *Controller) waitNodeBack(ctx context.Context, node string) bool {
 	c.coolDown(node, 5*time.Second)
 	deadline := time.Now().Add(10 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -415,12 +425,8 @@ func (c *Controller) waitPlannerBack(ctx context.Context, t *Task, cause error, 
 			return false
 		case <-time.After(2 * time.Second):
 		}
-		for _, id := range c.workerNodes() {
-			if id == node {
-				t.actEnd("ok", name+" is back")
-				t.logf("info", "%s is back; repeating the fix round.", name)
-				return true
-			}
+		if slices.Contains(c.workerNodes(), node) {
+			return true
 		}
 	}
 	return false
