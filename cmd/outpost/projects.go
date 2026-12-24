@@ -348,6 +348,7 @@ type projectReq struct {
 	TestMinutes   *int    `json:"test_minutes"`
 	NodeLabel     *string `json:"node_label"`
 	Instr         *string `json:"instructions"`
+	WasInstr      *string `json:"was_instructions"` // the text the person started from (writeTextChanged)
 	GitURL        string  `json:"git_url"`
 	GitBranch     *string `json:"git_branch"`
 	GitUser       *string `json:"git_user"`
@@ -485,6 +486,8 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
+	c.textMu.Lock() // two people saving at once: the second one is compared with what the first one saved
+	defer c.textMu.Unlock()
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
 	oldTest, oldFormat := p.TestCommand, p.FormatCommand
@@ -500,6 +503,10 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, test command, format check or Agent commands"})
 			return
 		}
+	}
+	if req.Instr != nil && req.WasInstr != nil && *req.WasInstr != oldInstr && strings.TrimSpace(*req.Instr) != oldInstr {
+		writeTextChanged(w, "the project's instructions", oldInstr)
+		return
 	}
 	// Checked before anything is applied: a refused request must leave the
 	// project as it was (it used to keep the bad branch in memory, and the next
