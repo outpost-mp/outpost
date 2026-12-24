@@ -11,7 +11,7 @@ What it found first, all fixed and checked by `robotfinds.py` unless noted:
 - **A plain user could work greyed-out controls** on the Nodes and Models pages and in a node's settings: with the keyboard, by pressing a switch's label, and with links such as Set hours and Reset. The controller refused each one, so nothing was changed, but an error came up. They are now dead without the mouse too (`users.js`).
 - **A plain user was offered what only an admin may do**: pausing all schedules, the monthly cap, the price of electricity, downloading an image model and accepting its licence. Claude and OpenRouter were the default planner of someone who may not spend money, so starting a task failed.
 - **Back or Forward with a dialog open** left the dialog over the next page, where its buttons asked for the task `null`. The dialog now closes with its page; a question is answered with no.
-- **An unsent chat message was lost** by a reload, and in a project by opening another page; one written in chat A went along to chat B. Fixed with the work on one page open in several places, not here.
+- **An unsent chat message was lost** by a reload, and in a project by opening another page; one written in chat A went along to chat B. Fixed in [many-tabs.md](many-tabs.md), not here.
 - **Export in a chat that does not exist** ended in a script error.
 - **The plan editor lost what was being typed** when news about the task drew the conversation again. It now stays as it is until its rows change (`thread.js`). Its buttons, and those on the Skills page, gave a script error when pressed while the page was changing.
 - A schedule without its own limits said **"undefined fix rounds · tests undefined min"**.

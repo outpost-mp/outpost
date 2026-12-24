@@ -112,7 +112,7 @@ function chatDocFiles() {
   return chatImg.docs().map((d) => new File([Uint8Array.from(atob(d.data.slice(d.data.indexOf(',') + 1)), (c) => c.charCodeAt(0))], d.name));
 }
 // POST the request: plain JSON, or multipart when files are attached (the same two shapes POST /api/tasks reads).
-async function taskPost(url, body) {
+async function taskPost(url, body, id = onceId()) {
   $('nt-err').classList.add('hidden');
   let r;
   const files = ntFiles.concat(chatDocFiles());
@@ -122,10 +122,10 @@ async function taskPost(url, body) {
     const fd = new FormData();
     fd.append('payload', JSON.stringify(body));
     files.forEach((f) => fd.append('files', f, f.name));
-    const resp = await send(url, { method: 'POST', body: fd });
+    const resp = await send(url, { method: 'POST', body: fd, headers: { 'Idempotency-Key': id } });
     r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(failText(resp, r));
-  } else r = await post(url, body);
+  } else r = await postOnce(url, body, id);
   ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); chatImg.clear();
   return r;
 }

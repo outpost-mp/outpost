@@ -1654,7 +1654,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .mem-acts, .mem-sug-acts { display: flex; gap: 6px; flex: none; }
 .mem-edit { flex: 1; display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .mem-edit input { flex: 1 1 260px; }
-.mem-edit select { width: auto; }
+.mem-edit select { width: auto; max-width: 100%; }
 .mem-empty { margin: 10px 12px; }
 .mem-add { display: flex; gap: 6px; flex-wrap: wrap; }
 .mem-add input { flex: 1 1 260px; }

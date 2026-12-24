@@ -318,7 +318,7 @@ function showLogin() {
   });
 }
 function showApp() {
-  signIns++;
+  signIns++; BoxKeep.on();
   if (/^#\/invite\//.test(location.hash)) history.replaceState(null, '', '#/');
   loadMe();
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
@@ -389,6 +389,7 @@ function pageTitle(page) {
 }
 async function loadMe() {
   try { me = await api('/api/me'); } catch (e) { return; }
+  tabUser(me.id);
   applyBrand(me.brand);
   // The Run code switch of a chat not started yet shows the person's default, which arrives with this answer.
   try { if (typeof chatButtons === 'function' && chatVisible() && !chatCur) chatButtons(); } catch (e) { /* the chat page is not drawn yet */ }
@@ -413,7 +414,7 @@ $('invite-form').onsubmit = async (e) => {
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
 };
 window.addEventListener('hashchange', () => { if (/^#\/invite\//.test(location.hash) && $('app').classList.contains('hidden')) showLogin(); });
-$('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); showLogin(); };
+$('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); BoxKeep.drop(); showLogin(); };
 
 // Browsers (Android Firefox, notably) remember a page's icon against the URL it
 // was loaded with. This app changes route with the hash and never reloads, so the
@@ -522,6 +523,7 @@ function route() {
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
   if (page === 'chat' && !(chatCur && chatWant === pageArg && !chatProject && pageArg)) chatOpen(pageArg); // moving between a chat's tasks does not reload the chat
+  else if (page === 'chat') chatStream(chatCur.id); // but liveClose above ended its live stream
   if (page === 'stash') stashRoute();
   if (page === 'skills') skillsRoute();
   if (page === 'project') projectRoute();
@@ -624,7 +626,7 @@ $('recovered-banner').addEventListener('click', async (e) => {
 let failures = 0;
 async function refresh() {
   // A reply cut off mid-body (Safari cancels fetches as the page reloads) parses as null; keep the last state.
-  try { const s = await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
+  try { const s = await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; stateRevs(s); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
   catch (e) {
     if (e.message === SIGNED_OUT) return;
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');
@@ -645,7 +647,7 @@ let modelsAt = 0, pushSeq = 0, tasksPushSeq = 0, sidePushSeq = 0; // the edit co
 async function applyPushed(d) {
   const mine = ++pushSeq;
   // A list (tasks, projects, groups, chats) is left out when it has not changed since the last payload.
-  state = d.state; if ('projects' in d) setProjects(d.projects);
+  state = d.state; stateRevs(state); if ('projects' in d) setProjects(d.projects);
   // The first list after an edit made here may have been put together before it, and would undo it on screen for a
   // moment: that one is read again instead.
   if ('tasks' in d) {

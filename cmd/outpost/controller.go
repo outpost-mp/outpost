@@ -217,6 +217,8 @@ type Controller struct {
 	updates     map[string]*UpdateStatus
 
 	settings      Settings
+	sentOnce      onceStore                                // messages the web UI may send twice (once.go)
+	textMu        sync.Mutex                               // one change of a project's settings at a time (handleUpdateProject)
 	settingsSaved []byte                                   // the settings as they were last saved (saveSettingsLocked)
 	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
@@ -313,7 +315,13 @@ func runController(args []string) error {
 		return err
 	}
 	log.SetOutput(io.MultiWriter(log.Writer(), ctlLog)) // keep the log's end for Download diagnostics
-	keyNotes := healKeyFiles(*data)                     // key_copies.go
+	// One controller per data folder, before anything in it is read, written or removed (controller_lock.go).
+	lock := &controllerLock{dir: *data}
+	if err := lock.take(false); err != nil {
+		return err
+	}
+	defer lock.release()
+	keyNotes := healKeyFiles(*data) // key_copies.go
 	cert, fp, err := loadOrCreateCert(*data)
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
@@ -349,6 +357,9 @@ func runController(args []string) error {
 		log.Printf("refusing to start: %v", explainErr(err))
 		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
 		os.Exit(quitCode())
+	}
+	if err := lock.take(true); err != nil { // a Windows start that turned out not to be the launcher
+		return err
 	}
 	limitControllerMemory()
 	writeStateMark(c.dataDir)
@@ -618,30 +629,30 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.cadRoutes(mux)
 	mux.HandleFunc("GET /api/tasks", c.auth(c.handleListTasks))
 	mux.HandleFunc("GET /api/search", c.auth(c.handleSearch))
-	mux.HandleFunc("POST /api/tasks", c.auth(c.handleCreateTask))
+	mux.HandleFunc("POST /api/tasks", c.auth(c.once(c.handleCreateTask)))
 	mux.HandleFunc("GET /api/tasks/{id}", c.auth(c.handleGetTask))
 	mux.HandleFunc("DELETE /api/tasks/{id}", c.auth(c.handleDeleteTask))
 	mux.HandleFunc("GET /api/spending", c.auth(c.handleSpending))
 	mux.HandleFunc("POST /api/spending/cap", c.authSession(c.handleSpendingCap))
 	mux.HandleFunc("POST /api/spending/power-price", c.authSession(c.handlePowerPrice))
 	mux.HandleFunc("POST /api/tasks/{id}/meta", c.auth(c.handleTaskMeta))
-	mux.HandleFunc("POST /api/tasks/{id}/approve", c.auth(c.handleApproveTask))
+	mux.HandleFunc("POST /api/tasks/{id}/approve", c.auth(c.taskAct(c.handleApproveTask)))
 	mux.HandleFunc("GET /api/tasks/{id}/model-plan", c.auth(c.handleTaskModelPlan))
-	mux.HandleFunc("POST /api/tasks/{id}/difficulty", c.auth(c.handleSetDifficulty))
-	mux.HandleFunc("POST /api/tasks/{id}/replan", c.auth(c.handleReplanTask))
-	mux.HandleFunc("POST /api/tasks/{id}/messages", c.auth(c.handleTaskMessage))
-	mux.HandleFunc("POST /api/tasks/{id}/messages/{msg}/edit", c.auth(c.handleEditMessage))
-	mux.HandleFunc("POST /api/tasks/{id}/send-now", c.auth(c.handleSendNow))
+	mux.HandleFunc("POST /api/tasks/{id}/difficulty", c.auth(c.taskAct(c.handleSetDifficulty)))
+	mux.HandleFunc("POST /api/tasks/{id}/replan", c.auth(c.taskAct(c.handleReplanTask)))
+	mux.HandleFunc("POST /api/tasks/{id}/messages", c.auth(c.once(c.taskAct(c.handleTaskMessage))))
+	mux.HandleFunc("POST /api/tasks/{id}/messages/{msg}/edit", c.auth(c.taskAct(c.handleEditMessage)))
+	mux.HandleFunc("POST /api/tasks/{id}/send-now", c.auth(c.taskAct(c.handleSendNow)))
 	mux.HandleFunc("DELETE /api/tasks/{id}/queued/{note}", c.auth(c.handleRemoveQueued))
-	mux.HandleFunc("POST /api/tasks/{id}/answers", c.auth(c.handleTaskAnswers))
+	mux.HandleFunc("POST /api/tasks/{id}/answers", c.auth(c.taskAct(c.handleTaskAnswers)))
 	mux.HandleFunc("POST /api/tasks/{id}/agent-answer", c.auth(c.handleAgentAnswer))
-	mux.HandleFunc("POST /api/tasks/{id}/cancel", c.auth(c.handleCancelTask))
-	mux.HandleFunc("POST /api/tasks/{id}/resume", c.auth(c.handleResumeTask))
-	mux.HandleFunc("POST /api/tasks/{id}/rerun", c.auth(c.handleRerunPlan))
-	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/redo", c.auth(c.handleRedoSubtask))
+	mux.HandleFunc("POST /api/tasks/{id}/cancel", c.auth(c.taskAct(c.handleCancelTask)))
+	mux.HandleFunc("POST /api/tasks/{id}/resume", c.auth(c.taskAct(c.handleResumeTask)))
+	mux.HandleFunc("POST /api/tasks/{id}/rerun", c.auth(c.taskAct(c.handleRerunPlan)))
+	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/redo", c.auth(c.taskAct(c.handleRedoSubtask)))
 	mux.HandleFunc("GET /api/tasks/{id}/subtasks/{sid}/bestof", c.auth(c.handleBestOfView))
-	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/bestof", c.auth(c.handleBestOfPick))
-	mux.HandleFunc("POST /api/tasks/{id}/plan/edit", c.auth(c.handleEditPlan))
+	mux.HandleFunc("POST /api/tasks/{id}/subtasks/{sid}/bestof", c.auth(c.taskAct(c.handleBestOfPick)))
+	mux.HandleFunc("POST /api/tasks/{id}/plan/edit", c.auth(c.taskAct(c.handleEditPlan)))
 	mux.HandleFunc("GET /api/tasks/{id}/events", c.auth(c.handleTaskEvents))
 	mux.HandleFunc("GET /api/tasks/{id}/file", c.auth(c.handleTaskFile))
 	mux.HandleFunc("POST /api/tasks/{id}/file", c.authSession(c.handleSaveTaskFile))
@@ -653,11 +664,11 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/zip", c.auth(c.handleTaskZip))
 	mux.HandleFunc("GET /api/tasks/{id}/rounds", c.auth(c.handleTaskRounds))
 	mux.HandleFunc("GET /api/tasks/{id}/changes", c.auth(c.handleTaskChanges))
-	mux.HandleFunc("POST /api/tasks/{id}/undo", c.auth(c.handleUndoRound))
-	mux.HandleFunc("POST /api/tasks/{id}/rewind", c.auth(c.handleRewind))
+	mux.HandleFunc("POST /api/tasks/{id}/undo", c.auth(c.taskAct(c.handleUndoRound)))
+	mux.HandleFunc("POST /api/tasks/{id}/rewind", c.auth(c.taskAct(c.handleRewind)))
 	mux.HandleFunc("GET /api/tasks/{id}/image", c.auth(c.handleTaskImage))
 	mux.HandleFunc("GET /api/tasks/{id}/shot", c.auth(c.handleTaskShot))
-	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.handlePickVariant))
+	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.taskAct(c.handlePickVariant)))
 	mux.HandleFunc("GET /api/tasks/{id}/download", c.auth(c.handleDownloadTask))
 	c.taskShareRoutes(mux) // taskshare.go: manage links (owner) and the public read-only pages
 	mux.HandleFunc("POST /v1/node/join", c.handleJoin)
