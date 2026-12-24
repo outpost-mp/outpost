@@ -15,7 +15,7 @@ func TestChatWaitsForRestartingNodeWithImageOrModelChoice(t *testing.T) {
 	for _, tc := range []struct{ name, pref string }{{"image", "auto"}, {"model choice", chatModelPref + "m"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := chatController(t)
-			c.lives, c.updates = nil, map[string]*UpdateStatus{}
+			c.lives = nil
 			c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond}
 			c.models["m"] = &ModelRec{HFFiles: []string{"m-Q4_K_M.gguf", "mmproj-F16.gguf"}}
 			silentNode(t, c, "n")

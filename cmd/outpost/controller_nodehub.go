@@ -201,8 +201,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// Only on the switch to "done": its time marks when the update finished
 	// (the card's "updated" tag and plannedRestartLocked go by it), so a later
 	// ordinary reconnect must not move it.
-	if u := c.updates[n.ID]; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
-		c.updates[n.ID] = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
+	if u := c.peekLiveLocked(n.ID).update; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
+		c.liveLocked(n.ID).update = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
@@ -215,7 +215,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		got = c.openBoxLocked(n.ID, &hello)
 		nc.behind = true
 	} else {
-		delete(c.mail, n.ID)
+		c.peekLiveLocked(n.ID).mail = nil
 	}
 	away := c.awayLocked(n.ID, &hello, n.AsleepSince != nil, time.Now())
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
@@ -286,7 +286,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			delete(c.conns, n.ID)
 			c.saveLastSeenLocked(n.ID, 0)
 		}
-		planned := plannedRestartLocked(c.updates[n.ID], c.peekLiveLocked(n.ID).restarts, websocket.CloseStatus(readErr), time.Now())
+		planned := plannedRestartLocked(c.peekLiveLocked(n.ID).update, c.peekLiveLocked(n.ID).restarts, websocket.CloseStatus(readErr), time.Now())
 		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil
 		c.markDropLocked(n.ID, nc, dropClosed, time.Now())
 		drop, name := nc.drop, nodeInLog(displayName(n), n.ID)
@@ -540,8 +540,8 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 		var us UpdateStatus
 		if json.Unmarshal(env.Body, &us) == nil {
 			us.Updated = time.Now()
-			prev := c.updates[nodeID]
-			c.updates[nodeID] = &us
+			prev := c.peekLiveLocked(nodeID).update
+			c.liveLocked(nodeID).update = &us
 			if prev == nil || prev.State != us.State {
 				name := nodeID
 				if n := c.nodes[nodeID]; n != nil {
@@ -703,8 +703,8 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 		return ""
 	}
 	msg = clipBytes(msg, 300)
-	sent := c.updates[n.ID] // what the controller last sent this node, if this run of it sent anything
-	c.updates[n.ID] = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
+	sent := c.peekLiveLocked(n.ID).update // what the controller last sent this node, if this run of it sent anything
+	c.liveLocked(n.ID).update = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
 	// A node cannot hold back a version nobody has sent: only the controller's own or an older one, or the version this
 	// controller sent to this very node. Nodes update before the controller, so the version a first node tried and left
 	// is newer than the controller's, and without the second case it was sent again at every automatic check.

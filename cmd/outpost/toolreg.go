@@ -231,7 +231,7 @@ func (c *Controller) autoInstallTool(ctx context.Context, t *Task, execs []strin
 				return
 			}
 			c.mu.Lock()
-			op := c.nodeOps[id]
+			op := c.peekLiveLocked(id).op
 			failed := op != nil && op.Op == "toolchain" && op.Target == tool && op.State == "failed"
 			msg := ""
 			if failed {

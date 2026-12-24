@@ -94,13 +94,17 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 	if !c.peekLiveLocked(id).restarts.IsZero() {
 		return "a restart is in progress"
 	}
-	if u := c.updates[id]; u != nil && u.State != "done" && u.State != "failed" && now.Sub(u.Updated) < opStaleAfter {
+	if u := c.peekLiveLocked(id).update; u != nil && u.State != "done" && u.State != "failed" && now.Sub(u.Updated) < opStaleAfter {
 		return "an update is in progress"
 	}
-	if t := c.tunes[id]; t != nil && t.Ended == nil {
+	if t := c.peekLiveLocked(id).tune; t != nil && t.Ended == nil {
 		return "a tuning run is in progress"
 	}
-	for other, op := range c.nodeOps {
+	for other, lv := range c.lives {
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		if op == nil || finalOpState(op.State) || now.Sub(op.Updated) > opStaleAfter {
 			continue
 		}

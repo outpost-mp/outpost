@@ -268,21 +268,22 @@ func TestWaitNodeUpdates(t *testing.T) {
 	oldPoll := nodeUpdatePoll
 	nodeUpdatePoll = 5 * time.Millisecond
 	defer func() { nodeUpdatePoll = oldPoll }()
-	c := &Controller{updates: map[string]*UpdateStatus{"a": {State: "downloading"}}}
+	c := &Controller{}
+	c.liveLocked("a").update = &UpdateStatus{State: "downloading"}
 	go func() {
 		time.Sleep(30 * time.Millisecond)
 		c.mu.Lock()
-		c.updates["a"].State = "restarting"
+		c.peekLiveLocked("a").update.State = "restarting"
 		c.mu.Unlock()
 	}()
 	if !c.waitNodeUpdates([]string{"a"}, 2*time.Second) {
 		t.Fatal("expected the wait to settle once the node reached restarting")
 	}
-	c.updates["b"] = &UpdateStatus{State: "installing"}
+	c.liveLocked("b").update = &UpdateStatus{State: "installing"}
 	if c.waitNodeUpdates([]string{"b"}, 30*time.Millisecond) {
 		t.Fatal("expected the wait to give up at the cap")
 	}
-	c.updates["c"] = &UpdateStatus{State: "failed"}
+	c.liveLocked("c").update = &UpdateStatus{State: "failed"}
 	if !c.waitNodeUpdates([]string{"c"}, time.Second) {
 		t.Fatal("a failed update must not hold the controller")
 	}

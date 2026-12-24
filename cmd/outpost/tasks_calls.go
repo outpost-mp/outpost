@@ -328,7 +328,7 @@ func (c *Controller) restartingLocked(id string, now time.Time) bool {
 	if t := c.peekLiveLocked(id).restarts; !t.IsZero() && asked(t) {
 		return true
 	}
-	u := c.updates[id]
+	u := c.peekLiveLocked(id).update
 	return u != nil && u.State == "restarting" && asked(u.Updated)
 }
 

@@ -111,8 +111,8 @@ func TestRolloutLeavesASystemAloneThatNothingTried(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates["b"] == nil || c.updates["w1"] != nil || c.updates["w2"] != nil {
-		t.Errorf("updates sent: %v", c.updates)
+	if c.peekLiveLocked("b").update == nil || c.peekLiveLocked("w1").update != nil || c.peekLiveLocked("w2").update != nil {
+		t.Errorf("updates sent: %v", updatesView(c))
 	}
 }
 
@@ -134,8 +134,8 @@ func TestRolloutThatCannotStart(t *testing.T) {
 	if _, err := c.startRollout([]string{"a", "gone"}); err == nil || c.rollout != last {
 		t.Errorf("only nodes that cannot be updated: %v, %+v", err, c.rollout)
 	}
-	if len(c.updates) != 0 {
-		t.Errorf("updates sent: %v", c.updates)
+	if len(updatesView(c)) != 0 {
+		t.Errorf("updates sent: %v", updatesView(c))
 	}
 }
 
@@ -200,7 +200,7 @@ func TestFailedFirstNodeIsReported(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if u := c.updates["a"]; u == nil || u.Version != "0.7.3" || u.State != "sent" {
+	if u := c.peekLiveLocked("a").update; u == nil || u.Version != "0.7.3" || u.State != "sent" {
 		t.Errorf("the page does not show the rollback: %+v", u)
 	}
 }
@@ -211,8 +211,8 @@ func TestRollBackOfAFirstNode(t *testing.T) {
 		t.Errorf("%q", s)
 	}
 	c.nodes["b"].Hello.RollbackTo = ""
-	if s := c.rollBackCanary("b", "9.9.9"); !strings.Contains(s, "could not be rolled back automatically") || c.updates["b"] != nil {
-		t.Errorf("no older version: %q, %+v", s, c.updates["b"])
+	if s := c.rollBackCanary("b", "9.9.9"); !strings.Contains(s, "could not be rolled back automatically") || c.peekLiveLocked("b").update != nil {
+		t.Errorf("no older version: %q, %+v", s, c.peekLiveLocked("b").update)
 	}
 	c.conns["c"].conn.CloseNow()
 	if s := c.rollBackCanary("c", "9.9.9"); !strings.Contains(s, "Rolling it back failed") {
@@ -235,7 +235,7 @@ func TestWaitForTheFirstNode(t *testing.T) {
 		t.Errorf("never came back: %v %v", tried, err)
 	}
 	rolloutBackWait = time.Second // the wait must look at least once, on a busy machine too
-	c.updates["a"] = &UpdateStatus{State: "restarting"}
+	c.liveLocked("a").update = &UpdateStatus{State: "restarting"}
 	if tried, err := c.waitCanaryBack("a", "9.9.9"); !tried || err == nil {
 		t.Errorf("gone after it restarted: %v %v", tried, err)
 	}
@@ -340,7 +340,7 @@ func TestUpdateEverythingButton(t *testing.T) {
 		t.Errorf("a second press: %d %s", code, body)
 	}
 	c.mu.Lock()
-	c.updates["a"] = &UpdateStatus{State: "failed", Error: "enough"}
+	c.liveLocked("a").update = &UpdateStatus{State: "failed", Error: "enough"}
 	c.mu.Unlock()
 	waitEverything(t, c)
 }
@@ -354,18 +354,20 @@ func TestWhatHoldsARestart(t *testing.T) {
 		"up":  {Name: "up", Status: "uploading", Source: "upload", uploading: true, lastChunk: now.Add(-time.Hour)}, // a chunk is on its way now
 		"hf":  {Name: "hf", Status: "uploading", Source: "hf", lastChunk: now},
 	}
-	c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "runtime", Target: "b1", State: "preparing"}, Updated: now}
-	c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "done"}, Updated: now}
-	c.nodeOps["gone"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "downloading"}, Updated: now} // offline
-	c.updates["a"] = &UpdateStatus{State: "installing", Updated: now.Add(-time.Hour)}                                        // forgotten
-	c.updates["b"] = &UpdateStatus{State: "installing", Updated: now}
-	c.updates["c"] = &UpdateStatus{State: "restarting", Updated: now} // has its file already
-	c.updates["gone"] = &UpdateStatus{State: "downloading", Updated: now}
+	c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "runtime", Target: "b1", State: "preparing"}, Updated: now}
+	c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "done"}, Updated: now}
+	c.liveLocked("gone").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "downloading"}, Updated: now} // offline
+	c.liveLocked("a").update = &UpdateStatus{State: "installing", Updated: now.Add(-time.Hour)}                                    // forgotten
+	c.liveLocked("b").update = &UpdateStatus{State: "installing", Updated: now}
+	c.liveLocked("c").update = &UpdateStatus{State: "restarting", Updated: now} // has its file already
+	c.liveLocked("gone").update = &UpdateStatus{State: "downloading", Updated: now}
 	want := []string{"net downloading to a network folder", "node-b downloading its update", "sending llama.cpp b1 to node-a", "up uploading from a browser"}
 	if got := c.transfers(); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
-	c.models, c.nodeOps, c.updates = nil, nil, nil
+	c.models = nil
+	clearOps(c)
+	clearUpdates(c)
 	// Files on their way through the web server are counted for exactly as long as they take.
 	var during []string
 	h := c.counting(&c.serving, func(http.ResponseWriter, *http.Request) { during = c.transfers() })

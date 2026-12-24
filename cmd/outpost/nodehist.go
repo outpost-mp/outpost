@@ -136,13 +136,10 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 		return
 	}
 	c.noteReadSpeedLocked(n, out)
-	if c.hist == nil {
-		c.hist = map[string]*nodeHist{}
-	}
-	h := c.hist[id]
+	h := c.peekLiveLocked(id).hist
 	if h == nil {
 		h = &nodeHist{}
-		c.hist[id] = h
+		c.liveLocked(id).hist = h
 	}
 	h.hold = !c.clk.settled(now)
 	h.add(now, s)
@@ -210,13 +207,10 @@ func mergeHist(pts *[]histPoint, step time.Duration, keep int, now time.Time, s 
 
 // recordHistLocked is called with c.mu held for every heartbeat.
 func (c *Controller) recordHistLocked(id string, hb *Heartbeat, now time.Time) {
-	if c.hist == nil {
-		c.hist = map[string]*nodeHist{}
-	}
-	h := c.hist[id]
+	h := c.peekLiveLocked(id).hist
 	if h == nil {
 		h = &nodeHist{}
-		c.hist[id] = h
+		c.liveLocked(id).hist = h
 	}
 	var hello *Hello
 	var bench *NodeBench
@@ -247,7 +241,11 @@ func (c *Controller) handleNodeHistory(w http.ResponseWriter, r *http.Request) {
 	out := map[string][]histPoint{}
 	now := time.Now()
 	r1 := func(v float32) float32 { return float32(math.Round(float64(v)*10) / 10) } // one decimal is plenty for a chart
-	for id, h := range c.hist {
+	for id, lv := range c.lives {
+		h := lv.hist
+		if h == nil {
+			continue
+		}
 		if _, known := c.nodes[id]; known {
 			src := h.pts
 			switch {
@@ -326,9 +324,6 @@ func (c *Controller) loadHist() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.hist == nil {
-		c.hist = map[string]*nodeHist{}
-	}
 	now := time.Now()
 	from := func(keep int, step time.Duration) (int64, int) {
 		if !c.clk.settled(now) {
@@ -339,10 +334,10 @@ func (c *Controller) loadHist() {
 	coarseCut, coarseMax := from(histCoarsePoints, histCoarseStep)
 	dailyCut, dailyMax := from(histDayPoints, histDayStep)
 	get := func(id string) *nodeHist {
-		if c.hist[id] == nil {
-			c.hist[id] = &nodeHist{}
+		if c.peekLiveLocked(id).hist == nil {
+			c.liveLocked(id).hist = &nodeHist{}
 		}
-		return c.hist[id]
+		return c.peekLiveLocked(id).hist
 	}
 	for id, pts := range saved.Nodes {
 		if keep := fromSaved(pts, coarseCut, coarseMax); len(keep) > 0 {
@@ -364,7 +359,11 @@ func (c *Controller) saveHist() {
 	}
 	c.mu.Lock()
 	out, daily := map[string][]savedPoint{}, map[string][]savedPoint{}
-	for id, h := range c.hist {
+	for id, lv := range c.lives {
+		h := lv.hist
+		if h == nil {
+			continue
+		}
 		if _, known := c.nodes[id]; !known {
 			continue
 		}

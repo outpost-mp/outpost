@@ -113,7 +113,7 @@ func TestNothingIsDeletedByAgeAfterAJump(t *testing.T) {
 	real := time.Now()
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1"}}
 	h := &nodeHist{daily: []histPoint{{T: real.Add(-48 * time.Hour).Unix()}}, coarse: []histPoint{{T: real.Add(-time.Hour).Unix()}}}
-	c.hist = map[string]*nodeHist{"n1": h}
+	c.liveLocked("n1").hist = h
 	c.mu.Lock()
 	c.recordHistLocked("n1", &Heartbeat{}, k.now)
 	c.sessions = map[sessKey]time.Time{"a": real.Add(time.Hour)}
@@ -154,7 +154,7 @@ func TestTidyFutureDates(t *testing.T) {
 	now := time.Now()
 	far := now.AddDate(3, 0, 0)
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1"}}
-	c.hist = map[string]*nodeHist{"n1": {daily: []histPoint{{T: now.Unix()}, {T: far.Unix()}}}}
+	c.liveLocked("n1").hist = &nodeHist{daily: []histPoint{{T: now.Unix()}, {T: far.Unix()}}}
 	c.energyLocked().Days[far.Format(time.DateOnly)] = map[string]float64{"n1": 7}
 	c.nodeEventsStore().events["n1"] = []nodeEvent{{T: now.Add(-time.Hour), Kind: "restart"}, {T: far, Kind: "restart"}}
 	l := c.spendLedger()
@@ -166,7 +166,7 @@ func TestTidyFutureDates(t *testing.T) {
 	c.chats = map[string]*Chat{"c1": {ID: "c1", dir: t.TempDir(), Updated: far}, "c2": {ID: "c2", dir: t.TempDir(), Updated: now.Add(-time.Hour)}}
 
 	c.tidyFutureDates(now)
-	if n := len(c.hist["n1"].daily); n != 1 {
+	if n := len(c.peekLiveLocked("n1").hist.daily); n != 1 {
 		t.Errorf("%d daily points", n)
 	}
 	if got := c.energy.Days[now.Format(time.DateOnly)]["n1"]; got != 7 || len(c.energy.Days) != 1 {

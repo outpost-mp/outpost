@@ -55,7 +55,7 @@ func TestDropKeepsLastReport(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if w := c.why["n1"]; w.drops[dropClosed] != 1 || !strings.Contains(w.lastDrop, "nearly out of memory") {
+	if w := c.peekLiveLocked("n1").why; w.drops[dropClosed] != 1 || !strings.Contains(w.lastDrop, "nearly out of memory") {
 		t.Errorf("counts %+v", w)
 	}
 }
@@ -65,7 +65,7 @@ func TestPlannedDropIsCountedApart(t *testing.T) {
 	connectAndDrop(t, c, key, nil, websocket.StatusServiceRestart)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if w := c.why["n1"]; w.drops[dropPlanned] != 1 || w.drops[dropClosed] != 0 || w.lastDrop != "" {
+	if w := c.peekLiveLocked("n1").why; w.drops[dropPlanned] != 1 || w.drops[dropClosed] != 0 || w.lastDrop != "" {
 		t.Errorf("counts %+v", w)
 	}
 }
@@ -156,7 +156,7 @@ func TestCrashAndMemoryEvents(t *testing.T) {
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{OOMKills: 9, ServerCrashes: 1, LastCrash: "again"})
 	c.mu.Lock()
-	w := c.why["n1"]
+	w := c.peekLiveLocked("n1").why
 	if w.oomTotal != 2 || w.crashTotal != 3 {
 		t.Errorf("totals %d %d, want 2 3", w.oomTotal, w.crashTotal)
 	}
@@ -203,7 +203,7 @@ func TestTroubleIsNotAFlood(t *testing.T) {
 		t.Errorf("entries: %+v", h)
 	}
 	c.mu.Lock()
-	c.why["n1"].troubled = time.Now().Add(-time.Hour)
+	c.peekLiveLocked("n1").why.troubled = time.Now().Add(-time.Hour)
 	c.mu.Unlock()
 	heartbeat(t, c, "n1", Heartbeat{ServerCrashes: 4})
 	if ev := lastOf(t, c, "n1", "crash"); ev.Text != "The model server crashed 3 times" {
@@ -221,10 +221,10 @@ func TestJobResultsCountedOnce(t *testing.T) {
 	c.finishJobLocked(j, "failed", nil)
 	c.finishJobLocked(&JobRec{ID: "k", NodeID: "n", Kind: "exec"}, "x\"} 1\nmade_up", nil)
 	c.finishJobLocked(&JobRec{ID: "l", NodeID: "gone", Kind: "exec"}, "failed", nil)
-	if got := c.why["n"].jobs; got[[2]string{"exec", "failed"}] != 1 || got[[2]string{"exec", "other"}] != 1 || len(got) != 2 {
+	if got := c.peekLiveLocked("n").why.jobs; got[[2]string{"exec", "failed"}] != 1 || got[[2]string{"exec", "other"}] != 1 || len(got) != 2 {
 		t.Errorf("counts %v", got)
 	}
-	if c.why["gone"] != nil {
+	if c.peekLiveLocked("gone").why != nil {
 		t.Error("a node without a record is counted")
 	}
 }

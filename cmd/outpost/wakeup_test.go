@@ -29,7 +29,7 @@ func TestWakeupFire(t *testing.T) {
 // A node's report ends the controller's wait at once, not at its next one-second look.
 func TestNodeOpWaitWakesOnReport(t *testing.T) {
 	c := loadTestController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "loading"})
 	go func() {
 		time.Sleep(50 * time.Millisecond)

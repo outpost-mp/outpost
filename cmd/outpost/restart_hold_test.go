@@ -18,7 +18,8 @@ func holdRig(t *testing.T) *Controller {
 	for id := range c.nodes {
 		c.nodes[id].Hello.AgentVersion = "9.9.9" // nodes are current: only the controller updates
 	}
-	c.tasks, c.models, c.nodeOps = map[string]*Task{}, map[string]*ModelRec{}, map[string]*nodeOpView{}
+	c.tasks, c.models = map[string]*Task{}, map[string]*ModelRec{}
+	clearOps(c)
 	hp, rd := holdPoll, resumeDelay
 	holdPoll, resumeDelay = 5*time.Millisecond, 0
 	t.Cleanup(func() { holdPoll, resumeDelay = hp, rd })
@@ -57,10 +58,10 @@ func TestTransfersListsWhatARestartWouldCut(t *testing.T) {
 	c.models["up"] = &ModelRec{Name: "up", Status: "uploading", Source: "upload", lastChunk: now}
 	c.models["upold"] = &ModelRec{Name: "upold", Status: "uploading", Source: "upload", lastChunk: now.Add(-time.Hour)} // the page was closed
 	c.models["ok"] = &ModelRec{Name: "ok", Status: "ready"}
-	c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "downloading"}, Updated: now}
-	c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "big", State: "loading"}, Updated: now}                      // not a transfer
-	c.nodeOps["c"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", Target: "old", State: "downloading"}, Updated: now.Add(-time.Hour)} // stale
-	c.updates["b"] = &UpdateStatus{State: "downloading", Updated: now}
+	c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "big", State: "downloading"}, Updated: now}
+	c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "big", State: "loading"}, Updated: now}                      // not a transfer
+	c.liveLocked("c").op = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", Target: "old", State: "downloading"}, Updated: now.Add(-time.Hour)} // stale
+	c.liveLocked("b").update = &UpdateStatus{State: "downloading", Updated: now}
 	got := strings.Join(c.transfers(), "\n")
 	for _, want := range []string{"dl downloading to the controller (25%)", "up uploading from a browser", "copying big to node-a", "node-b downloading its update"} {
 		if !strings.Contains(got, want) {
@@ -73,7 +74,9 @@ func TestTransfersListsWhatARestartWouldCut(t *testing.T) {
 		}
 	}
 	// A file streaming to a node that nothing above names still holds the restart.
-	c.models, c.nodeOps, c.updates = map[string]*ModelRec{}, map[string]*nodeOpView{}, map[string]*UpdateStatus{}
+	c.models = map[string]*ModelRec{}
+	clearOps(c)
+	clearUpdates(c)
 	c.serving.Add(1)
 	if got := c.transfers(); len(got) != 1 || !strings.Contains(got[0], "1 file being sent") {
 		t.Fatalf("serving: %v", got)

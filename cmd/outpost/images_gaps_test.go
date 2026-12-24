@@ -712,7 +712,10 @@ func sdPrepController(t *testing.T) *Controller {
 	srvC := genController(t)
 	srvC.gens.prepStub, srvC.gens.argsStub = nil, nil
 	srvC.nodes["n"].Hello.SDRuntime = nil
-	srvC.nodeOps, srvC.opFinal = map[string]*nodeOpView{}, map[string]map[string]OpStatus{}
+	clearOps(srvC)
+	for _, lv := range srvC.lives {
+		lv.opFinal = nil
+	}
 	return srvC
 }
 
@@ -777,7 +780,7 @@ func TestGettingANodeReadyFails(t *testing.T) {
 	state := func(c *Controller) string {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if st := c.nodeOps["n"]; st != nil {
+		if st := c.peekLiveLocked("n").op; st != nil {
 			return st.State + ": " + st.Error
 		}
 		return ""

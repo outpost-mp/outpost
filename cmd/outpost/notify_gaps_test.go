@@ -244,9 +244,10 @@ func TestNotificationLinksAndReaders(t *testing.T) {
 func TestOfflineSweepTellsWhatAndWhen(t *testing.T) {
 	now := time.Now()
 	slept := now.Add(-time.Hour)
-	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, why: map[string]*nodeWhy{"n1": {lastDrop: "It ran out of memory"}},
+	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{},
 		nodes:    map[string]*NodeRec{"n1": {ID: "n1", Name: "node01"}, "n2": {ID: "n2", Name: "node02"}, "n3": {ID: "n3", Name: "asleep", AsleepSince: &slept}},
 		lastSeen: map[string]time.Time{"n1": now.Add(-nodeOfflineAfter - time.Second), "n2": now.Add(-nodeOfflineAfter), "n3": now.Add(-time.Hour), "removed": now.Add(-time.Hour)}}
+	c.liveLocked("n1").why = &nodeWhy{lastDrop: "It ran out of memory"}
 	c.trig.init()
 	events := func() (out []string) {
 		for len(c.trig.ch) > 0 {
@@ -285,7 +286,9 @@ func TestOfflineSweepTellsWhatAndWhen(t *testing.T) {
 		t.Errorf("events when it is back: %v", got)
 	}
 	delete(c.conns, "n1")
-	c.why = nil
+	for _, lv := range c.lives {
+		lv.why = nil
+	}
 	c.sweepOfflineNodes(now)
 	if r := recent(2); len(r) != 2 || r[1].Message != "node01 has been offline for 5 minutes." {
 		t.Errorf("told the second time: %+v", r)

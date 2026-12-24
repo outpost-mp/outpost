@@ -13,7 +13,7 @@ func rolloutRig(t *testing.T) *Controller {
 	rolloutPoll, rolloutBackWait, rolloutCallWait = 10*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	t.Cleanup(func() { rolloutPoll, rolloutBackWait, rolloutCallWait = p, b, w })
 	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, jobs: map[string]*JobRec{},
-		updates: map[string]*UpdateStatus{}, waiters: map[string]chan *JobResult{}, releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
+		waiters: map[string]chan *JobResult{}, releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
 		nodes: map[string]*NodeRec{}}
 	for _, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
@@ -53,7 +53,7 @@ func TestRolloutWaitsForCanaryThenUpdatesRest(t *testing.T) {
 		t.Fatal("a second rollout started while one runs")
 	}
 	c.mu.Lock()
-	if c.updates["b"] != nil || c.updates["c"] != nil {
+	if c.peekLiveLocked("b").update != nil || c.peekLiveLocked("c").update != nil {
 		c.mu.Unlock()
 		t.Fatal("other nodes updated before the canary came back")
 	}
@@ -65,8 +65,8 @@ func TestRolloutWaitsForCanaryThenUpdatesRest(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates["b"] == nil || c.updates["c"] == nil || c.updates["b"].Version != "9.9.9" {
-		t.Fatalf("rest not updated: %+v", c.updates)
+	if c.peekLiveLocked("b").update == nil || c.peekLiveLocked("c").update == nil || c.peekLiveLocked("b").update.Version != "9.9.9" {
+		t.Fatalf("rest not updated: %+v", updatesView(c))
 	}
 }
 
@@ -76,7 +76,7 @@ func TestRolloutStopsWhenCanaryFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
-	c.updates["a"] = &UpdateStatus{Version: "9.9.9", State: "failed", Error: "Defender blocked it"}
+	c.liveLocked("a").update = &UpdateStatus{Version: "9.9.9", State: "failed", Error: "Defender blocked it"}
 	c.mu.Unlock()
 	r := waitRollout(t, c)
 	if r.State != "failed" || !strings.Contains(r.Text, "Defender") {
@@ -84,7 +84,7 @@ func TestRolloutStopsWhenCanaryFails(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates["b"] != nil {
+	if c.peekLiveLocked("b").update != nil {
 		t.Fatal("the rest were updated after the canary failed")
 	}
 }
@@ -104,8 +104,8 @@ func TestRolloutRollsBackFailedCheck(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.settings.GitHubHoldVersion != "9.9.9" || c.updates["b"] != nil {
-		t.Fatalf("hold %q, b %+v", c.settings.GitHubHoldVersion, c.updates["b"])
+	if c.settings.GitHubHoldVersion != "9.9.9" || c.peekLiveLocked("b").update != nil {
+		t.Fatalf("hold %q, b %+v", c.settings.GitHubHoldVersion, c.peekLiveLocked("b").update)
 	}
 }
 
@@ -140,7 +140,7 @@ func TestRolloutOneFirstNodePerSystem(t *testing.T) {
 		got = append(got, k.ID)
 	}
 	rest := c.rollout.Rest
-	if c.updates["b"] != nil || c.updates["w2"] != nil {
+	if c.peekLiveLocked("b").update != nil || c.peekLiveLocked("w2").update != nil {
 		c.mu.Unlock()
 		t.Fatal("a second node of a system updated before its first node was checked")
 	}
@@ -155,7 +155,7 @@ func TestRolloutOneFirstNodePerSystem(t *testing.T) {
 	c.mu.Unlock()
 	time.Sleep(300 * time.Millisecond)
 	c.mu.Lock()
-	if c.updates["b"] != nil || c.updates["w2"] != nil {
+	if c.peekLiveLocked("b").update != nil || c.peekLiveLocked("w2").update != nil {
 		c.mu.Unlock()
 		t.Fatal("the rest started before every system's first node was back")
 	}
@@ -167,8 +167,8 @@ func TestRolloutOneFirstNodePerSystem(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates["b"] == nil || c.updates["w2"] == nil {
-		t.Fatalf("rest not updated: %+v", c.updates)
+	if c.peekLiveLocked("b").update == nil || c.peekLiveLocked("w2").update == nil {
+		t.Fatalf("rest not updated: %+v", updatesView(c))
 	}
 }
 
@@ -179,7 +179,7 @@ func TestRolloutOneSystemFailingStopsEverything(t *testing.T) {
 	}
 	c.mu.Lock()
 	c.nodes["a"].Hello.AgentVersion = "9.9.9"
-	c.updates["w1"] = &UpdateStatus{Version: "9.9.9", State: "failed", Error: "Defender blocked it"}
+	c.liveLocked("w1").update = &UpdateStatus{Version: "9.9.9", State: "failed", Error: "Defender blocked it"}
 	c.mu.Unlock()
 	r := waitRollout(t, c)
 	if r.State != "failed" || !strings.Contains(r.Text, "windows-amd64") || !strings.Contains(r.Text, "Defender") {
@@ -187,7 +187,7 @@ func TestRolloutOneSystemFailingStopsEverything(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.updates["b"] != nil || c.updates["w2"] != nil {
+	if c.peekLiveLocked("b").update != nil || c.peekLiveLocked("w2").update != nil {
 		t.Fatal("the rest were updated although a system's first node failed")
 	}
 }
@@ -293,7 +293,7 @@ func TestRolloutKeepsToTheTestedBuild(t *testing.T) {
 	r := waitRollout(t, c)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for id, u := range c.updates {
+	for id, u := range updatesView(c) {
 		if id != first {
 			t.Errorf("%s was sent v%s, which no first node tested", id, u.Version)
 		}

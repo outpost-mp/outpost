@@ -11,7 +11,7 @@ import (
 func TestReleaseHeldWhileNodesCopy(t *testing.T) {
 	c := loadOptsCtl(map[string]*Hello{"a": {Hostname: "node-a", ModelsFreeBytes: 100 << 30}, "b": {Hostname: "node-b", ModelsFreeBytes: 100 << 30}})
 	c.dataDir = t.TempDir()
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.models["m"] = &ModelRec{Name: "m", Storage: "controller", Status: "ready", BytesTotal: 1 << 30}
 	call := func(route string) (int, string) {
 		rec := httptest.NewRecorder()
@@ -42,19 +42,19 @@ func TestReleaseHeldWhileNodesCopy(t *testing.T) {
 	c.serveEnd("m")
 
 	// A node loading it, still fetching: named in the reason.
-	c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "m", State: "downloading"}, Updated: time.Now()}
+	c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "m", State: "downloading"}, Updated: time.Now()}
 	if code, body := call("unstore"); code != 409 || !strings.Contains(body, "b is copying") {
 		t.Fatalf("unstore while a node fetches: %d %s", code, body)
 	}
 	// A copy that went quiet long ago does not hold it for ever, and a finished one not at all.
-	c.nodeOps["b"].Updated = time.Now().Add(-2 * opStale)
+	c.peekLiveLocked("b").op.Updated = time.Now().Add(-2 * opStale)
 	c.mu.Lock()
 	why := c.transferBusyLocked("m", false)
 	c.mu.Unlock()
 	if why != "" {
 		t.Fatalf("stale op still holds: %q", why)
 	}
-	c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "m", State: "ready"}, Updated: time.Now()}
+	c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.load", Target: "m", State: "ready"}, Updated: time.Now()}
 
 	// A release already running: a second click is refused, and so is Free controller space.
 	c.releasing = map[string]string{"m": "node-a"}
@@ -75,14 +75,14 @@ func TestReleaseHeldWhileNodesCopy(t *testing.T) {
 
 func TestReleaseWaitsForOtherCopies(t *testing.T) {
 	c := loadOptsCtl(map[string]*Hello{"b": {Hostname: "node-b"}})
-	c.nodeOps = map[string]*nodeOpView{"b": {OpStatus: OpStatus{Op: "model.push", Target: "m", State: "downloading"}, Updated: time.Now()}}
+	setOps(c, map[string]*nodeOpView{"b": {OpStatus: OpStatus{Op: "model.push", Target: "m", State: "downloading"}, Updated: time.Now()}})
 	old := releaseWaitMax
 	releaseWaitMax = 50 * time.Millisecond
 	t.Cleanup(func() { releaseWaitMax = old })
 	if why := c.waitTransfers("m", nil); !strings.Contains(why, "b is copying") {
 		t.Fatalf("gave up without a reason: %q", why)
 	}
-	c.nodeOps["b"].State = "done"
+	c.peekLiveLocked("b").op.State = "done"
 	if why := c.waitTransfers("m", nil); why != "" {
 		t.Fatalf("waited with nothing copying: %q", why)
 	}

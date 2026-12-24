@@ -41,19 +41,13 @@ func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 // download or load first fails.
 func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	defer c.opWake.fire()
-	prev := c.nodeOps[nodeID]
+	prev := c.peekLiveLocked(nodeID).op
 	if st.Op == "model.load" && st.State == "failed" && st.Error == opReplaced {
 		// The node says a newer request replaced this load. It ends this load's waiter (through opFinal) but is
 		// no failure to show, count or notify about, and it must not overwrite what another operation shows now.
-		if c.opFinal == nil {
-			c.opFinal = map[string]map[string]OpStatus{}
-		}
-		if c.opFinal[nodeID] == nil {
-			c.opFinal[nodeID] = map[string]OpStatus{}
-		}
-		c.opFinal[nodeID][opKey(st.Op, st.Target)] = st
+		c.liveLocked(nodeID).finals()[opKey(st.Op, st.Target)] = st
 		if prev != nil && prev.Op == st.Op && prev.Target == st.Target { // only the card of that same load, so it does not stay on "loading"
-			c.nodeOps[nodeID] = &nodeOpView{OpStatus: st, Updated: time.Now(), LastFailure: prev.LastFailure}
+			c.liveLocked(nodeID).op = &nodeOpView{OpStatus: st, Updated: time.Now(), LastFailure: prev.LastFailure}
 		}
 		return
 	}
@@ -84,19 +78,13 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	case st.Op == "model.load" && (st.State == "ready" || st.State == "done"), st.Op == "model.unload", st.Op == "model.remove":
 		view.LastFailure = nil
 	}
-	c.nodeOps[nodeID] = view
+	c.liveLocked(nodeID).op = view
 	key := opKey(st.Op, st.Target)
 	switch st.State {
 	case "done", "ready", "failed", "paused":
-		if c.opFinal == nil {
-			c.opFinal = map[string]map[string]OpStatus{}
-		}
-		if c.opFinal[nodeID] == nil {
-			c.opFinal[nodeID] = map[string]OpStatus{}
-		}
-		c.opFinal[nodeID][key] = st
+		c.liveLocked(nodeID).finals()[key] = st
 	default:
-		delete(c.opFinal[nodeID], key) // a new run of this operation: its old result is stale
+		delete(c.peekLiveLocked(nodeID).opFinal, key) // a new run of this operation: its old result is stale
 	}
 	if st.State != "failed" || !(st.Op == "model.load" || st.Op == "model.push" || st.Op == "runtime") {
 		return
@@ -124,11 +112,11 @@ func opKey(op, target string) string { return op + "\x00" + target }
 // is for that operation, else the last final status recorded for it (another operation on the
 // same node may have replaced the current one before its waiter looked). c.mu must be held.
 func (c *Controller) opResultLocked(nodeID, op, target string) *OpStatus {
-	if st := c.nodeOps[nodeID]; st != nil && st.Op == op && st.Target == target {
+	if st := c.peekLiveLocked(nodeID).op; st != nil && st.Op == op && st.Target == target {
 		s := st.OpStatus
 		return &s
 	}
-	if f, ok := c.opFinal[nodeID][opKey(op, target)]; ok {
+	if f, ok := c.peekLiveLocked(nodeID).opFinal[opKey(op, target)]; ok {
 		return &f
 	}
 	return nil
@@ -616,7 +604,11 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 	keep := c.settings.KeepModelCopies || c.settings.LocalOnly // Local-only mode: a freed copy could not be downloaded again
 	m := c.models[name]
 	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != "" && m.Share == "" // a network folder is the library: kept
-	for id, op := range c.nodeOps {                                                                     // another node is still being sent this model from the controller's files
+	for id, lv := range c.lives {                                                                       // another node is still being sent this model from the controller's files
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		if id != nodeID && (op.Op == "model.push" || op.Op == "model.load") && op.Target == name && op.State != "ready" && op.State != "done" && op.State != "failed" {
 			stored = false
 		}
@@ -694,7 +686,7 @@ func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	c.mu.Lock()
-	op := c.nodeOps[id]
+	op := c.peekLiveLocked(id).op
 	var target string
 	if op != nil && op.Op == "model.fetch" && op.State == "downloading" {
 		target = op.Target

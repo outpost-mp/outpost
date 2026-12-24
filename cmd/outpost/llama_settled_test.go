@@ -90,7 +90,7 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 	t.Setenv("OUTPOST_GITHUB_API", gone.URL)
 	newC := func() *Controller {
 		c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, conns: map[string]*nodeConn{"a": {}},
-			runtimes: map[string]*RuntimeRec{}, nodeOps: map[string]*nodeOpView{},
+			runtimes: map[string]*RuntimeRec{},
 			rtCache: &runtimeCache{releases: []ghRelease{}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
 				locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}}
 		c.rtCache.st = settledState{Build: "b200", Since: time.Now().Add(-8 * 24 * time.Hour), Trial: "b300", TrialNode: "a", TrialStart: time.Now()}

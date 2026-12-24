@@ -164,7 +164,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	if n != nil {
 		ei = nodeEngine(n.Hello, engineVLLM)
 	}
-	op := c.nodeOps[id]
+	op := c.peekLiveLocked(id).op
 	switch {
 	case n == nil:
 		c.mu.Unlock()

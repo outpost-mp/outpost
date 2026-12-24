@@ -31,7 +31,9 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	// The state a started controller has (see runController), so handlers meet what they meet in production.
 	c.nodes, c.conns, c.lastHB, c.lastSeen = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]*Heartbeat{}, map[string]time.Time{}
 	c.tokens, c.usedTok = map[string]time.Time{}, map[string]usedToken{}
-	c.jobs, c.updates, c.waiters, c.nodeOps = map[string]*JobRec{}, map[string]*UpdateStatus{}, map[string]chan *JobResult{}, map[string]*nodeOpView{}
+	c.jobs, c.waiters = map[string]*JobRec{}, map[string]chan *JobResult{}
+	clearUpdates(c)
+	clearOps(c)
 	c.pipelines, c.reserved = map[string]*pipeline{}, map[string]int{}
 	c.resumeWake = make(chan struct{}, 1)
 	c.loadReleases()

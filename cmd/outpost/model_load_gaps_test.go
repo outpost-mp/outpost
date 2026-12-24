@@ -463,7 +463,7 @@ func TestLoadRequest(t *testing.T) {
 	}
 	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
 	c.mu.Lock()
-	op := c.nodeOps["a"]
+	op := c.peekLiveLocked("a").op
 	c.mu.Unlock()
 	if op.State != "failed" || op.LastFailure == nil || op.LastFailure.Error != "boom" {
 		t.Errorf("after a failed load the card says %+v", op)
@@ -576,12 +576,12 @@ func TestUnloadPauseRemoveAndCleanUp(t *testing.T) {
 	// Pausing works only on a download that is running.
 	for _, op := range []OpStatus{{}, {Op: "model.push", Target: "m", State: "downloading"}, {Op: "model.fetch", Target: "m", State: "done"}} {
 		stopped = false
-		c.nodeOps = map[string]*nodeOpView{"a": {OpStatus: op}}
+		setOps(c, map[string]*nodeOpView{"a": {OpStatus: op}})
 		if w := do(c.handlePauseNodeDownload, ""); w.Code != 409 || stopped {
 			t.Errorf("pausing %+v: %d, setup stopped: %v", op, w.Code, stopped)
 		}
 	}
-	c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", Target: "m", State: "downloading"}}
+	c.liveLocked("a").op = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", Target: "m", State: "downloading"}}
 	if w := do(c.handlePauseNodeDownload, ""); w.Code != 200 || !stopped {
 		t.Errorf("pause: %d %s, setup stopped: %v", w.Code, w.Body, stopped)
 	}
@@ -658,7 +658,7 @@ func TestNodeReportsAreCountedOnce(t *testing.T) {
 			t.Errorf("%s: history %v, want %v", name, got, want)
 		}
 		c.mu.Lock()
-		if f := c.nodeOps["a"].LastFailure; (f != nil) != tc.card {
+		if f := c.peekLiveLocked("a").op.LastFailure; (f != nil) != tc.card {
 			t.Errorf("%s: failure on the card: %+v", name, f)
 		}
 		if n := c.whyLocked("a").loadFailures; n != tc.counted {
@@ -682,7 +682,7 @@ func TestNodeReportsAreCountedOnce(t *testing.T) {
 	c := gapPool(t)
 	step := func(op, target, state string) *opFailure {
 		c.setNodeOp("a", OpStatus{Op: op, Target: target, State: state, Error: "why"})
-		return c.nodeOps["a"].LastFailure
+		return c.peekLiveLocked("a").op.LastFailure
 	}
 	step("model.load", "m", "failed")
 	if f := step("model.load", "m", "loading"); f == nil || f.Count != 1 {
@@ -786,7 +786,7 @@ func TestControllerCopyIsKeptWhileNeeded(t *testing.T) {
 		"being read by a node":   func(c *Controller) { c.modelServes = map[string]int{"m": 1} },
 		"being released":         func(c *Controller) { c.releasing = map[string]string{"m": "b"} },
 		"on its way to another node": func(c *Controller) {
-			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "m", State: "verifying"}}
+			c.liveLocked("b").op = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "m", State: "verifying"}}
 		},
 	} {
 		c, _ := loadFixture(t)

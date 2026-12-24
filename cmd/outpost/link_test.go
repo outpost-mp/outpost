@@ -224,7 +224,7 @@ func TestReportsAreTakenOnce(t *testing.T) {
 	events := func() int {
 		r.c.mu.Lock()
 		defer r.c.mu.Unlock()
-		return int(r.c.mail["n1"].got)
+		return int(r.c.peekLiveLocked("n1").mail.got)
 	}
 	for range 3 {
 		if err := r.n.send("ws.closed", struct{}{}); err != nil {
@@ -236,7 +236,7 @@ func TestReportsAreTakenOnce(t *testing.T) {
 		t.Fatalf("%d reports wait for a confirmation, want 3", r.waiting())
 	}
 	r.c.mu.Lock()
-	run := r.c.mail["n1"].run
+	run := r.c.peekLiveLocked("n1").mail.run
 	r.c.mu.Unlock()
 	for seq, want := range map[int64]bool{1: false, 3: false} {
 		if r.c.takeMail("n1", run, seq) != want {
@@ -498,7 +498,7 @@ func TestWaitForAnOperationOutlastsACut(t *testing.T) {
 
 	done = wait("other")
 	r.c.mu.Lock()
-	r.c.mail["n1"].run = "a new run" // as after a hello from the restarted program
+	r.c.peekLiveLocked("n1").mail.run = "a new run" // as after a hello from the restarted program
 	r.c.mu.Unlock()
 	if err := ended(done); !errors.Is(err, errNodeAway) || !strings.Contains(err.Error(), "restarted") {
 		t.Errorf("the node restarted: %v", err)
@@ -510,7 +510,7 @@ func TestNodeConnSoon(t *testing.T) {
 	away := func(run string, seen time.Duration) error {
 		c.mu.Lock()
 		delete(c.conns, "n")
-		c.mail = map[string]*mailBox{"n": {run: run}}
+		c.liveLocked("n").mail = &mailBox{run: run}
 		c.lastSeen["n"] = time.Now().Add(-seen)
 		c.mu.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), 600*time.Millisecond)
@@ -702,7 +702,7 @@ func TestBacklogGoesOnWhereItStopped(t *testing.T) {
 	for i := range 5 {
 		r.n.opStatus("model.push", fmt.Sprint("m", i), "done", 0, 0, "")
 	}
-	got := func() int64 { r.c.mu.Lock(); defer r.c.mu.Unlock(); return r.c.mail["n1"].got }
+	got := func() int64 { r.c.mu.Lock(); defer r.c.mu.Unlock(); return r.c.peekLiveLocked("n1").mail.got }
 	waitUntil(t, "five reports", func() bool { return got() == 5 })
 	r.link.down.Store(true)
 	r.link.cut()

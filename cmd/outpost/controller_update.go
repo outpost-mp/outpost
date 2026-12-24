@@ -235,7 +235,7 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 		c.mu.Unlock()
 		return errors.New("not updating: " + strings.Join(probs, "; "))
 	}
-	c.updates[id] = &UpdateStatus{Version: rel.Version, State: "sent", BytesTotal: rel.Bytes, Updated: time.Now()}
+	c.liveLocked(id).update = &UpdateStatus{Version: rel.Version, State: "sent", BytesTotal: rel.Bytes, Updated: time.Now()}
 	c.recordNodeEvent(id, "update", "Update to "+rel.Version+" sent", "")
 	msg := NodeUpdate{Version: rel.Version, Platform: rel.Platform, SHA256: rel.SHA256, Bytes: rel.Bytes}
 	c.mu.Unlock()
@@ -351,7 +351,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	running := c.runningLocked(id)
 	if to != "" && nc != nil && running == 0 {
 		c.holdAfterRollbackLocked(n.Hello.AgentVersion)
-		c.updates[id] = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
 		c.recordNodeEvent(id, "rollback", "Rollback to "+to+" sent", "")
 	}
 	c.mu.Unlock()

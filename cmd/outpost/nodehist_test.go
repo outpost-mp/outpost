@@ -145,18 +145,18 @@ func TestNodeHistSaveAndLoad(t *testing.T) {
 	c.saveHist()
 	c2 := &Controller{dataDir: dir, nodes: c.nodes}
 	c2.loadHist()
-	if h := c2.hist["a"]; h == nil || len(h.coarse) != 1 || h.coarse[0].CPU != 33 || len(h.pts) != 0 {
-		t.Fatalf("loaded %+v", c2.hist["a"])
+	if h := c2.peekLiveLocked("a").hist; h == nil || len(h.coarse) != 1 || h.coarse[0].CPU != 33 || len(h.pts) != 0 {
+		t.Fatalf("loaded %+v", c2.peekLiveLocked("a").hist)
 	}
-	if c2.hist["gone"] != nil {
+	if c2.peekLiveLocked("gone").hist != nil {
 		t.Fatal("a node that no longer exists was saved")
 	}
 	// A corrupt file starts the charts empty instead of failing.
 	os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte("{broken"), 0o600)
 	c3 := &Controller{dataDir: dir, nodes: c.nodes}
 	c3.loadHist()
-	if len(c3.hist) != 0 {
-		t.Fatalf("corrupt file loaded %v", c3.hist)
+	if histCount(c3) != 0 {
+		t.Fatalf("corrupt file loaded %d charts", histCount(c3))
 	}
 }
 
@@ -194,14 +194,14 @@ func TestCallSpeedKeepsItsOwnAverage(t *testing.T) {
 	c.recordCallSpeed("a", &InferenceOutput{FirstTokenMS: 3000}, now.Add(26*time.Second))
 	c.recordCallSpeed("a", &InferenceOutput{}, now.Add(27*time.Second)) // an older node: nothing measured
 	c.recordCallSpeed("gone", &InferenceOutput{FirstTokenMS: 5}, now)   // not a node
-	h := c.hist["a"]
+	h := c.peekLiveLocked("a").hist
 	for _, ring := range [][]histPoint{h.pts, h.coarse, h.daily} {
 		p := ring[len(ring)-1]
 		if p.FT != 2 || p.PP != 100 || p.CPU != 50 {
 			t.Fatalf("point %+v", p)
 		}
 	}
-	if c.hist["gone"] != nil {
+	if c.peekLiveLocked("gone").hist != nil {
 		t.Fatal("recorded a call for an unknown node")
 	}
 }
@@ -216,13 +216,13 @@ func TestNodeHistDailyRingKeeps90DaysAndSurvivesRestart(t *testing.T) {
 	}
 	c.recordHistLocked("a", &Heartbeat{CPUPct: 30}, now)
 	c.mu.Unlock()
-	if n := len(c.hist["a"].daily); n != histDayPoints {
+	if n := len(c.peekLiveLocked("a").hist.daily); n != histDayPoints {
 		t.Fatalf("daily ring has %d points", n)
 	}
 	c.saveHist()
 	c2 := &Controller{dataDir: dir, nodes: c.nodes}
 	c2.loadHist()
-	d := c2.hist["a"].daily
+	d := c2.peekLiveLocked("a").hist.daily
 	if len(d) == 0 || d[len(d)-1].CPU != 20 || d[len(d)-1].FT != -1 {
 		t.Fatalf("loaded daily %+v", d[len(d)-1])
 	}
@@ -230,7 +230,7 @@ func TestNodeHistDailyRingKeeps90DaysAndSurvivesRestart(t *testing.T) {
 	c2.mu.Lock()
 	c2.recordHistLocked("a", &Heartbeat{CPUPct: 50}, now)
 	c2.mu.Unlock()
-	if got := c2.hist["a"].daily[len(d)-1].CPU; got != 30 {
+	if got := c2.peekLiveLocked("a").hist.daily[len(d)-1].CPU; got != 30 {
 		t.Fatalf("after restart the day averages to %v, want 30", got)
 	}
 	rr := httptest.NewRecorder()
@@ -251,7 +251,7 @@ func TestNodeHistLoadsAFileFromBeforeTheSpeedFields(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte(fmt.Sprintf(`{"nodes":{"a":[{"t":%d,"cpu":5,"ram":1,"gpu":-1,"vram":-1,"temp":-1,"tps":-1}]}}`, t0)), 0o600)
 	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}}
 	c.loadHist()
-	p := c.hist["a"].coarse[0]
+	p := c.peekLiveLocked("a").hist.coarse[0]
 	if p.CPU != 5 || p.FT != -1 || p.PP != -1 {
 		t.Fatalf("old point read as %+v", p)
 	}

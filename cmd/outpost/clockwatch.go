@@ -276,7 +276,11 @@ func (c *Controller) tidyFutureDates(now time.Time) {
 	now = now.Round(0) // by the wall clock: two times noted by one run of the program are else compared by the seconds counted between them
 	late := now.Add(clockFuture)
 	c.mu.Lock()
-	for _, h := range c.hist {
+	for _, lv := range c.lives {
+		h := lv.hist
+		if h == nil {
+			continue
+		}
 		for _, pts := range []*[]histPoint{&h.pts, &h.coarse, &h.daily} {
 			*pts = slices.DeleteFunc(*pts, func(p histPoint) bool { return p.T > late.Unix() })
 		}

@@ -1,6 +1,6 @@
 ---
 title: One record per node for what the controller knows while it runs
-status: Step 1 built (this PR); steps 2 to 4 follow; untested on the real cluster
+status: Steps 1 and 2 built; steps 3 and 4 follow; untested on the real cluster
 size: M
 manual: Nothing to see in the web UI; no behaviour changes. On a cluster, the things to watch after an update are the ones these facts drive: a sleeping node is woken once and not flooded with packets, a node rests after a failed job, a restart asked from the Nodes page shows "restarting", a pool re-forms after a helper reconnects, and a removed node leaves nothing behind (remove a node, add it again, and it starts clean)
 ---
@@ -9,7 +9,7 @@ Removing a node cleared twenty of them by hand in `handleNodeDelete`, and a new 
 The design review of 2026-12-24 (stage 2 of its plan) moves them into one record per node, in small steps that
 each leave Outpost working. No lock is added or split: the record is guarded by the main lock like the maps were.
 
-- **Step 1 (this PR): the record and the ten least-used facts.** `nodeLive` in `cmd/outpost/nodelive.go` holds
+- **Step 1 (PR 923): the record and the ten least-used facts.** `nodeLive` in `cmd/outpost/nodelive.go` holds
   when a node was last warmed, woken, asked to restart, told about a failed update or asked for a decision, until
   when it rests after a failed job or is skipped as a source of model files, when its pool went stale, and how far
   its clock is off. `c.lives` replaces ten maps. Removing a node is one `delete(c.lives, id)` for all of them.
@@ -18,13 +18,25 @@ each leave Outpost working. No lock is added or split: the record is guarded by 
   one that nothing keeps, so looking at a node never makes a record. Setting a fact through it would be lost;
   `TestNothingIsSetThroughPeek` fails on the plain forms of that mistake (it reads lines, so it is not proof). A zero time means "never" or "not now"; the clock difference has
   `setSkew` and `skew()` because zero is a real value there.
-- **Nothing here is saved to disk.** These ten facts were memory only and still are, so an older data folder and a
-  rollback to the last stable version see no difference from this step. The saved per-node data (history and
-  last seen) moves in steps 2 and 3, and the tests of both cases come with them.
+- **Step 2: seven more facts.** The update sent to a node and how far it got, the operation it reported last and
+  the final result of each operation, its last tuning run, its charts, its counts of drops and crashes, and which
+  of its reports have arrived move into the record (`update`, `op`, `opFinal`, `tune`, `hist`, `why`, `mail`).
+  The web UI still gets the operations as one list by node (`opsViewLocked`). A fact that is a pointer is cleared
+  through `peekLiveLocked` with `= nil`.
+- **Older data and rollback.** Of all these facts only the charts are saved (`nodehist.json`), and the file does
+  not change: the record is where the charts live in memory, not part of the file. Checked both ways with the
+  code of the last stable version (1.5.16): it reads a file this version wrote, and this version reads a file it
+  wrote, with no point lost. `TestNodeHistFileKeepsItsShape` holds the file's shape from now on. The other facts
+  were memory only and still are. Last seen (saved with the node list) moves in step 3 with the same check.
+- **A hidden fault in a test, found by this step.** `TestTypedLoadAsksWhenItDownloadsOrReplaces` started a real
+  load in the background on a controller without the list of operations. The load crashed inside the main lock
+  and then waited for that lock for ever, so the crash never showed. With the record there is no list to forget,
+  the load ran on, and the test's half-made build cache showed. The test now has a whole one and waits for the
+  load to end. No app code was at fault.
 - **Kept as it was on purpose.** A fact can still be set for an id that is not in the node list, as with the maps.
   Refusing that is left to step 4, after every map has moved, so that this step changes no behaviour.
 
-Steps to come: 2) update state, running operations, tuning, history and reports; 3) heartbeats, last seen and
+Steps to come: 3) heartbeats, last seen and
 connections (the node link, the riskiest); 4) the rest, removal as one delete, and a test that fails on a new map
 keyed by node id.
 
