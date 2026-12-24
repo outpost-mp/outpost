@@ -289,6 +289,19 @@ func TestAgentCommandsOwnerOnlyAndPendingInvites(t *testing.T) {
 	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":""}`); code != 200 {
 		t.Fatalf("leaving the policy as it is should save: %d", code)
 	}
+	// PJ-8: the commands every task runs on the owner's nodes are the owner's too; sending them back unchanged
+	// (the settings dialog sends every field) is fine.
+	if code, _ := call("A", "POST", "/api/projects/pA", `{"test_command":"make test","format_command":"make lint"}`); code != 200 {
+		t.Fatal("the owner sets the commands")
+	}
+	for _, body := range []string{`{"test_command":"make other"}`, `{"format_command":"make other"}`, `{"format_command":""}`} {
+		if code, _ := call("C", "POST", "/api/projects/pA", body); code != 403 {
+			t.Fatalf("an editor changed a command with %s: %d", body, code)
+		}
+	}
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"test_command":"make test ","format_command":"make lint","instructions":"Be brief."}`); code != 200 {
+		t.Fatal("an editor saves the other settings")
+	}
 	if code, _ := call("A", "POST", "/api/projects/pA", `{"agent_commands":"ask_all"}`); code != 200 {
 		t.Fatalf("the owner could not set it: %d", code)
 	}

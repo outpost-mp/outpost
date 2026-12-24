@@ -8,6 +8,8 @@ let updPanel = null; // Details panel: null opens it by itself while an update r
 let updIndiv = false; // per-machine Update buttons are hidden until "Choose individually…"
 let ctlWaiting = false;
 let holdWatched = ''; // the restart (its start time) this page already waits for, so it is waited for once
+// updNone is what stands in place of a newer version when the controller has none for a node.
+const updNone = (n) => !n.version_gap ? 'up to date' : n.version_gap.newer ? 'newer than the controller' : 'older than the controller, nothing newer stored';
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
@@ -24,9 +26,9 @@ function nodeUpdRow(n) {
     const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
     return `<tr><td><span class="dot ${n.online ? 'on' : ''}" title="${n.online ? 'service online' : 'offline'}"></span></td><td><b>${esc(nodeName(n))}</b><div class="sub u2">${n.online ? 'online' : n.last_seen ? 'offline · seen ' + ago(n.last_seen) : 'never connected'}</div></td>
       <td class="hide-ph">${esc(h.os ? h.os + '-' + h.arch : '?')}</td><td>${h.agent_version ? 'v' + esc(h.agent_version) : '?'}</td>
-      <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) ? 'up to date' : 'no release uploaded') + '</span>'}</td>
+      <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) ? updNone(n) : 'no release uploaded') + '</span>'}</td>
       <td>${prog}</td>
-      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${n.online ? 'Up to date' : 'Offline'}</button>` : ''}
+      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${!n.online ? 'Offline' : n.version_gap ? 'No update' : 'Up to date'}</button>` : ''}
         ${h.rollback_to && n.online && !busy ? `<button class="small" data-act="node-rollback" data-id="${n.id}" title="Restart this node on the previous version">Roll back to v${esc(h.rollback_to)}</button>` : ''}</td></tr>`;
 }
 
@@ -60,11 +62,12 @@ function updGroupRows(nodes) {
     const avail = [...new Set(list.map((n) => n.update_to).filter(Boolean))];
     const can = list.filter((n) => n.update_to && n.online && !(n.update && UPD_BUSY.includes(n.update.state)));
     const label = key === 'offline' ? `${list.length} offline` : `${list.length} node${list.length === 1 ? '' : 's'}`;
+    const odd = list.filter((n) => n.version_gap).length;
     const nodeIds = can.map((n) => n.id).join(',');
     out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}"><td><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span></td><td><b><button type="button" class="row-btn" aria-expanded="${open}">${label}</button></b></td>
       <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(key)}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
-      <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : '<span class="muted">up to date</span>'}</td><td></td>
-      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">Up to date</button>` : ''}</td></tr>`);
+      <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : `<span class="muted">${odd ? (list.length === 1 ? updNone(list[0]) : `nothing newer stored, ${odd} on another version`) : 'up to date'}</span>`}</td><td></td>
+      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">${odd ? 'No update' : 'Up to date'}</button>` : ''}</td></tr>`);
     if (!open) continue;
     const sorted = [...list].sort((a, b) => (!!b.update_to - !!a.update_to) || nodeName(a).localeCompare(nodeName(b), undefined, { numeric: true }));
     const shown = updAll.has(key) ? sorted : sorted.slice(0, UPD_ROWS);
@@ -166,7 +169,9 @@ function renderUpdates() {
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button class="small" data-act="gh-check" ${g.busy ? 'disabled' : ''} title="Looks for a newer release now">${g.busy && g.busy.startsWith('checking') ? 'Checking…' : 'Check now'}</button><button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
     const src = !state.github_updates ? '' : !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
-    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">Everything runs <b>v${esc(state.version)}</b>${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
+    const other = state.nodes.filter((n) => n.version_gap).length; // on another version, with nothing stored to change that
+    const runs = `<b>v${esc(state.version)}</b>`;
+    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">${other ? `The controller runs ${runs}, ${other} node${other === 1 ? '' : 's'} another version` : `Everything runs ${runs}`}${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
   }
   setHTML('upd-bar', bar0);
   // The shimmer is rebuilt with the banner on each change; resuming at the clock's phase (a negative delay, since inline style attributes are blocked by the CSP) keeps it from restarting.
