@@ -234,7 +234,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	c.liveLocked("n1").restarts = time.Now()
 	c.liveLocked("n1").cooldown = time.Now().Add(time.Hour)
 	c.lastHB["n1"] = &Heartbeat{InferenceRdy: true, LoadedModel: "m"}
-	c.updates["n1"] = &UpdateStatus{Version: Version, State: "restarting"}
+	c.liveLocked("n1").update = &UpdateStatus{Version: Version, State: "restarting"}
 	c.jobs = map[string]*JobRec{
 		"kept":   {ID: "kept", NodeID: "n1", Status: "running"},
 		"lost1":  {ID: "lost1", NodeID: "n1", Status: "running"},
@@ -262,7 +262,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if time.Since(c.lastSeen["n1"]) > time.Minute || n.LastSeenAt == nil || !strings.HasPrefix(n.LastAddr, "127.0.0.1:") {
 		t.Errorf("last seen %v, saved %v, from %q", c.lastSeen["n1"], n.LastSeenAt, n.LastAddr)
 	}
-	if u := c.updates["n1"]; u.State != "done" || u.Version != Version {
+	if u := c.peekLiveLocked("n1").update; u.State != "done" || u.Version != Version {
 		t.Errorf("update: %+v", u)
 	}
 	got := map[string]string{}
@@ -292,7 +292,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if c.conns["n1"] == nil {
 		t.Error("the old connection's end took the new connection off the list")
 	}
-	delete(c.updates, "n1") // a disconnect right after an update is expected and not recorded
+	c.peekLiveLocked("n1").update = nil // a disconnect right after an update is expected and not recorded
 	c.mu.Unlock()
 	l2.CloseNow()
 	g.eventually("disconnected", g.hasEvent("n1", "disconnected", "lost"))
@@ -308,10 +308,10 @@ func TestReconnectKeepsAnUpdateThatIsNotDone(t *testing.T) {
 		version, state, want string
 	}{{"999.0.0", "restarting", "restarting"}, {Version, "restarting", "done"}, {"0.0.1", "failed", "done"}} {
 		g := newNodeLink(t)
-		g.c.updates["n1"] = &UpdateStatus{Version: tc.version, State: tc.state}
+		g.c.liveLocked("n1").update = &UpdateStatus{Version: tc.version, State: tc.state}
 		g.connect("k1", helloNow())
 		g.c.mu.Lock()
-		if u := g.c.updates["n1"]; u.State != tc.want {
+		if u := g.c.peekLiveLocked("n1").update; u.State != tc.want {
 			t.Errorf("update to %s that was %s, back on %s: %s, want %s", tc.version, tc.state, Version, u.State, tc.want)
 		}
 		g.c.mu.Unlock()
@@ -403,16 +403,16 @@ func TestFailedTrialReportIsShown(t *testing.T) {
 	h.TrialFailed = "9.9.9\n" + strings.Repeat("x", 400)
 	g.connect("k1", h)
 	g.c.mu.Lock()
-	u := g.c.updates["n1"]
+	u := g.c.peekLiveLocked("n1").update
 	g.c.mu.Unlock()
 	if u == nil || u.State != "failed" || u.Version != "9.9.9" || len(u.Error) != 300 {
 		t.Fatalf("%+v", u)
 	}
 	for _, report := range []string{"", "9.9.9", "9.9.9\n", "\nmessage"} {
 		g.c.mu.Lock()
-		delete(g.c.updates, "n1")
-		if note := g.c.trialFailedLocked(g.c.nodes["n1"], report); note != "" || g.c.updates["n1"] != nil {
-			t.Errorf("%q is not a report, but gave %q %+v", report, note, g.c.updates["n1"])
+		g.c.peekLiveLocked("n1").update = nil
+		if note := g.c.trialFailedLocked(g.c.nodes["n1"], report); note != "" || g.c.peekLiveLocked("n1").update != nil {
+			t.Errorf("%q is not a report, but gave %q %+v", report, note, g.c.peekLiveLocked("n1").update)
 		}
 		g.c.mu.Unlock()
 	}
@@ -674,7 +674,7 @@ func TestStatusMessages(t *testing.T) {
 	c.handleNodeMessage("removed", &Envelope{Type: "node.hello_update", Body: json.RawMessage(`{}`)}) // must not panic
 
 	raw("node.op_status", `{"op":"model.load","target":"m","state":"failed","error":"no memory"}`, time.Time{})
-	if len(c.nodeOps) == 0 {
+	if len(c.opsViewLocked()) == 0 {
 		t.Error("an operation's status is not shown")
 	}
 	raw("node.op_status", `[]`, time.Time{})
@@ -689,11 +689,11 @@ func TestStatusMessages(t *testing.T) {
 		return
 	}
 	raw("node.update_status", `[]`, time.Time{})
-	if c.updates["n"] != nil {
+	if c.peekLiveLocked("n").update != nil {
 		t.Error("an unreadable update status was stored")
 	}
 	raw("node.update_status", `{"version":"9.9.9","state":"downloading"}`, time.Time{})
-	if u := c.updates["n"]; u == nil || u.State != "downloading" || time.Since(u.Updated) > time.Minute || failures() != 0 {
+	if u := c.peekLiveLocked("n").update; u == nil || u.State != "downloading" || time.Since(u.Updated) > time.Minute || failures() != 0 {
 		t.Fatalf("%+v, %d failures", u, failures())
 	}
 	raw("node.update_status", `{"version":"9.9.9","state":"failed","error":"disk full"}`, time.Time{})

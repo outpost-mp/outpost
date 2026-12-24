@@ -87,12 +87,20 @@ func (c *Controller) transfersLocked() []string {
 			out = append(out, m.Name+" uploading from a browser")
 		}
 	}
-	for id, u := range c.updates {
+	for id, lv := range c.lives {
+		u := lv.update
+		if u == nil {
+			continue
+		}
 		if c.conns[id] != nil && now.Sub(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing") {
 			out = append(out, c.nodeLabelLocked(id)+" downloading its update")
 		}
 	}
-	for id, op := range c.nodeOps {
+	for id, lv := range c.lives {
+		op := lv.op
+		if op == nil {
+			continue
+		}
 		format, ok := nodeTransferOps[op.Op]
 		if !ok || c.conns[id] == nil || now.Sub(op.Updated) > nodeOpFresh || (op.State != "downloading" && op.State != "preparing") {
 			continue

@@ -419,7 +419,7 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 				name = n.Name
 			}
 			why := ""
-			if w := c.why[id]; w != nil {
+			if w := c.peekLiveLocked(id).why; w != nil {
 				why = w.lastDrop
 			}
 			c.notifyNodeOffline(name, why)

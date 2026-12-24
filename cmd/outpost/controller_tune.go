@@ -85,11 +85,8 @@ func (c *Controller) handleStartTune(w http.ResponseWriter, r *http.Request) {
 	}
 	c.reserved[id] = exclusive
 	n.Benching = true
-	if c.tunes == nil {
-		c.tunes = map[string]*tuneRun{}
-	}
 	run := &tuneRun{Model: req.Model, State: "running", Started: time.Now()}
-	c.tunes[id] = run
+	c.liveLocked(id).tune = run
 	c.mu.Unlock()
 	go c.runTune(id, req, run)
 	writeJSON(w, 202, map[string]bool{"ok": true})
@@ -135,7 +132,7 @@ func (c *Controller) runTune(id string, req TuneArgs, run *tuneRun) {
 
 func (c *Controller) handleGetTune(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	run := c.tunes[r.PathValue("id")]
+	run := c.peekLiveLocked(r.PathValue("id")).tune
 	var cp *tuneRun
 	if run != nil {
 		v := *run
@@ -149,7 +146,7 @@ func (c *Controller) handleCancelTune(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
 	nc := c.conns[id]
-	run := c.tunes[id]
+	run := c.peekLiveLocked(id).tune
 	c.mu.Unlock()
 	if nc == nil || run == nil || run.State != "running" {
 		writeJSON(w, 409, map[string]string{"error": "No tuning run is going on this node."})

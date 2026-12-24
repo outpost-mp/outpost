@@ -78,7 +78,7 @@ func (c *Controller) renderMetrics() string {
 		if n.Hello != nil {
 			r.version, r.platform = n.Hello.AgentVersion, n.Hello.OS+"/"+n.Hello.Arch
 		}
-		if w := c.why[id]; w != nil {
+		if w := c.peekLiveLocked(id).why; w != nil {
 			r.why = *w
 			r.why.drops, r.why.jobs = maps.Clone(w.drops), maps.Clone(w.jobs)
 		}

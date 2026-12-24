@@ -140,7 +140,7 @@ func reportsStayInOrder(t *testing.T) {
 	c := newNodeLink(t).c
 	c.mu.Lock()
 	c.jobs["j"] = &JobRec{ID: "j", NodeID: "n1", Kind: "exec", Status: "running"}
-	c.mail = map[string]*mailBox{"n1": {run: "r"}}
+	c.liveLocked("n1").mail = &mailBox{run: "r"}
 	c.mu.Unlock()
 	const reports = 2000
 	var wg sync.WaitGroup
@@ -231,13 +231,14 @@ func TestWelcomeOpensMailWithoutWaiting(t *testing.T) {
 
 // Every reason for "the node went away" is the wait's own, not the node's verdict on a build.
 func TestNodeAwayIsNotARefusedBuild(t *testing.T) {
-	c := &Controller{conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{}}}, mail: map[string]*mailBox{"n": {run: "r"}}}
+	c := &Controller{conns: map[string]*nodeConn{}, nodes: map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{}}}}
+	c.liveLocked("n").mail = &mailBox{run: "r"}
 	w := &opWatch{node: "n", key: opKey("runtime", "v"), run: "r", conn: &nodeConn{}}
 	var errs []error
 	errs = append(errs, c.goneLocked(&opWatch{node: "n"}, time.Now())) // gone, and it keeps no reports
 	c.conns["n"] = &nodeConn{}
 	errs = append(errs, c.goneLocked(w, time.Now())) // back on a new connection, and not doing this
-	c.mail["n"].run = "r2"
+	c.peekLiveLocked("n").mail.run = "r2"
 	errs = append(errs, c.goneLocked(w, time.Now())) // restarted
 	texts := map[string]bool{}
 	for _, err := range errs {
@@ -270,7 +271,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	variant := hello().Runtime.Variant
 	c := poolTestController(t)
 	c.settings = defaultSettings()
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.lastHB = map[string]*Heartbeat{}
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
@@ -324,7 +325,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 	h.Runtime = &RuntimeInfo{Build: "b100", Variant: variant}
 	c := poolTestController(t)
 	c.settings = defaultSettings()
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.runtimes = map[string]*RuntimeRec{variant: {Build: "b200", Variant: variant, Repo: llamaDefaultRepo}}
 	c.rtCache = &runtimeCache{locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	c.nodes["a"] = &NodeRec{ID: "a", Hello: h}

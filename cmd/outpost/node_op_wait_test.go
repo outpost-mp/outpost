@@ -8,7 +8,7 @@ import (
 )
 
 func opTestController() *Controller {
-	return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, conns: map[string]*nodeConn{"n": {}}, nodeOps: map[string]*nodeOpView{}}
+	return &Controller{nodes: map[string]*NodeRec{"n": {ID: "n"}}, conns: map[string]*nodeConn{"n": {}}}
 }
 
 func record(c *Controller, st OpStatus) {

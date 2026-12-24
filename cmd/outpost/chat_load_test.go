@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // "load X on node" from chat: names from the catalog, the plan, and when a typed /load still asks.
@@ -79,7 +81,9 @@ func TestTypedLoadAsksWhenItDownloadsOrReplaces(t *testing.T) {
 	if plan == nil || plan.Download || plan.Prev != "" {
 		t.Fatalf("on-disk plan: %+v (%s)", plan, why)
 	}
-	c.rtCache = &runtimeCache{}
+	// The load goes on in the background. It finds no llama.cpp release to install and ends, without the internet.
+	c.rtCache = &runtimeCache{releases: []ghRelease{}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
+		locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}
 	ct := c.newClusterTools(a.ID, true, "")
 	ct.asked = true
 	ctx, cancel := context.WithCancel(context.Background())
@@ -87,6 +91,11 @@ func TestTypedLoadAsksWhenItDownloadsOrReplaces(t *testing.T) {
 	if out, _ := ct.loadModel(ctx, "Model M", "gpu-box"); !strings.HasPrefix(out, "Started loading Model M") {
 		t.Fatalf("a typed load of a model on disk asked: %q", out)
 	}
+	waitUntil(t, "the background load to end", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.pipelines["n"] == nil
+	})
 }
 
 func TestLoadCommandRunsInTheBackground(t *testing.T) {

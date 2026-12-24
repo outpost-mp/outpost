@@ -43,17 +43,17 @@ func TestOlderBuild(t *testing.T) {
 }
 
 func TestOpFailureSticksThroughRetries(t *testing.T) {
-	c := &Controller{nodeOps: map[string]*nodeOpView{}, nodes: map[string]*NodeRec{}}
+	c := &Controller{nodes: map[string]*NodeRec{}}
 	c.setNodeOp("n", OpStatus{Op: "model.load", Target: "m", State: "failed", Error: "boom"})
 	c.setNodeOp("n", OpStatus{Op: "runtime", Target: "v", State: "preparing"})
 	c.setNodeOp("n", OpStatus{Op: "model.load", Target: "m", State: "failed", Error: "boom"})
 	c.setNodeOp("n", OpStatus{Op: "runtime", Target: "v", State: "preparing"})
-	lf := c.nodeOps["n"].LastFailure
+	lf := c.peekLiveLocked("n").op.LastFailure
 	if lf == nil || lf.Count != 2 {
 		t.Fatalf("failure should persist and count tries, got %+v", lf)
 	}
 	c.setNodeOp("n", OpStatus{Op: "model.load", Target: "m", State: "ready"})
-	if c.nodeOps["n"].LastFailure != nil {
+	if c.peekLiveLocked("n").op.LastFailure != nil {
 		t.Fatal("a successful load should clear the failure")
 	}
 }

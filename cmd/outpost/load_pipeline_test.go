@@ -142,13 +142,13 @@ func TestCancelledSetupSendsNothing(t *testing.T) {
 // "done" is what a helper says after rpc.stop; it must not satisfy the wait for lending.
 func TestLendingWaitNeedsReady(t *testing.T) {
 	c := loadTestController(t)
-	c.nodeOps = map[string]*nodeOpView{"h": {OpStatus: OpStatus{Op: "rpc", Target: "serve", State: "done"}}}
+	setOps(c, map[string]*nodeOpView{"h": {OpStatus: OpStatus{Op: "rpc", Target: "serve", State: "done"}}})
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	if err := c.waitNodeOpState(ctx, "h", "rpc", "serve", time.Minute, "ready"); err == nil {
 		t.Fatal(`"done" must not end the wait for "ready"`)
 	}
-	c.nodeOps["h"] = &nodeOpView{OpStatus: OpStatus{Op: "rpc", Target: "serve", State: "ready"}}
+	c.liveLocked("h").op = &nodeOpView{OpStatus: OpStatus{Op: "rpc", Target: "serve", State: "ready"}}
 	if err := c.waitNodeOpState(context.Background(), "h", "rpc", "serve", time.Minute, "ready"); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestPoolRefusesNodeWithoutTLS(t *testing.T) {
 // A load a newer request replaced on the node ends its waiter at once, without a failure to show or send.
 func TestReplacedLoadEndsWaiterQuietly(t *testing.T) {
 	c := loadTestController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "loading"})
 	go func() {
 		time.Sleep(100 * time.Millisecond)
@@ -238,7 +238,7 @@ func TestReplacedLoadEndsWaiterQuietly(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.nodeOps["a"].LastFailure != nil {
+	if c.peekLiveLocked("a").op.LastFailure != nil {
 		t.Fatal("a replaced load counted as a failure")
 	}
 }
@@ -246,12 +246,12 @@ func TestReplacedLoadEndsWaiterQuietly(t *testing.T) {
 // The replaced report of an old load does not overwrite what another operation shows on the node card.
 func TestReplacedLoadKeepsOtherStatus(t *testing.T) {
 	c := loadTestController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "other", State: "loading"})
 	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "failed", Error: opReplaced})
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if st := c.nodeOps["a"]; st.Target != "other" || st.State != "loading" {
+	if st := c.peekLiveLocked("a").op; st.Target != "other" || st.State != "loading" {
 		t.Fatalf("card status changed to %+v", st.OpStatus)
 	}
 	if r := c.opResultLocked("a", "model.load", "m"); r == nil || r.State != "failed" {
@@ -313,13 +313,13 @@ func TestLoadPipelineReleasesHelpers(t *testing.T) {
 // Removing a node forgets the last final status of its operations.
 func TestNodeRemovalClearsOpFinal(t *testing.T) {
 	c := loadTestController(t)
-	c.nodeOps = map[string]*nodeOpView{}
+	clearOps(c)
 	c.mu.Lock()
 	delete(c.conns, "b") // no live connection: handleNodeDelete would close it later
 	c.mu.Unlock()
 	c.setNodeOp("b", OpStatus{Op: "runtime", Target: "v", State: "done"})
 	c.mu.Lock()
-	if c.opFinal["b"] == nil {
+	if c.peekLiveLocked("b").opFinal == nil {
 		c.mu.Unlock()
 		t.Fatal("setup: no final status recorded")
 	}
@@ -329,8 +329,8 @@ func TestNodeRemovalClearsOpFinal(t *testing.T) {
 	c.handleNodeDelete(httptest.NewRecorder(), req)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.opFinal["b"]; ok {
-		t.Fatal("opFinal kept a removed node's results")
+	if c.lives["b"] != nil {
+		t.Fatal("a removed node's record was kept, and its operation results with it")
 	}
 }
 

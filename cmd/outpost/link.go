@@ -492,13 +492,10 @@ type mailBox struct {
 
 // openBoxLocked is called for a node's hello and returns the number of the last report taken.
 func (c *Controller) openBoxLocked(node string, h *Hello) (got int64) {
-	if c.mail == nil {
-		c.mail = map[string]*mailBox{}
+	if b := c.peekLiveLocked(node).mail; b == nil || b.run != h.RunID {
+		c.liveLocked(node).mail = &mailBox{run: h.RunID}
 	}
-	if b := c.mail[node]; b == nil || b.run != h.RunID {
-		c.mail[node] = &mailBox{run: h.RunID}
-	}
-	return c.mail[node].got
+	return c.peekLiveLocked(node).mail.got
 }
 
 // hearLocked counts part of a big message on a slow link as a sign of life: the heartbeats wait behind it.
@@ -518,7 +515,7 @@ func (c *Controller) takeMail(node, run string, seq int64) bool {
 
 // takeMailLocked is takeMail for a caller that acts on the report before it lets go of c.mu (handleNodeMail).
 func (c *Controller) takeMailLocked(node, run string, seq int64) bool {
-	b := c.mail[node]
+	b := c.peekLiveLocked(node).mail
 	if b == nil || b.run != run {
 		return true // an earlier run of the node's program: its numbers are its own
 	}
@@ -541,7 +538,7 @@ func (c *Controller) keepAlive(ctx context.Context, node, run string, nc *nodeCo
 		}
 		c.mu.Lock()
 		var got int64
-		if b := c.mail[node]; b != nil && b.run == run {
+		if b := c.peekLiveLocked(node).mail; b != nil && b.run == run {
 			got = b.got
 		}
 		c.mu.Unlock()
@@ -558,7 +555,7 @@ func (c *Controller) keepAlive(ctx context.Context, node, run string, nc *nodeCo
 // runOfLocked names the run of the node's program that is or was last connected, "" for a node that does not keep its
 // reports: such a one has lost them when it lost its connection.
 func (c *Controller) runOfLocked(node string) string {
-	if b := c.mail[node]; b != nil {
+	if b := c.peekLiveLocked(node).mail; b != nil {
 		return b.run
 	}
 	return ""

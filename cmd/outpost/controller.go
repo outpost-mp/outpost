@@ -196,9 +196,8 @@ type Controller struct {
 	lives       map[string]*nodeLive // per node: what is known about it while the controller runs (nodelive.go)
 	conns       map[string]*nodeConn
 	lastHB      map[string]*Heartbeat
-	energy      *energyLedger        // see energy.go (guarded by mu)
-	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
-	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
+	energy      *energyLedger // see energy.go (guarded by mu)
+	captures    captureStore  // call captures (callcapture.go): memory only, admins only, off unless turned on
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
 	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
@@ -220,7 +219,6 @@ type Controller struct {
 	ghAllQueued bool          // an Add node check is already waiting for a running check: more clicks do not queue another
 	ghWantAll   bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
 	ownBuildC   ownBuildCache // the running program, served by Add node (controller_addnode.go)
-	updates     map[string]*UpdateStatus
 
 	settings      Settings
 	sentOnce      onceStore                                // messages the web UI may send twice (once.go)
@@ -232,15 +230,12 @@ type Controller struct {
 	models        map[string]*ModelRec
 	runtimes      map[string]*RuntimeRec
 	rtCache       *runtimeCache
-	cad           *cadStore // 3D models (cad.go)
-	gens          *genStore // image generation: queue, stored results, settings (controller_images.go)
-	nodeOps       map[string]*nodeOpView
-	links         linkBook                       // measured speed and delay between nodes (controller_links.go), in memory only
-	tunes         map[string]*tuneRun            // node id -> the last "Tune this model" run (controller_tune.go), in memory only
-	opFinal       map[string]map[string]OpStatus // node id, then op+"\x00"+target: the last final (done, ready, failed) status of each operation, so a later one on the same node cannot hide it from its waiter
-	pipelines     map[string]*pipeline           // model setups in progress; cancel stops one
-	jobBlobs      map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
-	peerCopies    map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
+	cad           *cadStore                    // 3D models (cad.go)
+	gens          *genStore                    // image generation: queue, stored results, settings (controller_images.go)
+	links         linkBook                     // measured speed and delay between nodes (controller_links.go), in memory only
+	pipelines     map[string]*pipeline         // model setups in progress; cancel stops one
+	jobBlobs      map[string]map[string]string // job -> input path -> file on the controller, for nodes to download
+	peerCopies    map[string][]string          // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks         map[string]*Task
 	move          moveState            // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes       // damaged state files found at start-up (recovered.go)
@@ -278,12 +273,10 @@ type Controller struct {
 	groupMu       sync.Mutex
 	// resumeWake wakes autoResumeInterrupted on node heartbeats (nudgeResume).
 	resumeWake chan struct{}
-	reserved   map[string]int      // calls holding a node (see slotsLocked)
-	mail       map[string]*mailBox // which reports of each node have arrived (c.mu; link.go)
-	why        map[string]*nodeWhy // drops, crashes and job results per node (c.mu; node_why.go)
-	templates  []*Template         // saved tasks and schedules (templates.go), guarded by mu
-	trig       triggerHub          // event triggers for saved tasks (triggers.go), its own lock
-	health     *healthLog          // node health score (node_health.go)
+	reserved   map[string]int // calls holding a node (see slotsLocked)
+	templates  []*Template    // saved tasks and schedules (templates.go), guarded by mu
+	trig       triggerHub     // event triggers for saved tasks (triggers.go), its own lock
+	health     *healthLog     // node health score (node_health.go)
 	healthOnce sync.Once
 	nodeEv     *nodeEvents // node history timeline (node_events.go)
 	eventsOnce sync.Once
@@ -339,9 +332,9 @@ func runController(args []string) error {
 		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
 		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
 		catShapesKick: make(chan struct{}, 1),
-		jobs:          map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
-		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
-		pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+		jobs:          map[string]*JobRec{},
+		waiters:       map[string]chan *JobResult{},
+		pipelines:     map[string]*pipeline{}, reserved: map[string]int{},
 		resumeWake: make(chan struct{}, 1),
 	}
 	for _, n := range keyNotes {

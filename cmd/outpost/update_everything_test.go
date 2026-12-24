@@ -38,7 +38,7 @@ func finishNodeUpdates(t *testing.T, c *Controller, restarts *int) {
 			if *restarts != 0 {
 				t.Error("the controller restarted while node updates were downloading")
 			}
-			for _, u := range c.updates {
+			for _, u := range updatesView(c) {
 				u.State = "done"
 			}
 			c.mu.Unlock()
@@ -148,7 +148,7 @@ func TestAutoInstallUpdatesControllerAfterItsNodes(t *testing.T) {
 	go func() { c.autoInstall(); close(done) }()
 	for i := 0; ; i++ {
 		c.mu.Lock()
-		started := c.updates["a"] != nil
+		started := c.peekLiveLocked("a").update != nil
 		c.mu.Unlock()
 		if started {
 			break
@@ -173,13 +173,13 @@ func TestAutoInstallUpdatesControllerAfterItsNodes(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 	c.mu.Lock()
-	c.updates["a"].State = "done"
+	c.peekLiveLocked("a").update.State = "done"
 	for _, id := range []string{"b", "c"} {
-		if c.updates[id] == nil {
+		if c.peekLiveLocked(id).update == nil {
 			c.mu.Unlock()
 			t.Fatalf("node %s was not updated after the first node passed", id)
 		}
-		c.updates[id].State = "restarting" // binary installed: nothing more is needed from this controller
+		c.peekLiveLocked(id).update.State = "restarting" // binary installed: nothing more is needed from this controller
 	}
 	c.mu.Unlock()
 	select {
@@ -200,7 +200,7 @@ func TestAutoInstallHonoursAHoldSetWhileNodesUpdated(t *testing.T) {
 	go func() { c.autoInstall(); close(done) }()
 	for i := 0; ; i++ {
 		c.mu.Lock()
-		started := c.updates["a"] != nil
+		started := c.peekLiveLocked("a").update != nil
 		c.mu.Unlock()
 		if started {
 			break
@@ -226,13 +226,13 @@ func TestAutoInstallHonoursAHoldSetWhileNodesUpdated(t *testing.T) {
 	}
 	c.mu.Lock()
 	c.settings.GitHubHoldVersion = "9.9.9" // someone rolled a node back while the others updated
-	c.updates["a"].State = "done"
+	c.peekLiveLocked("a").update.State = "done"
 	for _, id := range []string{"b", "c"} {
-		if c.updates[id] == nil {
+		if c.peekLiveLocked(id).update == nil {
 			c.mu.Unlock()
 			t.Fatalf("node %s was not updated after the first node passed", id)
 		}
-		c.updates[id].State = "restarting" // binary installed: nothing more is needed from this controller
+		c.peekLiveLocked(id).update.State = "restarting" // binary installed: nothing more is needed from this controller
 	}
 	c.mu.Unlock()
 	select {

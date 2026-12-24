@@ -565,7 +565,7 @@ func (c *Controller) waitNodeUpdates(ids []string, max time.Duration) bool {
 		c.mu.Lock()
 		busy := false
 		for _, id := range ids {
-			if u := c.updates[id]; u != nil && (u.State == "sent" || u.State == "downloading" || u.State == "installing") {
+			if u := c.peekLiveLocked(id).update; u != nil && (u.State == "sent" || u.State == "downloading" || u.State == "installing") {
 				busy = true
 			}
 		}
@@ -659,7 +659,11 @@ func (c *Controller) autoInstall() {
 		log.Printf("auto-install: no node with the controller's system (%s) tried %s, so the controller stays on %s until one has", thisPlatform(), rel.Version, Version)
 	}
 	if ok {
-		for id, u := range c.updates {
+		for id, lv := range c.lives {
+			u := lv.update
+			if u == nil {
+				continue
+			}
 			if ours[id] && u.State == "restarting" {
 				continue // waited for above: its binary is installed, so it needs nothing more from this controller
 			}
