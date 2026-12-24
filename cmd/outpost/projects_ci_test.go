@@ -103,9 +103,9 @@ func TestWatchCIPassesAndUnreadable(t *testing.T) {
 	ciStub(t, &state)
 	c, p, task := ciProject(t)
 	state.Store("pending")
-	go func() { // the checks finish once the watcher has seen them running
-		for end := time.Now().Add(20 * time.Second); !hasEvent(task, "watching the checks") && time.Now().Before(end); {
-			time.Sleep(2 * time.Millisecond)
+	go func() { // the checks pass once the watch has said that it waits: a fixed 60 ms was too short on a slow race run
+		for i := 0; i < 1000 && !hasEvent(task, "watching the checks"); i++ {
+			time.Sleep(5 * time.Millisecond)
 		}
 		state.Store("pass")
 	}()
