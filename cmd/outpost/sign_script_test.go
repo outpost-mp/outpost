@@ -99,12 +99,16 @@ func TestCompatSignScriptSignsOnlyWhatWasBuilt(t *testing.T) {
 for a in "$@"; do last=$a; done
 case "$*" in
 *"--method DELETE"*) rm -f "$REL/${last##*/}" ;;
-*"-F draft=false"*) echo published > "$REL.state"; [ -z "$SWAP" ] || echo other > "$REL/llama-v1.2.0-bin-ubuntu22-arm64.tar.gz" ;;
-*"[.draft,"*) printf '%s\tllama-compat-v1.2.0\n' "${DRAFT:-true}" ;;
+*"-F draft=true"*) rm -f "$REL.state"; echo unpublished > "$REL.back" ;;
+*"-F draft=false"*) case "$*" in *"tag_name=llama-compat-v1.2.0"*) ;; *) echo "published without its tag" >&2; exit 1 ;; esac
+  echo published > "$REL.state"; [ -z "$SWAP" ] || echo other > "$REL/llama-v1.2.0-bin-ubuntu22-arm64.tar.gz" ;;
+*"[.draft,"*) case "$*" in *releases/7*) ;; *) exit 1 ;; esac
+  if [ -e "$REL.state" ]; then printf 'false\tllama-compat-v1.2.0\n'; else printf '%s\tllama-compat-v1.2.0\n' "${DRAFT:-true}"; fi ;;
 *'select(.name!='*) for f in "$REL"/*; do n=${f##*/}; case $n in SHA256SUMS*) ;; *) printf '%s\t%s\n' "$n" "$n" ;; esac; done ;;
 *'select(.name=='*) for f in "$REL"/SHA256SUMS*; do [ -e "$f" ] && echo "${f##*/}"; done ;;
-*octet-stream*releases/assets/*) cat "$REL/${last##*/}" ;;
-*uploads.github.com*) for a in "$@"; do case $a in *name=*) cp "$last" "$REL/${a##*name=}" ;; esac; done ;;
+*octet-stream*releases/assets/*) [ -z "$NODOWNLOAD" ] || exit 1; cat "$REL/${last##*/}" ;;
+*uploads.github.com*releases/7/*) for a in "$@"; do case $a in *name=*) n=${a##*name=}; [ ! -e "$REL/$n" ] || { echo "$n exists already" >&2; exit 1; }; cp "$last" "$REL/$n" ;; esac; done ;;
+*) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 exit 0
 `
@@ -112,14 +116,19 @@ exit 0
 	const arm, mac = "llama-v1.2.0-bin-ubuntu22-arm64.tar.gz", "llama-v1.2.0-bin-macos-x64-noavx2.tar.gz"
 	built := sumOf("arm") + "  " + arm + "\n" + sumOf("mac") + "  " + mac + "\n"
 	for _, tc := range []struct {
-		name   string
-		change func(rel string)
-		args   []string // tag, id, checksums; nil = as the workflow passes them
-		draft  string
-		want   string // in the output when it must refuse
+		name       string
+		change     func(rel string)
+		args       []string // tag, id, checksums; nil = as the workflow passes them
+		draft      string
+		want       string // in the output when it must refuse
+		nodownload string
 	}{
 		{name: "as built"},
-		{name: "a forced rebuild over signed files", change: func(rel string) { os.WriteFile(filepath.Join(rel, "SHA256SUMS"), []byte("old"), 0o644) }},
+		{name: "a forced rebuild over signed files", change: func(rel string) {
+			os.WriteFile(filepath.Join(rel, "SHA256SUMS"), []byte("old"), 0o644)
+			os.WriteFile(filepath.Join(rel, "SHA256SUMS.sig"), []byte("old"), 0o644)
+		}},
+		{name: "a download that fails", nodownload: "1", want: "could not download"},
 		{name: "a swapped archive", change: func(rel string) { os.WriteFile(filepath.Join(rel, arm), []byte("other"), 0o644) }, want: "not the archives this run built"},
 		{name: "one more file", change: func(rel string) {
 			os.WriteFile(filepath.Join(rel, "llama-v1.2.0-bin-ubuntu-x64.tar.gz"), []byte("x"), 0o644)
@@ -163,7 +172,7 @@ exit 0
 			swap = "1"
 		}
 		cmd := exec.Command("sh", append([]string{filepath.Join(dir, "sign.sh")}, args...)...)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "REL="+rel, "SWAP="+swap, "DRAFT="+tc.draft, "GITHUB_REPOSITORY=o/r")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "REL="+rel, "SWAP="+swap, "DRAFT="+tc.draft, "NODOWNLOAD="+tc.nodownload, "GITHUB_REPOSITORY=o/r")
 		out, err := cmd.CombinedOutput()
 		_, serr := os.Stat(rel + ".state")
 		published := serr == nil
@@ -175,8 +184,9 @@ exit 0
 			}
 			continue
 		}
-		if err == nil || published != (swap != "") || !strings.Contains(string(out), tc.want) {
-			t.Errorf("%s: err %v, published %v\n%s", tc.name, err, published, out)
+		_, berr := os.Stat(rel + ".back")
+		if err == nil || published || (berr == nil) != (swap != "") || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%s: err %v, published %v, made a draft again %v\n%s", tc.name, err, published, berr == nil, out)
 		}
 		if _, e := os.Stat(filepath.Join(rel, "SHA256SUMS.sig")); e == nil && swap == "" {
 			t.Errorf("%s: a signature was uploaded", tc.name)
@@ -198,10 +208,25 @@ func TestNoWorkflowSignsAnExistingRelease(t *testing.T) {
 	if _, err := os.Stat("../../.github/sign-release-assets.sh"); err == nil {
 		t.Error(".github/sign-release-assets.sh signs whatever a release holds; it must stay removed")
 	}
+	for name, other := range texts {
+		if strings.Contains(other, "sign-release-assets") {
+			t.Errorf("%s uses sign-release-assets.sh", name)
+		}
+	}
 	names, blocks := workflowJobs(text)
+	signing := 0
+	defer func() {
+		if signing != 1 {
+			t.Errorf("%d jobs of llama-compat.yml hold the signing key, expected 1", signing)
+		}
+	}()
 	for i, j := range blocks {
 		if !strings.Contains(j, "OUTPOST_SIGNING_KEY") {
 			continue
+		}
+		signing++
+		if strings.Count(j, "run:") != 1 || strings.Contains(j, "sh .github/sign-sums.sh") {
+			t.Errorf("job %s does more with the signing key than run sign-llama-compat.sh", names[i])
 		}
 		if !strings.Contains(j, "sign-llama-compat.sh \"$TAG\" \"$ID\" \"$SUMS\"") || !strings.Contains(j, "needs.upload.outputs.sums") || !strings.Contains(j, "needs.upload.outputs.id") {
 			t.Errorf("job %s signs without the checksums and the release id of this run's upload job", names[i])

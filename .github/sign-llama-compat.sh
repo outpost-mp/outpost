@@ -30,14 +30,23 @@ fetch() {
   gh api --paginate "$api/assets" --jq '.[] | select(.name!="SHA256SUMS" and .name!="SHA256SUMS.sig") | "\(.id)\t\(.name)"' |
   while IFS="$(printf '\t')" read -r aid name; do
     case $name in */*|.*) echo "odd asset name $name" >&2; exit 1;; esac
-    gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > "$1/$name"
+    gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$aid" > "$1/$name" || { echo "could not download $name" >&2; exit 1; }
   done
 }
 # check <dir>: its files must be exactly the expected list.
-check() { (cd "$1" && LC_ALL=C sha256sum -- * | LC_ALL=C sort) | cmp -s - "$want" || { echo "the draft's files are not the archives this run built" >&2; exit 1; }; }
+# On a mismatch the two lists are printed: a forced rebuild of an older release stops here until a file this
+# workflow no longer builds is deleted from the draft by hand.
+check() {
+  (cd "$1" && LC_ALL=C sha256sum -- * | LC_ALL=C sort) > "$work/found"
+  cmp -s "$work/found" "$want" && return 0
+  echo "the draft's files are not the archives this run built" >&2
+  echo "built by this run:" >&2; cat "$want" >&2
+  echo "in the release:" >&2; cat "$work/found" >&2
+  return 1
+}
 
 fetch "$work/files"
-check "$work/files"
+check "$work/files" || exit 1
 (cd "$work/files" && sha256sum -- * > "$work/SHA256SUMS")
 cat "$work/SHA256SUMS"
 sh "$(dirname "$0")/sign-sums.sh" "$work"
@@ -49,8 +58,13 @@ done
 for f in SHA256SUMS SHA256SUMS.sig; do
   gh api --method POST -H 'Content-Type: application/octet-stream' "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$ID/assets?name=$f" --input "$work/$f" >/dev/null
 done
-gh api --method PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
-# A swap after the check above would be caught here, loudly (controllers refuse such a build anyway).
+# tag_name is sent again: without it GitHub can publish a draft under a tag of its own making.
+gh api --method PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false -f tag_name="llama-compat-$TAG" >/dev/null
+# A change after the check above is caught here, loudly, and the release goes back to a draft (controllers refuse
+# such a build anyway).
+unpublish() { gh api --method PATCH "$api" -F draft=true -f tag_name="llama-compat-$TAG" >/dev/null || true; echo "$1; the release was made a draft again" >&2; exit 1; }
+info=$(gh api "$api" --jq '[.draft, .tag_name] | @tsv')
+[ "$info" = "$(printf 'false\tllama-compat-%s' "$TAG")" ] || unpublish "after publishing, release $ID is not llama-compat-$TAG ($info)"
 fetch "$work/after"
-check "$work/after"
+check "$work/after" || unpublish "the release changed while it was published"
 echo "Published llama-compat-$TAG"
