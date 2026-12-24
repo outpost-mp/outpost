@@ -268,7 +268,9 @@ func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
 func toolVersion(path string, spec toolSpec) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, path, spec.versionArg...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, path, spec.versionArg...)
+	cmd.WaitDelay = time.Second // a version command that leaves a child with its output must not hold the check
+	b, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", false
 	}

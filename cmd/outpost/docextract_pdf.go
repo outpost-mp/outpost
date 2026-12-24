@@ -118,6 +118,7 @@ func pdfTextSafe(data []byte) (string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), pdfChildTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, self, "pdf-text")
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = bytes.NewReader(data)
 	out := capBuffer{max: pdfChildMaxOut}
 	cmd.Stdout = &out

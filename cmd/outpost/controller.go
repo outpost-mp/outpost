@@ -144,6 +144,7 @@ type JobRec struct {
 	Inference  *InferenceOutput `json:"inference,omitempty"`
 	Cleaned    *WSClosed        `json:"cleaned,omitempty"`
 	workspace  string
+	due        int64 // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
 }
 
 type Controller struct {
@@ -415,7 +416,7 @@ func runController(args []string) error {
 	mux := c.controllerRoutes()
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
+		Handler:           dropStuckReaders(logRequests(secureHeaders(c.scopeGate(mux)))),
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads

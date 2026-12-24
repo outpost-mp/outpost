@@ -711,6 +711,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	}
 	job.Spec, _ = json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: "allow"}) // typed by the owner: trusted
 	rec := &JobRec{ID: job.JobID, NodeID: id, NodeName: displayName(n), Kind: "exec", Command: req.Command, Status: "dispatched", Created: time.Now()}
+	rec.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
 	c.addJobLocked(rec)
 	c.mu.Unlock()
 

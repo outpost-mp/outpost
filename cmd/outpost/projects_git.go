@@ -78,6 +78,9 @@ func validBranch(b string) bool {
 		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".") && !strings.HasSuffix(b, ".lock") && !strings.Contains(b, "..") && !strings.Contains(b, "//")
 }
 
+// gitWaitDelay is how long git's output is still read after git was ended at its time limit.
+var gitWaitDelay = 5 * time.Second
+
 // git runs one git command for a project in dir and returns its combined output.
 func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...string) (string, error) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -110,6 +113,12 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	env := gitEnv(os.Environ(), p.dir, user, token, keyFile)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env = dir, env
+	// git talks to the server through a helper of its own (git-remote-https, ssh) that holds git's output too. Ending
+	// git at the time limit left the helper, and the wait for the output went on for as long as a silent server kept the
+	// helper: the task's place in its project stayed taken. The whole group is ended, and the output is given up
+	// shortly after.
+	setProcGroup(cmd)
+	cmd.WaitDelay = gitWaitDelay
 	out, err := cmd.CombinedOutput()
 	s := string(out)
 	if token != "" {
@@ -118,6 +127,7 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	s = strings.TrimSpace(s)
 	if err != nil {
 		if ctx.Err() != nil {
+			killProcGroup(cmd) // a helper that did not end when asked
 			return s, fmt.Errorf("git %s timed out", args[0])
 		}
 		msg := firstLine(lastGitLines(s, 3), 400)

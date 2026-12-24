@@ -141,6 +141,12 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	}
 	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", kind
 	ch := t.resume
+	t.capSeq++
+	mine := t.capSeq
+	if t.capWaiting == nil {
+		t.capWaiting = map[int]bool{}
+	}
+	t.capWaiting[mine] = true
 	cost, cap := t.CostUSD, t.CapUSD
 	t.saveLocked()
 	t.mu.Unlock()
@@ -159,14 +165,19 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	for month, waiting := monthKey(time.Now()), true; waiting; {
 		select {
 		case <-ctx.Done():
+			t.mu.Lock()
+			delete(t.capWaiting, mine)
+			t.mu.Unlock()
 			return errCancelled
 		case <-ch:
+			t.passResume(mine, ch)
 			waiting = false
 		case <-nextMonth:
 			waiting = monthKey(time.Now()) == month
 		}
 	}
 	t.mu.Lock()
+	delete(t.capWaiting, mine)
 	t.Status, t.PausedFrom, t.CapKind = from, "", ""
 	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
 	cap = t.CapUSD
@@ -174,6 +185,28 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	t.mu.Unlock()
 	t.logf("info", "Continuing with a %s cap.", fmtUSD(cap))
 	return nil
+}
+
+// passResume hands a Resume on to the task's other calls that wait at a cap. Two can wait at once (a subtask being
+// done again by the planner beside the task's own run), and a Resume has room for one wake-up: the other call waited on,
+// with the task shown as running, until Stop. Only calls that waited when the Resume came are woken: one that pauses
+// again because the cap is still too low gets a new number and waits for the next Resume.
+func (t *Task) passResume(mine int, ch chan struct{}) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.capWaiting, mine)
+	if mine > t.capWokenTo { // the Resume itself woke this call, not a call before it
+		t.capWokenTo = t.capSeq
+	}
+	for k := range t.capWaiting {
+		if k <= t.capWokenTo {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+			return
+		}
+	}
 }
 
 // nodeCall runs one request on a node's local model, waiting for the node to be free.
