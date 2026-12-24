@@ -334,7 +334,7 @@ continues with whatever it changed. Investigations a plan would run side by side
 - **Turn it off** in Settings → Tasks (**Agent mode for fixes**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
 
-**Large projects.** When a follow-up's files are too big to paste into the planner's window, the
+**Large projects.** When a project's files are too big to paste into the planner's window, the
 planner gets an index instead: each file's path, size, first comment line and top-level
 functions and types (read with Go's own parser for `.go`, simple patterns for JS, Python and CSS).
 It can ask once for the files it wants by name. Workers get the full content of the files they
