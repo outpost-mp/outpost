@@ -1,0 +1,409 @@
+package main
+
+// Planning a task: answers that are not a plan, questions, notes that arrive while the planner writes, large projects,
+// mockups, tests first, and tasks nobody watches.
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const goodPlan = `{"title":"Dice","summary":"Rolls.","language":"python","note":" short ","subtasks":[{"id":"s1","title":"Core","files":["dice.py"],"instructions":"write roll()"},` +
+	`{"id":"s2","title":"CLI","files":["cli.py"],"depends_on":["s1"],"instructions":"write main()"}],"test_command":"python3 -m unittest"}`
+
+type planRig struct {
+	*bonRig
+	specs []InferenceSpec
+	sys   []string
+	asks  []string
+	hook  func(n int) // called while the planner writes answer n (from 0)
+}
+
+// newPlanRig is a task whose planner, a node, gives these answers in turn. "!" answers are cut off, "~" ones were a loop.
+func newPlanRig(t *testing.T, answers ...string) *planRig {
+	t.Helper()
+	r := &planRig{bonRig: newBonRig(t, map[string]string{"n1": "coder-30b"})}
+	c, tk := r.c, r.task
+	c.tasks = map[string]*Task{"t1": tk}
+	retireTasksAtCleanup(t, c)
+	c.spendLedger() // the first look writes spend.json, and a plan's title makes that look in the background
+	p := &Project{ID: "p1", Name: "Games", slot: make(chan struct{}, 1)}
+	p.slot <- struct{}{} // another task works, so an approved plan waits
+	c.projects = map[string]*Project{"p1": p}
+	tk.Title, tk.Prompt, tk.Planner, tk.Status, tk.Round, tk.Plan, tk.Subtasks, tk.ProjectID = "", "a dice game", "node:n1", "planning", 1, nil, nil, "p1"
+	if err := tk.makeDirs(); err != nil {
+		t.Fatal(err)
+	}
+	tk.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: "a dice game"})
+	c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		n := len(r.asks)
+		r.specs, r.sys, r.asks = append(r.specs, spec), append(r.sys, spec.Messages[0].Content), append(r.asks, spec.Messages[len(spec.Messages)-1].Content)
+		if r.hook != nil {
+			r.hook(n)
+		}
+		out := &InferenceOutput{Text: answers[min(n, len(answers)-1)], FinishReason: "stop"}
+		if s, ok := strings.CutPrefix(out.Text, "!"); ok {
+			out.Text, out.FinishReason = s, "length"
+		} else if s, ok := strings.CutPrefix(out.Text, "~"); ok {
+			out.Text, out.FinishReason = s, repeatFinish
+		} else if out.Text == "error" {
+			return nil, errors.New("the model fell over")
+		}
+		return out, nil
+	}
+	return r
+}
+
+func (r *planRig) kinds() string {
+	r.task.mu.Lock()
+	defer r.task.mu.Unlock()
+	var out []string
+	for _, m := range r.task.Messages {
+		out = append(out, m.Kind)
+	}
+	return r.task.Status + ": " + strings.Join(out, " ")
+}
+
+func TestAPlanWaitsForApproval(t *testing.T) {
+	r := newPlanRig(t, "Here it is:\n```json\n"+goodPlan+"\n```")
+	r.task.EstimateUSD = 3
+	r.c.planTask(shortCtx(t), r.task)
+	if got := r.kinds(); got != "awaiting_approval: text plan" {
+		t.Fatalf("%s\n%s", got, r.logs())
+	}
+	tk := r.task
+	if tk.Title != "Dice" || tk.EstimateUSD != 0 || tk.Approved != nil || len(tk.Subtasks) != 2 || tk.Subtasks[1].ID != "s2" || tk.Subtasks[1].Status != "pending" {
+		t.Errorf("%+v", tk)
+	}
+	if m := tk.Messages[1]; m.Text != "short" || m.Plan == nil || m.Plan.Title != "Dice" {
+		t.Errorf("%+v", m)
+	}
+	if !strings.Contains(r.asks[0], "User: a dice game") || strings.Contains(r.asks[0], "already asked") || strings.Contains(r.asks[0], "Nobody is watching") ||
+		strings.Contains(r.asks[0], "could not be used") || strings.Contains(r.sys[0], "MOCKUP MODE") || strings.Contains(r.sys[0], "need_files") || r.specs[0].Params.JSONSchema != nil {
+		t.Errorf("asked %s", r.asks[0])
+	}
+}
+
+func TestATitleThePersonGaveStays(t *testing.T) {
+	r := newPlanRig(t, goodPlan)
+	r.task.Title = "My game"
+	r.c.planTask(shortCtx(t), r.task)
+	if r.task.Title != "My game" {
+		t.Error(r.task.Title)
+	}
+}
+
+// An answer that is no plan is asked for again with the reason, and the second time held to the shape of a plan.
+func TestAnAnswerThatIsNoPlan(t *testing.T) {
+	for first, why := range map[string]string{
+		"Sure! I will write a game.": "not valid JSON",
+		"!" + goodPlan[:80]:          "reached the length limit",
+		"~" + goodPlan[:80]:          "kept repeating the same lines",
+		`{"title":"x","subtasks":[{"id":"s1","title":"a","files":[]}]}`: "lists no files",
+		`{"title":"x"}`: "has no subtasks",
+		`{"questions":[{"question":" ","options":[]}]}`: "no usable options",
+	} {
+		r := newPlanRig(t, first, goodPlan)
+		r.c.planTask(shortCtx(t), r.task)
+		if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 2 {
+			t.Errorf("%q: %s after %d calls\n%s", first, r.kinds(), len(r.asks), r.logs())
+			continue
+		}
+		if !strings.Contains(r.asks[1], "could not be used") || !strings.Contains(r.asks[1], why) || !strings.Contains(r.asks[1], "a dice game") {
+			t.Errorf("%q: asked again with %q", first, r.asks[1])
+		}
+		if r.specs[1].Params.JSONSchema == nil {
+			t.Errorf("%q: the second answer is not held to a shape", first)
+		}
+		if hot := *r.specs[1].Params.Temperature > 0.3; hot != strings.HasPrefix(first, "~") {
+			t.Errorf("%q: temperature %v", first, *r.specs[1].Params.Temperature)
+		}
+	}
+}
+
+func TestAPlannerThatNeverMakesAPlan(t *testing.T) {
+	r := newPlanRig(t, "no")
+	r.c.planTask(shortCtx(t), r.task)
+	if tk := r.task; r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 3 || !tk.Plan.Fallback || len(tk.Subtasks) != 1 ||
+		tk.Title != "a dice game" || !strings.Contains(tk.Plan.Note, "single agent task") || !tk.Plan.Subtasks[0].Edits {
+		t.Errorf("%s after %d calls: %+v", r.kinds(), len(r.asks), r.task.Plan)
+	}
+	r = newPlanRig(t, "no")
+	r.c.settings.AgentOff = true
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "failed: text error" || !strings.Contains(r.task.Error, "did not produce a usable plan") || r.task.Plan != nil {
+		t.Errorf("%s: %q", r.kinds(), r.task.Error)
+	}
+	r = newPlanRig(t, "error")
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "failed: text error" || !strings.Contains(r.task.Error, "the model fell over") || len(r.asks) != 1 {
+		t.Errorf("%s after %d: %q", r.kinds(), len(r.asks), r.task.Error)
+	}
+}
+
+func TestStopWhilePlanning(t *testing.T) {
+	for _, answer := range []string{goodPlan, "error", `{"questions":[{"question":"Colour?","options":["red","blue"]}]}`} {
+		r := newPlanRig(t, answer)
+		ctx, cancel := context.WithCancel(shortCtx(t))
+		r.hook = func(int) { cancel() }
+		r.c.planTask(ctx, r.task)
+		if r.kinds() != "planning: text" || r.task.Plan != nil || r.task.Asked {
+			t.Errorf("%.20s: %s", answer, r.kinds())
+		}
+	}
+}
+
+func TestThePlannerAsksOnce(t *testing.T) {
+	ask := `{"note":" two things ","questions":[{"question":"Colour?","options":["red","blue"],"recommended":["Red"]},{"question":"Size?","options":["small","big"]}]}`
+	r := newPlanRig(t, ask, ask, goodPlan)
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_answers: text questions" || !r.task.Asked || len(r.asks) != 1 {
+		t.Fatalf("%s\n%s", r.kinds(), r.logs())
+	}
+	if m := r.task.Messages[1]; m.Text != "two things" || len(m.Questions) != 2 || !slices.Equal(m.Questions[0].Recommended, []string{"red"}) {
+		t.Errorf("%+v", m)
+	}
+	r.task.addMsg(TaskMessage{Role: "user", Kind: "answers", Text: "Colour? → green"})
+	r.c.planTask(shortCtx(t), r.task) // asks again, is told off, then plans
+	if r.kinds() != "awaiting_approval: text questions answers plan" || len(r.asks) != 3 {
+		t.Fatalf("%s after %d", r.kinds(), len(r.asks))
+	}
+	for _, w := range []string{"You asked:\n  - Colour? (options: red / blue)\n", "User: Colour? → green", "You have already asked your questions"} {
+		if !strings.Contains(r.asks[1], w) {
+			t.Errorf("not told %q:\n%s", w, r.asks[1])
+		}
+	}
+	if !strings.Contains(r.asks[2], "you asked questions again") {
+		t.Errorf("%s", r.asks[2])
+	}
+}
+
+// A note sent while the planner writes is given to it with its answer so far, and never counts as a failed try.
+func TestANoteWhileThePlannerWrites(t *testing.T) {
+	r := newPlanRig(t, "no", "no", goodPlan, goodPlan)
+	r.hook = func(n int) {
+		if n == 2 {
+			r.task.mu.Lock()
+			r.task.Queued = append(r.task.Queued, QueuedNote{ID: "q1", Text: "with two dice"})
+			r.task.mu.Unlock()
+		}
+	}
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text text plan" || len(r.asks) != 4 || r.task.Plan.Fallback || len(r.task.Queued) != 0 {
+		t.Fatalf("%s after %d calls\n%s", r.kinds(), len(r.asks), r.logs())
+	}
+	if a := r.asks[3]; !strings.Contains(a, "Your answer to the request above") || !strings.Contains(a, `"title":"Dice"`) || !strings.Contains(a, "User: with two dice") {
+		t.Errorf("%s", a)
+	}
+	// One that was waiting before is simply part of the request.
+	r = newPlanRig(t, goodPlan)
+	r.task.Queued = []QueuedNote{{ID: "q1", Text: "with three dice"}}
+	r.c.planTask(shortCtx(t), r.task)
+	if len(r.asks) != 1 || !strings.Contains(r.asks[0], "User: with three dice") || r.kinds() != "awaiting_approval: text text plan" {
+		t.Errorf("%s: %s", r.kinds(), r.asks[0])
+	}
+}
+
+// The planner of a large project sees an index and may ask for files once.
+func TestPlanningOnALargeProject(t *testing.T) {
+	r := newPlanRig(t, `{"need_files":["pkg/a.py"]}`, `{"need_files":["pkg/b.py"]}`, goodPlan)
+	for _, f := range []string{"a", "b", "c", "d"} {
+		writeAt(t, filepath.Join(r.task.repoDir(), "pkg", f+".py"), "def func_"+f+"():\n    pass  # inside "+f+"\n"+strings.Repeat("# padding line\n", 600))
+	}
+	r.c.nodes["n1"].LoadPrefs = &ModelLoad{Ctx: 14000} // room for one of the files, not for all four
+	r.task.Round = 2
+	r.task.Messages[0].Text = "the first request"
+	r.task.Messages = append(r.task.Messages, TaskMessage{ID: "m2", Role: "user", Kind: "text", Text: "now with teams", Round: 2})
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text text plan" || len(r.asks) != 3 {
+		t.Fatalf("%s after %d\n%s", r.kinds(), len(r.asks), r.logs())
+	}
+	if !strings.Contains(r.sys[0], "need_files") || !strings.Contains(r.asks[0], "Project index") || !strings.Contains(r.asks[0], "func_a") || strings.Contains(r.asks[0], "inside a") {
+		t.Errorf("%s", r.asks[0])
+	}
+	for _, w := range []string{"Files you asked for:", "inside a", "User: now with teams", "Earlier requests and answers, oldest first:\n- the first request\n\n"} {
+		if !strings.Contains(r.asks[1], w) {
+			t.Errorf("not shown %q", w)
+		}
+	}
+	if strings.Contains(r.asks[2], "inside b") || !strings.Contains(r.asks[2], "could not be used") {
+		t.Error("files were given a second time")
+	}
+}
+
+func TestPlanningAFollowUpOnASmallProject(t *testing.T) {
+	r := newPlanRig(t, goodPlan)
+	writeAt(t, filepath.Join(r.task.repoDir(), "old.py"), "# the old code\n")
+	r.task.Seeded = true
+	p := r.c.plannerPrompt(r.task, 50000, nil)
+	if !strings.Contains(p, "This request starts from existing files") || !strings.Contains(p, "# the old code") || strings.Contains(p, "test command is") {
+		t.Errorf("%s", p)
+	}
+	r.c.projects["p1"].TestCommand = "make test"
+	if p = r.c.plannerPrompt(r.task, 50000, nil); !strings.Contains(p, "The project's test command is: make test") {
+		t.Errorf("%s", p)
+	}
+	r.task.Messages = append(r.task.Messages, TaskMessage{Kind: "plan", Role: "assistant", Round: 1, Plan: &Plan{Title: "First", Summary: "It was.", TestCommand: "old test"}},
+		TaskMessage{Role: "user", Kind: "steer", Text: "a steer", Round: 1}, TaskMessage{Role: "user", Kind: "text", Text: "dropped", Round: 1, Superseded: true},
+		TaskMessage{Role: "user", Kind: "text", Text: "the second", Round: 2, Images: []string{"a.png"}},
+		TaskMessage{Kind: "plan", Role: "assistant", Round: 2, Plan: &Plan{Title: "Second"}}, TaskMessage{Role: "user", Kind: "text", Text: "smaller please", Round: 2})
+	r.task.Round = 2
+	p = r.c.plannerPrompt(r.task, 50000, nil)
+	for _, w := range []string{"This is a follow-up request", "Project: First\nIt was.\n", "Test command so far: old test", "- a dice game\n", "Current project files:\n", "# the old code",
+		"User: the second\n(The user attached 1 image(s)", "You proposed a plan (below).", "Your latest plan:\n{\n  \"title\": \"Second\"", "User: smaller please"} {
+		if !strings.Contains(p, w) {
+			t.Errorf("no %q in\n%s", w, p)
+		}
+	}
+	for _, w := range []string{"a steer", "dropped", "User: a dice game", "starts from existing files"} {
+		if strings.Contains(p, w) {
+			t.Errorf("%q should not be there", w)
+		}
+	}
+}
+
+func TestAMockupPlan(t *testing.T) {
+	mock := `{"title":"Looks","setup_command":"x","test_command":"y","subtasks":[{"id":"a","title":"A","files":["mockups/a.html"],"instructions":"x"},{"id":"b","title":"B","files":["mockups/b.html"],"instructions":"y"}]}`
+	r := newPlanRig(t, goodPlan, mock)
+	r.task.Mockup, r.task.TestFirst = true, true
+	r.c.planTask(shortCtx(t), r.task)
+	if p := r.task.Plan; p == nil || !p.Mockup || p.TestCommand != "" || p.SetupCommand != "" || len(r.asks) != 2 || !strings.Contains(r.sys[0], "MOCKUP MODE") || !strings.Contains(r.asks[1], "mockups/<name>.html") {
+		t.Errorf("%+v after %d calls\n%s", p, len(r.asks), r.logs())
+	}
+	// Designs have no one-agent way out.
+	r = newPlanRig(t, "no")
+	r.task.Mockup = true
+	if r.c.planTask(shortCtx(t), r.task); r.kinds() != "failed: text error" {
+		t.Error(r.kinds())
+	}
+}
+
+func TestTestsFirst(t *testing.T) {
+	with := strings.Replace(goodPlan, `"subtasks":[`, `"subtasks":[{"id":"s0","title":"Tests","files":["test_dice.py"],"instructions":"test it"},`, 1)
+	r := newPlanRig(t, goodPlan, with)
+	r.task.TestFirst = true
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 2 || !strings.Contains(r.asks[1], "writes only the test files") || !strings.Contains(r.asks[0], strings.TrimSpace(testFirstRules)) {
+		t.Fatalf("%s after %d", r.kinds(), len(r.asks))
+	}
+	for _, s := range r.task.Plan.Subtasks[1:] {
+		if !slices.Contains(s.DependsOn, "s0") {
+			t.Errorf("%s does not wait for the tests", s.ID)
+		}
+	}
+	// Only a new project's first request starts with its tests.
+	r = newPlanRig(t, goodPlan)
+	r.task.TestFirst, r.task.Seeded = true, true
+	if r.c.planTask(shortCtx(t), r.task); len(r.asks) != 1 || strings.Contains(r.asks[0], strings.TrimSpace(testFirstRules)) {
+		t.Error("asked for on a project with files")
+	}
+}
+
+// Which plans start without a click.
+func TestPlansThatStartOnTheirOwn(t *testing.T) {
+	for name, x := range map[string]struct {
+		set  func(*Task)
+		runs bool
+		says string
+	}{
+		"a schedule":                 {func(t *Task) { t.Unattended = true }, true, "started by a schedule"},
+		"a schedule, second request": {func(t *Task) { t.Unattended, t.Round = true, 2 }, false, ""},
+		"a schedule, link answered":  {func(t *Task) { t.Unattended, t.LinkAnswered = true, true }, false, ""},
+		"the project chat":           {func(t *Task) { t.FromChat = true }, true, "the project conversation asked"},
+		"held":                       {func(t *Task) { t.FromChat, t.HoldReason = true, "a web page was read" }, false, "Waiting for you: a web page was read."},
+		"a plan was shown already":   {func(t *Task) { t.FromChat = true; t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan"}) }, false, ""},
+		"a later request":            {func(t *Task) { t.FromChat, t.Round = true, 2 }, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPlanRig(t, goodPlan)
+			x.set(r.task)
+			r.c.planTask(shortCtx(t), r.task)
+			deadline := time.Now().Add(5 * time.Second)
+			for r.task.statusNow() == "running" && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			r.task.mu.Lock()
+			defer r.task.mu.Unlock()
+			if (r.task.Approved != nil) != x.runs || (r.task.Status == "queued") != x.runs || !x.runs && r.task.Status != "awaiting_approval" {
+				t.Errorf("%s, approved %v", r.task.Status, r.task.Approved)
+			}
+			said := false
+			for _, m := range r.task.Messages {
+				said = said || m.Kind == "event" && x.says != "" && strings.Contains(m.Text, x.says)
+			}
+			if said != (x.says != "") {
+				t.Errorf("%+v", r.task.Messages)
+			}
+			if un := strings.Contains(r.asks[0], "Nobody is watching this task"); un != r.task.Unattended {
+				t.Errorf("told so: %v", un)
+			}
+		})
+	}
+}
+
+func (t *Task) statusNow() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Status
+}
+
+func TestPlansThatAreRefused(t *testing.T) {
+	many := func(n int) []PlanSubtask {
+		var out []PlanSubtask
+		for i := range n {
+			out = append(out, PlanSubtask{ID: string(rune('a' + i)), Files: []string{string(rune('a'+i)) + ".py"}})
+		}
+		return out
+	}
+	ok := func(p *Plan) bool { return validatePlan(p) == nil }
+	if !ok(&Plan{Subtasks: many(maxSubtasks)}) || ok(&Plan{Subtasks: many(maxSubtasks + 1)}) {
+		t.Error("the limit is off")
+	}
+	for name, s := range map[string][]PlanSubtask{
+		"no id":           {{ID: " ", Files: []string{"a"}}},
+		"the same id":     {{ID: "a", Files: []string{"a"}}, {ID: " a ", Files: []string{"b"}}},
+		"an empty path":   {{ID: "a", Files: []string{" ./ "}}},
+		"a path outside":  {{ID: "a", Files: []string{"/etc/passwd/../../x"}}, {ID: "b", Files: []string{"../x"}}},
+		"a hidden double": {{ID: "a", Files: []string{"x.py"}}, {ID: "b", Files: []string{" ./x.py"}}},
+	} {
+		if ok(&Plan{Subtasks: s}) {
+			t.Errorf("%s passed", name)
+		}
+	}
+	p := &Plan{Subtasks: []PlanSubtask{{ID: " a ", Files: []string{" ./x.py ", "x.py"}, Kind: " Investigate ", Difficulty: "HARD"}}, Artifacts: []string{" ./dist/* "}}
+	if err := validatePlan(p); err != nil || p.Subtasks[0].ID != "a" || p.Subtasks[0].Files[0] != "x.py" || p.Subtasks[0].Kind != "investigate" || p.Subtasks[0].Difficulty != "hard" || p.Artifacts[0] != "dist/*" {
+		t.Errorf("%v %+v", err, p)
+	}
+	for _, n := range []int{20, 21} {
+		p.Artifacts = slices.Repeat([]string{"dist/x"}, n)
+		if ok(p) != (n == 20) {
+			t.Errorf("%d artifact patterns", n)
+		}
+	}
+	if p.Artifacts = []string{"../out"}; ok(p) {
+		t.Error("an artifact outside passed")
+	}
+}
+
+func TestJoiningSubtasks(t *testing.T) {
+	p := &Plan{Subtasks: []PlanSubtask{
+		{ID: "a", Title: "One", Files: []string{"x.py"}, Instructions: "do x", Difficulty: "easy", Kind: "investigate"},
+		{ID: "b", Title: "Two", Files: []string{"./x.py", "y.py"}, Instructions: "do y", Difficulty: "hard", DependsOn: []string{"a", "d"}},
+		{ID: "c", Files: []string{"z.py"}, DependsOn: []string{"a", "b"}}, {ID: "d", Files: []string{"q.py"}}}}
+	mergeSharedFiles(p)
+	if len(p.Subtasks) != 3 {
+		t.Fatalf("%+v", p.Subtasks)
+	}
+	a, c := p.Subtasks[0], p.Subtasks[1]
+	if a.Title != "One + Two" || !slices.Equal(a.Files, []string{"x.py", "y.py"}) || a.Instructions != "do x\n\ndo y" || a.Difficulty != "hard" || a.Kind != "" || !slices.Equal(a.DependsOn, []string{"d"}) {
+		t.Errorf("%+v", a)
+	}
+	if !slices.Equal(c.DependsOn, []string{"a"}) {
+		t.Errorf("%+v", c)
+	}
+}
