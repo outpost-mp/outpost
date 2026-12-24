@@ -191,13 +191,20 @@ const Guard = (() => {
     if (s && typeof s.oi === 'number') { cur = s.oi; return; }
     cur = 0; history.replaceState({ oi: 0 }, '');
   }
+  // A page opened by a link starts at its top; Back and Forward keep the place the browser puts back. Without this
+  // the next page opened as far down as the last one was scrolled.
+  function go(isNew) {
+    const place = () => page + (page === 'stash' ? '/' + pageArg : ''), was = place();
+    route();
+    if (isNew && place() !== was) scrollTo(0, 0);
+  }
   async function onHashChange() {
     if (ignore > 0) { ignore--; return; }
     const s = history.state;
     const isNew = !(s && typeof s.oi === 'number');
     const idx = isNew ? cur + 1 : s.oi;
     const p = asking ? { what: 'this page', drop() {} } : pending();
-    if (!p) { if (isNew) history.replaceState({ oi: idx }, ''); cur = idx; route(); return; }
+    if (!p) { if (isNew) history.replaceState({ oi: idx }, ''); cur = idx; go(isNew); return; }
     // Put the old page back first, then ask.
     if (isNew) history.replaceState({ oi: idx }, '');
     if (idx !== cur) { ignore++; history.go(cur - idx); setTimeout(() => { ignore = 0; }, 600); }
@@ -209,7 +216,7 @@ const Guard = (() => {
       // history.go is not instant: drawing now would draw the page being left. The hashchange that
       // follows takes the normal path above (nothing is unsaved any more) and draws the new page.
       if (idx !== cur) { ignore = 0; history.go(idx - cur); return; }
-      route();
+      go(isNew);
     }
   }
   // Links in the page: ask before the hash changes at all (no history entry is made).

@@ -53,8 +53,9 @@ async def main():
         await chip.click(); await pg.wait_for_selector("#node-drawer .upd-chip")
         assert "↑ v" in await pg.inner_text("#node-drawer .upd-chip"), "the node's details name the version"
         await pg.keyboard.press("Escape")
-        # tick boxes take the chosen color
-        c = await pg.evaluate("() => { const e = document.documentElement, box = document.querySelector('input[type=checkbox]:not(.nk-box)'), was = e.getAttribute('data-accent'), at = () => getComputedStyle(box).accentColor; e.removeAttribute('data-accent'); const a = at(); e.setAttribute('data-accent', 'teal'); const b = at(); if (was) e.setAttribute('data-accent', was); else e.removeAttribute('data-accent'); return [a, b]; }")
+        # tick boxes take the chosen color (one that shows: WebKit does not work out new styles for hidden ones)
+        await go(pg, "#/users", ".us-paid input")
+        c = await pg.evaluate("() => { const e = document.documentElement, box = document.querySelector('.us-paid input'), was = e.getAttribute('data-accent'), at = () => getComputedStyle(box).accentColor; e.removeAttribute('data-accent'); const a = at(); e.setAttribute('data-accent', 'teal'); const b = at(); if (was) e.setAttribute('data-accent', was); else e.removeAttribute('data-accent'); return [a, b]; }")
         assert c[0] != c[1] and "auto" not in c, f"tick boxes ignore the chosen color: {c}"
         await go(pg, "#/spending", "#sp-tiles .tile")
         n, rows = await pg.locator("#sp-tiles > .tile").count(), await pg.evaluate(ROWS, "#sp-tiles > .tile")
