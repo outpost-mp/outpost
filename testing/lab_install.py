@@ -48,6 +48,8 @@ SERVICE = "OutpostNode"
 FIREWALL_RULE = "Outpost model sharing"  # internal/platform/firewall.go PeerFirewallRule
 PLATFORM = "windows-amd64"
 
+START_MENU = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", r"Microsoft\Windows\Start Menu\Programs\Outpost.lnk")
+
 
 def ps(cmd, timeout=600):
     try:
@@ -213,9 +215,13 @@ def uninstall(lab, exe, what):
         lab.fail(f"{what}: firewall rule '{FIREWALL_RULE}' still there after uninstall")
     else:
         lab.say("ok", f"{what}: uninstall removed the firewall rule")
-    lnk = os.path.join(os.environ.get("ProgramData") or r"C:\ProgramData", r"Microsoft\Windows\Start Menu\Programs\Outpost.lnk")
-    if os.path.exists(lnk):
-        lab.fail(f"{what}: the Start menu entry is still there after uninstall")
+    if os.path.exists(START_MENU):
+        if what == "original node":
+            # web-UI updates do not replace the installed outpost.exe, so this may be one from before the entry existed
+            lab.say("warn", f"{what}: its installed outpost.exe left the Start menu entry behind; removed it here")
+            os.remove(START_MENU)
+        else:
+            lab.fail(f"{what}: the Start menu entry is still there after uninstall")
     return st == "missing"
 
 
@@ -372,6 +378,9 @@ def reinstall(lab, root, exe, excluded, remote, old, before, name, fresh_id, tim
     import lab_update
     if excluded:
         set_defender(root, True)
+    marker = os.path.join(root, "node", ".start-menu-v1")
+    if os.path.exists(marker) and not os.path.exists(START_MENU):
+        os.remove(marker)  # the node adds the entry again at its start; an older outpost.exe does not
     code, out = run([exe, "install", "node"], 600)
     if code != 0:
         lab.fail(f"RESTORE: {exe} install node exited {code}: {out.strip()[-300:]}; run it by hand as administrator")
