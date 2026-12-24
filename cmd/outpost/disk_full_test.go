@@ -351,7 +351,7 @@ func TestGivenUpUploadStaysGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.saveModelLocked(&ModelRec{Name: "x", Source: "upload", Status: "uploading"})
-	if left := c.retryUnsaved(); len(left) != 1 {
+	if left := c.retryUnsaved(); !slices.Contains(left, filepath.Join("models", "x", "model.json")) {
 		t.Fatalf("waiting: %v", left)
 	}
 	removeUploadDir(filepath.Join(store, "x"))
