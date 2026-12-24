@@ -375,8 +375,10 @@ func TestMCPDamagedListDeletesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart := func(b []byte) { // of the controller, as far as this list goes
-		if err := os.WriteFile(m.connectorsPath(), b, 0o600); err != nil {
-			t.Fatal(err)
+		for _, p := range []string{m.connectorsPath(), m.connectorsPath() + ".bak"} {
+			if err := os.WriteFile(p, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		m.conn.mu.Lock()
 		m.conn.loaded, m.conn.unread, m.conn.items = false, false, nil

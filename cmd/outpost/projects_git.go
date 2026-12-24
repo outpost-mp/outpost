@@ -269,7 +269,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	if len(req) > len(msg) {
 		body := req
 		if len(body) > 4000 {
-			body = strings.ToValidUTF8(body[:4000], "") + "…"
+			body = clipBytes(body, 4000) + "…"
 		}
 		msg += "\n\n" + body
 	}

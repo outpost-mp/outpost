@@ -574,13 +574,15 @@ shall terminate as of the date such litigation is filed.
 
 -------------------------------------------------------------------------------
 libgomp.so.1 (GCC OpenMP runtime; bundled in Linux x86-64 builds, unmodified)
+libatomic.so.1 (GCC atomic operations; bundled in Linux x86-64 and arm64 builds, unmodified)
 -------------------------------------------------------------------------------
 
 License: GPL-3.0-or-later WITH GCC-exception-3.1 (GCC Runtime Library Exception).
-Taken unmodified from Debian's libgomp1 package. Corresponding source code: the GCC source
-package, obtainable with `apt source gcc` on Debian/Ubuntu, or from https://gcc.gnu.org/ and
-https://sources.debian.org/src/gcc-14/ . Outpost writes this library to disk only on machines
-that lack it, and only llama.cpp loads it. The Debian copyright file follows.
+Taken unmodified from Debian's libgomp1 (gcc-14) and libatomic1 (gcc-12, 12.2.0-14+deb12u1) packages.
+Corresponding source code: the GCC source package, obtainable with `apt source gcc` on Debian/Ubuntu,
+or from https://gcc.gnu.org/ , https://sources.debian.org/src/gcc-14/ and
+https://sources.debian.org/src/gcc-12/ . Outpost writes these libraries to disk only on machines
+that lack them; only llama.cpp loads libgomp and only Node.js loads libatomic. The Debian copyright file follows.
 
 This is the Debian GNU/Linux prepackaged version of the GNU compiler
 collection, containing Ada, C, C++, D, Fortran 95, Go, Objective-C,

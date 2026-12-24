@@ -627,7 +627,7 @@ func xlsText(data []byte) (string, int, error) {
 				return
 			}
 			if len(v) > maxDocText/4 {
-				v = v[:maxDocText/4]
+				v = clipBytes(v, maxDocText/4)
 			}
 			if old, ok := cells[[2]int{row, col}]; ok {
 				cellBytes -= len(old)

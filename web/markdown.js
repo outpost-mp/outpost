@@ -37,9 +37,9 @@ function mdEmphasis(s) {
   return s
     .replace(/\*\*\*(?=\S)(.+?\S|\S)\*\*\*/g, '<strong><em>$1</em></strong>')
     .replace(/\*\*(?=\S)(.+?\S|\S)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^\w])__(?=\S)(.+?\S|\S)__(?!\w)/g, '$1<strong>$2</strong>')
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])__(?=\S)(.+?\S|\S)__(?![\p{L}\p{M}\p{N}_])/gu, '$1<strong>$2</strong>')
     .replace(/\*(?=[^\s*])([^*]*?[^\s*]|[^\s*])\*/g, '<em>$1</em>')
-    .replace(/(^|[^\w])_(?=[^\s_])([^_]*?[^\s_]|[^\s_])_(?!\w)/g, '$1<em>$2</em>')
+    .replace(/(^|[^\p{L}\p{M}\p{N}_])_(?=[^\s_])([^_]*?[^\s_]|[^\s_])_(?![\p{L}\p{M}\p{N}_])/gu, '$1<em>$2</em>')
     .replace(/~~(?=\S)(.+?\S|\S)~~/g, '<del>$1</del>');
 }
 
@@ -148,7 +148,7 @@ function mdBlocks(lines, depth) {
         else if (lines[i].trim() && !mdStartsBlock(lines, i)) body.push(lines[i]);
         else break;
       }
-      out.push({ html: `<blockquote>${mdJoin(mdBlocks(body, depth + 1))}</blockquote>` });
+      out.push({ html: `<blockquote dir="auto">${mdJoin(mdBlocks(body, depth + 1))}</blockquote>` });
       continue;
     }
 
@@ -156,7 +156,7 @@ function mdBlocks(lines, depth) {
       const head = mdCells(line), rule = mdCells(lines[i + 1]);
       if (head.length === rule.length) {
         const al = rule.map((c) => (/^:-+:$/.test(c) ? ' class="md-c"' : /-:$/.test(c) ? ' class="md-r"' : ''));
-        let html = `<div class="md-table"><table><thead><tr>${head.map((c, k) => `<th${al[k]}>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>`;
+        let html = `<div class="md-table"><table dir="auto"><thead><tr>${head.map((c, k) => `<th${al[k]}>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>`;
         for (i += 2; i < lines.length && lines[i].trim() && lines[i].includes('|'); i++) {
           const row = mdCells(lines[i]);
           html += `<tr>${head.map((_, k) => `<td${al[k]}>${mdInline(row[k] || '')}</td>`).join('')}</tr>`;
@@ -203,7 +203,7 @@ function mdBlocks(lines, depth) {
         return `<li${t ? ' class="md-task"' : ''}>${mdJoin(blocks)}</li>`;
       }).join('');
       const start = ordered ? parseInt(items[0].num, 10) : 1;
-      out.push({ html: ordered ? `<ol${start !== 1 ? ` start="${start}"` : ''}>${lis}</ol>` : `<ul>${lis}</ul>` });
+      out.push({ html: ordered ? `<ol dir="auto"${start !== 1 ? ` start="${start}"` : ''}>${lis}</ol>` : `<ul dir="auto">${lis}</ul>` });
       continue;
     }
 

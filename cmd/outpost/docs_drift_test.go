@@ -149,6 +149,10 @@ func TestDocsNamedFilesExist(t *testing.T) {
 func TestDocsEnvVarsExist(t *testing.T) {
 	r := loadRepoFiles(t)
 	env := regexp.MustCompile(`\bOUTPOST_[A-Z0-9_]+\b`)
+	inCode := map[string]bool{} // collected once: a search of all the code for each name took minutes under the race detector
+	for _, v := range env.FindAllString(r.code, -1) {
+		inCode[v] = true
+	}
 	for _, doc := range r.docs {
 		seen := map[string]bool{}
 		for _, v := range env.FindAllString(r.read(t, doc), -1) {
@@ -156,7 +160,7 @@ func TestDocsEnvVarsExist(t *testing.T) {
 				continue
 			}
 			seen[v] = true
-			if !regexp.MustCompile(`\b` + v + `\b`).MatchString(r.code) {
+			if !inCode[v] {
 				t.Errorf("%s mentions %s, which no code or script reads", doc, v)
 			}
 		}

@@ -24,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Exit codes of `outpost task run --wait` (and the other commands where they apply).
@@ -403,7 +405,7 @@ func cliStatus(args []string, out, errOut io.Writer) int {
 				}
 			}
 		}
-		fmt.Fprintf(out, "%-20s %-8s %-40s %s\n", cliClip(n.Name, 20), state, cliClip(model, 40), busy)
+		fmt.Fprintf(out, "%s %-8s %s %s\n", cliCol(n.Name, 20), state, cliCol(model, 40), busy)
 	}
 	active := 0
 	for _, t := range tasks {
@@ -419,11 +421,48 @@ func cliStatus(args []string, out, errOut io.Writer) int {
 
 func cliJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
+// cliClip shortens s to n columns of a terminal.
 func cliClip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
+	if columns(s) <= n {
+		return s
 	}
-	return s
+	w, end := 0, 0
+	for i, r := range s {
+		if w += runeColumns(r); w > n-1 {
+			break
+		}
+		end = i + utf8.RuneLen(r)
+	}
+	return s[:wholeLetter(s, end)] + "…"
+}
+
+// cliCol is s as a table cell of n columns. fmt's own padding counts characters, and a Chinese one takes two columns.
+func cliCol(s string, n int) string {
+	s = cliClip(s, n)
+	return s + strings.Repeat(" ", max(0, n-columns(s)))
+}
+
+func columns(s string) int {
+	n := 0
+	for _, r := range s {
+		n += runeColumns(r)
+	}
+	return n
+}
+
+// runeColumns is how many columns of a terminal a character takes.
+func runeColumns(r rune) int {
+	switch {
+	case r < 0x300:
+		return 1
+	case unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
+		return 0 // drawn on the letter before it
+	case r >= 0x1100 && r <= 0x115F, r >= 0x2E80 && r <= 0x303E, r >= 0x3041 && r <= 0xA4CF, r >= 0xAC00 && r <= 0xD7A3,
+		r >= 0xF900 && r <= 0xFAFF, r >= 0xFE30 && r <= 0xFE6F, r >= 0xFF00 && r <= 0xFF60, r >= 0xFFE0 && r <= 0xFFE6,
+		r >= 0x1F300 && r <= 0x1F64F, r >= 0x1F680 && r <= 0x1F6FF, r >= 0x1F900 && r <= 0x1FAFF, r >= 0x20000 && r <= 0x3FFFD:
+		return 2
+	}
+	return 1
 }
 
 func cliTaskList(args []string, out, errOut io.Writer) int {

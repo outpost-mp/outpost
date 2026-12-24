@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 // asyncStateWrites is false in tests, which write in place (see TestMain).
@@ -30,29 +32,29 @@ type asyncFiles struct {
 }
 
 type pendingWrite struct {
-	b      []byte
-	mode   os.FileMode
-	backup bool // keep the previous file as .bak (writeFileAtomicBackup)
-	done   []chan struct{}
+	b    []byte
+	mode os.FileMode
+	how  store.Kept
+	done []chan struct{}
 }
 
 // write saves b to path in the background, replacing any save of the same
 // path that has not started yet.
-func (a *asyncFiles) write(path string, b []byte, mode os.FileMode, backup bool) {
+func (a *asyncFiles) write(path string, b []byte, mode os.FileMode, how store.Kept) {
 	if !asyncStateWrites {
-		writePending(path, &pendingWrite{b: b, mode: mode, backup: backup})
+		writePending(path, &pendingWrite{b: b, mode: mode, how: how})
 		return
 	}
-	a.queue(path, b, mode, backup)
+	a.queue(path, b, mode, how)
 }
 
-func (a *asyncFiles) queue(path string, b []byte, mode os.FileMode, backup bool) {
+func (a *asyncFiles) queue(path string, b []byte, mode os.FileMode, how store.Kept) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.pend == nil {
 		a.pend, a.busy, a.last = map[string]*pendingWrite{}, map[string]bool{}, map[string]chan struct{}{}
 	}
-	p := &pendingWrite{b: b, mode: mode, backup: backup, done: []chan struct{}{make(chan struct{})}}
+	p := &pendingWrite{b: b, mode: mode, how: how, done: []chan struct{}{make(chan struct{})}}
 	a.last[path] = p.done[0]
 	if old := a.pend[path]; old != nil { // never written itself: this newer content holds what it had
 		p.done = append(p.done, old.done...)
@@ -102,11 +104,7 @@ func (c *Controller) signInsSavedNow() { c.files.settle(c.sessionsPath(), c.apiT
 func (c *Controller) sharesSavedNow()  { c.files.settle(c.taskSharesPath()) }
 
 func writePending(path string, p *pendingWrite) {
-	how := keepPlain
-	if p.backup {
-		how = keepBackup
-	}
-	_ = keepFile(filepath.Base(path), path, p.b, p.mode, how)
+	_ = keepFile(filepath.Base(path), path, p.b, p.mode, p.how)
 }
 
 // flushState writes every booked state save now and returns once it is on disk: the node list and node history

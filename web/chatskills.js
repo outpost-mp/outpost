@@ -17,7 +17,7 @@ async function userSkillsLoad() {
   for (let i = CHAT_COMMANDS.length - 1; i >= 0; i--) if (CHAT_COMMANDS[i].skill) CHAT_COMMANDS.splice(i, 1);
   for (const sk of userSkills.filter((x) => x.enabled)) {
     if (CHAT_COMMANDS.some((c) => c.name === sk.name)) continue;
-    chatCommand(sk.name, 'Skill: ' + (sk.description.length > 70 ? sk.description.slice(0, 70) + '…' : sk.description), (arg) => skillSlash(sk, arg), { args: '<request>', when: () => !BUILTIN_SKILL_KIND[sk.name] || !chatProject });
+    chatCommand(sk.name, 'Skill: ' + (cut(sk.description, 70)), (arg) => skillSlash(sk, arg), { args: '<request>', when: () => !BUILTIN_SKILL_KIND[sk.name] || !chatProject });
     CHAT_COMMANDS[CHAT_COMMANDS.length - 1].skill = true;
   }
   if (typeof skillRender === 'function') skillRender();

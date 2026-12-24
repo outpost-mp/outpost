@@ -54,7 +54,6 @@ type connStore struct {
 	mu       sync.Mutex
 	loaded   bool
 	unread   bool // a saved list could not be read, now or at an earlier start: this one may lack programs that are in use
-	aside    bool // that file is still in place: the next save moves it aside first
 	items    []*Connector
 	clients  map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
 	programs map[string]*mcpClient    // for programs, by id and person
@@ -77,18 +76,8 @@ func (c *Controller) connLoadLocked() {
 		c.conn.unread = true
 		log.Printf("connectors: %s is still there, so programs that no connector uses stay on the nodes: put it back as connectors.json, or delete it, then restart the controller", c.connectorsBad())
 	}
-	b, err := os.ReadFile(c.connectorsPath())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		c.conn.unread, c.conn.aside = true, true
-		log.Printf("connectors: %s cannot be read: %v", c.connectorsPath(), explainErr(err))
-	}
-	if err == nil {
-		if err := json.Unmarshal(b, &c.conn.items); err != nil {
-			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
-			c.conn.items, c.conn.unread = nil, true
-			_ = writeFileAtomic(c.connectorsBad(), b, 0o600)
-			log.Printf("connectors: %s cannot be read (%v); a copy is kept as connectors.json.bad", c.connectorsPath(), explainErr(err))
-		}
+	if err := c.loadList("connectors", c.connectorsPath(), "Until then the nodes keep the connector programs they have.", decodeList(&c.conn.items)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.conn.unread = true
 	}
 	for _, x := range c.conn.items {
 		if l := x.Local; l != nil && l.State == mcpInstalling {
@@ -104,14 +93,8 @@ func (c *Controller) connLoadLocked() {
 }
 
 func (c *Controller) connSaveLocked() error {
-	if c.conn.aside { // what could not be read may be whole: it must not be replaced by a list that lacks it
-		if err := os.Rename(c.connectorsPath(), c.connectorsBad()); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		c.conn.aside = false
-	}
 	b, _ := json.MarshalIndent(c.conn.items, "", "  ")
-	return writeFileAtomic(c.connectorsPath(), b, 0o600)
+	return writeFileAtomicTwice(c.connectorsPath(), b, 0o600)
 }
 
 func (c *Controller) connByID(id string) *Connector {

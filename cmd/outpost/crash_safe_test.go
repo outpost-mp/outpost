@@ -62,10 +62,10 @@ func TestSettleWaitsForReplacedWrites(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "x.json")
 	a.settle(p) // nothing handed over yet
 	for i := 0; i < 200; i++ {
-		a.queue(p, []byte(`"old"`), 0o600, false)
+		a.queue(p, []byte(`"old"`), 0o600, keepPlain)
 		done := make(chan struct{})
 		go func() { a.settle(p); close(done) }()
-		a.queue(p, []byte(`"new"`), 0o600, false)
+		a.queue(p, []byte(`"new"`), 0o600, keepPlain)
 		a.settle(p)
 		if b, _ := os.ReadFile(p); string(b) != `"new"` {
 			t.Fatalf("have %s", b)

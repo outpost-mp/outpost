@@ -103,7 +103,7 @@ func cliSavedList(args []string, out, errOut io.Writer) int {
 		if s.LastRun != nil {
 			last = s.LastRun.Local().Format("2006-01-02 15:04") + " " + firstNonEmpty(s.LastStatus, "")
 		}
-		fmt.Fprintf(out, "%-30s %-36s %-9s %-17s %s\n", s.ID, cliClip(s.Name, 36), map[bool]string{true: "yes", false: "no"}[s.Headless], next, strings.TrimSpace(last))
+		fmt.Fprintf(out, "%-30s %s %-9s %-17s %s\n", s.ID, cliCol(s.Name, 36), map[bool]string{true: "yes", false: "no"}[s.Headless], next, strings.TrimSpace(last))
 	}
 	return cliOK
 }

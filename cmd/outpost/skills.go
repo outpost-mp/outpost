@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"log"
 	"maps"
 	"os"
 	"path"
@@ -392,18 +391,7 @@ func (c *Controller) skillDB() *skillStore {
 	if !s.loaded || s.dir != d { // tests use several data folders
 		s.dir, s.list, s.loaded = d, nil, true
 		p := filepath.Join(d, "index.json")
-		b, err := os.ReadFile(p)
-		if err == nil {
-			err = json.Unmarshal(b, &s.list)
-		}
-		if err != nil && !os.IsNotExist(err) { // keep the damaged index for a person to look at, rather than overwrite it with the next save
-			bad := p + ".damaged-" + time.Now().Format("20060102-150405")
-			log.Printf("skills: %s could not be read (%v); moved to %s and starting with no skills (version files are kept)", p, explainErr(err), bad)
-			if os.Rename(p, bad) != nil {
-				s.loaded = false // could not move it: try again next time, and never write over it
-			}
-			s.list = nil
-		}
+		_ = c.loadList("skills", p, "The version files of each skill are still there.", decodeList(&s.list))
 	}
 	return s
 }
@@ -413,7 +401,7 @@ func (s *skillStore) saveLocked() error {
 		return err
 	}
 	b, _ := json.MarshalIndent(s.list, "", "  ")
-	return writeFileAtomic(filepath.Join(s.dir, "index.json"), b, 0o600)
+	return writeFileAtomicTwice(filepath.Join(s.dir, "index.json"), b, 0o600)
 }
 
 func (s *skillStore) findLocked(id string) *Skill {

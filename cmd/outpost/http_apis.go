@@ -28,11 +28,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -94,18 +92,12 @@ func (c *Controller) apiLoadLocked() {
 		return
 	}
 	c.apis.loaded = true
-	if b, err := os.ReadFile(c.apisPath()); err == nil {
-		if err := json.Unmarshal(b, &c.apis.items); err != nil {
-			c.apis.items = nil
-			_ = writeFileAtomic(c.apisPath()+".bad", b, 0o600)
-			log.Printf("http apis: %s cannot be read (%v); a copy is kept as http_apis.json.bad", c.apisPath(), explainErr(err))
-		}
-	}
+	_ = c.loadList("HTTP APIs", c.apisPath(), "", decodeList(&c.apis.items))
 }
 
 func (c *Controller) apiSaveLocked() error {
 	b, _ := json.MarshalIndent(c.apis.items, "", "  ")
-	return writeFileAtomic(c.apisPath(), b, 0o600)
+	return writeFileAtomicTwice(c.apisPath(), b, 0o600)
 }
 
 func (c *Controller) apiByID(id string) *HTTPAPI {

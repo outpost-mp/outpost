@@ -11,6 +11,44 @@ let ctxTaskId = null, ctxReturn = null, renamingId = null; // sidebar task menu 
 let stateTimer = null, jobTimer = null, taskTimer = null, openJobId = null, loadNodeId = null, runNodeId = null;
 
 // ---------- helpers ----------
+// cut shortens s to about n characters and an ellipsis. It never ends inside a letter with its accents or an emoji.
+const letters = window.Intl && Intl.Segmenter ? new Intl.Segmenter() : null;
+function cut(s, n, end = '…') {
+  s = String(s ?? '');
+  if (s.length <= n) return s;
+  if (!letters) return Array.from(s.slice(0, n + 1)).slice(0, -1).join('') + end;
+  let at = 0;
+  for (const g of letters.segment(s.slice(0, n + 40))) { const to = g.index + g.segment.length; if (at && to > n) break; at = to; }
+  return s.slice(0, at) + (at < s.length ? end : '');
+}
+// fold is text as the search boxes compare it: small letters, without accents, Hebrew points and Arabic vowel signs, and the
+// same whichever way the letters are stored (a Mac stores é as two). foldText (textlang.go) is the controller's.
+function fold(s) {
+  s = String(s ?? '').toLowerCase();
+  if (/^[\x00-\x7f]*$/.test(s)) return s;
+  return s.normalize('NFKD').replace(/[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u064b-\u065f\u0670\u0640\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\ufe00-\ufe0f]/g, '')
+    .replace(/ı/g, 'i').replace(/ς/g, 'σ').normalize('NFKC');
+}
+// markWords is text as HTML with the folded words marked.
+function markWords(text, words) {
+  text = String(text ?? '').normalize('NFC');
+  words = words.filter(Boolean);
+  if (!words.length) return esc(text);
+  let low = ''; const from = []; // from[i]: where in text the letter behind low[i] begins
+  let i = 0;
+  for (const c of text) { const f = fold(c); for (let k = 0; k < f.length; k++) from.push(i); low += f; i += c.length; }
+  from.push(text.length);
+  const on = new Uint8Array(low.length + 1);
+  words.forEach((w) => { for (let at = low.indexOf(w); at >= 0; at = low.indexOf(w, at + w.length)) on.fill(1, at, at + w.length); });
+  let out = '';
+  for (let a = 0; a < low.length;) {
+    let b = a; while (b < low.length && on[b] === on[a]) b++;
+    const part = esc(text.slice(a ? from[a] : 0, from[b]));
+    out += on[a] ? `<mark>${part}</mark>` : part;
+    a = b;
+  }
+  return out || esc(text);
+}
 // errorBody shows a short, readable summary of an error and keeps the raw
 // text (which can be kilobytes of escaped code) behind a Details disclosure.
 function errorBody(text) {
@@ -19,7 +57,7 @@ function errorBody(text) {
   if (/failed to parse tool call|tool calls? (were|was) cut off/i.test(text)) {
     summary = "The model's output was cut off mid-file, so its file write could not be read. Outpost retried automatically; try again, or use a model with more output room.";
   } else if (text.length > 300 || text.includes('\n')) {
-    summary = text.split('\n')[0].slice(0, 160).replace(/\s+\S*$/, '') + '…';
+    summary = cut(text.split('\n')[0], 160, '').replace(/\s+\S*$/, '') + '…';
   }
   if (!summary) return `<p>${esc(text)}</p>`;
   return `<p>${esc(summary)}</p><details class="err-details"><summary>Details</summary><pre class="err-raw">${esc(text)}</pre></details>`;
@@ -766,7 +804,7 @@ function sideTaskHTML(t, projectName, tagGroup, snip) {
   const cls = [curTask() === t.id ? 'active' : '', ctxTaskId === t.id ? 'menu-open' : ''].join(' ');
   const title = renamingId === t.id
     ? `<input class="side-rename" id="side-rename" value="${esc(t.title)}" maxlength="120" aria-label="New name for this task">`
-    : `<span class="side-task-title">${t.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}${esc(t.title)}</span>`;
+    : `<span class="side-task-title" dir="auto">${t.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}${esc(t.title)}</span>`;
   return `<div class="side-task ${cls}" draggable="true" data-task="${esc(t.id)}">
     <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
       ${statusIcon(taskIconKey(t))}
@@ -1096,7 +1134,7 @@ function renderSideCluster() {
 // Everything else that used to sit in the sidebar footer lives in the menu it opens.
 function renderAccount() {
   const name = (me && me.name) || 'admin';
-  $('acct-av').textContent = name.trim().charAt(0).toUpperCase();
+  $('acct-av').textContent = cut(name.trim(), 1, '').toUpperCase();
   $('acct-name').textContent = name;
   const n = (typeof state !== 'undefined' && state && state.nodes) || [], off = n.filter((x) => !x.online).length;
   setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}${off ? `${n.length - off} of ${n.length} nodes online` : `${n.length} node${n.length === 1 ? '' : 's'} online`}${settings && settings.local_only ? ' · Local only' : ''}`);

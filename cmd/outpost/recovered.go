@@ -7,6 +7,7 @@ package main
 import (
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 )
 
@@ -19,7 +20,7 @@ func (c *Controller) noteRecovered(msg string) {
 	log.Printf("recovery: %s", msg)
 	c.recovered.mu.Lock()
 	defer c.recovered.mu.Unlock()
-	if len(c.recovered.notes) < 50 {
+	if len(c.recovered.notes) < 50 && !slices.Contains(c.recovered.notes, msg) {
 		c.recovered.notes = append(c.recovered.notes, msg)
 	}
 }

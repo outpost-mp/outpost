@@ -40,12 +40,8 @@ type sdRuntimeRecord struct {
 }
 
 func (n *Node) currentSD() *sdRuntimeRecord {
-	b, err := os.ReadFile(filepath.Join(n.sdDir(), "current.json"))
-	if err != nil {
-		return nil
-	}
 	var r sdRuntimeRecord
-	if json.Unmarshal(b, &r) != nil || r.ServerPath == "" {
+	if !readRuntimeRecord(filepath.Join(n.sdDir(), "current.json"), &r) || r.ServerPath == "" {
 		return nil
 	}
 	if _, err := os.Stat(r.ServerPath); err != nil {
@@ -117,7 +113,7 @@ func (n *Node) installSDRuntime(ri RuntimeInstall) {
 	}
 	rec := sdRuntimeRecord{RuntimeInfo: RuntimeInfo{Build: ri.Build, Variant: ri.Variant}, ServerPath: server}
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	if err := writeFileAtomic(filepath.Join(n.sdDir(), "current.json"), b, 0o644); err != nil {
+	if err := writeFileAtomicTwice(filepath.Join(n.sdDir(), "current.json"), b, 0o644); err != nil {
 		fail("%v", err)
 		return
 	}

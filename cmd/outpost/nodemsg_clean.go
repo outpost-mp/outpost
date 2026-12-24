@@ -38,10 +38,7 @@ func clampU(v uint64) uint64 { return min(v, maxReportedBytes) }
 
 // cutText keeps the start of a reported text.
 func cutText(s string) string {
-	if len(s) > maxReportedText {
-		return s[:maxReportedText]
-	}
-	return s
+	return clipBytes(s, maxReportedText)
 }
 
 // clean brings a heartbeat's numbers and lists into range.

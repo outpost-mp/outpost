@@ -127,7 +127,7 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 
 | Piece | Where it lives | How it gets updated |
 | --- | --- | --- |
-| **Outpost itself** (controller, node, web UI) | One binary per platform. The web UI, the licence, Mermaid for diagrams and the Go libraries (vendored) are inside it. On Linux x64 it also carries `libgomp`, which llama.cpp needs and minimal installs lack. | The update bar on the **Nodes** page. The controller checks this project's GitHub releases (or a repository you choose), verifies each download against `SHA256SUMS`, and updates idle nodes first, then itself. Every machine keeps the previous version, and a bad update rolls back by itself. |
+| **Outpost itself** (controller, node, web UI) | One binary per platform. The web UI, the licence, Mermaid for diagrams and the Go libraries (vendored) are inside it. On Linux x64 it also carries `libgomp`, which llama.cpp needs, and on Linux `libatomic`, which Node.js needs; minimal installs lack both. | The update bar on the **Nodes** page. The controller checks this project's GitHub releases (or a repository you choose), verifies each download against `SHA256SUMS`, and updates idle nodes first, then itself. Every machine keeps the previous version, and a bad update rolls back by itself. |
 | **llama.cpp** (runs the models) | **Not in the binary.** The controller downloads the official llama.cpp release for each node's platform and GPU, once, and serves it to the nodes. | Automatically, with no Outpost update. Nodes keep one settled llama.cpp build and move it about once a week: one node tries the newest release first and the rest follow after it has loaded a model and passed a check (**Update llama.cpp** in the Updates details moves sooner). A node keeps the build it uses plus the previous one. If a newer build cannot be installed or does not run on that machine, the build that already worked stays, and a model that will not load on a freshly installed build sends the node back to its previous one. **Settings → Updates → Advanced → llama.cpp builds** can hold nodes to one build or take builds from another GitHub repository; the default is the settled build. |
 | **Suggested models** | `catalog.json`, published with each Outpost release. | The controller fetches the newest list on top of the one built in: entries are updated and added, none removed, so new models appear on the Models page without updating Outpost. |
 | **Models** | Downloaded from Hugging Face onto the node (or copied from another node). | When you pick a model. Nothing is bundled. |
@@ -146,6 +146,7 @@ Measured on a 4-core cloud machine with 16 GB of memory, with made-up data and s
 | **1,000 nodes** connected at once | All are back within 2 s after the network is cut, and the Nodes page redraws in 70 ms. 5,000 nodes stay connected, but pages then take 1 to 2 s. |
 | **20 people at once** on 3 nodes, each with two browsers and an API token | Nobody was shown anyone else's data, and everyday requests such as the chat list were answered in under 5 ms. When the nodes are busy, people take turns. |
 | **1,000 tasks** started at once on 4 nodes | All done in 4 minutes with a stand-in model. 100 tasks scheduled for the same minute all start within 2 s. |
+| **Text in ten kinds of writing** (Arabic, Hebrew, Chinese, Japanese, Korean, Thai, Hindi, Russian, accented letters, emoji) in names, files, chats and searches | Names, searches, downloads and page layouts work in all of them, on a desktop and a phone. The interface itself is in English. |
 | **A project of 100,000 files** (272 MB) | Opens in about 0.3 s, and its tests run on a node. |
 | **More than 1,000 [crashes and simulated power cuts](docs/roadmap/crash-drill.md)** at random moments during chats, tasks, uploads and updates | Of about 196,000 changes that Outpost had confirmed, none was lost or damaged. |
 | **[Bad networks](docs/roadmap/bad-networks.md)** between a node and the controller | Works, slowly, with up to 3 s of delay there and back, 30% packet loss, or a line of only 16 kbit/s; at 50% loss nodes drop out. A cut of 40 s loses nothing, and after a cut of up to 5 minutes a node is back within 16 s. Sharing one model between machines needs a fast, clean local network. |
@@ -187,6 +188,6 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 
 Outpost is free software under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`);
 see [LICENSE](LICENSE). Copyright (C) 2026 outpost-mp. The web UI links to the source of the
-running version and to `/licenses`. Third-party licences, including the `libgomp` library bundled
-in Linux x86-64 builds, are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and in the
+running version and to `/licenses`. Third-party licences, including the `libgomp` and `libatomic` libraries bundled
+in Linux builds, are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and in the
 [user guide](docs/USER-GUIDE.md#third-party-code-inside-the-binary). This is not legal advice.

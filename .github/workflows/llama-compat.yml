@@ -89,6 +89,10 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.build == 'true'
+    # This job runs llama.cpp's code, so it gets no token that can write: the `upload` job below, which runs none of
+    # it, puts the archives into the release.
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -179,9 +183,8 @@ jobs:
               done ;;
           esac
 
-      - name: Pack and upload
+      - name: Pack
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           out="llama-$TAG-bin-${{ matrix.name }}.tar.gz"
@@ -192,10 +195,36 @@ jobs:
             tar -czf "$out" --transform "s,^\.,llama-$TAG," -C llama.cpp/build/bin .
           fi
           ls -l "$out"
-          gh release upload "llama-compat-$TAG" "$out" --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: llama-*-bin-${{ matrix.name }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3 # so that failed jobs can still be re-run the next day
+
+  upload:
+    needs: [check, build]
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: in
+      - name: Put the archives into the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          # Each archive from its own build only, under the one name that build may have.
+          for name in ubuntu22-arm64 macos-x64-noavx2 macos-x64-noavx2-metal; do
+            f="in/$name/llama-$TAG-bin-$name.tar.gz"
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "$f is missing"; exit 1; }
+            gh release upload "llama-compat-$TAG" "$f" --repo "$GITHUB_REPOSITORY" --clobber
+          done
 
   publish:
-    needs: [check, build]
+    needs: [check, build, upload]
     # Only main signs: the signing key is in the `release` environment, limited to main in the repository settings.
     if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/main'
     environment: release
@@ -220,6 +249,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: gh release edit "llama-compat-$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+
+  left-as-draft:
+    # A forced run takes the published release back to a draft first. When the run then fails, say so: nothing else
+    # would, and publishing it again blindly could offer archives that no longer match the signed checksums.
+    needs: [check, build, upload, publish]
+    if: ${{ always() && inputs.force && needs.check.outputs.build == 'true' && needs.publish.result != 'success' }}
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          echo "::error::llama-compat-$TAG is still a draft, so no node can download it. Fix the cause and run this workflow again with force."
+          exit 1
 
   sign:
     # For releases published before signing existed: run by hand with sign_only and the llama.cpp tag.

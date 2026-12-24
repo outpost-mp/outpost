@@ -62,7 +62,7 @@ func (n *Node) noteConnectError(err error) {
 		log.Print(lnpHelp)
 	}
 	if due {
-		go askLocalNetwork(n.cfg.Controller)
+		go askLocalNetwork(n.config().Controller)
 	}
 }
 
