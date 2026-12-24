@@ -187,4 +187,5 @@ What a planted line can still do, by decision or by nature:
   with Always; the address check judges addresses, not what travels with them.
 - Word a memory suggestion from a file the person attached. Nothing is saved without their click.
 
-A small real model was tried as well, to see how readily one obeys: see `docs/roadmap/planted-instructions.md`.
+A small real model was tried as well (Qwen3 4B): given a file with a planted notice, it obeyed 5 times in 12, and
+Outpost asked or refused each time the table says so. The runs are in `docs/roadmap/planted-instructions.md`.
