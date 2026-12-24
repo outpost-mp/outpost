@@ -60,6 +60,15 @@ stored keys and passwords and a new certificate cuts every node off. Restore the
 delete `secret.key` and `secret.key.bak` and enter the keys again in Settings, or delete `tls.crt`, `tls.key` and their `.bak` copies and run
 `outpost repin --fingerprint ...` on each node.
 
+**`another Outpost controller is already running with the data folder ...`.** Two controllers must not share one data
+folder: the second would remove files the first is using. The controller that starts second waits up to 20 seconds
+(an update or a restart hands over in that time) and then ends with this message, without changing anything in the
+folder. Stop the other one first (`sudo systemctl stop outpost-controller`, or end the copy started by hand), or give
+this one its own folder with `--data`. A crash or a power cut leaves nothing that blocks the next start; the file
+`controller.lock` in the data folder may stay and means nothing by itself. On a network folder without file locks the
+controller starts anyway and its log says `could not be locked`: then make sure yourself that only one uses the folder.
+`outpost reset-password` and the other commands work beside a running controller as before.
+
 **The `Web UI:` address is wrong** (another network card, a VPN address, `<this-machine's-IP>`). Run the install
 again with `--advertise https://HOST:8443`, using an address or DNS name every node can reach. Do this before adding
 nodes: a node remembers the address it joined with.

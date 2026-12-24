@@ -182,6 +182,11 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				return ns
 			}
 			wouldTake := func(node string) bool {
+				// Only what the pick above can really take: a node it leaves out (a tiny model beside a bigger one) would be
+				// kept from everybody else by this task's place in the line, though the task never takes it.
+				if node != prefer && !slices.ContainsFunc(scores, func(n nodeScore) bool { return n.ID == node }) {
+					return false
+				}
 				one := roomy([]nodeScore{scoreOf(scores, node)})
 				if len(one) > 0 && prefer != "" && prefer != "strongest" {
 					return node == prefer || since > preferWait && slices.ContainsFunc(scores, func(n nodeScore) bool { return n.ID == node }) // as preferredNode

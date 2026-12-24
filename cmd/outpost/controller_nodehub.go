@@ -683,7 +683,15 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	}
 	msg = clipBytes(msg, 300)
 	c.updates[n.ID] = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
-	if compareVersions(failedVer, Version) <= 0 { // a node cannot hold back a version nobody has sent
+	// A node cannot hold back a version nobody has sent: only the controller's own or an older one, or the release the
+	// controller offers this node. Nodes update before the controller, so the version a first node tried and left is
+	// newer than the controller's, and without the second case it was sent again at every automatic check.
+	offered := false
+	if n.Hello != nil {
+		rel := c.releases[platformKey(n.Hello.OS, n.Hello.Arch)]
+		offered = rel != nil && rel.Version == failedVer
+	}
+	if offered || compareVersions(failedVer, Version) <= 0 {
 		c.holdAfterRollbackLocked(failedVer)
 	}
 	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)

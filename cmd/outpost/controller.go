@@ -312,7 +312,13 @@ func runController(args []string) error {
 		return err
 	}
 	log.SetOutput(io.MultiWriter(log.Writer(), ctlLog)) // keep the log's end for Download diagnostics
-	keyNotes := healKeyFiles(*data)                     // key_copies.go
+	// One controller per data folder, before anything in it is read, written or removed (controller_lock.go).
+	lock := &controllerLock{dir: *data}
+	if err := lock.take(false); err != nil {
+		return err
+	}
+	defer lock.release()
+	keyNotes := healKeyFiles(*data) // key_copies.go
 	cert, fp, err := loadOrCreateCert(*data)
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
@@ -348,6 +354,9 @@ func runController(args []string) error {
 		log.Printf("refusing to start: %v", explainErr(err))
 		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
 		os.Exit(quitCode())
+	}
+	if err := lock.take(true); err != nil { // a Windows start that turned out not to be the launcher
+		return err
 	}
 	limitControllerMemory()
 	writeStateMark(c.dataDir)

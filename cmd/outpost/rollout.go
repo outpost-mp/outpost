@@ -39,6 +39,15 @@ type rolloutState struct {
 	tested map[string]string // system -> SHA-256 of the build its first node runs
 }
 
+// skippedLocked says whether a rollout ran without a first node for this system, so nothing vouches for that system's build.
+func (r *rolloutState) skippedLocked(system string) bool {
+	if r == nil {
+		return false
+	}
+	_, had := r.tested[system]
+	return !had
+}
+
 var errReplaced = errors.New("a newer release replaced the tested one")
 
 // untestedLocked says whether a rollout tested another build for rel's system than rel.
@@ -306,6 +315,10 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 		switch r.failed {
 		case "back":
 			problems = append(problems, fmt.Sprintf("%s (%s) did not come back on v%s: %v.", in.name, in.platform, version, r.err))
+			// Held like a failed check: or every automatic check would send the same version to a first node again.
+			c.mu.Lock()
+			c.holdAfterRollbackLocked(version)
+			c.mu.Unlock()
 		case "check":
 			rolled := c.rollBackCanary(in.id, version)
 			problems = append(problems, fmt.Sprintf("%s (%s) failed its check on v%s: %v. %s", in.name, in.platform, version, r.err, rolled))
