@@ -101,7 +101,7 @@ function renderSideTasks(force) {
   const snip = (it) => sfSnippet(it.t ? 'task' : 'chat', it.t ? it.t.id : it.c.id);
   const html = (it, tag) => it.t ? sideTaskHTML(it.t, pnames[it.t.project_id], tag ? groupById(it.g) : null, snip(it)) : sideChatHTML(it.c, tag ? groupById(it.g) : null, snip(it));
   const iconKey = (it) => it.t ? taskIconKey(it.t) : (it.c.busy ? 'chatbusy' : 'chat');
-  const failOld = Date.now() - SIDE_FAIL_DAYS * 864e5;
+  const failOld = srvNow() - SIDE_FAIL_DAYS * 864e5;
   const rank = (it) => { const k = iconKey(it); return statusRank(['failed', 'testfail'].includes(k) && new Date(it.t.updated).getTime() < failOld ? 'done' : k); };
   // Working, waiting and lately failed items stay on top by status; finished tasks and idle chats follow newest first, under date headings.
   const SETTLED = statusRank('stopped');

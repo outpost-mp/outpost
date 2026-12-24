@@ -329,6 +329,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 // removeUploadDir removes the folder of an upload that came to nothing. The folder may be older than the upload and hold
 // files somebody copied there by hand (model_found.go): then it stays, with them.
 func removeUploadDir(dir string) {
+	forgetUnsaved(dir) // or a record that a full disk held back brings the upload back
 	os.Remove(filepath.Join(dir, "model.json"))
 	os.Remove(dir) // fails, as it should, when anything is left in it
 }
