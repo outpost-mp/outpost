@@ -106,6 +106,17 @@ func waitForHour(due time.Time, hour func() int, next func(now time.Time, h int)
 	return true
 }
 
+// afterSent wraps next so that it does not name the hour the last summary was for again when the clock is set back a
+// little. A last one more than every ahead was sent while the clock was wrong, and does not count.
+func afterSent(next func(now time.Time, h int) time.Time, sent time.Time, every time.Duration) func(now time.Time, h int) time.Time {
+	return func(now time.Time, h int) time.Time {
+		if sent.After(now) && sent.Sub(now) <= every {
+			now = sent
+		}
+		return next(now, h)
+	}
+}
+
 func (c *Controller) digestHour() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -115,10 +126,14 @@ func (c *Controller) digestHour() int {
 // digestLoop sends the summary each day. The first one covers the last 24 hours.
 func (c *Controller) digestLoop() {
 	last := time.Now().Add(-24 * time.Hour)
+	var sent time.Time // the hour the last summary was for
 	for {
-		if due := nextDigest(time.Now(), c.digestHour()); !waitForHour(due, c.digestHour, nextDigest) {
+		next := afterSent(nextDigest, sent, 24*time.Hour)
+		due := next(time.Now(), c.digestHour())
+		if !waitForHour(due, c.digestHour, next) {
 			continue
 		}
+		sent = due
 		c.mu.Lock()
 		on := c.settings.Notify.eventOn("digest")
 		c.mu.Unlock()
@@ -128,6 +143,5 @@ func (c *Controller) digestLoop() {
 			}
 		}
 		last = time.Now()
-		time.Sleep(time.Minute) // a clock set back by a moment must not send the same summary twice
 	}
 }

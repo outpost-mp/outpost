@@ -98,6 +98,9 @@ func (c *Controller) sweepAuthLocked(now time.Time) {
 	if changed {
 		c.saveSessionsLocked()
 	}
+	if settled {
+		c.clampInvitesLocked(now)
+	}
 	for ip, ts := range c.loginFails {
 		if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= lockoutWindow {
 			delete(c.loginFails, ip)

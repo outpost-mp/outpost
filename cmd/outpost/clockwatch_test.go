@@ -312,13 +312,69 @@ func TestClockWarnings(t *testing.T) {
 	if w := c.clockWarningLocked(time.Now()); w == "" {
 		t.Error("two of three nodes agree that the controller is behind")
 	}
-	c.clk.start(c.dataDir, time.Now())
-	if node("b", 40*24*time.Hour); true {
-		node("a", 40*24*time.Hour)
-		c.clockTick(time.Now())
+}
+
+func TestNodesConfirmOrDoubtTheClock(t *testing.T) {
+	c := testController(t)
+	c.nodes, c.conns, c.clockSkew = map[string]*NodeRec{}, map[string]*nodeConn{}, map[string]time.Duration{}
+	node := func(id string, off time.Duration) {
+		c.nodes[id], c.conns[id], c.clockSkew[id] = &NodeRec{ID: id}, &nodeConn{}, off
 	}
-	if c.clk.settled(time.Now()) {
-		t.Error("most nodes are on another day: nothing may be deleted by age")
+	k, far := &testClock{now: time.Now()}, 40*24*time.Hour
+	watchClock(t, &c.clk, c.dataDir, k)
+	node("a", far)
+	k.pass(time.Hour)
+	if c.clockTick(k.now); !c.clk.settled(k.now) {
+		t.Error("one node with a dead battery must not stop the clean-up")
+	}
+	node("b", 0)
+	if c.clockTick(k.now); !c.clk.settled(k.now) {
+		t.Error("nor one of two")
+	}
+	node("b", far)
+	if c.clockTick(k.now); c.clk.settled(k.now) {
+		t.Error("both nodes are on another day: nothing may be deleted by age")
+	}
+	node("a", 0)
+	node("b", 0)
+	k.set(5 * 24 * time.Hour)
+	if c.clockTick(k.now); c.clk.settled(k.now) {
+		t.Error("what the nodes said before the jump confirms nothing")
+	}
+	k.pass(2 * time.Minute)
+	if c.clockTick(k.now); !c.clk.settled(k.now) {
+		t.Error("the nodes have the same time now: no need to wait a day")
+	}
+}
+
+// A machine whose clock is some hours behind until time sync answers must not lose the last hours.
+func TestTidyWaitsForADay(t *testing.T) {
+	c := testController(t)
+	now := time.Now()
+	k := &testClock{now: now.Add(-5 * time.Hour)}
+	watchClock(t, &c.clk, c.dataDir, k)
+	c.nodeEventsStore().events["n1"] = []nodeEvent{{T: now.Add(-time.Minute), Kind: "restart"}}
+	c.clockTick(k.now)
+	k.pass(time.Hour)
+	c.clockTick(k.now)
+	if len(c.nodeEventsStore().events["n1"]) != 1 {
+		t.Fatal("a true event was dropped")
+	}
+	c.nodeEventsStore().events["n1"][0].T = now.AddDate(3, 0, 0)
+	k.pass(clockHold)
+	if c.clockTick(k.now); len(c.nodeEventsStore().events["n1"]) != 0 {
+		t.Error("an event from the future is still there a day later")
+	}
+}
+
+func TestSummaryIsNotSentTwice(t *testing.T) {
+	at := func(d, h, m int) time.Time { return time.Date(2027, 3, d, h, m, 0, 0, time.Local) }
+	next := afterSent(nextDigest, at(2, 8, 0), 24*time.Hour)
+	if got := next(at(2, 7, 58), 8); !got.Equal(at(3, 8, 0)) {
+		t.Errorf("set back across the hour: %v", got)
+	}
+	if got := next(at(1, 7, 0).AddDate(-1, 0, 0), 8); got.Year() != 2026 {
+		t.Errorf("sent while a year ahead: %v", got)
 	}
 }
 
@@ -363,6 +419,13 @@ func TestSessionsAndInvitesFromTheFuture(t *testing.T) {
 	}
 	if inviteOpen(now.AddDate(3, 0, 0), now) || !inviteOpen(now.Add(inviteLife), now) || inviteOpen(now.Add(-time.Second), now) {
 		t.Error("an invite link is good for a day, no more")
+	}
+	c.users = []*User{{ID: "u1", InviteHash: "x", InviteExp: now.AddDate(0, 1, 0)}}
+	c.mu.Lock()
+	c.sweepAuthLocked(now)
+	c.mu.Unlock()
+	if e := c.users[0].InviteExp; !e.Equal(now.Add(inviteLife)) {
+		t.Errorf("the link is good until %v", e)
 	}
 	// Signed in before the clock went ahead: still on file after a start with the wrong date.
 	k := &testClock{now: now}

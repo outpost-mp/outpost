@@ -288,6 +288,9 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		now = last // the clock may be ahead: no waiting time is over yet
 	}
 	target, changed := st.decide(now, id, newest, have)
+	if st.Trial != "" && st.Trial != was {
+		st.TrialStart = time.Now() // now may have been held back above
+	}
 	if changed || repaired {
 		c.settledSaveLocked()
 		if st.Trial != "" && st.Trial != was {

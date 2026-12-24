@@ -110,16 +110,19 @@ func nextWeekly(now time.Time, h int) time.Time {
 }
 
 func (c *Controller) weeklyLoop() {
+	var sent time.Time // the Monday the last report was for
 	for {
-		if due := nextWeekly(time.Now(), c.digestHour()); !waitForHour(due, c.digestHour, nextWeekly) {
+		next := afterSent(nextWeekly, sent, 7*24*time.Hour)
+		due := next(time.Now(), c.digestHour())
+		if !waitForHour(due, c.digestHour, next) {
 			continue
 		}
+		sent = due
 		c.mu.Lock()
 		on := c.settings.Notify.eventOn(weeklyEvent)
 		c.mu.Unlock()
 		if on {
 			c.deliverNotification(weeklyEvent, "Outpost weekly report", c.weeklyText(time.Now()), "")
 		}
-		time.Sleep(time.Minute) // never twice for the same Monday
 	}
 }

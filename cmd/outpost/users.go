@@ -437,6 +437,19 @@ func inviteOpen(exp, now time.Time) bool {
 	return now.Before(exp) && exp.Sub(now) <= inviteLife+clockFuture
 }
 
+// clampInvitesLocked ends links from the future: without it they would work again shortly before the date they carry.
+func (c *Controller) clampInvitesLocked(now time.Time) {
+	changed := false
+	for _, u := range c.users {
+		if u.InviteHash != "" && now.Before(u.InviteExp) && !inviteOpen(u.InviteExp, now) {
+			u.InviteExp, changed = now.Add(inviteLife), true
+		}
+	}
+	if changed {
+		c.saveUsersLocked()
+	}
+}
+
 func (c *Controller) inviteUserLocked(tok string) *User {
 	h := hashAPIToken(tok)
 	for _, u := range c.users {

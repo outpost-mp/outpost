@@ -7,7 +7,7 @@ package main
 // clockWatch compares the wall clock with the monotonic one, which only counts seconds (and with the machine's uptime, so
 // a sleep is not taken for a jump), and across restarts with the last time it saw (clock.json).
 //   - settled: nothing is deleted because of its age, and nothing dated in the future is cleared away, until the clock has
-//     gone clockHold without a big jump. A holiday with the controller switched off looks the same as a jump
+//     gone clockHold without a big jump, or other machines confirm the time. A holiday with the controller switched off looks the same as a jump
 //     and only delays the clean-up by a day.
 //   - steady: the clock has not been set for some minutes. Saved tasks planned with a clock that was ahead are
 //     planned again only then.
@@ -53,7 +53,7 @@ type clockWatch struct {
 	stepped  time.Duration // the last jump, or the start (as mono counts)
 	hold     time.Duration // nothing is deleted by age before this (as mono counts)
 	saved    time.Duration
-	disagree bool                 // at least half of the nodes are on another day
+	disagree bool                 // most nodes agree on another day
 	tidied   bool                 // what is dated in the future was cleared since the last jump
 	count    func() time.Duration // monotonic; tests replace both
 	uptime   func() time.Duration
@@ -161,16 +161,14 @@ func (c *Controller) clockTick(now time.Time) {
 	c.mu.Lock()
 	skews := c.nodeSkewsLocked()
 	c.mu.Unlock()
-	far := 0
-	for _, s := range skews {
-		if s.Abs() >= clockBigStep {
-			far++
-		}
-	}
+	mid, same := agreedSkew(skews)
 	w := &c.clk
 	w.mu.Lock()
 	at := w.lookLocked(now)
-	w.disagree = far > 0 && 2*far >= len(skews)
+	w.disagree = same >= 2 && mid.Abs() >= clockBigStep
+	if same >= 1 && mid.Abs() < clockOffShow && at-w.stepped >= clockStep { // reports from before a jump say nothing about it
+		w.hold = 0 // other machines have the same time, so it is right
+	}
 	w.wall, w.mono, w.up = now.Round(0), at, w.uptime() // a clock that is slowly put right is no jump
 	if at-w.saved >= clockSaveGap {
 		w.saveLocked(now)
@@ -180,12 +178,31 @@ func (c *Controller) clockTick(now time.Time) {
 		return
 	}
 	w.mu.Lock()
-	do := !w.tidied
-	w.tidied = true
+	at = w.count()
+	do := !w.tidied && at-w.stepped >= clockHold // not before: the clock may be some hours behind until time sync answers
+	w.tidied = w.tidied || do
 	w.mu.Unlock()
 	if do {
 		c.tidyFutureDates(now)
 	}
+}
+
+// agreedSkew is what most of the nodes say this machine's clock is off by, and how many say so; 0 of them when no more
+// than half agree.
+func agreedSkew(skews []time.Duration) (mid time.Duration, same int) {
+	if len(skews) == 0 {
+		return 0, 0
+	}
+	mid = skews[len(skews)/2]
+	for _, s := range skews {
+		if (s - mid).Abs() < clockStep {
+			same++
+		}
+	}
+	if 2*same <= len(skews) {
+		return 0, 0
+	}
+	return mid, same
 }
 
 // nodeSkewsLocked lists how far the clocks of the connected nodes on other machines are from this one's.
@@ -209,17 +226,8 @@ func (c *Controller) clockWarningLocked(now time.Time) string {
 		return "The controller's clock is wrong: it says " + now.Format("2 January 2006") + ". Saved tasks wait and nothing is cleaned up until it is right. Turn on time sync on that machine."
 	}
 	skews := c.nodeSkewsLocked()
-	if len(skews) < 2 {
-		return "" // one node against the controller: the node is named, and either may be wrong
-	}
-	mid := skews[len(skews)/2]
-	same := 0
-	for _, s := range skews {
-		if (s - mid).Abs() < clockStep {
-			same++
-		}
-	}
-	if mid.Abs() < clockOffShow || same < 2 || 2*same <= len(skews) {
+	mid, same := agreedSkew(skews)
+	if mid.Abs() < clockOffShow || same < 2 { // one node against the controller: the node is named, and either may be wrong
 		return ""
 	}
 	word := "behind"
