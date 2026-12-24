@@ -14,7 +14,7 @@ original node back:
      owns it, gives itself full control of everything in it, and leaves a file named like a newer agent program
      and a tray-sid file naming itself (check-windows.ps1 -PlantFolder; OUTPOST_LAB_INSTALL_PLANT=0 skips this)
   5. runs the controller's own one-paste Windows command (curl_win from the Add node dialog), unchanged
-  6. checks the result: a NEW node with this computer's name joins and comes online on the release version,
+  6. checks the result: a NEW node with this computer's name joins and comes online on the controller's version,
      the service runs, the firewall rule and Defender exclusion are back, and testing/windows/check-windows.ps1
      -NoPrompts passes on the fresh install; after 4b it runs with -PlantedFolder, which also checks that the
      planted program, rule and ownership are gone, tests the folder lock as that same account, and removes it
@@ -256,6 +256,8 @@ def run_stage(lab):
     if plat != PLATFORM or not rel:
         lab.fail(f"{name}: the controller holds no {PLATFORM} release (it has {plat}: {rel}); the one-paste install needs one")
         return
+    # Add node installs the controller's own version, which can be behind the newest release it holds.
+    rel = (st or {}).get("version") or rel
     before = lab_update._snapshot(old)
     lab.say("info", f"{name}: {old['id']} on {before['version']}, {len(before['models'])} model file(s); "
                     f"the one-paste install will get {rel}")
@@ -311,7 +313,7 @@ def run_stage(lab):
             if v == rel:
                 lab.say("ok", f"fresh node runs the release {v}")
             else:
-                lab.fail(f"fresh node runs {v}, expected the controller's release {rel}")
+                lab.fail(f"fresh node runs {v}, expected the controller's version {rel}")
         st_now = service_state()
         if st_now == "Running":
             lab.say("ok", f"fresh install: {SERVICE} service running")
