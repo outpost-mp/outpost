@@ -24,6 +24,10 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   state answers take about 5 ms and every node reconnecting at once takes about 20 ms), but no real cluster larger than 8
   nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
   200 nodes, ten times that for a browser or proxy that does not take gzip).
+- Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
+  controller starts in 2 to 4 seconds, uses about 1 GB of memory (it keeps every chat and task in memory), searches
+  everything in a quarter of a second and makes a 316 MB backup in 9 seconds. Not measured on a small board or a slow
+  disk.
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

@@ -278,7 +278,7 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	if p := c.getProject(f); p != nil && f != "all" && f != "none" {
 		c.markWaitingThreads(p, uid, list)
 	}
-	writeJSON(w, 200, list)
+	writeJSONGzip(w, r, 200, list)
 }
 
 // markWaitingThreads adds "waiting": true to the threads of a project that wait on the owner (the last
@@ -314,11 +314,18 @@ func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
 
 // chatSummariesArch lists the active chats, or with archived the archived ones only.
 func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[string]any {
+	// c.chatMu is not kept while waiting for a chat: one that is being saved to a slow disk would hold up every other
+	// chat, and this runs each second while a page is open.
 	c.chatMu.Lock()
-	out := []map[string]any{}
+	chats := make([]*Chat, 0, len(c.chats))
 	for _, ch := range c.chats {
+		chats = append(chats, ch)
+	}
+	c.chatMu.Unlock()
+	out := []map[string]any{}
+	for _, ch := range chats {
 		ch.mu.Lock()
-		if owns(uid, ch.Owner) && ch.Archived == archived && c.chatInFilter(ch, filter) {
+		if !ch.deleted && owns(uid, ch.Owner) && ch.Archived == archived && c.chatInFilter(ch, filter) {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
 			if ch.Archived {
 				m["archived"] = true
@@ -336,7 +343,6 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 		}
 		ch.mu.Unlock()
 	}
-	c.chatMu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i]["updated"].(time.Time).After(out[j]["updated"].(time.Time)) })
 	return out
 }
@@ -350,8 +356,7 @@ func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 	ch.mu.Lock()
 	b, _ := json.Marshal(ch)
 	ch.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	w.Write(b)
+	writeBytesGzip(w, r, 200, b) // a long chat is megabytes, and read again after every answer
 }
 
 type chatReq struct {

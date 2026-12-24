@@ -107,7 +107,7 @@ func (c *Controller) claimProjectChat(projectID, chatID string) {
 	convCreateMu.Lock()
 	defer convCreateMu.Unlock()
 	if ch := c.getChat(chatID); ch != nil && !owns(ch.Owner, p.Owner) { // a person the project is shared with: their own project chat
-		// The chat list holds c.chatMu while it asks each project for its chat (p.mu), so p.mu must never
+		// The chat list holds a chat (ch.mu) while it asks its project for the project chat (p.mu), so p.mu must never
 		// be held while looking a chat up: read, look up, then write (convCreateMu keeps this one at a time).
 		p.mu.Lock()
 		cur := p.MemberChats[ownerID(ch.Owner)]
