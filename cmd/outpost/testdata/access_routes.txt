@@ -62,6 +62,7 @@ public                   DELETE /ollama/api/delete
 public                   GET /
 link                     GET /act/{token}
 api                      GET /anthropic/v1/models
+api                      GET /anthropic/v1/models/{id...}
 account/session          GET /api/apitokens
 admin/session            GET /api/audit
 admin                    GET /api/background-skills
@@ -168,6 +169,8 @@ admin                    GET /metrics
 api                      GET /ollama/api/ps
 api                      GET /ollama/api/tags
 public                   GET /ollama/api/version  # a fixed answer that clients probe for
+api                      GET /ollama/v1/models
+api                      GET /ollama/v1/models/{id...}
 public                   GET /ollama/{$}  # a fixed answer that clients probe for
 public                   GET /preview/boot.js
 public                   GET /preview/frame
@@ -386,10 +389,15 @@ mcp                      POST /mcp
 api                      POST /ollama/api/chat
 public                   POST /ollama/api/copy
 public                   POST /ollama/api/create
+api                      POST /ollama/api/embed
+api                      POST /ollama/api/embeddings
 api                      POST /ollama/api/generate
-public                   POST /ollama/api/pull
+api                      POST /ollama/api/pull
 public                   POST /ollama/api/push
 api                      POST /ollama/api/show
+api                      POST /ollama/v1/chat/completions
+api                      POST /ollama/v1/embeddings
+api                      POST /ollama/v1/responses
 api                      POST /v1/chat/completions
 api                      POST /v1/embeddings
 api-images               POST /v1/images/generations
