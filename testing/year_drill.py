@@ -318,6 +318,8 @@ class Tabs:
     def measure(self, newest):
         """newest is the title of a chat made today: a tab that no longer follows the controller does not show it."""
         out = {}
+        self.sign_in()  # the seven days may have ended during the day
+        time.sleep(1)
         for name, (pg, cdp) in self.open.items():
             if newest not in pg.inner_text("#side-tasks"): errors[f"tab {name} is out of date"] += 1
             cdp.send("HeapProfiler.collectGarbage"); cdp.send("HeapProfiler.collectGarbage"); cdp.send("Performance.enable")
@@ -373,6 +375,11 @@ def rises(xs, least):
     return c - a > max(least, a * 0.2) and a < b < c and c - b > (c - a) / 5
 
 
+# What may grow, and why that is all right.
+FINE = {"log": "log on the screen; the system's journal or the service trims it", "disk audit.log": "starts a new file at its limit",
+        "root.local.Days": "one line a day, kept on purpose", "disk local-usage.json": "one line a day, kept on purpose", "root.kvGone": "a few bytes for each deleted chat, starts again at 50,000"}
+
+
 def judge(rows):
     """Prints the table; returns what kept growing."""
     grew, mb = [], lambda n: f"{n / 1048576:.1f} MB"
@@ -381,8 +388,8 @@ def judge(rows):
     print(f"\n| Process | Number | day {rows[0]['day']} | day {rows[len(rows) // 2]['day']} | day {rows[-1]['day']} | |\n|---|---|---|---|---|---|")
     def line(who, what, xs, least, show=str):
         up = rises(xs, least)
-        if up: grew.append(f"{who}: {what} {show(xs[0])} -> {show(xs[-1])}")
-        print(f"| {who} | {what} | {show(xs[0])} | {show(xs[len(xs) // 2])} | {show(xs[-1])} | {'GROWS' if up else 'level'} |")
+        if up and what not in FINE: grew.append(f"{who}: {what} {show(xs[0])} -> {show(xs[-1])}")
+        print(f"| {who} | {what} | {show(xs[0])} | {show(xs[len(xs) // 2])} | {show(xs[-1])} | {'level' if not up else 'fine: ' + FINE[what] if what in FINE else 'GROWS'} |")
     for who in [k for k in rows[0] if isinstance(rows[0][k], dict) and "heap" in rows[0][k]]:
         for what, least, show in (("heap", 1 << 20, mb), ("held", 30 << 20, mb), ("goroutines", 10, str), ("open files", 8, str), ("programs", 1, str), ("log", 20 << 20, mb)):
             line(who, what, [r[who][what] for r in rows if who in r], least, show)
