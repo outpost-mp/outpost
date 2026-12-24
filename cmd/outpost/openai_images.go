@@ -145,22 +145,28 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), apiGenWait)
 	defer cancel()
-	for {
-		c.gens.mu.Lock()
-		fin := rec.finished()
-		c.gens.mu.Unlock()
-		if fin {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			c.cancelGen(rec.ID)
-			if r.Context().Err() == nil {
-				oaiError(w, 504, "timeout", "the pictures took too long and were cancelled")
+	hold := newAPIHold(w, r) // several pictures on a slow card can take longer than a client waits in silence
+	w = hold
+	hold.during(func() {
+		for ctx.Err() == nil {
+			c.gens.mu.Lock()
+			fin := rec.finished()
+			c.gens.mu.Unlock()
+			if fin {
+				return
 			}
-			return
-		case <-time.After(300 * time.Millisecond):
+			select {
+			case <-ctx.Done():
+			case <-time.After(300 * time.Millisecond):
+			}
 		}
+	})
+	if ctx.Err() != nil {
+		c.cancelGen(rec.ID)
+		if r.Context().Err() == nil {
+			oaiError(w, 504, "timeout", "the pictures took too long and were cancelled")
+		}
+		return
 	}
 	type pic struct {
 		B64 string `json:"b64_json,omitempty"`

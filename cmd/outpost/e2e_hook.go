@@ -27,6 +27,10 @@ func init() {
 	if v, err := time.ParseDuration(os.Getenv("OUTPOST_TEST_CLOCK_STEADY")); err == nil && v > 0 {
 		clockSteadyFor = v
 	}
+	// Show API clients a sign of life this often instead of after 4 minutes and every 15 seconds (testing/e2e/clientlibs.py).
+	if v, err := time.ParseDuration(os.Getenv("OUTPOST_TEST_API_SIGN")); err == nil && v > 0 {
+		apiQuietMax, apiHoldAfter = v, v
+	}
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {
 		memBWFixed = v

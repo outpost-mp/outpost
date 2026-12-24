@@ -24,6 +24,7 @@ func (c *Controller) anthropicRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+pre+"/v1/messages/count_tokens", c.apiCORS(c.authAPI(c.handleAnthropicCount)))
 	}
 	mux.HandleFunc("GET /anthropic/v1/models", c.apiCORS(c.authAPI(c.handleAnthropicModels)))
+	mux.HandleFunc("GET /anthropic/v1/models/{id...}", c.apiCORS(c.authAPI(c.handleAnthropicModel)))
 	mux.HandleFunc("OPTIONS /anthropic/", c.apiCORS(func(w http.ResponseWriter, r *http.Request) {}))
 }
 
@@ -61,6 +62,7 @@ type antRequest struct {
 	Stream        bool            `json:"stream"`
 	Temperature   *float64        `json:"temperature"`
 	TopP          *float64        `json:"top_p"`
+	TopK          *int            `json:"top_k"`
 	StopSequences []string        `json:"stop_sequences"`
 	Tools         []struct {
 		Name        string         `json:"name"`
@@ -72,6 +74,21 @@ type antRequest struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
 	} `json:"tool_choice"`
+	Thinking struct {
+		Type string `json:"type"`
+	} `json:"thinking"`
+	// Structured output: output_config.format is the current place, output_format the one before it.
+	OutputConfig struct {
+		Format antFormat `json:"format"`
+	} `json:"output_config"`
+	OutputFormat antFormat       `json:"output_format"`
+	Thread       json.RawMessage `json:"thread"`
+}
+
+// antFormat is an output format; only json_schema exists.
+type antFormat struct {
+	Type   string          `json:"type"`
+	Schema json.RawMessage `json:"schema"`
 }
 
 // antBlocks reads content that is a string or a list of blocks.
@@ -106,7 +123,15 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 		return InferenceSpec{}, errors.New("messages: at least one message is required")
 	}
 	spec := InferenceSpec{Params: InferenceParams{Temperature: req.Temperature, MaxTokens: req.MaxTokens, Stop: req.StopSequences}}
-	spec.Params.TopP = req.TopP
+	spec.Params.TopP, spec.Params.TopK = req.TopP, req.TopK
+	spec.Params.NoThink = req.Thinking.Type == "disabled"
+	f := req.OutputConfig.Format
+	if f.Type == "" {
+		f = req.OutputFormat
+	}
+	if f.Type == "json_schema" && len(f.Schema) > 0 {
+		spec.Params.ResponseFormat = schemaFormat(f.Schema)
+	}
 	sys, err := antBlocks(req.System)
 	if err != nil {
 		return spec, fmt.Errorf("system: %v", err)
@@ -139,6 +164,7 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 			spec.Params.ToolChoice, _ = json.Marshal(tc)
 		}
 	}
+	tidy := false
 	for i, m := range req.Messages {
 		bs, err := antBlocks(m.Content)
 		if err != nil {
@@ -193,19 +219,31 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 			}
 			a.Content = strings.Join(texts, "\n")
 			spec.Messages = append(spec.Messages, a)
+		case "system": // an instruction given partway through; most chat templates only take one at the top
+			spec.Messages = append(spec.Messages, ChatMessage{Role: "system", Content: antText(bs)})
+			tidy = true
 		default:
-			return spec, fmt.Errorf("messages.%d: role must be user or assistant", i)
+			return spec, fmt.Errorf("messages.%d: role must be user, assistant or system", i)
 		}
+	}
+	if tidy {
+		spec.Messages = respTidy(spec.Messages)
 	}
 	return spec, nil
 }
 
+// schemaFormat is a JSON schema as the response_format of the OpenAI API, which model servers read.
+func schemaFormat(schema json.RawMessage) json.RawMessage {
+	b, _ := json.Marshal(map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "schema": schema}})
+	return b
+}
+
 func antStop(out *InferenceOutput) string {
 	switch {
-	case len(out.ToolCalls) > 0:
-		return "tool_use"
 	case out.FinishReason == "length":
 		return "max_tokens"
+	case len(out.ToolCalls) > 0:
+		return "tool_use"
 	}
 	return "end_turn"
 }
@@ -231,33 +269,68 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 		antError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r))
+	if len(req.Thread) > 0 && string(req.Thread) != "null" {
+		// Message threads: the server keeps the conversation and later requests carry only what is new. The libraries' tool
+		// runners ask for one by default, and send everything themselves after exactly this refusal. Ignoring the field
+		// would answer their next request without the conversation and without the tools.
+		writeJSON(w, 400, map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error",
+			"message": "thread: Outpost keeps no message threads; send the whole conversation", "details": map[string]string{"error_code": "thread_unsupported_request"}}})
+		return
+	}
+	id := "msg_" + randHex(12)
+	model := firstNonEmpty(strings.TrimSpace(req.Model), "auto")
+	hold := newAPIHold(w, r)
+	var st *apiStream
+	event := func(name string, v any) {
+		b, _ := json.Marshal(v)
+		st.printf("event: %s\ndata: %s\n\n", name, b)
+		st.flush()
+	}
+	if req.Stream {
+		st = hold.streamed("text/event-stream")
+		st.fill = func() { event("ping", map[string]string{"type": "ping"}) }
+		st.open = func() {
+			event("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": id, "type": "message", "role": "assistant", "model": model,
+				"content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 0, "output_tokens": 0}}})
+			st.fill()
+		}
+	}
+	fail := func(status int, typ, msg string) {
+		switch {
+		case r.Context().Err() != nil:
+		case st == nil || !st.ready:
+			antError(hold, status, typ, msg)
+		default:
+			event("error", map[string]any{"type": "error", "error": map[string]string{"type": typ, "message": advised(msg)}})
+		}
+	}
+	var run *apiRun
+	var code int
+	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r)) })
 	if err != nil {
-		if r.Context().Err() == nil {
-			typ, status := "overloaded_error", 529 // every node busy: clients retry on 529
-			switch code {
-			case 404:
-				typ, status = "not_found_error", 404
-			case 502: // the model could not be loaded
-				typ, status = "api_error", 500
-			}
-			antError(w, status, typ, err.Error())
+		switch code {
+		case 404:
+			fail(404, "not_found_error", err.Error())
+		case 502: // the model could not be loaded
+			fail(500, "api_error", err.Error())
+		default: // every node busy: clients retry on 529
+			fail(529, "overloaded_error", err.Error())
 		}
 		return
 	}
 	defer run.release()
-	id := "msg_" + randHex(12)
+	model = run.model
 	usage := func(out *InferenceOutput) map[string]int {
 		return map[string]int{"input_tokens": out.PromptTokens, "output_tokens": out.OutputTokens}
 	}
 	if !req.Stream {
-		out, err := c.apiInfer(r.Context(), run, spec, "API: messages", nil)
+		var out *InferenceOutput
+		hold.during(func() { out, err = c.apiInfer(r.Context(), run, spec, "API: messages", nil) })
 		if err != nil {
-			if r.Context().Err() == nil {
-				antError(w, 500, "api_error", err.Error())
-			}
+			fail(apiFaultOf(err).anthropic())
 			return
 		}
+		apiCutCalls(out)
 		content := []map[string]any{}
 		if out.Text != "" {
 			content = append(content, map[string]any{"type": "text", "text": out.Text})
@@ -265,27 +338,12 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 		for _, tc := range out.ToolCalls {
 			content = append(content, map[string]any{"type": "tool_use", "id": antToolID(tc.ID), "name": tc.Function.Name, "input": antToolInput(tc.Function.Arguments)})
 		}
-		writeJSON(w, 200, map[string]any{"id": id, "type": "message", "role": "assistant", "model": run.model, "content": content,
+		writeJSON(hold, 200, map[string]any{"id": id, "type": "message", "role": "assistant", "model": run.model, "content": content,
 			"stop_reason": antStop(out), "stop_sequence": nil, "usage": usage(out)})
 		return
 	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		antError(w, 500, "api_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	event := func(name string, v any) {
-		b, _ := json.Marshal(v)
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b)
-		fl.Flush()
-	}
-	event("message_start", map[string]any{"type": "message_start", "message": map[string]any{"id": id, "type": "message", "role": "assistant", "model": run.model,
-		"content": []any{}, "stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 0, "output_tokens": 0}}})
-	event("ping", map[string]string{"type": "ping"})
 	idx, textOpen := 0, false
-	out, err := c.apiInfer(r.Context(), run, spec, "API: messages", func(text string, reason bool) {
+	out, err := c.apiInfer(r.Context(), run, spec, "API: messages", &apiSink{quiet: st.quiet, delta: func(text string, reason bool) {
 		if reason {
 			return
 		}
@@ -294,18 +352,13 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 			textOpen = true
 		}
 		event("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]string{"type": "text_delta", "text": text}})
-	})
+	}})
 	if err != nil {
-		if r.Context().Err() == nil {
-			event("error", map[string]any{"type": "error", "error": map[string]string{"type": "api_error", "message": err.Error()}})
-		}
+		fail(apiFaultOf(err).anthropic())
 		return
 	}
-	if !textOpen && out.Text != "" { // nothing streamed (a node that answers in one piece)
-		event("content_block_start", map[string]any{"type": "content_block_start", "index": idx, "content_block": map[string]string{"type": "text", "text": ""}})
-		event("content_block_delta", map[string]any{"type": "content_block_delta", "index": idx, "delta": map[string]string{"type": "text_delta", "text": out.Text}})
-		textOpen = true
-	}
+	apiCutCalls(out)
+	st.begin()
 	if textOpen {
 		event("content_block_stop", map[string]any{"type": "content_block_stop", "index": idx})
 		idx++
@@ -359,14 +412,39 @@ func (c *Controller) handleAnthropicCount(w http.ResponseWriter, r *http.Request
 }
 
 func (c *Controller) handleAnthropicModels(w http.ResponseWriter, r *http.Request) {
-	var data []map[string]any
-	now := time.Now().UTC().Format(time.RFC3339)
-	for _, m := range c.apiModels() {
-		data = append(data, map[string]any{"type": "model", "id": m.ID, "display_name": firstNonEmpty(m.Label, m.ID), "created_at": now})
-	}
+	data := c.anthropicModels()
 	first, last := "", ""
 	if len(data) > 0 {
 		first, last = data[0]["id"].(string), data[len(data)-1]["id"].(string)
 	}
 	writeJSON(w, 200, map[string]any{"data": data, "has_more": false, "first_id": first, "last_id": last})
+}
+
+func (c *Controller) handleAnthropicModel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	for _, m := range c.anthropicModels() {
+		if m["id"] == id {
+			writeJSON(w, 200, m)
+			return
+		}
+	}
+	antError(w, 404, "not_found_error", "no ready node has "+id+" loaded, and Outpost cannot load it from the library")
+}
+
+func (c *Controller) anthropicModels() []map[string]any {
+	data := []map[string]any{}
+	now := time.Now().UTC()
+	ctx := c.apiContexts()
+	for _, m := range c.apiModels() {
+		added := m.Added.UTC()
+		if m.Added.IsZero() {
+			added = now
+		}
+		e := map[string]any{"type": "model", "id": m.ID, "display_name": firstNonEmpty(m.Label, m.ID), "created_at": added.Format(time.RFC3339)}
+		if n := ctx[m.ID]; n > 0 {
+			e["max_input_tokens"], e["max_tokens"] = n, n
+		}
+		data = append(data, e)
+	}
+	return data
 }
