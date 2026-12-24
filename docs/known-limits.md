@@ -21,7 +21,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 ## Limits and untested details
 
 - Cluster size: the controller has been measured with up to 200 simulated nodes (`sh testing/run_all.sh perf`; at 200,
-  state answers take about 5 ms and every node reconnecting at once takes about 20 ms), but no real cluster larger than 8
+  state answers take 5 to 20 ms and every node reconnecting at once takes about 25 ms), but no real cluster larger than 8
   nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
   200 nodes, ten times that for a browser or proxy that does not take gzip).
 - Years of data: with 8,000 chats, 5,000 tasks and 60 projects (1.1 GB, made up for a test on a 4-core machine) the
