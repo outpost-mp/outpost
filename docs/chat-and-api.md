@@ -13,10 +13,9 @@ Type `/` in the chat box (plain chats and project conversations) to see the comm
 need a task. A new chat opens with two cards, **Auto (local, strongest free node)** and **Research**;
 **Pick a specific model…** under them lists each loaded model with *Any free node* (the chat goes to whichever
 node that has it is free) and a chip per node. Click a card or chip, or use the model box under the
-message box. The message box stays docked at the bottom, and your chats are listed in the **left sidebar** with the tasks (grouped by status or group, with the search box above them; on a phone they are in the drawer, which the phone's Back button or swipe closes). Chats that belong to a project are not listed there but in that project's Threads pane. Replies stream in and are shown as formatted text (headings, bold, lists, tables, links and code blocks with a Copy button; HTML in an answer is shown as text, never run; the same goes for planner messages in a task and in the project chat), thinking
-models show their reasoning folded away, and each answer notes the node, model and speed. **Enter**
+message box. The message box stays docked at the bottom, and your chats are listed in the **left sidebar** with the tasks (grouped by status or group, with the search box above them; on a phone they are in the drawer, which the phone's Back button or swipe closes). Chats that belong to a project are not listed there but in that project's Threads pane. Answers are shown as formatted text (headings, bold, lists, tables, links and code blocks with a Copy button; HTML in an answer is shown as text, never run; the same goes for planner messages in a task and in the project chat), and an answer's **Details** hold the model's thinking, the node, model and speed. **Enter**
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Display and alerts → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task…** in the chat's sidebar menu (right-click or ⋯) copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
-kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
+kept on the controller (`chats/`, up to 500 for each person, archived ones and project threads not counted); a long chat sends only the newest messages that fit the
 model's context. Chat only uses a free model slot: while every node is busy, a message waits in line and the page says how many answers go
 before it. People take turns ([users.md](users.md#when-many-people-work-at-once)). It gives up, and says so, when the line has not moved for 5 minutes, or after 20 minutes in any case. With no node online and no model loaded (and no cloud key for a planner),
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
@@ -43,7 +42,7 @@ the same card. Outpost cannot edit an existing mesh: with a model link the card 
 part instead, reading the linked page and looking up the measurements of the devices you name (see
 [3D models](3d-models.md)). If no node can render, the card has the one-click **Install OpenSCAD** and turns
 **Make it** on when the install is done. The Images (`#/image`) and 3D
-(`#/cad`) pages still exist and are in Ctrl+K search. Letting the chat load or switch models on nodes is not built.
+(`#/cad`) pages still exist and are in Ctrl+K search.
 
 **One status line, then only the answer.** While an answer is made the chat shows one line that says what is happening now (*Reading your message*, *Thinking · 12 s*, *Writing*, *Running code*, or the newest step such as *Used skill code-review*); click it to watch the thinking or the words so far, what was read, and the node and speed. When the answer is there the line is gone and nothing extra shows: files a code run returned and source chips stay with the answer, and everything else is behind **Details**. Right-click the answer (long-press on a phone) and choose **Details** to see the thinking, what it read, searched or ran (with the code and output), notes such as *Used skill …*, and the line with the model, node, tok/s, reused prompt tokens and *chosen for*; **Hide details** puts them away. With text selected the browser's own menu opens instead.
 
@@ -53,7 +52,7 @@ message starts with the same text. To make that happen more often, a follow-up i
 tokens or more) it waits a few seconds, otherwise any free node answers. Long chats are also trimmed in steps of
 four turns instead of one message per turn, so the start of the prompt stays the same for several messages. In
 an answer's **Details** (below), *N of M prompt tokens reused* shows how much the node did not have to read again (*N prompt tokens, none reused* when nothing was reused or the
-node's llama.cpp build does not report it, and the node's log says which; the count comes from the progress report, the usage block or the timings block, whichever the build sends). The non-streaming `/v1/chat/completions` answer carries the same number as `usage.prompt_tokens_details.cached_tokens`. The "remember this?" check that runs after early answers continues the same chat prompt, so it does not push the chat out of the node's cache; it asks a thinking model to answer without thinking. With a thinking model (Qwen3 and similar) the reply the model just wrote is not reused on the next message: its chat template drops the earlier thinking when the history is sent back, so only the prompt up to that reply is reused. Plain models reuse the whole earlier turn. **Answer length.** One chat answer may use about a quarter of the model's context (4,096 to 16,384 tokens, never more than half the context), and never more than the node can write in about 10 minutes at its measured speed, so a slow node ends an answer itself before the 15-minute chat timeout. A thinking model may spend about 55% of that on thinking; if it has not started answering by then, it is stopped and asked again to answer directly, with a note under the answer. If an answer hits the limit, Outpost carries it on by itself, up to three times (it asks the model to continue and joins the pieces; the previous thinking is passed back along with the answer so far, though whether the model's chat template keeps it depends on the model). It stops early when the context has no room left, when a round adds nothing, or when the chat has used half its 15-minute timeout; a note under the answer says how many times it carried on. If it is still cut off after that, the **Continue** button under it asks the model to carry on. If a thinking model uses the whole length limit on thinking, the answer says so instead of showing an empty cut-off. A thinking model may spend about half of the limit on thinking before it is asked again to answer directly; on a slow node (about 9 tokens a second is common without a GPU) that would be minutes with nothing to read, so in chats it is also held to what the node thinks in about a minute and a half, or 512 tokens if that is more; this starts to matter below about 25 tokens a second. Tasks keep the full share. **Thinking is folded.** A thinking model's thinking is kept with its answer and shown behind a closed line above it ("Thinking… 18 s" while it thinks, "Thought for 21 s" afterwards); click the line to read it. Thinking is never sent back to the model as part of later messages. **The answer is folded while it is written.** The text a model is writing stays behind a closed line ("Writing the answer… 120 words · 14 s") and appears in the page when it is complete; click the line to watch it arrive. While a model works, a green bar under the answer says what it is doing: reading your message (the bar fills as the prompt is read), thinking, writing (with its speed), waiting for a free node, or running code. The cache is only a speed-up and is kept in the node's memory
+node's llama.cpp build does not report it, and the node's log says which; the count comes from the progress report, the usage block or the timings block, whichever the build sends). The non-streaming `/v1/chat/completions` answer carries the same number as `usage.prompt_tokens_details.cached_tokens`. The "remember this?" check that runs after early answers continues the same chat prompt, so it does not push the chat out of the node's cache; it asks a thinking model to answer without thinking. With a thinking model (Qwen3 and similar) the reply the model just wrote is not reused on the next message: its chat template drops the earlier thinking when the history is sent back, so only the prompt up to that reply is reused. Plain models reuse the whole earlier turn. **Answer length.** One chat answer may use about a quarter of the model's context (4,096 to 16,384 tokens, never more than half the context), and never more than the node can write in about 10 minutes at its measured speed, so a slow node ends an answer itself before the 15-minute chat timeout. A thinking model may spend about 55% of that on thinking; if it has not started answering by then, it is stopped and asked again to answer directly, with a note under the answer. If an answer hits the limit, Outpost carries it on by itself, up to three times (it asks the model to continue and joins the pieces; the previous thinking is passed back along with the answer so far, though whether the model's chat template keeps it depends on the model). It stops early when the context has no room left, when a round adds nothing, or when the chat has used half its 15-minute timeout; a note under the answer says how many times it carried on. If it is still cut off after that, the **Continue** button under it asks the model to carry on. If a thinking model uses the whole length limit on thinking, the answer says so instead of showing an empty cut-off. A thinking model may spend about half of the limit on thinking before it is asked again to answer directly; on a slow node (about 9 tokens a second is common without a GPU) that would be minutes with nothing to read, so in chats it is also held to what the node thinks in about a minute and a half, or 512 tokens if that is more; this starts to matter below about 25 tokens a second. Tasks keep the full share. **Thinking and the text so far are folded.** While a model works, the status line says what it is doing: reading your message (with a percentage), thinking, writing, waiting for a free node, or running code; click it to watch the thinking or the text arrive. The answer appears in the page when it is complete. A thinking model's thinking is kept with its answer, under **Details**, and is never sent back to the model as part of later messages. The cache is only a speed-up and is kept in the node's memory
 only on its own: a model switch, idle unload or restart starts it again, unless chat caches (next section) saved it.
 
 ### Chat caches on nodes
@@ -127,7 +126,7 @@ attached, **coding** when it looks like code work (code blocks, file names such 
 bug, compile, refactor), otherwise **general**. This is a few simple rules, with no extra model call, and
 the answer's **Details** end with a *chosen for coding ▾* menu: change it and the message is answered again for that need.
 If a loaded model suits the need (a model that is both coding and vision suits both), chat uses it and nothing
-changes. Otherwise, on nodes with *Let chat switch models here* on (Nodes page, on by default), chat looks for
+changes. Otherwise, on nodes whose **Model control** is **Automatic** (the default, see [Model control](cluster.md#model-control-and-yielding-the-gpu)), chat looks for
 a node that is idle and whose model chat did not change in the last 10 minutes, and picks the cheapest way to
 get a suitable model:
 
@@ -147,7 +146,7 @@ removed for one message and 3 per node per day. A model used or loaded in the la
 models of unknown type (custom uploads) and models the controller does not know are never removed. If that is
 not enough room, chat removes nothing, answers with what is loaded and says what to do (raise the node's
 storage limit or remove models on the Models page). Pinning a node or a model never switches. The prompt has
-**Download now**, **Use loaded model instead** and **Cancel**. The memory of recent use and removals is
+**Download now**, **Use loaded model instead** and **Cancel**. What chat remembers of recent use and removals for these rules is
 kept in the controller's memory only, so it starts empty after a restart.
 
 **Screenshots in chats.** Paste a screenshot into the message box (Ctrl+V), drop image files on it, or
@@ -197,8 +196,8 @@ closed (in basic and strict mode on Linux; a node whose sandbox is off, or Windo
 program keeps the network there; so does a node still on an older version; and a Linux node whose kernel can neither make a private network space nor apply Landlock network rules, older than 6.7, refuses the program with a message instead of running it with the network), with a 60-second limit, in an empty folder holding the chat's documents under
 `files/`: each file as it was uploaded (a CSV keeps its commas, a Word or Excel file is the real file, so code can edit it and write the result to `out/`), and for files other than CSV and plain text also the text Outpost read from it as `files/<name>.txt`. The uploaded file is kept with the chat (up to 8 MB a file; documents fetched from a link, larger files and documents sent before this change go as text only). The model sees the output (and its errors, so it can fix the program and run it again), up to
 6 programs per answer. A Word, Excel or PowerPoint file a program writes is checked for a sound structure (the parts every such file needs, well-formed XML, text inside the document body, cell types Excel knows); when something is wrong the model is told what, so it can write the file again. The file is still handed back. The files one program writes to `out/` are in `out/` again for the next program in the same answer (up to 16 MB), so a fix can open what the program before it wrote. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
-show under the answer and every file has a download link, up to 12 files; files over 1 MB are left
-out (the model is told which). Each run shows as a card above the answer (language, node, exit
+show under the answer and every file has a download link, up to 12 files; files over 8 MB are left
+out (the model is told which). Each run is a card in the answer's **Details** (language, node, exit
 code, time; open it for the code and output). Files are kept with the chat (`chats/<id>-runs/`) and
 deleted with it; the node keeps nothing. Later messages see a one-line summary of each run (a model that copies such a summary instead of running code is told once that nothing ran and asked to call the tool, and a copied summary is taken out of the answer). Models of
 about 3B and smaller, and servers without tool calling, answer without running anything and the note
@@ -372,7 +371,7 @@ Offered today:
 | Card | Changes | Where to change it back |
 | --- | --- | --- |
 | Turn on web search | *Let chats search the web*, for every chat and project. With no Claude key saved, *Search with* becomes the free built-in search | Settings → Chat |
-| Turn on Run code | This chat only. Offered only when some node allows commands | The Run code switch above the message box |
+| Turn on Run code | This chat only. Offered only when some node allows commands | **Run code** in the ＋ menu |
 | Turn on memory | *Use memory*, everywhere | Settings → Memory |
 | Turn on cluster tools | *Let chats use cluster tools*, everywhere | Settings → Chat |
 | Turn on skills | *Let chats use skills*, everywhere | Settings → Chat |
@@ -392,9 +391,8 @@ conversations that change only that chat (Run code) or only their own setting (p
 nobody can turn on someone else's lookups, an admin included.
 
 Missing API keys, a node's *Allow commands* switch (the Run code card already points to the Nodes page),
-memory pooling, stashes and *Allow private addresses* get no card at all: the error where they block says
-what to change. Picking another model already has its own prompt (*Let chat switch
-models*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
+memory pooling, Artifacts and pasted links to internal addresses get no card at all: the error where they block says
+what to change. Picking another model has its own prompt (see *Auto picks a model for each message*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
 models add the mark (tested with a stub model).
 
 **Export and Compare.**
@@ -418,7 +416,7 @@ still on an older version sends them in one piece at the end), image parts as `d
 for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
 [Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits for a free slot and returns 503 when the line has not moved for 2 minutes (8 minutes at most). Choose **Chat only** when you create a
-token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
+token for a tool: such a token works on `/v1/`, `/anthropic` and `/ollama` and nothing else (not on the image API, `/mcp` or `/api/`). The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 
 ### Models by name
@@ -426,7 +424,7 @@ self-signed, so the tool must trust it (or use your own certificate, see [Sign-i
 Every API here (`/v1/chat/completions`, `/v1/responses`, the Anthropic and the Ollama one, and the MCP tool
 `ask_local_model`) takes `auto`, a loaded model, or any chat model in your library. A library model that no node has
 loaded is loaded first, by the [hands-off placement](cluster.md#model-placement-hands-off-models) rules: Placement is
-*Automatic*, the node is idle and allows it (*Let chat switch models here*, on by default), and a download is within the
+*Automatic*, the node is idle and allows it (its Model control is Automatic, the default), and a download is within the
 download limit. Making room by removing other models from a node's disk happens only for an admin's full access token,
 never for a Chat only one. A model that is loaded but busy is waited for, and may get [a second copy](#a-second-copy-of-a-busy-model);
 one whose node is paused, offline or outside its working hours can be loaded on another node.
@@ -452,8 +450,8 @@ is free first, so a copy never makes it slower, and later requests are shared be
 `auto` (also the `claude-*` names Claude Code sends), where the strongest busy model that fits an idle node is copied.
 
 - **Where a copy goes:** a node with no model loaded, or one whose model was unloaded for being idle while another node
-  has that model too. A model that is in memory, or that no other node has, is never replaced. The node must allow it (*Let
-  chat switch models here*), have the memory free now, and be expected to reach its target speed (8 tokens per second unless
+  has that model too. A model that is in memory, or that no other node has, is never replaced. The node must allow it (Model
+  control on Automatic), have the memory free now, and be expected to reach its target speed (8 tokens per second unless
   you set another in the Load dialog).
 - **Nothing is removed from a disk for a copy.** A node that has the model on its disk is used first. A download (or a
   transfer from the controller or another node) must be within the download limit, and starts only after the request has
@@ -913,7 +911,7 @@ The language is Python's basics: variables, `if`, `for`, `while`, functions, lis
 
 Admins can load a model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). `/load` alone opens that dialog.
 
-Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the last word is the name of an online node; anything else is sent as an ordinary message), loads it with that node's saved load settings. `/load <model>` with no node uses the node picked in the composer. The model name may be partial: the library is searched first (the shortest match wins), then the built-in catalog, which must match one model. A card asks first when the load downloads the model, removes other models from the node's disk to make room, or replaces the model loaded there; a model already on the node with nothing loaded starts straight away. Skip, or no answer within two minutes, loads nothing. Fetching and removing run in the background; `/status` shows when the model is ready, and a failure shows on the node's card. Other people see neither the button nor the command.
+Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the last word is the name of an online node; anything else is sent as an ordinary message), loads it with that node's saved load settings. `/load <model>` with no node uses the node picked in the composer. The model name may be partial: the library is searched first (the shortest match wins), then the built-in catalog, which must match one model. A card asks first when the load downloads the model, removes other models from the node's disk to make room, or replaces the model loaded there; a model already on the node with nothing loaded starts straight away. Skip, or no answer within two minutes, loads nothing. Fetching and removing run in the background; `/status` shows when the model is ready, and a failure shows in the node's details. Other people see neither the button nor the command.
 
 **Untested:** the real cluster (downloads, removals and loads from chat), Firefox and Safari.
 
@@ -1022,7 +1020,7 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 
 - **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
   the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
-- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (in the account menu at the bottom of the sidebar). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
+- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No cap** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (in the account menu at the bottom of the sidebar). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts
   (the controller's time zone). Tasks on local planners keep running. The per-task cap still applies too.
@@ -1050,7 +1048,7 @@ The **Local models (free)** and **Local answers** tiles count what your own node
 - **Pasted links:** http(s) links in your messages (up to 5 per round) are fetched by the controller
   as plain text (1 MB read, 12,000 characters kept, 15 s limit) and given to the planner as reference
   material. Links to loopback, LAN, link-local and other internal addresses are refused, including
-  through redirects, unless you tick *Allow admins' pasted links to reach internal addresses* in Settings; that setting only applies to admins' links.
+  through redirects, unless you tick **Let admins' pasted links reach internal addresses** in Settings → Chat; that setting only applies to admins' links.
 - **Planner web search (off by default):** tick *Let the planner search the web* in Settings → Tasks.
   It works with a Claude planner (up to 3 searches per planning call, about $0.01 each) and with an
   OpenRouter planner (its web search plugin, about $0.004 per result). Either way it counts against the
@@ -1058,7 +1056,7 @@ The **Local models (free)** and **Local answers** tiles count what your own node
 
 ### OpenRouter
 
-With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so a task starts without setup. A new install's default planner is Auto; Settings and the *Cluster default* line under Mine → Defaults say "Automatic (a node)" instead of naming Claude while no key is saved.
+With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so a task starts without setup. A new install's default planner is Auto; the *Cluster default* choice under Settings → Defaults then reads "Auto (local)".
 
 **Planner: Auto** (Task mode → Change options, or Settings → Tasks → Planner) plans on the ready node
 with the biggest loaded model and records that node on the task. It needs at least one node with a model ready.

@@ -282,7 +282,7 @@ func (c *Controller) freeForModelsLocked(id string, n *NodeRec) int64 {
 }
 
 // whyNoOptIn is planChatLoadWith's reason when no node has chat switching turned on.
-const whyNoOptIn = "no node allows chat to switch models (turn on Let chat switch models here on the Nodes page)"
+const whyNoOptIn = "no node allows chat to switch models (set Model control to Automatic for a node on the Nodes page)"
 
 // noBuildYet is planOnNodeFilter's reason for a node that cannot run any model yet.
 const noBuildYet = "the node has no llama.cpp build yet"

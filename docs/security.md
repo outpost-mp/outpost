@@ -42,11 +42,11 @@ a few people you invited.
 - (Fixed 2026-12-21.) The model APIs (`authAPI`, the image API) now refuse a session or token whose account is gone or
   disabled; before, they relied on disabling a person also deleting their tokens and sessions.
 - **Any signed-in person can make the controller fetch a link** (`POST /api/chats/doc-url`, web look-ups). Private and loopback
-  addresses are refused unless an admin turns on *Allow links to internal addresses*, and then only for admins' own links
+  addresses are refused unless an admin turns on *Let admins' pasted links reach internal addresses*, and then only for admins' own links
   (a plain user's links are always refused); redirects are re-checked.
 - **Admins see only their own items** by design; there is no everyone's-tasks view. The Users page is the only cross-person view.
-- **One shared model queue.** A person can fill the cluster with work; there are no per-person quotas or priorities (dropped by
-  the owner).
+- **No quotas per person.** People take turns at busy nodes ([users.md](users.md#when-many-people-work-at-once)), so one
+  person's waiting work does not hold up the others, but there are no limits on how much one person may use (dropped by the owner).
 - **Sign-in lockout** is per person at an address (10 failures in 15 minutes) and per address (30). Wrong guesses at the
   current password on the change-password page count the same way. Behind a reverse proxy list the proxy under *Reverse proxies to
   trust*, or everyone shares one bucket.
@@ -60,7 +60,7 @@ a few people you invited.
   `nosniff`, no referrer. The controller closes idle connections after 2 minutes.
 - Windows node folder: `C:\ProgramData\outpost` is writable by SYSTEM and administrators only (the service runs the newest program in `agent\` as SYSTEM, and a default ProgramData folder lets any local account write there), and the service ignores programs owned by anyone else. Untested on real Windows. A per-user install (`--no-service`) locks the folder to that person, SYSTEM and administrators instead (also untested on real Windows).
 - Linux controller service: runs as root but confined by systemd: the file system is read-only except the data folder, `/mnt`, `/media` and folders named with `--allow-write`; no mounting, kernel modules, tracing other processes or switching accounts (capability allow-list); `/etc/shadow`, sudo rules and root's ssh keys hidden. It can still read other files root can read; Outpost deliberately adds no account of its own to the machine. Installs from before this are confined by their first update unless the unit was hand-edited. Checked in a systemd container, not on the real controller.
-- Nodes: pinned certificate fingerprint; sandboxed command execution (Landlock and seccomp on Linux, a Job Object on Windows); commands started by a plain user only run on nodes that confine files (Linux), unless an admin ticks "everyone's commands" on a Windows or macOS node; the node's model server needs a random key that commands cannot read, an answer that read web pages or a document from a link cannot start a task's plan or skip an action card without a click, (this includes text that reached it through a thread, a git project's files, or pages the planner read; documents you upload or paste, and pictures, are not counted), and nodes that pool memory or run the picture server (it has no key) take no commands unless their sandbox is strict;
+- Nodes: pinned certificate fingerprint; sandboxed command execution (Landlock and seccomp on Linux, a Job Object on Windows); commands started by a plain user only run on nodes that confine files (Linux), unless an admin turns on "Everyone's commands" for a Windows or macOS node; the node's model server needs a random key that commands cannot read, an answer that read web pages or a document from a link cannot start a task's plan or skip an action card without a click, (this includes text that reached it through a thread, a git project's files, or pages the planner read; documents you upload or paste, and pictures, are not counted), and nodes that pool memory or run the picture server (it has no key) take no commands unless their sandbox is strict;
   pooling traffic over authenticated TLS (row 57); nodes keep no job data after a job, except chat caches encrypted with a per-chat key that only the controller holds ([Chat caches on nodes](chat-and-api.md#chat-caches-on-nodes)).
 - Files: task data is written readable by the Outpost account only (0600). Downloads of llama.cpp and stable-diffusion.cpp are
   checked against the SHA-256 GitHub publishes when there is one; models against the hash of the source.
