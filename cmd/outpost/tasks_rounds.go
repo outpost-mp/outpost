@@ -261,54 +261,81 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 }
 
 // undoRound restores round n's files and removes its kept copy.
-func (t *Task) undoRound(n int) (int, error) {
-	t.mu.Lock()
-	if t.FileOpsRound == n {
-		t.FileOpsFor = nil // the plan's deletes and renames are undone too
-	}
-	t.mu.Unlock()
+func (t *Task) undoRound(n int) (count int, err error) {
+	defer func() { // after snapMu is free: t.mu is never taken under it
+		if count == 0 && err != nil {
+			return // nothing was undone
+		}
+		t.mu.Lock()
+		if t.FileOpsRound == n {
+			t.FileOpsFor = nil // the plan's deletes and renames are undone too
+		}
+		t.mu.Unlock()
+	}()
 	dir := t.roundDir(n)
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	m := readManifest(dir)
-	count := 0
 	for p := range m.Files { // before anything changes: the kept originals go at the end, so none may be passed over
-		if _, err := safeJoin(t.repoDir(), p); err != nil {
+		if _, err := safeJoin(t.repoDir(), p); err != nil && !t.underAddedFile(p, m) {
 			return 0, fmt.Errorf("nothing was undone, because %s cannot be put back: %w", p, err)
 		}
 	}
-	for p, status := range m.Files {
-		cur, err := safeJoin(t.repoDir(), p)
-		if err != nil {
-			return count, err
+	for p, status := range m.Files { // first what the round added: a new file may stand where a folder was, or the other way round
+		if status != "added" {
+			continue
 		}
-		if status == "added" {
+		if cur, err := safeJoin(t.repoDir(), p); err == nil {
 			if err := os.Remove(cur); err != nil && !os.IsNotExist(err) {
 				return count, err
 			}
 			pruneEmptyDirs(filepath.Dir(cur), t.repoDir())
-		} else {
-			b, err := os.ReadFile(filepath.Join(dir, "orig", filepath.FromSlash(p)))
-			if err != nil {
-				return count, err
+		} else if !t.underAddedFile(p, m) {
+			return count, err
+		}
+		count++
+	}
+	for p, status := range m.Files {
+		if status == "added" {
+			continue
+		}
+		cur, err := safeJoin(t.repoDir(), p)
+		if err != nil {
+			return count, err
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "orig", filepath.FromSlash(p)))
+		if err != nil {
+			return count, err
+		}
+		if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
+			return count, err
+		}
+		mode, ok := m.Modes[p]
+		if !ok {
+			mode = 0o644
+			if st, err := os.Stat(cur); err == nil {
+				mode = st.Mode().Perm()
 			}
-			if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
-				return count, err
-			}
-			mode, ok := m.Modes[p]
-			if !ok {
-				mode = 0o644
-				if st, err := os.Stat(cur); err == nil {
-					mode = st.Mode().Perm()
-				}
-			}
-			if err := writeFileAtomic(cur, b, mode); err != nil {
-				return count, err
-			}
+		}
+		if err := writeFileAtomic(cur, b, mode); err != nil {
+			return count, err
 		}
 		count++
 	}
 	return count, os.RemoveAll(dir)
+}
+
+// underAddedFile reports whether a file that the round added stands where a folder above p was. Undoing the
+// round removes that file, so p can be put back then.
+func (t *Task) underAddedFile(p string, m roundManifest) bool {
+	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+		if m.Files[d] != "added" {
+			continue
+		}
+		st, err := os.Lstat(filepath.Join(t.repoDir(), filepath.FromSlash(d)))
+		return err == nil && st.Mode().IsRegular()
+	}
+	return false
 }
 
 func pruneEmptyDirs(dir, root string) {

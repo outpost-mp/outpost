@@ -73,24 +73,17 @@ func needsApproval(policy string, risks []string) bool {
 	return policy == "ask_all" || (policy == "ask_risky" && len(risks) > 0)
 }
 
-// commandToApprove is a command as the person sees it before saying yes: all of it, or for a very long one
-// its start and end with how much is between them.
+// commandToApprove is a command as the person sees it before saying yes: all of it, however long.
 func commandToApprove(command string) string {
-	const head, tail = 6000, 2000
-	var seen strings.Builder
+	var b strings.Builder
 	for _, r := range strings.TrimSpace(command) {
 		if r != '\n' && r != '\t' && !unicode.IsPrint(r) { // a carriage return or a text-direction mark can make it read as another command
-			fmt.Fprintf(&seen, "[U+%04X]", r)
+			fmt.Fprintf(&b, "[U+%04X]", r)
 			continue
 		}
-		seen.WriteRune(r)
+		b.WriteRune(r)
 	}
-	command = seen.String()
-	if len(command) <= head+tail {
-		return command
-	}
-	a, b := cutRune(command, head), cutRune(command, len(command)-tail)
-	return command[:a] + fmt.Sprintf("\n\n[%s characters in the middle are not shown here]\n\n", commaInt(b-a)) + command[b:]
+	return b.String()
 }
 
 // commandLine is a command for the log: its first line, and how many lines follow.

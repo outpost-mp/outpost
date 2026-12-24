@@ -329,7 +329,7 @@ continues with whatever it changed. Investigations a plan would run side by side
   `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
   to the task's log with the reason. By default the command still runs. In **Project settings → Agent commands**
   you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
-  the task thread, with the whole command (for one over 8,000 characters its start, its end and how much is between them), **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
+  the task thread, with the whole command, **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
   A scheduled run nobody is watching skips such commands instead of waiting.
 - **Turn it off** in Settings → Tasks (**Agent mode for fixes**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.

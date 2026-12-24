@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 func TestCommandToApproveHidesNothing(t *testing.T) {
@@ -15,9 +14,9 @@ func TestCommandToApproveHidesNothing(t *testing.T) {
 	if got := commandToApprove("rm -r data\rls \u202e"); got != "rm -r data[U+000D]ls [U+202E]" {
 		t.Errorf("%q", got)
 	}
-	got := commandToApprove("START" + strings.Repeat("é", 9000) + "END")
-	if !strings.HasPrefix(got, "START") || !strings.HasSuffix(got, "END") || !strings.Contains(got, "characters in the middle are not shown") || !utf8.ValidString(got) {
-		t.Errorf("%.80q … %.80q", got, got[len(got)-80:])
+	long := strings.Repeat("echo é\n", 9000) + "rm x"
+	if commandToApprove(long) != long {
+		t.Error("a long command is cut")
 	}
 	if got := commandLine("ls\nrm x\npwd", 100); got != "ls (and 2 more lines)" {
 		t.Errorf("%q", got)
@@ -65,6 +64,29 @@ func TestUndoKeepsOriginalsItCannotPutBack(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(sub, "b.py")); string(b) != "one" {
 		t.Errorf("not put back: %q", b)
+	}
+}
+
+// A folder replaced by a file, and a file by a folder, in one round.
+func TestUndoSwapsFilesAndFoldersBack(t *testing.T) {
+	tk := agentTask(t, map[string]string{"tool/main.py": "main", "lib": "lib"})
+	for _, f := range []string{"tool/main.py", "lib"} {
+		if err := tk.removeFile(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"tool", "lib/a.py"} {
+		if err := tk.writeFile(f, "new"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := tk.undoRound(1); err != nil || n != 4 {
+		t.Fatalf("undid %d, %v", n, err)
+	}
+	for f, want := range map[string]string{"tool/main.py": "main", "lib": "lib"} {
+		if b, _ := os.ReadFile(filepath.Join(tk.repoDir(), f)); string(b) != want {
+			t.Errorf("%s: %q", f, b)
+		}
 	}
 }
 
