@@ -43,15 +43,15 @@ type Artifact struct {
 
 func (t *Task) artifactsDir() string { return filepath.Join(t.dir, "artifacts") }
 
-// repoJobInputs lists the project's files as job inputs: small ones inline,
-// larger ones as blobs the node downloads. srcs maps each blob's path to the
+// repoJobInputs lists the project's files as job inputs: small ones inline while they fit in the message (jobInlineMax),
+// the others as blobs the node downloads (job_pack.go). srcs maps each blob's path to the
 // file on disk. Files beyond maxJobFiles in total are skipped.
 func repoJobInputs(repo string) (inputs []FileEntry, srcs map[string]string, skipped []string) {
 	srcs = map[string]string{}
-	var blobs int64
+	var blobs, inline int64
 	for _, f := range listRepo(repo) {
 		abs := filepath.Join(repo, filepath.FromSlash(f.Path))
-		if f.Bytes > maxRepoFileSize {
+		if f.Bytes > maxRepoFileSize || inline+f.Bytes > jobInlineMax {
 			if blobs+f.Bytes > maxJobFiles {
 				skipped = append(skipped, f.Path)
 				continue
@@ -69,6 +69,7 @@ func repoJobInputs(repo string) (inputs []FileEntry, srcs map[string]string, ski
 		if err != nil {
 			continue
 		}
+		inline += f.Bytes
 		inputs = append(inputs, inlineFile(f.Path, data))
 	}
 	return inputs, srcs, skipped
@@ -120,6 +121,11 @@ func (c *Controller) runExecJobFilesNet(ctx context.Context, nodeID string, argv
 
 // runExecSpecFiles is runExecJobFiles for a spec the caller built (a built-in helper sets Self).
 func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es ExecSpec, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
+	inputs, srcs, dropPack := c.packInputs(ctx, nodeID, inputs, srcs)
+	defer dropPack()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	spec, _ := json.Marshal(es)
 	job := &JobDispatch{JobID: newID("job"), Kind: "exec", TimeoutS: int(timeout.Seconds()), Inputs: inputs, Collect: collect, Spec: spec, CacheScope: cacheScopeOf(ctx)}
 	if len(srcs) > 0 {
@@ -327,7 +333,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	}
 	fail := func(output string) bool {
 		if len(output) > 12000 {
-			output = "…" + output[len(output)-12000:]
+			output = "…" + strings.ToValidUTF8(output[len(output)-12000:], "")
 		}
 		t.mu.Lock()
 		t.BuildStatus, t.BuildOutput = "failed", output

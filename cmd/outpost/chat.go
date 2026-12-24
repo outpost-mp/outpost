@@ -887,24 +887,40 @@ const historyChunk = 8
 // fitHistory keeps the system message and as many of the latest messages as
 // fit about budget characters (the newest one always).
 func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
-	start := fitStart(msgs, budget)
+	return fitHistoryIn(msgs, budget, budget)
+}
+
+// fitHistoryIn is fitHistory for a request that aims at budget characters and may take up to most.
+func fitHistoryIn(msgs []ChatMessage, budget, most int) []ChatMessage {
+	start := fitStart(msgs, budget, most)
 	if start <= 1 {
 		return msgs
 	}
 	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
 }
 
+// histRoom is how many characters of budget the messages between the system message and the newest one may take.
+// Those two being long (tools, a project's notes) may not push the conversation out: on a model with a context of 8,192 tokens it
+// filled the budget by itself, and the model saw nothing but the newest message. So the conversation gets a third of the
+// budget all the same, as long as the whole request stays within most: an answer with tools aims at half of what the
+// context holds, so it has that to spare, and a plain answer has not.
+func histRoom(msgs []ChatMessage, budget, most int) int {
+	fixed := len(msgs[0].Content) + len(msgs[len(msgs)-1].Content) + 16
+	return max(budget-fixed, min(budget/3, most-fixed))
+}
+
 // fitStart is the index of the first message fitHistory keeps after the system
 // message; 1 when everything fits.
-func fitStart(msgs []ChatMessage, budget int) int {
+func fitStart(msgs []ChatMessage, budget, most int) int {
 	if len(msgs) <= 2 {
 		return 1
 	}
-	used := len(msgs[0].Content)
-	start := len(msgs)
-	for i := len(msgs) - 1; i >= 1; i-- {
+	room := histRoom(msgs, budget, most)
+	used := 0
+	start := len(msgs) - 1
+	for i := start - 1; i >= 1; i-- {
 		used += len(msgs[i].Content) + 16
-		if used > budget && i < len(msgs)-1 {
+		if used > room {
 			break
 		}
 		start = i
@@ -913,7 +929,14 @@ func fitStart(msgs []ChatMessage, budget int) int {
 		// Cut on a coarse grid, not at the exact message that fits: the same
 		// start stays valid for several turns, so the node can keep reusing
 		// its processed prompt instead of reading it all again each turn.
-		start = min(1+(start-1+historyChunk-1)/historyChunk*historyChunk, len(msgs)-1)
+		// Where only a few messages fit, the grid is finer: the last exchange always stays when it fits.
+		first := start
+		for step := historyChunk; step > 1; step /= 2 {
+			if at := 1 + (first-1+step-1)/step*step; len(msgs)-1-at >= min(2, len(msgs)-1-first) {
+				start = at
+				break
+			}
+		}
 	}
 	// Start with a user turn, as chat templates expect.
 	for start < len(msgs)-1 && msgs[start].Role != "user" {
@@ -1180,7 +1203,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if ct != nil || run != nil || pj != nil || (c.chatToolsOn() && !c.chatIsAgent(chatID)) {
 		sumBudget /= 2
 	}
-	hist, sumNote := c.withSummary(ctx, chatID, node, hist, sumBudget)
+	hist, sumNote := c.withSummary(ctx, chatID, node, hist, sumBudget, (ctxTok-maxOut)*3)
 	// skills_background.go: notes next to the newest message, sized to this model. They go in ask, the request;
 	// hist stays as the person wrote it, because the memory question reads it.
 	ask := hist
@@ -1465,7 +1488,7 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			}
 			cands = append(cands, id)
 		}
-		c.line.want(spot, cands)
+		c.wantNodes(spot, cands)
 		for _, id := range cands {
 			if c.takeSlot(spot, id) {
 				return id, nil
@@ -1493,11 +1516,9 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			}
 			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", time.Since(start).Round(time.Second))
 		}
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-woke:
-		case <-time.After(500 * time.Millisecond):
+		c.awaitTurn(ctx, spot, woke, 500*time.Millisecond)
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 	}
 }
@@ -1594,9 +1615,12 @@ func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferF
 		}
 		hist = withSearchBrief(hist, pre)
 		if ct != nil {
-			out, _, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})
+			var st *webStats
+			out, st, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})
 			if errors.Is(err, errAgentUnsupported) {
 				out, err = nil, nil // this model cannot call tools: answer plainly
+			} else {
+				note = joinNotes(note, st.note())
 			}
 		}
 		if out == nil && err == nil {

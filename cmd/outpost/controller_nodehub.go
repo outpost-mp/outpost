@@ -103,6 +103,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	// The library closes nothing when a read fails, and its finalizer never runs (the connection is part of a cycle):
+	// without this every lost node connection kept its socket and about 20 KB until the controller was restarted.
+	defer conn.CloseNow()
 	conn.SetReadLimit(32 << 20)
 	nc := &nodeConn{conn: conn, link: movingOf(r.Context()), addr: r.RemoteAddr, since: time.Now()}
 	ctx := r.Context()

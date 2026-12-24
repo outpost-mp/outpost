@@ -42,6 +42,13 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 			if err := n.fetchFileWatched(u, p, f.SHA256, f.Bytes, nil, nil, disconnectGrace); err != nil {
 				return errf("fetch_failed", true, "file %s: %v", f.Path, err)
 			}
+			if f.Extract {
+				size, e := unpackInputs(dir, p, maxJobFiles-blobs+f.Bytes)
+				if e != nil {
+					return e
+				}
+				blobs += size - f.Bytes
+			}
 			continue
 		}
 		data, err := base64.StdEncoding.DecodeString(f.InlineB64)

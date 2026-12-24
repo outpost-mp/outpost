@@ -112,7 +112,7 @@ func TestXLSXStreamingMatchesStructDecode(t *testing.T) {
 		want, wantErr := xlsxRowsByStruct([]byte(part), shared)
 		var b bytes.Buffer
 		budget := maxXLSXCells
-		gotErr := xlsxSheetRows([]byte(part), shared, &b, &budget)
+		gotErr := xlsxSheetRows([]byte(part), shared, false, &b, &budget)
 		if (gotErr != nil) != (wantErr != nil) {
 			t.Errorf("%s: error %v, the struct decoder gave %v", name, gotErr, wantErr)
 			continue
