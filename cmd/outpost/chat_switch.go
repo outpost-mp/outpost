@@ -759,6 +759,7 @@ func (c *Controller) setChatSwitch(id string) {
 	for i, nc := range send {
 		_ = nc.send("node.settings", settings[i])
 	}
+	c.nodesSavedNow()
 }
 
 // placing is an automatic load under way on a node, from the plan to its end.

@@ -414,6 +414,7 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.auditAs(who.ID, who.Name, ip, "login", "")
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -426,6 +427,7 @@ func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(c.sessMeta, k)
 		c.saveSessionsLocked()
 		c.mu.Unlock()
+		c.signInsSavedNow()
 	}
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -462,6 +464,7 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -476,6 +479,7 @@ func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -559,6 +563,7 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	c.apiTokens = append(c.apiTokens, t)
 	c.saveAPITokensLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	c.audit(r, "token.create", name)
 	writeJSON(w, 200, map[string]any{"id": t.ID, "name": t.Name, "token": secret})
 }
@@ -586,5 +591,6 @@ func (c *Controller) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request
 	c.apiTokens = keep
 	c.saveAPITokensLocked()
 	c.mu.Unlock()
+	c.signInsSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

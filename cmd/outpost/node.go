@@ -251,6 +251,7 @@ func runNode(args []string) error {
 	go n.sweepCaches()
 	go n.storageLoop()
 	go n.unsavedLoop() // unsaved.go
+	go sweepTemps(*data, "work", "agent", "mcp", "engines")
 	go n.pauseTimer()
 	go n.autoload()
 	go n.verifyModelsBackground()

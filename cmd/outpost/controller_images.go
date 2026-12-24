@@ -913,7 +913,7 @@ func (c *Controller) deleteGen(id string) {
 	c.gens.saveMu.Lock() // a save under way ends first
 	forgetUnsaved(filepath.Join(c.genDir(), id))
 	c.gens.saveMu.Unlock()
-	os.RemoveAll(filepath.Join(c.genDir(), id))
+	removeForGood(filepath.Join(c.genDir(), id))
 }
 
 // ---------- creating a request ----------

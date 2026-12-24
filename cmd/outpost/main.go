@@ -154,7 +154,16 @@ func certFingerprint(der []byte) string {
 // fingerprint, so no CA is needed.
 func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	newKey := keyPath + ".new"
 	c, loadErr := tls.LoadX509KeyPair(certPath, keyPath)
+	if loadErr != nil {
+		// The first start was cut off between the last two steps below: the certificate is there, its key has not got its name yet.
+		if _, err := os.Stat(keyPath); errors.Is(err, os.ErrNotExist) {
+			if _, err := tls.LoadX509KeyPair(certPath, newKey); err == nil && os.Rename(newKey, keyPath) == nil {
+				c, loadErr = tls.LoadX509KeyPair(certPath, keyPath)
+			}
+		}
+	}
 	if loadErr == nil {
 		// After a certificate swap the handoff certificates are sent along (see handoffLeadsTo).
 		base, _ := splitHandoff(c.Certificate)
@@ -194,13 +203,19 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
-		os.Remove(certPath) // a cut-short file would stop the next start; nothing has pinned it yet
+	// Each file is on disk before the next step, and the key gets its name last: a crash or a power cut at any point
+	// leaves nothing, or a pair that the next start completes. Written plainly, both were empty after a power cut in
+	// the first half minute, and the controller never started again.
+	if err := writeFileAtomic(newKey, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
 		return tls.Certificate{}, "", err
 	}
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
-		os.Remove(certPath) // nothing has pinned it yet; a certificate without its key would stop the next start
-		os.Remove(keyPath)
+	if err := writeFileAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		os.Remove(newKey) // nothing has pinned it yet
+		return tls.Certificate{}, "", err
+	}
+	if err := renameSynced(newKey, keyPath); err != nil {
+		os.Remove(certPath) // a certificate without its key would stop the next start
+		os.Remove(newKey)
 		return tls.Certificate{}, "", err
 	}
 	c, err = tls.LoadX509KeyPair(certPath, keyPath)

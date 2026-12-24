@@ -98,7 +98,7 @@ func (c *Controller) stashAll() map[string]*Stash {
 		c.stash.m = map[string]*Stash{}
 		ents, _ := os.ReadDir(c.stashDir())
 		for _, e := range ents {
-			if !e.IsDir() {
+			if !e.IsDir() || beingRemoved(e.Name()) {
 				continue
 			}
 			dir := filepath.Join(c.stashDir(), e.Name())
@@ -209,7 +209,7 @@ func (c *Controller) stashDelete(id string) bool {
 		s.cancel()
 	}
 	s.mu.Unlock()
-	os.RemoveAll(s.dir)
+	removeForGood(s.dir)
 	return true
 }
 

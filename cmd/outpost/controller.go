@@ -407,6 +407,12 @@ func runController(args []string) error {
 	go c.netRetryLoop()
 	go c.storageLoop()
 	go c.unsavedLoop()
+	// The address first: a second controller started by mistake must end before it takes the first one's files for leftovers.
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	go sweepTemps(c.dataDir, "local-node", "agent") // the built-in node sweeps its own folder
 	go c.modelUseLoop()
 	go c.kvLoop()
 	go c.recallIndexLoop()
@@ -441,7 +447,7 @@ func runController(args []string) error {
 	}
 	done := make(chan struct{})
 	go c.handleSignals(srv, done)
-	err = srv.ListenAndServeTLS("", "")
+	err = srv.ServeTLS(ln, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
 		<-done
 		return nil

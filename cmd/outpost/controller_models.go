@@ -423,6 +423,9 @@ func (c *Controller) loadModels() {
 			defer func() { go c.checkShareModel(mp) }() // the check was cut short by the restart
 		} else if m.Status == "uploading" && (m.Source == "upload" || m.Source == "disk") {
 			mp := c.models[m.Name]
+			for _, f := range m.Files {
+				trimPart(filepath.Join(c.modelsStoreDir(), e.Name(), filepath.FromSlash(f.Path)+".part"))
+			}
 			defer func() { go c.finishUploadProgress(mp, mp.Name) }() // files that were whole when the controller stopped still need their checksums
 		}
 	}
@@ -734,7 +737,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.mu.Unlock()
 	for _, name := range stale {
 		_ = os.Remove(filepath.Join(dir, name))
-		_ = os.Remove(filepath.Join(dir, name+".part"))
+		dropPart(filepath.Join(dir, name+".part"))
 	}
 	// Bytes already on disk from an earlier run do not need room again.
 	var have int64
@@ -844,6 +847,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		return sum, err
 	}
 	part := dst + ".part"
+	trimPart(part)
 	h := sha256.New()
 	var have int64
 	if f, err := os.Open(part); err == nil {
@@ -851,7 +855,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		f.Close()
 	}
 	if size > 0 && have > size { // a leftover from a different file: start again
-		_ = os.Remove(part)
+		dropPart(part)
 		h.Reset()
 		have = 0
 	}
@@ -860,9 +864,10 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 			return "", fmt.Errorf("the download stopped early (%d of %d bytes): click Retry", have, size)
 		}
 		progress(have)
-		if err := os.Rename(part, dst); err != nil {
+		if err := renameSynced(part, dst); err != nil {
 			return "", err
 		}
+		dropPart(part) // its note
 		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 	if size > 0 && have == size {
@@ -897,6 +902,9 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		}
 	}
 }
+
+// partSavedEvery is how much of a download a power cut can cost.
+const partSavedEvery = 20 * time.Second
 
 // downloadAttempt makes one request and appends what arrives to part, keeping
 // h and *have in step with the file. done means the body was read to its end;
@@ -939,11 +947,21 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 		*have = 0
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
 	}
+	if *have == 0 {
+		markPart(part, 0)
+	}
 	f, err := os.OpenFile(part, flags, 0o644)
 	if err != nil {
 		return false, true, err
 	}
 	defer f.Close()
+	saved := time.Now()
+	keep := func() { // what is on disk for sure is where a later run goes on
+		if f.Sync() == nil {
+			markPart(part, *have)
+		}
+		saved = time.Now()
+	}
 	buf := make([]byte, 1<<20)
 	last := time.Now()
 	room := watchRoom(part)
@@ -966,6 +984,12 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 				progress(*have)
 				last = time.Now()
 			}
+			if time.Since(saved) > partSavedEvery {
+				keep()
+			}
+		}
+		if rerr != nil {
+			keep()
 		}
 		if rerr == io.EOF {
 			// Close reports a failed flush (a full disk on some filesystems).
@@ -1010,6 +1034,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
+	syncDir(c.modelsStoreDir())   // or a power cut brings the model back
 	c.removeShareDownload(m, run) // a model Outpost downloaded into a network folder; found ones are left there
 	go func() {
 		if trash != "" {
