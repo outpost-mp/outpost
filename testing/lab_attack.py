@@ -576,7 +576,10 @@ class Stage:
         self.ok(not (st or {}).get("jobs") and not (st or {}).get("releases"), "/api/state gives a plain account jobs or releases")
         self.ok("key_hash" not in text and "node_key" not in text, "/api/state gives a plain account node key material")
         code, res = a.call("GET", "/api/settings")
-        self.ok(code == 200 and set(res or {}) <= {"limited"}, f"/api/settings gives a plain account more than 'limited': {sorted(res or {})[:12]}")
+        # Besides "limited" only the Claude models a task can be planned with: names and list prices, nothing of the key.
+        self.ok(code == 200 and set(res or {}) <= {"limited", "claude_models"}, f"/api/settings gives a plain account more than 'limited' and the Claude model list: {sorted(res or {})[:12]}")
+        more = sorted({k for m in (res or {}).get("claude_models") or [] for k in m} - {"id", "label", "in", "out", "guess", "retires"})
+        self.ok(not more, f"/api/settings gives a plain account more about the Claude models than names and prices: {more[:12]}")
         self.ok(not hits, f"{len(hits)} answer(s) to the attacker carried somebody else's private text: {'; '.join(sorted(set(hits))[:10])}")
         say("ok" if not hits else "FAIL", f"attack data: {len(self.marks)} markers in two people's private items, {len(set(hits))} seen by the attacker")
 
