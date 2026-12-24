@@ -643,7 +643,7 @@ file id are replaced by a short note, and there is no `GET` or `DELETE` of a sto
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
-and stop, top_k, min_p and the penalties, `format` for JSON output, `think`, images and tools), `/api/embed` and `/api/embeddings` ([embedding models](#embeddings)), `/api/tags` (loaded and loadable models plus `auto`, see [Models by name](#models-by-name)),
+and stop, top_k, min_p and the penalties, `format` for JSON output, `think`, images and tools), `/api/embed` and `/api/embeddings` ([embedding models](#embeddings)), `/api/tags` (loaded and loadable models, embedding models and `auto`, see [Models by name](#models-by-name)),
 `/api/ps` (only loaded ones), `/api/show` and `/api/version`. A `:latest` suffix is ignored. A request without a
 prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull` answers
 success for a model that is already here; other names, and `push`, `create`, `copy`
