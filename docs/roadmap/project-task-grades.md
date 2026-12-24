@@ -43,6 +43,7 @@ A set of 32 realistic project tasks that is run from request to download on the 
 - *Thinking that was thrown away in every plan.* The planner used up its thinking share each time and then planned without it. The end of that thinking now goes into the second try as notes (`thinkingAsNotes`).
 - *A fix that broke the program and its test together.* A script was to take an optional second value; the fixer made it required, changed the test to match, and everything passed. It had only the plan's summary to go by. The fixer now sees the user's own words (`fixRequest`), and the log names tests that a fix changed.
 - *A large project overflowed a small planner.* On the first request the planner's prompt had a piece of every file however many there were (about 40,400 characters for 300 files, where a planner with an 8K context has room for 6,144), and the files it asked for were not added. The first request now gets the project index as later ones do (`plannerFiles`), and the file text for fixes stays within its room (`repoSnapshotFirst`).
+- *A test command that could never pass.* Asked again for a plan in the JSON shape, the model wrote the rest of the plan into `test_command` as text. Its second line ran as a shell command and failed every time, and the fixer emptied two files over it. Such a plan is now asked for again, and on the last try the text is cut off (`planInCommand`).
 - *No screenshots: "Socket path too long".* The browser's temp folder was under the job folder, whose path is too long for its socket. It now gets a short one in `/dev/shm` when needed (`shortTmpSh`).
 - *Tried and dropped:* asking the model at the end whether the result meets the request. It called a correct project wrong on every point.
 
@@ -51,5 +52,18 @@ A set of 32 realistic project tasks that is run from request to download on the 
 **After the first tuning** (same day, 1.5.14-dev.376, three at a time): the first part got 2 of 9 right and 57% of the checks. Before, it ran one task at a time, when the largest model wrote most of the code, so the two do not compare; what went wrong is in the last points above.
 
 The second part, like for like (three at a time, 1.5.15-dev.381): 0 of 9 right, before 3 of 9; 53 of 73 checks, before 54; 22 minutes a task, before 29. The planner wrote 1 subtask instead of 7, and the smallest models still got code through the scorecard, which the points above end. The same nine tasks again on the same build: 2 of 9 right, 49 of 73 checks, 26 minutes a task. So chance alone moves a run of nine tasks by about 2 tasks and 6% of the checks, and none of these three runs shows a real difference. To judge a change, run the tasks at least three times on each build.
+
+**After the second tuning** (same planner, three at a time, 1.5.15-dev.391):
+
+| | Before tuning | After the first tuning | After the second tuning |
+| --- | --- | --- | --- |
+| First part, 9 tasks (61 checks) | 4 right, 44 checks (one task at a time) | 2 right, 33 checks | 5 right, 57 checks |
+| Second part, 9 tasks (73 checks) | 3 right, 54 checks | 0 and 2 right, 53 and 49 checks | 4 and 5 right, 61 and 68 checks |
+
+The second part's two runs after the second tuning passed 88% of the checks, against 70% in the two runs before it, and the ranges do not overlap. One of those checks was a fault in the grader, corrected in between. Together 14 of 27 were right. No subtask needed the planner to write it. What is left, in the order of what it costs:
+
+- *The plan is wrong.* In 9 of the 13 wrong tasks the plan contradicts the request (a wrong formula, a wrong input type). Outpost's own tests follow the plan, so they passed in 12 of the 13. Comparing the plan with the request before the work starts is the next thing to try.
+- *Skipped reviews.* 30 of 88 subtasks got no review, because no second node was free for 2 minutes. On a slow node one review took 14 minutes.
+- *Not seen:* no task in these runs had an app that did not start, so fix rounds for that are untested on the cluster.
 
 **Untested:** Windows and macOS nodes as workers or for grading.
