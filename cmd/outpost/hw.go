@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,9 @@ type Hardware struct {
 	// node can show them, but only used (checkGPUs) when there is no discrete one.
 	Integrated []GPUInfo
 	Backends   []string
+	// gpuDirs are the sysfs folders of GPUs, in the same order (Linux). The live readings of a heartbeat are matched
+	// to GPUs by their place in the list, so the sampler reads these folders and no list of its own (follow).
+	gpuDirs []string
 }
 
 // checkGPUs are the GPUs the speed check and the llama.cpp build choice work with: the
@@ -43,6 +47,7 @@ func detectHardware() Hardware {
 		mi := readMeminfo()
 		hw.RAMBytes = mi["MemTotal"]
 		discrete := linuxGPUDevices()
+		hw.gpuDirs = discrete
 		hw.GPUs = linuxGPUs(discrete)
 		hw.Integrated = linuxIntegratedGPUs(discrete)
 	case "darwin":
@@ -283,11 +288,15 @@ func readUint(p string) uint64 {
 // first, so index 0 is the discrete card even when an integrated GPU (for
 // example the 2 GB carve-out on a Ryzen desktop CPU) is card0. When a GPU with
 // 4 GB or more exists, smaller ones are dropped as integrated.
+//
+// What it answers can change while the node runs: an NVIDIA card has no memory size until nvidia-smi answers, which
+// at boot can be after the node has started. So whoever keeps the list must take it again with each detection
+// (statSampler.follow).
 func linuxGPUDevices() []string {
 	var all []sysGPU
 	smi := nvidiaSMI()
 	nv := 0
-	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*")
+	cards, _ := filepath.Glob(drmCards)
 	for _, card := range cards {
 		if !strings.Contains(filepath.Base(card), "-") && readUint(filepath.Join(card, "device", "vendor")) == 0x10de {
 			nv++
@@ -307,6 +316,9 @@ func linuxGPUDevices() []string {
 	}
 	return pickDiscrete(all)
 }
+
+// drmCards is where Linux lists graphics devices (a variable for tests).
+var drmCards = "/sys/class/drm/card[0-9]*"
 
 // sysGPU is one /sys/class/drm graphics device.
 type sysGPU struct {
@@ -360,7 +372,7 @@ func linuxIntegratedGPUs(discrete []string) []GPUInfo {
 	for _, d := range discrete {
 		isDiscrete[d] = true
 	}
-	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*")
+	cards, _ := filepath.Glob(drmCards)
 	for _, card := range cards {
 		if strings.Contains(filepath.Base(card), "-") {
 			continue // connector entries like card0-DP-1
@@ -442,6 +454,25 @@ type statSampler struct {
 	macRAM     uint64 // the size of this Mac's RAM, once read
 }
 
+// follow makes the sampler read the GPUs of the newest detection, in its order. The controller matches a heartbeat's
+// GPU readings to the GPUs of the node's last hello by their place in the list. The sampler used to keep the list it
+// made when the node started, and the two could differ for as long as the node ran: on a machine with an NVIDIA card
+// and AMD graphics in the CPU, a start before nvidia-smi answered listed both (the NVIDIA card had no known memory
+// yet, so nothing outranked the other), while every hello after that listed the NVIDIA card alone, and the card was
+// shown with the load, memory and temperature of the graphics in the CPU. Two NVIDIA cards of different sizes swapped
+// places the same way.
+//
+// It is called where a hello is sent, not where one is only built to read the hardware (a load does that): the list
+// to follow is the one the controller has.
+func (s *statSampler) follow(dirs []string) {
+	if s == nil || runtime.GOOS != "linux" {
+		return
+	}
+	s.mu.Lock()
+	s.gpuDevices = slices.Clone(dirs)
+	s.mu.Unlock()
+}
+
 func newStatSampler() *statSampler {
 	s := &statSampler{}
 	if runtime.GOOS == "linux" {
@@ -478,11 +509,10 @@ func (s *statSampler) sample() Heartbeat {
 			}
 		}
 		switch {
-		case s.prevTotal == 0:
+		case s.prevTotal == 0 || total < s.prevTotal:
 			s.prevTotal, s.prevIdle = total, idle
 		case total-s.prevTotal >= 50: // need ~0.5 s of jiffies for a meaningful %
-			dt, di := total-s.prevTotal, idle-s.prevIdle
-			hb.CPUPct = float64(int(1000*(1-float64(di)/float64(dt)))) / 10
+			hb.CPUPct = cpuBusyPct(total-s.prevTotal, s.prevIdle, idle)
 			s.prevTotal, s.prevIdle = total, idle
 		}
 	}
@@ -520,6 +550,21 @@ func (s *statSampler) sample() Heartbeat {
 		hb.PowerW = float64(int(watts*10)) / 10
 	}
 	return hb
+}
+
+// cpuBusyPct is the share of dt jiffies the CPUs were not idle, in percent with one decimal. The kernel's count of
+// time spent waiting for a disk can step back (its own documentation says so), and idle time includes it: the
+// difference was taken as an unsigned number, so one step back made it enormous and the node reported a CPU use
+// far below zero for that heartbeat. A step back now counts as no idle time.
+func cpuBusyPct(dt, prevIdle, idle uint64) float64 {
+	var di uint64
+	if idle > prevIdle {
+		di = min(idle-prevIdle, dt)
+	}
+	if dt == 0 {
+		return 0
+	}
+	return float64(int(1000*(1-float64(di)/float64(dt)))) / 10
 }
 
 // gpuTempC reads a Linux GPU's temperature from its hwmon sensor (amdgpu and

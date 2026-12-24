@@ -156,6 +156,7 @@ type ModelAdopt struct {
 }
 
 type Hello struct {
+	gpuDirs           []string     // not sent: where the node reads the live figures of GPUs, in their order (statSampler.follow)
 	AgentVersion      string       `json:"agent_version"`
 	Protocol          []int        `json:"protocol"`
 	NodeID            string       `json:"node_id"`
