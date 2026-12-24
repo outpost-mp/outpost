@@ -2772,7 +2772,7 @@ td.mlu { white-space: nowrap; }
 /* ---- Weekly UI review (2026-12-23) ---- */
 /* Models library on a 1280 px window: the row buttons stay in view when many nodes hold a model */
 details.holders summary { white-space: nowrap; }
-@media (min-width: 861px) and (max-width: 1360px) { #models-list td:first-child { min-width: 200px; } #models-list td.mlu { white-space: normal; min-width: 100px; } #models-list td.mstat { max-width: 140px; } #models-list .prog { min-width: 0; } }
+@media (min-width: 861px) and (max-width: 1360px) { #models-list td:first-child { min-width: 200px; } #models-list td.mlu { white-space: normal; min-width: 100px; } #models-list td.mstat { max-width: 140px; } #models-list .prog { min-width: 0; } #models-list .fit-badges .pill { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; } }
 /* Usage: six cards are two rows of three on a window too narrow for one row, not five and one */
 @media (min-width: 861px) and (max-width: 1400px) { #sp-tiles:has(> :nth-child(6)) { grid-template-columns: repeat(3, 1fr); } }
 /* Command palette: a row with a note at its end is as tall as one without */

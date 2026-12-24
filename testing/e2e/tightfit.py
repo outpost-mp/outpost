@@ -25,6 +25,12 @@ async def main():
             async def route(r):
                 resp = await r.fetch(); await r.fulfill(response=resp, json=many(await resp.json(), 25))
             await ctx.route("**/api/state/events*", lambda r: r.abort()); await ctx.route("**/api/state", route)
+            async def longname(r):  # "<node> · runs on CPU" under a model: a long computer name must wrap, not widen the table
+                resp = await r.fetch(); d = await resp.json()
+                for fits in (d.get("fits") or {}).values():
+                    for f in fits: f["name"] = "workstation-in-the-basement"
+                await r.fulfill(response=resp, json=d)
+            await ctx.route("**/api/models", longname)
             pg = await ctx.new_page()
             pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks")
