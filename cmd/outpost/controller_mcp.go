@@ -969,7 +969,12 @@ func (c *Controller) handleMCPLook(w http.ResponseWriter, r *http.Request) {
 		v.Env = append(v.Env, mcpEnvView{e.Name, e.Value != "" || old != nil && old.Secrets[e.Name] != ""})
 	}
 	if old != nil {
-		v.Name = c.connByID(d.conn).Name
+		x := c.connByID(d.conn)
+		if x == nil { // removed while the node and the registry were asked, which can take minutes
+			bad(404, errors.New(gone("connector")), "")
+			return
+		}
+		v.Name = x.Name
 		if now := old; now.State == mcpReady || now.Previous != nil { // otherwise nothing is installed yet
 			if now.State != mcpReady {
 				now = now.Previous
@@ -1258,7 +1263,7 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	c.audit(r, "connector.program_install", fmt.Sprintf("%s: %s %s from %s on %s", name, d.lock.Main.Name, d.lock.Main.Version, d.lock.Registry, c.mcpNodeName(d.node)))
 	go c.mcpDoInstall(id, c.me(r).ID, l)
-	writeJSON(w, 200, c.connView(c.connByID(id)))
+	c.writeConn(w, id)
 }
 
 // mcpDoInstall lets the node install a checked list, then starts the program once to read its tools.

@@ -253,6 +253,7 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	check := exec.CommandContext(ctx, tmp, "version")
+	check.WaitDelay = time.Second
 	check.Env = envNoSecrets(os.Environ())
 	out, err := check.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "Outpost "+version) {

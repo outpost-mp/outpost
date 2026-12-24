@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"outpost/internal/platform"
 	"outpost/internal/store"
 )
 
@@ -58,6 +59,16 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 	if force {
 		stopped = stopControllerService() // a running controller would write its old state back over the restore
 	}
+	if _, err := os.Stat(filepath.Join(dir, "controller.lock")); err == nil {
+		// A controller that is run by hand (no service to stop) would write its old state back over the restore.
+		free, err := platform.LockFile(filepath.Join(dir, "controller.lock"), 2*time.Second)
+		if errors.Is(err, platform.ErrLocked) {
+			return fmt.Errorf("a controller is running on %s: stop it first, then restore", dir)
+		}
+		if err == nil {
+			free() // not held through the restore: Windows cannot move a file that is open
+		} // not held through the restore: Windows cannot move a file that is open
+	}
 	restore := restoreStaged
 	if partial {
 		restore = store.RestoreStagedPartial
@@ -88,7 +99,10 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 		}
 		return err
 	}
-	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run the Add node command once on each.\n", n, dir)
+	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run on each node: outpost repin --controller https://THIS-MACHINE:PORT (or the Add node command again; the node stays the node it was).\n", n, dir)
+	if w := restoredWhere(dir); w != "" {
+		fmt.Println(w)
+	}
 	if damaged != nil {
 		fmt.Printf("This is NOT everything: the backup is damaged or cut off after %s. Whatever comes after that in it (accounts, keys and settings are first, then chats, projects, tasks) is missing. Look through the web UI before you go on working, and keep the backup file.\n", damaged.Last)
 	}

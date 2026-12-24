@@ -480,7 +480,18 @@ func (c *Controller) handleAddConnector(w http.ResponseWriter, r *http.Request) 
 	}
 	c.audit(r, "connector.add", x.Name)
 	c.refreshConnectorAs(r.Context(), x.ID, c.me(r).ID)
-	writeJSON(w, 200, c.connView(c.connByID(x.ID)))
+	c.writeConn(w, x.ID)
+}
+
+// writeConn answers with a connector as it is now, or says that it is gone: another admin can remove it while its
+// tools are being read, which asks its server and can take a while.
+func (c *Controller) writeConn(w http.ResponseWriter, id string) {
+	x := c.connByID(id)
+	if x == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
+		return
+	}
+	writeJSON(w, 200, c.connView(x))
 }
 
 func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request) {
@@ -557,7 +568,7 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 	if changed {
 		c.refreshConnectorAs(r.Context(), id, c.me(r).ID)
 	}
-	writeJSON(w, 200, c.connView(c.connByID(id)))
+	c.writeConn(w, id)
 }
 
 func (c *Controller) handleRefreshConnector(w http.ResponseWriter, r *http.Request) {
@@ -571,7 +582,7 @@ func (c *Controller) handleRefreshConnector(w http.ResponseWriter, r *http.Reque
 		c.mcpForgive(id)
 	}
 	c.refreshConnectorAs(r.Context(), id, c.me(r).ID)
-	writeJSON(w, 200, c.connView(c.connByID(id)))
+	c.writeConn(w, id)
 }
 
 func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {

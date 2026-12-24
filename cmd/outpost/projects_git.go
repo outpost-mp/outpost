@@ -78,6 +78,9 @@ func validBranch(b string) bool {
 		!strings.HasSuffix(b, "/") && !strings.HasSuffix(b, ".") && !strings.HasSuffix(b, ".lock") && !strings.Contains(b, "..") && !strings.Contains(b, "//")
 }
 
+// gitWaitDelay is how long git's output is still read after git was ended at its time limit.
+var gitWaitDelay = 5 * time.Second
+
 // gitKeyDir holds a project's deploy key while one git command uses it.
 func (c *Controller) gitKeyDir() string { return filepath.Join(c.dataDir, "git-keys") }
 
@@ -139,9 +142,15 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 			}
 		}
 	}
-	env := gitEnv(os.Environ(), p.dir, user, token, keyFile)
+	env := gitEnv(os.Environ(), p.dir, user, token, keyFile, dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env = dir, env
+	// git talks to the server through a helper of its own (git-remote-https, ssh) that holds git's output too. Ending
+	// git at the time limit left the helper, and the wait for the output went on for as long as a silent server kept the
+	// helper: the task's place in its project stayed taken. The whole group is ended, and the output is given up
+	// shortly after.
+	setProcGroup(cmd)
+	cmd.WaitDelay = gitWaitDelay
 	out, err := cmd.CombinedOutput()
 	s := string(out)
 	if token != "" {
@@ -150,6 +159,7 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	s = strings.TrimSpace(s)
 	if err != nil {
 		if ctx.Err() != nil {
+			killProcGroup(cmd) // a helper that did not end when asked
 			return s, fmt.Errorf("git %s timed out", args[0])
 		}
 		msg := firstLine(lastGitLines(s, 3), 400)
@@ -178,7 +188,7 @@ var gitEnvKeep = map[string]bool{"PATH": true, "LANG": true, "HTTP_PROXY": true,
 // too: a project needs its own token or key (Settings of the project, "Connect
 // git"). For everyone: no prompts, no hooks, no file-system monitor program,
 // only https and ssh remotes.
-func gitEnv(base []string, dir, user, token, keyFile string) []string {
+func gitEnv(base []string, dir, user, token, keyFile string, work ...string) []string {
 	var env []string
 	for _, kv := range base {
 		k, _, _ := strings.Cut(kv, "=")
@@ -204,6 +214,18 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 	// file or folder of the controller, and everything that reads or copies the repository would follow it.
 	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}, {"core.symlinks", "false"},
 		{"core.fsync", "all"}, {"core.fsyncMethod", "batch"}} // also what git leaves to the system by default, such as the index: a power cut must not leave a repository git refuses. In a batch, thousands of new files cost one flush instead of one each
+	// A data folder that was copied to this machine by another account (a move, a restore by hand) has repositories
+	// git calls unsafe and refuses to open. They are the controller's own, inside its data folder, so the one this
+	// call works in is named as safe; nothing else is. (git 2.38 and newer read this from here; older ones only from
+	// the account's own settings, which Outpost keeps away from git.)
+	for _, w := range work {
+		if abs, err := filepath.Abs(w); err == nil && w != "" {
+			cfg = append(cfg, [2]string{"safe.directory", filepath.ToSlash(abs)})
+			if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs { // git goes by the folder's real path
+				cfg = append(cfg, [2]string{"safe.directory", filepath.ToSlash(real)})
+			}
+		}
+	}
 	if token != "" {
 		if user == "" {
 			user = "x-access-token"

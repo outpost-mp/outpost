@@ -1,0 +1,8 @@
+---
+title: The compatible llama.cpp builds are signed only as the same run built them
+status: Built (this PR); the workflow itself runs only on GitHub, on main, so its first real run is the next weekly build after promotion
+size: S
+release: 1.5
+manual: A GitHub workflow and its signing script; cmd/outpost/sign_script_test.go runs the script against a stand-in for gh (as built, changed, added and missing archives, a late change, a published release, another tag), and the release environment and key exist only on GitHub
+---
+(2026-12-24, look at how an update could be attacked) `llama-compat.yml` signed whatever archives its draft release held when the `publish` job ran, and had an input, `sign_only`, that signed the files of a release that existed already. The release key is what tells a controller that a compatible build came from this workflow, so it must sign nothing else. Now the `upload` job passes the checksums of the archives it put into the draft, and the draft's id, to `publish` as job outputs, and `.github/sign-llama-compat.sh` signs and publishes only when the draft holds exactly those archives, each under the name a build of that tag has (`llama-<tag>-bin-*.tar.gz`); it looks once more after publishing. `sign_only`, its job and its script (sign-release-assets.sh) are gone (their one use, signing the builds from before 2026-12-05, is done); an older release is signed by building it again with **force**. `TestCompatSignScriptSignsOnlyWhatWasBuilt` and `TestNoWorkflowSignsAnExistingRelease` hold it. It is the same rule `build.yml` has had for Outpost's own releases since 2026-12-06. Changes workflow files, so it reaches `main` by a hand promotion. The controller side of the same look is the roadmap item "update-attack-paths".

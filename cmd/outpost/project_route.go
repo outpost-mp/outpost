@@ -44,6 +44,22 @@ func reviewIntent(msg string) bool {
 	return reviewWordRe.MatchString(msg) && !buildWordRe.MatchString(msg)
 }
 
+var (
+	// threadWorkRe is the narrower list: work with a report at its end, not every question with "why" or "explain" in it.
+	threadWorkRe = regexp.MustCompile(`(?i)\b(review|investigate|look into|analy[sz]e|audit|research|assess|evaluate|write[- ]?up)\b`)
+	answerHereRe = regexp.MustCompile(`(?i)\b(here|brief(?:ly)?|quick(?:ly)?|short(?:ly)?|one line|few (?:lines|words|sentences))\b`)
+)
+
+// threadReminder goes at the end of what the model reads when the owner asked for a review or an investigation. The rule is
+// also in the system prompt, but qwen3-coder-30b read the file with its tool and then wrote the whole review in the project chat.
+func threadReminder(msg string) string {
+	if !reviewIntent(msg) || !threadWorkRe.MatchString(msg) || answerHereRe.MatchString(msg) {
+		return ""
+	}
+	return "\nThe owner's message asks for a review or an investigation. Do not read files for it and do not write it here: answer now with one line and " +
+		"the start thread block of your rules, or the to thread block if a thread above already covers it.\n"
+}
+
 // ownerAsk is the text of the newest message the owner wrote in chat chatID, and whether the newest
 // message is instead one from Outpost (a finished thread or task): its label.
 func (c *Controller) ownerAsk(chatID string) (text, auto string) {

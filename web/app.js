@@ -687,15 +687,17 @@ function renderDiskWarning() {
 }
 function renderRecovered() {
   const notes = (state && state.recovered) || [];
-  $('recovered-banner').classList.toggle('hidden', !notes.length);
-  setHTML('recovered-banner', notes.length ? `<b>${notes.length === 1 ? 'A saved file was damaged' : notes.length + ' saved files were damaged'} when the controller started.</b>
-    <ul class="recovered-list">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+  const moved = (state && state.notices) || []; // a moved controller, a certificate near its end (controller_move.go)
+  const list = (a) => `<ul class="recovered-list">${a.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>`;
+  $('recovered-banner').classList.toggle('hidden', !notes.length && !moved.length);
+  setHTML('recovered-banner', notes.length || moved.length ? `${notes.length ? `<b>${notes.length === 1 ? 'A saved file was damaged' : notes.length + ' saved files were damaged'} when the controller started.</b>${list(notes)}` : ''}
+    ${moved.length ? `<b>For you to check:</b>${list(moved)}` : ''}
     <button class="small" id="recovered-dismiss">Dismiss</button>` : '');
 }
 $('recovered-banner').addEventListener('click', async (e) => {
   if (e.target.id !== 'recovered-dismiss') return;
   try { await post('/api/recovered/dismiss'); } catch (x) { return; }
-  if (state) state.recovered = [];
+  if (state) { state.recovered = []; state.notices = []; }
   renderRecovered(); renderDiskWarning();
 });
 

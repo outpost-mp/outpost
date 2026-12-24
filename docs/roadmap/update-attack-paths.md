@@ -1,0 +1,14 @@
+---
+title: How an update could be attacked, and what was closed
+status: Built (this PR); untested on the real cluster, Windows and macOS
+size: S
+release: 1.5
+manual: A read of the whole update path plus unit tests with a stand-in for GitHub (cmd/outpost/llama_compat_files_test.go); the lab has no way to put a foreign file into the project's releases
+---
+(2026-12-24) The path a program takes to a machine was read from the start: the workflows that build, sign and promote; how the controller finds, checks and keeps a release; how nodes fetch, install, try and roll back; the install commands; and the downloads that are trusted the same way (llama.cpp, the picture server, Go, uv, Node.js, Chromium, OpenSCAD).
+
+**Closed here.** The compatible llama.cpp builds that Outpost makes itself live in releases of Outpost's own repository, and the controller adds their files to llama.cpp's release of the same tag. It took every file from there, so a file with the name of an ordinary build could stand in for llama.cpp's own when that was not listed (a new release whose files are still arriving, a held build the recent list no longer reaches, a fallback to an older build), and ordinary builds are not checked against the release signature. Now only the files of a compatible build are taken from there (`compatFiles` in `controller_runtime.go`: `llama-<tag><suffix>` for the `-compat` builds, `SHA256SUMS` and its signature), and the signature check also refuses an archive that does not carry the name of the build it is offered as (`compatBuildName`), so an older signed archive cannot come back under a newer tag. The workflow half (the release key signs only what the same run built) is the item `llama-compat-signs-own-builds`.
+
+**Read and found sound.** Outpost's own releases on Stable: the signature over `SHA256SUMS`, the program's name in it, the version inside the program equal to the release and newer than what is kept, so neither a changed file, an older signed release under a new number nor a file of another system gets in; the signing job that checks the draft against the build job's own checksums; one-paste install pinned to the controller's certificate and held to a join code; node downloads checked against the hash sent over the pinned link; archives unpacked inside their folder; the folders programs are started from (root's on the controller and on a Mac, the node account's own on Linux, locked on a Windows service).
+
+**Left as decided or for the owner.** Branch builds and other repositories are not signed (decided). Whoever can push to `main` or `dev` gets a signed release at the next promotion: the branch rules refuse deletion and forced pushes only, so any token that may write the repository can push there without a pull request. A repository address that starts `http://` is taken with a warning and has no protection on the way. The publishers of the other programs are trusted over HTTPS (docs/threat-model.md, section 3).

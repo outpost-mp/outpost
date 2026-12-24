@@ -12,6 +12,7 @@ short overview.
 | [Models: picking, adding and loading](models.md) | Which model fits which machine, the Models page, Pick best, the Load dialog, how models reach nodes |
 | [Using tasks](using-tasks.md) | The web UI, working with tasks, agent mode, saved and scheduled tasks, projects, attachments and git |
 | [Using your cluster away from home](remote-access.md) | Tailscale or WireGuard, without putting the controller on the internet |
+| [Moving the controller](moving.md) | A new machine, address or port, an older backup, the old controller, certificates that expire |
 | [Nodes working together](cluster.md) | Peer review, benchmarks and routing, best of N, memory pooling, labels, working hours, Wake-on-LAN |
 | [Chat, the API and cloud planners](chat-and-api.md) | Chat, skills, the OpenAI-compatible API, Claude and OpenRouter, the spending cap, the Usage page and monthly cap |
 | [Image generation](images-generation.md) | stable-diffusion.cpp on nodes, the image models, results and their retention, the API |
