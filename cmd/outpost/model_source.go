@@ -7,8 +7,10 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // cleanModelSource validates the setting and returns it without a trailing slash ("" resets).
@@ -51,6 +53,39 @@ func (c *Controller) hfTokenFor(base string) string {
 		return ""
 	}
 	return c.hfToken()
+}
+
+// hfTokenForNode is the token a node is sent with a download of its own: only when a file cannot be had without
+// it. The controller asks for every file without the token first; an open model answers for all of them, and then
+// no node ever holds the token. A gated or private repository refuses at least one (401, 403, or 404 for a private
+// one; its licence file may still be open, so one file does not speak for the rest), and the node that fetches it
+// gets the token, in memory, for that download. When a question itself fails, or is answered in any other way
+// (a server that takes no HEAD, too many requests), the token is sent, as before: a download must not fail because
+// of a check.
+func (c *Controller) hfTokenForNode(ctx context.Context, base string, files []ModelFetchFile) string {
+	tok := c.hfTokenFor(base)
+	if tok == "" || len(files) == 0 {
+		return tok
+	}
+	hctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer cl.CloseIdleConnections()
+	for _, f := range files {
+		req, err := http.NewRequestWithContext(hctx, "HEAD", f.URL, nil)
+		if err != nil {
+			return tok
+		}
+		resp, err := cl.Do(req)
+		if err != nil {
+			return tok
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 && resp.StatusCode/100 != 3 {
+			return tok
+		}
+	}
+	return ""
 }
 
 // srcName names the server of base in messages: "Hugging Face" for Hugging Face, else its host.

@@ -472,6 +472,7 @@ func (n *Node) handleControlJoin(w http.ResponseWriter, r *http.Request) {
 	if old, err := os.ReadFile(cfgPath); err == nil {
 		_ = os.WriteFile(cfgPath+".prev", old, 0o600)
 	}
+	defer os.Remove(cfgPath + ".prev") // the key of the controller this node has just left: only there in case the save below is cut short
 	if err := writeNodeConfig(cfgPath, cfg); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

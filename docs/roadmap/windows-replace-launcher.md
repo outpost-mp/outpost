@@ -1,6 +1,6 @@
 ---
 title: Web updates replace the installed outpost.exe on Windows when needed
-status: Built (#894); works on the lab's Windows Server 2022 VM, leftovers below
+status: Built (#894); works on the lab's Windows Server 2022 VM
 size: M
 release: 1.0
 manual: Unit tests cut the replacement off at every step and fail each call; the Windows calls themselves need the lab's Windows VM (update, reboot and install stages of .gitea/workflows/lab-windows.yml)
@@ -18,9 +18,11 @@ Not covered: per-user (`--no-service`) nodes, which have no service setting to c
 
 **Lab result, 2026-12-24 (Windows Server 2022 VM, 1.5.16-dev.436 to dev.443, runs 432 to 437):** after the update the node replaced its 1.5.3 `outpost.exe` with dev.443 and the service pointed at it again; the node came back by itself after Windows restarted; rolling back and updating passed both before and after the replacement. The one-paste and the per-user install passed on the VM (34 and 20 PASS, 0 FAIL).
 
-Found there and fixed in the PR that adds this paragraph:
+Found there and fixed in #906:
 
 - `outpost.new.exe` stayed after the restart. It was a second name (hard link) of the running `outpost.exe`, and Windows most likely removes no name of a running program. `outpost.exe` is now a copy of its own, so the other file can go. A node that already took dev.443 keeps the harmless second name until its next replacement or install.
 - The install stage expected the newest release the controller holds, but Add node installs the controller's own version; the update stage took two dev builds of the same version for equal and skipped its first update; the node check warned that the newest agent was not running when `outpost.exe` itself ran the node.
 
-Still untested on real Windows: the copy in place of the second name, a power cut during the replacement, the tray switching version, clicking the Start menu entry, Windows 10 and 11.
+**Second lab run, 2026-12-24 (1.5.16-dev.452, runs 446 to 450):** all stages green. With a 1.5.15 `outpost.exe` put back first, the node replaced it with dev.452, and after Windows restarted no other `outpost*.exe` was left. The install stage passed whole (34 and 20 PASS, 0 FAIL), and uninstall removed the Start menu entry.
+
+Still untested on real Windows: a power cut during the replacement, the tray switching version, clicking the Start menu entry, Windows 10 and 11.

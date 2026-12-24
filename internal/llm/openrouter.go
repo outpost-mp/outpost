@@ -92,6 +92,7 @@ func (cat *ORCatalog) Refresh(ctx context.Context, key string, force bool) error
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(hr)
 	if err != nil {
+		err = keyHidden(err, key)
 		cat.setErr(err)
 		return err
 	}
@@ -205,6 +206,11 @@ func OpenRouterLabel(model string) string {
 // limits and provider errors. Anthropic models get the system prompt cached
 // the same way CallClaude does it.
 func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Response, error) {
+	r, err := callOpenRouter(ctx, key, model, req)
+	return r, keyHidden(err, key)
+}
+
+func callOpenRouter(ctx context.Context, key, model string, req Request) (*Response, error) {
 	if key == "" {
 		return nil, errors.New("no OpenRouter API key: add one in Settings, or pick a planner on your nodes")
 	}
@@ -324,10 +330,8 @@ func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Respo
 			}
 			if ce.Message == "" {
 				ce.Message = strings.TrimSpace(string(raw))
-				if len(ce.Message) > 500 {
-					ce.Message = strings.ToValidUTF8(ce.Message[:500], "") // not half a character
-				}
 			}
+			ce.Message = shortMsg(ce.Message)
 			// 400 bad request, 401 bad key, 402 out of credits, 403 moderation, 404 no such model.
 			if ce.Status != 429 && ce.Status < 500 && ce.Status != 200 {
 				return nil, ce

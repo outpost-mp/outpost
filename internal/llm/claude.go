@@ -78,7 +78,7 @@ func claudeErrorOf(status int, raw []byte) *claudeError {
 	if e.Error.Message == "" {
 		e.Error.Message = strings.TrimSpace(string(raw))
 	}
-	return &claudeError{Status: status, Message: e.Error.Message}
+	return &claudeError{Status: status, Message: shortMsg(e.Error.Message)}
 }
 
 func anthropicBaseURL() string {
@@ -91,6 +91,11 @@ func anthropicBaseURL() string {
 // CallClaude sends one Messages API request (non-streaming) with the system
 // prompt cached, retrying overload and rate-limit errors.
 func CallClaude(ctx context.Context, key, model string, req Request) (*Response, error) {
+	r, err := callClaude(ctx, key, model, req)
+	return r, keyHidden(err, key)
+}
+
+func callClaude(ctx context.Context, key, model string, req Request) (*Response, error) {
 	if key == "" {
 		return nil, errors.New("no Claude API key: add one in Settings, or pick a planner on your nodes")
 	}

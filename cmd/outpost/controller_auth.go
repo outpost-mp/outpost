@@ -441,7 +441,15 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	who := c.authenticate(req.Name, req.Password)
 	c.loginDone(addr, nameKey, who != nil)
 	if who == nil {
-		c.auditAs("", req.Name, ip, "login.fail", "")
+		// A name that no account has is not written down: people type their password into the name box by
+		// mistake, and the audit log is kept for a long time and goes into support bundles.
+		typed := req.Name
+		c.mu.Lock()
+		if strings.TrimSpace(typed) != "" && c.userByNameLocked(typed) == nil {
+			typed = "(a name no account has)"
+		}
+		c.mu.Unlock()
+		c.auditAs("", typed, ip, "login.fail", "")
 		time.Sleep(500 * time.Millisecond)
 		writeJSON(w, 401, map[string]string{"error": "wrong name or password: check both and try again"})
 		return

@@ -40,10 +40,10 @@ const (
 // in the backup the day it is added instead of the day someone remembers this
 // list. backupBigDirs are downloads that can be fetched again; they are only
 // included on request. backupNever is never worth restoring: copies of the
-// program, the built-in node's own folder (models and caches), locks.
+// program, the built-in node's own folder (models and caches), locks, a deploy key written out while a git command uses it.
 var (
 	backupBigDirs = []string{"models", "runtime", "runtimes", "releases", "toolchains"}
-	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock"}
+	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock", "git-keys"}
 )
 
 // backupSkipTop reports top-level files that are leftovers of an interrupted
