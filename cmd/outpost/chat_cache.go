@@ -39,17 +39,19 @@ func (c *Controller) noteChatNode(chatID, node, model string, prompt int) {
 // acquireChatNode is acquireNodeWhere that first tries the node that answered
 // this chat last (only for Auto or a model choice, never over a pinned node).
 func (c *Controller) acquireChatNode(ctx context.Context, chatID, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
+	spot := c.line.join(lineUser(ctx))
+	defer c.leaveLine(spot)
 	if pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref) {
-		if id, ok := c.tryAffinity(ctx, chatID, pref, want); ok {
+		if id, ok := c.tryAffinity(ctx, spot, chatID, pref, want); ok {
 			return id, nil
 		}
 	}
-	return c.acquireNodeWhere(ctx, pref, want, noneErr, wait)
+	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
 }
 
 // tryAffinity reserves the chat's last node if it is ready with the same
 // model loaded, waiting a few seconds when it is busy and the prompt is big.
-func (c *Controller) tryAffinity(ctx context.Context, chatID, pref string, want func(string) bool) (string, bool) {
+func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pref string, want func(string) bool) (string, bool) {
 	ch := c.getChat(chatID)
 	if ch == nil {
 		return "", false
@@ -73,7 +75,8 @@ func (c *Controller) tryAffinity(ctx context.Context, chatID, pref string, want 
 		if !c.affinityReady(aff) {
 			return "", false
 		}
-		if c.tryReserve(aff.node) {
+		c.line.want(spot, []string{aff.node})
+		if c.takeSlot(spot, aff.node) {
 			return aff.node, true
 		}
 		if !time.Now().Before(deadline) {

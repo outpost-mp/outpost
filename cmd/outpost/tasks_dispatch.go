@@ -51,6 +51,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		err error
 	}
 	done := make(chan doneMsg, len(plan.Subtasks))
+	spot := c.line.join(t.Owner) // the task's place among everything that waits for a node (fairline.go)
+	defer c.leaveLine(spot)
 	running := 0
 	waitingLogged := false
 	readySince := map[string]time.Time{}
@@ -135,7 +137,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		everyone := c.scoreNodesLang(workers, lang)
 		scores := withoutTiny(everyone)
 		placed := 0
-		var held []func(node string) bool // for each subtask that left a free node alone to wait for a better one: would it take this one?
+		var waiting []func(node string) bool // for each subtask left without a node: would it take this one?
+		var held []func(node string) bool    // for each subtask that left a free node alone to wait for a better one: would it take this one?
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
 		for _, id := range ready {
@@ -155,14 +158,11 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				c.redoByPlanner(ctx, t, specs[id], state[id], func(err error) { done <- doneMsg{id, err} })
 				continue
 			}
-			free := c.freeScores(scores, "")
+			free := c.inTurn(spot, c.freeScores(scores, ""))
 			if prefer != "" && prefer != "strongest" { // the person chose the node
-				if i := slices.IndexFunc(everyone, func(n nodeScore) bool { return n.ID == prefer }); i >= 0 && !c.isReserved(prefer) {
+				if i := slices.IndexFunc(everyone, func(n nodeScore) bool { return n.ID == prefer }); i >= 0 && !c.isReserved(prefer) && !c.line.blocked(spot, prefer) {
 					free = everyone[i : i+1] // also when its model is tiny
 				}
-			}
-			if len(free) == 0 {
-				continue
 			}
 			since := time.Since(readySince[id])
 			diff := normDifficulty(specs[id].Difficulty)
@@ -178,12 +178,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			wouldTake := func(node string) bool {
 				one := roomy([]nodeScore{scoreOf(scores, node)})
 				if len(one) > 0 && prefer != "" && prefer != "strongest" {
-					return node == prefer
+					return node == prefer || since > preferWait // as preferredNode
 				}
 				return len(one) > 0 && chooseNodeSteered(diff, one, scores, since, prefer == "") != ""
 			}
+			if len(free) == 0 {
+				waiting = append(waiting, wouldTake)
+				continue
+			}
 			if free = roomy(free); len(free) == 0 {
-				held = append(held, wouldTake)
+				held, waiting = append(held, wouldTake), append(waiting, wouldTake)
 				if !weakLogged[id] && since > 15*time.Second {
 					weakLogged[id] = true
 					t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
@@ -207,7 +211,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				weakLogged[id] = true
 				t.logf("info", "%s waits for a stronger model: the free ones are much smaller, and the bigger one is busy.", id)
 			}
-			if node == "" || !c.tryReserve(node) {
+			if node == "" || !c.takeSlot(spot, node) {
+				waiting = append(waiting, wouldTake)
 				continue // a hard subtask waiting for the strongest model, or the node was just taken
 			}
 			placed++
@@ -264,6 +269,15 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				done <- doneMsg{id, err}
 			}(id, node, grp)
 		}
+		// Stand in line for the nodes the others would take. Looked at again on every pass: how long a subtask has waited
+		// decides what it settles for.
+		var wants []string
+		for _, n := range everyone {
+			if slices.ContainsFunc(waiting, func(takes func(string) bool) bool { return takes(n.ID) }) {
+				wants = append(wants, n.ID)
+			}
+		}
+		c.line.want(spot, wants)
 		// Best-of-N: spare nodes nobody is waiting for take extra copies of a
 		// subtask that just started; if a ready subtask finds no free node,
 		// extra copies give theirs up.
@@ -271,6 +285,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		free := c.freeScores(scores, "")
 		if unplaced == 0 {
 			for i, grp := range newGroups {
+				free = slices.DeleteFunc(free, func(n nodeScore) bool { return c.line.wanted(spot, n.ID) }) // somebody else's call goes first
 				picked := pickExtraNodes(free)
 				var got []string
 				for _, n := range picked {
@@ -307,8 +322,17 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				need -= c.cancelExtras(t, g, ids[i], need, on)
 			}
 		}
-		if len(held) == 0 {
-			woke = nil // only a subtask waiting for one certain node has to be quick
+		// A spare copy is not worth somebody else's wait either: one gives way per pass.
+		groupsMu.Lock()
+		spare := maps.Clone(groups)
+		groupsMu.Unlock()
+		for id, g := range spare {
+			if c.cancelExtras(t, g, id, 1, func(node string) bool { return c.line.wanted(spot, node) }) > 0 {
+				break
+			}
+		}
+		if len(waiting) == 0 {
+			woke = nil // nothing waits for a node
 		}
 		select {
 		case <-ctx.Done():

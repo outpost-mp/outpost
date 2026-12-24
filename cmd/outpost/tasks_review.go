@@ -33,8 +33,11 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		t.mu.Unlock()
 	}
 	reviewer := ""
+	spot := c.line.join(t.Owner)
+	defer c.leaveLine(spot)
 	deadline := time.Now().Add(2 * time.Minute)
 	for reviewer == "" {
+		woke := c.nodeWake.wait()
 		scores := c.scoreNodes(c.taskWorkers(t))
 		var ws nodeScore
 		for _, s := range scores {
@@ -55,7 +58,8 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 			}
 		}
 		// A reviewer at least as strong as the writer when one is free.
-		if w := pickReviewer(ws, c.freeScores(scores, writer)); w != "" && c.tryReserve(w) {
+		c.wantReviewer(spot, ws, scores, writer)
+		if w := pickReviewer(ws, c.inTurn(spot, c.freeScores(scores, writer))); w != "" && c.takeSlot(spot, w) {
 			reviewer = w
 			break
 		}
@@ -75,6 +79,7 @@ func (c *Controller) reviewSubtask(ctx context.Context, t *Task, spec PlanSubtas
 		select {
 		case <-ctx.Done():
 			return
+		case <-woke:
 		case <-time.After(time.Second):
 		}
 	}

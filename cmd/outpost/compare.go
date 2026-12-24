@@ -92,7 +92,7 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 	for id, o := range s.m { // forget old ones
 		if time.Since(o.Created) > compareKeep {
 			delete(s.m, id)
-		} else if !o.Done {
+		} else if !o.Done && owns(cmp.Owner, o.Owner) { // each person has their own limit
 			running++
 		}
 	}
@@ -101,7 +101,7 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "too many comparisons running; wait a moment"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), chatWait+chatTimeout)
+	ctx, cancel := context.WithTimeout(asUser(context.Background(), cmp.Owner), lineLongest(chatWait)+chatTimeout)
 	cmp.cancel = cancel
 	s.m[cmp.ID] = cmp
 	s.mu.Unlock()

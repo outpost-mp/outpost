@@ -374,7 +374,7 @@ func (c *Controller) syntaxCheck(ctx context.Context, t *Task, spec PlanSubtask,
 	if len(execs) == 0 {
 		return true, "" // nobody can run the check
 	}
-	node := execs[0]
+	node := c.leastBusy(execs)
 	osName := ""
 	c.mu.Lock()
 	if n := c.nodes[node]; n != nil && n.Hello != nil {
@@ -458,10 +458,13 @@ func (c *Controller) judgeCandidates(ctx context.Context, t *Task, spec PlanSubt
 		return fallback, "kept the copy from the strongest node (" + why + ")", ""
 	}
 	judge := ""
+	spot := c.line.join(t.Owner)
+	defer c.leaveLine(spot)
 	deadline := time.Now().Add(bonJudgeWait)
 	for judge == "" {
 		all := withoutTiny(c.scoreNodes(c.taskWorkers(t)))
-		if w := pickReviewer(best, c.freeScores(all, "")); w != "" && c.tryReserve(w) {
+		c.wantReviewer(spot, best, all, "")
+		if w := pickReviewer(best, c.inTurn(spot, c.freeScores(all, ""))); w != "" && c.takeSlot(spot, w) {
 			judge = w
 			break
 		}

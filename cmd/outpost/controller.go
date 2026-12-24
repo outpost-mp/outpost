@@ -154,6 +154,8 @@ type Controller struct {
 	v1State       v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu            sync.Mutex
 	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
+	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
+	embedTurns    turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
 	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
 	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
@@ -200,6 +202,8 @@ type Controller struct {
 	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
 	shares      []*TaskShare // task_shares.json
 	loginFails  map[string][]time.Time
+	loginBusy   map[string]int // sign-ins whose password is being checked, by the same keys (loginTurn)
+	loginWake   wakeup
 	jobs        map[string]*JobRec
 	jobOrder    []string
 	releases    map[string]*Release

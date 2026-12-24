@@ -42,13 +42,15 @@ func oaiError(w http.ResponseWriter, status int, typ, msg string) {
 func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
+		var who *User
 		c.mu.Lock()
 		if k, found := c.liveSessionLocked(r); found {
-			ok = c.sessionUserLocked(k) != nil // not for an account that is gone or disabled
+			who = c.sessionUserLocked(k) // nil for an account that is gone or disabled
+			ok = who != nil
 		}
 		if !ok {
 			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
-				ok = true
+				ok, who = true, c.tokenUserLocked(&c.apiTokens[i])
 				if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[i].LastUsed = time.Now()
 					c.saveAPITokensLocked()
@@ -60,6 +62,7 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → Security and tokens)")
 			return
 		}
+		c.withUser(r, who) // whose turn it is when nodes are busy (fairline.go)
 		h(w, r)
 	}
 }

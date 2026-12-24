@@ -363,10 +363,16 @@ var (
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
 	// Wait for calls running on the node (other tasks) to end; once the
 	// pipeline is set the node takes no new work until the load is done.
+	// It stands in line for that (fairline.go), or on a busy cluster the node would never be found free: nobody behind it
+	// starts a call there meanwhile, and it does not jump ahead of those who came first.
+	spot := c.line.join(lineUser(ctx))
+	defer c.leaveLine(spot)
+	c.line.want(spot, []string{id})
 	deadline := time.Now().Add(freeWait)
 	for {
+		blocked := c.line.blocked(spot, id) // before c.mu: the line's lock is never taken under it
 		c.mu.Lock()
-		if c.reserved[id] == 0 || time.Now().After(deadline) || ctx.Err() != nil {
+		if c.reserved[id] == 0 && !blocked || time.Now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		c.mu.Unlock()

@@ -507,7 +507,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			return resp, nil
 		}
 	} else {
-		node, aerr := c.acquireModelNode(ctx, strings.TrimPrefix(planner, "node:"), "", chatWait)
+		node, aerr := c.acquireModelNode(asUser(ctx, uid), strings.TrimPrefix(planner, "node:"), "", chatWait)
 		if aerr != nil {
 			return ProjectChatMsg{Error: aerr.Error()}
 		}
