@@ -273,7 +273,9 @@ func TestSpendingRecord(t *testing.T) {
 		t.Errorf("%v", c2.recoveredList())
 	}
 	// Months past the limit go, the oldest kept one stays.
-	edge := func(n int) string { return monthKey(time.Date(now.Year(), now.Month()-time.Month(n), 1, 0, 0, 0, 0, time.Local)) }
+	edge := func(n int) string {
+		return monthKey(time.Date(now.Year(), now.Month()-time.Month(n), 1, 0, 0, 0, 0, time.Local))
+	}
 	x := &spendLedger{Months: map[string]*spendMonth{edge(spendKeepMonths): {}, edge(spendKeepMonths - 1): {}, edge(0): {}}}
 	x.pruneLocked(now)
 	if len(x.Months) != 2 || x.Months[edge(spendKeepMonths)] != nil {
