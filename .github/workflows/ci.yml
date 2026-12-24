@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 # A new push to a pull request cancels that pull request's run still in progress. On dev a run is never cancelled
-# once it has started: dev gets a merge every few minutes and a run takes about ten, so cancelling there left no dev
+# once it has started: dev gets a merge every few minutes and a run takes several, so cancelling there left no dev
 # commit with a finished run, and the nightly promotion (promote.yml) found nothing to promote. GitHub keeps at most
 # one run waiting per group, so while dev's run is busy only the newest push waits and the ones in between are
 # skipped; every run that starts finishes, and promote.yml picks the newest commit whose run passed.
@@ -30,6 +30,7 @@ jobs:
   check:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,10 +79,16 @@ jobs:
           tail -n 120 testing/e2e/run/ctl.log || true
           tail -n 120 testing/e2e/run/node.log || true
 
-  race:
+  race-part:
     if: github.event_name != 'schedule'
-    # The race detector needs cgo; the runner has gcc. Catches data races the plain tests miss.
+    # The race detector needs cgo; the runner has gcc. Catches data races the plain tests miss. Three machines share
+    # the tests (testing/run_all.sh race): the two halves of cmd/outpost and the other packages.
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false # one run shows every failure
+      matrix:
+        part: ["1/2", "2/2", rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +97,23 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Go test with the race detector
+        env:
+          RACE_PART: ${{ matrix.part }}
         run: sh testing/run_all.sh race
+
+  race:
+    # One answer for all the parts, under the name the nightly promotion looks for (promote.yml needs a job called race).
+    needs: race-part
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Did every part pass?
+        env:
+          RESULT: ${{ needs.race-part.result }}
+        run: |
+          echo "race parts: $RESULT"
+          [ "$RESULT" = success ]
 
   staticcheck:
     # Fable review job J-8: staticcheck's bug checks (SA*, without deprecation notices), simplifications (S*) and unused

@@ -13,6 +13,7 @@ no network. Nothing else is needed for the unit tests.
 
 ```sh
 go vet ./... && go test ./...            # unit tests (a few minutes)
+sh testing/run_all.sh test               # the same unit tests, spread over all processor cores
 sh testing/run_all.sh                    # what CI runs first: gofmt, vet, tests, JS syntax, five-platform build
 sh testing/run_all.sh race               # the same tests with the race detector (needs gcc)
 sh testing/e2e/run.sh up                 # a real controller and node on 127.0.0.1 with a stub Claude and a fake model

@@ -59,7 +59,7 @@ jobs:
           echo "OUTPOST_SLUG=$SLUG" >> "$GITHUB_ENV"
           echo "Building Outpost $V"
       - name: Vet and test
-        run: go vet ./... && go test ./...
+        run: go vet ./... && sh testing/run_all.sh test
       - name: Build
         run: |
           V=$OUTPOST_VERSION
