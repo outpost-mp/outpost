@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"outpost/transfer"
 )
@@ -523,14 +524,65 @@ func TestCleanUpByHandWaitsForTheClock(t *testing.T) {
 		t.Error("refused for a clock that is three minutes ahead")
 	}
 	c.clockSkew["a"], c.clockSkew["b"] = -3*365*24*time.Hour, -3*365*24*time.Hour
-	for name, call := range map[string]func(w http.ResponseWriter, r *http.Request){"tasks": c.handleStorageSettings, "chats": c.handleStorageClearRuns} {
+	for name, call := range map[string]func(w http.ResponseWriter, r *http.Request){"tasks": c.handleStorageSettings, "chats": c.handleStorageClearRuns, "models": c.handleModelCleanupRun} {
 		w := httptest.NewRecorder()
-		call(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true,"older_than_days":30}`)))
+		call(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true,"older_than_days":30,"days":30,"picks":[{"name":"m"}]}`)))
 		if w.Code != 409 || !strings.Contains(w.Body.String(), "clock looks wrong") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "rounds")); err != nil {
 		t.Error("removed all the same")
+	}
+}
+
+// wallAhead is time.Now() as a program notes it while the clock is ahead: only the wall part is off, the seconds counted go on.
+func wallAhead(d time.Duration) time.Time {
+	t := time.Now()
+	type parts struct { // time.Time: with a monotonic reading, wall holds a flag, 33 bits of seconds and 30 of nanoseconds
+		wall uint64
+		ext  int64
+		loc  *time.Location
+	}
+	(*parts)(unsafe.Pointer(&t)).wall += uint64(d/time.Second) << 30
+	return t
+}
+
+// The controller kept running all the while, so its dates still carry the seconds counted.
+func TestTidyFutureDatesWithoutARestart(t *testing.T) {
+	c := testController(t)
+	far := wallAhead(3 * 365 * 24 * time.Hour)
+	if far.Round(0).Sub(time.Now().Round(0)) < 1000*24*time.Hour || far.Sub(time.Now()) > time.Hour {
+		t.Skip("time.Time is laid out differently in this version of Go")
+	}
+	end := far
+	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: t.TempDir(), Status: "done", Created: far, Ended: &end, Messages: []TaskMessage{{Time: far}}}}
+	c.chats = map[string]*Chat{"c1": {ID: "c1", dir: t.TempDir(), Updated: far}}
+	c.nodeEventsStore().events["n1"] = []nodeEvent{{T: far, Kind: "restart"}}
+	c.tidyFutureDates(time.Now())
+	soon := time.Now().Add(time.Hour).Round(0)
+	tk := c.tasks["t1"]
+	if tk.Created.After(soon) || tk.Ended.After(soon) || tk.Messages[0].Time.After(soon) || c.chats["c1"].Updated.After(soon) || len(c.nodeEv.events["n1"]) != 0 {
+		t.Errorf("still in the future: %v %v %v %v, %d events", tk.Created, tk.Ended, tk.Messages[0].Time, c.chats["c1"].Updated, len(c.nodeEv.events["n1"]))
+	}
+}
+
+func TestTidyDoesNotHideAFollowUp(t *testing.T) {
+	now := time.Now().Round(0)
+	far := now.AddDate(3, 0, 0)
+	for name, tc := range map[string]struct {
+		last time.Time
+		want bool
+	}{
+		"nothing after the mark":                {far.Add(-time.Hour), true},
+		"a follow-up while the clock was ahead": {far.Add(2 * time.Hour), false},
+		"a follow-up after it was put right":    {now.Add(-time.Hour), false},
+	} {
+		mark, end := far, tc.last
+		tk := &Task{Status: "failed", Created: now.Add(-48 * time.Hour), Ended: &end, ResolvedAt: &mark, Messages: []TaskMessage{{Time: tc.last}}}
+		tk.tidyFutureLocked(now, now.Add(clockFuture))
+		if got := tk.summaryLocked().Resolved; got != tc.want {
+			t.Errorf("%s: resolved = %v", name, got)
+		}
 	}
 }

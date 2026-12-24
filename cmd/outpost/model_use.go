@@ -281,6 +281,9 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 400, map[string]string{"error": "days must be 7, 14, 30 or 90"})
 		return
 	}
+	if c.refuseByAge(w) {
+		return
+	}
 	places, _ := c.modelCleanupPreview(time.Now().Add(-time.Duration(req.Days)*24*time.Hour), c.useStore())
 	offered, placeName := map[[2]string]bool{}, map[string]string{}
 	for _, p := range places {

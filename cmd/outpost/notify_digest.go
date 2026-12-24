@@ -138,7 +138,7 @@ func (c *Controller) digestLoop() {
 		on := c.settings.Notify.eventOn("digest")
 		c.mu.Unlock()
 		if on {
-			if now := time.Now(); last.After(now) {
+			if now := time.Now().Round(0); last.After(now) {
 				last = now.Add(-24 * time.Hour) // the clock was ahead at the last summary
 			}
 			if text := c.digestText(last); text != "" {
