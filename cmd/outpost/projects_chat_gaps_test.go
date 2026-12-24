@@ -620,7 +620,7 @@ func TestSuggestedRules(t *testing.T) {
 	}
 	p.Members = []ProjectMember{{UserID: "uA", Role: "use"}, {UserID: "uC", Role: "use"}}
 	g.want(t, 500, "POST", "/api/projects/proj_a/share", `{"user_id":"uC","role":"edit"}`, "sB")
-	if c.projectAccess("uC", p) != "use" || c.projectAccess("uA", p) != "use" {
+	if len(p.Members) != 2 || p.Members[0].Role != "use" || p.Members[1].Role != "use" {
 		t.Errorf("a failed change of a share left %+v", p.Members)
 	}
 	p.Members = nil
