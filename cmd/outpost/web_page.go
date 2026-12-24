@@ -531,9 +531,10 @@ func answerFacts(answer, ask string) []string {
 			out = append(out, w)
 		}
 	}
-	for _, n := range reAnswerNumber.FindAllString(answer, -1) {
-		if len(n) > 1 { // a lone digit is on every page
-			add(n)
+	for _, at := range reAnswerNumber.FindAllStringIndex(answer, -1) {
+		before, _ := utf8.DecodeLastRuneInString(answer[:at[0]])
+		if at[1]-at[0] > 1 && !unicode.IsLetter(before) { // a lone digit is on every page, and the 12 of T12 is a name
+			add(answer[at[0]:at[1]])
 		}
 	}
 	for _, at := range reAnswerName.FindAllStringIndex(answer, -1) {
@@ -712,6 +713,77 @@ func (s *webStats) strangeFigures(answer string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// ---- a second look at the answer ----
+
+var (
+	reAsksNext  = regexp.MustCompile(`(?i)\b(next|upcoming|soonest)\b`)
+	reDayMonth  = regexp.MustCompile(`(?i)\b(\d{1,2})(?:st|nd|rd|th)? (?:of )?(january|february|march|april|may|june|july|august|september|october|november|december),? (\d{4})\b`)
+	reMonthDay  = regexp.MustCompile(`(?i)\b(january|february|march|april|may|june|july|august|september|october|november|december) (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})\b`)
+	reMachineDt = regexp.MustCompile(`\b(\d{4})-(\d{2})-(\d{2})\b`)
+)
+
+// passedDate is a date in the answer to "when is the next …?" that has passed, when the answer names none that is to come.
+func (s *webStats) passedDate(answer string) string {
+	if !reAsksNext.MatchString(s.ask) {
+		return ""
+	}
+	now := chatNow()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	passed := ""
+	for _, x := range []struct {
+		re   *regexp.Regexp
+		form string // how the parts, in this order, read as a date
+	}{{reDayMonth, "2 January 2006"}, {reMonthDay, "January 2 2006"}, {reMachineDt, "2006 01 02"}} {
+		for _, m := range x.re.FindAllStringSubmatch(answer, -1) {
+			d, err := time.Parse(x.form, strings.Join(m[1:], " "))
+			if err != nil {
+				continue
+			}
+			if !d.Before(today) {
+				return ""
+			}
+			if passed == "" {
+				passed = m[0]
+			}
+		}
+	}
+	return passed
+}
+
+// secondLook is what to ask a model about its answer when that answer cannot be right as it stands, or "".
+func (s *webStats) secondLook(answer string) string {
+	about := ""
+	if d := s.passedDate(answer); d != "" {
+		about = "Today is " + chatNow().Format("2 January 2006") + ", so " + d + " has passed. Look for the first date after today."
+	} else if odd := s.strangeFigures(answer); len(odd) > 0 && !s.otherText {
+		about = "These figures are on none of the pages you were given: " + strings.Join(odd[:min(len(odd), 6)], ", ") + ". Keep one only if you added or subtracted figures that are on the pages, and say so. " +
+			"Never guess a figure from a pattern or from memory: if the pages do not give what was asked, say that they do not."
+	}
+	if about == "" {
+		return ""
+	}
+	return "[Outpost: check your answer. " + about + " Then write the whole answer again for the person, with its source, without mentioning this check.]"
+}
+
+// lookAgain has the model correct an answer that cannot be right as it stands, once. The first answer stays when the second is
+// none, or no better. Asked for a year that no page gave, a small model made one up in most tries.
+func (s *webStats) lookAgain(ctx context.Context, infer inferFn, msgs []ChatMessage, out *InferenceOutput, maxOut int) *InferenceOutput {
+	if s.otherTools || len(s.openedList) == 0 || emptyAnswer(out) || ctx.Err() != nil {
+		return out
+	}
+	ask := s.secondLook(out.Text)
+	if ask == "" {
+		return out
+	}
+	again, err := infer(ctx, InferenceSpec{Messages: append(slices.Clip(msgs), ChatMessage{Role: "assistant", Content: out.Text}, ChatMessage{Role: "user", Content: ask}),
+		Params: InferenceParams{MaxTokens: maxOut}})
+	if err != nil || len(again.ToolCalls) > 0 || strings.TrimSpace(again.Text) == "" || strings.Contains(again.Text, "<tool_call>") ||
+		s.passedDate(again.Text) != "" || len(s.strangeFigures(again.Text)) > len(s.strangeFigures(out.Text)) {
+		return out
+	}
+	return again
 }
 
 func (s *webStats) strangeNote() string {

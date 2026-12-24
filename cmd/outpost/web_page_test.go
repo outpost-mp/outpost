@@ -365,3 +365,32 @@ func TestSourceNeedsTheQuestion(t *testing.T) {
 		t.Errorf("%v %v", st.strange, st.madeUp)
 	}
 }
+
+// An answer with a figure from nowhere, or a passed date given as the next one, is written again once; the first stays when
+// the second is no better.
+func TestAnswerIsLookedAtAgain(t *testing.T) {
+	old := chatNow
+	defer func() { chatNow = old }()
+	chatNow = func() time.Time { return time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC) }
+	for _, x := range []struct{ ask, first, second, want, about string }{
+		{"When was the club founded?", "In 2016.", "The pages do not say.", "The pages do not say.", "none of the pages you were given: 2016."},
+		{"When was the club founded?", "In 2016.", "", "In 2016.", "2016"},
+		{"When was the club founded?", "In 2016.", "In 2016 or 2017.", "In 2016.", "2016"},
+		{"When was the club founded?", "The T12 one has 40 members.", "", "The T12 one has 40 members.", ""},
+		{"When is the next race?", "On 11 October 2026.", "On 10 October 2027.", "On 10 October 2027.", "11 October 2026 has passed"},
+		{"When is the next race?", "On October 11, 2026.", "On 2026-10-11.", "On October 11, 2026.", "has passed"},
+		{"When is the next race?", "After 11 October 2026 comes October 10th, 2027.", "", "After 11 October 2026 comes October 10th, 2027.", ""},
+		{"When was the last race?", "On 11 October 2026.", "", "On 11 October 2026.", ""},
+	} {
+		st := &webStats{searches: 1, ask: x.ask}
+		st.keep("http://club.example/", webPage{Text: "40 members. Races: 11 October 2026, 10 October 2027."})
+		asked := ""
+		out := st.lookAgain(context.Background(), func(_ context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+			asked = spec.Messages[len(spec.Messages)-1].Content
+			return &InferenceOutput{Text: x.second}, nil
+		}, []ChatMessage{{Role: "user", Content: x.ask}}, &InferenceOutput{Text: x.first}, 100)
+		if out.Text != x.want || !strings.Contains(asked, x.about) || (asked == "") != (x.about == "") {
+			t.Errorf("%q: got %q after %q", x.first, out.Text, asked)
+		}
+	}
+}

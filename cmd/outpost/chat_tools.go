@@ -638,10 +638,11 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				}
 			}
 			out.Text = stripFakeRunSummary(out.Text)
+			st.otherTools = ts.project != nil || st.runs > 0
 			if ts.web && ts.project == nil {
+				out = st.lookAgain(ctx, infer, msgs, out, maxOut)
 				out.Text = st.withSource(out.Text)
 			}
-			st.otherTools = ts.project != nil || st.runs > 0
 			st.checkAddresses(out.Text)
 			return out, st, nil
 		}
@@ -820,8 +821,10 @@ func (c *Controller) answerWithWeb(ctx context.Context, infer inferFn, model str
 		}
 	}
 	h2, st := c.searchOnce(ctx, hist, (ctxTok-maxOut)*3)
-	out, err := infer(ctx, InferenceSpec{Messages: fitHistory(h2, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
+	h2 = fitHistory(h2, (ctxTok-maxOut)*3)
+	out, err := infer(ctx, InferenceSpec{Messages: h2, Params: InferenceParams{MaxTokens: maxOut}})
 	if err == nil {
+		out = st.lookAgain(ctx, infer, h2, out, maxOut)
 		out.Text = st.withSource(out.Text)
 		st.checkAddresses(out.Text)
 	}
