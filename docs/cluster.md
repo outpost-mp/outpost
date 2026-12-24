@@ -42,9 +42,9 @@ Pooled models are not benchmarked: a pool reads prompts across the network, so a
 The benchmark runs once for each node and model, when the model is ready; it is not repeated on
 restarts or updates. Use **Re-run benchmark** in the node's details to measure again. Small CPU-only nodes
 (8 threads or fewer) get a shorter test, and so does a node whose benchmark failed; a failed or timed-out
-run shows its reason on the card and is retried every 10 minutes. Real subtasks blend into the speed
+run shows its reason in the node's details and is retried every 10 minutes. Real subtasks blend into the speed
 figure either way (70% old, 30% new).
-The benchmark and the routing have only been tested against stubs, not on a real cluster.
+To follow speeds over time, see [BENCHMARK.md](BENCHMARK.md).
 
 ### Best of N on spare nodes
 
@@ -85,7 +85,7 @@ For a model too big for any single machine, open **Load model** on the node that
 and pick helpers under **Pool memory from other nodes**. The size check counts the whole pool's
 RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 
-- Helpers stop their own model while lending. Their card says **Lending memory to X**. A helper that was
+- Helpers stop their own model while lending. Their details say **Lending memory to X**. A helper that was
   offline when its pool was unloaded and starts lending again after a restart is told to stop when it reports in.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
 - **Over TLS:** the helper's RPC server listens on
@@ -116,7 +116,7 @@ own, so Outpost never exposes it:
   node, then start the pool again.
 
 Expect slower generation than a single machine. Every token crosses your network, so wired
-gigabit or faster is best. TLS adds a little work per message; its cost on the real cluster has not been measured yet. Use it for models that would not fit otherwise, not for speed.
+gigabit or faster is best. The encryption did not slow answers down when it was measured on a two-machine pool. Use it for models that would not fit otherwise, not for speed.
 
 ## Model placement (hands-off models)
 
@@ -127,24 +127,24 @@ Outpost can keep the right models loaded by itself, so you (and anyone else who 
 - **Loaded only**: nothing is switched; whatever is loaded answers.
 - **Roles.** Coding, General, Vision, Embeddings and Images. A role marked *Always ready* is filled on an idle node that has no model loaded (never by replacing a model that is serving something); *On demand* roles load when something asks. A role can be Auto (the best fit for the cluster) or pinned to one model.
 - **Fallbacks.** Coding, General and Vision can each list up to 3 more models (*+ fallback* under the role's model). When the role's model, pinned or Auto, can't be placed on any node (nothing it fits is free, or its download is over the limit) or fails to load, Outpost tries the fallbacks in order: when keeping an *Always ready* role filled, and when chat switches models for a message. Chat tries a pinned role model first, then the fallbacks, then the best fit as the last resort. A fallback is only used if it can go ahead without a prompt (already on a node's disk, or a download under the limit in Automatic mode). The answer's note says when a fallback was used and why the first choice was skipped, and so does Recent model changes. A loaded fallback counts as serving its role (State shows *On fallback*), so Outpost does not keep swapping models to reach the first choice; unload it, or load the first choice by hand, to go back. Embeddings and Images have no fallbacks: vectors from two embedding models can't be mixed in one index.
-- **Manual nodes.** A node whose *Model control* is Manual (both "Let chat switch models here" and "Let tasks pick models here" off) is never changed. Its model stays what you loaded.
+- **Manual nodes.** A node whose [*Model control*](#model-control-and-yielding-the-gpu) is Manual is never changed. Its model stays what you loaded.
 - **Recent model changes** lists every automatic load, download and removal with the reason (a chat message, a task, "kept ready", an API request) and an **Undo** that puts the previous model back. The log keeps the last 200 changes in `placement_log.json` on the controller.
 - **The API waits instead of failing.** A request on any of the APIs (OpenAI, Anthropic, Ollama) that names a library model no node has loaded loads it on an idle node (in Automatic mode), up to the download limit. See [Models by name](chat-and-api.md#models-by-name). When all nodes with a model stay busy, a request can also get [a second copy of it](chat-and-api.md#a-second-copy-of-a-busy-model) loaded on an idle node.
 - **Transfer speed.** While a model is being downloaded from the internet or copied from the controller or a peer, the node's details panel shows the current speed in megabits per second after the byte count (for example "· 412 Mbps"). It is averaged over the last few seconds and appears after about two seconds of progress. The Nodes list does not show it.
 
 ## Labels, working hours and Wake-on-LAN
 
-**Labels.** On a node's card (Nodes → List, click the node) click *edit* next to Labels and type tags such as
+**Labels.** In a node's **All settings…** window (click the node on the Nodes page), under Identity, click *Edit* next to Labels and type up to 8 tags such as
 `gpu, fast, office`. The Nodes page then shows one filter button per label (in the filter bar once the cluster has 8 nodes or more). A task can ask for
 a label (Change options → *nodes*), and a project can set one for all its tasks: writing, peer review and
 best-of-N judging then use only nodes with that label. The planner node and the nodes that run tests are
 not filtered.
 
-**Working hours.** *set hours* in the node's details picks days and a time window (22:00 to 07:00 runs past
+**Working hours.** *Set hours* in the node's **All settings…** window, under Power and hours, picks days and a time window (22:00 to 07:00 runs past
 midnight, on the controller's clock). Outside its hours a node takes no new model calls or test runs (a
 call already running finishes) and its idle unload drops to 10 seconds, so its model stops soon and the
 memory is free. The model loads again on the first call once the hours start. Chat and the `/v1` API
-leave it alone too. The card shows *Off hours* while it is outside them.
+leave it alone too. The node shows *Off hours* while it is outside them.
 
 **Last seen.** An offline node shows when it was last connected ("seen 3 hours ago"). The time is saved in
 `nodes.json` (on disconnect, and every few minutes while the node is connected), so it survives controller
@@ -248,7 +248,7 @@ The last hour (30-second points) is kept in the controller's memory only. Alongs
 **First token and Prompt.** Two more rows come from real model calls on the node, not from heartbeats: *First token* is the wait in seconds from sending a request to the first token coming back (thinking, text or a tool call), and *Prompt* is how fast llama-server read the prompt, in tokens per second. Prompt speed is only counted when a call read at least 64 new prompt tokens, because a turn that reuses the chat cache reads a few tokens and its speed means nothing. The first-token wait includes reading the prompt, so long prompts raise it; compare like with like. Both rows show a gap while the node takes no calls, and a node older than this version reports neither. Use the 90-day view to see whether a node got slower after a llama.cpp or Outpost update.
 
 **GPU temperature** is read on Linux from the GPU's hwmon sensor (AMD and Intel drivers). It shows next to the
-GPU on the card and as a chart, and turns red at 85 °C. On Linux NVIDIA cards are read with `nvidia-smi` (installed with the driver). Windows and
+GPU in the node's details and as a chart, and turns red at 85 °C. On Linux NVIDIA cards are read with `nvidia-smi` (installed with the driver). Windows and
 macOS report no temperature, and the row is left out. Untested on real GPUs so far.
 
 **Apple Silicon GPU use.** Macs with Apple Silicon report how busy the GPU is and how much unified memory it
@@ -265,7 +265,7 @@ GPU layer count in the Load dialog is kept), Pick best stops counting its VRAM, 
 models split between VRAM and RAM. **Re-check** measures again on the next load, for example after a driver update.
 The check is skipped (and says why) when the build has no `llama-bench` or no stored model fits the GPU; then the node
 behaves as before. Apple Silicon is not checked: its GPU shares memory with the CPU and is always the faster one.
-Untested on real GPU nodes so far.
+On real hardware it has kept a 2013 Mac Pro on its CPU as intended; a slow graphics card in a PC has not been tried.
 
 **CUDA on NVIDIA (Windows).** Outpost's GPU build is Vulkan, which runs on any card. A Windows node whose GPUs are all
 NVIDIA, with a driver of 551.61 or newer (read from `nvidia-smi`), also tries llama.cpp's CUDA 12.4 build once: after
@@ -290,7 +290,7 @@ iGPU with a 2 GB carve-out next to a bigger card, which earlier versions did not
 Intel or AMD integrated graphics and on Windows.
 
 **Missing GPU drivers (Linux).** If a node has a GPU, discrete or integrated, that llama.cpp would use through Vulkan
-but its maker has no Vulkan driver installed (no matching file in `/usr/share/vulkan/icd.d`), the card shows a "GPU
+but its maker has no Vulkan driver installed (no matching file in `/usr/share/vulkan/icd.d`), its row shows a "GPU
 driver" warning and the details say which GPU is affected and what to install (`mesa-vulkan-drivers` for AMD and Intel,
 the vendor driver for NVIDIA). An integrated GPU is named even when a discrete card exists, since Outpost ignores it
 then but you may want it working. The check only reads the driver files: it does not prove Vulkan can use the GPU once
@@ -303,15 +303,16 @@ Metal backend drives one GPU, so only the biggest card counts as VRAM. On a 2013
 GPU measured about 6 times slower than the CPU, so such a Mac runs models on its CPU. If the Metal build keeps failing to
 start, the node switches to the CPU-only build until it restarts. Untested on other Macs.
 
-## Saved load settings and yielding the GPU
+## Load settings, tuning and speed
 
 **Saved settings.** In the Load dialog, *Save these settings…* stores the model, context size, GPU layers, cache
 type, flash attention, draft model, calls at once, experts-in-RAM choice and extra arguments under a name for
 that node (up to 20). A *Saved settings for this node* list then appears at the top of the dialog; picking one
 fills the form, and *Delete* removes it. Pool helpers are not part of a saved setting.
 
+### Automatic settings for big models and long contexts
 
-**Automatic speed settings.** When you do not choose them, a node picks two settings itself while loading. If a much smaller model of the same family is already on its disk (for example Qwen3.5 4B for Qwen3.5 122B-A10B; the main model must be 4 GB or more and the draft under a quarter of its size), it is used as the draft model for speculative decoding, which gives the same answers faster. And when the KV cache for the chosen context would not fit half the GPU memory, an 8-bit cache (with flash attention) is tried before the cache is moved to RAM or the context is cut: it is close to lossless and about half the size. If llama-server will not start with either, the node repeats the load without them and logs why. **Big mixture-of-experts models** that do not fit the GPU (for example a 120B model with about 5B active per token on an 8 to 16 GB card and plenty of RAM) are loaded with just enough layers' experts kept in system RAM (`--n-cpu-moe`) for the shared parts to fit on the card. The count comes from the model's real per-layer expert sizes and the GPU memory that is free when the load starts, and no split is chosen if the experts would not fit in the machine's RAM. A token only reads a few experts, so this is much faster than letting llama.cpp spill whole layers. The first time such a model loads on a node, the node also times this split against llama.cpp's own placement (and, on llama.cpp builds that have them, an expert cache on the GPU: one Outpost sizes with `--moe-cache-mib`, and one llama.cpp sizes itself with `--moe-cache-fit`, which also picks the threads, batch and load mode it is not given) with a few short answers, and keeps whichever is at least 5% faster (the split is timed a second time before it is given up, because one other busy program can make it look several times slower than it is); the result shows in the node's details and is cleared by *Re-check*. A result from before the node's llama.cpp build had `--moe-cache-fit` is timed once more when it gets it. **Experts in RAM are read into RAM.** When a GPU load keeps experts in system RAM (Outpost's split or one you chose) and those experts fit the RAM that is free at load time with a fifth and 4 GB to spare, a Linux node adds `-lm none`: llama.cpp reads the weights into RAM instead of mapping the file, which on the lab's 8 GB card read a 2,600-token prompt about twice as fast (about 10 s instead of 18 to 21 s before the first word) at the same answer speed, for about 13.5 GB of real RAM and a few seconds more load time. It is skipped when the extra arguments already choose a load mode (`-lm`, `--mmap`, `--no-mmap`, `--mlock`), for pooled loads, and when llama.cpp's own expert cache fitting is used; if llama-server will not start with it, the load is repeated with the file mapped and everything else kept. The same loads also read prompts in batches of 2,048 tokens (`-b 2048 -ub 2048`; llama.cpp's own is 512), unless the extra arguments choose a batch size: on the lab's 8 GB card that cut the wait before the first word of a 2,600-token prompt from about 10.5 s to about 5 s, for about 0.2 GB more GPU memory at the same answer speed. If llama-server will not start with it, the load is first repeated without the bigger batch. CPU-only nodes gained nothing from bigger batches, more prompt threads or an 8-bit cache, so they keep llama.cpp's defaults. Windows and macOS nodes do not report free RAM yet and keep the memory map and the smaller batch. In the Load dialog, *Experts in system RAM* is Automatic by default; Off, All experts and First layers only always win over the automatic choice. Pooled, tensor-split, CPU and explicit-layer loads are never checked. The model picker's *recommended* ranking estimates their speed the same way, so the rules follow the machine instead of a fixed list: a machine with far more RAM than VRAM is offered big mixture-of-experts models, a CPU-only machine is offered models with few active parameters, a single GPU gets the biggest model that fits its memory, and a Mac is sized to its unified memory. Settings you choose in the Load dialog always win. **Virtual machines:** in an x86 Linux virtual machine with 8 or more CPUs and no hyper-threads showing, llama.cpp would run on every CPU and one other busy program would stall it, so the node starts it with one thread fewer; a thread count in the Load dialog or the extra arguments wins. A virtual machine's CPU type matters too: a generic type such as QEMU's `x86-64-v2-AES` hides AVX2 and AVX-512 from llama.cpp, so use `host` where you can. **Split across GPUs (two or more GPUs only).** A node with two or more discrete GPUs shows *Split across GPUs* under Advanced in the Load dialog. The default divides the model by layers (llama.cpp's pipeline split, which moves little data between the cards). *Across each layer (experimental)* passes `-sm tensor`: every layer is split across the cards, which can generate faster when the GPUs are linked fast (NVLink, or NVIDIA cards with NCCL) and the model is one llama.cpp supports. It is opt-in and never chosen automatically. It needs flash attention on and the 16-bit context cache (the node sets both and skips the automatic 8-bit cache, draft model and drafting speed check), does not work in a pool or with experts in RAM, and the controller refuses it on a node with fewer than two GPUs. If llama-server will not start with it (an unsupported model, not enough memory because automatic fitting is off in this mode), the node loads by layers instead and logs why. **Tune this model** also times it on such nodes and says whether it wins. The setting is part of saved settings. Untested on real hardware: no node in the home cluster has two GPUs.
+**Automatic speed settings.** When you do not choose them, a node picks two settings itself while loading. If a much smaller model of the same family is already on its disk (for example Qwen3.5 4B for Qwen3.5 122B-A10B; the main model must be 4 GB or more and the draft under a quarter of its size), it is used as the draft model for speculative decoding, which gives the same answers faster. And when the KV cache for the chosen context would not fit half the GPU memory, an 8-bit cache (with flash attention) is tried before the cache is moved to RAM or the context is cut: it is close to lossless and about half the size. If llama-server will not start with either, the node repeats the load without them and logs why. **Big mixture-of-experts models** that do not fit the GPU (for example a 120B model with about 5B active per token on an 8 to 16 GB card and plenty of RAM) are loaded with just enough layers' experts kept in system RAM (`--n-cpu-moe`) for the shared parts to fit on the card. The count comes from the model's real per-layer expert sizes and the GPU memory that is free when the load starts, and no split is chosen if the experts would not fit in the machine's RAM. A token only reads a few experts, so this is much faster than letting llama.cpp spill whole layers. The first time such a model loads on a node, the node also times this split against llama.cpp's own placement (and, on llama.cpp builds that have them, an expert cache on the GPU: one Outpost sizes with `--moe-cache-mib`, and one llama.cpp sizes itself with `--moe-cache-fit`, which also picks the threads, batch and load mode it is not given) with a few short answers, and keeps whichever is at least 5% faster (the split is timed a second time before it is given up, because one other busy program can make it look several times slower than it is); the result shows in the node's details and is cleared by *Re-check*. A result from before the node's llama.cpp build had `--moe-cache-fit` is timed once more when it gets it. **Experts in RAM are read into RAM.** When a GPU load keeps experts in system RAM (Outpost's split or one you chose) and those experts fit the RAM that is free at load time with a fifth and 4 GB to spare, a Linux node adds `-lm none`: llama.cpp reads the weights into RAM instead of mapping the file, which on an 8 GB test card read a 2,600-token prompt about twice as fast (about 10 s instead of 18 to 21 s before the first word) at the same answer speed, for about 13.5 GB of real RAM and a few seconds more load time. It is skipped when the extra arguments already choose a load mode (`-lm`, `--mmap`, `--no-mmap`, `--mlock`), for pooled loads, and when llama.cpp's own expert cache fitting is used; if llama-server will not start with it, the load is repeated with the file mapped and everything else kept. The same loads also read prompts in batches of 2,048 tokens (`-b 2048 -ub 2048`; llama.cpp's own is 512), unless the extra arguments choose a batch size: on the same card that cut the wait before the first word of a 2,600-token prompt from about 10.5 s to about 5 s, for about 0.2 GB more GPU memory at the same answer speed. If llama-server will not start with it, the load is first repeated without the bigger batch. CPU-only nodes gained nothing from bigger batches, more prompt threads or an 8-bit cache, so they keep llama.cpp's defaults. Windows and macOS nodes do not report free RAM yet and keep the memory map and the smaller batch. In the Load dialog, *Experts in system RAM* is Automatic by default; Off, All experts and First layers only always win over the automatic choice. Pooled, tensor-split, CPU and explicit-layer loads are never checked. The model picker's *recommended* ranking estimates their speed the same way, so the rules follow the machine instead of a fixed list: a machine with far more RAM than VRAM is offered big mixture-of-experts models, a CPU-only machine is offered models with few active parameters, a single GPU gets the biggest model that fits its memory, and a Mac is sized to its unified memory. Settings you choose in the Load dialog always win. **Virtual machines:** in an x86 Linux virtual machine with 8 or more CPUs and no hyper-threads showing, llama.cpp would run on every CPU and one other busy program would stall it, so the node starts it with one thread fewer; a thread count in the Load dialog or the extra arguments wins. A virtual machine's CPU type matters too: a generic type such as QEMU's `x86-64-v2-AES` hides AVX2 and AVX-512 from llama.cpp, so use `host` where you can. **Split across GPUs (two or more GPUs only).** A node with two or more discrete GPUs shows *Split across GPUs* under Advanced in the Load dialog. The default divides the model by layers (llama.cpp's pipeline split, which moves little data between the cards). *Across each layer (experimental)* passes `-sm tensor`: every layer is split across the cards, which can generate faster when the GPUs are linked fast (NVLink, or NVIDIA cards with NCCL) and the model is one llama.cpp supports. It is opt-in and never chosen automatically. It needs flash attention on and the 16-bit context cache (the node sets both and skips the automatic 8-bit cache, draft model and drafting speed check), does not work in a pool or with experts in RAM, and the controller refuses it on a node with fewer than two GPUs. If llama-server will not start with it (an unsupported model, not enough memory because automatic fitting is off in this mode), the node loads by layers instead and logs why. **Tune this model** also times it on such nodes and says whether it wins. The setting is part of saved settings. Untested on real hardware: no machine with two GPUs that llama.cpp can use together was available.
 
 **Keep memory free for other programs.** A node's **All settings…** window has a *Keep memory free for other programs* row (off by default, one click on *Change*): a number of GB of GPU memory, and optionally of RAM, that Outpost leaves alone, so a game on the same PC keeps its share. `4` keeps 4 GB of GPU memory free, `4, 8` also keeps 8 GB of RAM (a node without a GPU takes just the RAM figure). The controller sizes the node as that much smaller everywhere it fits a model: the model picker's ranking and Pick best, the fit marks, hands-off placement and chat and task model switching, image generation fit and the advice on what hardware would help. The reserve counts instead of, not on top of, memory another program is already using: with 4 GB kept free and a game using 3 GB, 4 GB is held back; if the game uses 8 GB, 8 GB is. On the node, a load with automatic GPU layers passes `--fit-target` to llama-server (the reserve plus its own 1 GB margin, split evenly over the cards) when the build has that flag, so a model that does not fit spills into RAM instead of taking the game's memory; the context cache and experts split are sized for what is left. A reserve as big as all the GPU memory loads the model on the CPU. Loads that choose their own layers or fitting arguments, and pooled loads, are not changed. The reserve applies only when a model loads: changing it never unloads a running model, and a model already loaded is not checked against it. The RAM figure only steers the controller's choices; the node does not enforce it. Pooling does not look at it: a node that lends its memory to a pool lends what the pool plan says, so do not pool a machine whose memory you are keeping for a game. Untested on real hardware (`--fit-target` against a running game).
 
@@ -322,20 +323,23 @@ fills the form, and *Delete* removes it. Pool helpers are not part of a saved se
 **Faster replies without a draft model.** The first time a model loads on a node (and only when you chose no draft model, no `--spec-type` in the extra arguments, the model is not pooled or a vision model, and its files are under 24 GB), the node tries llama.cpp's own drafting: multi-token prediction (`--spec-type draft-mtp`) when the model file carries MTP heads, otherwise the text-based `ngram-mod`, which helps most when an answer repeats the question, as in code rewrites. It times two fixed questions with and without it (this makes the first load of such a model take about three loads' time) and keeps drafting only when the average speed-up is at least 10% and neither question got slower than 95%. The result is kept per node, model and kind, shown on the node's details ("MTP drafting on for X (+62%)" or "not faster"), and used by every later load, including idle wake-ups. If a chat request arrives during the timing, nothing is recorded and the plain load stays. A build that does not list the type in `llama-server --help` is left alone, and if drafting fails to start the node loads plainly and tries again only on a newer llama.cpp build. **Re-check** on the node clears these results together with the GPU check. To turn it off for a model, add `--spec-type none` to its extra arguments.
 
 **Big contexts on a GPU.** If the KV cache for the chosen context would take more than half the GPU memory (for example settings saved on a CPU-only run, then a GPU is added), the node keeps the cache in RAM (`--no-kv-offload`) when RAM can hold it, and otherwise lowers the context to fit; the node log says so. Choose `--no-kv-offload` yourself under extra arguments to skip this.
-The three switches below are **on by default**, for new nodes and for any node that never had the switch saved. A switch you turned off yourself after this default arrived stays off; one you left off on an older version reads as never saved, so check it.
 
-**Let tasks change my model** (per node, on by default; in the node's details). A task approved with
-*Pick models for each node* may load this node's best-fit model before work starts and put the previous
-one back afterwards (see [using-tasks.md](using-tasks.md)). Off, tasks only use the model you loaded.
+## Model control and yielding the GPU
 
-**Let chat switch models here** (per node, on by default; in the node's details). With **Auto** in chat, a node with
-this on may load a model for the message when none that is loaded suits it (see
-[chat-and-api.md](chat-and-api.md)). Off, chat only uses models already loaded, except that when Auto finds a suitable model it could load on a node with this off, chat asks once (**Allow on this node**, **Allow on every node**, or **Not now**) and the answer turns the setting on. It never removes a model or starts a
-download without asking you first.
+**Model control** (per node, Automatic by default; in the node's details) says who chooses the node's model.
 
-**Yield GPU to other programs** (per node, on by default; in the node's details). On a desktop that is also used
+- **Automatic:** Outpost may load, download and remove models there. A task approved with *Pick models for each node*
+  may load the node's best-fit model before work starts and put the previous one back afterwards (see
+  [using-tasks.md](using-tasks.md)). With **Auto** in chat, the node may load a model for the message when none that
+  is loaded suits it (see [chat-and-api.md](chat-and-api.md)). What it may download or remove without asking is set
+  under [Ready models](#model-placement-hands-off-models).
+- **Manual:** only you change the model. Tasks and chats use what you loaded. When Auto in chat finds a suitable model
+  that it could load on a Manual node, the chat asks once (**Allow on X**, **Allow on every node** or **Not now**),
+  and allowing lets chats switch models there from then on; tasks still leave the node's model alone.
+
+**Yield GPU to other programs** (per node, on by default; in the node's **All settings…** window). On a desktop that is also used
 for games, the model is unloaded when the node is not answering anything and the GPU stays more than 35% busy
-for 30 seconds, and loaded again after five minutes below 10%. While unloaded the card says *GPU in use* and the
+for 30 seconds, and loaded again after five minutes below 10%. While unloaded the node says *GPU in use by another program* and the
 controller sends the node no work. It uses the utilisation the node already reports, so it cannot tell a game
 from any other program, and image generation on the same node counts as another program. The reading comes
 from the hardware sample (amdgpu sysfs on Linux, performance counters on Windows, `ioreg` on Apple Silicon Macs, which needs no sudo). On Linux, NVIDIA cards are read with `nvidia-smi`, so it works there only when that tool is installed. Neither reading has been tried with a real game.
@@ -348,12 +352,12 @@ a large GPU that serves several people at once, [Strata](https://github.com/Niko
 with a lot of RAM, or another server. Outpost does not install, start or update that server.
 
 Start your server with an API key and bound to this machine only. Then, as an admin, open the node on the
-**Nodes** page and choose **attach a model server…** on its "Engine" line: give the address
+**Nodes** page, choose **All settings…** and click **Attach…** beside *Attached model server* under Engine: give the address
 (`http://127.0.0.1:8000`), the key, and the name Outpost should show. The node tries the server before it saves
 anything, so a wrong address or key is reported in the dialog. The key is sent to the node once, kept there in
 a file only the Outpost service can read (`engine.key` in the node's data folder), and is not kept by the
 controller or shown again. Detaching the server, or removing the node from the cluster, deletes that file.
-**Change…** and **Detach** are on the node's model box afterwards. From the web UI
+**Change…** and **Detach** are in the node's details afterwards. From the web UI
 the address must be the node's own machine.
 
 The same from the node's machine (with the rights the node was installed with), which is also the only way
@@ -393,10 +397,10 @@ folder models with it. vLLM suits a large NVIDIA card that answers many requests
 default and nothing changes on a cluster that never installs vLLM.
 
 - **Where:** Linux with an NVIDIA card of 16 GB or more and driver 580 or newer. Only such a node shows
-  "vLLM can run here" in the Engine section of its **All settings…** window. Admins only.
+  **Install vLLM…** in the Engine section of its **All settings…** window. Admins only.
 - **Install vLLM…** downloads about 9 GB from PyPI into the node's Outpost folder (`engines/vllm/`), with `uv`
   (which the controller hands the node if it has none). Nothing else on the machine changes, and
-  **Remove vLLM** deletes it. A controller in local-only mode does not install or update it.
+  **Remove** beside it deletes it. A controller in local-only mode does not install or update it.
 - **Models:** on the Models page, type a repo name under **Add a model → Hugging Face** and choose
   **List files**. A repo with no GGUF files but a model folder (`config.json` and `.safetensors` weights) is
   offered as **Add for vLLM**. Only the config, tokenizer and safetensors files at the top of the repo are
@@ -410,10 +414,10 @@ default and nothing changes on a cluster that never installs vLLM.
   llama.cpp models, picture, embedding and speech servers do not run there.
 - **By hand only:** Pick best, hands-off placement, chat's model switching and task models use llama.cpp
   models. A loaded vLLM model is used by chat, tasks and the API by name like any other.
-- **Unload when idle** is off for vLLM models, because starting again takes minutes. Turn it on per node in
-  the model box; it then uses the node's usual wait, and the next request starts the model again.
+- **Unload when idle** is off for vLLM models, because starting again takes minutes. Turn it on per node with
+  *vLLM unloads when idle* in the Engine section; it then uses the node's usual wait, and the next request starts the model again.
 - **Updates:** while the web UI is open, the controller asks PyPI at most twice a day whether a newer vLLM
-  exists (only when a node has vLLM, and never in local-only mode; **check for a newer one** asks at once). **Update to …** installs the new
+  exists (only when a node has vLLM, and never in local-only mode; **Check for updates** in the Engine section asks at once). **Update** installs the new
   version beside the old one. If the new version stops or times out while starting a model on that node, Outpost
   tries the old one once: when that starts, it goes back to the old version and says so on the node; when
   that fails too, the model or the machine is the likelier cause and the new version stays. A version that is

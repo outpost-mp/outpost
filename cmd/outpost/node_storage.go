@@ -156,7 +156,7 @@ func (n *Node) makeRoomUnderLimit(need int64, target string, rp *Reclaim) error 
 		if full != "refuse" {
 			why = fmt.Sprintf("removing every stored model that can be restored (%s) would not be enough", humanBytes(reclaimable))
 		}
-		msg := fmt.Sprintf("storage limit reached: %s needs %s, Outpost already uses %s of this node's %s limit, and %s; nothing was deleted. Raise the limit or clean up models on the node's card",
+		msg := fmt.Sprintf("storage limit reached: %s needs %s, Outpost already uses %s of this node's %s limit, and %s; nothing was deleted. Raise the limit or clean up models in the node's details",
 			target, humanBytes(need), humanBytes(used), humanBytes(limit), why)
 		log.Printf("refused %s: %s", target, msg)
 		n.mu.Lock()
