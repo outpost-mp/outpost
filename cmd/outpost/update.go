@@ -190,17 +190,43 @@ func inspectBinary(path string) (platform, version string, err error) {
 	if goarch == "" {
 		return "", "", fmt.Errorf("unsupported CPU architecture for %s", goos)
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return "", "", err
 	}
-	// The pattern requires a version right after the marker, so the copy of
-	// this pattern that lives in the binary itself never matches.
-	m := buildInfoRe.FindSubmatch(data)
-	if m == nil {
+	defer f.Close()
+	version, err = findBuildVersion(f)
+	if err != nil {
+		return "", "", err
+	}
+	if version == "" {
 		return "", "", errors.New("this is not an Outpost program (or it is older than 0.2.0): upload one of the files from an Outpost release")
 	}
-	return platformKey(goos, goarch), string(m[1]), nil
+	return platformKey(goos, goarch), version, nil
+}
+
+// findBuildVersion returns the version after the first build info marker in r, or "" without one. It reads a piece at
+// a time: a program is 30 to 40 MB, and holding five of them whole took 100 MB from a small controller.
+func findBuildVersion(r io.Reader) (string, error) {
+	const keep = 256 // more than the longest match, so one that lies across two pieces is seen whole
+	buf := make([]byte, 1<<20)
+	have := 0
+	for {
+		n, err := io.ReadFull(r, buf[have:])
+		have += n
+		// The pattern requires a version right after the marker, so the copy of
+		// this pattern that lives in the binary itself never matches.
+		if m := buildInfoRe.FindSubmatch(buf[:have]); m != nil {
+			return string(m[1]), nil
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		have = copy(buf, buf[have-keep:have])
+	}
 }
 
 var buildInfoRe = regexp.MustCompile(`OUTPOST_BUILD_INFO\|([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,24})\|`)

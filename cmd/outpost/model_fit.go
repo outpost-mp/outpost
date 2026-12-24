@@ -132,6 +132,7 @@ func fitRank(f string) int {
 func (c *Controller) nodeFitsLocked(weights int64, ctx int) []NodeFit {
 	need := estimateModelBytes(weights, ctx)
 	out := []NodeFit{}
+	lenders := c.lendersLocked()
 	for id, n := range c.nodes {
 		vram, ram, ok := n.loadableMemory()
 		online := c.conns[id] != nil
@@ -141,7 +142,7 @@ func (c *Controller) nodeFitsLocked(weights int64, ctx int) []NodeFit {
 		}
 		out = append(out, NodeFit{
 			NodeID: id, Name: displayName(n), Fit: fit, Online: online, Need: need,
-			CanLoad: online && n.Hello != nil && c.pipelines[id] == nil && c.lendingToLocked(id) == "",
+			CanLoad: online && n.Hello != nil && c.pipelines[id] == nil && lenders[id] == "",
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

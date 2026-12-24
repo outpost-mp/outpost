@@ -28,6 +28,27 @@ controller a fixed address (a DHCP reservation or a DNS name). Outpost contacts
 GitHub and Hugging Face for releases, llama.cpp and models, and Claude, OpenRouter or web search only if you
 turn them on.
 
+### How small a machine can be
+
+| RAM | As the controller | As a node (no GPU) | As both (**Use this controller**) |
+| --- | --- | --- | --- |
+| 512 MB | Yes, for a few people and about a year of chats and tasks | No model fits | No |
+| 1 GB | Yes, for years of normal use | Only Qwen2.5-Coder 0.5B, which Outpost does not suggest there; the 0.8B loads and then runs out | No |
+| 2 GB | Yes, also with five years of heavy use | Qwen3.5 0.8B | No model is suggested |
+| 4 GB | More than enough | Qwen3.5 2B; the 4B loads but leaves almost nothing free | Qwen3.5 0.8B |
+| 8 GB | More than enough | Qwen3.5 4B | Qwen3.5 4B |
+
+- **The controller** needs about 32 MB for itself when empty, 128 MB with a year of work and 1 GB with five years of heavy use
+  (8,000 chats, 5,000 tasks), plus what the system takes. It hardly uses the processor: half a core is plenty, and a
+  tenth still works. A slow SD card shows mostly at the start and in backups: 30 seconds and a minute with a year of work.
+- **A node** needs about 10 MB for itself; the model is the rest. More RAM makes bigger models possible, not faster ones: a
+  board without a GPU writes slowly, so try a small model first and look at its speed on the Nodes page.
+- The system must be 64-bit. A Raspberry Pi 3, 4, 5 or Zero 2 W with 64-bit Raspberry Pi OS is.
+- When memory runs out anyway, Linux stops the model server first. The node stays online and says why.
+
+These figures come from a cloud machine held to that much memory, with 150 MB set aside for the system. **No real board has
+been tried**, so nothing here says how fast one is.
+
 ### Controller
 
 On the controller machine, one paste downloads the latest release, checks it against the published
@@ -44,7 +65,7 @@ scp outpost-linux-amd64 admin@controller.example.local:~/
 ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller'
 ```
 
-The controller's systemd service is confined, so a flaw in something it reads cannot easily become a change to the machine. It still runs as root, but the whole file system is read-only for it except its data folder, `/mnt`, `/media` and a private `/tmp`; it cannot mount, load kernel modules, take over other processes or become another account; and the password hashes (`/etc/shadow`), sudo rules and root's ssh keys are hidden from it. If you back up to a folder anywhere else (for example `/srv/backups` or a folder under `/home`), allow it with `sudo outpost install controller --allow-write /that/folder` (repeat `--allow-write` for more; see operations.md). Running the install command again keeps your data, passwords, address, port and allowed folders (give an option again to change it, for example `--advertise ""` to drop the address). A controller installed before the confinement existed rewrites its own unit and restarts once after it is updated from the web UI, unless the unit was edited by hand or has a drop-in (then it says so in the log and leaves it alone), and puts the old unit back by itself if the controller does not stay up under the new one; the old unit is kept beside it as `outpost-controller.service.before-confinement`. Put your own unit changes in a drop-in (`sudo systemctl edit outpost-controller`), not in the unit file. Some containers cannot set the confinement up (an unprivileged Proxmox LXC container without "nesting"): the installer checks first, says so and installs the service unconfined there.
+The controller's systemd service is confined, so a flaw in something it reads cannot easily become a change to the machine. It still runs as root, but the whole file system is read-only for it except its data folder, `/mnt`, `/media` and a private `/tmp`; it cannot mount, load kernel modules, take over other processes or become another account; and the password hashes (`/etc/shadow`), sudo rules and root's ssh keys are hidden from it. If you back up to a folder anywhere else (for example `/srv/backups` or a folder under `/home`), allow it with `sudo outpost install controller --allow-write /that/folder` (repeat `--allow-write` for more; see operations.md). When the machine runs out of memory and Linux stops the built-in node's model server, the controller keeps running (a controller installed by an older version restarts then; run the install command again to change that). Running the install command again keeps your data, passwords, address, port and allowed folders (give an option again to change it, for example `--advertise ""` to drop the address). A controller installed before the confinement existed rewrites its own unit and restarts once after it is updated from the web UI, unless the unit was edited by hand or has a drop-in (then it says so in the log and leaves it alone), and puts the old unit back by itself if the controller does not stay up under the new one; the old unit is kept beside it as `outpost-controller.service.before-confinement`. Put your own unit changes in a drop-in (`sudo systemctl edit outpost-controller`), not in the unit file. Some containers cannot set the confinement up (an unprivileged Proxmox LXC container without "nesting"): the installer checks first, says so and installs the service unconfined there.
 
 The controller's address is detected automatically (its first LAN IP plus the listen port), so you do not need to type one. If nodes must reach it by a different address (a DNS name, a NAT or a different network), add `--advertise https://HOST:8443`.
 
