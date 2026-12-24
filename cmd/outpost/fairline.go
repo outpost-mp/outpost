@@ -59,13 +59,33 @@ func (l *fairLine) leave(s *lineSpot) bool {
 }
 
 // want sets the nodes s would take now. A call must not name a free node it then leaves alone: it would keep others off it.
-func (l *fairLine) want(s *lineSpot, ids []string) {
+// It says whether s let go of a node it wanted before while others wait (they may look again then).
+func (l *fairLine) want(s *lineSpot, ids []string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	before := s.wants
 	s.wants = make(map[string]bool, len(ids))
 	for _, id := range ids {
 		s.wants[id] = true
 	}
+	for id := range before {
+		if !s.wants[id] {
+			return len(l.in) > 1
+		}
+	}
+	return false
+}
+
+// behind says whether somebody ahead of s wants every node s wants, so that looking for a free one is no use yet.
+func (l *fairLine) behind(s *lineSpot) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id := range s.wants {
+		if !l.blockedLocked(s, id) {
+			return false
+		}
+	}
+	return len(s.wants) > 0
 }
 
 // aheadLocked says whether a goes before b.
@@ -199,6 +219,34 @@ func (c *Controller) takeSlot(s *lineSpot, id string) bool {
 	return true
 }
 
+// wantNodes sets the nodes s waits for, and wakes the others when that lets one of them through.
+func (c *Controller) wantNodes(s *lineSpot, ids []string) {
+	if c.line.want(s, ids) {
+		c.nodeWake.fire()
+	}
+}
+
+// awaitTurn returns when it is worth another look for s: a wake finds nobody ahead of it for at least one node it wants,
+// the longest time has passed, or ctx ended. Every wake reaches everything that waits, and with hundreds of calls in line a
+// full look by each of them for every freed slot kept the controller busy doing nothing else. woke is from nodeWake.wait().
+func (c *Controller) awaitTurn(ctx context.Context, s *lineSpot, woke <-chan struct{}, longest time.Duration) {
+	tick := time.NewTimer(longest)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			return
+		case <-woke:
+		}
+		woke = c.nodeWake.wait() // before the look, as always
+		if !c.line.behind(s) {
+			return
+		}
+	}
+}
+
 func (c *Controller) leaveLine(s *lineSpot) {
 	if c.line.leave(s) {
 		c.nodeWake.fire()
@@ -218,7 +266,7 @@ func (c *Controller) wantReviewer(s *lineSpot, writer nodeScore, all []nodeScore
 			ids = append(ids, n.ID)
 		}
 	}
-	c.line.want(s, ids)
+	c.wantNodes(s, ids)
 }
 
 // ---- one at a time ----

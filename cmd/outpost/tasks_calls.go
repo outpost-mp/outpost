@@ -441,11 +441,9 @@ func (c *Controller) reserveNode(ctx context.Context, uid, id string) error {
 		if c.takeSlot(spot, id) {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
+		c.awaitTurn(ctx, spot, woke, 500*time.Millisecond)
+		if ctx.Err() != nil {
 			return errCancelled
-		case <-woke:
-		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

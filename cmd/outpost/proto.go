@@ -338,7 +338,7 @@ type FileEntry struct {
 	Mode      string `json:"mode,omitempty"`
 	InlineB64 string `json:"inline_b64,omitempty"`
 	Blob      bool   `json:"blob,omitempty"`
-	Extract   bool   `json:"extract,omitempty"`
+	Extract   bool   `json:"extract,omitempty"` // with Blob: a .tar.gz of input files to unpack into the workspace (job_pack.go)
 }
 
 type JobDispatch struct {
@@ -786,4 +786,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run"}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", featInputsPack}, kvFeatures()...)

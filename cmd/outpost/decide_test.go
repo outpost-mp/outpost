@@ -179,6 +179,7 @@ func TestProjectChatRoutingModel(t *testing.T) {
 	c.mu.Lock()
 	c.models[dm] = &ModelRec{Name: dm, Status: "ready"}
 	c.nodes["n"].Hello = &Hello{Runtime: &RuntimeInfo{Build: "b13560"}, RAMBytes: 32 << 30, Features: []string{"job.decide"}, Models: []ModelInfo{{Name: dm}}}
+	c.nodes["n"].LoadPrefs = &ModelLoad{Ctx: 65536} // room for the whole conversation: what a small context leaves out is said in the note
 	c.mu.Unlock()
 	conf := atomic.Value{}
 	conf.Store(0.93)

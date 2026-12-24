@@ -42,12 +42,16 @@ func workerRoom(ctxTokens int) int {
 	return ((ctxTokens-min(4096, ctxTokens/2))*3 - len(workerSystem) - 1500) / 2
 }
 
-// roomyNodes leaves out the free nodes whose context is too small for the files the subtask changes and builds on, when a
-// ready node with room for them and a model at least as strong exists. A model that sees half a file writes the other half from imagination. After
-// weakWait any free node will do.
-func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore, waited time.Duration) []nodeScore {
-	if waited >= weakWait {
-		return free
+// fileNeed is what a subtask's files take up in a prompt.
+type fileNeed struct{ own, whole int } // the files it changes, and the files it builds on
+
+// fileNeeds remembers fileNeed per subtask. The dispatch loop looks at every waiting subtask each time any node frees a
+// slot, and measuring the files on disk each time kept the controller fully busy with a few hundred tasks waiting.
+type fileNeeds map[string]fileNeed
+
+func (m fileNeeds) of(t *Task, spec PlanSubtask) fileNeed {
+	if n, ok := m[spec.ID]; ok {
+		return n
 	}
 	repo := t.repoDir()
 	size := func(files []string) (n int) {
@@ -60,8 +64,18 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 		}
 		return n
 	}
+	n := fileNeed{size(spec.Files), size(depFiles(t, spec))}
+	if m != nil {
+		m[spec.ID] = n
+	}
+	return n
+}
+
+// depFiles lists the files of the subtasks that spec builds on.
+func depFiles(t *Task, spec PlanSubtask) []string {
 	var deps []string
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.Plan != nil {
 		for _, s := range t.Plan.Subtasks {
 			if slices.Contains(spec.DependsOn, s.ID) {
@@ -69,8 +83,18 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 			}
 		}
 	}
-	t.mu.Unlock()
-	own, whole := size(spec.Files), size(deps)
+	return deps
+}
+
+// roomyNodes leaves out the free nodes whose context is too small for the files the subtask changes and builds on, when a
+// ready node with room for them and a model at least as strong exists. A model that sees half a file writes the other half from imagination. After
+// weakWait any free node will do. The caller empties needs when the task's files may have changed.
+func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore, waited time.Duration, needs fileNeeds) []nodeScore {
+	if waited >= weakWait || len(free) == 0 {
+		return free
+	}
+	repo, need := t.repoDir(), needs.of(t, spec)
+	own, whole := need.own, need.whole
 	decls := -1 // the size of the dependencies' declarations, worked out when needed
 	fits := func(n nodeScore) bool {
 		room := workerRoom(c.nodeCtx(n.ID))
@@ -82,7 +106,7 @@ func (c *Controller) roomyNodes(t *Task, spec PlanSubtask, free, all []nodeScore
 		}
 		if decls < 0 {
 			decls = 0
-			for _, f := range deps {
+			for _, f := range depFiles(t, spec) {
 				decls += len(declsText(repo, f))
 			}
 		}
