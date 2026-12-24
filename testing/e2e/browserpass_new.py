@@ -55,10 +55,10 @@ async def main():
                 await route.fulfill(response=r, body=json.dumps(scene(st) if st.get("nodes") else st))
             async def settled_route(route):
                 await route.fulfill(status=200, content_type="application/json", body=json.dumps({"settled": TRIAL if STATE["mode"] == "trial" else SETTLED}))
-            await pg.route("**/api/state/events", lambda r: r.abort())
+            await pg.route("**/api/state/events*", lambda r: r.abort())
             await pg.route("**/api/state", tolerant(state_route))
             async def models_route(route):
-                r = await route.fetch(); d = json.loads(await r.body())
+                r = await route.fetch(headers={**route.request.headers, "if-none-match": ""}); d = json.loads(await r.body())
                 if STATE["mode"] == "moe":
                     for m in d.get("models", [])[:1]:
                         m["shape"] = {"arch": "qwen3moe", "layers": 48, "train_ctx": 32768, "full_bytes_per_token": 98304, "swa_bytes_per_token": 0, "active_frac": 0.1, "expert_bytes": 15 * 2**30}

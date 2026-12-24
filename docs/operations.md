@@ -125,7 +125,7 @@ Linux can still be broken on Windows or macOS), side by side. It waits up to 15 
 a model loaded (after a status report from the restarted node says its model is loaded again, so a model still reloading is not mistaken for a failure) and an `echo` command if commands are on. A paused node takes no work, so it is a first node only when no other node of its system can be, and then it passes by coming back on the new version (its two checks are skipped). Only
 when every first node has passed are the other nodes updated. If a first node does not come back, or fails its check, it is rolled
 back to its previous version (the ones that passed stay updated), the rest are left alone, automatic install skips that version from then on,
-and an *Update failed* notification says why. The other nodes get exactly the build that was tested: when a newer one arrives meanwhile, they are left as they are and the line says so; press Update again to test that one first. A line above the table shows how far it got.
+and an *Update failed* notification says why. The other nodes get exactly the build that was tested: when a newer one arrives meanwhile, they are left as they are and the line says so; press Update again to test that one first. A line above the table shows how far it got. Automatic install updates the controller only after that: when no node could try the new version (all were busy), or when nodes with the controller's own system are connected and none of them could or already runs it, the controller keeps its version and the next check tries again.
 
 ### Suggested models between releases
 

@@ -271,6 +271,12 @@ fix rounds too, even if the tests pass (unless the node lacks a package it needs
 
 **When the project has no tests.** If the test command is a test runner (unittest, pytest, `go test`, `npm test`, cargo and similar) but the project has no test files, the tests and fix rounds are skipped instead of failing: the Tests and fixes card says "No tests to run", the result says the project has no automated tests, and the build step still runs. Fix-round agents also work only inside the project folder: a `run` command that points outside it (`/`, `/tmp`, `../`, `~`, a drive letter) is not run and shows as skipped, not failed, and the agent is told to use relative paths and the `list_files` and `search` tools.
 
+**A task or project open in several places.** Approving counts only for the plan on your screen: if it was planned again
+meanwhile, on another device or by somebody else, Outpost asks you to read the new plan first. The same goes for answers to the
+planner's questions and for edits of the plan. Actions on one task happen one after the other, so two messages sent at once
+start one follow-up. The project dialog saves only what you changed in it, and asks before it replaces instructions that
+somebody else changed since you opened it. Settings pages show changes made elsewhere within a few seconds and keep what you have not saved.
+
 **Unsaved changes and drafts.** If a Settings card, the plan editor, the message editor or the new-project
 form has unsaved changes, leaving the page (a sidebar link, the browser's back button, closing or
 reloading the tab) asks first: **Stay**, **Discard changes**, or **Save and leave** (plan and message
@@ -376,6 +382,10 @@ failed subtasks* keeps finished subtasks and their files and runs only the faile
 again. *Try again* on a failed task does the same for a task that stopped mid-run: failed subtasks go back
 to pending and run again, finished ones are kept. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
 cap. Design-variant (mockup) plans cannot be edited.
+
+**When the planner's node drops out.** If the model server of a planner on your nodes crashes, or its node
+drops out while it plans, Outpost waits up to 10 minutes for it to come back with its model and asks it
+again, up to twice. This does not count as a wrong answer.
 
 **When the planner cannot make a plan.** If a local planner's answer is still not a usable plan after its
 retries, the task no longer just fails. The plan card says "The planner could not make a usable plan. Run it

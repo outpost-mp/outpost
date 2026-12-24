@@ -293,3 +293,40 @@ func TestPlannerFallbackIsNotBlockedByItsOwnTask(t *testing.T) {
 		t.Errorf("the task did not finish with s1 by the planner\n%s", r.logs())
 	}
 }
+
+// A task that waits for the big model does not stand in line for the tiny one, which it never takes: the tiny node
+// stays open to everybody else.
+func TestWaitingTaskLeavesTinyNodeToOthers(t *testing.T) {
+	r := newBonRig(t, map[string]string{"n1": "big-32b", "n2": "tiny-1b"})
+	c := r.c
+	r.task.Owner, r.task.Subtasks[0].Status = "ann", "pending"
+	r.task.Plan.Subtasks[0].Difficulty = "easy" // an easy subtask settles for any model the pick offers it
+	c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		if node != "n1" {
+			t.Errorf("the subtask ran on %s", node)
+		}
+		return &InferenceOutput{Text: "<<<FILE dice.py>>>\nroll = 4\n<<<END>>>", FinishReason: "stop"}, nil
+	}
+	c.tryReserve("n1")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	wg.Go(func() { c.executeTask(ctx, r.task) })
+	for c.line.count("n1") < 1 {
+		if ctx.Err() != nil {
+			t.Fatal("the task does not stand in line")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := c.line.count("n2"); n != 0 {
+		t.Errorf("%d calls stand in line for the tiny node; the task never takes it", n)
+	}
+	id, err := c.acquireNodeWhere(asUser(ctx, "bob"), "n2", nil, nil, 4*time.Second)
+	if err != nil {
+		t.Errorf("bob's call for the idle tiny node: %v", err)
+	} else {
+		c.releaseNode(id)
+	}
+	c.releaseNode("n1")
+	wg.Wait()
+}

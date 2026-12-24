@@ -282,6 +282,8 @@ func (c *Controller) handleChatInstructions(w http.ResponseWriter, r *http.Reque
 	var req struct {
 		Instructions string `json:"instructions"`
 		Default      bool   `json:"default"`
+		// Was is the text the person started from; when another tab has saved a different one since, nothing is overwritten.
+		Was *string `json:"was"`
 	}
 	ch := c.chatForChange(w, r, &req)
 	if ch == nil {
@@ -289,6 +291,11 @@ func (c *Controller) handleChatInstructions(w http.ResponseWriter, r *http.Reque
 	}
 	text := clipChatInstructions(req.Instructions)
 	ch.mu.Lock()
+	if now := ch.Instructions; req.Was != nil && *req.Was != now && text != now {
+		ch.mu.Unlock()
+		writeTextChanged(w, "the instructions of this chat", now)
+		return
+	}
 	ch.Instructions = text
 	ch.saveLocked()
 	ch.mu.Unlock()

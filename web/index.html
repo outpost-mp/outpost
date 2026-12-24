@@ -226,7 +226,7 @@
           <span id="tv-spend"></span>
           <button class="tb tb-full" data-act="task-files" id="tv-files-btn" title="The files this task wrote">Files</button>
           <button class="tb tb-full" data-act="task-activity" title="Everything the controller did for this task">Activity</button>
-          <a id="tv-download" class="hidden tb-full tb tb-dl">Download .zip</a>
+          <a id="tv-download" download class="hidden tb-full tb tb-dl">Download .zip</a>
           <button class="tb danger hidden" data-act="task-cancel" id="tv-stop">Stop</button>
           <button class="tb" id="tv-more" aria-haspopup="menu" aria-expanded="false" title="Copy link, duplicate, pin, delete and more" aria-label="Task actions">⋯</button>
         </div>
@@ -491,7 +491,7 @@
       <div id="sp-top"></div>
       <div id="sp-none" class="empty hidden">No cloud planner calls this month, so nothing was spent.</div>
       <div class="sp-lower">
-      <div class="card settings-form sp-cap" id="sp-cap-card">
+      <div class="card settings-form sp-cap" id="sp-cap-card" data-admin>
         <div class="section-head"><h2>Monthly cap</h2></div>
         <label for="sp-cap">Cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
@@ -500,8 +500,8 @@
       <div class="card hidden" id="sp-energy">
         <div class="section-head"><h2>Electricity (estimate)</h2></div>
         <div id="sp-energy-body"></div>
-        <label for="sp-kwh">Price of one kWh <span class="hint">(in dollars; empty shows kWh only)</span></label>
-        <div class="sp-cap-row"><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
+        <label for="sp-kwh" data-admin>Price of one kWh <span class="hint">(in dollars; empty shows kWh only)</span></label>
+        <div class="sp-cap-row" data-admin><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
       </div>
       </div>
     </section>
@@ -511,7 +511,7 @@
       <div class="sc-top">
         <h1>Scheduled <span class="sub">Saved tasks that start on their own</span></h1>
         <span class="spacer"></span>
-        <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
+        <button class="sc-switch" data-admin id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
         <button class="primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
@@ -1428,7 +1428,7 @@
   <div class="modal">
     <h3>Files</h3>
     <div id="pj-files-body"></div>
-    <div class="modal-foot"><a id="pj-files-zip" class="btn">Download .zip</a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pj-files-zip" download class="btn">Download .zip</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pj-file" class="overlay hidden">
@@ -1436,7 +1436,7 @@
     <div class="fb-bar"><h3 id="pjf-title" class="mono"></h3></div>
     <pre class="out code pj-file" id="pjf-body"></pre>
     <p class="hint">Read only. Changes go through a task.</p>
-    <div class="modal-foot"><a id="pjf-dl" class="btn">Download</a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pjf-dl" download class="btn">Download</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pv-save" class="overlay hidden">
@@ -1644,13 +1644,13 @@
     <div class="fb">
       <div class="fb-tree" id="tv-files"></div>
       <div class="fb-view">
-        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden btn small" target="_blank" rel="noopener">Open in a new tab</a><a id="fb-dl" class="hidden btn small">Download file</a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
+        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden btn small" target="_blank" rel="noopener">Open in a new tab</a><a id="fb-dl" download class="hidden btn small">Download file</a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
         <pre class="out code" id="fb-body">Pick a file.</pre>
         <div class="fb-media hidden" id="fb-media"></div>
         <textarea class="out code fb-editor hidden" id="fb-editor" spellcheck="false" aria-label="File contents"></textarea>
       </div>
     </div>
-    <div class="modal-foot"><a id="files-dl" class="btn primary">Download .zip</a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="files-dl" download class="btn primary">Download .zip</a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
   </div>
 </div>
 
@@ -1705,6 +1705,7 @@
 <div id="chat-print" aria-hidden="true"></div>
 <script src="guard.js"></script>
 <script src="app.js"></script>
+<script src="tabs.js"></script>
 <script src="composer.js"></script>
 <script src="markdown.js"></script>
 <script src="preview.js"></script>

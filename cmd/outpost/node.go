@@ -676,6 +676,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	n.settleConfig()
 	if !n.local {
 		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
+		go refreshLauncher(n.dataDir)
 	}
 	n.setOnline(true)
 	defer n.setOnline(false)

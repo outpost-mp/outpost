@@ -751,6 +751,11 @@ function Test-ServiceState {
         if ($si.Cim.StartMode -eq 'Auto') { Add-Result 'PASS' 'Service starts at boot (Automatic)' } else { Add-Result 'FAIL' 'Service starts at boot' ('start mode: ' + $si.Cim.StartMode) }
         if ($si.Cim.StartName -eq 'LocalSystem') { Add-Result 'PASS' 'Service runs as LocalSystem' } else { Add-Result 'WARN' 'Service account' ([string]$si.Cim.StartName) }
         Say ('  service command: ' + $si.Cim.PathName)
+        # an update may replace outpost.exe; while it does, the service is set to outpost.new.exe for a moment
+        if (([string]$si.Cim.PathName).Replace('"', '') -like ((Join-Path $DataDir 'outpost.exe') + ' service *')) { Add-Result 'PASS' 'The service starts outpost.exe' } else { Add-Result 'FAIL' 'The service starts outpost.exe' 'a replacement of outpost.exe was cut off, or somebody changed the service' }
+        $extra = @(Get-ChildItem -LiteralPath $DataDir -Filter 'outpost.*.exe' -ErrorAction SilentlyContinue)
+        if ($extra.Count -gt 0) { Say ('  left from replacing outpost.exe (removed at a later start): ' + (($extra | ForEach-Object { $_.Name }) -join ', ')) }
+        try { Say ('  installed outpost.exe: ' + (& (Join-Path $DataDir 'outpost.exe') version | Select-Object -First 1)) } catch { }
     }
     $fail = (& sc.exe qfailure $ServiceName 2>&1 | Out-String)
     if ($fail -match 'RESTART') { Add-Result 'PASS' 'Service restarts itself if it stops' } else { Add-Result 'WARN' 'Service recovery actions' 'no RESTART action found in sc qfailure' }

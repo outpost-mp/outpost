@@ -565,10 +565,17 @@ func (c *Controller) autoInstall() {
 	hold := c.settings.GitHubHoldVersion
 	wasOn := !c.settings.GitHubUpdatesOff && c.settings.GitHubAutoInstall
 	var ids []string
+	sameSystem := false // a node that runs the controller's own build is among them
+	// proven: a connected node of the controller's system runs the new version already (an earlier check updated it and
+	// put the controller off), so a node that still cannot update must not keep the controller back for good.
+	proven, own := false, c.releases[thisPlatform()]
 	for id, n := range c.nodes {
+		same := n.Hello != nil && platformKey(n.Hello.OS, n.Hello.Arch) == thisPlatform()
 		if rel := c.updateCandidateLocked(n); rel != nil && c.conns[id] != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) {
 			ids = append(ids, id)
+			sameSystem = sameSystem || same
 		}
+		proven = proven || same && !n.Local && c.conns[id] != nil && own != nil && n.Hello.AgentVersion == own.Version
 	}
 	c.mu.Unlock()
 	sort.Strings(ids)
@@ -577,7 +584,13 @@ func (c *Controller) autoInstall() {
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
 		if _, err := c.startRollout(ids); err != nil {
-			log.Printf("the automatic update did not install; install it from the Nodes page: %v", explainErr(err))
+			if !proven {
+				// No node tried the new version (all busy, or refused before the start), so the controller does not take
+				// it either: it used to go on and update itself to a build nothing had run. The next check tries again.
+				log.Printf("the automatic update did not install, and the controller stays on %s; the next check tries again, or install it from the Nodes page: %v", Version, explainErr(err))
+				return
+			}
+			log.Printf("the automatic update of the remaining nodes did not start; install it from the Nodes page: %v", explainErr(err))
 		} else {
 			// The rollout runs on for minutes after startRollout returns. Wait for it here, as Update
 			// everything does: without this the controller check below always saw a running rollout
@@ -613,6 +626,12 @@ func (c *Controller) autoInstall() {
 	rel := c.releases[thisPlatform()]
 	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active() &&
 		!ran.untestedLocked(rel) // a newer build arrived meanwhile: the next check tests it on one node first
+	if ok && sameSystem && !proven && ran.skippedLocked(thisPlatform()) {
+		// Nodes of other systems passed, but none that runs the controller's own build could start (all busy): that
+		// build is still untried, and a node here could have tried it.
+		ok = false
+		log.Printf("auto-install: no node with the controller's system (%s) tried %s, so the controller stays on %s until one has", thisPlatform(), rel.Version, Version)
+	}
 	if ok {
 		for id, u := range c.updates {
 			if ours[id] && u.State == "restarting" {
