@@ -1331,7 +1331,8 @@ func (n *Node) loadAsked(ml ModelLoad, want int) {
 	if !n.llama.loadAt(ml, want) {
 		// Replaced by a newer request, which saves its own state. Tell the controller's waiter,
 		// unless the newer request is a load of this same model: that one reports its own result.
-		if !n.llama.newestLoadIs(ml.Name) {
+		// A node that is leaving is no newer load either, though its stop may not have come by yet.
+		if !n.llama.newestLoadIs(ml.Name) || n.leavingErr() != nil {
 			n.opStatus("model.load", ml.Name, "failed", 0, 0, opReplaced)
 		}
 		return

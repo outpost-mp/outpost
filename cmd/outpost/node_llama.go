@@ -923,8 +923,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if len(ml.RPC) > 0 { // as the helper's side refuses plain lending (node_rpc.go)
 		return errors.New("this controller asked to pool memory without TLS, which this node no longer does: update the controller")
 	}
-	if err := l.n.leavingErr(); err != nil {
-		return err
+	if l.n.leavingErr() != nil {
+		return errLeavingLoad
 	}
 	port, err := freePort()
 	if err != nil {
@@ -1010,7 +1010,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)
 		if leaving != nil {
-			return leaving
+			return errLeavingLoad
 		}
 		return errSuperseded
 	}
@@ -1126,18 +1126,33 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
 		// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
 		if err := l.waitReady(epoch, readyLimit); errors.Is(err, errReadyTimeout) {
-			if _, ok := l.stopOwn(epoch); ok {
+			l.mu.Lock()
+			seq := l.seq
+			l.mu.Unlock()
+			if stopped, ok := l.stopOwn(epoch); ok {
 				msg := ml.Name + " was started again after it stopped, and did not answer: " + err.Error()
-				l.mu.Lock()
-				l.lastErr = msg
-				l.mu.Unlock()
 				log.Printf("%s", msg)
-				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, msg)
-				l.n.pushHeartbeat()
+				// The stop can take ten seconds. A request that came meanwhile (a load of this same model, say) has
+				// the node now: this failure is not its result, and must not be reported under its name.
+				l.mu.Lock()
+				mine := l.epoch == stopped && l.seq == seq
+				if mine {
+					l.lastErr = msg
+				}
+				l.mu.Unlock()
+				if mine {
+					l.n.opStatus("model.load", ml.Name, "failed", 0, 0, msg)
+					l.n.pushHeartbeat()
+				}
 			}
 		}
 	}
 }
+
+// errLeavingLoad is what start answers on a node that is leaving. It counts as replaced (errSuperseded) for a load
+// and its speed checks: they stop quietly and write nothing down. Taken for a server that would not start, it made a
+// speed check save "does not start with this setting" for good, and the load look for a damaged file.
+var errLeavingLoad = fmt.Errorf("%w (%w)", errLeaving, errSuperseded)
 
 // readyLimit is how long a model server may take to answer after it was started.
 var readyLimit = 15 * time.Minute

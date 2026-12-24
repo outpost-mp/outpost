@@ -92,13 +92,14 @@ func vllmEligible(goos, goarch string, gpus []GPUInfo, driver string) (bool, str
 	return true, ""
 }
 
-// vllmEligibleHook replaces the hardware check in tests.
-var vllmEligibleHook func() (bool, string)
+// vllmEligibleHook replaces the hardware check in tests. Atomic: the node of another test may still be building a hello
+// beside the test that sets it.
+var vllmEligibleHook atomic.Pointer[func() (bool, string)]
 
 // eligible checks this machine's hardware now.
 func (v *vllmMgr) eligible() (bool, string) {
-	if vllmEligibleHook != nil {
-		return vllmEligibleHook()
+	if h := vllmEligibleHook.Load(); h != nil {
+		return (*h)()
 	}
 	hw := detectHardware()
 	return vllmEligible(runtime.GOOS, runtime.GOARCH, hw.GPUs, nvidiaDriverVersion())
@@ -233,8 +234,8 @@ func (v *vllmMgr) info(h *Hello) *EngineInfo {
 		return nil
 	}
 	ok, why := vllmEligible(h.OS, h.Arch, h.GPUs, h.NvidiaDriver)
-	if vllmEligibleHook != nil {
-		ok, why = vllmEligibleHook()
+	if h := vllmEligibleHook.Load(); h != nil {
+		ok, why = (*h)()
 	}
 	rec, _ := v.installed()
 	if rec == nil && !ok {

@@ -201,7 +201,7 @@ reloads the same model by itself after a reboot or update.
 **Integrity re-check:** after a node starts on a new Outpost version it hashes each stored model once in the
 background and compares it with the SHA-256 recorded when the model arrived (a model about to load is checked
 first). A mismatch means the file is corrupt on disk: the node deletes that model and reports it, and loading
-it again fetches a fresh copy. A model whose files have the same size and modification time as at a check in
+it again fetches a fresh copy. A file that cannot be read at that moment (a disk or network folder that is away) is not a mismatch: the model stays, the load fails with the reason, and the next load checks again. A model whose files have the same size and modification time as at a check in
 the last 7 days is not hashed again after an update, so a node that follows every build does not hold its
 first load for minutes each time; `node.log` says when a load waits for a check. A model whose files changed in size or time since the
 check is hashed before the next load, and so is one that did not start (at most once an hour). The same goes for

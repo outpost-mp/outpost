@@ -31,7 +31,9 @@ outside tests); where the two steps are separate calls, the test calls them in t
   node's memory that arrived after the node had stopped its servers started a new one, which kept its memory and its
   port with no node that knew it. From the moment `stopServers` begins nothing is started (`leavingErr` in
   `node_update.go`, asked by every manager before it starts a program and again in the step that makes the program
-  known); the request hears "the node is restarting". If the restart does not happen, the node works again.
+  known); the request hears "the node is restarting". If the restart does not happen, the node works again. A load
+  that is caught halfway gives way as if replaced: it tries no other settings, and its speed checks write nothing
+  down (`errLeavingLoad`). Programs as connectors are refused from the same moment.
 - **A second update message cleared the first one's mark.** A request that was refused at once (wrong system, not
   newer) set "updating" back while the first update was still downloading or installing, which let jobs, a rollback or
   a restart in. A refusal now leaves the mark alone. The count of running jobs in the refusal was read without the lock.
@@ -39,6 +41,12 @@ outside tests); where the two steps are separate calls, the test calls them in t
 - **A server that was started again after a crash and never answered stayed "loading" for good.** Nothing looked at it
   again, and Unload in the tray refuses a model that is loading. After the time a load gets (15 minutes) it is stopped
   and the controller hears why (`watch`, `readyLimit`).
+- **A model whose file could not be read for a moment was deleted** (not a fault of timing; passed on by the thread
+  that adds tests for nodes and updates). The check before a load deleted the model on any error, not only on wrong
+  contents: too many open files or a folder that was away cost many GB, and a model adopted from a folder made by hand
+  cannot be fetched again. Now only wrong contents or a missing file delete it (`verifyModel` in `node_verify.go`).
+- The whole suite under the race detector showed one data race in the tests themselves: the stand-in for vLLM's
+  hardware check was a plain variable that one test set while another test's node read it. It is atomic now.
 - `TestServerComesBackAfterAGoodRun` failed once under the race detector. The node was right: the test looked at
   "ready" between the end of the process and the node noting it. The test now waits for the node to note it.
 

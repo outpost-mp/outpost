@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +53,8 @@ func once(point string, f func()) func(string) {
 func TestServerThatEndsAsItAnswersReadyIsNotReady(t *testing.T) {
 	l, rt, pids := fakeLlamaProc(t)
 	defer l.stop()
+	sick := filepath.Join(t.TempDir(), "sick")
+	t.Setenv("OUTPOST_FAKE_SICK", sick)
 	epoch, _ := l.stopIf(l.begin())
 	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, epoch); err != nil {
 		t.Fatal(err)
@@ -60,19 +63,22 @@ func TestServerThatEndsAsItAnswersReadyIsNotReady(t *testing.T) {
 		l.mu.Lock()
 		proc := l.cmd.Process
 		l.mu.Unlock()
+		// The node starts a server that ended by itself again two seconds later. On a machine that stalls for that
+		// long, the load would find that next server instead of none: it never answers, so the load cannot take it
+		// for the one that did.
+		if err := os.WriteFile(sick, nil, 0o644); err != nil {
+			t.Error(err)
+		}
 		proc.Kill()
 		waitFor(t, func() bool { // until the node has seen it end
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			return l.cmd == nil
+			return l.cmd != nil && l.cmd.Process != proc || l.cmd == nil
 		})
 	})
-	err := l.waitReady(epoch, 20*time.Second)
+	err := l.waitReady(epoch, 4*time.Second)
 	if err == nil {
 		t.Fatal("a server that ended was taken as ready")
-	}
-	if !strings.Contains(err.Error(), "stopped while loading") {
-		t.Errorf("the load must hear that the server stopped, got: %v", err)
 	}
 	if model, ready, _, _ := l.status(); ready || model != "" {
 		t.Errorf("after the server ended the node says model %q, ready %v", model, ready)
@@ -287,6 +293,9 @@ func TestServerStartedAsTheNodeLeavesIsNotKept(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "restarting") {
 		t.Fatalf("start while leaving: %v", err)
 	}
+	if !errors.Is(err, errSuperseded) { // or a speed check writes down that the setting it tried does not start
+		t.Error("a start refused because the node leaves must count as replaced, not as a server that would not start")
+	}
 	time.Sleep(100 * time.Millisecond)
 	if p := fakeAlive(t, pids); len(p) != 0 {
 		t.Errorf("a server outlives the node: %v", p)
@@ -375,5 +384,55 @@ func TestRestartedServerThatNeverAnswersIsGivenUp(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if p := fakeAlive(t, pids); len(p) != 0 {
 		t.Errorf("the server that never answered is left running: %v", p)
+	}
+}
+
+// The node begins to leave while a load is starting its server. The load must give way quietly: no other settings are
+// tried, the model's file is not looked over as if it were damaged, and the controller hears "replaced".
+func TestLoadGivesWayQuietlyWhenTheNodeLeaves(t *testing.T) {
+	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
+	s.model("m", "m.gguf")
+	s.started()
+	s.llama.pause = once("start:spawned", func() { s.leaving.Store(true) })
+	s.loadAsked(ModelLoad{Name: "m", GPULayers: "0"}, s.llama.beginLoad("m"))
+	waitFor(t, func() bool { return len(statusesOf(sent(), "model.load")) > 0 })
+	if got := statusesOf(sent(), "model.load"); !slices.Equal(got, []string{"failed: " + opReplaced}) {
+		t.Errorf("the controller heard %q, want only that the load was replaced", got)
+	}
+	if p := s.started(); len(p) != 1 {
+		t.Errorf("the server was started %d times, want once: %v", len(p), p)
+	}
+	if m, _, _, _ := s.llama.status(); m != "" {
+		t.Errorf("the node counts %q as loaded", m)
+	}
+}
+
+// A model file that cannot be read for a moment is not a damaged model: the model must stay. Only a file whose
+// contents are wrong, or that is gone, has the model deleted so that a good copy is fetched.
+func TestModelThatCannotBeReadIsKept(t *testing.T) {
+	s := newStartNode(t)
+	recordNodeSends(t, s.Node)
+	s.model("m", "m.gguf", "other.gguf")
+	dir := filepath.Join(s.modelsDir(), "m")
+	// A folder where the file should be: it opens and cannot be read, as a file on a disk that is away would.
+	os.Remove(filepath.Join(dir, "other.gguf"))
+	if err := os.Mkdir(filepath.Join(dir, "other.gguf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.verifyModel("m"); err == nil || !strings.Contains(err.Error(), "left as it is") {
+		t.Fatalf("a model that cannot be read: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "m.gguf")); err != nil {
+		t.Fatal("the model was deleted because one file could not be read")
+	}
+	// Damaged for real: deleted, as before.
+	os.Remove(filepath.Join(dir, "other.gguf"))
+	os.WriteFile(filepath.Join(dir, "other.gguf"), []byte("dota"), 0o644)
+	if err := s.verifyModel("m"); err == nil {
+		t.Fatal("a damaged model passed its check")
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("a damaged model was kept")
 	}
 }
