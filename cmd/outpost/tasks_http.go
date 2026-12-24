@@ -6,6 +6,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -299,9 +301,36 @@ func (t *Task) makeDirs() error {
 // task as a concrete node.
 func (c *Controller) autoPlanner() (string, error) {
 	if w := c.workerNodes(); len(w) > 0 {
-		return "node:" + w[0], nil
+		return "node:" + c.calmest(w), nil
 	}
 	return "", errors.New("Auto found no node with a model ready; load a model on a node or pick another planner")
+}
+
+// calmest is the first of w (strongest first), or a node that has the same model loaded and less to do: a task keeps
+// its planner, so without this every task planned on the same node, one after the other, however many could do it.
+func (c *Controller) calmest(w []string) string {
+	c.mu.Lock()
+	model := func(id string) string {
+		if hb := c.lastHB[id]; hb != nil {
+			return hb.LoadedModel
+		}
+		return ""
+	}
+	slow := c.slowCopiesLocked(w)
+	var same []string
+	load, slots := map[string]float64{}, map[string]int{}
+	for i, id := range w {
+		if _, col, _ := c.healthOf(id); i > 0 && (model(id) != model(w[0]) || slow[id] || col == "red") {
+			continue
+		}
+		same, load[id] = append(same, id), float64(c.reserved[id])
+		slots[id] = c.slotsLocked(id)
+	}
+	c.mu.Unlock()
+	for _, id := range same {
+		load[id] = (load[id] + float64(c.line.count(id))) / float64(slots[id])
+	}
+	return slices.MinFunc(same, func(a, b string) int { return cmp.Compare(load[a], load[b]) })
 }
 
 // resolveAutoPlanner turns "auto" (local nodes only) or "auto_api" into a
@@ -1000,7 +1029,7 @@ func (t *Task) lastSaidByUserLocked() bool {
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	ctx, cancel := context.WithCancel(context.Background())
-	ctx = withCacheScope(ctx, t.ID)
+	ctx = asUser(withCacheScope(ctx, t.ID), t.Owner)
 	t.mu.Lock()
 	if t.deleted { // a request that found the task just before it was deleted: nothing would stop this run
 		t.mu.Unlock()

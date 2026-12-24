@@ -512,6 +512,7 @@ func TestKVKeysFileDamaged(t *testing.T) {
 		},
 	} {
 		c, drops := kvController(t)
+		t.Cleanup(func() { forgetUnsaved(c.dataDir) }) // the folder in the way of the file keeps its save waiting
 		c.chats["c1"] = &Chat{ID: "c1"}
 		msgs := []ChatMessage{{Role: "user", Content: "hi"}}
 		first := c.withChatKV("c1", "n", InferenceSpec{Messages: msgs}).KV

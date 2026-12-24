@@ -81,7 +81,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			}
 			execs = capable
 		}
-		node := execs[round%len(execs)]
+		node := c.leastBusyFrom(execs, round)
 		t.setStatus("testing")
 		t.actBegin(fmt.Sprintf("Running the tests: %s", firstLine(cmd, 100)), node)
 		t.logf("info", "Running tests on %s: %s", c.nodeLabel(node), cmd)

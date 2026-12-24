@@ -505,7 +505,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		}
 		execs = capable
 	}
-	node := execs[a.Calls%len(execs)]
+	node := c.leastBusyFrom(execs, a.Calls)
 	inputs, srcs, _ := repoJobInputs(t.repoDir())
 	limit := agentRunLimit
 	if left := a.limit - a.active; left < limit {

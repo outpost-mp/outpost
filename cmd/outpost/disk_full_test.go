@@ -315,3 +315,49 @@ func TestJobInputsAndUpdatesMayUseWhatIsKeptFree(t *testing.T) {
 		t.Fatal("a model may not")
 	}
 }
+
+// The button that makes room must work on the full disk it is there for.
+func TestCleanUpNowWorksOnAFullDisk(t *testing.T) {
+	c := diskFullController(t)
+	dir, end := t.TempDir(), time.Now().AddDate(0, 0, -60)
+	rounds := filepath.Join(dir, "rounds")
+	if err := os.MkdirAll(rounds, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rounds, "old"), make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.tasks = map[string]*Task{"t1": {ID: "t1", dir: dir, Status: "done", Ended: &end}}
+	repair := breakDisk(t, c)
+	w := httptest.NewRecorder()
+	c.handleStorageSettings(w, httptest.NewRequest("POST", "/x", strings.NewReader(`{"cleanup_days":30,"run":true}`)))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "freed 4") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(rounds); err == nil {
+		t.Error("nothing was cleaned up")
+	}
+	if c.settings.CleanupDays != 0 {
+		t.Error("settings that could not be saved are in effect")
+	}
+	repair()
+}
+
+// The record of an upload that a full disk held back does not come back after the upload was given up.
+func TestGivenUpUploadStaysGone(t *testing.T) {
+	c := diskFullController(t)
+	store := c.modelsStoreDir()
+	if err := os.WriteFile(store, []byte("x"), 0o600); err != nil { // in the way of the folder, so nothing can be saved in it
+		t.Fatal(err)
+	}
+	c.saveModelLocked(&ModelRec{Name: "x", Source: "upload", Status: "uploading"})
+	if left := c.retryUnsaved(); !slices.Contains(left, filepath.Join("models", "x", "model.json")) {
+		t.Fatalf("waiting: %v", left)
+	}
+	removeUploadDir(filepath.Join(store, "x"))
+	os.Remove(store)
+	c.retryUnsaved()
+	if _, err := os.Stat(filepath.Join(store, "x")); err == nil {
+		t.Error("the upload is back in the library folder")
+	}
+}
