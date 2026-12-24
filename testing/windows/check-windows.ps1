@@ -680,6 +680,9 @@ function Test-PerUserInstall {
         $want = '"{0}" tray --data "{1}"' -f (Join-Path $DataDir 'outpost.exe'), $NodeDir
         if ($entry -eq $want) { Add-Result 'PASS' 'Outpost is set to start when that account signs in' $entry } else { Add-Result 'FAIL' 'Outpost is set to start when that account signs in' "found '$entry', expected '$want'" }
 
+        $prof = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction SilentlyContinue
+        if ($prof) { Test-StartMenu (Join-Path $prof.LocalPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs') ('tray --data "{0}" open' -f $NodeDir) }
+
         # 3. the node runs as that person and reaches the controller
         $st = Start-PerUserNode $runAs '' 'After the install'
         if (-not $st) { Add-Result 'FAIL' 'The per-user node connects to the controller' 'not connected after 2 minutes'; Show-NodeLogEnd; return }
@@ -771,6 +774,15 @@ function Test-Processes {
     } else { Add-Result 'WARN' 'Agent programs' "no outpost-<version>.exe in $AgentDir (a fresh install runs the launcher copy)" }
     $tray = @($procs | Where-Object { $_.CommandLine -match '\stray\s' })
     if ($tray.Count -gt 0) { Add-Result 'PASS' 'Tray program is running' } else { Add-Result 'WARN' 'Tray program is running' 'no "tray" process found; it starts when someone signs in' }
+}
+
+# The Start menu entry that brings the tray icon back. Nodes from before it existed have none, so that is a WARN.
+function Test-StartMenu([string]$Programs, [string]$WantArgs) {
+    $lnk = Join-Path $Programs 'Outpost.lnk'
+    if (-not (Test-Path -LiteralPath $lnk)) { Add-Result 'WARN' 'Outpost is in the Start menu' "no $lnk (a release from before the entry existed, or somebody deleted it)"; return }
+    try { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk) } catch { Add-Result 'FAIL' 'Outpost is in the Start menu' ('could not read the entry: ' + $_.Exception.Message); return }
+    if ($s.TargetPath -eq (Join-Path $DataDir 'outpost.exe') -and $s.Arguments -eq $WantArgs) { Add-Result 'PASS' 'Outpost is in the Start menu and opens the tray' }
+    else { Add-Result 'FAIL' 'Outpost is in the Start menu and opens the tray' ('it runs: ' + $s.TargetPath + ' ' + $s.Arguments) }
 }
 
 function Test-Firewall {
@@ -999,6 +1011,7 @@ else {
     $haveService = Test-ServiceState
     Section 'Programs'
     Test-Processes
+    Test-StartMenu (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') ('tray --data "{0}" --service open' -f $NodeDir)
     Section 'Folder permissions'
     Test-FolderLock 'Now:'
     if ($PlantedFolder) { Test-ThrowawayAccount -Reuse } elseif ($ThrowawayAccount) { Test-ThrowawayAccount } else { Test-SecondAccount }

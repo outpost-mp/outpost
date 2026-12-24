@@ -17,3 +17,5 @@ manual: Runs only on the Windows lab runner (stage `install` of .gitea/workflows
 Both accounts, their profiles and the extra node are removed, and the original node is put back as before. `OUTPOST_LAB_INSTALL_PERUSER=0` skips it.
 
 Not covered: the tray icon and its menu, and Windows itself running the sign-in entry (the runner has no signed-in desktop; where the tray cannot start the node, the script starts it with the command the tray uses and says so with a SKIP line); a web-UI update of a per-user node; a per-user install by an account that is an administrator; Windows 10 and 11.
+
+**Tray, by hand, 2026-12-24 (owner, on the lab's Windows Server 2022 VM, service install, signed in as Administrator, 1.5.15-dev.391):** the icon came up by itself at sign-in with the right status; pause and resume worked from the tray and the web UI, each showing the other's change; Quit stopped the node and it stayed stopped; Start brought it back online within seconds. Not checked: the tray as an ordinary account, Windows 10 and 11.
