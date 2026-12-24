@@ -17,6 +17,7 @@
 # memory in use, goroutines, and the length of every map and list; open files, memory held, folder sizes and the time the
 # pages take are read from outside.
 #
+# In browser tabs only what the controller sends goes faster: their own timers run at normal speed.
 # The freeze watchdog is off: at 5000 times, a save that takes 0.1 s looks like a lock held for eight minutes.
 # It cannot show: real models, real speed of anything while the clock is fast, kernel or driver leaks, or disk wear.
 # linux/amd64, own ports 18491 to 18494 (YEAR_PORT), nothing outside its own temporary folder (YEAR_DIR to choose it, kept then).
@@ -275,6 +276,7 @@ class Household:
         self.today = today
         self.people()
         for n in self.nodes: self.admin.call("POST", f"/api/nodes/{n}/load", {"name": "tiny-test", "ctx": 4096}, quiet=(409,))  # unloaded over night
+        time.sleep(0.5)  # half a minute: until then the nodes still report the state before the load
         self.ready()
         jobs = [lambda: self.chats(self.admin, 4), lambda: self.chats(self.ada, 4), self.programs, lambda: self.pages(self.admin), lambda: self.pages(self.ada), self.tasks, self.scheduled, self.files]
         def safe(f):
@@ -304,9 +306,11 @@ class Tabs:
             if not self.open: pg.fill("#pw", PW); pg.click("button[type=submit]")
             pg.wait_for_selector("#side-tasks"); self.open[name] = (pg, cx.new_cdp_session(pg))
         self.open["chats"][0].reload()
-    def measure(self):
+    def measure(self, newest):
+        """newest is the title of a chat made today: a tab that no longer follows the controller does not show it."""
         out = {}
         for name, (pg, cdp) in self.open.items():
+            if newest not in pg.inner_text("#side-tasks"): errors[f"tab {name} is out of date"] += 1
             cdp.send("HeapProfiler.collectGarbage"); cdp.send("HeapProfiler.collectGarbage"); cdp.send("Performance.enable")
             m = {x["name"]: x["value"] for x in cdp.send("Performance.getMetrics")["metrics"]}
             t = time.perf_counter(); pg.evaluate("location.hash"); ms = (time.perf_counter() - t) * 1000
@@ -329,7 +333,7 @@ def size(path):
 
 
 def census(procs, today, admin, tabs=None):
-    out = {"day": today, "done": dict(done), "tabs": tabs.measure() if tabs else {}}
+    out = {"day": today, "done": dict(done), "tabs": tabs.measure(admin.call("GET", "/api/chats")[0]["title"]) if tabs else {}}
     for who, p in procs.items():
         n = len([f for f in os.listdir(DIR) if f.startswith(f"{p.pid}-") and f.endswith(".json")])
         p.send_signal(signal.SIGUSR2)
