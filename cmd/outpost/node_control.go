@@ -70,6 +70,7 @@ type pauseFile struct {
 // setPausedBy stops or allows new work. by says where it was set (tray or
 // web); until, when set, resumes the node on its own at that time.
 func (n *Node) setPausedBy(p bool, by string, until time.Time) {
+	n.pauseMu.Lock() // the file must end as the state does: a resume right after a pause used to be able to delete it first
 	n.mu.Lock()
 	changed := n.paused != p || n.pausedBy != by || !n.pausedUntil.Equal(until)
 	n.paused = p
@@ -85,6 +86,7 @@ func (n *Node) setPausedBy(p bool, by string, until time.Time) {
 	} else {
 		_ = os.Remove(pausedPath(n.dataDir))
 	}
+	n.pauseMu.Unlock() // before the reports: they wait for the network
 	if changed {
 		where := map[string]string{"tray": "from the tray icon", "web": "from the web UI"}[by]
 		if where == "" {

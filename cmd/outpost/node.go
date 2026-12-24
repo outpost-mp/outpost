@@ -90,6 +90,7 @@ type Node struct {
 	rpc         *rpcMgr
 	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
 	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
+	pauseMu     sync.Mutex      // held while the pause changes, here and in that file; taken before mu
 	pausedBy    string          // tray | web
 	pausedUntil time.Time       // resume on its own after this (zero: no end)
 	stoppedJobs map[string]bool // jobs cancelled by "Pause now" in the tray; reported as retryable

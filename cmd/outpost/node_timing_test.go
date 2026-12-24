@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -473,5 +474,63 @@ func TestRequestThatBeginsWhileALoadChecksIsNotCutOff(t *testing.T) {
 	s.llama.load(ModelLoad{Name: "b", GPULayers: "0", Ctx: 2048})
 	if m, ready, _, _ := s.llama.status(); m != "b" || !ready {
 		t.Errorf("after the request ended the load of b gave model %q, ready %v: %s", m, ready, s.lastErr())
+	}
+}
+
+// Another program takes the port between Outpost choosing it and llama-server opening it: the load goes on with another
+// port. Before, it failed, or it was held against the automatic settings that were being tried.
+func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
+	s := newStartNode(t)
+	s.model("m", "m.gguf")
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	go func() {
+		for {
+			c, err := held.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	taken, asked := held.Addr().(*net.TCPAddr).Port, 0
+	t.Cleanup(func() { llamaPort = freePort })
+	llamaPort = func() (int, error) {
+		if asked++; asked <= 2 {
+			return taken, nil
+		}
+		return freePort()
+	}
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
+	if m, ready, _, _ := s.llama.status(); m != "m" || !ready || asked != 3 {
+		t.Errorf("model %q, ready %v after %d ports: %s", m, ready, asked, s.lastErr())
+	}
+	// It does not try for ever.
+	llamaPort = func() (int, error) { asked++; return taken, nil }
+	asked = 0
+	e, _ := s.llama.stopIf(s.llama.begin())
+	err = s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e)
+	if err == nil || asked != 3 || !strings.Contains(err.Error(), "couldn't bind") {
+		t.Errorf("after %d ports: %v", asked, err)
+	}
+	s.llama.stop() // or it is started again while the port function changes back
+}
+
+// Pause and Resume pressed right after each other: what a restart finds is what the node says.
+func TestPauseFileEndsAsTheStateDoes(t *testing.T) {
+	n := newStartNode(t)
+	for i := range 200 {
+		var wg sync.WaitGroup
+		for _, p := range []bool{true, false} {
+			wg.Add(1)
+			go func() { defer wg.Done(); n.setPausedBy(p, "web", time.Time{}) }()
+		}
+		wg.Wait()
+		if _, err := os.Stat(pausedPath(n.dataDir)); (err == nil) != n.isPaused() {
+			t.Fatalf("round %d: paused %v, but its file says otherwise (%v)", i, n.isPaused(), err)
+		}
 	}
 }

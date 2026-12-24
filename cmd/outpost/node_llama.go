@@ -302,6 +302,9 @@ type llamaMgr struct {
 
 	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
+	again     bool // its port was taken: watch is starting it with another one, and waitReady waits for that
+	portTries int  // times in a row that happened, since the load began or the model was last ready
+
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
 	locked   bool // the running server was started behind the network lock (node_quiet.go)
@@ -351,6 +354,8 @@ func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string)
 	}
 	return model, l.ready, l.busy, l.lastErr
 }
+
+var llamaPort = freePort // tests hand out a port that is taken
 
 func freePort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -819,6 +824,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 
 // startAndWait starts llama-server for a load and waits until it answers.
 func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
+	l.mu.Lock()
+	if l.epoch == epoch {
+		l.portTries = 0
+	}
+	l.mu.Unlock()
 	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
 		return err
 	}
@@ -826,6 +836,10 @@ func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op s
 	l.n.pushHeartbeat()
 	return l.waitReady(epoch, readyLimit)
 }
+
+// portTaken is what llama-server writes when it cannot listen: between Outpost choosing a free port and llama-server
+// opening it, another program got it.
+const portTaken = "couldn't bind HTTP server socket"
 
 // hasDraftArg reports whether the extra arguments already choose a draft model.
 func hasDraftArg(args []string) bool {
@@ -960,7 +974,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if l.n.leavingErr() != nil {
 		return errLeavingLoad
 	}
-	port, err := freePort()
+	port, err := llamaPort()
 	if err != nil {
 		return err
 	}
@@ -1048,7 +1062,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		}
 		return errSuperseded
 	}
-	l.hung, l.readyAt = false, time.Time{}
+	l.hung, l.readyAt, l.again = false, time.Time{}, false
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -1099,6 +1113,12 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
+	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
+	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
+	again := !wasUp && !hung && l.portTries < 2 && l.logTail != nil && strings.Contains(l.logTail.String(), portTaken)
+	if l.again = again; again {
+		l.portTries++
+	}
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -1115,6 +1135,17 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	l.lastErr = lastErr
 	l.mu.Unlock()
 	l.n.kvAfterStop(kv)
+	if again {
+		log.Printf("%s: another program took the port chosen for llama-server; trying another one", ml.Name)
+		if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
+			l.mu.Lock()
+			if l.gen == gen {
+				l.again, l.lastErr = false, err.Error()
+			}
+			l.mu.Unlock()
+		}
+		return
+	}
 	switch {
 	case hung:
 		l.n.noteCrash(ml.Name + ": llama-server stopped answering, so it was stopped and started again")
@@ -1234,7 +1265,12 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			return errSuperseded
 		}
 		cmd, tail, port, lastErr := l.cmd, l.logTail, l.port, l.lastErr
+		again := l.again
 		l.mu.Unlock()
+		if cmd == nil && again { // watch starts it with another port
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
 		if cmd == nil {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)
@@ -1262,7 +1298,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 					l.mu.Unlock()
 					continue
 				}
-				l.ready, l.readyAt = true, time.Now()
+				l.ready, l.readyAt, l.portTries = true, time.Now(), 0
 				l.mu.Unlock()
 				return nil
 			}
