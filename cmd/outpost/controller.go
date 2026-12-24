@@ -347,7 +347,6 @@ func runController(args []string) error {
 	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age
 	migrateControllerUnit(c.dataDir)   // an install from before the confined unit gets it now (install_migrate.go)
 	c.loadReleases()
-	c.dropOldPacks()
 	c.loadSessions()
 	c.loadAPITokens()
 	c.loadTaskShares()
@@ -417,6 +416,7 @@ func runController(args []string) error {
 	if err != nil {
 		return err
 	}
+	c.dropOldPacks()                                // before a node can connect and get a new one
 	go sweepTemps(c.dataDir, "local-node", "agent") // the built-in node sweeps its own folder
 	go c.modelUseLoop()
 	go c.kvLoop()

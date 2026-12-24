@@ -86,6 +86,9 @@ func backupItems(dir string, big bool) ([]string, error) {
 		if strings.HasPrefix(e.Name(), ".restore-") || strings.HasPrefix(e.Name(), ".before-restore-") {
 			continue // a restore in progress, or what the last restore moved aside
 		}
+		if strings.HasPrefix(e.Name(), ".inputs-") {
+			continue // a project's files packed for one job (job_pack.go): gone when the job has them
+		}
 		if skip[e.Name()] || (!e.IsDir() && (backupSkipTop(e.Name()) || isBackupFile(e.Name()))) {
 			continue
 		}
