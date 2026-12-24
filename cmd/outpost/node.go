@@ -550,7 +550,7 @@ func (n *Node) send(typ string, body any) error {
 	}
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
-	if mail = mail && n.mail.keep; mail {
+	if mail = mail && n.mail.keeps(); mail {
 		n.mail.seq++
 		env.Seq = n.mail.seq
 	}
@@ -686,6 +686,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			conn.CloseNow()
 		})
 	}
+	n.mail.welcomed(wel.Mail) // here, not in openMail: a job dispatched right after the welcome may end before that runs
 	go n.openMail(conn, wel.Mail, wel.Got)
 	log.Printf("connected to %s (exec %s)", n.config().Controller, onOff(wel.Settings.ExecEnabled))
 
@@ -693,10 +694,14 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	go n.toolsLoop(ctx)
 
 	for {
+		link.reading()
 		_, msg, err := conn.Read(ctx)
 		if err != nil {
 			return err
 		}
+		// Until the next Read nothing is seen to arrive, however long a message takes here (a lock that is held, a
+		// slow disk): watchLink must not take that for a silent link (link.go).
+		link.handling()
 		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
 			continue
@@ -758,7 +763,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "ws.close":
 			var wc WSClose
 			if json.Unmarshal(env.Body, &wc) == nil {
-				n.closeWorkspace(wc.WorkspaceID, "closed")
+				// Beside the reader: counting and deleting a big folder on a slow disk takes longer than the link may be
+				// silent. Nothing that follows waits for it: the controller closes a job's own workspace after the
+				// job's result, and no later message names that workspace.
+				go n.closeWorkspace(wc.WorkspaceID, "closed")
 			}
 		case "runtime.install":
 			var ri RuntimeInstall

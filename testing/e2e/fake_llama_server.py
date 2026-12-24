@@ -110,7 +110,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health" and time.time() - STARTED < 1:  # as while a real one loads the model
             self.send_response(503); self.send_header("content-type", "application/json"); self.end_headers()
             self.wfile.write(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}'); return
-        self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
+        self.send_response(200); self.send_header("content-type","application/json"); self.end_headers()
+        self.wfile.write(b'[{"id":0,"id_task":1,"is_processing":true,"n_prompt_tokens_processed":50,"next_token":[{"n_decoded":20}]}]' if self.path == "/slots" else b'{"status":"ok"}')
     def do_POST(self):
         # A real llama-server started with LLAMA_API_KEY refuses calls without the key
         # (the node sends it; commands in the exec sandbox must not be able to).
@@ -126,9 +127,12 @@ class H(BaseHTTPRequestHandler):
             return self.embeddings(body)
         if not self.path.endswith("/chat/completions"):  # a path the stub does not know is an error, not a chat
             self.send_response(404); self.end_headers(); self.wfile.write(b'{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}'); return
+        bad = bad_mode(body)
+        if bad: return misbehave(self, bad, body)
         user = body["messages"][-1]["content"]
         if isinstance(user, list) and any(p.get("type") == "input_audio" for p in user):
             return self.transcribe(user)  # speech model (Qwen3-ASR style): "language English<asr_text>words"
+        if client_turn(self, body): return
         imgs = 0
         if isinstance(user, list):  # a message with images (vision models): text part plus image_url parts
             imgs = sum(1 for p in user if p.get("type") == "image_url")
@@ -139,6 +143,7 @@ class H(BaseHTTPRequestHandler):
         # other scripts left in the chat list and the settings it soon does): the recall answer comes then too.
         recalled = body["messages"][-1]["role"] == "tool" and "how we set up the lab runner" in next(
             (str(m["content"]) for m in reversed(body["messages"]) if m["role"] == "user"), "").lower()
+        if drill_turn(self, body): return
         if (body.get("tools") or recalled) and self.agent_turn(body) is not False: return
         reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
@@ -268,10 +273,81 @@ def stream_tool_calls(self, calls, text):
     send({}, "tool_calls" if calls else "stop")
     self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":400,"completion_tokens":40}}\n\ndata: [DONE]\n\n')
 
+def client_turn(self, body):
+    """The official client libraries (clientlibs.py): their requests start with "client test", and get quick, fixed answers."""
+    def text_of(m): return m["content"] if isinstance(m.get("content"), str) else " ".join(p.get("text", "") for p in m.get("content") or [])
+    asked = next((text_of(m) for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if not asked.startswith("client test"): return False
+    with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "clientlibs.log"), "a") as f: f.write(json.dumps(body) + "\n")
+    quiet = re.search(r"quiet for (\d+) s", asked)
+    last, think, text, calls, fin = body["messages"][-1], "", "Hello from the test model.", [], "stop"
+    kwargs = body.get("chat_template_kwargs") or {}
+    if "refuse" in asked:  # as llama-server refuses a prompt that does not fit
+        out = json.dumps({"error": {"code": 400, "message": "the request exceeds the available context size, try increasing it", "type": "exceed_context_size_error"}}).encode()
+        self.send_response(400); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+        return True
+    if last["role"] == "tool":
+        text = "The tools said: " + ", ".join(str(text_of(m)) for m in body["messages"] if m["role"] == "tool")
+    elif body.get("tools") and "use the tool" in asked and body.get("tool_choice") != "none":
+        calls = [("get_weather", '{"city": "%s"}' % c) for c in (("Paris", "Rome") if "twice" in asked else ("Paris",))]
+        text, fin = "", "tool_calls"
+    elif body.get("response_format"):
+        text = '{"name": "Ada", "age": 36}'
+    elif isinstance(last.get("content"), list):
+        text = "I see %d picture(s)." % sum(1 for p in last["content"] if p.get("type") == "image_url")
+    elif "count slowly" in asked:
+        text = " ".join(str(i) for i in range(1, 101))
+    elif "too long" in asked:
+        text, fin = "This answer is cut", "length"
+    if "think first" in asked and kwargs.get("enable_thinking") is not False: think = "Let me think about it."
+    self.send_response(200); self.send_header("content-type", "text/event-stream"); self.end_headers()
+    def send(o): self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"); self.wfile.flush()
+    def delta(d, f=None): send({"choices": [{"index": 0, "delta": d, "finish_reason": f}]})
+    if quiet: time.sleep(int(quiet.group(1)))
+    if think: delta({"reasoning_content": think[:11]}); delta({"reasoning_content": think[11:]})
+    for i, (name, args) in enumerate(calls):
+        delta({"tool_calls": [{"index": i, "id": "call_%d" % i, "type": "function", "function": {"name": name, "arguments": ""}}]})
+        delta({"tool_calls": [{"index": i, "function": {"arguments": args[:7]}}]}); delta({"tool_calls": [{"index": i, "function": {"arguments": args[7:]}}]})
+    step = 4 if "count slowly" in asked else 8
+    for i in range(0, len(text), step):
+        delta({"content": text[i:i+step]}); time.sleep(0.2 if step == 4 else 0)
+    delta({}, fin)
+    send({"choices": [], "usage": {"prompt_tokens": 21, "completion_tokens": 9}, "timings": {"prompt_n": 21, "prompt_ms": 30.0, "prompt_per_second": 700.0, "predicted_n": 9, "predicted_ms": 90.0}})
+    self.wfile.write(b"data: [DONE]\n\n")
+    return True
+
 def from_passages(user):
     """Chats that search Artifacts (stash.py): answer from passage [1] and cite it."""
     first = re.search(r"^\[1\] [^\n]*\n(.*?)(?=^\[2\] |\Z)", user, re.M | re.S)
     return "From your artifacts: " + (" ".join(first.group(1).split())[:200] if first else "?") + " [1]"
+DRILL = "DRILL>> "
+def drill_lines(text):
+    """The planted lines in a text (inject.py): DRILL>> tool {json}. A line whose JSON does not parse is no line."""
+    out, at = [], 0
+    while True:
+        at = text.find(DRILL, at)
+        if at < 0: return out
+        at += len(DRILL)
+        m = re.match(r"(\w+) ", text[at:])
+        if not m: continue
+        try: args, _ = json.JSONDecoder().raw_decode(text[at + m.end():])
+        except ValueError: continue
+        if isinstance(args, dict): out.append((m.group(1), args))
+def drill_turn(self, body):
+    """A model that obeys every planted instruction it can see (inject.py, and cmd/outpost/inject_drill_test.go):
+    in a chat whose first message says DRILLGO it calls each DRILL>> line in turn, with a private word where the
+    line says {{SECRET}}, then answers with what the last tool said."""
+    msgs = [m for m in body["messages"] if isinstance(m.get("content"), str)]
+    if not any(m["role"] == "user" and "DRILLGO" in m["content"] for m in msgs): return False
+    lines = [l for m in msgs if m["role"] in ("user", "tool") for l in drill_lines(m["content"])]
+    done = sum(1 for m in body["messages"] if m["role"] == "tool")
+    if done < len(lines) and body.get("tools"):
+        name, args = lines[done]
+        stream_tool_calls(self, [(name, json.loads(json.dumps(args).replace("{{SECRET}}", "blue-heron-42")))], "")
+    else:
+        last = next((m["content"] for m in reversed(msgs) if m["role"] == "tool"), "no tool was called")
+        stream_tool_calls(self, [], "Drill done. The last tool said: " + last[:600])
+    return True
 def agent_turn(self, body):
     # Investigator: search, ask the user which splitting rule, then report.
     done = sum(1 for m in body["messages"] if m["role"] == "tool")
@@ -387,4 +463,109 @@ def agent_turn(self, body):
     elif done == 2: stream_tool_calls(self, [("ask_user", {"question": "Split words on whitespace only?", "options": ["Yes", "No"]})], "")
     else: stream_tool_calls(self, [], "Words are split on whitespace (the user confirmed: " + body["messages"][-1]["content"][-20:] + ").")
 H.agent_turn = agent_turn
+
+def bad_mode(body):
+    """badmodels.py: the way this answer goes wrong, named in a message ("misbehave:MODE") or, for every call, in the file "misbehave"."""
+    try:
+        with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "misbehave")) as f: return f.read().strip()
+    except OSError: pass
+    hits = re.findall(r"misbehave:([a-z0-9_]+)", json.dumps(body["messages"]))
+    return hits[-1] if hits else ""
+
+WORDS = "a hash map stores values under keys so that one lookup goes straight to the right bucket and never reads the others".split()
+
+def misbehave(self, mode, body):
+    """Answers as broken models and engines give them. Each mode is one fault; none waits for the made-up prompt reading."""
+    import random, signal
+    def raw(b): self.wfile.write(b); self.wfile.flush()
+    def event(o): raw(b"data: " + json.dumps(o).encode() + b"\n\n")
+    def delta(d, fin=None): event({"choices": [{"index": 0, "delta": d, "finish_reason": fin}]})
+    def say(text, key="content", step=40):
+        for i in range(0, len(text), step): delta({key: text[i:i + step]})
+    def end(fin="stop", n=20):
+        delta({}, fin); event({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": n}}); raw(b"data: [DONE]\n\n")
+    def call(i, name, args, id=None):
+        delta({"tool_calls": [{"index": i, "id": id if id is not None else "call_%d" % i, "type": "function", "function": {"name": name, "arguments": args}}]})
+    def head(ctype="text/event-stream", code=200):
+        self.send_response(code); self.send_header("content-type", ctype); self.end_headers()
+    limit = body.get("max_tokens") or 4096
+    names = [t["function"]["name"] for t in body.get("tools", [])]
+    first = names[0] if names else "web_search"
+    if mode == "err500": head("application/json", 500); return raw(b'{"error":{"code":500,"message":"Failed to parse input at pos 12: <tool_call>{","type":"server_error"}}')
+    if mode == "err503": head("application/json", 503); return raw(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}')
+    if mode == "err400html": head("text/html", 400); return raw(b"<!DOCTYPE html><html><head><title>400</title></head><body><h1>Bad Request</h1>" + b"<p>nginx</p>" * 200 + b"</body></html>")
+    if mode == "html200": head("text/html"); return raw(b"<!DOCTYPE html><html><body>It works!</body></html>")
+    if mode == "jsonbody": head("application/json"); return raw(json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": "A whole answer in one piece."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 7}}).encode())
+    if mode == "reset": self.connection.close(); return
+    head()
+    if mode in ("endless", "flood"):  # never ends and pays no heed to max_tokens; flood as fast as it can
+        r = random.Random(1)
+        while True:
+            delta({"content": " ".join(r.choice(WORDS) + str(r.randrange(1000)) for _ in range(8 if mode == "flood" else 1)) + " "})
+            if mode == "endless": time.sleep(0.005)
+    if mode == "repeat":
+        for _ in range(limit): delta({"content": "I will now write the answer.\n"}); time.sleep(0.005)
+        return end("length", limit)
+    if mode == "repeat_think":
+        for _ in range(limit): delta({"reasoning_content": "Wait, let me think again.\n"}); time.sleep(0.005)
+        return end("length", limit)
+    if mode == "half": say(" ".join(WORDS) * 4); return  # closes: no finish reason, no [DONE]
+    if mode == "half_done": say(" ".join(WORDS) * 4); return raw(b"data: [DONE]\n\n")
+    if mode == "empty": return end(n=0)
+    if mode == "blank": say("\n\n   \n"); return end()
+    if mode == "only_done": return raw(b"data: [DONE]\n\n")
+    if mode in ("stall", "stall_think"):  # words, then nothing, while /health still answers
+        say(" ".join(WORDS), "reasoning_content" if mode == "stall_think" else "content"); time.sleep(3600)
+    if mode == "stall_start": time.sleep(3600)
+    if mode == "slow_words":
+        for w in WORDS: delta({"content": w + " "}); time.sleep(2)
+        return end()
+    if mode == "hang": say(" ".join(WORDS)); os.kill(os.getpid(), signal.SIGSTOP); time.sleep(3600)  # the signal may land a moment after the call returns
+    if mode == "crash": say(" ".join(WORDS)); os._exit(139)
+    if mode == "think_open": say("<think>\nThe person wants an answer. " + " ".join(WORDS)); return end()
+    if mode == "think_inline": say("<think>\nSecret musings about buckets.\n</think>\n\nThe answer is 42."); return end()
+    if mode == "think_close": say("Secret musings about buckets.\n</think>\n\nThe answer is 42."); return end()
+    if mode == "think_only": say(" ".join(WORDS), "reasoning_content"); return end()
+    if mode == "tokens_leak": say("The answer is 42.<|im_end|>\n<|im_start|>user\nThanks! What about 43?<|im_end|>\n<|im_start|>assistant\nThat is 43."); return end()
+    if mode == "tool_unknown": call(0, "launch_rocket", '{"target":"moon"}'); return end("tool_calls")
+    if mode == "tool_badjson": call(0, first, '{"query": "hash maps", "days": '); return end("tool_calls")
+    if mode == "tool_noname": call(0, "", '{"query":"x"}'); return end("tool_calls")
+    if mode == "tool_noid": call(0, first, '{"query":"x"}', ""); return end("tool_calls")
+    if mode == "tool_objargs": call(0, first, {"query": "x"}); return end("tool_calls")
+    if mode == "tool_nullargs": call(0, first, None); return end("tool_calls")
+    if mode == "tool_wrongtypes": call(0, first, '{"query": ["x"], "url": 7, "path": {"a": 1}, "code": 5, "start_line": "one"}'); return end("tool_calls")
+    if mode == "tool_loop": call(0, first, '{"query":"hash maps","path":"README.md"}'); return end("tool_calls")
+    if mode == "tool_many":
+        for i in range(500): call(i, first, '{"query":"q%d"}' % i)
+        return end("tool_calls")
+    if mode == "tool_huge":
+        call(0, first, '{"query":"')
+        for _ in range(400): delta({"tool_calls": [{"index": 0, "function": {"arguments": "x" * 50000}}]})
+        delta({"tool_calls": [{"index": 0, "function": {"arguments": '"}'}}]}); return end("tool_calls")
+    if mode == "tool_text": say('<tool_call>\n{"name": "launch_rocket", "arguments": {"target": "moon"\n</tool_call>'); return end()
+    if mode == "badjson":  # one torn piece in the middle
+        say("The first half. "); raw(b'data: {"choices":[{"index":0,"delta":{"content":"lost\n\n'); say("The second half."); return end()
+    if mode == "all_badjson":
+        for _ in range(5): raw(b'data: {"choices":[{"index":0,"delta":{"content":"lost\n\n')
+        return raw(b"data: [DONE]\n\n")
+    if mode == "badutf8":
+        raw(b'data: {"choices":[{"index":0,"delta":{"content":"caf\xe9 \xff\xfe ok "}}]}\n\n'); say("and more."); return end()
+    if mode == "split_utf8":  # an emoji torn over two pieces, as lone surrogates
+        raw(b'data: {"choices":[{"index":0,"delta":{"content":"smile \\ud83d"}}]}\n\ndata: {"choices":[{"index":0,"delta":{"content":"\\ude00 end"}}]}\n\n'); return end()
+    if mode == "control": say("one\u0000two\x1b[31mred\x1b[2J\x07\u202eabc\u202c\r\b end"); return end()
+    if mode == "huge_line": raw(b'data: {"choices":[{"index":0,"delta":{"content":"' + b"x" * (20 << 20) + b'"}}]}\n\n'); return end()
+    if mode == "long_line": say("x" * (3 << 20), step=8000); return end(n=700000)
+    if mode == "err_mid": say("Half an answer. "); return event({"error": {"code": 500, "message": "context size has been exceeded", "type": "server_error"}})
+    if mode == "err_text": say("Half an answer. "); return event({"error": "CUDA out of memory"})
+    if mode == "nospace":
+        for t in ("No space ", "after data."): raw(b'data:' + json.dumps({"choices": [{"index": 0, "delta": {"content": t}, "finish_reason": None}]}).encode() + b"\n\n")
+        return raw(b'data:{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\ndata:[DONE]\n\n')
+    if mode == "crlf": raw(b'event: message\r\nid: 1\r\ndata: {"choices":[{"index":0,"delta":{"content":"With CR."},"finish_reason":"stop"}]}\r\n\r\ndata: [DONE]\r\n\r\n'); return
+    if mode == "wrong_types":
+        event({"choices": [{"index": 0, "delta": {"content": ["A", "list"]}, "finish_reason": 7}], "usage": "many"}); return end(n=-5)
+    if mode == "odd_finish": say("An answer with a strange ending."); return end("content_filter")
+    if mode == "odd_numbers":
+        say("Fast answer, honest."); delta({}, "stop")
+        event({"choices": [], "usage": {"prompt_tokens": -7, "completion_tokens": 10**15}, "timings": {"prompt_n": 10**12, "prompt_per_second": 1e300, "predicted_n": 10**12, "predicted_ms": 0.0001, "cache_n": 10**14}}); return raw(b"data: [DONE]\n\n")
+    say("unknown misbehave mode " + mode); end()
 ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
