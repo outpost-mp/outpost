@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +42,7 @@ type stashView struct {
 	Model       string    `json:"model,omitempty"`
 	Progress    int       `json:"progress,omitempty"` // percent, while indexing
 	Failed      int       `json:"failed,omitempty"`
+	OldCut      int       `json:"old_cut,omitempty"` // files cut by an older version: Re-index finds more in them
 	ChunkChars  int       `json:"chunk_chars"`
 	Overlap     int       `json:"overlap"`
 	Updated     time.Time `json:"updated"`
@@ -59,6 +59,9 @@ func (c *Controller) stashViewOf(s *Stash) stashView {
 		v.Bytes += r.Bytes
 		if r.Status == resFailed {
 			v.Failed++
+		}
+		if r.Status == resReady && r.Cut < stashCutNow {
+			v.OldCut++
 		}
 		if r.Status == resIndexing || r.Status == resQueued {
 			done += r.Done
@@ -436,12 +439,12 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 			hits = ix.search(q, use, kk)
 		}
 		for _, h := range hits {
-			h.Stash = s.ID
+			h.Stash, h.near = s.ID, nearFor(s.Model)
 			all = append(all, hitView{StashHit: h, ResName: s.resourceNameLocked(h.Res)})
 		}
 		s.mu.RUnlock()
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].Fused > all[j].Fused })
+	fuseAll(all)
 	if rr {
 		all, _ = c.rerankHits(ctx, q, all, k) // on any failure the search's own order stands
 	}

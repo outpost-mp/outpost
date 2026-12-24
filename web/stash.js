@@ -56,6 +56,12 @@ function shBanner(ready) {
   return `<div class="sh-banner"><span><b>No embedding model yet.</b> Searching Artifacts needs a small one (Nomic Embed Text, about 150 MB). It runs on a node's CPU and stays out of your chat model's way.</span><span class="spacer"></span><button class="small primary" data-sh="add-embed">Add Nomic Embed Text</button></div>`;
 }
 
+// Files that an older version cut into passages: they still work, and are found better once cut again.
+function shOldCut(s) {
+  if (!s.old_cut || s.status !== 'ready') return '';
+  return `<div class="sh-banner"><span><b>Search has improved since ${s.old_cut === s.resources ? 'these files were' : s.old_cut === 1 ? 'one of these files was' : s.old_cut + ' of these files were'} added.</b> Re-index to use headings, table columns and file names. Search keeps working meanwhile.</span><span class="spacer"></span><button class="small primary" data-sh="reindex" data-id="${esc(s.id)}">Re-index</button></div>`;
+}
+
 function shRenderList() {
   const d = shList;
   const rows = d.stashes.map((s) => {
@@ -109,7 +115,7 @@ function shRenderDetail() {
       ${s.status === 'needs_reindex' || s.failed ? '<button class="small primary" data-sh="reindex" data-id="' + esc(s.id) + '">Re-index</button>' : ''}
       <button class="small" data-sh="rename">Rename</button><button class="small danger" data-sh="delete">Delete</button></div>
     <p class="sh-lead">${esc(s.description ? s.description + '. ' : '')}${resLine}.</p>`);
-  setHTML('sh-d-banner', shBanner(shDetail.embed_ready));
+  setHTML('sh-d-banner', shBanner(shDetail.embed_ready) || shOldCut(s));
   const shown = shAll ? rs : rs.slice(0, 8);
   const rows = shown.map((r) => {
     let state;
@@ -207,7 +213,7 @@ async function shOpenPassage(stash, index) {
   try {
     const p = await api(`/api/stash/${encodeURIComponent(stash)}/passages/${index}`);
     $('sh-pass-title').textContent = p.resource;
-    $('sh-pass-sub').textContent = `${p.stash}${p.passage.p ? ' · page ' + p.passage.p : ''}`;
+    $('sh-pass-sub').textContent = `${p.stash}${p.passage.p ? ' · page ' + p.passage.p : ''}${p.passage.h ? ' · ' + p.passage.h : ''}`;
     const q = page === 'stash' && shHits ? shHits.q : '';
     $('sh-pass-body').innerHTML = (p.before ? `<span class="ctx">${esc(p.before)}</span>\n\n` : '') + `<b>${q ? shMark(p.passage.t, q) : esc(p.passage.t)}</b>` + (p.after ? `\n\n<span class="ctx">${esc(p.after)}</span>` : '');
     openModal('modal-passage');

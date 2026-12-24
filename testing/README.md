@@ -327,6 +327,10 @@ in the kernel or a graphics driver, or disk wear.
 
 `testing/grade_tasks.py` runs 32 realistic project tasks (`testing/task_grade/tasks/`) from request to download on the cluster's own models and grades each with hidden checks: tier `tasks`, row `project-task-grades`, or by hand. The set, what a grade means, how to add a task and how to try it with a real model on one machine: [task_grade/README.md](task_grade/README.md). `testing/task_grade/selftest.py` checks the set itself (also part of `testing/lab_unit_test.py`).
 
+`testing/grade_answers.py` grades answers from documents: 133 questions with known answers over a folder of 20 documents
+(`testing/kb_grade/`), with search faults and model faults counted apart. The search half runs in every `go test`
+(`TestStashGradeWords`); with real models, on a cluster or on one machine: [kb_grade/README.md](kb_grade/README.md).
+
 `testing/lab_assume.py` (run by hand, not in the Gitea workflow) compares planners on eight vague requests ("back up my
 photos"): once with the local planner (`auto`) and once with Claude if a key is saved. It never approves a plan, deletes its
 test tasks, and writes `lab-assume-report.html` (`OUTPOST_LAB_OUT`): planned at once or asked, the assumptions, time to a plan.

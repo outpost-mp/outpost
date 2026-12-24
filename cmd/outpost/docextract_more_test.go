@@ -234,3 +234,38 @@ func TestOdsText(t *testing.T) {
 		}
 	}
 }
+
+// A table in a Word file is read row by row, whatever paragraphs its cells hold; a table that lays out a page keeps its lines.
+func TestWordTablesAreRows(t *testing.T) {
+	cell := func(paras ...string) string {
+		s := "<w:tc>"
+		for _, p := range paras {
+			s += "<w:p><w:r><w:t>" + p + "</w:t></w:r></w:p>"
+		}
+		return s + "</w:tc>"
+	}
+	read := func(body string) string {
+		got, err := docxText(testZip(map[string]string{"word/document.xml": `<w:document xmlns:w="w"><w:body>` + body + `</w:body></w:document>`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read("<w:p><w:r><w:t>Who to call</w:t></w:r></w:p><w:tbl><w:tr>" + cell("Subject") + cell("Person") + cell("Extension") + "</w:tr><w:tr>" + cell("IT", "help desk") + cell("") + cell("300") + "</w:tr></w:tbl><w:p><w:r><w:t>End</w:t></w:r></w:p>")
+	if want := "Who to call\nSubject\tPerson\tExtension\nIT help desk\t\t300\nEnd\n"; got != want {
+		t.Errorf("%q", got)
+	}
+	inner := "<w:tbl><w:tr>" + cell("Net") + cell("10") + "</w:tr></w:tbl>"
+	got = read("<w:tbl><w:tr>" + cell("Dear all,", "thank you.") + "<w:tc>" + inner + "</w:tc></w:tr></w:tbl>")
+	if want := "Dear all,\nthank you.\nNet\t10\n"; got != want {
+		t.Errorf("a page laid out in a table: %q", got)
+	}
+	got = read("<w:tbl><w:tr>" + cell("one") + "<w:tc><w:p><w:r><w:t>cut off")
+	if got != "one\tcut off\n" {
+		t.Errorf("a file that ends in a table: %q", got)
+	}
+	deep := strings.Repeat("<w:tbl><w:tr><w:tc>", 30) + "<w:p><w:r><w:t>deep</w:t></w:r></w:p>" + strings.Repeat("</w:tc></w:tr></w:tbl>", 30) + cell("after")
+	if got = read(deep); !strings.Contains(got, "deep") || !strings.Contains(got, "after") {
+		t.Errorf("tables in tables: %q", got)
+	}
+}

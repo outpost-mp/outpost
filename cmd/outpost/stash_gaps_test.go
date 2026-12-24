@@ -560,17 +560,17 @@ func TestStashWordScores(t *testing.T) {
 	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
 	idf := func(df float64) float64 { return math.Log(1 + (3-df+0.5)/(df+0.5)) }
 	w := func(tf, dl float64) float64 { return tf * 2.2 / (tf + 1.2*(0.25+0.75*dl/(14.0/3))) }
-	sc, terms := ix.bm25("Pump, pump the valve? zebra")
+	sc, terms, _ := ix.bm25("Pump, pump the valve? zebra")
 	if len(sc) != 2 || !near(sc[0], idf(2)*w(2, 3)+idf(1)*w(1, 3)) || !near(sc[1], idf(2)*w(1, 8)) || terms[0] != 2 || terms[1] != 1 {
 		t.Errorf("scores %v, words %v", sc, terms)
 	}
 	h := ix.search("pump valve", nil, 5)
-	if len(h) != 2 || h[0].Index != 0 || h[0].Score != 1 || !near(h[1].Score, sc[1]/sc[0]) || !near(h[0].Fused, 1.0/61) || !near(h[1].Fused, 1.0/62) || h[0].Cos != 0 {
+	if len(h) != 2 || h[0].Index != 0 || h[0].Score != 1 || !near(h[1].Score, sc[1]/sc[0]) || h[0].Fused != 1 || !near(h[1].Fused, sc[1]/sc[0]) || h[0].Cos != 0 {
 		t.Errorf("words only: %+v", h)
 	}
 	ix.dim, ix.vecs = 2, []float32{0, 1, 0.5, 0.5, -1, 0}
 	h = ix.search("valve", []float32{1, 0}, 5)
-	if len(h) != 3 || h[0].Index != 0 || !near(h[0].Fused, 1.0/61+1.0/62) || h[1].Index != 1 || !near(h[1].Cos, 0.5) || !near(h[1].Score, 0.5) || h[2].Cos != 0 {
+	if len(h) != 3 || h[0].Index != 0 || !near(h[0].Fused, 0.5) || h[1].Index != 1 || !near(h[1].Cos, 0.5) || !near(h[1].Score, 0.5) || h[2].Cos != 0 {
 		t.Errorf("both: %+v", h)
 	}
 	if len(ix.search("valve", nil, 0)) != 0 || len((&stashIndex{}).search("valve", nil, 5)) != 0 || len(ix.search("valve", []float32{1}, 5)) != 1 {
@@ -600,7 +600,7 @@ func TestChunkTextEdges(t *testing.T) {
 		"pages stay apart":                   {"front\n[page 3]\none\n[page 4]\ntwo", 100, 10, []string{"1/0:front", "2/3:one", "3/4:two"}},
 		"a page that begins the text":        {"[page 1]\none", 100, 10, []string{"1/1:one"}},
 		"sentences are kept whole":           {"One two. Three four! Five.", 14, 0, []string{"1/0:One two.", "2/0:Three four!", "3/0:Five."}},
-		"lines of one paragraph":             {"first line\nsecond line\nthird", 23, 0, []string{"1/0:first line\n second line", "2/0:third"}},
+		"lines of one paragraph":             {"first line\nsecond line\nthird", 23, 0, []string{"1/0:first line\nsecond line", "2/0:third"}},
 		"words of a long sentence":           {"alpha beta gamma delta", 11, 0, []string{"1/0:alpha beta", "2/0:gamma delta"}},
 		"a word longer than a passage":       {"hi abcdefghij yo", 4, 0, []string{"1/0:hi", "2/0:abcd", "3/0:efgh", "4/0:ij", "5/0:yo"}},
 		"the end is repeated from a word on": {"alpha beta gamma delta", 12, 5, []string{"1/0:alpha beta", "2/0:beta … gamma delta"}},
@@ -650,11 +650,13 @@ func TestStashChatHelpers(t *testing.T) {
 		return
 	}
 	for want, h := range map[string][]ChatMessage{
-		"":                            nil,
-		"how long is it covered":      u("before", "how long is it covered"),
-		"the pump and the filter?":    u("the pump", "and the filter?"),
-		"and it?":                     u("and it?"),
-		"what does this document say": u("text of a file\n---\nUser question:\nwhat does this document say"),
+		"":                                       nil,
+		"before how long is it covered":          u("before", "how long is it covered"),
+		"how long is the pump covered":           u("before", "how long is the pump covered"),
+		"weight of the 400? What about the 600?": u("weight of the 400?", "What about the 600?"),
+		"the pump and the filter?":               u("the pump", "and the filter?"),
+		"and it?":                                u("and it?"),
+		"what does this document say":            u("text of a file\n---\nUser question:\nwhat does this document say"),
 	} {
 		if got := stashQuestion(h); got != want {
 			t.Errorf("searched for %q, want %q", got, want)
