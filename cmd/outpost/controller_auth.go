@@ -78,7 +78,9 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		h = r.RemoteAddr
 	}
-	return forwardedClient(h, r.Header.Get("X-Forwarded-For"))
+	// All of them: some proxies (HAProxy) add a line of their own instead of adding to the client's, and reading
+	// only the first line would take the client's word for its address.
+	return forwardedClient(h, strings.Join(r.Header.Values("X-Forwarded-For"), ","))
 }
 
 // sweepAuthLocked drops expired sessions and old failed-sign-in records; must hold c.mu. They are otherwise only
@@ -322,35 +324,82 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 	}
 }
 
+// loginTurn waits until a sign-in may have its password checked, and says so with ok; loginDone must follow. It is
+// refused only when wrong passwords have locked the name or the address. Sign-ins that are still being checked are no
+// failures, but each could become one, so together with the failures they may not pass the limit either: sign-ins sent
+// side by side cannot buy extra guesses, and the ones over it wait a moment. They used to count as failures, and 40
+// people signing in at once through one proxy were told "too many failed sign-ins".
+func (c *Controller) loginTurn(ctx context.Context, addr, nameKey string) (what string, until time.Time, ok bool) {
+	for {
+		woke := c.loginWake.wait()
+		c.mu.Lock()
+		now := time.Now()
+		if l, u := c.lockedLocked(addr, now); l {
+			c.mu.Unlock()
+			return "from this address", u, false
+		}
+		if l, u := c.lockedLocked(nameKey, now); l {
+			c.mu.Unlock()
+			return "for this name from this address", u, false
+		}
+		if len(c.loginFails[addr])+c.loginBusy[addr] < lockoutLimit(addr) && len(c.loginFails[nameKey])+c.loginBusy[nameKey] < lockoutLimit(nameKey) {
+			if c.loginBusy == nil {
+				c.loginBusy = map[string]int{}
+			}
+			c.loginBusy[addr]++
+			c.loginBusy[nameKey]++
+			c.mu.Unlock()
+			return "", time.Time{}, true
+		}
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", time.Time{}, false
+		case <-woke:
+		}
+	}
+}
+
+// loginDone ends a turn from loginTurn. A wrong password counts against the name and the address. A good one clears that
+// person's count; the address keeps its own, or one account could reset it between guesses at others.
+func (c *Controller) loginDone(addr, nameKey string, good bool) {
+	c.mu.Lock()
+	for _, k := range []string{addr, nameKey} {
+		if c.loginBusy[k]--; c.loginBusy[k] <= 0 {
+			delete(c.loginBusy, k)
+		}
+		if !good {
+			if c.loginFails == nil {
+				c.loginFails = map[string][]time.Time{}
+			}
+			c.loginFails[k] = append(c.loginFails[k], time.Now())
+		}
+	}
+	if good {
+		delete(c.loginFails, nameKey)
+	}
+	c.mu.Unlock()
+	c.loginWake.fire()
+}
+
 func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	addr := lockAddr(ip)
 	var req struct{ Name, Password string }
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	c.mu.Lock()
-	if c.loginFails == nil {
-		c.loginFails = map[string][]time.Time{}
-	}
-	now := time.Now()
 	nameKey := c.loginKeyLocked(addr, req.Name)
-	what := "for this name from this address"
-	locked, until := c.lockedLocked(nameKey, now)
-	if l, u := c.lockedLocked(addr, now); l {
-		locked, until, what = true, u, "from this address"
-	}
-	if !locked {
-		// Counted before the password is checked (and taken back on success), so sign-ins sent
-		// side by side cannot all pass the check before any of them is counted.
-		c.loginFails[nameKey] = append(c.loginFails[nameKey], now)
-		c.loginFails[addr] = append(c.loginFails[addr], now)
-	}
 	c.mu.Unlock()
-	if locked {
+	if what, until, ok := c.loginTurn(r.Context(), addr, nameKey); !ok {
+		if r.Context().Err() != nil {
+			return // the browser is gone
+		}
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(until).Seconds())+1))
 		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins " + what + "; try again in " + time.Until(until).Round(time.Minute).String()})
 		return
 	}
 	who := c.authenticate(req.Name, req.Password)
+	c.loginDone(addr, nameKey, who != nil)
 	if who == nil {
 		c.auditAs("", req.Name, ip, "login.fail", "")
 		time.Sleep(500 * time.Millisecond)
@@ -358,17 +407,10 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	// A good sign-in clears that person's count and takes back its own entry under the address. The
-	// rest of the address count stays: one account must not reset it between guesses at others.
-	delete(c.loginFails, nameKey)
-	for i, t := range c.loginFails[addr] {
-		if t.Equal(now) {
-			c.loginFails[addr] = append(c.loginFails[addr][:i:i], c.loginFails[addr][i+1:]...)
-			break
-		}
-	}
-	if len(c.loginFails[addr]) == 0 {
-		delete(c.loginFails, addr)
+	if u := c.userByIDLocked(who.ID); u == nil || u.Disabled || u.Pw != who.Pw { // changed since the check: that ended every session, and this one must not outlive it
+		c.mu.Unlock()
+		writeJSON(w, 401, map[string]string{"error": "this account was changed just now: sign in again"})
+		return
 	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()

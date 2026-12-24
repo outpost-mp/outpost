@@ -115,7 +115,7 @@ func TestFinishedComparisonsDoNotCount(t *testing.T) {
 	}
 	c.lastHB["m"] = &Heartbeat{LoadedModel: "x", InferenceRdy: true}
 	c.nodes["m"] = &NodeRec{ID: "m", Name: "m"}
-	c.conns["m"] = &nodeConn{}
+	c.conns["m"], c.conns["n"] = &nodeConn{}, &nodeConn{}
 	rec := httptest.NewRecorder()
 	c.handleCompareStart(rec, httptest.NewRequest("POST", "/", strings.NewReader(`{"prompt":"hi","nodes":["n","m"]}`)))
 	if strings.Contains(rec.Body.String(), "too many") {

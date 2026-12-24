@@ -47,6 +47,7 @@ type NodeRec struct {
 	YieldGPU    *bool         `json:"yield_gpu,omitempty"`     // unload the model while another program uses the GPU (gpu_yield.go); nil = on (yieldOn)
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
+	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
 	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).
 	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`
@@ -154,6 +155,8 @@ type Controller struct {
 	v1State       v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu            sync.Mutex
 	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
+	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
+	embedTurns    turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
 	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
 	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
@@ -200,6 +203,8 @@ type Controller struct {
 	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
 	shares      []*TaskShare // task_shares.json
 	loginFails  map[string][]time.Time
+	loginBusy   map[string]int // sign-ins whose password is being checked, by the same keys (loginTurn)
+	loginWake   wakeup
 	jobs        map[string]*JobRec
 	jobOrder    []string
 	releases    map[string]*Release

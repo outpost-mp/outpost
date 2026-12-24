@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"outpost/internal/toolscript"
@@ -133,11 +134,14 @@ func (c *Controller) runToolScript(ctx context.Context, sr *scriptRun, argsJSON 
 		return "Error: scripts have run for as long as one answer allows. Answer from what you have.", nil
 	}
 	// A few scripts at a time: each is a process that may hold a few hundred megabytes before it is ended.
-	select {
-	case scriptSlots <- struct{}{}:
-		defer func() { <-scriptSlots }()
-	case <-ctx.Done():
-		return "stopped", nil
+	// Two per person, because one can wait a long time for its person to allow something.
+	for _, slots := range []chan struct{}{scriptSlotsOf(lineUser(ctx)), scriptSlots} {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-ctx.Done():
+			return "stopped", nil
+		}
 	}
 	declined := ""
 	res := toolscript.RunChild(ctx, scriptChildArgv(), src, st, func(_ context.Context, name, args string) (string, bool) {
@@ -195,7 +199,15 @@ func (c *Controller) runToolScript(ctx context.Context, sr *scriptRun, argsJSON 
 }
 
 // scriptSlots is how many scripts run at once on the controller.
-var scriptSlots = make(chan struct{}, 2)
+var scriptSlots = make(chan struct{}, 8)
+
+var scriptUserSlots sync.Map // user id -> chan struct{}
+
+// scriptSlotsOf is how many of them one person has.
+func scriptSlotsOf(uid string) chan struct{} {
+	v, _ := scriptUserSlots.LoadOrStore(uid, make(chan struct{}, 2))
+	return v.(chan struct{})
+}
 
 // scriptReserves: name is one of Outpost's own tools. A script's short name for a connector's tool
 // (scriptAlias) never takes one the chat lacks, so a script that says load_model(...) cannot end up calling

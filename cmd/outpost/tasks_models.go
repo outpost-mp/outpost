@@ -316,7 +316,7 @@ func (c *Controller) restoreTaskModels(t *Task) {
 			if s.PrevLoad != nil {
 				ml = *s.PrevLoad
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), taskModelWait)
+			ctx, cancel := context.WithTimeout(asUser(context.Background(), t.Owner), taskModelWait)
 			err = c.loadWithPrefs(ctx, s.Node, ml, restoreFreeWait)
 			cancel()
 		}
@@ -363,15 +363,23 @@ var (
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
 	// Wait for calls running on the node (other tasks) to end; once the
 	// pipeline is set the node takes no new work until the load is done.
+	// It stands in line for that (fairline.go), or on a busy cluster the node would never be found free: nobody behind it
+	// starts a call there meanwhile, and it does not jump ahead of those who came first.
+	spot := c.line.join(lineUser(ctx))
+	defer c.leaveLine(spot)
+	c.line.want(spot, []string{id})
 	deadline := time.Now().Add(freeWait)
 	for {
+		woke := c.nodeWake.wait()
+		blocked := c.line.blocked(spot, id) // before c.mu: the line's lock is never taken under it
 		c.mu.Lock()
-		if c.reserved[id] == 0 || time.Now().After(deadline) || ctx.Err() != nil {
+		if c.reserved[id] == 0 && !blocked || time.Now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		c.mu.Unlock()
 		select {
 		case <-ctx.Done():
+		case <-woke:
 		case <-time.After(time.Second):
 		}
 	}
@@ -410,6 +418,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	n.LoadPrefs = &prefs
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.leaveLine(spot)
 	defer c.endPipeline(id, p)
 	err := c.loadPipeline(pctx, id, ml)
 	if err != nil && pctx.Err() == nil {

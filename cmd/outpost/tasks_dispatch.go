@@ -51,6 +51,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		err error
 	}
 	done := make(chan doneMsg, len(plan.Subtasks))
+	spot := c.line.join(t.Owner) // the task's place among everything that waits for a node (fairline.go)
+	defer c.leaveLine(spot)
 	running := 0
 	waitingLogged := false
 	readySince := map[string]time.Time{}
@@ -60,6 +62,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	bonMode := c.bestOfMode()
 	groups := map[string]*bonGroup{} // best-of-N groups of running subtasks
 	var groupsMu sync.Mutex
+	var gaveWay time.Time // when a spare copy last ended for another person
 	for {
 		if ctx.Err() != nil {
 			return
@@ -116,7 +119,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if t.NodeLabel != "" {
 				t.logf("warn", "Waiting for a node labelled %q with a loaded model.", t.NodeLabel)
 			} else {
-				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes tab.")
+				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes page.")
 			}
 			waitingLogged = true
 			c.wakeForWork(t.NodeLabel)
@@ -135,7 +138,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		everyone := c.scoreNodesLang(workers, lang)
 		scores := withoutTiny(everyone)
 		placed := 0
-		var held []func(node string) bool // for each subtask that left a free node alone to wait for a better one: would it take this one?
+		var waiting []func(node string) bool // for each subtask left without a node: would it take this one?
+		var held []func(node string) bool    // for each subtask that left a free node alone to wait for a better one: would it take this one?
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
 		for _, id := range ready {
@@ -155,14 +159,11 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				c.redoByPlanner(ctx, t, specs[id], state[id], func(err error) { done <- doneMsg{id, err} })
 				continue
 			}
-			free := c.freeScores(scores, "")
+			free := c.inTurn(spot, c.freeScores(scores, ""))
 			if prefer != "" && prefer != "strongest" { // the person chose the node
-				if i := slices.IndexFunc(everyone, func(n nodeScore) bool { return n.ID == prefer }); i >= 0 && !c.isReserved(prefer) {
+				if i := slices.IndexFunc(everyone, func(n nodeScore) bool { return n.ID == prefer }); i >= 0 && !c.isReserved(prefer) && !c.line.blocked(spot, prefer) {
 					free = everyone[i : i+1] // also when its model is tiny
 				}
-			}
-			if len(free) == 0 {
-				continue
 			}
 			since := time.Since(readySince[id])
 			diff := normDifficulty(specs[id].Difficulty)
@@ -178,12 +179,16 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			wouldTake := func(node string) bool {
 				one := roomy([]nodeScore{scoreOf(scores, node)})
 				if len(one) > 0 && prefer != "" && prefer != "strongest" {
-					return node == prefer
+					return node == prefer || since > preferWait && slices.ContainsFunc(scores, func(n nodeScore) bool { return n.ID == node }) // as preferredNode
 				}
 				return len(one) > 0 && chooseNodeSteered(diff, one, scores, since, prefer == "") != ""
 			}
+			if len(free) == 0 {
+				waiting = append(waiting, wouldTake)
+				continue
+			}
 			if free = roomy(free); len(free) == 0 {
-				held = append(held, wouldTake)
+				held, waiting = append(held, wouldTake), append(waiting, wouldTake)
 				if !weakLogged[id] && since > 15*time.Second {
 					weakLogged[id] = true
 					t.logf("info", "%s waits for a node with a bigger context: its files do not fit on the free ones.", id)
@@ -207,7 +212,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				weakLogged[id] = true
 				t.logf("info", "%s waits for a stronger model: the free ones are much smaller, and the bigger one is busy.", id)
 			}
-			if node == "" || !c.tryReserve(node) {
+			if node == "" || !c.takeSlot(spot, node) {
+				waiting = append(waiting, wouldTake)
 				continue // a hard subtask waiting for the strongest model, or the node was just taken
 			}
 			placed++
@@ -264,6 +270,15 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				done <- doneMsg{id, err}
 			}(id, node, grp)
 		}
+		// Stand in line for the nodes the others would take. Looked at again on every pass: how long a subtask has waited
+		// decides what it settles for.
+		var wants []string
+		for _, n := range everyone {
+			if slices.ContainsFunc(waiting, func(takes func(string) bool) bool { return takes(n.ID) }) {
+				wants = append(wants, n.ID)
+			}
+		}
+		c.line.want(spot, wants)
 		// Best-of-N: spare nodes nobody is waiting for take extra copies of a
 		// subtask that just started; if a ready subtask finds no free node,
 		// extra copies give theirs up.
@@ -271,6 +286,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		free := c.freeScores(scores, "")
 		if unplaced == 0 {
 			for i, grp := range newGroups {
+				free = slices.DeleteFunc(free, func(n nodeScore) bool { return c.line.wanted(spot, n.ID) }) // somebody else's call goes first
 				picked := pickExtraNodes(free)
 				var got []string
 				for _, n := range picked {
@@ -307,8 +323,21 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				need -= c.cancelExtras(t, g, ids[i], need, on)
 			}
 		}
-		if len(held) == 0 {
-			woke = nil // only a subtask waiting for one certain node has to be quick
+		// A spare copy is not worth another person's wait either. One gives way at a time, and has a moment to end.
+		spare := map[string]*bonGroup{}
+		if time.Since(gaveWay) > 2*time.Second {
+			groupsMu.Lock()
+			maps.Copy(spare, groups)
+			groupsMu.Unlock()
+		}
+		for id, g := range spare {
+			if c.cancelExtras(t, g, id, 1, func(node string) bool { return c.line.wantedByOthers(spot, node) }) > 0 {
+				gaveWay = time.Now()
+				break
+			}
+		}
+		if len(waiting) == 0 {
+			woke = nil // nothing waits for a node
 		}
 		select {
 		case <-ctx.Done():
@@ -344,6 +373,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				err := c.canSave("the task's files")
 				if err == nil {
 					t.logf("warn", "Subtask %s failed on workers (%v); asking the planner to write it.", m.id, m.err)
+					c.line.want(spot, nil) // or the planner's own call would wait behind this task's place for good
 					err = c.plannerWritesSubtask(ctx, t, specs[m.id])
 				} else {
 					t.logf("error", "Subtask %s failed: %v", m.id, err)
@@ -367,6 +397,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	c.leaveLine(spot) // what follows makes calls of its own
 	c.visualCheck(ctx, t)
 	if ctx.Err() != nil {
 		return
@@ -851,7 +882,9 @@ func repoSnapshot(repo string, budget int) string {
 
 // repoSnapshotFirst is repoSnapshot, but files whose names appear in hint (a
 // test output) come first, so they are the last to be left out of a small
-// prompt.
+// prompt. When not all files fit, a third of the budget is for the declarations
+// of the others, and what has no room even for those is counted, so the text
+// stays within budget for any number of files.
 func repoSnapshotFirst(repo string, budget int, hint string) string {
 	files := promptFiles(repo)
 	if hint != "" {
@@ -859,18 +892,46 @@ func repoSnapshotFirst(repo string, budget int, hint string) string {
 			return strings.Contains(hint, path.Base(files[i].Path)) && !strings.Contains(hint, path.Base(files[j].Path))
 		})
 	}
-	var b strings.Builder
+	const lastLine = 60 // room for the count at the end
+	whole, rest := budget, 0
+	var total int64
 	for _, f := range files {
+		total += f.Bytes + int64(len(f.Path)+len("<<<FILE >>>\n<<<END>>>\n"))
+	}
+	if total > int64(budget) {
+		whole = budget * 2 / 3
+		rest = budget - whole - lastLine
+	}
+	var b strings.Builder
+	left := 0
+	for _, f := range files {
+		size := int(f.Bytes) + len(f.Path) + len("<<<FILE >>>\n<<<END>>>\n")
+		if size > whole && rest <= 0 {
+			left++ // no room for any of it: not worth reading
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(f.Path)))
 		if err != nil {
 			continue
 		}
-		s := string(data)
-		if b.Len()+len(s) > budget {
-			fmt.Fprintf(&b, "<<<FILE %s>>>\n(omitted: too large for this prompt; declarations follow)\n%s<<<END>>>\n", f.Path, declsText(repo, f.Path))
+		if block := fmt.Sprintf("<<<FILE %s>>>\n%s<<<END>>>\n", f.Path, data); len(block) <= whole {
+			b.WriteString(block)
+			whole -= len(block)
 			continue
 		}
-		fmt.Fprintf(&b, "<<<FILE %s>>>\n%s<<<END>>>\n", f.Path, s)
+		block := fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt; declarations follow)\n%s<<<END>>>\n", f.Path, declsText(repo, f.Path))
+		if len(block) > rest {
+			block = fmt.Sprintf("<<<FILE %s>>>\n(omitted: too large for this prompt)\n<<<END>>>\n", f.Path)
+		}
+		if len(block) > rest {
+			left++
+			continue
+		}
+		b.WriteString(block)
+		rest -= len(block)
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "(%s not shown: no room)\n", countOf(left, "more file"))
 	}
 	return b.String()
 }

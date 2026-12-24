@@ -141,6 +141,7 @@ function setupCardHTML() {
 function chatPickRender() {
   $('chat-main').classList.toggle('chat-fresh', !chatCur && !chatProject); // a new plain chat: the message box sits mid-page under the model choice (style.css, .chat-fresh)
   if (chatCur) return;
+  chatJumpSync(); // the chat left behind may have been scrolled up
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
   const card = (c, extra) => `<button type="button" class="mcard ${c.id === sel ? 'sel' : ''}" data-model="${esc(c.id)}" aria-pressed="${c.id === sel}"><span class="tdot ${c.tone === 'on' ? 'work' : 'needs'}"></span><span class="mt">${esc(c.t)}</span><span class="mr">${c.id === sel ? '✓ selected' : esc(c.note)}</span><span class="ms">${esc(c.s)}${extra || ''}</span></button>`;
   // Research is a mode of the message box (Ask | Task | Research), as in a project, so it is not a card here.
@@ -481,7 +482,7 @@ function chatMsgsHTML() {
 // The jump-to-latest button shows while the conversation is scrolled well above its end.
 function chatJumpSync() {
   const box = $('chat-msgs'), b = $('chat-jump');
-  if (box && b) b.classList.toggle('hidden', box.scrollHeight - box.scrollTop - box.clientHeight < 240);
+  if (box && b) b.classList.toggle('hidden', !chatCur || !chatCur.messages.length || box.scrollHeight - box.scrollTop - box.clientHeight < 240);
 }
 // Screen readers hear when an answer starts and what it says once it is finished, instead of every redraw of the
 // conversation while it is written. A long answer is cut: the rest is in the conversation to read at leisure.
@@ -546,7 +547,7 @@ function chatPromptCard(p) {
   }
   if (p.state === 'allow') {
     const what = { vision: 'read images', coding: 'write code' }[p.need] || 'answer this';
-    return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Nodes → Details → Let chat switch models).</div>
+    return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Model control in the node\'s details).</div>
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then answering with the loaded model</div>
       <div class="btns"><button class="btn p" data-prompt="allow_node">Allow on ${where}, and answer</button><button class="btn" data-prompt="allow_all">Allow on every node</button><button class="btn" data-prompt="${p.loaded ? 'loaded' : 'cancel'}">${p.loaded ? 'Not now, use the loaded model' : 'Not now'}</button></div></div>`;
   }
@@ -628,6 +629,12 @@ function liveHTML(html) {
   const ph = -(Date.now() % 1400) + 'ms';
   document.querySelectorAll('#chat-live .sweep').forEach((b) => { b.style.animationDelay = ph; });
 }
+// What a chat waits for: a node answers one call at a time (or a few), and people take turns (fairline.go).
+function chatWaitText(ahead) {
+  if (!ahead) return 'for a free node · yours is next';
+  return `for a free node · ${ahead} ${ahead === 1 ? 'answer' : 'answers'} before yours, everyone takes turns`;
+}
+
 function chatRenderLive() {
   const el = $('chat-live');
   if (!el || !chatCur) return;
@@ -645,7 +652,7 @@ function chatRenderLive() {
     liveHTML(chatLiveOne('Finishing', '', null, chatLiveBody(c, reads, '')));
     return;
   }
-  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? chatLiveOne('Waiting', 'for a free node · task work goes first, up to 5 minutes', null, reads) : (chatCur.busy ? chatLiveOne(lastTxt || (reads ? 'Reading the project' : 'Working'), '', null, reads) : '')); return; }
+  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? chatLiveOne('Waiting', chatWaitText(chatCur.ahead || 0), null, reads) : (chatCur.busy ? chatLiveOne(lastTxt || (reads ? 'Reading the project' : 'Working'), '', null, reads) : '')); return; }
   const c = calls[0], now = Date.now();
   const rate = liveRate(Object.assign({}, c, { text: c.text }));
   const secs = (a, b) => Math.max(1, Math.round(((b || now) - a) / 1000));
@@ -1014,13 +1021,15 @@ function chatPlaceholder() {
 }
 chatPlaceholder();
 // Keep the page the size of what is really visible: Chrome on Android lets the keyboard cover the page,
-// which used to scroll the header away. Size the chat page to the visual viewport and keep the page at the top.
+// which used to scroll the header away, and Safari on an iPhone always does. Size the pages with a message box at the
+// bottom to the visual viewport and keep the page at the top.
 (function () {
   const vv = window.visualViewport;
   if (!vv) return;
   const fit = () => {
+    if (vv.scale > 1.01) return; // zoomed in with two fingers: what is visible is smaller, the page is not
     document.documentElement.style.setProperty('--vvh', vv.height + 'px');
-    if (page === 'chat' && chatPhone() && (vv.offsetTop || window.scrollY)) window.scrollTo(0, 0);
+    if (['chat', 'task', 'project'].includes(page) && chatPhone() && (vv.offsetTop || window.scrollY)) window.scrollTo(0, 0);
   };
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 })();

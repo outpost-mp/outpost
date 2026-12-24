@@ -307,7 +307,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 		}
 		execs = capable
 	}
-	node := execs[0]
+	node := c.leastBusy(execs)
 	t.setStatus("building")
 	t.logf("info", "Building on %s: %s", c.nodeLabel(node), build)
 	inputs, srcs, skipped := repoJobInputs(t.repoDir())

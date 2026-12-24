@@ -14,10 +14,10 @@ CPU node, unified memory on an Apple Silicon Mac):
 - **2 GB:** *Qwen3.5 0.8B* (chat, reads images), *Qwen2.5-Coder 0.5B* (code), *Nomic Embed* or *Qwen3 Embedding 0.6B* (embeddings). Context is kept to 4096 so they fit.
 - **4 GB:** *Qwen3.5 2B* (chat and small scripts; the suggested pick), *Qwen2.5-Coder 3B* (code; no longer suggested but still loadable).
 - **6 to 8 GB:** *Qwen3.5 4B*, *Gemma 4 E2B*, *Gemma 4 E4B*.
-- **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B*.
-- **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B*.
+- **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B* (no longer suggested).
+- **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B* (no longer suggested).
 - **16 GB GPU with RAM offload, or 24 to 32 GB:** *Qwen3-Coder 30B-A3B*, *Qwen3.6 35B-A3B*, *Gemma 4 26B-A4B*,
-  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*.
+  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*; from 32 GB also *Qwen4 35B-A3B* and *Nemotron Cascade-3 30B-A3B*.
 - **64 GB and more** (large-RAM CPU servers): *Qwen3-Coder-Next 80B-A3B*, *gpt-oss 120B* (80 GB),
   *Qwen3.5 122B-A10B* (96 GB).
 
@@ -45,7 +45,7 @@ The library table fits a desktop window: the row buttons stack, and a model held
 browser, and double-clicking an edge goes back to automatic widths. On a narrow window the table scrolls sideways and
 keeps its place when a download's progress updates or a **⋯** menu opens.
 
-**Download models from.** Settings → Models → *Advanced: where models are downloaded from* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
+**Download models from.** Settings → Models → Model copies on the controller → *Advanced: keep the controller's copy, download address* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
 
 **Pause and resume.** A controller download has **Pause** on its library row; the partial file stays and **Resume** continues from it, also after the controller restarts (a download that was running then comes back as *paused*). A model a node is downloading for a load shows **Pause** on that node's progress line; **Resume** there loads the model again and the node continues from its partial files. A node on an older version ignores Pause and finishes the download.
 
@@ -89,11 +89,14 @@ nodes that need attention), then one row per node, grouped into Needs attention,
 name with an update chip when a newer version is available, OS and version, the loaded model, CPU, RAM,
 VRAM and disk bars, speed, a fix button for the first problem (failed load, model error, paused, no Vulkan,
 low disk under 10 GB) and **Details**. Click a row (or **Details**) and a details panel opens on the
-right with the node's full card (every control: idle unload, benchmark, stored models, tools, exec and
-sandbox, Pause, Restart, Logs, Rename, Remove, Run) and its recent jobs, while the list stays in view: click
+right with its load, speed and history graphs, the model controls, **Quick settings** (Model control, Allow commands,
+Pause), what is changed from the defaults, storage use, **Restart**, **Logs**, **Run…**, **Remove**, and its recent jobs.
+**All settings…** at the bottom opens every setting of that node in one searchable window (Model, Power and hours,
+Commands, Storage, Engine, Identity). The list stays in view: click
 another row to switch, use the arrows in the panel header to step through the nodes, and close it with the
 cross, Esc, or a click on empty space. The panel floats over the page and the page underneath does not move; on a phone it fills the screen.
-(The card Grid view and the Detailed list view were removed; a browser that had one saved opens on the List.)
+Beside **List** in the page heading, **Settings** shows the same settings as a table, one row per node: click a value to
+change it, or select nodes and use **Set…** to change one setting on all of them. Bold values differ from the default.
 
 **Many nodes.** From 8 nodes on, the page switches to a compact layout: a **filter bar** (search by name,
 host, OS, GPU, loaded model or label; quick filters All, Online, Offline, Needs attention, Has GPU, No model
@@ -103,10 +106,10 @@ above the list says how many nodes can update. **Recent jobs** shows the latest 
 
 ### Pick best and Recommended
 
-**Pick best** (on every List row and the full card, next to **Load model…**) opens a short
+**Pick best** (on every row of the list and in the node's details, next to **Load model…** or **Change…**) opens a short
 list of the three best coding models for that node, best first, each with how it fits, the expected
 speed on CPU machines, the reason and how much would be downloaded. Choose one and press **Load this
-model** (the model loaded now is unloaded first), or **See all models…** for the full Load dialog. If
+model** (**Switch to this model** when one is loaded; that one is unloaded first), or **See all models…** for the full Load dialog. If
 nothing fits, it says why. It uses the same ranking as **Recommended**.
 
 **Pick best for all** (admins, in the Nodes header next to **Check cluster**) does the same for every node at
@@ -117,7 +120,7 @@ node takes that one, so the cluster holds different models (useful for peer revi
 Offline, paused, Manual, outside-hours and pooled nodes, and any node running a job or setting up a model, are
 left alone and listed under "left alone"; the check is repeated when you confirm, so nothing running is
 interrupted. Each change shows up in the Ready models log with **Undo**.
-The full card shows **Recommended**: the biggest coding model that should still run fast on that
+The node's details show **Recommended**: the biggest coding model that should still run fast on that
 node, with the reason and a one-click **Load**. How it is chosen:
 - A model that fits fully in GPU memory counts as fast.
 - A model split between GPU memory and system RAM gets a speed estimate from the share that stays
@@ -158,7 +161,7 @@ The estimates are conservative guesses until you compare them with real benchmar
 
 ### The Load model dialog
 
-**Load model…** on a node opens the full list. **Context size** is a slider (powers of two from 2K up to the
+**Load model…** on a node (**Change…** when a model is loaded) opens the full list. **Context size** is a slider (powers of two from 2K up to the
 model's trained context, or 128K when that is not known) with a box beside it for an exact number. Under it,
 the dialog shows the context cache that size needs and the total with the weights, and turns amber when that
 is more than the GPU memory, more than the node can hold, or past the trained context. The controller reads
@@ -174,7 +177,8 @@ and needs a newer llama.cpp that is not a Vulkan build (llama-server aborts with
 attention, which llama.cpp turns on by itself where it can (**Advanced → Flash attention** forces it on or off).
 
 **Experts in system RAM** appears for mixture-of-experts models (the controller reads the expert sizes from the
-model file): *All experts* passes `--cpu-moe` to llama.cpp, *First layers only* passes `--n-cpu-moe N`. The
+model file). *Automatic*, the default, works out by itself how many layers to move
+([how](cluster.md#automatic-settings-for-big-models-and-long-contexts)); *Off* moves none, *All experts* passes `--cpu-moe` to llama.cpp, and *First layers only* passes `--n-cpu-moe N`. The
 attention weights and the context cache stay on the GPU, so a model larger than the VRAM can run much faster than
 with a plain spill; the hint and **Largest that fits** count the experts against RAM instead of VRAM. If the extra
 arguments already contain `--cpu-moe` or `--n-cpu-moe`, those win. Needs a llama.cpp build new enough to know the
@@ -188,8 +192,8 @@ for speculative decoding: it guesses a few tokens ahead and the main model check
 faster for code on a GPU. A draft from a different family makes llama.cpp refuse to start, and the load fails
 with its message. Outpost does not measure the gain by itself: compare the tok/s in the node's details with and
 without it. The node's details list these options next to the speed. Outpost installs llama.cpp on the node (Vulkan for
-GPUs, CPU otherwise), gets the model onto the node, and starts it. Downloads resume if
-interrupted and are checked against Hugging Face's SHA-256. Progress shows on the card. The node
+GPUs, CUDA for NVIDIA cards on Windows, Metal on Macs, CPU otherwise), gets the model onto the node, and starts it. Downloads resume if
+interrupted and are checked against Hugging Face's SHA-256. Progress shows in the node's details. The node
 reloads the same model by itself after a reboot or update.
 
 ### Integrity re-check and node-to-node copies

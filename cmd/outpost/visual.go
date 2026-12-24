@@ -67,18 +67,7 @@ const noChromiumNote = "No node that runs commands has Chromium or Chrome, so no
 // chromiumNodeFor picks an exec node that reports Chromium or Chrome and may
 // run commands for t's owner (execNodesFor: plain users only get file-sandboxed nodes).
 func (c *Controller) chromiumNodeFor(t *Task) (string, ToolInfo, bool) {
-	for _, id := range c.execNodesFor(t) {
-		tools, known := c.nodeTools(id)
-		if !known {
-			continue
-		}
-		for _, tl := range tools {
-			if tl.Name == "chromium" {
-				return id, tl, true
-			}
-		}
-	}
-	return "", ToolInfo{}, false
+	return c.leastBusyWith(c.execNodesFor(t), "chromium")
 }
 
 // shotAllowHosts are the public hosts a photographed page may still load things from: the usual script,

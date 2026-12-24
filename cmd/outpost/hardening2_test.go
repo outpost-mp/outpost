@@ -132,3 +132,16 @@ func TestToolHelpers(t *testing.T) {
 		t.Fatal("pickGo must fail for a platform with no archive")
 	}
 }
+
+// HAProxy adds a header line of its own under the one the client sent.
+func TestTrustedProxyThatAddsALine(t *testing.T) {
+	defer setTrustedProxies("")
+	setTrustedProxies("192.0.2.5")
+	r := httptest.NewRequest("POST", "/api/login", nil)
+	r.RemoteAddr = "192.0.2.5:4444"
+	r.Header.Add("X-Forwarded-For", "10.9.9.9") // what the client claims
+	r.Header.Add("X-Forwarded-For", "203.0.113.9")
+	if got := clientIP(r); got != "203.0.113.9" {
+		t.Fatalf("the client chose its own address: %s", got)
+	}
+}

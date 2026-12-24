@@ -12,7 +12,7 @@ with the password it always had; nothing changes until you add someone.
 
 ## Adding someone
 
-**Users** (sidebar, admins only) → name, role → **Add user**. You get a one-time link (valid 24 hours). Send it to
+**Users** (account menu at the bottom of the sidebar, admins only) → name, role → **Add user**. You get a one-time link (valid 24 hours). Send it to
 them; opening it lets them choose their own password and signs them in. The same page has **New link** or **Reset
 password** (a fresh link; their old password stops working when it is used), **Disable** (signs them out everywhere,
 removes their API tokens; their data stays), and a **Recent activity** list (sign-ins, user and permission changes,
@@ -67,8 +67,17 @@ saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
 Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
 
+## When many people work at once
+A node answers one request at a time, or a few when its model was loaded with more parallel slots. When every node is busy, people **take turns**:
+the person whose last turn is longest ago goes first, however many requests somebody else has waiting. One person's own requests go in
+the order they were sent, and chats, tasks, API requests and model loads all stand in the same line. A chat that waits shows how many answers
+go before it. Pictures, and texts being read for search, take turns the same way; a search goes before documents that are still being indexed.
+Only requests that could use the same node are in each other's way, so a chat pinned to one node waits longer than one on Auto.
+
+Each person can have 20 comparisons and 2 scripts running at once.
+
 ## Where plain users' commands run
 Tasks, chat code runs, task screenshots and 3D renders started by a non-admin account only use exec nodes whose sandbox confines
 files (Linux with Landlock). Windows and macOS nodes have no file sandbox yet, so they only run admins' commands.
-An admin can allow everyone's commands on such a node with the **everyone's commands** box in its footer on the
-Nodes page. If no node qualifies, the task log says so and the tests are skipped.
+An admin can allow everyone's commands on such a node with **Everyone's commands** under
+**All settings…** in the node's details. If no node qualifies, the task log says so and the tests are skipped.
