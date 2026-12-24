@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,14 +115,20 @@ func TestLoginLockoutPerName(t *testing.T) {
 	if w := login(c, "10.0.0.12", "correct horse"); w.Code != 429 {
 		t.Fatalf("admin should be locked at this address: %d", w.Code)
 	}
-	// Names that are nobody's share one count, and what was typed is not kept.
+	// A name that is nobody's is counted like a real one, each by itself, so a lock never tells which names
+	// exist: ten wrong tries lock that name (other spellings too), and another made-up name and a real one
+	// both still get "wrong name or password". What was typed is not kept.
 	for i := 0; i < lockoutFails; i++ {
-		if w := loginAs(c, "10.0.0.13", "nobody"+strconv.Itoa(i), "nope"); w.Code != 401 {
+		if w := loginAs(c, "10.0.0.13", "nobody", "nope"); w.Code != 401 {
 			t.Fatalf("unknown %d: %d", i, w.Code)
 		}
 	}
-	if w := loginAs(c, "10.0.0.13", "someone-else", "nope"); w.Code != 429 {
-		t.Fatalf("unknown names should be locked at this address: %d", w.Code)
+	if w := loginAs(c, "10.0.0.13", " NoBody", "nope"); w.Code != 429 || !strings.Contains(w.Body.String(), "for this name") {
+		t.Fatalf("the unknown name should be locked at this address: %d %s", w.Code, w.Body)
+	}
+	made, real := loginAs(c, "10.0.0.13", "someone-else", "nope"), loginAs(c, "10.0.0.13", "Dana", "nope")
+	if made.Code != 401 || real.Code != 401 || made.Body.String() != real.Body.String() {
+		t.Fatalf("a made-up name and a real one must answer alike: %d %s / %d %s", made.Code, made.Body, real.Code, real.Body)
 	}
 	for k := range c.loginFails {
 		if strings.Contains(k, "nobody") {
@@ -143,7 +148,7 @@ func TestLoginLockoutPerName(t *testing.T) {
 	if w := loginAs(c, "10.0.0.11", "dana", "correct horse"); w.Code != 429 || !strings.Contains(w.Body.String(), "from this address") {
 		t.Fatalf("address should be locked: %d %s", w.Code, w.Body)
 	}
-	if fails, _ := c.lockoutStatus(); fails != 3*lockoutFails+lockoutAddrFails {
+	if fails, _ := c.lockoutStatus(); fails != 3*lockoutFails+2+lockoutAddrFails {
 		t.Fatalf("failures counted %d", fails)
 	}
 }

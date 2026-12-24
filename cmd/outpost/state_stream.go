@@ -62,7 +62,7 @@ func (c *Controller) stateParts(u *User) *stateParts {
 	p.lists["groups"], _ = json.Marshal(c.groupList(u.ID))
 	p.lists["chats"], _ = json.Marshal(c.chatSummaries(u.ID))
 	c.nt.mu.Lock()
-	p.notifyLast = c.nt.seq
+	p.notifyLast = c.nt.lastForLocked(u.ID)
 	c.nt.mu.Unlock()
 	return p
 }
@@ -250,6 +250,9 @@ func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(out, "event: state\ndata: %s\n\n", b)
 			flush()
 		case <-ping.C:
+			if !c.streamStillOK(r, "", "") { // signed out, token deleted or account switched off since it opened
+				return
+			}
 			fmt.Fprint(out, livePing) // not a comment: the page must see that the stream is alive
 			flush()
 		}

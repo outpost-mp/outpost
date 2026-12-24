@@ -488,8 +488,12 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		return out, !isErr
 	case "task_files":
 		id := argStr(a, "task_id")
-		if t := c.getTask(id); t == nil || !owns(ct.uid, t.Owner) {
+		t := c.getTask(id)
+		if t == nil || !owns(ct.uid, t.Owner) {
 			return "no such task", false
+		}
+		if c.taskProjectLost(t) {
+			return "this task's files belong to a project its owner can no longer open", false
 		}
 		if c.taskOutsideByID(id) {
 			ct.setTainted()

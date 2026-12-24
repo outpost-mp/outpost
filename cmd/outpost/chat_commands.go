@@ -85,6 +85,11 @@ func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
 	if cmd.Admin && !ct.admin {
 		return "Only an admin can use /" + name + "."
 	}
+	// A command that changes something runs only for the person whose chat it is: an admin who opened someone
+	// else's chat by its address would otherwise start work under that person's name.
+	if u := c.me(r); (name == "start" || name == "load" || name == "unload") && (u == nil || !owns(u.ID, ch.Owner)) {
+		return "/" + name + " works only in your own chat."
+	}
 	args := map[string]any{}
 	missing := func(what string) string { return "Usage: /" + name + " " + cmd.Args + "  (" + what + ")" }
 	switch name {

@@ -494,8 +494,10 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
-			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, test command, format check or Agent commands"})
+			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
+			// The planner decides whose money the owner's next tasks and chats spend.
+			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, test command, format check or Agent commands"})
 			return
 		}
 	}

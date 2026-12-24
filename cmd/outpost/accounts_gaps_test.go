@@ -274,7 +274,7 @@ func TestLockoutStatusNamesWhatIsLocked(t *testing.T) {
 		"192.0.2.10\x00" + adminID: many(lockoutFails - 1),
 	}
 	fails, locked := g.c.lockoutStatus()
-	want := []string{"Bea at 192.0.2.9", "everyone at 192.0.2.9", "setup and invite links at 192.0.2.9", "unknown names at 192.0.2.9", "unknown names at 192.0.2.9"}
+	want := []string{"Bea at 192.0.2.9", "everyone at 192.0.2.9", "setup and invite links at 192.0.2.9", "unknown names at 192.0.2.9"}
 	if !reflect.DeepEqual(locked, want) {
 		t.Errorf("locked %q\nwant %q", locked, want)
 	}
