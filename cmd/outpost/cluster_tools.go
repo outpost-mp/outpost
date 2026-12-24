@@ -758,7 +758,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		ct.note("Started loading " + pk.label + " on " + nodeName + " (you allowed it)")
 		return fmt.Sprintf("Started loading %s on %s. It takes a minute or two; cluster_status shows when it is ready.", pk.label, nodeName), true
 	}
-	// Adding to the library and removing files take a while: they run on their own, and a failure shows on the node's card.
+	// Adding to the library and removing files take a while: they run on their own, and a failure shows in the node's details.
 	u, body := ct.user, ct.loadBody(id, pk.name)
 	go func() {
 		bctx, cancel := context.WithTimeout(context.Background(), chatLoadTimeout)

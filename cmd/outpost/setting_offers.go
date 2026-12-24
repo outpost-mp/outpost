@@ -121,7 +121,7 @@ var settingOffers = []offerDef{
 		about:  "running code (Python, Go or a shell script) on a node in a sandbox to check or compute something, and to produce exact data (hex or binary files, checksums, hashes, encodings, conversions)",
 		why:    "Run code is off in this chat, so nothing could be run.",
 		label:  "Turn on Run code",
-		where:  "the Run code switch above the message box",
+		where:  "Run code in the ＋ menu",
 		chatOK: true,
 		off: func(c *Controller, s offerScope) bool {
 			if s.chat == nil {
