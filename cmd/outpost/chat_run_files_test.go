@@ -201,8 +201,10 @@ func TestRunAgainIsAsked(t *testing.T) {
 		runs   int
 		asked  int
 	}{
-		{"it runs after all", []*InferenceOutput{{Text: "The code printed NONET URLError again."}, {Text: "A"}, call, {Text: "Now it printed NET 200."}}, "Now it printed NET 200.", 1, 2},
-		{"the person only asked about it", []*InferenceOutput{{Text: "NONET URLError means the network is off."}, {Text: "B"}}, "NONET URLError means the network is off.", 0, 1},
+		{"it runs after all", []*InferenceOutput{{Text: "The code printed NONET URLError again."}, {Text: "A"}, {Text: "Now it printed NET 200."}}, "Now it printed NET 200.", 1, 1},
+		{"it runs with a change", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "B."}, call, {Text: "NET 200"}}, "NET 200", 1, 2},
+		{"it says B and calls nothing", []*InferenceOutput{{Text: "It printed NONET URLError."}, {Text: "B"}, {Text: "hm"}}, "It printed NONET URLError.", 0, 2},
+		{"the person only asked about it", []*InferenceOutput{{Text: "NONET URLError means the network is off."}, {Text: "C"}}, "NONET URLError means the network is off.", 0, 1},
 		{"an answer about something else", []*InferenceOutput{{Text: "Paris."}}, "Paris.", 0, 0},
 		{"it ran at once", []*InferenceOutput{call, {Text: "NONET URLError"}}, "NONET URLError", 1, 0},
 	} {
@@ -215,22 +217,25 @@ func TestRunAgainIsAsked(t *testing.T) {
 			if isAside(ctx) {
 				aside++
 				last := spec.Messages[len(spec.Messages)-1].Content
-				if aside == 1 && !strings.Contains(last, `"Run the same code again now."`) || aside == 2 && (!strings.Contains(last, "print('probe')") || !strings.Contains(last, "can use the internet now") || string(spec.Params.ToolChoice) != `"required"`) || !spec.Params.NoThink {
+				if aside == 1 && !strings.Contains(last, `"Run the same code again now."`) || !spec.Params.NoThink {
 					t.Errorf("%s: asked %q with %+v", c.what, last, spec.Params)
 				}
 			}
 			return infer(ctx, spec)
 		}, "qwen3-8b", chatHistoryDocs(prior, nil, nil), 8192, 1024, r)
+		if runs := r.done(); c.runs > 0 && len(runs) > 0 && runs[0].Code != "print('probe')" {
+			t.Errorf("%s: ran %q", c.what, runs[0].Code)
+		}
 		if err != nil || !ran || out.Text != c.answer || len(r.done()) != c.runs || aside != c.asked {
 			t.Errorf("%s: %+v, %d runs, asked %d times, %v", c.what, out, len(r.done()), aside, err)
 		}
 	}
 }
 
-func TestSaysA(t *testing.T) {
-	for s, want := range map[string]bool{"A": true, " A.": true, "**A**": true, "A: run it": true, "A\n": true, "B": false, "": false, "An answer": false, "A question": false, "Again": false, "a": false} {
-		if saysA(s) != want {
-			t.Errorf("saysA(%q) = %v", s, !want)
+func TestReplyLetter(t *testing.T) {
+	for s, want := range map[string]byte{"A": 'A', " B.": 'B', "**A**": 'A', "C: no run": 'C', "A\n": 'A', "D": 0, "": 0, "An answer": 0, "A question": 0, "Again": 0, "a": 0} {
+		if got := replyLetter(s); got != want {
+			t.Errorf("replyLetter(%q) = %q", s, got)
 		}
 	}
 }

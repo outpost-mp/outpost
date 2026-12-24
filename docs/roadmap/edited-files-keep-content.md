@@ -12,7 +12,7 @@ Two faults the live lab runs of 2026-12-23 found in chats that run code.
 
 **A later answer could not open the file an earlier one had made.** Found while reproducing the first fault: `out/` was empty again in each answer, so "now also add Water" could only start from the file first attached, without the rows added since. The newest version of each file from earlier answers is now in `out/` again (`loadMade`), and an edit is held to that version. When one loses something, the version before stays in `before/` for the next runs. A file that only lay there is not handed out again.
 
-**"Run the same code again" was answered from the old output** (2 of 4). When an answer ran nothing but repeats at least half the words an earlier run printed, the model is asked in a reply of one letter whether the person wanted a run. If so it is made to call a tool (`tool_choice` "required") with the earlier program at hand; if not, the first answer stands (`chat_run_again.go`). No list of words, so it works in any language.
+**"Run the same code again" was answered from the old output** (2 of 4). When an answer ran nothing but repeats at least half the words an earlier run printed, the model is asked in a reply of one letter whether the person wanted the same program again, a changed one, or no run. For the same one Outpost runs it, for a changed one the model writes it, and otherwise the first answer stands (`chat_run_again.go`). No list of words, so it works in any language.
 
 MEASURED
 
