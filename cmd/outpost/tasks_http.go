@@ -819,14 +819,20 @@ func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
+	c.deleteTaskNow(t)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// deleteTaskNow removes a task and all it kept. Deleting a project or an account (user_delete.go) ends here too.
+func (c *Controller) deleteTaskNow(t *Task) {
 	c.mu.Lock()
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
 	t.retire()
 	removeForGood(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
-	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title
+	c.forgetNotices(t.ID)  // and no notification names it any longer
 }
 
 const maxTaskTitle = 120

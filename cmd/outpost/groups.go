@@ -53,7 +53,11 @@ func (c *Controller) loadGroups() {
 // saveGroupsLocked writes the list; the caller holds groupMu.
 func (c *Controller) saveGroupsLocked() error {
 	b, _ := json.MarshalIndent(c.groups, "", "  ")
-	return writeFileAtomicBackup(c.groupsFile(), b, 0o600) // loadGroups goes back to the previous copy
+	err := writeFileAtomicBackup(c.groupsFile(), b, 0o600) // loadGroups goes back to the second copy when this one is damaged
+	if err == nil {
+		refreshCopy(c.groupsFile()) // a group that was deleted or renamed must not stay readable in the previous copy
+	}
+	return err
 }
 
 func (c *Controller) groupExists(uid, id string) bool {

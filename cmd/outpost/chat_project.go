@@ -246,6 +246,7 @@ func (c *Controller) removeChat(id string) bool {
 		ch.cancel()
 	}
 	ch.mu.Unlock()
+	c.dropCaptures(id) // the kept model calls of its answers hold the whole conversation (callcapture.go)
 	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	// The chat itself goes last: cut off before that, it is still listed and can be deleted again, while pictures and
 	// documents without a chat would stay on the disk with nothing to show them.

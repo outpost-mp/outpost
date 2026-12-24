@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -117,6 +118,13 @@ func (n *notifier) httpClient() *http.Client {
 		return n.client
 	}
 	return &http.Client{Timeout: 15 * time.Second}
+}
+
+// forgetNotices drops what the browser list still holds about a task that was deleted: its title is in each of them.
+func (c *Controller) forgetNotices(taskID string) {
+	c.nt.mu.Lock()
+	defer c.nt.mu.Unlock()
+	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.TaskID == taskID })
 }
 
 // notifyTask sends an event about a task. Safe to call with any lock held.

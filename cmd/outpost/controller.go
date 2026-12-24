@@ -552,6 +552,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/users", c.authAdmin(c.handleCreateUser))
 	mux.HandleFunc("POST /api/users/{id}", c.authAdmin(c.handleUpdateUser))
 	mux.HandleFunc("POST /api/users/{id}/invite", c.authAdmin(c.handleUserInvite))
+	mux.HandleFunc("GET /api/users/{id}/data", c.authAdmin(c.handleUserData))
+	mux.HandleFunc("DELETE /api/users/{id}", c.authAdmin(c.handleDeleteUser))
 	mux.HandleFunc("GET /api/audit", c.authAdmin(c.handleAudit))
 	mux.HandleFunc("GET /api/invite/{token}", c.handleInviteInfo)
 	mux.HandleFunc("POST /api/invite/{token}", c.handleInviteAccept)

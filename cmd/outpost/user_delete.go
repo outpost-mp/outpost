@@ -1,0 +1,324 @@
+package main
+
+import (
+	"net/http"
+	"slices"
+)
+
+// Deleting an account. Disabling one ends the person's access and keeps what they made; deleting removes the account
+// and everything it owns from the controller, the same way the person's own Delete buttons would have: chats, tasks,
+// projects (with everything in them, also what other people did there), Artifacts, memories, saved tasks, skills,
+// pictures, 3D models, sidebar groups, API tokens and sign-ins. What is not removed is written down in
+// docs/operations.md ("What deleting removes"): the audit log's lines, and backups made before.
+
+// userOwned is what an account owns, as the confirm dialog shows it and as deleteUserData works through it.
+type userOwned struct {
+	Chats     int `json:"chats"`
+	Tasks     int `json:"tasks"`
+	Projects  int `json:"projects"`
+	Shared    int `json:"shared_projects"` // of Projects: shared with at least one other person
+	Stashes   int `json:"artifacts"`
+	Memories  int `json:"memories"`
+	Templates int `json:"saved_tasks"`
+	Skills    int `json:"skills"`
+	SharedSk  int `json:"shared_skills"` // of Skills: shared with everyone
+	Pictures  int `json:"pictures"`
+	Models3D  int `json:"models_3d"`
+	Groups    int `json:"groups"`
+	Tokens    int `json:"tokens"`
+
+	chats, stashes, skills, gens, cads []string
+	tasks                              []*Task // their own tasks outside their own projects
+	projects                           []*Project
+	projTasks                          map[string][]*Task // every task in one of their projects, whoever made it
+}
+
+func (o *userOwned) empty() bool {
+	return o.Chats+o.Tasks+o.Projects+o.Stashes+o.Memories+o.Templates+o.Skills+o.Pictures+o.Models3D+o.Groups+o.Tokens == 0
+}
+
+// ownedBy lists what uid owns. Each store is read under its own lock, one at a time.
+func (c *Controller) ownedBy(uid string) *userOwned {
+	o := &userOwned{projTasks: map[string][]*Task{}}
+	c.mu.Lock()
+	mine := map[string]bool{}
+	for _, p := range c.projects {
+		if owns(uid, p.Owner) {
+			o.projects = append(o.projects, p)
+			mine[p.ID] = true
+		}
+	}
+	for _, t := range c.tasks {
+		switch {
+		case mine[t.ProjectID]:
+			o.projTasks[t.ProjectID] = append(o.projTasks[t.ProjectID], t)
+		case owns(uid, t.Owner):
+			o.tasks = append(o.tasks, t)
+		default:
+			continue
+		}
+		if owns(uid, t.Owner) {
+			o.Tasks++
+		}
+	}
+	for _, t := range c.templates {
+		if owns(uid, t.Owner) {
+			o.Templates++
+		}
+	}
+	for _, t := range c.apiTokens {
+		if owns(uid, t.Owner) {
+			o.Tokens++
+		}
+	}
+	c.mu.Unlock()
+	o.Projects = len(o.projects)
+	for _, p := range o.projects {
+		p.mu.Lock()
+		if len(p.Members) > 0 {
+			o.Shared++
+		}
+		p.mu.Unlock()
+	}
+	c.chatMu.Lock()
+	for id, ch := range c.chats {
+		if owns(uid, ch.Owner) || mine[ch.ProjectID] {
+			o.chats = append(o.chats, id)
+			if owns(uid, ch.Owner) {
+				o.Chats++
+			}
+		}
+	}
+	c.chatMu.Unlock()
+	all := c.stashAll()
+	c.stash.mu.Lock()
+	for id, s := range all {
+		if owns(uid, s.Owner) {
+			o.stashes = append(o.stashes, id)
+		}
+	}
+	c.stash.mu.Unlock()
+	o.Stashes = len(o.stashes)
+	for _, m := range c.mem().all() {
+		if owns(uid, m.Owner) {
+			o.Memories++
+		}
+	}
+	sk := c.skillDB()
+	sk.mu.Lock()
+	for _, s := range sk.list {
+		if !s.Builtin && owns(uid, s.Owner) {
+			o.skills = append(o.skills, s.ID)
+			if s.Shared {
+				o.SharedSk++
+			}
+		}
+	}
+	sk.mu.Unlock()
+	o.Skills = len(o.skills)
+	if c.gens != nil {
+		c.gens.mu.Lock()
+		for id, g := range c.gens.recs {
+			if owns(uid, g.Owner) {
+				o.gens = append(o.gens, id)
+			}
+		}
+		c.gens.mu.Unlock()
+	}
+	o.Pictures = len(o.gens)
+	if c.cad != nil {
+		c.cad.mu.Lock()
+		for id, g := range c.cad.recs {
+			if owns(uid, g.Owner) {
+				o.cads = append(o.cads, id)
+			}
+		}
+		c.cad.mu.Unlock()
+	}
+	o.Models3D = len(o.cads)
+	c.groupMu.Lock()
+	for _, g := range c.groups {
+		if owns(uid, g.Owner) {
+			o.Groups++
+		}
+	}
+	c.groupMu.Unlock()
+	return o
+}
+
+// working is true while one of the tasks that would be deleted is still running.
+func (o *userOwned) working() bool {
+	if slices.ContainsFunc(o.tasks, taskActive) {
+		return true
+	}
+	for _, ts := range o.projTasks {
+		if slices.ContainsFunc(ts, taskActive) {
+			return true
+		}
+	}
+	return false
+}
+
+// deleteUserData removes everything in o and what else is kept under uid. It reports the first save that failed;
+// what was already removed stays removed, and deleting again goes on from there.
+func (c *Controller) deleteUserData(uid string, o *userOwned) error {
+	var first error
+	note := func(err error) {
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	for _, p := range o.projects {
+		c.deleteProjectNow(p, o.projTasks[p.ID], false)
+	}
+	for _, t := range o.tasks {
+		c.deleteTaskNow(t)
+	}
+	for _, id := range o.chats {
+		c.removeChat(id)
+	}
+	for _, id := range o.stashes {
+		c.stashDelete(id)
+	}
+	for _, id := range o.skills {
+		if err := c.deleteSkill(uid, id); err != errSkillNotFound {
+			note(err)
+		}
+	}
+	for _, id := range o.gens {
+		c.deleteGen(id)
+	}
+	for _, id := range o.cads {
+		c.deleteCad(id)
+	}
+
+	m := c.mem()
+	m.mu.Lock()
+	if was := m.list; slices.ContainsFunc(was, func(x Memory) bool { return owns(uid, x.Owner) }) {
+		m.list = slices.DeleteFunc(slices.Clone(was), func(x Memory) bool { return owns(uid, x.Owner) })
+		if err := m.saveLocked(); err != nil {
+			m.list = was
+			note(err)
+		}
+	}
+	m.mu.Unlock()
+
+	c.groupMu.Lock()
+	if was := c.groups; slices.ContainsFunc(was, func(g Group) bool { return owns(uid, g.Owner) }) {
+		c.groups = slices.DeleteFunc(slices.Clone(was), func(g Group) bool { return owns(uid, g.Owner) })
+		if err := c.saveGroupsLocked(); err != nil {
+			c.groups = was
+			note(err)
+		}
+	}
+	c.groupMu.Unlock()
+
+	c.mu.Lock()
+	n := len(c.templates)
+	c.templates = slices.DeleteFunc(c.templates, func(t *Template) bool { return owns(uid, t.Owner) })
+	if len(c.templates) != n {
+		c.saveTemplatesLocked()
+	}
+	var shared []*Project // other people's projects this account was let into
+	for _, p := range c.projects {
+		shared = append(shared, p)
+	}
+	c.mu.Unlock()
+	for _, p := range shared {
+		p.mu.Lock()
+		i := slices.IndexFunc(p.Members, func(m ProjectMember) bool { return m.UserID == uid })
+		if i >= 0 {
+			p.Members = slices.Delete(slices.Clone(p.Members), i, i+1)
+		}
+		p.mu.Unlock()
+		if i >= 0 {
+			note(p.save())
+		}
+	}
+
+	c.nt.mu.Lock() // notifications still waiting for this person's browser
+	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.Owner == uid })
+	c.nt.mu.Unlock()
+	return first
+}
+
+func (c *Controller) handleUserData(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	u := c.userByIDLocked(r.PathValue("id"))
+	c.mu.Unlock()
+	if u == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("user")})
+		return
+	}
+	writeJSON(w, 200, c.ownedBy(u.ID))
+}
+
+// handleDeleteUser removes an account and all it owns. Never your own account and never the first admin (what was
+// saved before there were accounts belongs to it). The account is switched off and signed out first, so nothing new
+// is made while its data goes, and the account itself goes last: a controller that stops in the middle leaves a
+// disabled account that can be deleted again.
+func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	me := c.me(r)
+	c.mu.Lock()
+	u := c.userByIDLocked(id)
+	switch {
+	case u == nil:
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": gone("user")})
+		return
+	case me != nil && me.ID == u.ID:
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "you cannot delete your own account: another admin can"})
+		return
+	case u.ID == adminID:
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "the first admin account cannot be deleted: everything saved before there were accounts belongs to it. Disable it instead"})
+		return
+	}
+	name := u.Name
+	c.mu.Unlock()
+
+	if c.ownedBy(id).working() {
+		writeJSON(w, 409, map[string]string{"error": "a task of " + name + ", or in one of their projects, is still working: stop it first, then delete the account"})
+		return
+	}
+	c.mu.Lock()
+	if u = c.userByIDLocked(id); u == nil {
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": gone("user")})
+		return
+	}
+	u.Disabled, u.InviteHash = true, "" // no sign-in, no token, no invite link from here on
+	c.revokeUserLocked(id)
+	c.saveUsersLocked()
+	c.mu.Unlock()
+
+	// Twice or more: a request of theirs that was already under way can still have saved something.
+	var o *userOwned
+	for try := 0; try < 5; try++ {
+		if o = c.ownedBy(id); o.working() {
+			writeJSON(w, 409, map[string]string{"error": "a task of " + name + " started just now: the account is disabled, stop the task, then delete the account"})
+			return
+		}
+		if err := c.deleteUserData(id, o); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "not everything of " + name + " could be deleted, so the account stays, disabled: " + explainErr(err) + ". Delete it again when the disk is in order"})
+			return
+		}
+		if c.ownedBy(id).empty() {
+			break
+		}
+	}
+	if left := c.ownedBy(id); !left.empty() {
+		writeJSON(w, 500, map[string]any{"error": "something of " + name + " is still being written, so the account stays, disabled: delete it again in a moment", "left": left})
+		return
+	}
+
+	c.mu.Lock()
+	c.users = slices.DeleteFunc(c.users, func(x *User) bool { return x.ID == id })
+	c.revokeUserLocked(id)
+	c.saveUsersLocked()
+	c.mu.Unlock()
+	c.audit(r, "user.delete", name)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

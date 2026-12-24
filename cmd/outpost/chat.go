@@ -763,7 +763,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var msg ChatMsg
 		var found *stashFound
 		var pj *projectCtx
-		capCtx, kept := withCaptureIDs(ctx) // the calls an admin's call captures keep for this answer (callcapture.go)
+		capCtx, kept := withCaptureIDs(ctx, ch.ID) // the calls an admin's call captures keep for this answer (callcapture.go)
 		switch {
 		case cloud:
 			started()
