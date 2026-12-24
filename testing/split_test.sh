@@ -37,6 +37,7 @@ fi
 race=""
 if [ "${1:-}" = -race ]; then race=-race; shift; fi
 pkg=${1:?usage: sh testing/split_test.sh [-race] ./package}
+[ $# = 1 ] || { echo "usage: sh testing/split_test.sh [-race] ./package" >&2; exit 2; } # a -race at the end would be lost
 jobs=${SPLIT_JOBS:-}
 if [ -z "$jobs" ]; then
 	jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)

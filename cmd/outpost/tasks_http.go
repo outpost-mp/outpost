@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -128,7 +127,7 @@ func (c *Controller) taskSummaries(uid string) []taskSummary {
 		out = append(out, t.summaryLocked())
 		t.mu.Unlock()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	slices.SortFunc(out, func(a, b taskSummary) int { return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(a.ID, b.ID)) })
 	return out
 }
 
@@ -188,6 +187,15 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		owner = proj.Owner
 	}
 	owner = ownerID(owner)
+	// A zip is unpacked over the project's files as it is: chosen bytes at chosen paths, which is a change by
+	// hand ("Can edit"), not a task's work. Other attachments stay in the task's own folder.
+	if proj != nil && accessRank[c.projectAccess(owner, proj)] < accessRank[shareEdit] {
+		for _, f := range files {
+			if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
+				return nil, 403, errors.New(msgNeedZipEdit)
+			}
+		}
+	}
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
@@ -232,7 +240,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	}
 	// Permission first: an account without it is told so whether or not a key is saved.
 	if isCloudPlanner(req.Planner) && !c.userMayPay(owner) {
-		return nil, 403, errors.New("you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin")
+		return nil, 403, errors.New(msgNoPaid)
 	}
 	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
 		return nil, 409, err
@@ -462,7 +470,11 @@ func (c *Controller) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// The task was encoded under its lock; the extra fields are added to that
 	// object as it is, instead of decoding it into a copy and encoding it again.
-	extra, _ := json.Marshal(taskDetail{Files: listRepo(t.repoDir()), PlannerLabel: c.plannerLabel(planner, model, orModel),
+	var files []repoFile
+	if !c.taskProjectLost(t) { // the files are the project's, which the task's owner may no longer open
+		files = listRepo(t.repoDir())
+	}
+	extra, _ := json.Marshal(taskDetail{Files: files, PlannerLabel: c.plannerLabel(planner, model, orModel),
 		ClaudeKeySet: c.anthropicKey() != "", WorkersOnline: workers, ExecNodes: execs, Activity: c.activityFor(t), Estimate: est})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -690,6 +702,7 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		AutoModels bool    `json:"auto_models"` // pick models for each node (tasks_models.go)
 		KeepModels bool    `json:"keep_models"` // do not put the previous models back
 		ModelCapGB float64 `json:"model_cap_gb"`
+		Seen       string  `json:"seen"` // the message id of the plan on the person's screen
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
@@ -698,6 +711,10 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ModelCapGB < 0 || req.ModelCapGB > 1<<20 {
 		writeJSON(w, 400, map[string]string{"error": "the download cap must be 0 or more GB"})
+		return
+	}
+	if t.staleCard("plan", req.Seen) {
+		writeJSON(w, 409, map[string]string{"error": msgPlanChanged})
 		return
 	}
 	code, msg := c.approvePlan(t, approveOpts{CapUSD: req.CapUSD, AutoModels: req.AutoModels, KeepModels: req.KeepModels, ModelCapGB: req.ModelCapGB,
@@ -918,7 +935,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
 		// the task's owner (whose task spends). Checked before the planner itself, as there.
 		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
-			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			writeJSON(w, 403, map[string]string{"error": msgNoPaid})
 			return
 		}
 		if err := c.checkPlanner(req.Planner, orModel); err != nil {
@@ -1028,6 +1045,19 @@ func (t *Task) lastSaidByUserLocked() bool {
 }
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
+	t.mu.Lock()
+	owner := t.Owner
+	t.mu.Unlock()
+	if lost, off := c.taskProjectLost(t), c.accountOff(owner); lost || off { // every round starts here, also a queued or resumed one: see projectlost.go
+		why := "the task's owner no longer has access to its project"
+		if off {
+			why = "the task's owner's account is switched off"
+		}
+		t.setStatus("cancelled")
+		t.logf("warn", "Not started: %s.", why)
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Not started: " + why + "."})
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = asUser(withCacheScope(ctx, t.ID), t.Owner)
 	t.mu.Lock()
@@ -1045,6 +1075,11 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	done := make(chan struct{})
 	t.done = done
 	t.mu.Unlock()
+	// The right may have ended between the check above and now, after stopWorkOf looked at this task: check
+	// again now that stopWorkOf would find this run's cancel.
+	if c.taskProjectLost(t) || c.accountOff(owner) {
+		cancel()
+	}
 	go func() {
 		defer close(done)
 		defer func() {

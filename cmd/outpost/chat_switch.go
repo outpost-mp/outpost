@@ -872,7 +872,13 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "yes", "no", "always":
-		// An action card (cluster_tools.go): the answer must name the card it is for.
+		// An action card (cluster_tools.go) asks a person. A script with an API token must not click it away,
+		// as with a plan held for a click; saying no is always fine.
+		if action != "no" && c.viaTokenOnly(r) {
+			writeJSON(w, 403, map[string]string{"error": "this question is for a person: answer it in the web UI (an API token can only answer no)"})
+			return
+		}
+		// The answer must name the card it is for.
 		ch := c.getChat(r.PathValue("id"))
 		var cur *ChatPrompt
 		if ch != nil {
@@ -898,7 +904,9 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	select {
 	case ans <- action:
-	default:
+	default: // two tabs, or two devices: the first answer is the one that counts
+		writeJSON(w, 409, map[string]string{"error": "this question was already answered"})
+		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

@@ -257,6 +257,7 @@ func (nd *simNode) session(ctx context.Context) error {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
+		wait := time.Duration(nd.i*7919%1000) * heartbeatSeconds * time.Millisecond // real nodes do not report all in the same moment
 		for k := 0; ; k++ {
 			if send("node.heartbeat", perfHeartbeat(nd.i, k)) != nil {
 				return
@@ -264,8 +265,9 @@ func (nd *simNode) session(ctx context.Context) error {
 			select {
 			case <-sctx.Done():
 				return
-			case <-time.After(heartbeatSeconds * time.Second):
+			case <-time.After(wait):
 			}
+			wait = heartbeatSeconds * time.Second
 		}
 	}()
 	for {

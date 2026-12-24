@@ -22,6 +22,7 @@ package main
 // Schema version 1. The large codebase index lives under projects/<id>/ next to repo/.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,7 +316,10 @@ func (c *Controller) projectViews(uid string) []projectView {
 		p.mu.Unlock()
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	// By ID where names are equal: an order that changes by chance would send the whole list to every open page each second.
+	slices.SortFunc(out, func(a, b projectView) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
+	})
 	return out
 }
 
@@ -348,6 +351,7 @@ type projectReq struct {
 	TestMinutes   *int    `json:"test_minutes"`
 	NodeLabel     *string `json:"node_label"`
 	Instr         *string `json:"instructions"`
+	WasInstr      *string `json:"was_instructions"` // the text the person started from (writeTextChanged)
 	GitURL        string  `json:"git_url"`
 	GitBranch     *string `json:"git_branch"`
 	GitUser       *string `json:"git_user"`
@@ -485,6 +489,8 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
+	c.textMu.Lock() // two people saving at once: the second one is compared with what the first one saved
+	defer c.textMu.Unlock()
 	p.mu.Lock()
 	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
 	oldTest, oldFormat := p.TestCommand, p.FormatCommand
@@ -494,10 +500,16 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
 			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) ||
 			(req.TestCommand != nil && strings.TrimSpace(*req.TestCommand) != oldTest) ||
-			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, test command, format check or Agent commands"})
+			(req.FormatCommand != nil && strings.TrimSpace(*req.FormatCommand) != oldFormat) ||
+			// The planner decides whose money the owner's next tasks and chats spend.
+			(req.Planner != nil && strings.TrimSpace(*req.Planner) != oldPlanner) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, pin it, or change its git settings, planner, test command, format check or Agent commands"})
 			return
 		}
+	}
+	if req.Instr != nil && req.WasInstr != nil && *req.WasInstr != oldInstr && strings.TrimSpace(*req.Instr) != oldInstr {
+		writeTextChanged(w, "the project's instructions", oldInstr)
+		return
 	}
 	// Checked before anything is applied: a refused request must leave the
 	// project as it was (it used to keep the bad branch in memory, and the next

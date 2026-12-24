@@ -7,6 +7,7 @@ package main
 // interrupts task work; it waits up to chatWait for one.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -259,11 +259,11 @@ func (c *Controller) getChat(id string) *Chat {
 
 func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats", c.auth(c.handleListChats))
-	mux.HandleFunc("POST /api/chats", c.auth(c.handleNewChat))
+	mux.HandleFunc("POST /api/chats", c.auth(c.once(c.handleNewChat)))
 	mux.HandleFunc("POST /api/chats/archive-older", c.auth(c.handleArchiveOlder))
 	mux.HandleFunc("GET /api/chats/{id}", c.auth(c.handleGetChat))
 	mux.HandleFunc("DELETE /api/chats/{id}", c.auth(c.handleDeleteChat))
-	mux.HandleFunc("POST /api/chats/{id}/messages", c.auth(c.handleChatSend))
+	mux.HandleFunc("POST /api/chats/{id}/messages", c.auth(c.once(c.handleChatSend)))
 	mux.HandleFunc("POST /api/chats/{id}/stop", c.auth(c.handleChatStop))
 	mux.HandleFunc("GET /api/chats/{id}/image", c.auth(c.handleChatImage))
 	mux.HandleFunc("GET /api/chats/{id}/doc", c.auth(c.handleChatDoc))
@@ -275,7 +275,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/stash", c.auth(c.handleChatStash))
 	mux.HandleFunc("GET /api/chats/{id}/run-file", c.auth(c.handleChatRunFile))
 	mux.HandleFunc("GET /api/chats/{id}/events", c.authSession(c.handleChatEvents))
-	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.handleChatEdit))
+	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.once(c.handleChatEdit)))
 	mux.HandleFunc("POST /api/chats/warm", c.auth(c.handleChatWarm))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
 	mux.HandleFunc("POST /api/chats/{id}/command", c.auth(c.handleChatCommand))
@@ -283,7 +283,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	c.sshRoutes(mux)
 	c.apiRoutes(mux)
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
-	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
+	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.once(c.handleChatRegenerate)))
 	mux.HandleFunc("POST /api/chats/{id}/version", c.auth(c.handleChatVersion))
 	mux.HandleFunc("POST /api/chats/{id}/branch", c.auth(c.handleChatBranch))
 	mux.HandleFunc("POST /api/chats/{id}/instructions", c.auth(c.handleChatInstructions))
@@ -367,7 +367,9 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 		}
 		ch.mu.Unlock()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["updated"].(time.Time).After(out[j]["updated"].(time.Time)) })
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Or(b["updated"].(time.Time).Compare(a["updated"].(time.Time)), cmp.Compare(a["id"].(string), b["id"].(string)))
+	})
 	return out
 }
 
@@ -605,7 +607,8 @@ func (c *Controller) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
-	serveLive(w, r, fl, "chat_"+r.PathValue("id"))
+	id := r.PathValue("id")
+	serveLive(w, r, fl, "chat_"+id, func() bool { return c.streamStillOK(r, "chat", id) })
 }
 
 func chatTitle(text string) string {
@@ -661,6 +664,10 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 // and unlocks ch.mu. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	if c.accountOff(ch.Owner) { // a message queued before the account was switched off: nothing answers in its name
+		ch.mu.Unlock()
+		return
+	}
 	ch.stopAskLocked()
 	pref := ch.Node
 	timeout := lineLongest(chatWait) + chatTimeout
@@ -679,6 +686,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {
 		proj = c.getProject(ch.ProjectID)
+		if proj != nil && c.projectLost(ch.Owner, ch.ProjectID) {
+			proj = nil // the owner of this conversation lost the project: no instructions, files or searchable files of it
+		}
 	}
 	if pref == chatPlanner && proj == nil {
 		pref = "auto" // the project's planner is for project conversations only

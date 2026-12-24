@@ -39,6 +39,15 @@ type rolloutState struct {
 	tested map[string]string // system -> SHA-256 of the build its first node runs
 }
 
+// skippedLocked says whether a rollout ran without a first node for this system, so nothing vouches for that system's build.
+func (r *rolloutState) skippedLocked(system string) bool {
+	if r == nil {
+		return false
+	}
+	_, had := r.tested[system]
+	return !had
+}
+
 var errReplaced = errors.New("a newer release replaced the tested one")
 
 // untestedLocked says whether a rollout tested another build for rel's system than rel.
@@ -279,6 +288,7 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 	type result struct {
 		err    error
 		failed string // "back" or "check"
+		tried  bool   // "back": the node had restarted into the new version
 	}
 	results := make([]result, len(infos))
 	var wg sync.WaitGroup
@@ -288,14 +298,14 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 			defer wg.Done()
 			in, version := infos[i], versions[i]
 			began := time.Now()
-			if err := c.waitCanaryBack(in.id, version); err != nil {
-				results[i] = result{err, "back"}
+			if tried, err := c.waitCanaryBack(in.id, version); err != nil {
+				results[i] = result{err, "back", tried}
 				return
 			}
 			log.Printf("rollout: first node %s back on v%s after %s", in.name, version, time.Since(began).Round(time.Millisecond))
 			c.setRolloutChecking(in, version)
 			if err := c.checkCanary(in.id, in.hadModel, in.exec, time.Now()); err != nil {
-				results[i] = result{err, "check"}
+				results[i] = result{err: err, failed: "check"}
 			}
 		}(i)
 	}
@@ -306,6 +316,13 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 		switch r.failed {
 		case "back":
 			problems = append(problems, fmt.Sprintf("%s (%s) did not come back on v%s: %v.", in.name, in.platform, version, r.err))
+			if r.tried {
+				// It restarted into the version and is gone: held like a failed check, or every automatic check would
+				// send the same version to a first node again. A refusal before the restart says nothing about the build.
+				c.mu.Lock()
+				c.holdAfterRollbackLocked(version)
+				c.mu.Unlock()
+			}
 		case "check":
 			rolled := c.rollBackCanary(in.id, version)
 			problems = append(problems, fmt.Sprintf("%s (%s) failed its check on v%s: %v. %s", in.name, in.platform, version, r.err, rolled))
@@ -353,7 +370,9 @@ func (c *Controller) setRolloutChecking(in canaryInfo, version string) {
 }
 
 // waitCanaryBack waits for the node to reconnect on version.
-func (c *Controller) waitCanaryBack(id, version string) error {
+// tried says whether the node got as far as restarting into the new version: only then does its not coming back say
+// something about the build. A refusal before that (a job that came in, a download that broke off, no room) does not.
+func (c *Controller) waitCanaryBack(id, version string) (tried bool, err error) {
 	deadline := time.Now().Add(rolloutBackWait)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
@@ -367,19 +386,20 @@ func (c *Controller) waitCanaryBack(id, version string) error {
 		if u != nil && u.State == "failed" {
 			failed, failMsg = true, u.Error
 		}
+		tried = tried || u != nil && u.State == "restarting"
 		c.mu.Unlock()
 		if n == nil {
-			return errors.New("the node was removed")
+			return false, errors.New("the node was removed")
 		}
 		if online && ver == version {
-			return nil
+			return tried, nil
 		}
 		if failed {
-			return errors.New(firstNonEmpty(failMsg, "the update failed: see the node's details for the reason"))
+			return tried, errors.New(firstNonEmpty(failMsg, "the update failed: see the node's details for the reason"))
 		}
 		time.Sleep(rolloutPoll)
 	}
-	return fmt.Errorf("no answer after %s", rolloutBackWait)
+	return tried, fmt.Errorf("no answer after %s", rolloutBackWait)
 }
 
 // checkCanary runs the quick checks on the updated node. The model call (after its model is

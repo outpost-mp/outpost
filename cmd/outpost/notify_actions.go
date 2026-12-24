@@ -345,7 +345,8 @@ func (c *Controller) actOpen(w http.ResponseWriter, r *http.Request, take bool) 
 	t.mu.Lock()
 	ok := owns(adminID, t.Owner) && actBindLocked(t, l.kind) == l.bind
 	t.mu.Unlock()
-	if !ok { // the task moved on, the plan changed, or it is now held for a click
+	ok = ok && c.currentUser(adminID) != nil // the links are that account's: switched off, they do nothing
+	if !ok {                                 // the task moved on, the plan changed, or it is now held for a click
 		c.actDrop(token)
 		actGone(w)
 		return nil, nil
@@ -428,6 +429,8 @@ func (c *Controller) handleActDo(w http.ResponseWriter, r *http.Request) {
 	if l == nil {
 		return
 	}
+	t.actMu.Lock() // as taskAct: not beside somebody's click in the web UI
+	defer t.actMu.Unlock()
 	t.mu.Lock()
 	title := firstLine(t.Title, sharePageTitleLimit)
 	t.mu.Unlock()
