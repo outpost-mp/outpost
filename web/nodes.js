@@ -1143,10 +1143,23 @@ function showMoe(m) {
   if (!on) $('load-moe').value = '';
   $('load-moe-n-wrap').classList.toggle('hidden', !on || $('load-moe').value !== 'n');
 }
+// A lookup table over 4 GB is read from disk as it is needed, and what is left of it stays in system RAM with the
+// token embedding even when the model runs on a GPU (OnDiskBytes and RAMOnlyBytes in internal/gguf).
+function onDiskBytes(m) {
+  const s = m.shape || {}, l = s.lookup_bytes || 0, h = (nodeById(loadNodeId) || {}).hello || {};
+  if (l <= 4 * 1024 ** 3 || l >= m.bytes_total || !['gemma4', 'qwen4exp', 'deepseek41'].includes(s.arch)) return 0;
+  // With only integrated graphics llama.cpp cannot map the file, so the table is read into RAM.
+  return (h.integrated_gpus || []).length && !(h.gpus || []).some((g) => g.vendor !== 'apple') ? 0 : l;
+}
+function residentBytes(m) { return (m.bytes_total || 0) - onDiskBytes(m); }
+function ramOnlyBytes(m) {
+  const s = m.shape || {};
+  return (s.embed_bytes || 0) + (s.lookup_bytes || 0) - onDiskBytes(m);
+}
 // Weights plus the draft model plus a fixed allowance for buffers.
 function loadWeights(m) {
   const d = (models && models.models || []).find((x) => x.name === $('load-draft').value);
-  return m.bytes_total + (d ? d.bytes_total : 0) + (600 << 20);
+  return residentBytes(m) + (d ? d.bytes_total : 0) + (600 << 20);
 }
 // Draft models: ready library models under half the main model's size.
 let loadDraftPref = '';
@@ -1162,11 +1175,11 @@ function largestFit() {
   const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
   const n = nodeById(loadNodeId);
   if (!m || !n || !n.hello || !m.bytes_total) return 0;
-  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0, w = loadWeights(m) - moe;
+  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0, inRAM = vram ? ramOnlyBytes(m) : 0, w = loadWeights(m) - moe - inRAM;
   let room;
-  if (moe) room = moe <= ram * 0.75 ? vram * 0.9 : 0; // experts live in RAM; the rest and the cache must fit the GPU
+  if (moe) room = moe + inRAM <= ram * 0.75 ? vram * 0.9 : 0; // experts live in RAM; the rest and the cache must fit the GPU
   else if (vram && w < vram * 0.9) room = vram * 0.9;
-  else if (vram) room = (vram + ram) * 0.8;
+  else if (vram) room = (vram + ram) * 0.8 - inRAM;
   else room = ram * 0.75;
   const max = CTX_STOPS[CTX_STOPS.length - 1] || 131072;
   if (w + kvEstimate(m, 2048).kv > room) return 0;
@@ -1188,14 +1201,13 @@ function updateCtxHint() {
   const n = nodeById(loadNodeId), ctx = parseInt($('load-ctx').value, 10) || 0;
   if (!m || !n || !n.hello || !m.bytes_total || !ctx) { el.classList.add('hidden'); return; }
   const { kv, exact } = kvEstimate(m, ctx), need = loadWeights(m) + kv;
-  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0;
+  const { vram, ram } = loadMem(n), moe = vram ? moeBytes(m) : 0, onGPU = need - moe - ramOnlyBytes(m);
   let txt = `Context cache at ${ctx.toLocaleString()} tokens: about ${bytes(kv)}. Weights plus cache need roughly ${bytes(need)}.`, cls = 'hint';
   if (moe) {
-    const gpu = need - moe;
-    txt += ` With experts in system RAM: about ${bytes(gpu)} on the GPU and ${bytes(moe)} in RAM.`;
-    if (gpu > vram * 0.92) { txt += ' The GPU part still does not fit: lower the context size.'; cls = 'hint warn-text'; }
+    txt += ` With experts in system RAM: about ${bytes(onGPU)} on the GPU and ${bytes(need - onGPU)} in RAM.`;
+    if (onGPU > vram * 0.92) { txt += ' The GPU part still does not fit: lower the context size.'; cls = 'hint warn-text'; }
     else if (moe > ram * 0.75) { txt += ' The experts do not fit in this node\'s RAM.'; cls = 'hint warn-text'; }
-  } else if (vram && need > vram * 0.92) { txt += need > (vram + ram) * 0.9 ? ' More than this node can hold: lower the context size.' : ' More than the GPU memory, so part will run from system RAM (slower).'; cls = 'hint warn-text'; }
+  } else if (vram && onGPU > vram * 0.92) { txt += need > (vram + ram) * 0.9 ? ' More than this node can hold: lower the context size.' : ' More than the GPU memory, so part will run from system RAM (slower).'; cls = 'hint warn-text'; }
   else if (!vram && need > ram * 0.9) { txt += ' More than this node can hold: lower the context size.'; cls = 'hint warn-text'; }
   else if (!vram && need > ram * 0.75) { txt += ' Close to the RAM limit: lower the context size.'; cls = 'hint warn-text'; }
   const train = m.shape && m.shape.train_ctx;
@@ -1245,15 +1257,15 @@ function onLoadModelChange(ctx) {
   const fit = $('load-fit');
   if (!m || !n || !n.hello) { fit.classList.add('hidden'); return; }
   const { vram, ram, pool } = loadMem(n);
-  const size = m.bytes_total || 0;
+  const file = m.bytes_total || 0, size = residentBytes(m);
   showMoe(m);
-  const moe = vram ? moeBytes(m) : 0;
+  const moe = vram ? moeBytes(m) : 0, onGPU = size - moe - ramOnlyBytes(m);
   let msg = '', cls = 'note';
   if (moe) {
-    if (moe > ram * 0.75 || size - moe > vram * 0.9) { msg = `Even with experts in system RAM (${bytes(moe)}), the rest (${bytes(size - moe)}) or the experts do not fit in ${size - moe > vram * 0.9 ? 'VRAM' : 'RAM'}.`; cls = 'note bad'; }
-    else msg = `Attention and shared weights (${bytes(size - moe)}) stay in ${bytes(vram)} of VRAM; ${bytes(moe)} of experts go to system RAM. Slower than all-VRAM, usually much faster than a plain spill.`;
+    if (moe > ram * 0.75 || onGPU > vram * 0.9) { msg = `Even with experts in system RAM (${bytes(moe)}), the rest (${bytes(onGPU)}) or the experts do not fit in ${onGPU > vram * 0.9 ? 'VRAM' : 'RAM'}.`; cls = 'note bad'; }
+    else msg = `Attention and shared weights (${bytes(onGPU)}) stay in ${bytes(vram)} of VRAM; ${bytes(moe)} of experts go to system RAM. Slower than all-VRAM, usually much faster than a plain spill.`;
   } else if (size > ram + vram) { msg = `This model (${bytes(size)}) is larger than this node's RAM${vram ? ' plus VRAM' : ''} (${bytes(ram + vram)}). It will not load.`; cls = 'note bad'; }
-  else if (vram && size <= vram * 0.9) msg = `Fits in this node's ${bytes(vram)} of VRAM: fast.`;
+  else if (vram && onGPU <= vram * 0.9) msg = `Fits in this node's ${bytes(vram)} of VRAM: fast.`;
   else if (vram) msg = `Larger than this node's ${bytes(vram)} of VRAM; llama.cpp keeps the rest in system RAM. Slower, but works.`;
   else if (size > ram * 0.8) { msg = `Uses most of this node's ${bytes(ram)} of RAM; expect swapping.`; cls = 'note warn'; }
   else msg = `Runs on CPU with ${bytes(ram)} of RAM.`;
@@ -1261,8 +1273,8 @@ function onLoadModelChange(ctx) {
   const onNode = (n.hello.models || []).some((x) => x.name === m.name);
   const free = n.hello.models_free_bytes || 0;
   if (!onNode) {
-    msg += isDirect(m) ? ` The node downloads ${bytes(size)} from Hugging Face first (it needs internet access).` : ` The controller copies ${bytes(size)} to the node first.`;
-    if (free && size > free) { msg += ` The node has only ${bytes(free)} free, so this will fail.`; cls = 'note bad'; }
+    msg += isDirect(m) ? ` The node downloads ${bytes(file)} from Hugging Face first (it needs internet access).` : ` The controller copies ${bytes(file)} to the node first.`;
+    if (free && file > free) { msg += ` The node has only ${bytes(free)} free, so this will fail.`; cls = 'note bad'; }
   } else msg += ' Already on this node.';
   fit.className = cls; fit.textContent = msg;
 }

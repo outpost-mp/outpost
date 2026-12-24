@@ -36,7 +36,7 @@ func newSwapRig(t *testing.T) *swapRig {
 	r.servicePath = func() (string, error) { return r.service, nil }
 	r.setServicePath = func(p string) error { r.service = p; return nil }
 	r.prepare = func(string) error { return nil }
-	r.rename, r.link = os.Rename, os.Link
+	r.rename = os.Rename
 	for p, s := range map[string]string{r.exe: oldProgram, r.self: newProgram} {
 		if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
 			t.Fatal(err)
@@ -125,9 +125,8 @@ func TestLauncherSwapFailures(t *testing.T) {
 		},
 		"outpost.exe cannot be renamed": func(r *swapRig) { r.rename = func(string, string) error { return boom } },
 		"nothing can be put at outpost.exe": func(r *swapRig) {
-			r.link = func(string, string) error { return boom }
 			n := 0
-			r.prepare = func(string) error { // the first is outpost.new.exe, the second the copy made without a link
+			r.prepare = func(string) error { // the first is outpost.new.exe, the second its copy
 				if n++; n > 1 {
 					return boom
 				}
@@ -144,7 +143,7 @@ func TestLauncherSwapFailures(t *testing.T) {
 		// Next connection, with nothing in the way any more.
 		r.prepare = func(string) error { return nil }
 		r.setServicePath = func(p string) error { r.service = p; return nil }
-		r.rename, r.link = os.Rename, os.Link
+		r.rename = os.Rename
 		for range 2 {
 			if _, err := r.run(); err != nil {
 				t.Errorf("%s, next time: %v", name, err)
@@ -163,17 +162,6 @@ func TestLauncherSwapLeavesOthersAlone(t *testing.T) {
 	if b, _ := os.ReadFile(r.exe); string(b) != oldProgram {
 		t.Errorf("outpost.exe was touched: %q", b)
 	}
-}
-
-func TestLauncherSwapWithoutLinks(t *testing.T) {
-	r := newSwapRig(t)
-	r.link = func(string, string) error { return errors.New("no links here") }
-	for range 2 {
-		if _, err := r.run(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.finished(t, "copied instead of linked")
 }
 
 // A cut-off swap left outpost.new.exe, the service runs from it, and Windows will not let go of it.
@@ -219,5 +207,40 @@ func TestHeldNameWhenTheOldOneStays(t *testing.T) {
 	}
 	if got := heldName(agent, filepath.Join(agent, "outpost-3.0.0.exe")); got != filepath.Join(heldDir(agent), "outpost-3.0.0.exe") {
 		t.Errorf("got %s", got)
+	}
+}
+
+// Cut off without an outpost.exe, and the node was updated before it could go on: the new version finishes with a
+// copy of itself (prepareLauncher accepts no other version).
+func TestLauncherSwapGoesOnAsAnotherVersion(t *testing.T) {
+	r := newSwapRig(t)
+	func() {
+		defer func() { recover() }()
+		r.done = func(step int) {
+			if step == 3 {
+				panic("killed")
+			}
+		}
+		r.run()
+	}()
+	r.done = nil
+	r.bootable(t, "after the kill")
+	const next = newProgram + " next version"
+	if err := os.WriteFile(r.self, []byte(next), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.prepare = func(p string) error {
+		if b, _ := os.ReadFile(p); string(b) != next {
+			return fmt.Errorf("another version: %s", b)
+		}
+		return nil
+	}
+	for range 2 {
+		if _, err := r.run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(r.exe); r.service != r.exe || string(b) != next {
+		t.Errorf("service %s, outpost.exe %q", r.service, b)
 	}
 }

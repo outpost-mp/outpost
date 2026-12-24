@@ -211,10 +211,12 @@ def run(lab, st):
 
 
 def _cmp(a, b):
+    """Orders versions as Outpost does: 1.5.16-dev.436 < 1.5.16-dev.443 < 1.5.16."""
     def parts(v):
         out = []
         for p in v.lstrip("v").split("-")[0].split("."):
             out.append(int(p) if p.isdigit() else 0)
-        return out + [0] * (4 - len(out))
+        build = v.partition("-")[2].rpartition(".")[2]
+        return out + [0] * (4 - len(out)) + [int(build) if build.isdigit() else float("inf")]
     pa, pb = parts(a), parts(b)
     return (pa > pb) - (pa < pb)

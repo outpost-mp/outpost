@@ -349,7 +349,7 @@ func TestLongChineseQueryIsQuick(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Errorf("took %v", d)
 	}
-	if _, terms := ix.bm25("一"); len(terms) == 0 && len(ix.holding("一")) == 0 {
+	if _, terms, _ := ix.bm25("一"); len(terms) == 0 && len(ix.holding("一")) == 0 {
 		t.Error("one character is not found")
 	}
 }

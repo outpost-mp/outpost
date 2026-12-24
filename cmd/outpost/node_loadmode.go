@@ -73,6 +73,7 @@ func loadNoneWanted(ml ModelLoad, shape *gguf.Shape, avail int64) bool {
 	if cpu <= 0 {
 		return false
 	}
+	cpu += shape.EmbedBytes + shape.LookupBytes           // read into RAM too where llama.cpp cannot map a lookup table
 	if slices.Contains(ml.ExtraArgs, "--no-kv-offload") { // the context cache stays in RAM too (applyKVFit)
 		ctx := ml.Ctx
 		if ctx <= 0 {
