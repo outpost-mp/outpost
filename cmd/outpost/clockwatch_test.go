@@ -552,7 +552,7 @@ func wallAhead(d time.Duration) time.Time {
 func TestTidyFutureDatesWithoutARestart(t *testing.T) {
 	c := testController(t)
 	far := wallAhead(3 * 365 * 24 * time.Hour)
-	if far.Round(0).Sub(time.Now().Round(0)) < 1000*24*time.Hour || far.Sub(time.Now()) > time.Hour {
+	if far.Round(0).Sub(time.Now().Round(0)) < 1000*24*time.Hour || time.Until(far) > time.Hour {
 		t.Skip("time.Time is laid out differently in this version of Go")
 	}
 	end := far
