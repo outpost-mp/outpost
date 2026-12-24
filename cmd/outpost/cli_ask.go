@@ -143,6 +143,7 @@ func readAskStream(r io.Reader, out, errOut io.Writer, think bool) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	wrote, thought, done := false, false, false
+	said, silent := false, false // some text that is not blank; some thinking, shown or not
 	var last byte
 	for sc.Scan() {
 		line := sc.Text()
@@ -170,20 +171,24 @@ func readAskStream(r io.Reader, out, errOut io.Writer, think bool) error {
 			continue
 		}
 		if ev.Error != nil {
-			return errors.New(ev.Error.Message)
+			return errors.New(plainText(withoutErrCode(ev.Error.Message)))
 		}
 		for _, ch := range ev.Choices {
 			if think && ch.Delta.ReasoningContent != "" {
-				fmt.Fprint(errOut, ch.Delta.ReasoningContent)
+				fmt.Fprint(errOut, plainText(ch.Delta.ReasoningContent))
 				thought = true
 			}
-			if ch.Delta.Content != "" {
+			if ch.Delta.ReasoningContent != "" {
+				silent = true
+			}
+			if text := plainText(ch.Delta.Content); text != "" {
 				if thought && !wrote {
 					fmt.Fprintln(errOut)
 				}
-				fmt.Fprint(out, ch.Delta.Content)
-				last = ch.Delta.Content[len(ch.Delta.Content)-1]
+				fmt.Fprint(out, text)
+				last = text[len(text)-1]
 				wrote = true
+				said = said || strings.TrimSpace(text) != ""
 			}
 			if ch.FinishReason != "" {
 				done = true
@@ -198,6 +203,13 @@ func readAskStream(r io.Reader, out, errOut io.Writer, think bool) error {
 	}
 	if !done {
 		return errors.New("the answer stopped before it finished: ask again, and check the node on the Nodes page if it keeps happening")
+	}
+	switch {
+	case said:
+	case silent:
+		return errors.New("the model thought about it but never wrote an answer: ask again, or pick another model with --model")
+	default:
+		return errors.New("the model sent an empty answer: ask again, or pick another model with --model")
 	}
 	return nil
 }
