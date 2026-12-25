@@ -44,6 +44,35 @@ func TestOlderLlamaLoadGivesWayToANewerVLLMLoad(t *testing.T) {
 	}
 }
 
+// A vLLM load that comes to nothing, and the removal of vLLM, leave a llama.cpp load alone that came before them.
+func TestFailedVLLMLoadLeavesAnOlderLlamaLoadAlone(t *testing.T) {
+	n := vllmNode(t)
+	for what, f := range map[string]func(){
+		"a vLLM load that is refused": func() { vload(n, ModelLoad{Name: "not-here", Engine: engineVLLM}) },
+		"vLLM is removed":             n.vllm.remove,
+	} {
+		older := n.llama.beginLoad("m")
+		f()
+		if _, err := n.takeGPU(gpuChat, older); err != nil {
+			t.Errorf("%s: the older llama.cpp load heard %v", what, err)
+		}
+	}
+}
+
+// A server that the owner attached while a load was checking its files has the card: the load must not start beside it.
+func TestLoadStopsWhenAServerWasAttachedMeanwhile(t *testing.T) {
+	n := vllmNode(t)
+	n.ext.mu.Lock()
+	n.ext.cfg = &engineConfig{URL: "http://127.0.0.1:1", Label: "x"}
+	n.ext.mu.Unlock()
+	if _, err := n.takeGPU(gpuChat, n.llama.beginLoad("m")); !errors.Is(err, errAttached) {
+		t.Errorf("a llama.cpp load: %v", err)
+	}
+	if err := n.takeGPUForVLLM(n.beginBoth()); !errors.Is(err, errAttached) {
+		t.Errorf("a vLLM load: %v", err)
+	}
+}
+
 // An unload ends a llama.cpp load that came before it also when a vLLM model is what runs.
 func TestUnloadOfAVLLMModelEndsAnOlderLlamaLoad(t *testing.T) {
 	n := gpuNode(t)

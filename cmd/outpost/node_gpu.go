@@ -43,6 +43,7 @@ const (
 var (
 	errAnswering    = errors.New("the model is answering a request: try again when the node is idle")
 	errTuning       = errors.New("this node is being tuned; try again in a few minutes")
+	errAttached     = errors.New(engineAttachedMsg)
 	errLoadReplaced = errors.New(opReplaced)
 	errVLLMHolds    = errors.New("this node is serving a vLLM model, which holds its graphics card; unload it to make pictures here")
 )
@@ -126,6 +127,9 @@ func (n *Node) takeGPUForVLLM(ticket int) error {
 func (n *Node) mayLoad(ticket int) error {
 	if n.llama.actedSince(ticket) {
 		return errLoadReplaced
+	}
+	if n.ext.attached() {
+		return errAttached
 	}
 	if n.tuning() {
 		return errTuning

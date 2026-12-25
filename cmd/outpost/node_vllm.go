@@ -129,6 +129,7 @@ type vllmMgr struct {
 
 	mu         sync.Mutex
 	seq        int                // the newest ticket of a request for this manager (begin; node_gpu.go)
+	wants      int                // the newest ticket of a load or an unload, unless that load came to nothing (beginBoth)
 	loadSeq    int                // the request number of the load that started the current process
 	cancelLoad context.CancelFunc // ends the wait of the load in progress
 	srv        *child             // the running vllm serve; nil when there is none
@@ -603,18 +604,31 @@ func (v *vllmMgr) begin() int {
 		return 0
 	}
 	t := nextTicket()
-	v.arrived(t)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.arrivedLocked(t)
 	return t
 }
 
-// arrived puts a ticket down as the newest request, unless one with a newer ticket was quicker.
+// arrived puts the ticket of a load or an unload down as the newest, unless one with a newer ticket was quicker.
 func (v *vllmMgr) arrived(ticket int) {
 	if v == nil {
 		return
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.wants = max(v.wants, ticket)
 	v.arrivedLocked(ticket)
+}
+
+// cameToNothing is said at the end of a load: one that was refused or failed is no reason for an older llama.cpp load
+// to give way (makeWay). What a load that got as far as the card did to that one, llama-server's manager knows.
+func (v *vllmMgr) cameToNothing(ticket int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.wants == ticket && v.loadSeq != ticket {
+		v.wants = 0
+	}
 }
 
 func (v *vllmMgr) arrivedLocked(ticket int) {
@@ -667,7 +681,7 @@ func (v *vllmMgr) stopIf(ticket int) bool {
 var vllmStop = childStop{ask: 20 * time.Second, group: true, giveUp: 15 * time.Second}
 
 // makeWay is stop for another model that takes this one's place (takeGPU): it does nothing while a request is being
-// answered (errAnswering), or when a request for vLLM came in after the one that holds ticket (errLoadReplaced). A load
+// answered (errAnswering), or when a load or an unload for vLLM came in after the one that holds ticket (errLoadReplaced). A load
 // that came in before it gives way. It reports whether there was a model.
 func (v *vllmMgr) makeWay(ticket int) (bool, error) {
 	if v == nil {
@@ -690,7 +704,7 @@ func (v *vllmMgr) makeWay(ticket int) (bool, error) {
 // wayFreeLocked says why the model has to stay for the request that holds ticket. mu must be held.
 func (v *vllmMgr) wayFreeLocked(ticket int) error {
 	switch {
-	case v.seq > ticket:
+	case v.wants > ticket:
 		return errLoadReplaced
 	case v.busy > 0:
 		return errAnswering
@@ -747,6 +761,7 @@ func (v *vllmMgr) load(ml ModelLoad, ticket int) {
 	n := v.n
 	v.opMu.Lock()
 	defer v.opMu.Unlock()
+	defer v.cameToNothing(ticket)
 	fail := func(format string, a ...any) {
 		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("load %s (vLLM): %s", ml.Name, msg)
@@ -772,7 +787,7 @@ func (v *vllmMgr) load(ml ModelLoad, ticket int) {
 		return
 	}
 	if n.ext.attached() {
-		fail("%s", engineAttachedMsg)
+		fail("%v", errAttached)
 		return
 	}
 	rec, engineDir := v.installed()

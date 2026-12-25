@@ -24,11 +24,7 @@ requests apart, and every vLLM load carried two tickets side by side.
   ("the model is answering a request"), as between two llama.cpp loads.
 - **A load or a model that woke while the user typed did not stop an idle picture server**, only a chat request did, so
   it was fitted into what memory the picture server had left. An idle one is stopped now, before a tuning run too.
+- **A load that was checking its files when the owner attached a model server** started beside that server. It is refused.
 - An attached server now lets an answer that vLLM is writing end first, as it did for llama-server.
-
-## Found and left
-
-- Removing vLLM from a node while a llama.cpp load is still checking its files makes that load say "replaced by a newer
-  request". Asking again works.
 
 Untested: the real cluster, a real vLLM, real Windows and real Macs.
