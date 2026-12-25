@@ -262,7 +262,7 @@ func TestE2EScriptsAreDocumented(t *testing.T) {
 
 // A browser script in no list of run_all.sh is never run, so it goes stale unseen (eighteen had by 2026-12-22).
 func TestE2EScriptsAreRun(t *testing.T) {
-	notTests := map[string]bool{"pwlaunch.py": true, "manynodes.py": true, "mock_claude.py": true, "fake_llama_server.py": true, "rigreset.py": true,
+	notTests := map[string]bool{"pwlaunch.py": true, "manynodes.py": true, "mock_claude.py": true, "mock_hf.py": true, "fake_llama_server.py": true, "rigreset.py": true,
 		"bigpool.py":       true, // needs real llama.cpp programs and a model, which CI does not have
 		"shots.py":         true, // retakes the README screenshots
 		"upgrade_drill.py": true, // has a workflow of its own
