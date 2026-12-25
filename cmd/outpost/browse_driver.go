@@ -386,6 +386,12 @@ func (p *browsePage) answerPaused(ctx context.Context, id string, ok bool) {
 	_, _ = p.c.call(ctx, p.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"})
 }
 
+func (p *browsePage) tooManyBoxes() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.boxes > browseMaxDialogs
+}
+
 // answerDialog presses OK. The page stands still until somebody does, and so does everything asked about it. stop also
 // ends the script that opened the box: one that opens them in a loop would never let the page go on.
 func (p *browsePage) answerDialog(ctx context.Context, text string, stop bool) {
@@ -473,6 +479,10 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 		p.settle(ctx, settle)
 	}
 	snap, err := call("JSON.stringify(__op.snapshot())")
+	for try := 0; err != nil && try < 5 && ctx.Err() == nil && p.tooManyBoxes(); try++ {
+		p.settle(ctx, 200*time.Millisecond) // stopping the page's script may have hit this one
+		snap, err = call("JSON.stringify(__op.snapshot())")
+	}
 	if err != nil {
 		return nil, err
 	}

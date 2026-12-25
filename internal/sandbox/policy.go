@@ -107,6 +107,7 @@ var sandboxSystemRO = []string{
 // and without them a Java compiler or PHP's extensions fail with errors that say nothing about the sandbox. What a
 // machine's owner may have written a password or token into is left out: Maven's settings.xml, R's
 // Renviron.site and Rprofile.site, and PHP's settings for web servers (fpm, apache2), which hold environments of sites.
+// PHP's settings for the command line are shown, although a password can stand there too: without them PHP has no modules.
 var sandboxSystemROGlobs = []string{
 	"/etc/java-*-openjdk", "/etc/php/*/cli", "/etc/php/*/mods-available",
 }

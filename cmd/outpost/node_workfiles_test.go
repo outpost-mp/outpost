@@ -173,6 +173,9 @@ func TestReadOnlyFoldersAreDeletedAfterAJob(t *testing.T) {
 		}
 	}
 	lock := "mkdir -p a/b c/d; echo x > a/b/f; echo x > c/d/f; ln -s " + outside + " a/b/out; ln -s " + outside + "/keep c/d/out; chmod 555 a/b a; chmod 0 c/d"
+	if runtime.GOOS == "linux" { // a name that is not UTF-8, as from an old archive; macOS refuses such names
+		lock += `; d=$(printf 'caf\351'); mkdir -p "$d/sub"; echo x > "$d/sub/f"; chmod 555 "$d/sub"`
+	}
 
 	n := workNode(t)
 	spec, _ := json.Marshal(ExecSpec{Argv: []string{"sh", "-c", lock}})

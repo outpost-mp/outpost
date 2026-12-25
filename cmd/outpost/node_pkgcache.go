@@ -1077,6 +1077,27 @@ func removeTree(p string) {
 	}
 }
 
+// makeWritable gives this account the rights to delete everything in a folder. Not fs.WalkDir over root.FS(): that refuses
+// names that are not valid UTF-8, which an unpacked archive can have.
+func makeWritable(root *os.Root, dir string) {
+	f, err := root.Open(dir)
+	if err != nil {
+		return
+	}
+	entries, _ := f.ReadDir(-1)
+	f.Close()
+	for _, e := range entries {
+		q := filepath.Join(dir, e.Name())
+		switch {
+		case e.IsDir():
+			_ = root.Chmod(q, 0o700)
+			makeWritable(root, q)
+		case runtime.GOOS == "windows" && e.Type().IsRegular(): // only there does the file's own mark count
+			_ = root.Chmod(q, 0o600)
+		}
+	}
+}
+
 // deleteTree deletes a folder and everything in it, also what a command made read-only. A command may have left links
 // in it that lead anywhere, so the rights are changed through os.Root, which stays inside the folder.
 func deleteTree(p string) error {
@@ -1086,16 +1107,7 @@ func deleteTree(p string) error {
 	if st, err := os.Lstat(p); err == nil && st.IsDir() {
 		_ = os.Chmod(p, 0o700) // before it is opened
 		if root, err := os.OpenRoot(p); err == nil {
-			_ = fs.WalkDir(root.FS(), ".", func(q string, d fs.DirEntry, err error) error {
-				switch {
-				case err != nil:
-				case d.IsDir():
-					_ = root.Chmod(q, 0o700) // WalkDir reads the folder after this
-				case runtime.GOOS == "windows" && d.Type().IsRegular(): // only there does the file's own mark count
-					_ = root.Chmod(q, 0o600)
-				}
-				return nil
-			})
+			makeWritable(root, ".")
 			root.Close()
 		}
 	}

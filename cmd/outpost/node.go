@@ -371,7 +371,7 @@ func runNode(args []string) error {
 			log.Printf("this node was removed in the controller UI; wiping work root and config")
 			n.cancelAll()
 			n.stopServers(true)
-			time.Sleep(time.Second)
+			n.waitJobsEnd()
 			n.sweepWorkRoot()
 			n.wipeCaches()
 			markNodeRemoved(cfgPath)
@@ -403,7 +403,7 @@ func runNode(args []string) error {
 			if n.runningCount() > 0 || n.workspaceCount() > 0 {
 				log.Printf("offline for %s; cancelling jobs and closing all workspaces", disconnectGrace)
 				n.cancelAll()
-				time.Sleep(2 * time.Second)
+				n.waitJobsEnd()
 				n.sweepWorkRoot()
 			}
 			n.dropJobMail("") // the controller has given these jobs up too
@@ -1028,6 +1028,14 @@ func (n *Node) runningIDs() []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// waitJobsEnd waits for jobs that were just cancelled, so that what their commands started has ended too: up to 5 s for the
+// command itself (WaitDelay) and stopGrace for the rest.
+func (n *Node) waitJobsEnd() {
+	for end := time.Now().Add(6*time.Second + stopGrace); n.runningCount() > 0 && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (n *Node) runningCount() int { return len(n.runningIDs()) }
