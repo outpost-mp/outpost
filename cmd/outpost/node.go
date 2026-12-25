@@ -44,6 +44,7 @@ type NodeConfig struct {
 	Fingerprint string `json:"fingerprint"`
 	NodeID      string `json:"node_id"`
 	NodeKey     string `json:"node_key"`
+	JoinCode    string `json:"join_code,omitempty"` // a hash of the join code this config came from (joinedWith)
 }
 
 type Node struct {
@@ -279,9 +280,14 @@ func runNode(args []string) error {
 	}
 	cfgPath := filepath.Join(*data, "node.json")
 
-	if *join != "" {
+	if *join != "" && joinedWith(joinedBeforeIn(*data), *join) {
+		log.Printf("this node joined with this code before; keeping its config") // a container is started with the same command each time
+	} else if *join != "" {
 		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
+			if !n.local && nodeWasRemoved(cfgPath) {
+				return fmt.Errorf("this node was removed in the controller UI; to use it again, make a new code with Add node in the web UI (%w)", err)
+			}
 			return err
 		}
 		if err := writeNodeConfig(cfgPath, cfg); err != nil {
@@ -289,7 +295,7 @@ func runNode(args []string) error {
 		}
 		log.Printf("joined controller %s as %s; config saved to %s", cfg.Controller, cfg.NodeID, cfgPath)
 	}
-	if !n.local { // the built-in node runs the controller's binary and is updated with it
+	if !n.local && !inContainer() { // the built-in node runs the controller's binary and is updated with it; in a container the image decides
 		checkTrial(n.agentDir(), n.args)   // roll back if a fresh update keeps crashing (update_trial.go)
 		go n.trialWatch()                  // or if it runs but cannot reach the controller
 		launchNewest(n.agentDir(), n.args) // switch to an installed update, if newer
@@ -534,7 +540,7 @@ func doJoin(token, name string, was *NodeConfig) (NodeConfig, error) {
 		jr.NodeKey = was.NodeKey
 		log.Printf("this node is already known to the controller: it keeps its name, settings and pools")
 	}
-	return NodeConfig{Controller: jt.URL, Fingerprint: jt.Fingerprint, NodeID: jr.NodeID, NodeKey: jr.NodeKey}, nil
+	return NodeConfig{Controller: jt.URL, Fingerprint: jt.Fingerprint, NodeID: jr.NodeID, NodeKey: jr.NodeKey, JoinCode: joinCodeHash(token)}, nil
 }
 
 // pin is the controller certificate fingerprint to trust. It is re-read from
@@ -1038,7 +1044,7 @@ func (n *Node) hello() Hello {
 		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
 		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(), Ops: n.opsUnderWay(),
 		IntegratedGPUs: hw.Integrated, MissingDrivers: detectMissingDrivers(hw), VulkanAvailable: vulkanAvailable(), NvidiaDriver: nvidiaDriverVersion(), Glibc: localGlibc(), NoAVX2: cpuLacksAVX2(),
-		RollbackTo:  previousVersion(n.agentDir()),
+		RollbackTo: previousVersion(n.agentDir()), Container: inContainer(),
 		TrialFailed: n.trialFailedNote(),
 		Paused:      n.isPaused(),
 		Features:    nodeFeatures,

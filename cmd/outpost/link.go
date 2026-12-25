@@ -450,14 +450,20 @@ var opGoesOn = map[string]bool{"model.push": true, "model.fetch": true, "model.l
 // opWatch follows a node through lost connections while something waits for one of its operations.
 type opWatch struct {
 	node, key, run string
-	conn           *nodeConn // when the wait began
+	conn           *nodeConn // when the operation was noted
 	away           time.Time // since when it has been gone
 }
 
+// watchOpLocked begins where the operation was noted, which is before its request was sent: a node that restarted since
+// then has lost the request, and nothing else would end the wait.
 func (c *Controller) watchOpLocked(node, op, target string) *opWatch {
-	w := &opWatch{node: node, key: opKey(op, target), conn: c.peekLiveLocked(node).conn}
+	run, conn := c.runOfLocked(node), c.peekLiveLocked(node).conn
+	if v := c.peekLiveLocked(node).op; v != nil && v.Op == op && v.Target == target && v.run != "" && v.conn != nil {
+		run, conn = v.run, v.conn
+	}
+	w := &opWatch{node: node, key: opKey(op, target), conn: conn}
 	if opGoesOn[op] {
-		w.run = c.runOfLocked(node)
+		w.run = run
 	}
 	return w
 }

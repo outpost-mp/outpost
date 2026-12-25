@@ -55,7 +55,7 @@ func (c *Controller) poolCurrentLocked(run *rolloutRun, main string) bool {
 		if n == nil || n.Hello == nil {
 			return false
 		}
-		if v := run.version[platformKey(n.Hello.OS, n.Hello.Arch)]; v != "" && compareVersions(n.Hello.AgentVersion, v) < 0 {
+		if v := run.version[platformKey(n.Hello.OS, n.Hello.Arch)]; v != "" && !n.Hello.Container && compareVersions(n.Hello.AgentVersion, v) < 0 {
 			return false
 		}
 	}

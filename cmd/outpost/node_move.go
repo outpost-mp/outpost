@@ -35,6 +35,14 @@ func joinedBeforeIn(dir string) *NodeConfig {
 	return joinedBefore(func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
 }
 
+func joinCodeHash(code string) string { return hashSecret("join", strings.TrimSpace(code)) }
+
+// joinedWith reports whether was came from this very join code. A code works once, so joining with it again could only
+// be refused, and the start command that carries it would then never start the node again.
+func joinedWith(was *NodeConfig, code string) bool {
+	return was != nil && was.JoinCode != "" && was.JoinCode == joinCodeHash(code)
+}
+
 // followAddress takes the controller's address from node.json again before a connection is made, as pin() takes
 // the fingerprint, so `outpost repin --controller` needs no restart. Only the address: another id or key in the
 // file belongs to another join, which a restart picks up.

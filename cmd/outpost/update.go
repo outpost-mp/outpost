@@ -382,6 +382,9 @@ func endOldRollbackIn(dataDir string) {
 
 // selectTarget returns the copy this process should switch to, if any.
 func selectTarget(agentDir string) (agentCopy, bool) {
+	if inContainer() {
+		return agentCopy{}, false // the image decides (container.go)
+	}
 	all := installedCopies(agentDir)
 	copies := trustedCopies(all)
 	if pin := readPin(agentDir); pin != "" {
@@ -472,6 +475,9 @@ func adoptInstalledBinary(agentDir string) {
 
 // previousVersion is the newest installed version older than the running one.
 func previousVersion(agentDir string) string {
+	if inContainer() {
+		return ""
+	}
 	for _, c := range installedCopies(agentDir) {
 		if compareVersions(c.version, Version) < 0 {
 			return c.version

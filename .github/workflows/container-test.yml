@@ -1,0 +1,40 @@
+name: Container image test
+
+# Builds the container image from source and tries it (testing/container_test.py) on a pull request that touches it, and
+# every night on dev. Publishes nothing: container.yml does that.
+on:
+  pull_request:
+    paths:
+      - 'container/**'
+      - 'testing/container_test.py'
+      - 'cmd/outpost/container.go'
+      - '.github/workflows/container-test.yml'
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: try (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -trimpath -o image/outpost-linux-${{ matrix.arch }} ./cmd/outpost
+      - run: docker build -t outpost:test -f container/Dockerfile image
+      - run: python3 testing/container_test.py outpost:test

@@ -40,10 +40,11 @@ func (hw Hardware) checkGPUs() []GPUInfo {
 }
 
 func detectHardware() Hardware {
-	hw := Hardware{CPU: CPUInfo{Threads: runtime.NumCPU(), Cores: runtime.NumCPU(), Sockets: 1}, Backends: []string{"cpu"}, GPUs: []GPUInfo{}}
+	hw := Hardware{CPU: CPUInfo{Threads: cpuCount(), Cores: cpuCount(), Sockets: 1}, Backends: []string{"cpu"}, GPUs: []GPUInfo{}}
 	switch runtime.GOOS {
 	case "linux":
 		linuxCPU(&hw.CPU)
+		hw.CPU.Cores = min(hw.CPU.Cores, hw.CPU.Threads) // /proc/cpuinfo lists the cores this program may not use too
 		mi := readMeminfo()
 		hw.RAMBytes = mi["MemTotal"]
 		discrete := linuxGPUDevices()
@@ -272,6 +273,7 @@ func readMeminfo() map[string]uint64 {
 		}
 		out[k] = n
 	}
+	capMeminfo(out, cgroupRoot) // hw_limits.go
 	return out
 }
 

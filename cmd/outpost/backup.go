@@ -416,6 +416,11 @@ func stopControllerService() bool {
 // that rewrote them in a newer shape can be undone by hand (docs/operations.md). An error stops the update.
 func (c *Controller) saveStateBeforeUpdate(version string) error {
 	c.flushState()
+	return c.copyStateFiles(version)
+}
+
+// copyStateFiles makes the copy of saveStateBeforeUpdate from what is on the disk.
+func (c *Controller) copyStateFiles(version string) error {
 	items, err := backupItems(c.dataDir, false)
 	if err != nil {
 		return err

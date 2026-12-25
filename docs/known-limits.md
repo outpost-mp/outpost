@@ -48,6 +48,8 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - Small machines: the sizes in [How small a machine can be](install.md#how-small-a-machine-can-be) were measured on a cloud
   machine held to that much memory, processor and disk speed. No Raspberry Pi or other board has been tried. The Arm version of
   the controller was started under emulation, which shows that it runs, not how fast.
+- In a container ([Docker and Unraid](containers.md)): connectors that are programs do not run on the node, the sandbox
+  needs one more Docker option for its full strength, and graphics cards, Unraid and Kubernetes are untested.
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

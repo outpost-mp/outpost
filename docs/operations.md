@@ -154,6 +154,8 @@ before it is suggested. Turning off GitHub checks (Settings) turns this off too.
 older Outpost version is not used after an update: the newer version's built-in list wins until a newer
 list is fetched.
 
+**In a container** the image decides the version: there is no update or rollback button for such a machine, and *Update everything* and automatic install leave it out. See [Updating and going back](containers.md#updating-and-going-back).
+
 ### Rolling back
 
 Every machine keeps the last few Outpost versions it has run in its data folder (`agent/`). On the

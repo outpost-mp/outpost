@@ -239,6 +239,7 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 		Platform   string `json:"platform"`
 		UpdateTo   string `json:"controller_update_to"`
 		RollbackTo string `json:"controller_rollback_to"`
+		ImageTo    string `json:"controller_image_to"`
 		Releases   []struct {
 			Platform string `json:"platform"`
 			Version  string `json:"version"`
@@ -269,6 +270,9 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 	line := fmt.Sprintf("controller %s (%s)", st.Version, st.Platform)
 	if st.UpdateTo != "" {
 		line += ", update to " + st.UpdateTo + " ready"
+	}
+	if st.ImageTo != "" {
+		line += ", runs in a container: " + st.ImageTo + " comes with the newer image"
 	}
 	if st.RollbackTo != "" {
 		line += ", can roll back to " + st.RollbackTo
@@ -311,7 +315,11 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 			ver = firstNonEmpty(h.AgentVersion, "-")
 			if v := newest[h.OS+"-"+h.Arch]; v != "" && compareVersions(v, h.AgentVersion) > 0 {
 				avail = v
-				behind++
+				if h.Container {
+					avail += " (new image)"
+				} else {
+					behind++
+				}
 			}
 		}
 		fmt.Fprintf(out, "%s %-8s %-10s %s\n", cliCol(n.label(), 18), n.state(), cliClip(ver, 10), avail)

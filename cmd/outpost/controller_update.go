@@ -188,6 +188,14 @@ func (c *Controller) handleServeRelease(w http.ResponseWriter, r *http.Request) 
 
 // updateCandidateLocked returns the release a node could update to, if newer.
 func (c *Controller) updateCandidateLocked(n *NodeRec) *Release {
+	if n.Hello != nil && n.Hello.Container { // its image decides (container.go)
+		return nil
+	}
+	return c.newerReleaseLocked(n)
+}
+
+// newerReleaseLocked is updateCandidateLocked for nodes in a container too, to tell the person that there is a newer image.
+func (c *Controller) newerReleaseLocked(n *NodeRec) *Release {
 	if n.Hello == nil || n.Local { // the built-in node runs the controller's own binary
 		return nil
 	}
@@ -220,6 +228,10 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 	if !ok || nc == nil {
 		c.mu.Unlock()
 		return errors.New(msgNodeOffline)
+	}
+	if n.Hello != nil && n.Hello.Container {
+		c.mu.Unlock()
+		return errors.New("this node " + msgImageDecides)
 	}
 	rel := c.updateCandidateLocked(n)
 	if rel == nil {
@@ -277,6 +289,8 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 			skipped = append(skipped, skip{id, "no such node"})
 		case c.peekLiveLocked(id).conn == nil:
 			skipped = append(skipped, skip{id, "offline"})
+		case n.Hello != nil && n.Hello.Container:
+			skipped = append(skipped, skip{id, msgImageDecides})
 		case c.updateCandidateLocked(n) == nil:
 			skipped = append(skipped, skip{id, "already up to date or no release for it"})
 		default:
@@ -297,6 +311,10 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 // The web UI is embedded, so it updates too. The restart first waits for transfers (restart_hold.go):
 // the answer says what it waits for, and the Updates bar shows it with Restart now and Cancel.
 func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Request) {
+	if inContainer() {
+		writeJSON(w, 409, map[string]string{"error": "this controller " + msgImageDecides})
+		return
+	}
 	c.mu.Lock()
 	rel := c.controllerReleaseLocked()
 	busy := c.restartHold.active() || c.everything.running()
@@ -352,6 +370,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 		to = n.Hello.RollbackTo
 	}
 	running := c.runningLocked(id)
+	boxed := n != nil && n.Hello != nil && n.Hello.Container
 	if to != "" && nc != nil && running == 0 {
 		c.holdAfterRollbackLocked(n.Hello.AgentVersion)
 		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
@@ -361,6 +380,8 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case nc == nil:
 		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
+	case boxed:
+		writeJSON(w, 409, map[string]string{"error": "this node " + msgImageDecides})
 	case to == "":
 		writeJSON(w, 409, map[string]string{"error": "this node has no older version to roll back to"})
 	case running > 0:
@@ -376,6 +397,10 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Request) {
+	if inContainer() {
+		writeJSON(w, 409, map[string]string{"error": "this controller " + msgImageDecides})
+		return
+	}
 	to := previousVersion(c.agentDir())
 	if to == "" {
 		writeJSON(w, 409, map[string]string{"error": "no older controller version is kept on this machine, so there is nothing to go back to"})

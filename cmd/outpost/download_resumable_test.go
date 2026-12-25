@@ -31,31 +31,54 @@ func TestDownloadResumableRecoversFromStall(t *testing.T) {
 
 	data := bytes.Repeat([]byte("outpost "), 4096)
 	half := len(data) / 2
+	dst := filepath.Join(t.TempDir(), "model.gguf")
+	onDisk := func() int {
+		b, _ := os.ReadFile(dst + ".part")
+		return len(b)
+	}
 	var calls atomic.Int32
+	var arrived atomic.Bool // the first half was in the file before the connection went silent
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-			w.Write(data[:half])
-			w.(http.Flusher).Flush()
-			select { // go silent with the connection open
-			case <-r.Context().Done():
-			case <-release:
+		calls.Add(1)
+		from, end := 0, len(data)
+		if rg := r.Header.Get("Range"); rg != "" {
+			if _, err := fmt.Sscanf(rg, "bytes=%d-", &from); err != nil || from > half {
+				t.Errorf("Range = %q", rg)
+				from = 0
 			}
+		}
+		silent := !arrived.Load()
+		if silent {
+			end = half
+		} else if from != half {
+			t.Errorf("Range = %q, want it to go on at %d", r.Header.Get("Range"), half)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)-from))
+		if from > 0 {
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		w.Write(data[from:end])
+		if !silent {
 			return
 		}
-		want := fmt.Sprintf("bytes=%d-", half)
-		if got := r.Header.Get("Range"); got != want {
-			t.Errorf("Range = %q, want %q", got, want)
+		w.(http.Flusher).Flush()
+		for { // go silent with the connection open
+			if onDisk() == half {
+				arrived.Store(true)
+			}
+			select {
+			case <-r.Context().Done(): // on a slow machine maybe before the half was read: then the next one goes silent too
+				return
+			case <-release:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(data)-half))
-		w.WriteHeader(http.StatusPartialContent)
-		w.Write(data[half:])
 	}))
 	defer srv.Close()
 	defer close(release)
 
-	dst := filepath.Join(t.TempDir(), "model.gguf")
 	type result struct {
 		sum string
 		err error
@@ -79,7 +102,7 @@ func TestDownloadResumableRecoversFromStall(t *testing.T) {
 	if b, _ := os.ReadFile(dst); !bytes.Equal(b, data) {
 		t.Fatal("file contents differ after resuming")
 	}
-	if calls.Load() < 2 { // a loaded box can stall the second one too
+	if calls.Load() < 2 {
 		t.Fatalf("requests = %d, want at least 2", calls.Load())
 	}
 }
