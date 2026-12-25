@@ -248,8 +248,10 @@ func TestToolChangesAreNews(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.tools.at = time.Now().Add(-time.Hour)
-	if !n.toolsNews() || !n.toolsNews() { // until it is told
-		t.Error("a new tool is no news")
+	for range 2 { // until it is told
+		if !n.toolsNews() {
+			t.Error("a new tool is no news")
+		}
 	}
 	n.tools.told(n.toolInventory(false))
 	if n.toolsNews() {
