@@ -49,7 +49,15 @@ async def main():
         assert await pg.locator("[data-opinion]").count() == 0, "the same model gives no second opinion"
         # Another model does.
         await advisor(pg, "claude:")
-        await pg.goto(chat); await pg.hover(".chat-answer"); await pg.click("[data-opinion]", timeout=15000)
+        # A paid advisor has no button in Local-only mode, nor under a line Outpost wrote itself.
+        await pg.goto(chat); await pg.wait_for_selector("[data-opinion]", state="attached", timeout=15000)
+        assert await pg.evaluate("() => opinionBtn({ id: 'x', text: 'Started a thread for this:' })") == "", "Outpost's own lines need no second opinion"
+        local = "(on) => post('/api/settings', { local_only: on }).then(() => 1)"
+        await pg.evaluate(local, True)
+        try: await pg.goto("about:blank"); await pg.goto(chat); await pg.wait_for_selector(".chat-answer [data-regen]:enabled", state="attached"); await pg.wait_for_function("() => state && state.local_only"); assert await pg.locator("[data-opinion]").count() == 0, "Local-only mode asks no paid model"
+        finally: await pg.evaluate(local, False)
+        await pg.goto("about:blank"); await pg.goto(chat); await pg.wait_for_selector("[data-opinion]", state="attached", timeout=15000)
+        await pg.hover(".chat-answer"); await pg.click("[data-opinion]")
         await pg.wait_for_selector("[data-opinion-use]", timeout=30000)
         card = await pg.inner_text(".opinion")
         assert "Second opinion from" in card and "2028 is a leap year" in card, card

@@ -44,6 +44,17 @@ async def main():
         assert await label(pg) == "Who plans: Auto", await label(pg)
         assert "cap" not in await pg.inner_text("#nt-optline"), "no cap when nothing is paid"
 
+        assert not await pg.locator(".chat-pick").count() and await pg.locator(".starter").count(), "Task mode offers examples, not who answers in Ask"
+        # opened with the mouse (Safari gives a clicked button no focus): the search keeps the caret while typing, Esc closes
+        await pg.click("#pick-btn"); await pg.click("[data-pick-all]")
+        if await pg.locator("#pick-q").count():
+            await pg.click("#pick-q"); await pg.keyboard.type("sont"); await pg.keyboard.press("ArrowLeft"); await pg.keyboard.type("ne")
+            assert await pg.input_value("#pick-q") == "sonnet", await pg.input_value("#pick-q")
+            await pg.fill("#pick-q", "")
+        await pg.keyboard.press("Escape"); await pg.wait_for_selector("#pick-menu", state="hidden")
+        await pg.click("#pick-btn"); await pg.wait_for_selector("#pick-menu", state="visible")
+        await pg.keyboard.press("Escape"); await pg.wait_for_selector("#pick-menu", state="hidden")
+
         # a paid model: just the plan, unless the person says the whole task
         await pick_paid(pg)
         assert "Sonnet 5.6" in await label(pg) and "plans, then local" in await label(pg), await label(pg)
@@ -112,6 +123,11 @@ async def main():
             c = await pg.evaluate("() => ({ node: chatCur.node, last: chatCur.messages[chatCur.messages.length - 1] })")
             assert "Sonnet 5.6" in c["last"]["node"] and c["node"] == "planner", c
             assert "Claude" not in await label(pg), "after the message: " + await label(pg)
+            # a paid model picked for a task stays in the place where it was picked
+            await pg.click("#pj-mode [data-mode=task]"); await pick_paid(pg); await pg.click('[data-pick-for="more"]'); await pg.keyboard.press("Escape")
+            assert "whole task" in await label(pg), await label(pg)
+            await task_mode(pg); await pg.wait_for_function("() => !chatProject")
+            assert "Sonnet 5.6" not in await label(pg), "picked in the project, still set in a new chat: " + await label(pg)
         finally:
             await pg.evaluate("(p) => fetch(p, {method: 'DELETE'})", f"/api/projects/{pid}")
         await pg.context.close()
