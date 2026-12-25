@@ -1,6 +1,6 @@
 ---
 title: Whole-node read, install, Windows service and updates
-status: Built (this PR); untested on real Windows and macOS
+status: Built; the data folder and first update fixes passed on a real Windows node (2026-12-25), the rest is untested on real Windows and macOS
 size: M
 manual: Windows and macOS parts need a real machine; the hand tests are in testing/README.md. What decides is in plain functions with unit tests (`install_paths_test.go`, `relaunch_keep_test.go`, `install_links_test.go`, `rotlog_test.go`)
 ---
