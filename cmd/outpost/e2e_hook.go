@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"outpost/internal/platform"
@@ -31,6 +32,16 @@ func init() {
 	// Show API clients a sign of life this often instead of after 4 minutes and every 15 seconds (testing/e2e/clientlibs.py).
 	if v, err := time.ParseDuration(os.Getenv("OUTPOST_TEST_API_SIGN")); err == nil && v > 0 {
 		apiQuietMax, apiHoldAfter = v, v
+	}
+	// Look at the nodes on loan to tasks this often, and put a model back after the node was left alone for this long,
+	// and try a failed put-back again after this long, instead of 30 seconds, ten minutes and five minutes
+	// (testing/cluster_drill.py): "2s,6s,10s".
+	if f := strings.Split(os.Getenv("OUTPOST_TEST_LOAN"), ","); len(f) == 3 {
+		for i, to := range []*time.Duration{&loanTick, &loanQuiet, &loanRetry} {
+			if d, err := time.ParseDuration(f[i]); err == nil && d > 0 {
+				*to = d
+			}
+		}
 	}
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {

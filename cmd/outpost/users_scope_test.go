@@ -21,6 +21,9 @@ func routePatterns(t *testing.T) []string {
 			continue
 		}
 		b, _ := os.ReadFile(f)
+		if strings.HasPrefix(string(b), "//go:build e2e\n") {
+			continue // routes of test builds only (drill_e2e.go): no shipped program has them
+		}
 		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
 			if !strings.Contains(m[1], "{pre}") {
 				seen[m[1]] = true

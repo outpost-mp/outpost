@@ -80,6 +80,7 @@ func (hb *Heartbeat) clean() {
 	if s := hb.Storage; s != nil {
 		s.Models, s.Packages, s.Runtimes, s.Other = clampI(s.Models, 0, maxReportedBytes), clampI(s.Packages, 0, maxReportedBytes), clampI(s.Runtimes, 0, maxReportedBytes), clampI(s.Other, 0, maxReportedBytes)
 		s.ChatCaches, s.Total = clampI(s.ChatCaches, 0, maxReportedBytes), clampI(s.Total, 0, maxReportedBytes)
+		s.PoolCache = clampI(s.PoolCache, 0, maxReportedBytes)
 		s.DiskFree, s.DiskTotal = clampU(s.DiskFree), clampU(s.DiskTotal)
 	}
 }

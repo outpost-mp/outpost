@@ -831,7 +831,7 @@ func TestReportedNumbersAreBroughtIntoRange(t *testing.T) {
 		hb := Heartbeat{CPUPct: math.NaN(), PowerW: 1e9, RAMUsedBytes: math.MaxUint64, RAMTotalBytes: math.MaxUint64, SwapUsedBytes: math.MaxUint64,
 			GPUUtilPct: pct, GPUTempC: temp[:maxReportedGPUs+extra], VRAMUsedBytes: vram, RunningJobs: jobs,
 			Workspaces: -1, InferenceBusy: -1, ModelsBytes: -1, PackageStoreBytes: -1, LlamaError: strings.Repeat("e", maxReportedText+extra),
-			Storage: &StorageUse{Models: -1, Packages: -1, Runtimes: -1, Other: -1, ChatCaches: -1, Total: -1, DiskFree: math.MaxUint64, DiskTotal: math.MaxUint64}}
+			Storage: &StorageUse{Models: -1, Packages: -1, Runtimes: -1, Other: -1, ChatCaches: -1, PoolCache: -1, Total: -1, DiskFree: math.MaxUint64, DiskTotal: math.MaxUint64}}
 		hb.clean()
 		if len(hb.GPUUtilPct) != maxReportedGPUs || len(hb.GPUTempC) != maxReportedGPUs || len(hb.VRAMUsedBytes) != maxReportedGPUs || len(hb.RunningJobs) != maxReportedJobs || len(hb.LlamaError) != maxReportedText {
 			t.Errorf("lists kept: %d %d %d %d %d", len(hb.GPUUtilPct), len(hb.GPUTempC), len(hb.VRAMUsedBytes), len(hb.RunningJobs), len(hb.LlamaError))

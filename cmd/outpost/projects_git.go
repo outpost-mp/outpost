@@ -554,7 +554,8 @@ func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo str
 // this run, and not when this process took the place of a running controller (an update or a
 // rollback, replacedRunningEnv): a git command the old one started lives on through that and may
 // still hold its lock. It returns how many it removed.
-// replacedRunningEnv is set for a process that replaced a running controller in place (relaunch_unix.go).
+// replacedRunningEnv is set for a process that replaced a running controller in place (relaunch_unix.go,
+// relaunch_windows.go).
 // A start by the service manager has a fresh environment without it.
 const replacedRunningEnv = "OUTPOST_REPLACED_RUNNING"
 

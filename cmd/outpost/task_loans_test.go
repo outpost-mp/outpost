@@ -528,6 +528,35 @@ func TestAPutBackThatFailsIsGivenUpAfterThreeTries(t *testing.T) {
 	}
 }
 
+// A previous model that is in the library but not ready cannot be loaded: nothing is started for it, twice a minute
+// for days, and it goes back once its download is done.
+func TestAPutBackWaitsForAModelThatIsNotReady(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "done", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "t1")
+	status := func(s string) {
+		r.c.mu.Lock()
+		r.c.models["own"].Status = s
+		r.c.mu.Unlock()
+	}
+	for _, s := range []string{"failed", "paused", "downloading"} {
+		status(s)
+		r.c.loanPass(time.Now())
+		if busy, _ := r.c.loansBusy("t1", true); busy {
+			t.Errorf("%s: a put-back was started", s)
+		}
+		r.pass(t, time.Now())
+	}
+	if ln := r.loan("n1"); ln == nil || ln.Tries != 0 || len(r.ran()) != 1 || swapStates(tk) != "loaded" {
+		t.Fatalf("loan %+v, loads %v, card %q", ln, r.ran(), swapStates(tk))
+	}
+	status("ready")
+	r.pass(t, time.Now())
+	if got := r.ran(); len(got) != 2 || got[1] != "n1 own 8192" || r.loan("n1") != nil || swapStates(tk) != "restored" {
+		t.Errorf("loads %v, loan %+v, card %q", got, r.loan("n1"), swapStates(tk))
+	}
+}
+
 // Somebody unloads the node while its previous model is on the way back: the node is theirs.
 func TestAChangeDuringThePutBackWins(t *testing.T) {
 	r := newLoanRig(t, map[string]string{"n1": "own"})
@@ -1011,7 +1040,9 @@ func TestOnlyATaskThatPicksModelsJoinsALoan(t *testing.T) {
 	again := r.task(t, "a2", "running")
 	r.c.prepareTaskModels(shortCtx(t), again)
 	kept := []ModelSwap{{Node: "n1", Model: "task-model"}, {Node: "n2", Model: "own"}, {Node: "n3", Model: "other"}, {Node: "gone"}}
-	r.c.joinLoans("a2", kept) // once more, as after a put-back that failed: it joins once
+	r.c.mu.Lock()
+	r.c.joinLoansLocked("a2", kept) // once more, as after a put-back that failed: it joins once
+	r.c.mu.Unlock()
 	if ln := r.loan("n1"); ln == nil || ln.Task != "a" || !ln.names("a2") || len(ln.Was) != 1 || r.loan("n2") != nil {
 		t.Fatalf("notes after a task that picks: %+v and %+v", ln, r.loan("n2"))
 	}
@@ -1072,5 +1103,183 @@ func TestATaskThatPicksWaitsForAPutBackOnAnyNode(t *testing.T) {
 	}
 	if r.loan("n1") != nil || r.prefs("n1") != "own 8192" || swapStates(b) != "" {
 		t.Errorf("after the put-back: note %+v, settings %q, second card %q", r.loan("n1"), r.prefs("n1"), swapStates(b))
+	}
+}
+
+// Somebody loads or unloads a model on a node after the task's run has ended, or while the task waits: the loan goes
+// with the load settings, and the card must say so while the controller runs, not only after its next start.
+func TestTheCardFollowsALoanThatGoesAfterTheRun(t *testing.T) {
+	for status, over := range map[string]bool{"done": true, "awaiting_approval": false} {
+		r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"})
+		tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"}, ModelSwap{Node: "n2", Model: "task-model", State: "loaded"})
+		r.borrow(t, "n1", "task-model", "t1")
+		r.borrow(t, "n2", "task-model", "t1")
+		setStatus(tk, status)
+		r.c.settleSwaps(tk)
+		r.c.mu.Lock()
+		r.c.liveLocked("n2").conn = nil // away: its model cannot go back yet
+		r.c.mu.Unlock()
+		if err := r.c.loadForTask(shortCtx(t), "n1", "task-model", ""); err != nil { // the same model, by a chat
+			t.Fatal(err)
+		}
+		if swapStates(tk) != "loaded loaded" {
+			t.Fatalf("before the check: %q", swapStates(tk))
+		}
+		r.pass(t, time.Now())
+		if swapStates(tk) != "kept loaded" || tk.SwapsOver {
+			t.Errorf("%s: the card says %q, over %v", status, swapStates(tk), tk.SwapsOver)
+		}
+		r.c.mu.Lock()
+		r.c.nodes["n2"].LoadPrefs = nil // the Unload button
+		r.c.mu.Unlock()
+		r.pass(t, time.Now())
+		if swapStates(tk) != "kept kept" || tk.SwapsOver != over {
+			t.Errorf("%s: the card says %q, over %v", status, swapStates(tk), tk.SwapsOver)
+		}
+	}
+}
+
+// The check leaves the card alone while a run is under way, while the model is being put back (the loan may be off
+// already), and when a new run has begun since it looked.
+func TestTheCardIsNotSettledUnderARunOrAPutBack(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	run := make(chan struct{})
+	tk.mu.Lock()
+	tk.done = run
+	tk.mu.Unlock()
+	r.pass(t, time.Now()) // the node carries no loan at all
+	if swapStates(tk) != "loaded" {
+		t.Errorf("under a run: %q", swapStates(tk))
+	}
+	close(run)
+	r.c.settleSwapsOf(tk, nil, false, time.Now()) // decided on for an earlier run
+	if swapStates(tk) != "loaded" {
+		t.Errorf("for an earlier run: %q", swapStates(tk))
+	}
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").loanBack = []string{"t1"}
+	r.c.mu.Unlock()
+	r.c.loanPass(time.Now())
+	if swapStates(tk) != "loaded" {
+		t.Errorf("during the put-back: %q", swapStates(tk))
+	}
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").loanBack = nil
+	r.c.mu.Unlock()
+	r.pass(t, time.Now())
+	if swapStates(tk) != "kept" {
+		t.Errorf("after it: %q", swapStates(tk))
+	}
+}
+
+// After a restart no node has reported yet. A load that was under way is not called failed before its node could say
+// what became of it.
+func TestALoadUnderWayAtARestartIsDecidedByTheNode(t *testing.T) {
+	restarted := func(t *testing.T, status string) (*loanRig, *Task, time.Time) {
+		r := newLoanRig(t, map[string]string{"n1": "own"})
+		tk := r.task(t, "t1", status, ModelSwap{Node: "n1", Model: "task-model", State: "loading"})
+		r.c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: time.Now(), Sent: true}}
+		r.c.mu.Lock()
+		r.c.liveLocked("n1").conn, r.c.liveLocked("n1").hb = nil, nil
+		r.c.mu.Unlock()
+		r.c.loansAtStart()
+		r.pass(t, r.c.loanStart)
+		if swapStates(tk) != "loading" {
+			t.Fatalf("%s: before the node is back the card says %q", status, swapStates(tk))
+		}
+		return r, tk, r.c.loanStart
+	}
+	back := func(r *loanRig, since time.Time, model string) {
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		r.c.liveLocked("n1").conn = &nodeConn{since: since}
+		r.c.liveLocked("n1").hb = &Heartbeat{LoadedModel: model, recv: since.Add(time.Second)}
+	}
+	t.Run("it finished the load", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" {
+			t.Errorf("the card: %q", swapStates(tk))
+		}
+	})
+	t.Run("it did not", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		back(r, start, "")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loading" {
+			t.Errorf("a node that has only just connected: %q", swapStates(tk))
+		}
+		r.c.setNodeOp("n1", OpStatus{Op: "model.verify", Target: "task-model", State: "verifying"})
+		r.pass(t, start.Add(modelBackWait+time.Second))
+		if swapStates(tk) != "loading" {
+			t.Errorf("a node still at work on it: %q", swapStates(tk))
+		}
+		r.c.setNodeOp("n1", OpStatus{Op: "model.load", Target: "task-model", State: "failed"})
+		r.pass(t, start.Add(modelBackWait+time.Second))
+		if swapStates(tk) != "failed" {
+			t.Errorf("after it said so: %q", swapStates(tk))
+		}
+	})
+	t.Run("the task went on first", func(t *testing.T) {
+		r, tk, start := restarted(t, "running")
+		run := make(chan struct{})
+		tk.mu.Lock()
+		tk.done = run
+		tk.mu.Unlock()
+		r.pass(t, start.Add(time.Hour))
+		if swapStates(tk) != "loading" {
+			t.Errorf("under a run, node away: %q", swapStates(tk))
+		}
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" {
+			t.Errorf("under a run, load finished: %q", swapStates(tk))
+		}
+		close(run)
+	})
+	t.Run("stopped before it is known", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		setStatus(tk, "cancelled")
+		r.c.settleSwaps(tk)
+		if swapStates(tk) != "loading" || !tk.SwapsOver {
+			t.Errorf("the card %q; Try again picks models: %v", swapStates(tk), tk.SwapsOver)
+		}
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" || tk.SwapsOver {
+			t.Errorf("then: %q, over %v", swapStates(tk), tk.SwapsOver)
+		}
+	})
+}
+
+// The plan and the joining are one step under c.mu: a put-back that began since the task last looked makes the task
+// wait and plan again, and none can begin between the two.
+func TestATaskPlansAndJoinsInOneStep(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "a", "done")
+	r.borrow(t, "n1", "task-model", "a")
+	b := r.task(t, "b", "running")
+	mark := func(tasks []string) {
+		r.c.mu.Lock()
+		r.c.liveLocked("n1").loanBack = tasks
+		r.c.mu.Unlock()
+	}
+	mark([]string{"a"})
+	if _, kept, ok := r.c.planTaskModels(b, true); ok || kept != nil || r.loan("n1").names("b") {
+		t.Fatalf("planned during a put-back: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	if _, kept, ok := r.c.planTaskModels(b, false); !ok || len(kept) != 1 || r.loan("n1").names("b") {
+		t.Errorf("the preview on the plan card: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	mark(nil)
+	seen := *r.loan("n1") // a check has listed the loan and found it due
+	if _, kept, ok := r.c.planTaskModels(b, true); !ok || len(kept) != 1 || !r.loan("n1").names("b") {
+		t.Fatalf("not joined: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	r.c.loanStep("n1", seen, true, false, time.Now().Add(time.Hour))
+	if busy, _ := r.c.loansBusy("a", true); busy || len(r.ran()) != 1 {
+		t.Errorf("the model was taken from under the plan: %v", r.ran())
 	}
 }

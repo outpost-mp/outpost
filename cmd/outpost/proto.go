@@ -353,11 +353,14 @@ type StorageUse struct {
 	Runtimes int64 `json:"runtimes"` // llama.cpp, stable-diffusion.cpp, toolchains
 	Other    int64 `json:"other"`    // agent binaries, config, logs
 	// ChatCaches are the sealed prompt caches of chats (node_kvcache.go).
-	ChatCaches int64  `json:"chat_caches,omitempty"`
-	Total      int64  `json:"total"`
-	DiskFree   uint64 `json:"disk_free"`
-	DiskTotal  uint64 `json:"disk_total"`
-	At         int64  `json:"at"` // unix seconds of the measurement
+	ChatCaches int64 `json:"chat_caches,omitempty"`
+	// PoolCache is the pieces of pooled models a helper's RPC server keeps (rpc-cache, node_rpc.go).
+	// Nodes before this field count it under Runtimes.
+	PoolCache int64  `json:"pool_cache,omitempty"`
+	Total     int64  `json:"total"`
+	DiskFree  uint64 `json:"disk_free"`
+	DiskTotal uint64 `json:"disk_total"`
+	At        int64  `json:"at"` // unix seconds of the measurement
 }
 
 // ---- jobs ----

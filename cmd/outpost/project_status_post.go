@@ -30,6 +30,7 @@ type StatusPost struct {
 	Failed  int          `json:"-"`
 	Working int          `json:"-"`
 	Label   string       `json:"-"` // what it covers, counted before the list is cut
+	outside bool         // a line quotes a thread whose answer used text from outside the cluster (statusNow)
 }
 
 // StatusItem is one thread or task on the list.
@@ -180,29 +181,35 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 			post.Items = append(post.Items, taskStatusItem(t))
 		}
 	}
-	for _, si := range post.Items {
+	post.count()
+	return post
+}
+
+// count fills in the counts, the label and the summary line from the items, and cuts a long list.
+func (p *StatusPost) count() {
+	p.Needs, p.Failed, p.Working = 0, 0, 0
+	for _, si := range p.Items {
 		switch si.State {
 		case "needs":
-			post.Needs++
+			p.Needs++
 		case "failed":
-			post.Failed++
+			p.Failed++
 		case "working":
-			post.Working++
+			p.Working++
 		}
 	}
-	post.Label = post.label()
-	if len(post.Items) > statusMaxItems {
-		post.Items = post.Items[:statusMaxItems]
+	p.Label = p.label()
+	if len(p.Items) > statusMaxItems {
+		p.Items = p.Items[:statusMaxItems]
 	}
-	switch post.Needs {
+	switch p.Needs {
 	case 0:
-		post.Summary = "Nothing needs you right now."
+		p.Summary = "Nothing needs you right now."
 	case 1:
-		post.Summary = "One thing needs you."
+		p.Summary = "One thing needs you."
 	default:
-		post.Summary = fmt.Sprintf("%d things need you.", post.Needs)
+		p.Summary = fmt.Sprintf("%d things need you.", p.Needs)
 	}
-	return post
 }
 
 // taskWorkingStatus: a task that is planning, queued or running (not waiting on the owner, not ended).

@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -144,14 +145,13 @@ func (ln *TaskLoan) all() []LoanWas {
 	return append([]LoanWas{{ln.Task, ln.Model}}, ln.Was...)
 }
 
-// joinLoans puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
+// joinLoansLocked puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
 // and that run a model an earlier task loaded. Such a task loads nothing and so got no note of its own: once the
 // earlier task had ended and the node was left alone for a while (the task waits for an answer, or for Resume), the
 // node went back to its previous model, or to none, under a task that had planned with the one it found. The task
 // is added to those the loan names, so the node goes back only when it has ended too. The loan stays that of the
-// task that loaded the model, and so does the choice whether the model stays at the end.
-func (c *Controller) joinLoans(task string, kept []ModelSwap) {
-	c.mu.Lock()
+// task that loaded the model, and so does the choice whether the model stays at the end. c.mu must be held.
+func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 	changed := false
 	for _, k := range kept {
 		n, hb := c.nodes[k.Node], c.peekLiveLocked(k.Node).hb
@@ -159,8 +159,7 @@ func (c *Controller) joinLoans(task string, kept []ModelSwap) {
 			continue
 		}
 		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
-		// Not while its previous model is on its way back (the mark, or any load): prepareTaskModels waits for a
-		// put-back before it plans, so this is one that began in the moment between its plan and this.
+		// Not while a load is under way there, or its previous model is on its way back (planTaskModels does not plan then).
 		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
 			continue
 		}
@@ -184,7 +183,6 @@ func (c *Controller) joinLoans(task string, kept []ModelSwap) {
 	if changed {
 		c.saveNodesLocked()
 	}
-	c.mu.Unlock()
 }
 
 // loanSent notes, on disk, that a task's load is about to be sent to the node (loadPipeline calls it right before
@@ -279,7 +277,7 @@ func (c *Controller) loanSwapsOf(task string, swaps []ModelSwap) []ModelSwap {
 			continue
 		}
 		ln := n.LoadPrefs.Loan
-		for _, w := range ln.all() { // its own loan, or one it joined (joinLoans)
+		for _, w := range ln.all() { // its own loan, or one it joined (joinLoansLocked)
 			if w.Task == task && !ln.Back {
 				out = append(out, ModelSwap{Node: id, NodeName: c.nodeLabelLocked(id), Model: w.Model, Prev: ln.prevName(), State: "loaded"})
 				break
@@ -303,6 +301,11 @@ func (t *Task) running() bool {
 	t.mu.Lock()
 	done := t.done
 	t.mu.Unlock()
+	return underWay(done)
+}
+
+// underWay reports whether the run that closes done has not ended.
+func underWay(done chan struct{}) bool {
 	if done == nil {
 		return false
 	}
@@ -319,9 +322,49 @@ func (t *Task) running() bool {
 // longer carries the task's loan has nothing left to put back: somebody changed the node, or an older Outpost
 // loaded it and left no note. The others stay "loaded" until loanPass has put the node's model back.
 func (c *Controller) settleSwaps(t *Task) {
+	t.mu.Lock()
+	run := t.done
+	t.mu.Unlock()
+	c.settleSwapsOf(t, run, false, time.Now())
+}
+
+// settleCards does that for every task with a change that is still open. The loan of such a task
+// can go at any time, with no word to the task: whoever loads or unloads a model on the node replaces the load
+// settings the loan is in. loanPass calls it, because nothing else looks at the card again after the task's run.
+func (c *Controller) settleCards(now time.Time) {
+	c.mu.Lock()
+	tasks := make([]*Task, 0, len(c.tasks))
+	for _, t := range c.tasks {
+		tasks = append(tasks, t)
+	}
+	c.mu.Unlock()
+	for _, t := range tasks {
+		t.mu.Lock()
+		run, open := t.done, swapsOpen(t.ModelSwaps)
+		t.mu.Unlock()
+		if open {
+			c.settleSwapsOf(t, run, underWay(run), now)
+		}
+	}
+}
+
+// swapsOpen reports whether the list has a change that is not settled yet.
+func swapsOpen(swaps []ModelSwap) bool {
+	return slices.ContainsFunc(swaps, func(s ModelSwap) bool { return s.State == "loading" || s.State == "loaded" })
+}
+
+// settleSwapsOf is settleSwaps for a task whose last run was run (Task.done). It does nothing once a newer run has
+// begun: that one may be loading models, and settles the list when it ends.
+//
+// A load that was under way when the controller ended may have gone on without it, and only the node can say what
+// became of it. So it stays "loading" until the node has reported and settled (loadUnknownLocked). live is for a run
+// that is still under way: then only a load the node has finished is written, for a task that went on after a restart
+// before that was known. The rest is the run's own, or is settled when it ends.
+func (c *Controller) settleSwapsOf(t *Task, run chan struct{}, live bool, now time.Time) {
 	type on struct {
-		model string
-		cur   string
+		model   string
+		cur     string
+		unknown bool
 	}
 	c.mu.Lock()
 	held := map[string]on{}
@@ -337,35 +380,60 @@ func (c *Controller) settleSwaps(t *Task) {
 			if hb := c.peekLiveLocked(id).hb; hb != nil {
 				o.cur = hb.LoadedModel
 			}
+			o.unknown = run == nil && c.loadUnknownLocked(id, w.Model, now) // no run since the controller started
 			held[id] = o
 			break
 		}
 	}
+	back := map[string]bool{} // nodes whose model is being put back for the task: the loan may be off already, and loanBack writes the card
+	for id, lv := range c.lives {
+		back[id] = slices.Contains(lv.loanBack, t.ID)
+	}
 	c.mu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	changed := false
+	if t.done != run {
+		return
+	}
+	changed, over := false, true
 	for i := range t.ModelSwaps {
 		s := &t.ModelSwaps[i]
 		h, ok := held[s.Node]
 		ok = ok && h.model == s.Model
 		was := s.State
 		switch {
+		case back[s.Node]:
 		case s.State == "loading" && ok && h.cur == s.Model:
 			s.State = "loaded" // the node finished the load although nobody waited for it
+		case live:
+		case s.State == "loading" && ok && h.unknown:
+			continue // does not count below: Try again before this is known picks models anew
 		case s.State == "loading":
 			s.State, s.Error = "failed", "stopped while it was loading"
 		case s.State == "loaded" && !ok:
 			s.State, s.Error = "kept", ""
 		}
-		changed = changed || s.State != was
+		changed, over = changed || s.State != was, over && swapsOver(t.ModelSwaps[i:i+1])
 	}
-	if over := swapsOver(t.ModelSwaps); taskEnded(t.Status) && over != t.SwapsOver {
+	if !live && taskEnded(t.Status) && over != t.SwapsOver {
 		t.SwapsOver, changed = over, true
 	}
 	if changed {
 		t.saveLocked()
 	}
+}
+
+// notSettledLocked reports whether it cannot be known yet what the node runs: it is offline, has not reported since it
+// connected, may still be loading its last model again, or restarts. c.mu must be held.
+func (c *Controller) notSettledLocked(id string, now time.Time) bool {
+	hb, nc := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).conn
+	return nc == nil || hb == nil || !hb.recv.After(nc.since) || now.Sub(nc.since) < modelBackWait || c.restartingLocked(id, now)
+}
+
+// loadUnknownLocked reports whether a load of model that the node does not show as loaded may still be on its way.
+// c.mu must be held.
+func (c *Controller) loadUnknownLocked(id, model string, now time.Time) bool {
+	return c.notSettledLocked(id, now) || c.opUnderWayLocked(id, model)
 }
 
 // noteSwap writes what became of a loan on the cards of the tasks it names, and in the log of the task whose
@@ -465,10 +533,6 @@ func (c *Controller) loansAtStart() {
 			loans = append(loans, held{id, *n.LoadPrefs.Loan})
 		}
 	}
-	tasks := make([]*Task, 0, len(c.tasks))
-	for _, t := range c.tasks {
-		tasks = append(tasks, t)
-	}
 	c.mu.Unlock()
 	for _, h := range loans {
 		if due, _ := c.loanIsDue(&h.ln); !due {
@@ -481,20 +545,10 @@ func (c *Controller) loansAtStart() {
 		}
 		c.mu.Unlock()
 	}
-	for _, t := range tasks {
-		t.mu.Lock()
-		has := false
-		for _, s := range t.ModelSwaps {
-			has = has || s.State == "loading" || s.State == "loaded"
-		}
-		t.mu.Unlock()
-		if has && !t.running() {
-			c.settleSwaps(t)
-		}
-	}
+	c.settleCards(start)
 }
 
-// loanPass looks at every node on loan once and starts what can be done now.
+// loanPass looks at every node on loan once and starts what can be done now. Then it brings the tasks' cards in line.
 func (c *Controller) loanPass(now time.Time) {
 	type held struct {
 		id string
@@ -512,6 +566,7 @@ func (c *Controller) loanPass(now time.Time) {
 		due, keep := c.loanIsDue(&h.ln)
 		c.loanStep(h.id, h.ln, due, keep, now)
 	}
+	c.settleCards(now)
 }
 
 // What loanStep does with a node on loan.
@@ -555,9 +610,9 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if ln.Prev != nil && c.models[ln.Prev.Name] == nil {
 		return stays(ln.Prev.Name + " is no longer in the library")
 	}
-	hb, nc := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).conn
+	hb := c.peekLiveLocked(id).hb
 	reserved, lastCall, placing := c.peekLiveLocked(id).reserved, c.peekLiveLocked(id).lastCall, c.peekLiveLocked(id).placing != nil
-	if nc == nil || hb == nil || !hb.recv.After(nc.since) || now.Sub(nc.since) < modelBackWait || c.restartingLocked(id, now) {
+	if c.notSettledLocked(id, now) {
 		return loanWait, "", "" // offline, or just back and perhaps still loading its model again: not known yet what it runs
 	}
 	if hb.Engine != "" {
@@ -595,6 +650,9 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		}
 		if !ln.Tried.IsZero() && now.Sub(ln.Tried) < loanRetry {
 			return loanWait, "", ""
+		}
+		if ln.Prev != nil && c.models[ln.Prev.Name].Status != "ready" {
+			return loanWait, "", "" // its download failed or is not done: a load would be refused before it reached the node
 		}
 		return loanGo, "", ""
 	}

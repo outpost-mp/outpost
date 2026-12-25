@@ -122,6 +122,14 @@ func (c *Controller) helperNodesLocked() map[string]bool {
 
 // taskModelPlan works out the swaps for a task now. c.mu must not be held.
 func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
+	swaps, kept, _ = c.planTaskModels(t, false)
+	return swaps, kept
+}
+
+// planTaskModels is taskModelPlan. With join the plan is about to be used: the task joins the loans of the nodes it
+// leaves as they are (joinLoansLocked) under the same lock as the look at them, so that no put-back can begin in
+// between and take a model the plan counts on. ok is false, and nothing is planned, while one is under way.
+func (c *Controller) planTaskModels(t *Task, join bool) (swaps, kept []ModelSwap, ok bool) {
 	t.mu.Lock()
 	work := 0
 	if t.Plan != nil {
@@ -135,6 +143,13 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if join {
+		for _, lv := range c.lives {
+			if lv.loanBack != nil {
+				return nil, nil, false
+			}
+		}
+	}
 	helpers := c.helperNodesLocked()
 	var cands []pickCand
 	labels := map[string]string{}
@@ -175,7 +190,10 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 	for i := range kept {
 		kept[i].NodeName = c.nodeLabelLocked(kept[i].Node)
 	}
-	return swaps, kept
+	if join {
+		c.joinLoansLocked(t.ID, kept) // a node left as it is may run an earlier task's model: this task works with it too
+	}
+	return swaps, kept, true
 }
 
 // nodeLabelLocked is the node's display name. c.mu must be held.
@@ -231,8 +249,14 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	if !want {
 		return
 	}
-	swaps, kept := c.taskModelPlan(t)
-	c.joinLoans(t.ID, kept)            // a node left as it is may run an earlier task's model: this task works with it too
+	swaps, _, ok := c.planTaskModels(t, true)
+	for ; !ok; swaps, _, ok = c.planTaskModels(t, true) { // a put-back that began since the wait above
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 	held := c.loanSwapsOf(t.ID, swaps) // nodes that still run a model of an earlier round of this task: they stay on the card
 	t.mu.Lock()
 	t.ModelSwaps, t.SwapsOver = append(append([]ModelSwap{}, swaps...), held...), false
