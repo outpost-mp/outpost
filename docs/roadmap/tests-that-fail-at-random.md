@@ -13,3 +13,6 @@ one way: a log line written while the controller shuts down is saved at once too
 
 `sh testing/run_all.sh late` finds every test whose work outlives it, by waiting a moment before each test's folder is
 removed; it runs nightly with `perf`. The rules for new tests are in `testing/README.md`, "Tests that fail at random".
+
+Two more, found the same day: `TestSpareCopiesThatDoNotFinish` now waits for the spare copies a stopped task leaves behind, and
+`TestReadProcStats` opens 100 files instead of one, since an earlier test's leftovers may close a file between its two counts.

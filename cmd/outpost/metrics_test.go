@@ -52,13 +52,17 @@ func TestReadProcStats(t *testing.T) {
 	if p.RSSBytes < 1<<20 || p.OpenFiles < 3 {
 		t.Fatalf("Linux reading lacks memory or files: %+v", *p)
 	}
-	f, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
+	// Many files, since what earlier tests left behind may close a few meanwhile.
+	const opened = 100
+	for range opened {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
 	}
-	defer f.Close()
-	if q := readProcStats(); q.OpenFiles <= p.OpenFiles {
-		t.Errorf("an opened file is not counted: %d then %d", p.OpenFiles, q.OpenFiles)
+	if q := readProcStats(); q.OpenFiles < p.OpenFiles+opened/2 {
+		t.Errorf("%d opened files are not counted: %d then %d", opened, p.OpenFiles, q.OpenFiles)
 	}
 }
 

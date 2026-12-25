@@ -27,3 +27,5 @@ Three browser tabs left open for 75 days did not grow either (about 4 MB each); 
 It does not show real models, a graphics driver or the kernel, disk wear, or races that depend on real speed.
 
 Tests: `testing/year_drill.py`, with a build by `testing/year_build.py` in which the whole program's time runs up to 5,000 times faster.
+
+**Again on 2026-12-25**, after the code of the controller and of the nodes was simplified: 190 days in 92 minutes without an error. Memory in use went from 11.1 MB (day 10) to 11.9 MB on the controller and from 4.2 MB to 4.6 MB on the largest node; connections, goroutines (38 and 21), open files (14) and the time of the pages stayed level. Two short lists still filled up towards their limits: ids of deleted items (`forget.go`) and file counts of folders (`repocount.go`).
