@@ -427,6 +427,7 @@ var droppedReads = map[string]struct {
 	"node_mcp.go":               {1, "the note of an installed connector program; without it the program is installed again"},
 	"node_moecheck.go":          {1, "speed check results, measured again when missing"},
 	"node_speccheck.go":         {1, "speed check results, measured again when missing"},
+	"node_gpulook.go":           {1, "the graphics cards the node had last, written again at the next look that finds one"},
 	"node_verify.go":            {2, "model check stamps, checked again when missing"},
 	"node_vllm.go":              {1, "which vLLM version is current; none means install or pick the newest"},
 	"placement.go":              {1, "the placement log shown on the Nodes page"},

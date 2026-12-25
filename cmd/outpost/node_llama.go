@@ -268,8 +268,9 @@ func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress
 type llamaMgr struct {
 	n       *Node
 	mu      sync.Mutex
-	newest  string // model named by the newest ticket when it was a load ("" for any other request)
-	srv     *child // the running llama-server; nil when there is none
+	newest  string    // model named by the newest ticket when it was a load ("" for any other request)
+	srv     *child    // the running llama-server; nil when there is none
+	last    lastChild // the one that was stopped last
 	port    int
 	model   string
 	opts    ModelLoad // what runs, with everything the node added
@@ -283,6 +284,7 @@ type llamaMgr struct {
 	logTail *tailBuf
 	gen     int           // bumps on every start/stop so stale watchers exit
 	oomAt   uint64        // oomKills when this process started
+	blind   bool          // the model was loaded while no graphics card was found (node_gpulook.go), or after a load on it failed (ModelLoad.GPUFailed)
 	noRoom  bool          // it ran out of memory, and so did the try to start it again: nothing more is tried
 	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
 	seq     int           // the newest ticket of a request for this manager (begin; node_gpu.go)
@@ -482,6 +484,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 		l.cold = nil
 	}
 	srv := l.srv
+	l.last.set(srv)
 	l.srv, l.ready, l.model = nil, false, ""
 	l.gen++
 	l.epoch++
@@ -496,6 +499,10 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 		l.n.pushHeartbeat()
 		l.n.kvBeforeStop(kv, kvSrv) // seal the chats' caches while the server can still write them
 		srv.stop()
+		l.n.noteGPUStop()
+	} else if l.last.wait() {
+		// Another request is still stopping the one before (an unload, and at once a load): with that beside it, the
+		// next model would find the graphics card full and be put into RAM.
 		l.n.noteGPUStop()
 	}
 	l.n.kvAfterStop(kv)
@@ -582,6 +589,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}
+	blind := ml.GPUFailed || len(detectHardware().GPUs) == 0
 	l.at("load:checked")
 	var ok bool                              // is this still the newest request?
 	epoch, err := l.n.takeGPU(gpuChat, want) // only now: a load that failed a check above has not touched what runs
@@ -595,7 +603,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	l.mu.Lock()
 	if l.epoch == epoch {
-		l.asked = asked
+		l.asked, l.blind = asked, blind
 	}
 	l.mu.Unlock()
 	l.touch()

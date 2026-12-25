@@ -414,6 +414,15 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	return nil
 }
 
+// runtimeCtxFor is ctx for the install of llama.cpp for a model: one that needs a special build gets the newest release,
+// not the settled one.
+func runtimeCtxFor(ctx context.Context, model string) context.Context {
+	if ce := catalogEntry(model); ce != nil && ce.NeedsBuild != "" {
+		return wantNewestBuild(ctx)
+	}
+	return ctx
+}
+
 // loadPipelineOn is one try of loadPipeline. pr carries what a pool needs to know about its llama.cpp build (pool_newbuild.go).
 func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad, pr *poolRun) (err error) {
 	c.mu.Lock()
@@ -465,11 +474,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	}
 	pr.build, pr.stage = build, "install"
 	c.setFreshBuild(id, nil)
-	rtCtx := ctx
-	if ce := catalogEntry(ml.Name); ce != nil && ce.NeedsBuild != "" {
-		rtCtx = wantNewestBuild(ctx) // a model that needs a special build gets the newest release, not the settled one
-	}
-	if err := c.installRuntimeOn(rtCtx, id, build); err != nil {
+	if err := c.installRuntimeOn(runtimeCtxFor(ctx, ml.Name), id, build); err != nil {
 		return err
 	}
 	fresh := c.takeFreshBuild(id) // set when this load switched the node to another llama.cpp build

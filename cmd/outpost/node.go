@@ -125,6 +125,7 @@ type Node struct {
 	relocking   atomic.Bool   // a relockLoaded is waiting for a quiet moment
 	roomMu      sync.Mutex    // one room check (and its cleanup) at a time (reserveRoom)
 
+	gpus    gpuMemory                 // the graphics cards it had last, and the look for them while there are none (node_gpulook.go)
 	gpuStop atomic.Pointer[time.Time] // when a model server last ended (node_freevram.go)
 }
 
@@ -332,6 +333,7 @@ func runNode(args []string) error {
 	go n.unsavedLoop() // unsaved.go
 	go sweepTemps(*data, "work", "agent", "mcp", "engines")
 	go n.pauseTimer()
+	n.gpus.start(n)
 	go n.autoload()
 	go n.verifyModelsBackground()
 	go n.llama.idleLoop(context.Background())
@@ -901,14 +903,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.unload":
 			n.vllm.forget()
 			ticket := n.beginBoth()
-			go func() { // a load that came in after this unload keeps its model, one that came before gives way
-				had := n.vllm.stopIf(ticket)
-				if _, ok := n.llama.stopIf(ticket); ok || had {
-					n.saveAutoload(nil)
-				}
-				n.opStatus("model.unload", "", "done", 0, 0, "")
-				n.resendHello()
-			}()
+			go n.unloadAsked(ticket)
 		case "model.remove":
 			var mr ModelRemove
 			if json.Unmarshal(env.Body, &mr) == nil {
@@ -1050,7 +1045,7 @@ func (n *Node) hello() Hello {
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 		NetLock: netLockState(), MCPRun: n.mcpState(),
-		gpuDirs: hw.gpuDirs,
+		gpuDirs: hw.gpuDirs, MissingGPUs: n.gpus.said(n, hw.GPUs),
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()
@@ -1127,6 +1122,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.Workspaces = wsCount
 	chat := n.llama.look()
 	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
+	hb.LoadedWithoutGPU = chat.model != "" && chat.blind && n.gpus.have()
 	hb.IdleUnloaded = chat.state == llamaCold // still this node's model, available, but cold
 	hb.InferenceRdy = chat.state == llamaReady || hb.IdleUnloaded
 	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield
@@ -1366,6 +1362,17 @@ func (n *Node) loadAsked(ml ModelLoad, want int) {
 	if n.llama.tookEffect(ml.Name, want) { // not one that was refused: the settings that run stay the ones to load at the next start
 		n.saveAutoload(&ml)
 	}
+}
+
+// unloadAsked unloads the model for an unload that arrived with this ticket. A load that came in after it keeps its
+// model, one that came before gives way.
+func (n *Node) unloadAsked(ticket int) {
+	had := n.vllm.stopIf(ticket)
+	if _, ok := n.llama.stopIf(ticket); ok || had {
+		n.saveAutoload(nil)
+	}
+	n.opStatus("model.unload", "", "done", 0, 0, "")
+	n.resendHello()
 }
 
 func (n *Node) runJob(jd JobDispatch) { n.acceptJob(jd)() }

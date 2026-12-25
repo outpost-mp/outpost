@@ -274,6 +274,8 @@ func (n *Node) goToSleep() {
 	}()
 	defer n.closeForSleep()
 
+	n.waitStopped() // a model unloaded for idleness a moment ago can still be saving its chat caches
+
 	// One last look: something may have started here since the request. The
 	// controller's yes only covers what it knew when it answered; a message it
 	// sent just before (an install, a recheck, a copy) reset the idle clock here

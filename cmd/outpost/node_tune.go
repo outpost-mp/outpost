@@ -417,8 +417,9 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	if n.ext.attached() {
 		return nil, errors.New(engineAttachedMsg)
 	}
-	if n.vllm.active() {
-		return nil, errors.New("this node is serving a vLLM model; tuning is for llama.cpp models, so unload it first")
+	errVLLM := errors.New("this node is serving a vLLM model; tuning is for llama.cpp models, so unload it first")
+	if n.vllm.holdsCard() {
+		return nil, errVLLM
 	}
 	rt := n.currentRuntime()
 	if rt == nil {
@@ -494,7 +495,11 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 			return nil, err
 		}
 	} else {
-		n.sd.stopIdle() // it would take memory from what is measured
+		n.sd.stopIdle() // it would take memory from what is measured, as would a model that is just being unloaded
+		n.waitStopped()
+		if n.vllm.holdsCard() { // a load that waited for the same model
+			return nil, errVLLM
+		}
 	}
 
 	hw := detectHardware()

@@ -42,6 +42,7 @@ const (
 // nodeLockKind names the kind of every lock the Node reaches through its fields, as "Type.field".
 var nodeLockKind = map[string]string{
 	"Node.mu":            lockState,
+	"gpuMemory.mu":       lockState,
 	"Node.fpMu":          lockState, // who this node is (cfg, otherCfg)
 	"Node.specMu":        lockState, // speccheck.json and specHelp
 	"Node.moeMu":         lockState, // moecheck.json and moeHelp
@@ -335,7 +336,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
 			"fpMu":     "cfg otherCfg",
@@ -357,9 +358,9 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock:   "mu wakeMu yieldMu yieldTurn",
 			gStart:    "n pause",
-			gOwn:      "rechecking",
+			gOwn:      "rechecking last",
 			"yieldMu": "yield",
-			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
+			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted blind " +
 				"key fwds idleAfter lastUsed cold kv locked loading checking testing poolProofs collapses collapsing reloadedAt nonsense again againErr portTries telling",
 		}),
 	},
@@ -368,8 +369,8 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "opMu mu wakeMu",
 			gStart:  "n pause",
-			gOwn:    "installing",
-			gMu:     "seq wants loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gOwn:    "installing last",
+			gMu:     "seq wants loadSeq cancelLoad srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",

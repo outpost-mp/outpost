@@ -1,7 +1,9 @@
 package main
 
 import (
+	"log"
 	"os/exec"
+	"sync/atomic"
 	"time"
 )
 
@@ -88,6 +90,42 @@ func (c *child) stop() bool {
 	}
 	return c.kill()
 }
+
+// lastChild is the program a manager stopped last. A stop lets go of its program first and then ends it, which can take
+// a while (llama-server saves the chats' caches): for others there is no program in that time, while its memory is
+// still in use. Whoever needs that memory, or needs the program gone, calls wait.
+type lastChild struct{ p atomic.Pointer[child] }
+
+// set is called in the locked step that takes c away from its manager.
+func (l *lastChild) set(c *child) {
+	if c != nil {
+		l.p.Store(c)
+	}
+}
+
+// wait returns once that program has ended, and says whether it had to wait for it. It goes on without a program that
+// does not end in endingLimit, and the next caller does not wait for that one again.
+func (l *lastChild) wait() bool {
+	c := l.p.Load()
+	if c == nil || c.cmd.Process == nil || c.ended() {
+		return false
+	}
+	select {
+	case <-c.exited:
+	case <-time.After(endingLimit):
+		log.Printf("a model server (pid %d) that was being stopped has not ended; going on without it", c.cmd.Process.Pid)
+		l.forget(c)
+	}
+	return true
+}
+
+// forget is for a stop that gave up on its program: nobody waits for that one a second time.
+func (l *lastChild) forget(c *child) { l.p.CompareAndSwap(c, nil) }
+
+// endingLimit is well above the longest stop: llama-server's (kvStopBudget and llamaStop) and vLLM's (vllmStop) take
+// 35 seconds at most, and before either there is a heartbeat, which a dead connection can hold up, or a large chat
+// cache that is written to a slow disk. A variable for the tests.
+var endingLimit = 90 * time.Second
 
 // kill ends the program without asking and returns once it has ended (see stop).
 func (c *child) kill() bool {
