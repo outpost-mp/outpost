@@ -338,56 +338,100 @@ const nodeById = (id) => state && state.nodes.find((n) => n.id === id);
 // signIns counts how often the app was shown. What was asked before a sign-in may be answered after it: that late "not
 // signed in" must not put the sign-in page back over the app.
 let signIns = 0;
+let loginFor = null; // null while the app is on screen, else the sign-in page is: '' or the token of an invite link
 function showLogin() {
-  const at = signIns;
+  const inv = location.hash.match(/^#\/invite\/(\w+)/), what = inv ? inv[1] : '';
+  if (loginFor === what) return; // it is there: a late poll of the page under it must not move the focus out of the box being typed in
+  loginFor = what;
   clearInterval(stateTimer); stateTimer = null; stopStateStream();
-  $('app').classList.add('hidden');
-  // Before any password exists the same page offers first-run setup instead of sign-in.
-  const inv = location.hash.match(/^#\/invite\/(\w+)/);
-  if (inv) { showInvite(inv[1]); return; }
-  fetch('/api/setup', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ needed: false })).then((st) => {
-    if (at !== signIns) return;
+  // An open dialog, preview or the setup wizard sits outside #app. style.css hides them with this class instead of closing
+  // them, so the same person finds what they typed there when they sign in again.
+  $('app').classList.add('hidden'); document.body.classList.add('signed-out'); document.title = pageTitle('');
+  if (inv) { showInvite(what); return; }
+  loginDraw(signIns, true);
+}
+// Before any password exists the same page offers first-run setup instead of sign-in.
+function loginDraw(at, focus) {
+  fetch('/api/setup', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => null).then((st) => {
+    if (at !== signIns || loginFor !== '') return;
+    if (!st || typeof st.needed !== 'boolean') { // no answer: whether a name is asked for is not known, so the page stays as it was and asks again
+      if (focus) { $('invite').classList.add('hidden'); if ($('setup').classList.contains('hidden')) $('login').classList.remove('hidden'); $('pw').focus(); }
+      setTimeout(() => loginDraw(at, false), 3000); return;
+    }
     $('login-name-row').classList.toggle('hidden', !st.multi); // the name is asked only once there is more than one user
     $('invite').classList.add('hidden');
     $('setup').classList.toggle('hidden', !st.needed); $('login').classList.toggle('hidden', !!st.needed);
     $('setup-blocked').classList.toggle('hidden', st.allowed !== false);
-    $(st.needed ? 'su-new' : 'pw').focus();
+    if (focus || st.needed) $(st.needed ? 'su-new' : 'pw').focus();
   });
 }
+// signedIn runs after a sign-in on this page. When the page still holds what another person had open, it is loaded again
+// before anything of it can be seen; the same person goes on where they were.
+async function signedIn() {
+  let now = null;
+  for (let i = 0; i < 4 && !now; i++) { // a short failure must not cost the same person what is typed in an open dialog
+    if (i) await new Promise((r) => setTimeout(r, 1000));
+    try { now = await api('/api/me'); } catch (e) { if (!me.id) break; }
+  }
+  if (me.id && !now) { Guard.off(); location.reload(); return; } // an empty page finds out; drafts are kept per person
+  if (me.id && now.id !== me.id) { tabLeave(now.id); return; }
+  if (now) tabOwner(now.id);
+  showApp();
+}
+function outerSignedIn() { if (loginFor === '') signedIn(); } // the page around this one has signed in
 function showApp(first) { // first: the state, when it was just read
-  signIns++; BoxKeep.on();
+  signIns++; BoxKeep.on(); loginFor = null; document.body.classList.remove('signed-out');
   if (/^#\/invite\//.test(location.hash)) history.replaceState(null, '', '#/');
   loadMe();
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
   refresh(first); startStateStream();
+  if (openJobId) { clearTimeout(jobTimer); pollJob(); } // a dialog left open under the sign-in page goes on
+  if (!$('modal-check').classList.contains('hidden')) { pollCheck(); pollLinks(); }
+  if (cmpId && !$('modal-compare').classList.contains('hidden')) { $('cmp-err').classList.add('hidden'); cmpPoll(); }
+  for (const f of document.querySelectorAll('iframe')) try { if (f.contentWindow.outerSignedIn) f.contentWindow.outerSignedIn(); } catch (e) { /* another origin */ } // a thread in the pane
   if (typeof wizMaybe === 'function') wizMaybe(); // the first-run setup wizard, once (wizard.js)
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
 // is the fallback when the stream does not work (a buffering proxy, an old controller).
+// A page whose stream worked before, or only failed because the controller was away, opens it again once the controller
+// answers: at once the first time, then after 1, 2, 4... up to 10 minutes. Polling goes on until the stream has sent
+// something. Where a stream opens but nothing ever came through, polling is what works, and it stays.
 let stateES = null, stateFails = 0, statePushed = 0, stateHeard = 0;
+let stateWorked = false, stateAgain = false, stateNext = 0, stateGap = 0; // stateWorked: a stream of this page has sent something
 function startStateStream() {
   if (stateES || stateTimer) return;
   if (!window.EventSource) { stateTimer = setInterval(statePoll, 2000); return; }
   stateOpen(); tabShown();
-  // A stream that opened but stays silent (buffered by a proxy) also falls back.
-  setTimeout(() => { if (stateES && !statePushed) { stateES.close(); stateES = null; if (!stateTimer) stateTimer = setInterval(statePoll, 2000); } }, 8000);
+}
+function statePolling(again) { // again: a stream may work later
+  if (stateES) { stateES.close(); stateES = null; }
+  stateAgain = again;
+  if (!stateTimer) stateTimer = setInterval(statePoll, 2000);
+}
+function stateRetry() { // the controller has just answered a poll
+  if (!stateTimer || stateES || !stateAgain || Date.now() < stateNext) return;
+  stateGap = Math.min(stateGap * 2 || 60000, 600000); stateNext = Date.now() + stateGap;
+  statePushed = 0; stateFails = 2; // one error ends this try
+  stateOpen();
 }
 function stateOpen() {
   stateHeard = Date.now();
   stateBase = null;
-  stateES = new EventSource('/api/state/events?patch=1' + (tabQuiet ? '&quiet=1' : ''));
+  const es = stateES = new EventSource('/api/state/events?patch=1' + (tabQuiet ? '&quiet=1' : ''));
+  // A stream that opened but stays silent (buffered by a proxy) also falls back.
+  setTimeout(() => { if (stateES === es && !statePushed) statePolling(stateWorked); }, 8000);
   stateES.addEventListener('ping', () => { stateHeard = Date.now(); });
   stateES.addEventListener('state', (e) => {
     stateFails = 0; statePushed = stateHeard = Date.now(); stateSilent = 0; $('offline-banner').classList.add('hidden');
+    stateWorked = true; stateGap = 0; clearInterval(stateTimer); stateTimer = null;
     let d; try { d = JSON.parse(e.data); } catch (x) { d = {}; }
     stateBase = d.state || statePatch(stateBase, d.patch);
     if (!stateBase) { stateES.close(); stateOpen(); return; } // a change to something this page does not have: start over
     applyPushed({ ...d, state: stateBase });
   });
   stateES.onerror = () => {
-    if (++stateFails < 3) return; // EventSource retries on its own first
-    stateES.close(); stateES = null;
-    if (!stateTimer) stateTimer = setInterval(statePoll, 2000);
+    if (es.readyState !== 2 && ++stateFails < 3) return; // EventSource retries on its own first, but not after an HTTP error
+    statePolling(true);
   };
 }
 // A cut network ends nothing: the stream only goes quiet, for many minutes. It says something at least every 20 s, so
@@ -437,13 +481,13 @@ function pollLater(f, ms) { return setTimeout(() => { if (tabQuiet) tabWaits.add
 function stopStateStream() { if (stateES) { stateES.close(); stateES = null; } statePushed = 0; stateFails = 0; }
 $('login-form').onsubmit = async (e) => {
   e.preventDefault(); $('login-err').classList.add('hidden');
-  try { await post('/api/login', { name: $('login-name').value, password: $('pw').value }); $('pw').value = ''; showApp(); }
+  try { await post('/api/login', { name: $('login-name').value, password: $('pw').value }); $('pw').value = ''; await signedIn(); }
   catch (err) { $('login-err').textContent = err.message; $('login-err').classList.remove('hidden'); }
 };
 $('setup-form').onsubmit = async (e) => {
   e.preventDefault(); const err = $('setup-err'); err.classList.add('hidden');
   if ($('su-new').value !== $('su-new2').value) { err.textContent = 'The passwords do not match.'; err.classList.remove('hidden'); return; }
-  try { await post('/api/setup', { password: $('su-new').value }); $('su-new').value = $('su-new2').value = ''; showApp(); }
+  try { await post('/api/setup', { password: $('su-new').value }); $('su-new').value = $('su-new2').value = ''; await signedIn(); }
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
 };
 // The signed-in user: shown in the sidebar, and admin-only links appear only for admins.
@@ -464,7 +508,10 @@ function pageTitle(page) {
   return page ? 'Outpost · ' + page : 'Outpost';
 }
 async function loadMe() {
-  try { me = await api('/api/me'); } catch (e) { return; }
+  let now;
+  try { now = await api('/api/me'); } catch (e) { return; }
+  if (me.id && now.id !== me.id) { tabLeave(now.id); return; } // the sign-in of this browser changed to somebody else's
+  me = now;
   tabUser(me.id);
   applyBrand(me.brand);
   // The Run code switch of a chat not started yet shows the person's default, which arrives with this answer.
@@ -478,19 +525,23 @@ async function loadMe() {
 // An invite link (#/invite/<token>) lets a new user choose their own password.
 let inviteTok = '';
 async function showInvite(tok) {
-  inviteTok = tok;
+  inviteTok = tok; $('invite-form').classList.remove('hidden'); $('invite-err').classList.add('hidden'); // a bad link opened before this one hid the form
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.remove('hidden');
-  try { const r = await api('/api/invite/' + tok); $('invite-hello').textContent = `Hello ${r.name}. Choose a password to finish setting up your account.`; $('iv-new').focus(); }
-  catch (e) { $('invite-hello').textContent = e.message; $('invite-form').classList.add('hidden'); }
+  try { const r = await api('/api/invite/' + tok); if (tok !== inviteTok) return; $('invite-hello').textContent = `Hello ${r.name}. Choose a password to finish setting up your account.`; $('iv-new').focus(); }
+  catch (e) { if (tok !== inviteTok) return; $('invite-hello').textContent = e.message; $('invite-form').classList.add('hidden'); }
 }
 $('invite-form').onsubmit = async (e) => {
   e.preventDefault(); const err = $('invite-err'); err.classList.add('hidden');
   if ($('iv-new').value !== $('iv-new2').value) { err.textContent = 'The passwords do not match.'; err.classList.remove('hidden'); return; }
-  try { await post('/api/invite/' + inviteTok, { password: $('iv-new').value }); $('iv-new').value = $('iv-new2').value = ''; history.replaceState(null, '', '#/'); showApp(); }
+  try { await post('/api/invite/' + inviteTok, { password: $('iv-new').value }); $('iv-new').value = $('iv-new2').value = ''; history.replaceState(null, '', '#/'); await signedIn(); }
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
 };
 window.addEventListener('hashchange', () => { if (/^#\/invite\//.test(location.hash) && $('app').classList.contains('hidden')) showLogin(); });
-$('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); BoxKeep.drop(); showLogin(); };
+$('btn-logout').onclick = async () => {
+  try { await post('/api/logout'); }
+  catch (e) { if (e.message !== SIGNED_OUT) { toast('You are still signed in. ' + e.message, 6000); return; } }
+  tabLeave();
+};
 
 // Browsers (Android Firefox, notably) remember a page's icon against the URL it
 // was loaded with. This app changes route with the hash and never reloads, so the
@@ -705,7 +756,7 @@ $('recovered-banner').addEventListener('click', async (e) => {
 let failures = 0;
 async function refresh(first) {
   // A reply cut off mid-body (Safari cancels fetches as the page reloads) parses as null; keep the last state.
-  try { const s = first || await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; stateRevs(s); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
+  try { const s = first || await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; stateRevs(s); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; stateRetry(); } // polling: ask for notifications (and groups, off the stream) each time
   catch (e) {
     if (e.message === SIGNED_OUT) return;
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');
@@ -776,8 +827,10 @@ function versionWatch() {
   if (state.version === bootVersion) return;
   const el = document.activeElement;
   const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
+  // A picture prompt stays in its box when it was sent, and counts only while no picture of the list was made from it.
+  const drawn = (t) => t.id === 'img-prompt' && imgGens.some((g) => (g.prompt || '').trim() === t.value.trim());
   // A message that was written but not sent, here or in a thread open in the pane (its own frame), would be lost.
-  const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input')].some((t) => t.value && t.value.trim()) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
+  const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
   const frames = [...document.querySelectorAll('iframe')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
   bootVersion = state.version;
@@ -968,27 +1021,38 @@ async function copyText(text) {
 }
 const taskLink = (id) => location.origin + location.pathname + '#/tasks/' + id;
 
+async function renameTask(id, title) {
+  try {
+    const s = await post(`/api/tasks/${id}/meta`, { title }), t = taskById(id);
+    tasksSeq++; if (t) Object.assign(t, s);
+    if (taskDetail && taskDetail.id === id) { taskDetail.title = s.title; setHTML('tv-title', esc(s.title)); }
+  } catch (e) { toast('Rename failed: ' + e.message); }
+}
+async function renameAsk(id, was) {
+  const name = ((await askText('New name for this task', was, { ok: 'Rename' })) || '').trim();
+  if (name && name !== was) { await renameTask(id, name); renderSideTasks(); }
+}
 function startRename(id) {
   const t = taskById(id);
   if (!t) return;
   renamingId = id; renderSideTasks(true);
-  if (!$('side-rename')) { renamingId = null; return; }
   const inp = $('side-rename');
-  inp.focus(); inp.select();
+  if (inp) { inp.focus(); inp.select(); }
+  // The row is not in the list (a filter, a folded group) or the list is not on screen (a phone's closed drawer): ask instead.
+  // A box that cannot take the focus would never be left either, and the list stands still while one is open.
+  if (!inp || document.activeElement !== inp) { renamingId = null; renderSideTasks(true); renameAsk(id, t.title); return; }
   let done = false;
   const finish = async (save) => {
     if (done) return; done = true;
     const name = inp.value.trim();
     renamingId = null;
-    if (save && name && name !== t.title) {
-      try { const s = await post(`/api/tasks/${id}/meta`, { title: name }); tasksSeq++; Object.assign(t, s); if (taskDetail && taskDetail.id === id) { taskDetail.title = s.title; setHTML('tv-title', esc(s.title)); } }
-      catch (e) { toast('Rename failed: ' + e.message); }
-    }
+    if (save && name && name !== t.title) await renameTask(id, name);
     renderSideTasks();
     const link = document.querySelector(`.side-task[data-task="${CSS.escape(id)}"] .side-task-link`);
     if (link) link.focus();
   };
   inp.addEventListener('keydown', (e) => {
+    if (composing(e)) return; // the Enter or Esc of an input method
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
   });

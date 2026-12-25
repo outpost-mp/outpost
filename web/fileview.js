@@ -202,7 +202,7 @@ document.addEventListener('click', (e) => {
 }, true);
 
 document.addEventListener('keydown', (e) => {
-  if (!fv.el) return;
+  if (!fv.el || loginFor !== null) return; // under the sign-in page it takes no keys
   if (e.key === 'Escape') { e.preventDefault(); fvClose(); }
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);

@@ -267,7 +267,7 @@ async function loadSecurity() {
 }
 $('sessions-list').onclick = async (e) => { const id = e.target.dataset.sess; if (id) { await api('/api/sessions/' + id, { method: 'DELETE' }).catch((x) => toast(x.message)); loadSecurity(); } };
 $('tokens-list').onclick = async (e) => { const id = e.target.dataset.tok; if (id && await askConfirm('Revoke this token? Scripts using it stop working.')) { await api('/api/apitokens/' + id, { method: 'DELETE' }).catch((x) => toast(x.message)); loadSecurity(); } };
-$('sess-all').onclick = async () => { if (await askConfirm('Sign out every browser, including this one?')) { try { await post('/api/sessions/logout-all'); location.reload(); } catch (e) { toast(e.message); } } };
+$('sess-all').onclick = async () => { if (await askConfirm('Sign out every browser, including this one?')) { try { await post('/api/sessions/logout-all'); tabLeave(); } catch (e) { toast(e.message); } } };
 // "May approve held plans" is offered for a full-access token only, and is off each time it appears.
 function tokHeldShow() { const pick = document.querySelector('input[name=tok-scope]:checked'); const full = !!pick && pick.value === 'full'; $('tok-held-row').classList.toggle('hidden', !full); if (!full) $('tok-held').checked = false; }
 document.querySelectorAll('input[name=tok-scope]').forEach((el) => { el.onchange = tokHeldShow; });
