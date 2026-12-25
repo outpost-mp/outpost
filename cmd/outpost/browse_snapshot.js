@@ -4,8 +4,16 @@
   const MAXN = 400;
   const visible = (el) => {
     const s = getComputedStyle(el);
+    // No box of its own, only what is in it (SvelteKit wraps its whole page in one).
+    if (s.display === 'contents') return Array.from(el.childNodes).some((c) => c.nodeType === 1 ? visible(c) : c.nodeType === 3 && s.visibility !== 'hidden' && textShown(c));
     if (s.display === 'none' || s.visibility === 'hidden' || el.hidden) return false;
     const r = el.getBoundingClientRect();
+    return r.width > 0 || r.height > 0;
+  };
+  const textShown = (t) => {
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    const r = range.getBoundingClientRect();
     return r.width > 0 || r.height > 0;
   };
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();

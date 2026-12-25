@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -49,7 +48,7 @@ func Effective(global, node string) string {
 }
 
 // Policy is what the sandbox-child process applies to itself before it
-// execs the job's command. It travels as base64 JSON in argv.
+// execs the job's command. How it gets there: policy_linux.go.
 type Policy struct {
 	Mode     string   `json:"mode"`
 	Dir      string   `json:"dir"`      // job workspace, read/write
@@ -67,16 +66,10 @@ type Policy struct {
 	Seccomp  bool     `json:"seccomp"`
 }
 
-func (p *Policy) Encode() string {
-	b, _ := json.Marshal(p)
-	return base64.StdEncoding.EncodeToString(b)
-}
+func (p *Policy) Encode() ([]byte, error) { return json.Marshal(p) }
 
-func DecodePolicy(s string) (*Policy, error) {
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		return nil, err
-	}
+// DecodePolicy refuses a policy that is cut short: what is left is no JSON then.
+func DecodePolicy(b []byte) (*Policy, error) {
 	var p Policy
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, err
@@ -104,7 +97,29 @@ var sandboxSystemRO = []string{
 	"/etc/passwd", "/etc/group", "/etc/localtime", "/etc/timezone", "/etc/os-release", "/etc/mime.types",
 	"/etc/gitconfig", "/etc/terminfo", "/etc/protocols", "/etc/services", "/etc/inputrc", "/etc/shells",
 	"/etc/environment", "/etc/lsb-release", "/etc/debian_version", "/etc/redhat-release", "/etc/java",
-	"/etc/java-17-openjdk", "/etc/java-21-openjdk", "/etc/fonts", "/etc/magic", "/usr/local",
+	"/etc/fonts", "/etc/magic", "/usr/local",
+	"/etc/php.ini", "/etc/php.d", // Fedora and its like; Debian's are in sandboxSystemROGlobs
+	"/etc/R/Renviron", "/etc/R/ldpaths", "/etc/R/Makeconf", "/etc/R/repositories", "/etc/R/javaconf",
+	"/etc/maven/m2.conf", "/etc/maven/logging",
+}
+
+// sandboxSystemROGlobs are more such places, with a version in the name. The programs in /usr reach them through links,
+// and without them a Java compiler or PHP's extensions fail with errors that say nothing about the sandbox. What a
+// machine's owner may have written a password or token into is left out: Maven's settings.xml, R's
+// Renviron.site and Rprofile.site, and PHP's settings for web servers (fpm, apache2), which hold environments of sites.
+// PHP's settings for the command line are shown, although a password can stand there too: without them PHP has no modules.
+var sandboxSystemROGlobs = []string{
+	"/etc/java-*-openjdk", "/etc/php/*/cli", "/etc/php/*/mods-available",
+}
+
+// systemROFound lists what sandboxSystemROGlobs matches here.
+func systemROFound() []string {
+	var out []string
+	for _, g := range sandboxSystemROGlobs {
+		m, _ := filepath.Glob(g)
+		out = append(out, m...)
+	}
+	return out
 }
 
 // sandboxDevRW are the device files and folders a command may use. The rest of /dev (disks, GPUs,
@@ -279,18 +294,25 @@ func unavailable(format string, a ...any) *Unavailable {
 	return &Unavailable{Message: fmt.Sprintf(format, a...)}
 }
 
+// GoLists is the folder of the package store with the lists of the versions it holds.
+const GoLists = "go-lists"
+
 // GoProxy puts the node's clean package store in front of the Go module
 // proxy list: modules it holds come from disk (the go command still checks
 // each one against go.sum and the checksum database), the rest from host (or
 // the default proxy). Without the network only the store is used. "" when
 // there is no store.
+//
+// The go command takes the list of a module's versions from the first proxy that has one, so with the network the store
+// shows none: "go get x@latest" would settle for whatever version the store happens to hold. Without the network
+// that is the best there is, and the lists are shown.
 func GoProxy(storeDir, host string, network bool) string {
 	if storeDir == "" {
 		return ""
 	}
 	u := FileURL(filepath.Join(storeDir, "go"))
 	if !network || host == "off" {
-		return u
+		return u + "," + FileURL(filepath.Join(storeDir, GoLists))
 	}
 	if host == "" {
 		host = "https://proxy.golang.org,direct"

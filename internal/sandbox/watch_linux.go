@@ -31,18 +31,18 @@ const (
 	WatchLimit = watchGrace + watchLeftoversTimeout + 4*time.Second
 )
 
-// runWatcher is "sandbox-child --watch <policy>". It leaves with the command's own exit code.
+// runWatcher is "sandbox-child --watch". It leaves with the command's own exit code.
 func runWatcher(args []string) {
 	die := func(format string, a ...any) {
 		fmt.Fprintf(os.Stderr, "outpost sandbox: "+format+"\n", a...)
 		os.Exit(125)
 	}
-	if len(args) != 1 {
+	if len(args) != 0 {
 		die("missing policy")
 	}
-	p, err := DecodePolicy(args[0])
+	p, policy, err := takePolicy()
 	if err != nil {
-		die("bad policy: %v", err)
+		die("%v", err)
 	}
 	if _, _, e := syscall.Syscall6(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0, 0, 0, 0); e != 0 {
 		die("watch the command: %v", e)
@@ -52,11 +52,9 @@ func runWatcher(args []string) {
 	runtime.LockOSThread() // Pdeathsig is about the thread that starts the child
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
-	exe, err := os.Executable()
-	if err != nil {
-		die("cannot find the node binary: %v", err)
-	}
-	cmd := exec.Command(strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", args[0])
+	cmd := exec.Command(selfExe, "sandbox-child")
+	cmd.Args[0] = "outpost"
+	cmd.ExtraFiles = []*os.File{policy} // policyFD
 	cmd.Env = []string{}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if p.NetNS {
@@ -73,6 +71,7 @@ func runWatcher(args []string) {
 	if err := cmd.Start(); err != nil {
 		die("start the command: %v", err)
 	}
+	policy.Close()
 	go func() {
 		<-term
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)

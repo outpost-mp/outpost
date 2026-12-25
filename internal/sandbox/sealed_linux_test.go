@@ -104,6 +104,22 @@ func TestSealedSelfCheckPasses(t *testing.T) {
 	}
 }
 
+// A program's folder may be reached through a link (a data folder that was moved to another disk).
+func TestSealedFolderThroughALink(t *testing.T) {
+	if asUser(t) {
+		return
+	}
+	s := probeSpec(t)
+	link := filepath.Join(t.TempDir(), "app")
+	if err := os.Symlink(s.App, link); err != nil {
+		t.Fatal(err)
+	}
+	s.App, s.Argv = link, []string{"/bin/sh", "-c", "ls " + SealedApp}
+	if out, errs, code := runSpec(t, s, ""); code != 0 || out != "file\nprobe\n" {
+		t.Errorf("exit %d, %q %q", code, out, errs)
+	}
+}
+
 func trySealedWithoutGroup() error {
 	p, err := startSealed(&SealedSpec{Scratch: 1 << 20, Files: 1 << 20, Dir: SealedScratch})
 	if err != nil {
