@@ -124,6 +124,20 @@ Three faults in the node code (a refused second update that ended the first one'
 
 Known and not fixed: a power cut in the moment between setting copies aside and writing the pin leaves the newer copies set aside, and programs already stored stay stored when the update repository is changed.
 
+## Sixth round
+
+The sixth round (December 25, 2026) went through what was merged in the days before, about 33,000 breaks. All but about 90 of the 12,200 breaks in the code since the fifth round were tried: 61% were noticed before the tests were written, and 71% after. Of the older part a random sample of 2,500 was tried once: 64% were noticed. It also gave some tests; that part was not measured again. Tests slower than 6 seconds were left out when the breaks were tried first, and only the new tests ran the second time.
+
+- **Accounts, money, settings** (`user_delete_gaps_test.go`, `tasks_replan_gaps_test.go`, `advisor_gaps_test.go`, `settings_form_gaps_test.go`, `claude_settings_gaps_test.go`): an account that could only be deleted in part stays switched off and can be deleted again, one account's deletion leaves the others, who may plan again with a paid planner or ask for paid advice.
+- **Models on loan and nodes** (`task_loans_gaps_test.go`, `load_loan_gaps_test.go`, `placement_gaps_test.go`, `sleep_gaps_test.go`, `node_rest_gaps_test.go`, `gpu_yield_gaps_test.go`, `gpu_unused_gaps_test.go`, `gen_norun_gaps_test.go`): every step of a loan is on disk, how long a put-back waits, what keeps a node from being filled, waking, battery and heat.
+- **Updates, pools, moving the controller** (`update_auto_gaps_test.go`, `rollout_rules_gaps_test.go`, `pool_build_gaps_test.go`, `pool_answers_gaps_test.go`, `controller_move_gaps_test.go`, `node_move_gaps_test.go`, `launcher_gaps_test.go`, `backup_restore_gaps_test.go`, `crash_report_gaps_test.go`, `node_link_events_gaps_test.go`, `job_records_gaps_test.go`): what proves a build, waves and their judge, the build a pool loads on, a crash report that cannot be put aside.
+- **Chats, documents and pages** (`chat_notes_gaps_test.go`, `chat_opinion_gaps_test.go`, `chat_run_files_gaps_test.go`, `stash_chunk_gaps_test.go`, `web_page_gaps_test.go`, `web_answer_gaps_test.go`, `officelost_gaps_test.go`, `noleak_gaps_test.go`): what counts as a heading or a table, what a long page gives the model, what an edit of an Office file loses, logins that are hidden.
+- **The rest** (`api_copies_gaps_test.go`, `model_memory_gaps_test.go`, `sample_week_gaps_test.go`, and `gguf_gaps_test.go`, `claude_models_gaps_test.go`, `power_gaps_test.go`, `names_gaps_test.go` in their packages).
+
+One bug was found and handed to the work on the controller: a chat that read an Office file whose address or name has no extension got the bytes of the file instead of its text.
+
+Still weak: the start of model servers (`node_llama.go`), the test of a pool on the node (`node_poolcheck.go`, whose own tests are slower than the limit, so the real number is better), an update of everything (`rollout.go`), and how a tool round of a chat ends (`chat_tools.go`).
+
 ## Not covered
 
 What is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.
