@@ -37,7 +37,12 @@ CTX = ssl.create_default_context(); CTX.check_hostname = False; CTX.verify_mode 
 RPC_STUB = """#!/usr/bin/env python3
 import socket, sys
 s = socket.create_server(("127.0.0.1", int(sys.argv[sys.argv.index("-p") + 1])))
-while True: s.accept()[0].close()
+while True:
+    c = s.accept()[0]
+    c.settimeout(5)
+    try: c.sendall(c.recv(256, socket.MSG_WAITALL))
+    except OSError: pass
+    c.close()
 """
 
 ap = argparse.ArgumentParser()

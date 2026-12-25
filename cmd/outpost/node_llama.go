@@ -320,7 +320,8 @@ type llamaMgr struct {
 	loading  int  // loads in progress, including their speed checks (relockLoaded waits for them)
 	checking int  // speed checks in progress (moeTrial, specTrial): the GPU yield, idle unload and Unload now leave them alone
 
-	testing int // the epoch of a pooled load whose server is still being tested (node_poolcheck.go); 0 for none
+	testing    int                  // the epoch of a pooled load whose server is still being tested (node_poolcheck.go); 0 for none
+	poolProofs map[string]time.Time // when each pool answered the long test question (poolProof)
 
 	pause func(point string) // nil outside tests: called at named points, so a test can let something else happen exactly there (at)
 }
@@ -659,7 +660,8 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			}
 		}
 	}
-	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (ml.GPULayers == "" || ml.GPULayers == "auto") {
+	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (!ml.pooled() || c.Slower && c.GPUTPS == 0) && // "0" keeps a pool's helpers empty too: only for a GPU that did not work at all
+		(ml.GPULayers == "" || ml.GPULayers == "auto") {
 		switch {
 		case c.Slower:
 			ml.GPULayers = "0" // measured: this GPU is slower than the CPU (an explicit layer count is kept)
@@ -733,6 +735,16 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit // not LoadNone: taking only that away has its own retry below
+	if ml.pooled() {
+		if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
+			l.forgetProof(rt, ml)
+			if _, ok := l.stopOwn(epoch); !ok {
+				return false
+			}
+			fail("%v", err)
+			return true
+		}
+	}
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -803,7 +815,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	if err == nil && ml.pooled() {
 		done := l.beginCheck()
-		terr := l.testPool(ml, op, epoch)
+		terr := l.testPool(rt, ml, op, epoch)
 		done()
 		if errors.Is(terr, errSuperseded) {
 			log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -818,6 +830,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	if err != nil {
+		l.forgetProof(rt, ml)
 		if _, ok := l.stopOwn(epoch); !ok {
 			return false
 		}
@@ -1170,6 +1183,7 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.srv, l.ready, l.hung = nil, false, false
+	delete(l.poolProofs, poolProof(rt, ml)) // it hung, crashed, lost a helper or lost its way: the next load tests all of it
 	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
 	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
 	// Also one that counted as ready: then the program that has the port answered in its place.
@@ -1188,7 +1202,9 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
-	if h := cutHelper(l.fwds); h != "" {
+	if a := absentHelper(l.fwds, true); a != nil && !hung { // it may have ended for that: the model did not fit without the helper, say
+		lastErr = fmt.Sprintf("%v (%v): %s", a, err, tail)
+	} else if h := cutHelper(l.fwds); h != "" {
 		lastErr = fmt.Sprintf("the connection to %s, "+helperLost+", and llama-server stops then (%v)", h, err)
 	}
 	l.lastErr = lastErr
@@ -1284,17 +1300,30 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
 // as ready), and stays with it until it answers. The error is that of the start.
 func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
+	if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
+		return err
+	}
 	if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
 		return err
 	}
 	// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
 	// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
-	if err := l.waitReady(epoch, l.n.loadLimitOf(ml)); errors.Is(err, errReadyTimeout) {
+	err := l.waitReady(epoch, l.n.loadLimitOf(ml))
+	why, end := " was started again after it stopped, and did not answer: ", errors.Is(err, errReadyTimeout)
+	if err == nil { // it answers, but maybe without a helper
+		l.mu.Lock()
+		if l.epoch == epoch && l.ready {
+			err, why = absentHelper(l.fwds, false), " was started again after it stopped: "
+			end = err != nil
+		}
+		l.mu.Unlock()
+	}
+	if end {
 		l.mu.Lock()
 		seq := l.seq
 		l.mu.Unlock()
 		if stopped, ok := l.stopOwn(epoch); ok {
-			msg := ml.Name + " was started again after it stopped, and did not answer: " + err.Error()
+			msg := ml.Name + why + err.Error()
 			log.Printf("%s", msg)
 			// The stop can take ten seconds. A request that came meanwhile (a load of this same model, say) has
 			// the node now: this failure is not its result, and must not be reported under its name.
@@ -1386,7 +1415,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)
 			}
-			if strings.Contains(lastErr, helperLost) { // says more than the server's last lines
+			if strings.Contains(lastErr, helperLost) || strings.Contains(lastErr, helperAbsent) { // says more than the server's last lines
 				return errors.New(lastErr)
 			}
 			msg := serverStoppedLoading

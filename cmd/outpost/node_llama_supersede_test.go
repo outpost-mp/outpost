@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,6 +27,20 @@ func runFakeLlamaServer(args []string) {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--port" {
 			port = args[i+1]
+		}
+	}
+	if i := slices.Index(args, "--rpc"); i >= 0 && i+1 < len(args) { // as llama.cpp: it asks each helper, and goes on without one that does not answer
+		for _, addr := range strings.Split(args[i+1], ",") {
+			if c, err := net.Dial("tcp", addr); err == nil {
+				_, _ = c.Write(make([]byte, 4*rpcGreeting))
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				_, err = io.ReadFull(c, make([]byte, 4*rpcGreeting))
+				c.Close()
+				if err != nil && os.Getenv("OUTPOST_FAKE_NEEDS_HELPERS") != "" { // the model does not fit without it
+					fmt.Fprintln(os.Stderr, "failed to allocate buffer")
+					os.Exit(1)
+				}
+			}
 		}
 	}
 	if dir := os.Getenv("OUTPOST_FAKE_PIDS"); dir != "" {

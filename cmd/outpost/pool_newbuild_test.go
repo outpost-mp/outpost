@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -300,4 +302,22 @@ func TestPoolStaysOnAHeldBuild(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	wantTold(t, "held", a, "model.load m")
+}
+
+// A helper that could not be reached says nothing about the build. One that did not take part may, as a lost one.
+func TestAbsentHelperAndTheBuild(t *testing.T) {
+	f := &rpcForward{peer: RPCPeer{Name: "a-helper"}}
+	may, sure := poolBuildFault("load", fmt.Errorf("%s: %w", poolTestFailed, absentHelper([]*rpcForward{f}, false)))
+	if !may || sure {
+		t.Errorf("a helper that does not take part: may %v, sure %v", may, sure)
+	}
+	if may, _ := poolBuildFault("load", fmt.Errorf("%w: failed to allocate buffer", absentHelper([]*rpcForward{f}, false))); !may {
+		t.Error("memory that ran out because a helper took no part speaks against going back")
+	}
+	if absentHelper([]*rpcForward{f}, true) != nil {
+		t.Error("a server that ended before it tried the helper blames it")
+	}
+	if may, _ := poolBuildFault("load", errors.New("this node cannot reach a-helper, which is to lend this model memory, on port 8444")); may {
+		t.Error("a firewall is taken for a fault of the build")
+	}
 }

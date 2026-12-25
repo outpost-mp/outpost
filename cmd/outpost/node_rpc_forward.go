@@ -9,9 +9,11 @@ package main
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -25,6 +27,87 @@ type rpcForward struct {
 	peer RPCPeer
 	once sync.Once
 	cut  atomic.Int64 // unix nanoseconds when the helper's end was lost while llama-server still used it
+	used atomic.Bool  // llama-server opened a connection to it
+	in   atomic.Bool  // and got more than a greeting: the helper takes part (rpcGreeting)
+}
+
+// rpcGreeting is more than a helper's RPC server says in the greeting of a connection (36 bytes), and no more than it has
+// said once llama-server has also asked how many devices it has.
+const rpcGreeting = 40
+
+// helperAbsent is part of the error of a pooled load whose llama-server runs without one of its helpers. The controller
+// reads it (poolBuildFault), also from nodes on another version: do not change it.
+const helperAbsent = "is not part of the pool"
+
+// absentHelper is an error when llama-server does not use one of its helpers. llama.cpp only writes a line to its log when
+// it cannot reach one at its start, or cannot agree with it, and goes on without. tried: only one that it did try, for a
+// server that ended and may not have got that far.
+func absentHelper(fwds []*rpcForward, tried bool) error {
+	for _, f := range fwds {
+		if !f.in.Load() && (f.used.Load() || !tried) {
+			return fmt.Errorf("%s %s: llama-server got no answer from it that it could use, and went on without its memory", f.peer.label(), helperAbsent)
+		}
+	}
+	return nil
+}
+
+func (p RPCPeer) label() string { return cmp.Or(p.Name, p.Addr) }
+
+// helperPatience is how long helpers are tried before a pooled load fails: one whose RPC server ended needs some seconds
+// to start it again.
+var helperPatience = 12 * time.Second
+
+// reachHelpers makes sure that this node reaches every helper, before llama-server is started and goes on without it.
+// It ends early when epoch is over.
+func (l *llamaMgr) reachHelpers(peers []RPCPeer, epoch int) error {
+	errs := make([]error, len(peers))
+	var wg sync.WaitGroup
+	for i, p := range peers {
+		wg.Go(func() {
+			for end := time.Now().Add(helperPatience); ; time.Sleep(time.Second) {
+				if errs[i] = reachHelper(p); errs[i] == nil || time.Now().After(end) {
+					return
+				}
+				l.mu.Lock()
+				over := l.epoch != epoch
+				l.mu.Unlock()
+				if over {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if errors.Is(err, transfer.ErrStreamRefused) { // it was restarted, say, and does not lend to this pool any more
+			err = errNotLending
+		}
+		if errors.Is(err, errNotLending) {
+			return fmt.Errorf("%s, which is to lend this model memory, %w: see its logs, then load the model again", peers[i].label(), err)
+		}
+		if err != nil {
+			_, port, _ := net.SplitHostPort(peers[i].Addr)
+			return fmt.Errorf("this node cannot reach %s, which is to lend this model memory, on port %s: check that Outpost runs there and that its firewall lets that port in, or take it out of the pool (%s)", peers[i].label(), port, explainErr(err))
+		}
+	}
+	return nil
+}
+
+var errNotLending = errors.New("answers, but does not lend its memory now")
+
+// reachHelper opens a connection as llama-server will. The helper's end closes it at once when no RPC server is behind
+// it, and otherwise waits for the greeting.
+func reachHelper(p RPCPeer) error {
+	c, err := transfer.DialStream(p.Addr, p.Fingerprint, p.Token, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := c.Read(make([]byte, 1)); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		return errNotLending
+	}
+	return nil
 }
 
 // cutHelper names the helper whose connection was lost just now, "" for none. llama.cpp ends the whole server then,
@@ -32,7 +115,7 @@ type rpcForward struct {
 func cutHelper(fwds []*rpcForward) string {
 	for _, f := range fwds {
 		if at := f.cut.Load(); at != 0 && time.Since(time.Unix(0, at)) < 30*time.Second {
-			return cmp.Or(f.peer.Name, f.peer.Addr)
+			return f.peer.label()
 		}
 	}
 	return ""
@@ -86,6 +169,7 @@ func writeFailed(err error) bool {
 
 func (f *rpcForward) pipe(in net.Conn) {
 	defer in.Close()
+	f.used.Store(true)
 	out, err := transfer.DialStream(f.peer.Addr, f.peer.Fingerprint, f.peer.Token, 10*time.Second)
 	if err != nil {
 		log.Printf("pooling: cannot reach the helper at %s over TLS: %v", f.peer.Addr, explainErr(err))
@@ -105,7 +189,13 @@ func (f *rpcForward) pipe(in net.Conn) {
 		done <- err
 	}()
 	go func() {
-		_, err := io.Copy(in, out)
+		_, err := io.CopyN(in, out, rpcGreeting)
+		if err == nil {
+			f.in.Store(true)
+			_, err = io.Copy(in, out)
+		} else if err == io.EOF {
+			err = nil
+		}
 		if err == nil {
 			err = io.EOF
 		} else if writeFailed(err) {
