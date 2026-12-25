@@ -10,11 +10,33 @@ const PLACE_ACTIONS = { load: 'Loaded', download: 'Downloaded and loaded', unloa
 async function loadPlacement(force) {
   if (placementBusy || (!force && Date.now() - placementAt < 5000)) return;
   placementBusy = true;
-  try { placement = await api('/api/placement'); placementAt = Date.now(); } catch (e) { /* older controller: the card stays hidden */ } finally { placementBusy = false; }
+  const n = placeSaves;
+  try {
+    const p = await api('/api/placement');
+    if (n === placeSaves && !placeWait.length) { placement = p; placementAt = Date.now(); } // else a change was saved meanwhile, and this may be from before it
+  } catch (e) { /* older controller: the card stays hidden */ } finally { placementBusy = false; }
   renderPlacement();
 }
-async function savePlacement(body) {
-  try { placement = await post('/api/placement', body); placementAt = Date.now(); renderPlacement(); } catch (e) { toast(e.message); $('placement-card')._h = null; loadPlacement(true); } // drawn again even though its HTML is unchanged, so no menu keeps the refused value
+// A save of one role sends all of them, so changes go one after the other, each on top of the last answer; the card
+// shows them at once. edit changes a placement, body picks what is sent of it.
+const placeWait = []; // changes the controller has not answered yet, oldest first
+let placeSaves = 0;
+async function savePlacement(edit, body) {
+  placeWait.push({ edit, body }); placeSaves++;
+  if (placeWait.length > 1) { edit(placement); renderPlacement(); return; } // the loop below sends it in its turn
+  let base = placement;
+  const show = () => { placement = JSON.parse(JSON.stringify(base)); placeWait.forEach((w) => w.edit(placement)); renderPlacement(); };
+  show();
+  while (placeWait.length) {
+    const next = JSON.parse(JSON.stringify(base));
+    placeWait[0].edit(next);
+    let refused = false;
+    try { base = await post('/api/placement', placeWait[0].body(next)); placementAt = Date.now(); } catch (e) { refused = true; toast(e.message); }
+    placeWait.shift(); placeSaves++;
+    if (refused) $('placement-card')._h = null; // drawn again even though its HTML is unchanged, so no menu keeps the refused value
+    show();
+    if (refused && !placeWait.length) loadPlacement(true);
+  }
 }
 function placeRoleState(r) {
   if (r.state === 'fallback') return '<span class="pill st-ready" title="The first choice could not be placed or failed to load; a fallback model serves this role">On fallback</span>';
@@ -36,9 +58,10 @@ function placeFbLine(r, libs) {
   const add = fbs.length < PLACE_FB_MAX ? `<select data-place-fb="${r.role}" data-i="new" aria-label="Add a ${name} fallback"><option value="" selected>+ add</option>${choices('').map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>` : '';
   return `<div class="place-fb">If it can't load: ${pick}${add} <a href="#" data-act="place-fb-done">done</a></div>`;
 }
-function placeRolesBody() {
-  return placement.roles.map((r) => ({ role: r.role, model: r.model || '', keep: r.keep, fallbacks: (r.fallbacks || []).slice() }));
+function placeRolesBody(p) {
+  return { roles: p.roles.map((r) => ({ role: r.role, model: r.model || '', keep: r.keep, fallbacks: r.fallbacks || [] })) };
 }
+function savePlaceRole(role, change) { savePlacement((p) => { const r = p.roles.find((x) => x.role === role); if (r) change(r); }, placeRolesBody); }
 function renderPlacement() {
   const host = $('placement-card');
   if (!host) return;
@@ -46,13 +69,14 @@ function renderPlacement() {
   const wasOpen = !!document.querySelector('.place-set[open]');
   const p = placement; p.events = p.events || []; p.manual_nodes = p.manual_nodes || [];
   const ready = ((models && models.models) || []).filter((m) => m.status === 'ready');
-  const libs = ready.map((m) => m.name);
-  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech || m.decision)); // fallback choices: chat models only
+  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech || m.decision)); // chat models only: a role never loads another kind
   const modeText = { auto: 'Automatic', ask: 'Ask first', loaded: 'Loaded only' }[p.mode];
   const rows = p.roles.map((r) => {
     const where = r.nodes.map((n) => esc(n.name || n.model) + (n.fallback ? ` <span class="muted">(fallback ${esc(n.model)})</span>` : '')).join(', ') || '<span class="muted">nowhere yet</span>';
-    const opts = ['<option value="">Auto (best fit)</option>'].concat(libs.map((m) => `<option value="${esc(m)}" ${r.model === m ? 'selected' : ''}>${esc(m)}</option>`)).join('');
-    const modelCell = r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">Auto</span>' : `<select data-place-model="${r.role}" aria-label="${ROLE_NAMES[r.role]} model">${opts}</select>${placeFbLine(r, r.role === 'vision' ? chatLibs.filter((m) => m.vision).map((m) => m.name) : chatLibs.map((m) => m.name))}`;
+    const libs = (r.role === 'vision' ? chatLibs.filter((m) => m.vision) : chatLibs).map((m) => m.name);
+    const all = r.model && !libs.includes(r.model) ? [r.model].concat(libs) : libs; // a chosen model that is downloading, paused or gone still shows as itself
+    const opts = ['<option value="">Auto (best fit)</option>'].concat(all.map((m) => `<option value="${esc(m)}" ${r.model === m ? 'selected' : ''}>${esc(m)}</option>`)).join('');
+    const modelCell = r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">Auto</span>' : `<select data-place-model="${r.role}" aria-label="${ROLE_NAMES[r.role]} model">${opts}</select>${placeFbLine(r, libs)}`;
     return `<tr><td><b>${ROLE_NAMES[r.role]}</b></td><td>${modelCell}</td><td>${where}</td>
       <td>${r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">On demand</span>' : `<select data-place-keep="${r.role}" aria-label="${ROLE_NAMES[r.role]} keep"><option value="always" ${r.keep === 'always' ? 'selected' : ''}>Always ready</option><option value="demand" ${r.keep === 'demand' ? 'selected' : ''}>On demand</option></select>`}</td>
       <td>${placeRoleState(r)}</td></tr>`;
@@ -76,19 +100,17 @@ function renderPlacement() {
 }
 document.addEventListener('change', (e) => {
   const t = e.target;
-  if (t.matches('[data-place-mode]')) savePlacement({ mode: t.value });
-  else if (t.matches('[data-place-gb]')) savePlacement({ auto_gb: parseInt(t.value, 10) });
+  if (t.matches('[data-place-mode]')) { const v = t.value; savePlacement((p) => { p.mode = v; }, (p) => ({ mode: p.mode })); }
+  else if (t.matches('[data-place-gb]')) { const v = parseInt(t.value, 10); savePlacement((p) => { p.auto_gb = v; }, (p) => ({ auto_gb: p.auto_gb })); }
   else if (t.matches('[data-place-model], [data-place-keep]')) {
-    const role = t.dataset.placeModel || t.dataset.placeKeep;
-    const roles = placeRolesBody();
-    const row = roles.find((r) => r.role === role);
-    if (t.dataset.placeModel) row.model = t.value; else row.keep = t.value;
-    savePlacement({ roles });
+    const v = t.value, isModel = !!t.dataset.placeModel;
+    savePlaceRole(t.dataset.placeModel || t.dataset.placeKeep, (r) => { if (isModel) r.model = v; else r.keep = v; });
   } else if (t.matches('[data-place-fb]')) {
-    const roles = placeRolesBody();
-    const row = roles.find((r) => r.role === t.dataset.placeFb);
-    if (t.dataset.i === 'new') { if (t.value) row.fallbacks.push(t.value); } else if (t.value) row.fallbacks[+t.dataset.i] = t.value; else row.fallbacks.splice(+t.dataset.i, 1);
-    savePlacement({ roles });
+    const v = t.value, i = t.dataset.i;
+    savePlaceRole(t.dataset.placeFb, (r) => {
+      const f = r.fallbacks = r.fallbacks || [];
+      if (i === 'new') { if (v) f.push(v); } else if (v) f[+i] = v; else f.splice(+i, 1);
+    });
   }
 });
 document.addEventListener('click', (e) => {

@@ -2,7 +2,7 @@
 // New 3D model page (cad.go): a chat model writes an OpenSCAD file, an exec node
 // with OpenSCAD renders it to STL, and the viewer (viewer3d.js) shows it.
 // Loaded after app.js and viewer3d.js. No inline styles (the CSP forbids them).
-let cadList = [], cadInfo = null, cadSel = null, cadDetail = null, cadTimer = null, cadViewer = null, cadShown = '', cadBuiltFor = '';
+let cadList = [], cadInfo = null, cadSel = null, cadDetail = null, cadTimer = null, cadViewer = null, cadShown = '', cadBuiltFor = '', cadSeq = 0;
 
 function cadRoute(p) {
   clearTimeout(cadTimer);
@@ -17,16 +17,23 @@ const cadMM = (s) => s ? `${(+s[0]).toFixed(1)} × ${(+s[1]).toFixed(1)} × ${(+
 async function cadPoll() {
   clearTimeout(cadTimer);
   if (page !== 'cad') return;
+  const seq = ++cadSeq; // a newer question (another model picked, a design started) makes this one's answers old
   try {
-    cadInfo = await api('/api/cad');
+    const info = await api('/api/cad');
+    if (seq !== cadSeq) return;
+    cadInfo = info;
     cadList = cadInfo.models || [];
     if (cadSel && !cadList.some((m) => m.id === cadSel)) cadSel = null;
     if (!cadSel && cadList.length) cadSel = cadList[0].id;
     const m = cadList.find((x) => x.id === cadSel);
-    if (m && (!cadDetail || cadDetail.model.id !== m.id || cadDetail.model.updated !== m.updated)) cadDetail = await api('/api/cad/' + m.id);
+    if (m && (!cadDetail || cadDetail.model.id !== m.id || cadDetail.model.updated !== m.updated)) {
+      const d = await api('/api/cad/' + m.id);
+      if (seq !== cadSeq) return;
+      cadDetail = d;
+    }
     if (!m) cadDetail = null;
     cadRender();
-  } catch (e) { /* the login screen or a hiccup: try again below */ }
+  } catch (e) { if (seq !== cadSeq) return; /* the login screen or a hiccup: try again below */ }
   cadTimer = pollLater(cadPoll, cadList.some(cadBusy) ? 1500 : 6000);
 }
 
@@ -90,7 +97,7 @@ function cadResult() {
     $('cad-wire').onclick = () => { if (!cadViewer) return; cadViewer.setWire(!cadViewer.wire); $('cad-wire').setAttribute('aria-pressed', cadViewer.wire ? 'true' : 'false'); $('cad-wire').classList.toggle('on', cadViewer.wire); };
     $('cad-reset').onclick = () => cadViewer && cadViewer.reset();
     $('cad-ask-go').onclick = cadAsk;
-    $('cad-ask-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cadAsk(); } });
+    $('cad-ask-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); cadAsk(); } });
   }
   $('cad-r-title').textContent = m.title;
   $('cad-r-meta').textContent = m.tris ? `${cadMM(m.size)} · ${m.tris.toLocaleString()} triangles · ${bytes(m.stl_bytes)}` : '';

@@ -37,16 +37,19 @@ function tryDraw(t) {
 }
 async function tryPoll() {
   clearTimeout(tryTimer);
-  if (!tryId || $('modal-try').classList.contains('hidden')) return;
+  const id = tryId;
+  if (!id || $('modal-try').classList.contains('hidden')) return;
   try {
-    const t = await api('/api/tryouts/' + tryId);
+    const t = await api('/api/tryouts/' + id);
+    if (tryId !== id) return; // stopped, or another one started, meanwhile
+    $('try-err').classList.add('hidden');
     const openIdx = [...document.querySelectorAll('#try-items .try-item')].map((d) => d.open);
     tryDraw(t);
     document.querySelectorAll('#try-items .try-item').forEach((d, i) => { d.open = !!openIdx[i]; });
     $('try-run').disabled = !t.done;
     $('try-stop').classList.toggle('hidden', t.done);
     if (!t.done) tryTimer = setTimeout(tryPoll, 1500);
-  } catch (e) { $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); if (/gone|no such/.test(e.message)) { tryId = null; $('try-run').disabled = false; $('try-stop').classList.add('hidden'); } else tryTimer = setTimeout(tryPoll, 3000); }
+  } catch (e) { if (tryId !== id) return; $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); if (/gone|no such/.test(e.message)) { tryId = null; $('try-run').disabled = false; $('try-stop').classList.add('hidden'); } else tryTimer = setTimeout(tryPoll, 3000); }
 }
 $('try-open').onclick = tryOpen;
 $('try-run').onclick = async () => {
@@ -58,6 +61,9 @@ $('try-run').onclick = async () => {
   } catch (e) { $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); $('try-run').disabled = false; }
 };
 $('try-stop').onclick = async () => {
-  try { await api('/api/tryouts/' + tryId, { method: 'DELETE' }); } catch (e) { toast(e.message); }
-  tryId = null; clearTimeout(tryTimer); setHTML('try-items', ''); $('try-sum').classList.add('hidden'); $('try-stop').classList.add('hidden'); $('try-run').disabled = false;
+  const id = tryId;
+  if (!id) return;
+  tryId = null; clearTimeout(tryTimer); // first, so an answer on its way draws nothing
+  try { await api('/api/tryouts/' + id, { method: 'DELETE' }); } catch (e) { toast(e.message); }
+  setHTML('try-items', ''); $('try-sum').classList.add('hidden'); $('try-stop').classList.add('hidden'); $('try-run').disabled = false;
 };

@@ -25,7 +25,9 @@ async function loadOnNode(nodeId, name, addFirst) {
   } catch (e) { toast(e.message, 6000); throw e; }
   refresh();
 }
+let pickSeq = 0; // which opening of the dialog an answer belongs to: adding to the library can take over a minute
 function openPick(name, isCatalog) {
+  const seq = ++pickSeq;
   const entry = isCatalog ? models.catalog.find((c) => c.id === name) : models.models.find((m) => m.name === name);
   $('pick-model').textContent = entry ? (entry.label || entry.name) : name;
   $('pick-err').classList.add('hidden');
@@ -40,9 +42,11 @@ function openPick(name, isCatalog) {
       <button class="small primary" data-pick-node="${f.node_id}" ${why ? 'disabled' : ''}>Load</button></div>`;
   }).join('') : '<div class="empty">No nodes yet.</div>');
   $('pick-list').onclick = async (e) => {
-    const b = e.target.closest('[data-pick-node]'); if (!b) return;
-    try { await loadOnNode(b.dataset.pickNode, name, isCatalog); closeModal('modal-pick'); }
-    catch (err) { $('pick-err').textContent = err.message; $('pick-err').classList.remove('hidden'); }
+    const b = e.target.closest('[data-pick-node]'); if (!b || b.disabled) return;
+    b.disabled = true; b.textContent = 'Working…';
+    try { await loadOnNode(b.dataset.pickNode, name, isCatalog); if (seq === pickSeq) closeModal('modal-pick'); }
+    catch (err) { if (seq === pickSeq) { $('pick-err').textContent = err.message; $('pick-err').classList.remove('hidden'); } } // loadOnNode said it in a toast too
+    b.disabled = false; b.textContent = 'Load';
   };
   openModal('modal-pick');
 }
@@ -175,7 +179,7 @@ function renderModels() {
         : m.status === 'paused' ? `<button class="small primary" data-act="model-resume" data-name="${esc(c.id)}">Resume ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
         : m.status === 'failed' ? `<button class="small" data-act="model-retry" data-name="${esc(c.id)}">Retry</button>`
         : `<div class="btns">${isDirect(m) && m.status === 'ready' ? `<button class="small cat-store" data-act="model-store" data-name="${esc(c.id)}" title="Download it to the controller once (${bytes(c.bytes)}), so nodes copy it over your network instead of from Hugging Face">Store on controller</button>` : ''}<button class="small" data-act="pick-model" data-name="${esc(c.id)}" title="In the library (${isDirect(m) ? 'nodes download' : 'on the controller'})">Load on…</button></div>`)
-      : `<div class="btns"><button class="small cat-store" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller" title="Add it to the library and download it to the controller once (${bytes(c.bytes)}), so nodes copy it over your network">Store on controller</button><div class="split-btn"><button class="small${pc}" data-act="pick-model" data-name="${esc(c.id)}" data-catalog="1" title="${noFit ? 'Fits none of the online nodes now. ' : ''}Adds it to the library (nodes download it) and loads it on the node you pick">Add and load on…</button><details class="split-more"><summary class="small${pc}" aria-label="More ways to add">▾</summary><div class="split-menu">
+      : `<div class="btns"><button class="small cat-store" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller" title="Add it to the library and download it to the controller once (${bytes(c.bytes)}), so nodes copy it over your network">Store on controller</button><div class="split-btn"><button class="small${pc}" data-act="pick-model" data-name="${esc(c.id)}" data-catalog="1" title="${noFit ? 'Fits none of the online nodes now. ' : ''}Adds it to the library (nodes download it) and loads it on the node you pick">Add and load on…</button><details class="split-more" data-keep="split:${esc(c.id)}"><summary class="small${pc}" aria-label="More ways to add">▾</summary><div class="split-menu">
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct"><b>Add · nodes download</b><span class="sub">Each node fetches it from Hugging Face when you load it. Uses no controller space.</span></button>
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller"><b>Store on controller</b><span class="sub">Download once (${bytes(c.bytes)}), then copy to nodes over your network.</span></button></div></details></div></div>`;
     return `<div class="cat-row"><div class="nv-min"><b>${esc(c.label)}</b>${c.needs_build ? ` <span class="pill st-failed" title="A stock llama.cpp may not load this model. It needs: ${esc(c.needs_build)}">Special build</span>` : ''}${c.mmproj ? ' <span class="pill st-ready" title="Reads images">Vision</span>' : ''}${c.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model">Embedding</span>' : ''}${c.rerank ? ' <span class="pill st-pending" title="Re-orders search results; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${c.decision ? ' <span class="pill st-pending" title="Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it">Routing</span>' : ''}${recFor(c.id)}${m ? ' <span class="pill st-pending">In library</span>' : ''}
@@ -255,6 +259,9 @@ $('rt-check').onclick = async () => {
 };
 // Sampler settings dialog: empty boxes are "not set"; Reset clears all four.
 async function saveSampling(clear) {
+  // Text the browser cannot read as a number reads as an empty box, which would clear the setting.
+  const odd = clear ? null : ['temperature', 'top-p', 'top-k', 'min-p'].map((id) => $('smp-' + id)).find((b) => b.validity.badInput);
+  if (odd) { $('smp-err').textContent = 'That is not a number: write it like 0.7, or leave the box empty.'; $('smp-err').classList.remove('hidden'); odd.focus(); return; }
   const num = (id) => { const v = $('smp-' + id).value.trim(); return clear || v === '' ? undefined : Number(v); };
   const body = { temperature: num('temperature'), top_p: num('top-p'), top_k: num('top-k'), min_p: num('min-p') };
   try {

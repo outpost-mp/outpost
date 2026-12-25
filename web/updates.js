@@ -3,6 +3,8 @@
 
 // ---------- updates ----------
 const UPD_BUSY = ['sent', 'downloading', 'installing', 'restarting'];
+// updBusy: an update cut off half-way (power, network) keeps its last state, so it counts for ten minutes only, as on the controller (updatingLocked).
+const updBusy = (n) => !!n.update && UPD_BUSY.includes(n.update.state) && srvNow() - new Date(n.update.updated) < 600000;
 let ctlUpdating = false;
 let updPanel = null; // Details panel: null opens it by itself while an update runs or fails, true/false is the user's choice
 let updIndiv = false; // per-machine Update buttons are hidden until "Choose individually…"
@@ -15,7 +17,7 @@ const UPD_IMAGE = 'Runs in a container: pull the newer image and start the conta
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
-    if (u && UPD_BUSY.includes(u.state) && (srvNow() - new Date(u.updated)) < 600000) {
+    if (updBusy(n)) {
       const pct = u.state === 'downloading' && u.bytes_total ? 100 * u.bytes_done / u.bytes_total : u.state === 'sent' ? 2 : u.state === 'downloading' ? 5 : u.state === 'installing' ? 85 : 95;
       const what = { sent: 'requested', downloading: u.bytes_total ? `downloading ${bytes(u.bytes_done)} of ${bytes(u.bytes_total)}` : 'downloading', installing: 'verifying and installing', restarting: 'restarting' }[u.state];
       prog = `<div class="prog"><span>${esc(what)}</span>${bar(pct, 'good')}</div>`;
@@ -23,7 +25,7 @@ function nodeUpdRow(n) {
     else if (u && u.state === 'done' && (srvNow() - new Date(u.updated)) < 600000) prog = `<span class="st-done">✓ updated</span>`;
     const ro0 = state.rollout;
     if (ro0 && !ro0.ended && (ro0.wave || []).includes(n.id) && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
-    const busy = u && UPD_BUSY.includes(u.state);
+    const busy = updBusy(n);
     const canUpdate = updIndiv && n.update_to && n.online && !busy;
     const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
     return `<tr><td><span class="dot ${n.online ? 'on' : ''}" title="${n.online ? 'service online' : 'offline'}"></span></td><td><b>${esc(nodeName(n))}</b><div class="sub u2">${n.online ? 'online' : n.last_seen ? 'offline · seen ' + ago(n.last_seen) : 'never connected'}</div></td>
@@ -55,14 +57,14 @@ function updGroupRows(nodes) {
   if (!updSeeded && groups.length) { updOpen.add(groups[0][0]); updSeeded = true; }
   const out = [];
   for (const [key, list] of groups) {
-    const busy = list.some((n) => n.update && UPD_BUSY.includes(n.update.state));
+    const busy = list.some(updBusy);
     const failed = list.some((n) => n.update && n.update.state === 'failed');
     if (failed && !updFailShown.has(key)) updOpen.add(key); // opened once for a failure; a click still closes it
     if (failed) updFailShown.add(key); else updFailShown.delete(key);
     const open = updOpen.has(key) || busy;
     const vers = [...new Set(list.map((n) => (n.hello || {}).agent_version).filter(Boolean))];
     const avail = [...new Set(list.map((n) => n.update_to).filter(Boolean))];
-    const can = list.filter((n) => n.update_to && n.online && !(n.update && UPD_BUSY.includes(n.update.state)));
+    const can = list.filter((n) => n.update_to && n.online && !updBusy(n));
     const label = key === 'offline' ? `${list.length} offline` : `${list.length} node${list.length === 1 ? '' : 's'}`;
     const odd = list.filter((n) => n.version_gap).length;
     const nodeIds = can.map((n) => n.id).join(',');
@@ -272,7 +274,8 @@ async function updateEverything() {
   } catch (e) { toast(e.message, 6000); }
 }
 $('btn-upd-indiv').onclick = () => { updIndiv = !updIndiv; renderUpdates(); };
-// Wait for the restarted controller to answer on the expected version, then reload the page.
+// Wait for the restarted controller to answer on the expected version. versionWatch (app.js) then reloads the page, at once
+// unless something not sent yet would be lost, such as a picture attached in Chat during the wait.
 async function waitControllerBack(version, word, done) {
   const since = srvNow();
   // "Restarting" is said once the restart begins, not while it still waits for transfers (the bar shows those).
@@ -284,7 +287,7 @@ async function waitControllerBack(version, word, done) {
     try {
       const r = await fetch('/api/state', { credentials: 'same-origin' });
       const st = r.ok ? await r.json() : null;
-      if (st && st.version === version) { location.reload(); return; }
+      if (st && st.version === version) { await refresh(); ctlUpdating = false; if (done) done(); if (page === 'nodes') renderUpdates(); return; }
       const h = st && st.restart_hold;
       // Still waiting for transfers (the bar shows them): the 90 seconds start once the restart begins.
       if (word === 'update' && h && !h.ended && h.state === 'waiting') { i = -1; continue; }

@@ -169,11 +169,13 @@ function Viewer3D(canvas) {
   // Follow a theme switch: the colours come from the CSS tokens.
   const mo = new MutationObserver(redraw);
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  const mq = matchMedia('(prefers-color-scheme: dark)'); // without a chosen theme the system decides
+  if (mq.addEventListener) mq.addEventListener('change', redraw);
 
   return {
     load, reset, redraw,
     setWire(on) { v.wire = !!on; if (v.wire) buildLines(); redraw(); },
     get wire() { return v.wire; },
-    dispose() { if (ro) ro.disconnect(); mo.disconnect(); const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); },
+    dispose() { if (ro) ro.disconnect(); mo.disconnect(); if (mq.removeEventListener) mq.removeEventListener('change', redraw); const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); },
   };
 }
