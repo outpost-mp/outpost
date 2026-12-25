@@ -59,7 +59,7 @@ function renderProjects() {
       <span class="pj-card-pills">${pills}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
-  setHTML('projects-list', `<div class="pj-cards">${cards}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
+  setHTML('projects-list', `<div class="pj-cards">${cards}${all.length && !shownP.length ? '<p class="hint">No projects match.</p>' : ''}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
 }
 
 // ---------- sharing (projectshare.go) ----------
@@ -97,7 +97,7 @@ async function pjFetch(force) {
   try {
     const d = await api(`/api/projects/${encodeURIComponent(id)}/overview`);
     if (pageArg === id) { pjData = d; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); }
-  } catch (e) { if (pageArg === id) { pjData = null; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); } }
+  } catch (e) { if (pageArg === id) { if (pjDataFor !== id) pjData = null; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); } } // what was read before stays on screen
   pjFetching = false;
   if (page === 'project' && pageArg && pageArg !== id) { pjFetch(true); return; } // another project was opened meanwhile
   pjConvsFetch();
@@ -449,20 +449,22 @@ function pjLinkRefs(html, known) {
 }
 
 // The read-only file viewer for project files, scrolled to a line when given.
+let pjfAsk = 0; // counts the files asked for: a slow answer must not land under the name of the next one
 async function openPjFile(path, line) {
-  const id = pageArg;
+  const id = pageArg, ask = ++pjfAsk;
   $('pjf-title').textContent = path + (line ? `:${line}` : '');
   $('pjf-dl').href = `/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&download=1`;
-  $('pjf-body').textContent = 'Loading…';
+  $('pjf-body').textContent = 'Loading…'; $('pjf-body')._h = null; // or setHTML skips the same file opened again
   openModal('modal-pj-file');
   try {
     const r = await send(`/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`);
     const text = await r.text();
+    if (ask !== pjfAsk) return;
     if (!r.ok) { $('pjf-body').textContent = 'This file is not in the project now (a later task may have moved or deleted it).'; return; }
     setHTML('pjf-body', numbered(text, path).split('\n').map((l, i) => i + 1 === +line ? `<span class="pj-hl">${l}</span>` : l).join('\n'));
     const hl = $('pjf-body').querySelector('.pj-hl');
     if (hl) hl.scrollIntoView({ block: 'center' });
-  } catch (e) { $('pjf-body').textContent = e.message; }
+  } catch (e) { if (ask === pjfAsk) $('pjf-body').textContent = e.message; }
 }
 
 // The newest screenshot a task made, for the small preview under its row.
@@ -566,7 +568,7 @@ function renderPjPanel(p) {
   const groups = { waiting: [], working: [], idle: [], resolved: [] };
   list.forEach((t) => groups[projectGroup(t)].push(t));
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.updated) - new Date(x.updated)));
-  const arts = (pjData && pjDataFor === p.id && pjData.artifacts) || [];
+  const got = pjData && pjDataFor === p.id, arts = (got && pjData.artifacts) || [];
   const head = (key, name, n, extra = '') => `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="${key}" aria-expanded="${!pjFolded.has(key)}"><b>${name}</b><span class="pj-n">· ${n}</span><span class="pj-chev" aria-hidden="true">${pjFolded.has(key) ? '›' : '⌄'}</span></button>${extra}</div>`;
   const q = fold(pjQuery.trim());
   const sec = (key, name, extra = '') => {
@@ -589,11 +591,11 @@ function renderPjPanel(p) {
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
   const shown = arts.slice(0, PJ_ARTS_ROW);
-  const up = '<span class="spacer"></span><button class="link-btn" data-act="proj-art-up" title="Upload files or folders to this project, or open the ones already uploaded">Upload…</button>';
+  const up = pjCanEdit(p) ? '<span class="spacer"></span><button class="link-btn" data-act="proj-art-up" title="Upload files or folders to this project, or open the ones already uploaded">Upload…</button>' : '';
   const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', arts.length, up)}
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll Artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll Artifacts right" tabindex="-1">›</button></div>`}</section>`
-    : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
+    : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">${got ? '· 0' : ''}</span>${up}</div><p class="pj-none">${got ? `Screenshots, builds, result files, files you upload, pull requests and the project's ${pjIsOwner(p) ? '<button class="link-btn" data-act="proj-stash">searchable files</button>' : 'searchable files'} show here.` : 'Loading…'}</p></section>`;
   const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
   return `${artsSec}
     ${pjConvSection(p)}
@@ -721,7 +723,7 @@ const pjCtx = { mem: null, memAt: 0, stash: null, stashFor: '', stashAt: 0, load
 const pjCtxFolded = new Set((() => { try { const v = JSON.parse(localStorage.getItem('outpost.pjCtxFolded') || 'null'); return Array.isArray(v) ? v : []; } catch (e) { return []; } })());
 async function pjCtxLoad(id, force) {
   if (pjCtx.loading) return;
-  const sid = pjData && pjDataFor === id ? pjData.stash_id || '' : '';
+  const sid = pjData && pjDataFor === id && pjIsOwner(projectById(id) || {}) ? pjData.stash_id || '' : ''; // the folder is the owner's: for the others it answers 404
   const now = Date.now();
   const wantMem = force || !pjCtx.mem || now - pjCtx.memAt > 10000;
   const indexing = pjCtx.stash && (pjCtx.stash.resources || []).some((r) => r.status && r.status !== 'ready');
@@ -769,27 +771,29 @@ function renderPjContext(p) {
   const res = st ? st.resources || [] : [];
   const sec = (key, name, n, body, extra) => `<section class="pj-sec ctx ${key}">${pjCtxHead(key, name, n, extra)}${pjCtxFolded.has(key) ? '' : body}</section>`;
   const add = (act, label) => `<button class="pj-cadd" data-act="${act}" title="${label}" aria-label="${label}">＋</button>`;
-  const instrBody = instr
-    ? `<button class="pj-crow" data-act="proj-ctx-instr"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn">Project instructions</span><span class="pj-cp">${esc(instr.replace(/\s+/g, ' ').slice(0, 160))}</span></button>`
-    : '<p class="pj-cnote">No instructions yet. They are standing rules every task and the project chat follow, such as the language, test style or what never to touch. <button class="link-btn" data-act="proj-ctx-instr">Add instructions</button></p>';
+  const own = pjIsOwner(p), edit = pjCanEdit(p);
+  const instrBody = instr && !edit ? `<p class="pj-cnote" dir="auto">${esc(instr).replace(/\n/g, '<br>')}</p>` // somebody who can only use the project reads them here
+    : instr ? `<button class="pj-crow" data-act="proj-ctx-instr"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn">Project instructions</span><span class="pj-cp">${esc(instr.replace(/\s+/g, ' ').slice(0, 160))}</span></button>`
+    : '<p class="pj-cnote">No instructions yet. They are standing rules every task and the project chat follow, such as the language, test style or what never to touch.' + (edit ? ' <button class="link-btn" data-act="proj-ctx-instr">Add instructions</button>' : '') + '</p>';
   const memBody = (pjCtx.mem === null ? '<p class="pj-cnote">Loading…</p>' : mem.map((m) => `<div class="pj-crow mem"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn wrap" dir="auto">${esc(m.text)}</span><span class="pj-cm">${esc(ago(m.created).replace(' ago', ''))}</span><button class="pj-rb" data-act="proj-ctx-forget" data-id="${esc(m.id)}" title="Forget" aria-label="Forget: ${esc(m.text)}">✕</button></div>`).join('')
     + `<p class="pj-cnote">${memOff ? '<b>Memory is off</b> in Settings, so none of this is used now. ' : ''}${mem.length ? '' : 'Nothing remembered for this project yet. '}The project chat and the planner of each task here start with these${shared ? `, plus ${shared} fact${shared === 1 ? '' : 's'} kept for everywhere` : ''}. <a href="#/settings">Settings → Memory</a></p>`);
   const filesBody = files.length ? `<div class="pj-tree">${pjTree(files)}</div>${total > files.length ? `<p class="pj-cnote">Showing ${files.length} of ${total} files. Download the .zip for all of them.</p>` : ''}`
-    : '<p class="pj-cnote">No files yet. Tasks write the project\'s files here; each task starts from them.</p>';
-  const resBody = (ov && ov.stash_id && !st ? '<p class="pj-cnote">Loading…</p>' : res.map((r) => {
+    : `<p class="pj-cnote">${ov ? 'No files yet. Tasks write the project\'s files here; each task starts from them.' : 'Loading…'}</p>`;
+  const resWait = !ov || (own && !!ov.stash_id && !st);
+  const resBody = !own ? '<p class="pj-cnote">Only the project\'s owner can see and change these. Tasks search them for passages that match the request.</p>' : (resWait ? '<p class="pj-cnote">Loading…</p>' : res.map((r) => {
     const stTxt = r.status === 'ready' ? `${r.passages} passage${r.passages === 1 ? '' : 's'}` : r.status === 'error' || r.error ? 'could not read' : r.total ? `indexing ${r.done || 0}/${r.total}` : esc(r.status || '');
     return `<div class="pj-crow res"><span class="pj-chev"></span><span class="pj-kind">${esc((r.kind || 'text').toUpperCase().slice(0, 4))}</span><a class="pj-cn" dir="auto" href="#/artifacts/${esc(ov.stash_id)}" title="${esc(r.name)}${r.error ? ' · ' + esc(r.error) : ''}">${esc(r.name)}</a><span class="pj-cm ${r.error ? 'bad' : ''}">${stTxt}</span><button class="pj-rb" data-act="proj-ctx-unstash" data-id="${esc(r.id)}" title="Remove from searchable Artifacts" aria-label="Remove ${esc(r.name)} from searchable Artifacts">✕</button></div>`;
   }).join(''))
-    + `<p class="pj-cnote">${res.length ? '' : 'No searchable files yet. '}PDF, Word, Excel, OpenDocument, CSV or text. A task's planner on a node is given the passages that match its request; they are never sent to Claude or OpenRouter, and nodes never keep them.${ov && ov.stash_id ? ` <a href="#/artifacts/${esc(ov.stash_id)}">Open them as a folder</a>` : ''}</p>`;
+    + `<p class="pj-cnote">${res.length || resWait ? '' : 'No searchable files yet. '}PDF, Word, Excel, OpenDocument, CSV or text. A task's planner on a node is given the passages that match its request; they are never sent to Claude or OpenRouter, and nodes never keep them.${ov && ov.stash_id ? ` <a href="#/artifacts/${esc(ov.stash_id)}">Open them as a folder</a>` : ''}</p>`;
   return `<div class="pj-ctx-top"><span class="muted">What this project's work reads from</span><span class="spacer"></span>
       <details class="menu pj-addctx"><summary class="small">＋ Add context</summary><div class="menu-list" role="menu">
-        <button role="menuitem" data-act="proj-ctx-instr">Instructions…</button>
+        ${edit ? '<button role="menuitem" data-act="proj-ctx-instr">Instructions…</button>' : ''}
         <button role="menuitem" data-act="proj-ctx-remember">Memory note…</button>
-        <button role="menuitem" data-act="proj-ctx-upload">Searchable files…</button></div></details></div>
+        ${own ? '<button role="menuitem" data-act="proj-ctx-upload">Searchable files…</button>' : ''}</div></details></div>
     ${sec('instr', 'Instructions', instr ? 1 : 0, instrBody)}
     ${sec('mem', 'Memory', pjCtx.mem === null ? '' : mem.length, memBody, add('proj-ctx-remember', 'Remember something for this project'))}
-    ${sec('files', 'Files', total, filesBody)}
-    ${sec('stash', 'Searchable files', res.length, resBody, add('proj-ctx-upload', 'Add searchable files to Artifacts'))}`;
+    ${sec('files', 'Files', ov ? total : '', filesBody)}
+    ${sec('stash', 'Searchable files', own && !resWait ? res.length : '', resBody, own ? add('proj-ctx-upload', 'Add searchable files to Artifacts') : '')}`;
 }
 // Upload chosen files into the project's searchable Artifacts (made on first use) one by one.
 async function pjStashUpload(fileList) {
@@ -812,16 +816,27 @@ $('pj-pane-back').onclick = () => { location.hash = '#/projects/' + pageArg; };
 // ---------- a thread in the pane ----------
 // The pane shows a thread as the UI itself in a frame (EMBED in app.js), so the project chat and a thread
 // are both live side by side. id '' empties the frame, which stops its live updates.
+// The frame's address is replaced, never set through src: that would add an entry to the tab's history, and Back
+// would then take the frame to the thread before while the page around it still names this one.
 function pjFrame(id) {
   const f = $('pj-frame');
   f.classList.toggle('hidden', !id);
-  if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.src = 'about:blank'; } return; }
+  if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.contentWindow.location.replace('about:blank'); } return; }
   const key = pageArg + '/' + id;
   if (f.dataset.chat === key) return;
   f.dataset.chat = key;
-  const parent = id === 'new' ? '&parent=' + encodeURIComponent(pjMainChat()) : '';
-  f.src = `/?embed=1${parent}#/projects/${pageArg}/chats/${id}`;
+  pjFrameGo(f);
 }
+function pjFrameGo(f) {
+  const [pid, id] = f.dataset.chat.split('/'), parent = id === 'new' ? '&parent=' + encodeURIComponent(pjMainChat()) : '';
+  f.contentWindow.location.replace(`${location.origin}/?embed=1${parent}#/projects/${pid}/chats/${id}`);
+}
+// Another page can win: the empty one of a thread closed a moment before, or, on Back after a reload, the one the
+// browser itself puts back in the frame. What was asked for last is opened then.
+$('pj-frame').addEventListener('load', (e) => {
+  const f = e.target, [pid, id] = (f.dataset.chat || '').split('/');
+  try { if (id && f.contentWindow.location.hash !== `#/projects/${pid}/chats/${id}`) pjFrameGo(f); } catch (x) { /* the browser's own error page */ }
+});
 // The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
@@ -862,12 +877,12 @@ window.addEventListener('keydown', (e) => {
 
 // ---------- Files, settings, artifacts and new-project dialogs ----------
 function renderPjFiles(p) {
-  const files = (pjData && pjDataFor === p.id && pjData.files) || [];
-  const total = (pjData && pjData.files_total) || files.length;
-  const sug = (p.suggestions || []).length;
-  setHTML('pj-files-body', `<p class="hint">Project instructions are under <b>Instructions…</b> in the project's menu: click its name at the top of the page.${sug ? ` <button class="link-btn" data-act="proj-edit" data-id="${esc(p.id)}">${sug} suggested rule${sug === 1 ? '' : 's'} waiting</button>` : ''}</p>
-    <h4 class="pj-h4">Files <span class="muted">${total}</span></h4>
-    ${files.length ? `<ul class="pj-files">${files.map((f) => `<li><a href="#" class="mono" data-act="proj-file" data-path="${esc(f.path)}">${esc(f.path)}</a><span class="muted">${bytes(f.bytes)}</span></li>`).join('')}</ul>${total > files.length ? `<p class="hint">Showing the first ${files.length}. The .zip has them all.</p>` : ''}` : '<p class="hint">No files yet. The first task writes them.</p>'}`);
+  const got = pjData && pjDataFor === p.id, files = (got && pjData.files) || [];
+  const total = (got && pjData.files_total) || files.length;
+  const sug = pjCanEdit(p) ? (p.suggestions || []).length : 0;
+  setHTML('pj-files-body', `<p class="hint">${pjCanEdit(p) ? 'Project instructions are under <b>Instructions…</b> in the project\'s menu: click its name at the top of the page.' : 'Project instructions are in the <b>Context</b> tab beside the project chat.'}${sug ? ` <button class="link-btn" data-act="proj-edit" data-id="${esc(p.id)}">${sug} suggested rule${sug === 1 ? '' : 's'} waiting</button>` : ''}</p>
+    <h4 class="pj-h4">Files <span class="muted">${got ? total : ''}</span></h4>
+    ${files.length ? `<ul class="pj-files">${files.map((f) => `<li><a href="#" class="mono" data-act="proj-file" data-path="${esc(f.path)}">${esc(f.path)}</a><span class="muted">${bytes(f.bytes)}</span></li>`).join('')}</ul>${total > files.length ? `<p class="hint">Showing the first ${files.length}. The .zip has them all.</p>` : ''}` : `<p class="hint">${got ? 'No files yet. The first task writes them.' : 'Loading…'}</p>`}`);
 }
 function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); openModal('modal-pj-files'); }
 
@@ -881,8 +896,10 @@ function pjSetFields(id) {
 }
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
+  if (!pjCanEdit(p)) { toast('You can use this project but not change it. Ask its owner for edit access.', 4000); return; }
   const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
   const ownerOnly = pjIsOwner(p) ? '' : 'readonly title="Only the owner can change the commands that run on the nodes"';
+  $('pj-set-body')._h = null; // the same HTML as last time would be skipped, and what was typed before a Cancel would still be there
   setHTML('pj-set-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
     <label for="pj-edit-instr">Project instructions</label>
     <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
@@ -922,13 +939,13 @@ function openPjSettings(id = pageArg, focus) {
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
-  $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
+  $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
   $('pj-edit-draft').onclick = async () => {
-    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note');
+    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note'), ta = $('pj-edit-instr'); // this dialog's own: another project's may be open when the answer comes
     btn.disabled = true; note.textContent = 'Reading the files…';
     try {
       const r = await post('/api/projects/' + encodeURIComponent(p.id) + '/draft-instructions', {});
-      const ta = $('pj-edit-instr');
+      if (!ta.isConnected) return;
       ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + r.text : r.text;
       note.textContent = 'Draft added. Edit it, then Save.';
     } catch (e) { note.textContent = e.message; }
@@ -941,7 +958,7 @@ function openPjSettings(id = pageArg, focus) {
 
 function openPjArts() {
   const arts = (pjData && pjData.artifacts) || [];
-  setHTML('pj-arts-body', arts.length ? `<div class="pj-arts all">${arts.map(pjArtCard).join('')}</div>` : '<p class="hint">Nothing yet.</p>');
+  setHTML('pj-arts-body', !pjData ? '<p class="hint">Loading…</p>' : arts.length ? `<div class="pj-arts all">${arts.map(pjArtCard).join('')}</div>` : '<p class="hint">Nothing yet.</p>');
   openModal('modal-pj-arts');
 }
 
@@ -1030,13 +1047,22 @@ async function projectAction(act, el) {
     const pj = projectById(id); if (pj) { Object.assign(pj, body); delete pj.was_instructions; }
     toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
-    await post(`/api/projects/${id}/suggestions/${encodeURIComponent(el.dataset.sid)}/${el.dataset.do}`, {});
-    toast(el.dataset.do === 'add' ? 'Added to the instructions' : 'Dismissed');
-    // Show the new instructions in the open Settings dialog; a name typed there is kept.
-    if (!$('modal-pj-settings').classList.contains('hidden')) {
-      const name = $('pj-edit-name').value;
-      setProjects(await api('/api/projects'));
-      openPjSettings(id); $('pj-edit-name').value = name;
+    const add = el.dataset.do === 'add', sid = el.dataset.sid, note = el.closest('.note'), pj = projectById(id) || {};
+    const s = (pj.suggestions || []).find((x) => x.id === sid), plus = (t) => ((t || '').trim() + '\n' + (s ? s.text : '')).trim(); // as the controller adds it
+    await post(`/api/projects/${id}/suggestions/${encodeURIComponent(sid)}/${el.dataset.do}`, {});
+    toast(add ? 'Added to the instructions' : 'Dismissed');
+    pj.suggestions = (pj.suggestions || []).filter((x) => x.id !== sid);
+    if (add) pj.instructions = plus(pj.instructions);
+    // Only the note goes from the dialog, and the rule comes into the box: what was typed there and not saved yet stays.
+    if (note && note.isConnected) {
+      if (add && pjSetWas && pjSetWas.id === id) {
+        const ta = $('pj-edit-instr'), asSaved = ta.value === pjSetWas.instructions;
+        pjSetWas.saved = plus(pjSetWas.saved);
+        ta.value = asSaved ? pjSetWas.saved : plus(ta.value);
+        pjSetWas.instructions = asSaved ? ta.value : pjSetWas.saved;
+      }
+      note.remove();
+      ($('pj-set-body').querySelector('[data-act=project-suggest]') || $('pj-edit-draft')).focus({ preventScroll: true });
     }
     refresh();
   } else if (act === 'project-use') {
@@ -1139,7 +1165,7 @@ $('np-go').onclick = async () => {
     // The project exists from here on: what could not be added to it is said, and the project still opens.
     const goal = $('np-goal').value.trim(), files = npFiles; let left = '';
     if (r && r.id && goal) { try { await post('/api/projects/' + encodeURIComponent(r.id), { instructions: goal }); } catch (e) { left = 'its instructions were not saved (' + e.message + ')'; } }
-    if (r && r.id && files.length) { $('np-go').textContent = 'Adding files…'; try { await pjArtUpload(r.id, files); } catch (e) { left = (left ? left + ' and ' : '') + 'the files were not added (' + e.message + ')'; } }
+    if (r && r.id && files.length) { $('np-go').textContent = 'Adding files…'; const bad = await pjArtUpload(r.id, files); if (bad) left = (left ? left + ' and ' : '') + 'the files were not added (' + bad + ')'; }
     ['np-name', 'np-goal', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].forEach((i) => { $(i).value = ''; });
     $('np-push').checked = $('np-pr').checked = false; npFiles = []; npFilesDraw();
     closeModal('modal-newproj'); toast(left ? 'Project created, but ' + left : 'Project created', left ? 7000 : undefined);
@@ -1184,7 +1210,7 @@ function openProjMenu(id, x, y, from) {
   const k = (key) => `<span class="kbd">${key}</span>`;
   m.innerHTML = [
     own ? item('pin', (p.pinned ? 'Unpin' : 'Pin') + k('P'), 'data-key="p"') : '',
-    edit ? item('rename', 'Rename…' + k('R'), 'data-key="r"') : '',
+    own ? item('rename', 'Rename…' + k('R'), 'data-key="r"') : '',
     edit ? item('settings', 'Instructions…' + k('I'), 'data-key="i"') : '',
     edit ? item('settings-all', 'Settings…' + k('S'), 'data-key="s"') : '',
     own ? item('share', 'Share…') : '',
