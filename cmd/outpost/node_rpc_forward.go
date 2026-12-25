@@ -79,6 +79,9 @@ func (l *llamaMgr) reachHelpers(peers []RPCPeer, epoch int) error {
 	}
 	wg.Wait()
 	for i, err := range errs {
+		if errors.Is(err, transfer.ErrStreamRefused) { // it was restarted, say, and does not lend to this pool any more
+			err = errNotLending
+		}
 		if errors.Is(err, errNotLending) {
 			return fmt.Errorf("%s, which is to lend this model memory, %w: see its logs, then load the model again", peers[i].label(), err)
 		}
@@ -90,7 +93,7 @@ func (l *llamaMgr) reachHelpers(peers []RPCPeer, epoch int) error {
 	return nil
 }
 
-var errNotLending = errors.New("answers, but its RPC server does not run")
+var errNotLending = errors.New("answers, but does not lend its memory now")
 
 // reachHelper opens a connection as llama-server will. The helper's end closes it at once when no RPC server is behind
 // it, and otherwise waits for the greeting.

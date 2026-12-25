@@ -311,6 +311,9 @@ func TestAbsentHelperAndTheBuild(t *testing.T) {
 	if !may || sure {
 		t.Errorf("a helper that does not take part: may %v, sure %v", may, sure)
 	}
+	if may, _ := poolBuildFault("load", fmt.Errorf("%w: failed to allocate buffer", absentHelper([]*rpcForward{f}, false))); !may {
+		t.Error("memory that ran out because a helper took no part speaks against going back")
+	}
 	if absentHelper([]*rpcForward{f}, true) != nil {
 		t.Error("a server that ended before it tried the helper blames it")
 	}

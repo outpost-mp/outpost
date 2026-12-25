@@ -652,7 +652,8 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			}
 		}
 	}
-	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && !ml.pooled() && (ml.GPULayers == "" || ml.GPULayers == "auto") { // "0" would keep a pool's helpers empty too
+	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (!ml.pooled() || c.Slower && c.GPUTPS == 0) && // "0" keeps a pool's helpers empty too: only for a GPU that did not work at all
+		(ml.GPULayers == "" || ml.GPULayers == "auto") {
 		switch {
 		case c.Slower:
 			ml.GPULayers = "0" // measured: this GPU is slower than the CPU (an explicit layer count is kept)
@@ -1194,7 +1195,7 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
 	if a := absentHelper(l.fwds, true); a != nil && !hung { // it may have ended for that: the model did not fit without the helper, say
-		lastErr = a.Error()
+		lastErr = fmt.Sprintf("%v (%v): %s", a, err, tail)
 	} else if h := cutHelper(l.fwds); h != "" {
 		lastErr = fmt.Sprintf("the connection to %s, "+helperLost+", and llama-server stops then (%v)", h, err)
 	}
@@ -1300,15 +1301,16 @@ func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string,
 	// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
 	// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
 	err := l.waitReady(epoch, l.n.loadLimitOf(ml))
-	why := " was started again after it stopped, and did not answer: "
-	if err == nil {
+	why, end := " was started again after it stopped, and did not answer: ", errors.Is(err, errReadyTimeout)
+	if err == nil { // it answers, but maybe without a helper
 		l.mu.Lock()
 		if l.epoch == epoch && l.ready {
 			err, why = absentHelper(l.fwds, false), " was started again after it stopped: "
+			end = err != nil
 		}
 		l.mu.Unlock()
 	}
-	if errors.Is(err, errReadyTimeout) || err != nil && strings.Contains(err.Error(), helperAbsent) {
+	if end {
 		l.mu.Lock()
 		seq := l.seq
 		l.mu.Unlock()

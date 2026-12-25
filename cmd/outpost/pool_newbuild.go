@@ -155,8 +155,9 @@ func (c *Controller) notePoolBuild(main, build string) {
 // poolBuildFault says whether a failed pooled load may be the fault of its llama.cpp build, and sure whether the build is
 // to blame when the other one works. A helper that was lost, or was never used, may have crashed on the build or just dropped out.
 func poolBuildFault(stage string, err error) (may, sure bool) {
-	lost := strings.Contains(err.Error(), helperLost) || strings.Contains(err.Error(), helperAbsent)
-	may = stage == "load" && !crashOfNoRoom(err.Error()) && (lost || loadBuildFault(err) || strings.Contains(err.Error(), poolTestFailed))
+	absent := strings.Contains(err.Error(), helperAbsent) // then memory ran out for that, if it did
+	lost := absent || strings.Contains(err.Error(), helperLost)
+	may = stage == "load" && (absent || !crashOfNoRoom(err.Error())) && (lost || loadBuildFault(err) || strings.Contains(err.Error(), poolTestFailed))
 	return may, may && !lost
 }
 

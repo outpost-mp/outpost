@@ -235,7 +235,7 @@ func TestPoolWithoutItsHelperIsNotReady(t *testing.T) {
 		"a port nobody answers": {func(p RPCPeer) RPCPeer { p.Addr = gone.Addr().String(); return p }, false, "cannot reach a-helper"},
 		"no RPC server behind it": {func(RPCPeer) RPCPeer {
 			return streamHelper(t, "tok", func(c net.Conn) { c.Close() })
-		}, false, "its RPC server does not run"},
+		}, false, "does not lend its memory now"},
 		"another protocol":                    {greets, false, "a-helper " + helperAbsent},
 		"another protocol, and too big alone": {greets, true, "a-helper " + helperAbsent},
 	} {
@@ -259,6 +259,42 @@ func TestPoolWithoutItsHelperIsNotReady(t *testing.T) {
 	}
 }
 
+// A helper whose RPC server is just starting again is waited for, and a restart that meets a helper which is away once
+// goes on trying.
+func TestPoolWaitsForAHelperThatComesBack(t *testing.T) {
+	s, ml, _ := poolNode(t, "")
+	var calls, bad atomic.Int32
+	ml.RPCPeers = []RPCPeer{streamHelper(t, "tok", func(c net.Conn) {
+		defer c.Close()
+		switch calls.Add(1) {
+		case 1: // the probe of the load comes too early
+		case bad.Load():
+			onlyGreets(c)
+		default:
+			_, _ = io.Copy(c, c)
+		}
+	})}
+	s.llama.load(ml)
+	if _, ready, _, e := s.llama.status(); !ready {
+		t.Fatalf("not loaded: %s", e)
+	}
+	t.Setenv("OUTPOST_FAKE_NEEDS_HELPERS", "1")
+	sent := recordNodeSends(t, s.Node)
+	s.llama.mu.Lock()
+	srv := s.llama.srv
+	s.llama.mu.Unlock()
+	bad.Store(calls.Load() + 2) // the probe passes, and the server that follows is turned away
+	_ = srv.cmd.Process.Kill()
+	waitFor(t, func() bool {
+		s.llama.mu.Lock()
+		defer s.llama.mu.Unlock()
+		return calls.Load() > bad.Load() && s.llama.srv != nil && s.llama.srv != srv && s.llama.ready
+	})
+	if st := statusesOf(sent(), "model.load"); slices.ContainsFunc(st, func(x string) bool { return strings.HasPrefix(x, "failed") }) {
+		t.Errorf("the controller heard %q", st)
+	}
+}
+
 // onlyGreets is an RPC server that llama-server cannot agree with: it hears the greeting and hangs up.
 func onlyGreets(c net.Conn) {
 	defer c.Close()
@@ -275,7 +311,7 @@ func TestPoolRestartedWithoutItsHelperIsNotReady(t *testing.T) {
 		then func(net.Conn)
 		want string
 	}{
-		"its RPC server ended":   {func(c net.Conn) { c.Close() }, "its RPC server does not run"},
+		"its RPC server ended":   {func(c net.Conn) { c.Close() }, "does not lend its memory now"},
 		"it is on another build": {onlyGreets, helperAbsent},
 	} {
 		t.Run(what, func(t *testing.T) {
