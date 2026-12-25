@@ -56,6 +56,10 @@ func threadReminder(msg string) string {
 	if !reviewIntent(msg) || !threadWorkRe.MatchString(msg) || answerHereRe.MatchString(msg) {
 		return ""
 	}
+	if notNowRe.MatchString(msg) { // "tell the review thread to also ...": a start thread block to copy would open a second thread
+		return "\nThe owner's message asks for a review or an investigation: work for a thread. Do not read files for it and do not write it here: answer now with one line and " +
+			"the to thread block of your rules if a thread above covers it, or else the start thread block.\n"
+	}
 	ask := clip(strings.TrimSpace(msg), 1500)
 	return "\nThe owner's message asks for a review or an investigation: work for a thread. Do not read files for it, do not write it here and do not ask what is meant. " +
 		"Answer now with one line and this block, copied as it is (or the to thread block of your rules if a thread above already covers it):\n" +
