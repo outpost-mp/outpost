@@ -532,6 +532,7 @@ class Cluster:
             return out
         # waited for: a node that just gave its model back from a task runs none for a second, until its own is loaded again
         for x in self.settle("own-model", own, 30): self.bad.append(("own-model", x))
+        d = self.debug()
 
         for kind, path in (("chat", "/api/chats"), ("task", "/api/tasks"), ("project", "/api/projects")):
             ids = {x["id"] for x in self.look(path + ("?project=all" if kind == "chat" else ""))}
