@@ -398,7 +398,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "mu runMu",
 			gStart:  "n",
-			gMu:     "srv port loaded tail taken lastUsed busy gen testURL key",
+			gMu:     "srv port loaded tail taken crash lastUsed busy gen testURL key",
 		}),
 	},
 }

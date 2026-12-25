@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +18,9 @@ const notHereMsg = "sd-server does not run here: exit status 127 ./sd-server: CP
 
 // twoGenNodes: node "n" makes pictures; "old" has the bigger card and no program yet, and its processor cannot run it.
 // installs counts what "old" was sent.
-func twoGenNodes(t *testing.T) (c *Controller, installs func() int) {
+func twoGenNodes(t *testing.T, wait time.Duration) (c *Controller, installs func() int) {
 	t.Helper()
+	genWait(t, wait) // how long pictures wait for a busy node before they go to the other
 	c = sdPrepController(t)
 	srv, _, _ := sdCloud(t)
 	c.settings.ModelSource = srv.URL
@@ -26,18 +28,28 @@ func twoGenNodes(t *testing.T) (c *Controller, installs func() int) {
 	h := *c.nodes["n"].Hello
 	h.SDRuntime, h.Models = &RuntimeInfo{Build: "master-abc", Variant: "linux-x64-vulkan"}, []ModelInfo{{Name: def.Dir()}}
 	old := h
-	old.SDRuntime, old.RunID, old.GPUs = nil, "r1", []GPUInfo{{Vendor: "amd", VRAMBytes: 24 << 30}}
+	old.SDRuntime, old.Models, old.RunID, old.GPUs = nil, nil, "r1", []GPUInfo{{Vendor: "amd", VRAMBytes: 24 << 30}}
 	c.nodes["n"].Hello = &h
 	c.nodes["old"] = &NodeRec{ID: "old", Name: "old", Hello: &old}
 	var specs []GenSpec
 	var mu sync.Mutex
 	fakeGenNode(t, c, "n", []byte("\x89PNG\r\n\x1a\nimage"), &specs, &mu, func(GenSpec) *ErrInfo { return nil })
 	seen := sdNode(t, c, "old", func(string) string { return notHereMsg })
+	nodesUp(t, c, "n", "old")
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { defer close(done); c.genLoop(stop) }()
 	t.Cleanup(func() { close(stop); <-done; c.gens.making.Wait() })
 	return c, func() int { return len(seen()) }
+}
+
+func nodesUp(t *testing.T, c *Controller, ids ...string) {
+	t.Helper()
+	waitUntil(t, "the nodes to connect", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return !slices.ContainsFunc(ids, func(id string) bool { return c.peekLiveLocked(id).conn == nil })
+	})
 }
 
 func askPicture(t *testing.T, c *Controller, count int) string {
@@ -59,7 +71,7 @@ func nodeBusy(c *Controller, id string, busy int) {
 // The fault from a real cluster: while the good node was busy, every picture went to a node whose processor cannot run
 // the program, and failed there.
 func TestPictureComesBackFromANodeThatCannotRunTheProgram(t *testing.T) {
-	c, installs := twoGenNodes(t)
+	c, installs := twoGenNodes(t, 0)
 	nodeBusy(c, "n", 1)
 	first := askPicture(t, c, 1)
 	waitUntil(t, "the other node to be tried", func() bool { return installs() == 1 })
@@ -81,7 +93,7 @@ func TestPictureComesBackFromANodeThatCannotRunTheProgram(t *testing.T) {
 
 // With no other node the pictures fail with the reason, also those behind the first; Retry tries the node again.
 func TestPicturesFailWhenOnlyThatNodeIsLeft(t *testing.T) {
-	c, installs := twoGenNodes(t)
+	c, installs := twoGenNodes(t, 0)
 	c.mu.Lock()
 	c.nodes["n"].Hello.GPUs, c.nodes["n"].Hello.RAMBytes = nil, 1<<30 // too small now
 	c.mu.Unlock()
@@ -181,7 +193,7 @@ func TestSlowProgramIsMarkedForAnHour(t *testing.T) {
 
 // Another node is paused: Retry still tries the one that was put right, and a new picture is refused with what helps.
 func TestRetryAndRefusalWithAPausedNode(t *testing.T) {
-	c, installs := twoGenNodes(t)
+	c, installs := twoGenNodes(t, 0)
 	pause := func() {
 		c.mu.Lock()
 		c.liveLocked("n").hb = &Heartbeat{Paused: true}

@@ -17,6 +17,7 @@ import (
 type sdNoRun struct {
 	build, run, agent string // the build tried, and the node's RunID and Outpost version then
 	until             time.Time
+	crashes           int // in a row; see noteSDCrash
 }
 
 // sdNoRunFor is how long a finding counts at most: a library can be installed without a restart. A program that was
@@ -67,6 +68,56 @@ func (c *Controller) sdNoRunLocked(id, variant string, h *Hello) bool {
 	}
 	rt := c.runtimes["sd-"+variant]
 	return rt != nil && rt.Build == k.build && h.RunID == k.run && h.AgentVersion == k.agent && time.Now().Before(k.until)
+}
+
+// sdCrashCode is the node's code for a picture that ended because its sd-server crashed (sdCrash).
+const sdCrashCode = "crashed"
+
+func sdCrashKey(node, model string) string { return node + "|model:" + model }
+
+// noteSDCrash counts a crash of sd-server on a node with a model, and says whether the node gets no more pictures of
+// that model for now, as if the program did not start there. One crash is enough, unless the node has made pictures with that model
+// before: then it may have been an accident, and the second in a row counts.
+func (c *Controller) noteSDCrash(id, model string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[id]
+	if n == nil || n.Hello == nil {
+		return false
+	}
+	c.gens.mu.Lock()
+	defer c.gens.mu.Unlock()
+	key, h := sdCrashKey(id, model), n.Hello
+	is := sdNoRun{build: sdBuild(h), run: h.RunID, agent: h.AgentVersion, crashes: 1}
+	if was := c.gens.noRun[key]; was.build == is.build && was.run == is.run && was.agent == is.agent {
+		is.crashes += was.crashes
+	}
+	worked := false
+	for k := range c.gens.settings.Observed {
+		worked = worked || strings.HasPrefix(k, model+"|"+id+"|")
+	}
+	if is.crashes > 1 || !worked {
+		is.until = time.Now().Add(sdNoRunFor)
+	}
+	if c.gens.noRun == nil {
+		c.gens.noRun = map[string]sdNoRun{}
+	}
+	c.gens.noRun[key] = is
+	return !is.until.IsZero()
+}
+
+func sdBuild(h *Hello) string {
+	if h.SDRuntime == nil {
+		return ""
+	}
+	return h.SDRuntime.Build
+}
+
+// sdCrashesLocked says whether sd-server is known to crash on a node with a model. The same things as in sdNoRunLocked
+// end it. gens.mu must be held.
+func (c *Controller) sdCrashesLocked(id, model string, h *Hello) bool {
+	k, ok := c.gens.noRun[sdCrashKey(id, model)]
+	return ok && sdBuild(h) == k.build && h.RunID == k.run && h.AgentVersion == k.agent && time.Now().Before(k.until)
 }
 
 // genBackSoon is how long a node that is gone still counts as one that may make a picture: a restart or an update.

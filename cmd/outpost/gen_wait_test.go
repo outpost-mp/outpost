@@ -1,0 +1,178 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func genWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := genWaitFor
+	genWaitFor = d
+	t.Cleanup(func() { genWaitFor = old })
+}
+
+func TestWhichBusyNodeAPictureWaitsFor(t *testing.T) {
+	home := GenNode{ID: "home", Fit: fitVRAM, CanRun: true, Busy: true, brief: true, HasModel: true}
+	with := func(f func(*GenNode)) GenNode { n := home; f(&n); return n }
+	card := GenNode{ID: "free", Fit: fitVRAM, CanRun: true, HasModel: true}
+	slow := GenNode{ID: "free", Fit: fitRAM, CanRun: true, HasModel: true}
+	empty := GenNode{ID: "free", Fit: fitVRAM, CanRun: true, VRAM: 48 << 30}
+	for _, tc := range []struct {
+		name string
+		busy GenNode
+		free GenNode
+		want bool
+	}{
+		{"the free node must download the model", home, empty, true},
+		{"the free node has the model, on its processor", home, slow, true},
+		{"the free node is as good", home, card, false},
+		{"both on the processor", with(func(n *GenNode) { n.Fit = fitRAM }), slow, false},
+		{"a slow one has the model", with(func(n *GenNode) { n.Fit = fitRAM }), empty, true},
+		{"a game runs there", with(func(n *GenNode) { n.brief = false }), empty, false},
+		{"paused", with(func(n *GenNode) { n.CanRun = false }), empty, false},
+		{"the busy one has no model either", with(func(n *GenNode) { n.HasModel = false }), empty, false},
+	} {
+		g, nodes, now := &genStore{}, []GenNode{tc.busy, tc.free}, time.Now()
+		held := map[string]bool{}
+		if got := g.waitLocked(nodes, &nodes[1], held, now); got != tc.want || held["home"] != tc.want {
+			t.Errorf("%s: waits %v, held %v", tc.name, got, held)
+		}
+		if g.waitLocked(nodes, &nodes[1], held, now.Add(genWaitFor)) {
+			t.Errorf("%s: waits for good", tc.name)
+		}
+	}
+}
+
+// The fault from a real cluster: the node with the model was busy for less than a minute, and the pictures went to nodes
+// that downloaded the model first and then took minutes on their processors.
+func TestPictureWaitsForTheNodeWithTheModel(t *testing.T) {
+	c, installs := twoGenNodes(t, time.Minute)
+	nodeBusy(c, "n", 1)
+	id := askPicture(t, c, 3)
+	time.Sleep(200 * time.Millisecond)
+	c.genKick()
+	waitGen(t, c, id, "queued")
+	nodeBusy(c, "n", 0)
+	for _, it := range waitGen(t, c, id, "done").Items {
+		if it.Node != "n" {
+			t.Errorf("picture %d was made on %s", it.Index, it.Node)
+		}
+	}
+	if n := installs(); n != 0 {
+		t.Errorf("the other node was prepared %d times", n)
+	}
+	waitUntil(t, "the wait to be forgotten", func() bool {
+		c.genKick()
+		c.gens.mu.Lock()
+		defer c.gens.mu.Unlock()
+		return len(c.gens.waits) == 0
+	})
+}
+
+func TestPictureGoesElsewhereAfterALongWait(t *testing.T) {
+	c, installs := twoGenNodes(t, 300*time.Millisecond)
+	nodeBusy(c, "n", 1)
+	asked := time.Now()
+	askPicture(t, c, 1)
+	waitUntil(t, "the other node to be tried", func() bool { c.genKick(); return installs() == 1 })
+	if d := time.Since(asked); d < genWaitFor {
+		t.Errorf("after %v", d)
+	}
+}
+
+// crashCluster has two nodes with the program and the model; "bad" has the bigger card, and its sd-server crashes.
+func crashCluster(t *testing.T) (c *Controller, tried func() int) {
+	t.Helper()
+	genWait(t, 0)
+	c = sdPrepController(t)
+	c.gens.argsStub = func(*ImageModelDef) []GenArg { return nil }
+	h := *c.nodes["n"].Hello
+	h.SDRuntime, h.Models, h.RunID = &RuntimeInfo{Build: "b1", Variant: "linux-x64-vulkan"}, []ModelInfo{{Name: imageModel("flux1-schnell-q8").Dir()}}, "r1"
+	bad := h
+	bad.GPUs = []GPUInfo{{Vendor: "amd", VRAMBytes: 24 << 30}}
+	c.nodes["n"].Hello, c.nodes["bad"] = &h, &NodeRec{ID: "bad", Name: "bad", Hello: &bad}
+	var good, crashed []GenSpec
+	var mu sync.Mutex
+	fakeGenNode(t, c, "n", []byte("\x89PNG\r\n\x1a\nimage"), &good, &mu, func(GenSpec) *ErrInfo { return nil })
+	fakeGenNode(t, c, "bad", nil, &crashed, &mu, func(GenSpec) *ErrInfo { return errf(sdCrashCode, true, "sd-server crashed") })
+	nodesUp(t, c, "n", "bad")
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { defer close(done); c.genLoop(stop) }()
+	t.Cleanup(func() { close(stop); <-done; c.gens.making.Wait() })
+	return c, func() int { mu.Lock(); defer mu.Unlock(); return len(crashed) }
+}
+
+func TestCrashSendsThePictureToAnotherNode(t *testing.T) {
+	for _, worked := range []bool{false, true} {
+		c, tried := crashCluster(t)
+		want := 1
+		if worked { // it made pictures before: the first crash may be an accident
+			want = 2
+			c.gens.settings.Observed = map[string]int64{genObsKey("flux1-schnell-q8", "bad", 512, 512): 1}
+		}
+		for range 2 {
+			rec := waitGen(t, c, askPicture(t, c, 1), "done")
+			if rec.Items[0].Node != "n" {
+				t.Errorf("made on %s", rec.Items[0].Node)
+			}
+		}
+		if n := tried(); n != want {
+			t.Errorf("worked before %v: the node that crashes was tried %d times, want %d", worked, n, want)
+		}
+		c.mu.Lock()
+		c.gens.mu.Lock()
+		h := *c.nodes["bad"].Hello
+		if !c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) || c.sdCrashesLocked("bad", "sdxl-turbo", &h) {
+			t.Error("the mark is for that model")
+		}
+		h.SDRuntime = &RuntimeInfo{Build: "b2", Variant: h.SDRuntime.Variant}
+		if c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) {
+			t.Error("a new build does not end the mark")
+		}
+		c.gens.mu.Unlock()
+		c.mu.Unlock()
+	}
+}
+
+func TestWhatIsACrashOfThePictureProgram(t *testing.T) {
+	for _, tc := range []struct {
+		err, out string
+		want     bool
+	}{
+		{"signal: segmentation fault (core dumped)", "loading vae", true},
+		{"signal: abort trap", "GGML_ASSERT failed", true},
+		{"exit status 0xc0000005", "", true},
+		{"signal: aborted", "ggml_vulkan: Device memory allocation of size 1 failed", false},
+		{"signal: killed", "", false},
+		{"exit status 1", "cannot open file", false},
+	} {
+		if got := sdCrash(errors.New(tc.err), tc.out) != ""; got != tc.want {
+			t.Errorf("%s, %s: %v", tc.err, tc.out, got)
+		}
+	}
+	if sdCrash(nil, "") != "" {
+		t.Error("a good end is a crash")
+	}
+}
+
+// The node says that its picture server crashed, and not only that it stopped.
+func TestNodeReportsACrashOfThePictureServer(t *testing.T) {
+	unixOnly(t)
+	n := sdTestNode(t, "b1")
+	prog := filepath.Join(n.sdDir(), "b1-linux-x64-cpu", "sd-server")
+	os.Remove(prog)
+	writeAt(t, prog, "#!/bin/sh\ncase \"$*\" in *--listen-port*) ;; *) exit 0;; esac\necho loading vae\nkill -SEGV $$\n")
+	if err := os.Chmod(prog, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := runGenJob(t, n, fluxSpec())
+	if res.Status != "failed" || res.Error == nil || res.Error.Code != sdCrashCode || !strings.Contains(res.Error.Message, "loading vae") {
+		t.Fatalf("%+v %v", res, res.Error)
+	}
+}
