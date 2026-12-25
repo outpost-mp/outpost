@@ -7,8 +7,14 @@ const scOpen = new Set(); // rows the user opened
 let scMenuFor = null, scMenuBack = null;
 
 // Times are shown by the controller's clock, the same clock the schedules use.
+// The controller writes each time with its own offset at that moment, which differs across a summer time change; a time
+// that comes in UTC is shown with today's.
+function ctlOffset(iso) {
+  const m = /([+-])(\d\d):(\d\d)$/.exec(iso);
+  return m ? (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]) : (state && state.controller_utc_offset) || 0;
+}
 function ctlTime(iso, withDate) {
-  const off = (state && state.controller_utc_offset) || 0;
+  const off = ctlOffset(iso);
   const d = new Date(new Date(iso).getTime() + off * 60000);
   const o = withDate ? { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }
     : { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' };
@@ -16,10 +22,10 @@ function ctlTime(iso, withDate) {
 }
 // The same moment on the browser's clock, only when that differs from the controller's (otherwise ''), so a
 // schedule set for 02:00 does not make people guess which 02:00 it is.
-const browserOffset = () => -new Date().getTimezoneOffset();
+const browserOffset = (iso) => -(iso ? new Date(iso) : new Date()).getTimezoneOffset();
 const clocksDiffer = () => browserOffset() !== ((state && state.controller_utc_offset) || 0);
 function yourTime(iso, withDate) {
-  if (!clocksDiffer()) return '';
+  if (browserOffset(iso) === ctlOffset(iso)) return '';
   const o = withDate ? { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
   return new Date(iso).toLocaleString([], o);
 }

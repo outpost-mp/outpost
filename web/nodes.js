@@ -183,7 +183,8 @@ function nodeListView(nodes, dense) {
 
 // nodeJobs lists a node's latest jobs, under its full card in the details panel.
 function nodeJobs(n) {
-  const jobs = (state.jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
+  if (me.role !== 'admin') return ''; // a plain user is sent no jobs, so the list would always claim there were none
+  const jobs = (state.jobs || []).concat(state.node_jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
   return `<div class="section-head"><h2>Recent jobs on ${esc(nodeName(n))}</h2></div>
       ${jobs.length ? `<div class="table-wrap nd-jobs"><table><tbody>${jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td class="cmd"><button type="button" class="row-btn">${esc(j.command)}</button></td><td>${ago(j.created)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No recent jobs on this node.</div>'}${nodeHistoryBox(n)}`;
 }
@@ -191,7 +192,7 @@ function nodeJobs(n) {
 // nodeStatus is the short status word and colour shown in the details panel and compact rows.
 function nodeStatus(n, f) {
   if (!n.online) return [n.asleep_since ? asleepWord(n) : 'Offline', 'off'];
-  if (f.worst === 'bad') return ['Failed', 'bad'];
+  if (f.issues.some((i) => i.lvl === 'bad' && i.short !== 'Unreliable')) return ['Failed', 'bad']; // Unreliable is about the last days: its chip says so, the node may work fine
   if (f.issues.some((i) => i.short === 'Paused')) return ['Paused', 'warn'];
   if (restWhy(n)) return [f.hb.paused_by === 'heat' ? 'Too hot' : 'On battery', 'idle'];
   if (n.off_hours) return ['Off hours', 'idle'];
@@ -245,7 +246,11 @@ function renderNodes() {
   const online = nodes.filter((n) => n.online).length;
   setHTML('node-count', nodes.length ? `${online} of ${nodes.length} online` : '');
   document.querySelectorAll('[data-node-view]').forEach((b) => b.classList.toggle('on', b.dataset.nodeView === nodeView));
-  if (!nodes.length) { nodeOrder = []; setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`); return; }
+  if (!nodes.length) {
+    nodeOrder = []; nodeDrawer = null; setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`);
+    renderNodeDrawer([]); renderNodeBulk([]); renderNodeSettings(); // what was open for the last node closes with it
+    return;
+  }
   const labels = state.labels || [];
   if (nodeLabel && !labels.includes(nodeLabel)) nodeLabel = '';
   const dense = nodesDense(nodes);
@@ -316,7 +321,8 @@ document.addEventListener('click', (e) => {
 });
 
 const toolName = (k) => ({ go: 'Go', chromium: 'Chromium', openscad: 'OpenSCAD', uv: 'uv', node: 'Node.js' }[k] || k);
-const recHidden = {};
+const recHidden = {}, recPick = {}; // recPick: tool -> node picked in its banner, which is drawn again as the nodes' load changes
+document.addEventListener('change', (e) => { const s = e.target.closest && e.target.closest('[data-rec-node]'); if (s) recPick[s.dataset.recNode] = s.value; });
 // "No node has X" notices with a recommended node and one Install button (controller_toolinstall.go).
 function toolRecBanners() {
   return (state.tool_recs || []).filter((r) => {
@@ -326,7 +332,7 @@ function toolRecBanners() {
   }).map((r) => {
     const busy = Object.values(state.ops || {}).some((o) => o && o.op === 'toolchain' && o.target === r.tool && !['done', 'ready', 'failed'].includes(o.state));
     if (!r.nodes || !r.nodes.length) return `<div class="upd-banner"><span class="nv-grow"><b>No node has ${esc(r.label)}.</b> ${esc(r.why)} ${esc(r.reason || '')}</span><button class="small" data-act="rec-dismiss" data-tool="${esc(r.tool)}">Not now</button></div>`;
-    const opts = r.nodes.map((c, i) => `<option value="${esc(c.id)}">${esc(c.name)}${i ? '' : ' (recommended)'}</option>`).join('');
+    const opts = r.nodes.map((c, i) => `<option value="${esc(c.id)}"${recPick[r.tool] === c.id ? ' selected' : ''}>${esc(c.name)}${i ? '' : ' (recommended)'}</option>`).join('');
     return `<div class="upd-banner"><span class="nv-grow"><b>No node has ${esc(r.label)}.</b> ${esc(r.why)} <span class="muted">Download ${esc(r.size)}.</span></span>
       <select data-rec-node="${esc(r.tool)}" aria-label="Node to install ${esc(r.label)} on" class="rec-sel">${opts}</select>
       <button class="small primary" data-act="rec-install" data-tool="${esc(r.tool)}"${busy ? ' disabled' : ''}>${busy ? 'Installing…' : 'Install ' + esc(r.label)}</button>
@@ -351,18 +357,23 @@ function opRate(nodeId, o) {
   return mbps > 0 ? ` · ${mbps >= 100 ? Math.round(mbps) : mbps.toFixed(1)} Mbps` : '';
 }
 
+// opWhat is a node operation in words; the names come from the controller and the node (OpStatus).
+const opWhat = (op, target) => ({
+  runtime: 'llama.cpp', 'runtime.sd': 'Image program', engine: 'vLLM', 'engine.attach': 'Model server', toolchain: 'Installing ' + toolName(target), rpc: 'Lending memory',
+  'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model',
+  'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning', 'model.adopt': 'Taking over a model found here', 'model.verify': 'Checking the model files',
+}[op] || op);
 function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
   const age = (srvNow() - new Date(o.updated)) / 1000;
-  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
+  const what = opWhat(o.op, o.target);
   if (o.op === 'model.cleanup' && o.state === 'done') return age < 600 && o.detail ? `<div class="sub u17">Cleanup: ${esc(o.detail)}</div>` : '';
   const lf = o.last_failure && (srvNow() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
   if (lf) {
     // One steady message: it names the failed step, counts the tries and does not change while retries run.
-    const lwhat = { runtime: 'llama.cpp', 'model.load': 'Loading model', 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face' }[lf.op] || lf.op;
     const tries = lf.count > 1 ? ` (${lf.count} tries, last ${new Date(lf.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : '';
-    return `<div class="note bad u17">${esc(lwhat)} failed${tries}: ${esc(lf.error)}</div>`;
+    return `<div class="note bad u17">${esc(opWhat(lf.op, o.target))} failed${tries}: ${esc(lf.error)}</div>`;
   }
   if (o.state === 'failed') return age < 3600 ? `<div class="note bad u17">${esc(what)} failed: ${esc(o.error)}${o.hint === 'libs' && n.online ? ` <button class="small" data-act="install-tool" data-tool="${esc(o.target)}" data-libs="1" data-id="${n.id}">Install libraries with apt</button>` : ''}</div>` : '';
   if (o.op === 'model.load' && o.state === 'ready' && o.detail) return `<div class="sub wrap u17">${esc(o.target)}: ${esc(o.detail)}</div>`;
@@ -482,10 +493,11 @@ async function vllmRemove(id) {
   await api(`/api/nodes/${id}/engine/vllm`, { method: 'DELETE' });
   toast('Removing vLLM');
 }
-let attachNodeId = '';
+let attachNodeId = '', attachSeq = 0; // attachSeq: which opening of the dialog an answer belongs to (the check takes up to 40 s)
 function openAttach(id) {
   const n = nodeById(id), at = (n.hello || {}).attach || {};
-  attachNodeId = id;
+  attachNodeId = id; attachSeq++;
+  $('attach-go').disabled = false; $('attach-go').textContent = 'Attach';
   $('attach-node').textContent = nodeName(n);
   $('attach-url').value = at.url || '';
   $('attach-label').value = at.label || '';
@@ -496,14 +508,18 @@ function openAttach(id) {
   openModal('modal-attach');
 }
 $('attach-go').onclick = async () => {
-  const btn = $('attach-go');
+  const btn = $('attach-go'), seq = attachSeq, name = $('attach-node').textContent;
   $('attach-err').classList.add('hidden');
   btn.disabled = true; btn.textContent = 'Checking the server…';
   try {
     await post(`/api/nodes/${attachNodeId}/attach`, { url: $('attach-url').value.trim(), key: $('attach-key').value, label: $('attach-label').value.trim(), model: $('attach-model').value.trim() });
-    $('attach-key').value = '';
-    closeModal('modal-attach'); toast('Attached. This node now uses that server.'); refresh();
-  } catch (e) { $('attach-err').textContent = e.message; $('attach-err').classList.remove('hidden'); }
+    toast(`Attached. ${name} now uses that server.`); refresh();
+    if (seq !== attachSeq) return; // the dialog was opened again, for this node or another
+    $('attach-key').value = ''; closeModal('modal-attach');
+  } catch (e) {
+    if (seq !== attachSeq) { toast(`Could not attach on ${name}: ${e.message}`, 6000); return; }
+    $('attach-err').textContent = e.message; $('attach-err').classList.remove('hidden');
+  }
   btn.disabled = false; btn.textContent = 'Attach';
 };
 async function detachEngine(id) {
@@ -1024,6 +1040,7 @@ $('clean-go').onclick = async () => {
 function openLoad(id, prefOverride) {
   if (loadNodeId !== id) { tuneStop(); $('load-tune-panel').classList.add('hidden'); }
   loadNodeId = id;
+  if (!tuneTimer) tunePoll(); // a run started before a reload or in another tab shows here too
   const n = nodeById(id);
   $('load-node').textContent = nodeName(n);
   $('load-err').classList.add('hidden');
@@ -1031,7 +1048,9 @@ function openLoad(id, prefOverride) {
   // file type decides the engine, there is no engine picker.
   const hasVLLM = !!(nodeVLLM(n) || {}).version;
   const ready = (models && models.models || []).filter((m) => m.status === 'ready' && (hasVLLM || !m.format));
-  const pref = prefOverride || n.load_prefs || {};
+  // Settings of a model that cannot be chosen here (removed from the library) must not land on the model shown instead.
+  const want = prefOverride || n.load_prefs || {}, gone = !!want.name && !ready.some((m) => m.name === want.name), pref = gone ? {} : want;
+  if (gone && prefOverride) { $('load-err').textContent = `These settings are for ${want.name}, which is not ready in the library. Add it again on the Models page to use them.`; $('load-err').classList.remove('hidden'); }
   fillProfiles(n);
   const opt = (m) => `<option value="${esc(m.name)}" ${pref.name === m.name ? 'selected' : ''}>${esc(m.label || m.name)} · ${bytes(m.bytes_total)} · ${isDirect(m) ? 'node downloads' : 'from controller'}</option>`;
   const gg = ready.filter((m) => !m.format), hf = ready.filter((m) => m.format);
@@ -1079,7 +1098,8 @@ async function fetchPoolLinks() {
   const id = loadNodeId;
   try { const r = await api('/api/links'); if (id === loadNodeId) { poolLinks = r.links || []; renderPoolPreview(); } } catch (e) { /* no numbers yet */ }
 }
-function poolLink(a, b) { return poolLinks.find((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)); }
+// The controller keeps one record per direction: the newest one counts.
+function poolLink(a, b) { return poolLinks.filter((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)).sort((x, y) => new Date(y.at || 0) - new Date(x.at || 0))[0]; }
 // poolShares splits a model over the load node and its helpers in proportion to the memory each lends
 // (VRAM when it has a GPU, else RAM), which is how llama.cpp divides layers over RPC servers.
 function poolShares(members) {
@@ -1180,9 +1200,10 @@ function loadWeights(m) {
   return residentBytes(m) + (d ? d.bytes_total : 0) + (600 << 20);
 }
 // Draft models: ready library models under half the main model's size.
-let loadDraftPref = '';
+let loadDraftPref = ''; // the draft model of the last load, then what is chosen in the list (None too)
+$('load-draft').addEventListener('change', () => { loadDraftPref = $('load-draft').value; });
 function fillDrafts(m) {
-  const cur = $('load-draft').value || loadDraftPref;
+  const cur = loadDraftPref;
   const opts = (models && models.models || []).filter((x) => x.status === 'ready' && m && x.name !== m.name && x.bytes_total < m.bytes_total / 2)
     .sort((a, b) => a.bytes_total - b.bytes_total);
   setHTML('load-draft', `<option value="">None (default)</option>${opts.map((x) => `<option value="${esc(x.name)}" ${x.name === cur ? 'selected' : ''}>${esc(x.label || x.name)} · ${bytes(x.bytes_total)}</option>`).join('')}`);
@@ -1392,6 +1413,7 @@ async function tunePoll() {
   let run = null;
   try { run = (await (await fetch(`/api/nodes/${id}/tune`, { credentials: 'same-origin' })).json()).run; } catch (e) { return; }
   if (!run || loadNodeId !== id) return;
+  if (run.state === 'running') { if (!tuneTimer) tuneTimer = setInterval(tunePoll, 3000); } else if (!tuneTimer && srvNow() - new Date(run.ended) > 3600000) return; // an old result is no news
   panel.classList.remove('hidden', 'warn', 'bad', 'good');
   if (run.state === 'running') {
     const o = state.ops && state.ops[id];
@@ -1498,8 +1520,8 @@ async function bestLoad(id, target) {
   document.querySelectorAll('input[name=best-pick]').forEach((x) => { x.onchange = sync; });
   sync();
   $('best-go').onclick = async () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; closeModal('modal-best'); await loadOnNode(bestNode, o.name, !o.in_library).catch(() => {}); }; // loadOnNode already showed the error
-  $('best-all').onclick = () => { closeModal('modal-best'); openLoad(bestNode); };
 }
+$('best-all').onclick = () => { closeModal('modal-best'); openLoad(bestNode); }; // also when nothing is suggested
 
 // "Pick best for all": preview one coding model per node (GET /api/placement/best-all), one confirm loads them.
 let ballRows = [];

@@ -352,10 +352,11 @@ async function loadStorageChats() {
   const el = $('st-chats');
   try {
     const r = await api('/api/storage/chats');
-    setHTML('st-chats', (r.chats || []).length ? r.chats.map((c) => `<div class="st-chat-row">
+    setHTML('st-chats', ((r.chats || []).length ? r.chats.map((c) => `<div class="st-chat-row">
       <a class="st-chat-t" href="#/chat/${esc(c.id)}">${esc(c.title || 'Chat')}</a>
       <span class="sub st-chat-s">${bytes(c.total)}${c.images ? ` · images ${bytes(c.images)}` : ''}${c.docs ? ` · documents ${bytes(c.docs)}` : ''}${c.runs ? ` · code files ${bytes(c.runs)}` : ''} · ${ago(c.updated)}</span>
-      <span class="st-chat-b">${c.runs ? `<button class="small" data-st-clear="${esc(c.id)}">Clear code files</button>` : ''}<button class="small danger" data-st-del="${esc(c.id)}" data-st-title="${esc(c.title || 'Chat')}">Delete</button></span></div>`).join('') : '<p class="hint">No chats.</p>');
+      <span class="st-chat-b">${c.runs ? `<button class="small" data-st-clear="${esc(c.id)}">Clear code files</button>` : ''}<button class="small danger" data-st-del="${esc(c.id)}" data-st-title="${esc(c.title || 'Chat')}">Delete</button></span></div>`).join('') : '<p class="hint">No chats.</p>')
+      + (r.chats_total > (r.chats || []).length ? `<p class="hint">The ${r.chats.length} largest of ${r.chats_total} chats.</p>` : ''));
   } catch (e) { el.textContent = e.message; }
 }
 $('st-chats-btn').onclick = () => {
