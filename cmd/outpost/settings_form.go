@@ -324,6 +324,9 @@ func (s *settingsChange) chatLocked() error {
 func (s *settingsChange) modelsLocked() error {
 	req, set, c := s.req, &s.set, s.c
 	setTo(s.keys.hf, &set.HFTokenEnc)
+	if s.keys.hf != nil {
+		c.retryLoadsLocked() // a model that failed for lack of access may load now
+	}
 	if req.ModelSource != nil {
 		v, err := cleanModelSource(*req.ModelSource)
 		if err != nil {

@@ -168,6 +168,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	c.noteGPUsLocked(n.ID, n.Hello, &hello)
 	n.Hello = &hello
+	c.turnedDownHelloLocked(n.ID, &hello, sameRun)
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	c.peekLiveLocked(n.ID).restarts = time.Time{}
 	// A chat that lost this node mid-answer cooled it down so the retry went
@@ -568,6 +569,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				c.noteGPUsLocked(nodeID, n.Hello, &h)
 				n.Hello = &h
+				c.turnedDownHelloLocked(nodeID, &h, true)
 				c.useStore().holds(nodeID, h.Models)
 				c.saveNodesSoonLocked()
 			}

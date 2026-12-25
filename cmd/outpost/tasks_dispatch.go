@@ -109,6 +109,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 	defer c.leaveLine(spot)
 	running := 0
 	waitingLogged := false
+	var waitingSince time.Time
 	readySince := map[string]time.Time{}
 	waited := map[string]time.Duration{} // how long placed subtasks waited, for one that comes back
 	weakLogged := map[string]bool{}
@@ -170,6 +171,12 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			return
 		}
 		workers := c.taskWorkers(t)
+		if len(workers) == 0 && len(ready) > 0 && running == 0 {
+			if !waitingLogged {
+				waitingSince = time.Now()
+			}
+			c.wakeForWork(t.NodeLabel, waitingSince) // on every pass: each node at most once in 10 minutes
+		}
 		if len(workers) == 0 && len(ready) > 0 && running == 0 && !waitingLogged {
 			if t.NodeLabel != "" {
 				t.logf("warn", "Waiting for a node labelled %q with a loaded model.", t.NodeLabel)
@@ -177,7 +184,6 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				t.logf("warn", "Waiting for a node with a loaded model. Load one on the Nodes page.")
 			}
 			waitingLogged = true
-			c.wakeForWork(t.NodeLabel)
 		}
 		if time.Since(measured) > 15*time.Second { // the person may have changed a file meanwhile
 			clear(needs)

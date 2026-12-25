@@ -377,22 +377,48 @@ func (c *Controller) manualNodesLocked() []string {
 
 // ---- keeping roles ready ----
 
+// lineupLoad is a load that fillLineup has just made.
+type lineupLoad struct{ node, model string }
+
+// roleToFill is the role's row and the download limit as they are now, and whether the role still needs a model: a load
+// takes up to an hour, in which the settings and what the nodes run may change. loaded are this pass's own loads, which
+// the nodes may not have reported yet.
+func (c *Controller) roleToFill(role string, loaded []lineupLoad) (rs RoleStatus, limit int64, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	need := roleNeed(role)
+	if placementMode(c.settings) != placeAuto || need == "" {
+		return rs, 0, false
+	}
+	for _, st := range c.roleStatusLocked() {
+		if st.Role == role {
+			rs = st
+		}
+	}
+	if rs.Keep != "always" || rs.State != "missing" {
+		return rs, 0, false
+	}
+	for _, l := range loaded {
+		hb := c.peekLiveLocked(l.node).hb
+		if c.peekLiveLocked(l.node).conn == nil || (hb != nil && hb.LoadedModel != "") {
+			continue // gone, or it has reported and roleStatusLocked counted what it runs
+		}
+		if serves, _ := c.roleServesLocked(rs.RoleCfg, need, l.model); serves {
+			return rs, 0, false
+		}
+	}
+	return rs, placementAutoBytes(c.settings), true
+}
+
 // fillLineup loads a model for each "always ready" role that nothing serves,
 // but only onto an idle node that has no model loaded: it never replaces a
 // model that is serving something. Returns what it started, for tests.
 func (c *Controller) fillLineup(ctx context.Context) []string {
-	c.mu.Lock()
-	if placementMode(c.settings) != placeAuto {
-		c.mu.Unlock()
-		return nil
-	}
-	status := c.roleStatusLocked()
-	c.mu.Unlock()
 	var started []string
-	limit := placementAutoBytes(c.currentSettings())
-	for _, rs := range status {
-		need := roleNeed(rs.Role)
-		if rs.Keep != "always" || rs.State != "missing" || need == "" {
+	var loaded []lineupLoad
+	for _, role := range placeRoles {
+		rs, _, ok := c.roleToFill(role, loaded)
+		if !ok {
 			continue
 		}
 		// The role's own model first, then its fallbacks in order. A plan that
@@ -401,29 +427,39 @@ func (c *Controller) fillLineup(ctx context.Context) []string {
 		first := firstNonEmpty(rs.Model, "the best fit")
 		why := ""
 		for i, only := range append([]string{rs.Model}, rs.Fallbacks...) {
-			plan := c.planEmptyNode(need, only, i > 0)
+			_, limit, ok := c.roleToFill(role, loaded)
+			if !ok {
+				break
+			}
+			plan, left := c.planEmptyNode(roleNeed(role), only, i > 0)
 			if plan == nil || (plan.Download && plan.Bytes > limit) {
-				if i == 0 && plan == nil {
-					why = first + " fits no idle node"
-				} else if i == 0 {
+				switch {
+				case i > 0:
+				case plan != nil:
 					why = fmt.Sprintf("%s is over the %s download limit", plan.Label, humanBytes(limit))
+				case left != "":
+					why = left + " is left alone for now, because it failed to load or its load was undone"
+				default:
+					why = first + " fits no idle node"
 				}
 				continue
 			}
-			plan.Why = "kept ready (" + rs.Role + ")"
+			plan.Why = "kept ready (" + role + ")"
 			if i > 0 {
 				plan.Why += ", fallback: " + why
 			}
 			started = append(started, plan.Node+":"+plan.Model)
 			err := c.runChatLoad(ctx, plan)
 			if err == nil {
+				loaded = append(loaded, lineupLoad{plan.Node, plan.Model})
 				break
-			}
-			if i == 0 {
-				why = fmt.Sprintf("%s failed to load on %s (%v)", plan.Label, plan.NodeName, err)
 			}
 			if ctx.Err() != nil {
 				return started
+			}
+			c.noteLoadFailed(plan.Node, plan.Model, err)
+			if i == 0 {
+				why = fmt.Sprintf("%s failed to load on %s (%v)", plan.Label, plan.NodeName, err)
 			}
 		}
 	}
@@ -437,13 +473,13 @@ func (c *Controller) currentSettings() Settings {
 }
 
 // planEmptyNode is planChatLoadWith restricted to online, idle nodes with no model loaded.
-// With anyKind a named model (a role's fallback) need not suit need.
-func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPlan {
+// With anyKind a named model (a role's fallback) need not suit need. A node whose pick was turned down there
+// (placement_skip.go) is passed over; left names such a pick when there is no plan.
+func (c *Controller) planEmptyNode(need, only string, anyKind bool) (best *chatLoadPlan, left string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
 	helpers := c.helperNodesLocked()
-	var best *chatLoadPlan
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
 		if !n.chatSwitchOn() || c.peekLiveLocked(id).conn == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
@@ -452,15 +488,22 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPla
 		if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
 			continue
 		}
+		if c.engineLocked(id) {
+			continue // served by its owner's model server, which may not be up yet, or by vLLM
+		}
 		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
 		if p == nil || p.class == 2 {
 			continue // an empty node never needs removals here
+		}
+		if c.turnedDownLocked(id, p.Model, now) {
+			left = p.Label
+			continue
 		}
 		if best == nil || p.class < best.class || (p.class == best.class && p.Bytes < best.Bytes) {
 			best = p
 		}
 	}
-	return best
+	return best, left
 }
 
 // placementLoop keeps the lineup filled. It looks every few minutes; a missing
@@ -571,6 +614,7 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			req.Roles[i].Fallbacks = cleanFallbacks(req.Roles[i].Role, req.Roles[i].Model, req.Roles[i].Fallbacks)
 		}
 		c.settings.Roles = req.Roles
+		c.forgetTurnedDownLocked()
 	}
 	err := c.saveSettingsLocked()
 	c.mu.Unlock()
@@ -579,6 +623,45 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	c.handleGetPlacement(w, r)
+}
+
+var errChangedSince = errors.New("the node has been given another model since, so this change can't be undone")
+
+// undoRefusedLocked says why a logged change can no longer be undone, or nil: the node must still be as the change left
+// it, or Undo would take away what somebody loaded there later. c.mu must be held.
+func (c *Controller) undoRefusedLocked(ev *PlaceEvent) error {
+	n := c.nodes[ev.Node]
+	switch p := c.pipelines[ev.Node]; {
+	case n == nil:
+		return errors.New(gone("node"))
+	case c.peekLiveLocked(ev.Node).conn == nil:
+		return errors.New(msgNodeOffline)
+	case p != nil && !p.release || c.claimedLocked(ev.Node):
+		return errNodeSettingUp
+	case len(n.Pool) > 0 || c.lendingToLocked(ev.Node) != "":
+		return errChangedSince
+	}
+	saved, runs := "", ""
+	if n.LoadPrefs != nil {
+		saved = n.LoadPrefs.Name
+	}
+	if hb := c.peekLiveLocked(ev.Node).hb; hb != nil {
+		runs = hb.LoadedModel
+	}
+	// Its next report may be some seconds away: until then the last one still names the model before the newest load.
+	if op := c.peekLiveLocked(ev.Node).op; op != nil && op.Op == "model.load" && (op.State == "ready" || op.State == "done") && op.Target != ev.Model && saved == op.Target {
+		return errChangedSince
+	}
+	if ev.Action == "unload" { // nothing may run there but, in its last report, the model that was unloaded
+		if saved != "" && saved != ev.Model || runs != "" && runs != ev.Model {
+			return errChangedSince
+		}
+		return nil
+	}
+	if saved != ev.Model && runs != ev.Model {
+		return errChangedSince
+	}
+	return nil
 }
 
 // handlePlacementUndo reverses one logged change: a load puts the previous
@@ -607,18 +690,31 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), c.chatLoadLimit(firstNonEmpty(ev.Prev, ev.Model)))
 	defer cancel()
-	var err error
+	c.mu.Lock()
+	err := c.undoRefusedLocked(ev)
+	c.mu.Unlock()
+	if ev.Action != "load" && ev.Action != "download" && ev.Action != "unload" {
+		err = errors.New("removed models can't be undone here; load it again from the Models page")
+	}
+	if err != nil {
+		writeJSON(w, 409, map[string]string{"error": err.Error()})
+		return
+	}
+	back := PlaceEvent{Node: ev.Node, Action: "load", Model: ev.Prev, Prev: ev.Model, Why: "undo of " + ev.Action} // what the undo does, so that it can be undone too
 	switch ev.Action {
 	case "load", "download":
 		if ev.Prev != "" {
 			err = c.loadForTask(ctx, ev.Node, ev.Prev, "")
 		} else {
-			err = c.unloadForTask(ev.Node)
+			back.Action, back.Model, back.Label, back.Prev = "unload", ev.Model, ev.Label, ""
+			err = c.unloadUndone(ev)
 		}
 	case "unload":
+		back.Model, back.Label, back.Prev = ev.Model, ev.Label, ""
+		c.mu.Lock()
+		c.liftUndoLocked(ev.Node, ev.Model)
+		c.mu.Unlock()
 		err = c.loadForTask(ctx, ev.Node, ev.Model, "")
-	default:
-		err = errors.New("removed models can't be undone here; load it again from the Models page")
 	}
 	if err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
@@ -635,11 +731,7 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 		_ = writeFileAtomic(c.placeLogPath(), b, 0o600) // inside the lock, as recordPlace does, so an older list is never saved last
 	}
 	c.place.mu.Unlock()
-	back := orNothing(ev.Prev) // what the node holds after the undo
-	if ev.Action == "unload" {
-		back = ev.Model
-	}
-	c.recordPlace(PlaceEvent{Node: ev.Node, Action: "load", Model: back, Why: fmt.Sprintf("undo of %s", ev.Action)})
+	c.recordPlace(back)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

@@ -49,6 +49,7 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 	if c.checkAfterPlan(after) != nil { // the node was removed since
 		next = "auto"
 	}
+	since := time.Now()
 	for said := false; next == "auto"; {
 		woke := c.nodeWake.wait() // before the look, so a heartbeat in between still wakes us
 		if p, err := c.autoPlanner(); err == nil {
@@ -59,7 +60,7 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 			said = true
 			t.logf("info", "Waiting for a node with a model ready to take over from %s.", by)
 		}
-		c.wakeForWork(label) // a node may have gone to sleep while the plan waited for approval; each at most once in 10 minutes
+		c.wakeForWork(label, since) // a node may have gone to sleep while the plan waited for approval; each at most once in 10 minutes
 		select {
 		case <-ctx.Done():
 			return false

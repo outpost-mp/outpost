@@ -403,3 +403,48 @@ func TestNodesWithRoomForTheFiles(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A task that waits for a node wakes one whose hours open meanwhile, and one that did not get the first packet.
+func TestWaitingTaskKeepsLookingForSleepingNodes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hours *WorkHours
+		then  func(c *Controller)
+		want  int
+	}{
+		"hours open":  {&WorkHours{From: "00:00", To: "00:01", Days: []int{(int(time.Now().Weekday()) + 3) % 7}}, func(c *Controller) { c.nodes["n1"].Hours = nil }, 2},
+		"packet lost": {nil, func(c *Controller) { c.liveLocked("n1").woken = time.Now().Add(-2 * wakeEvery) }, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent := stubWake(t)
+			r := newWorkRig(t, map[string]string{"n1": "coder-30b"}, sub("s1", []string{"a.py"}))
+			c, now := r.c, time.Now()
+			c.mu.Lock()
+			n := c.nodes["n1"]
+			n.AsleepSince, n.SleepAfter, n.LastAddr = &now, "30m", "192.0.2.17:5000"
+			n.Hello, n.Hours = &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}, tc.hours
+			c.liveLocked("n1").conn = nil
+			c.mu.Unlock()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); c.executeTask(ctx, r.task) }()
+			defer func() { cancel(); <-done }()
+			said := func() int {
+				r.task.mu.Lock()
+				defer r.task.mu.Unlock()
+				return strings.Count(r.logs(), "Waiting for a node")
+			}
+			waitFor(t, func() bool { return said() > 0 })
+			if tc.want == 4 {
+				waitFor(t, func() bool { return sent() == 2 })
+				waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return !c.peekLiveLocked("n1").woken.IsZero() })
+			}
+			c.mu.Lock()
+			tc.then(c)
+			c.mu.Unlock()
+			waitFor(t, func() bool { return sent() >= tc.want })
+			if n := said(); n != 1 {
+				t.Errorf("said %d times that it waits", n)
+			}
+		})
+	}
+}
