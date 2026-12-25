@@ -800,6 +800,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		if direct {
 			if ask, clear := directAsk(ch); clear {
 				alone = !c.mayContinueThread(proj, owner, ask)
+			} else {
+				_, _, alone = c.toldThread(proj, ch)
 			}
 		}
 		if proj != nil && pref != chatResearch && len(alts) == 0 && !alone {

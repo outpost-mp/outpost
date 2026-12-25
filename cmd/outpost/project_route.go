@@ -100,8 +100,15 @@ func (c *Controller) routeBlocks(chatID string, asks []string, threads []threadB
 	if len(asks) == 0 {
 		return asks, threads, ""
 	}
-	if ch := c.getChat(chatID); ch == nil || ch.parentID() != "" {
-		return asks, threads, "" // a thread's own brief may ask for a review and still start a task: threads cannot start threads
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return asks, threads, ""
+	}
+	if ch.parentID() != "" { // threads cannot start threads: the task runs or it does not
+		if ch.reviewOnly() {
+			return nil, threads, fmt.Sprintf("Did not start %s: this thread was asked for a review, not for file changes. Ask for it here if you want it.", countOf(len(asks), "task"))
+		}
+		return asks, threads, ""
 	}
 	text, auto := c.ownerAsk(chatID)
 	if auto != "" {
@@ -129,6 +136,25 @@ func (c *Controller) routeBlocks(chatID string, asks []string, threads []threadB
 		return asks, threads, ""
 	}
 	return nil, threads, "Opened a thread instead of a task: you asked for a review, not for file changes."
+}
+
+// reviewOnly reports whether a thread works on nothing but a review: its brief and everything the project chat sent
+// after it ask for no change to files, and the owner has not written in the thread. A local model asked to review a
+// parser started a task for "a test file that demonstrates the error handling".
+func (ch *Chat) reviewOnly() bool {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	first := true
+	for _, m := range ch.Messages {
+		if m.Role != "user" || m.Auto != "" {
+			continue
+		}
+		if m.From != threadFrom || buildWordRe.MatchString(m.Text) || first && !reviewIntent(m.Text) {
+			return false
+		}
+		first = false
+	}
+	return !first
 }
 
 const emptyAnswerError = "the model sent an empty answer; try again or pick another model"
