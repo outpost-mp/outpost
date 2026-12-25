@@ -348,10 +348,7 @@ func (n *Node) engineInUse() bool {
 	if !n.ext.attached() {
 		return false
 	}
-	if m, _, _, _ := n.llama.status(); m != "" {
-		return false
-	}
-	return n.llama.coldModel() == ""
+	return n.llama.look().model == ""
 }
 
 // releaseLlamaForEngine unloads the node's own llama.cpp model once a server is attached, and
@@ -365,10 +362,7 @@ func (n *Node) releaseLlamaForEngine() bool {
 		n.saveAutoload(nil)
 		return true
 	}
-	m, _, _, _ := n.llama.status()
-	if m == "" {
-		m = n.llama.coldModel()
-	}
+	m := n.llama.look().model
 	if m == "" {
 		return false
 	}

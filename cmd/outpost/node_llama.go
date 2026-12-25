@@ -346,22 +346,19 @@ func (l *llamaMgr) draftModel() string {
 	return ""
 }
 
+// loadedModel is the model that runs ("" when none does).
 func (l *llamaMgr) loadedModel() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv == nil {
-		return ""
-	}
-	return l.model
+	model, _, _, _ := l.status()
+	return model
 }
 
+// status is look for those who only ask about a model that runs.
 func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv != nil {
-		model = l.model
+	v := l.look()
+	if v.state.running() {
+		model = v.model
 	}
-	return model, l.ready && !l.testingLocked(), l.busy, l.lastErr
+	return model, v.state == llamaReady, v.busy, v.lastErr
 }
 
 // The rest of a model server's life with its port is in node_port.go.
@@ -1518,10 +1515,9 @@ func (l *llamaMgr) takeTurn(model string) *ErrInfo {
 // turn (takeTurn), so the model is not unloaded for idleness from under it.
 func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta), st *kvState, slot int) (*InferenceOutput, *ErrInfo) {
 	l.mu.Lock()
-	if l.srv == nil || !l.ready {
-		noRoom := l.noRoom && l.model != "" // a crash keeps the name, an unload does not
+	if s := l.stateLocked(); !s.answers() {
 		l.mu.Unlock()
-		if noRoom {
+		if s == llamaNoRoom {
 			return nil, errf("inference_unavailable", true, "no model is loaded any more: %s", noRAMText)
 		}
 		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node: load one from the Nodes page")

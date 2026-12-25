@@ -539,7 +539,7 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 	for {
 		l.mu.Lock()
 		st = l.kv
-		if st == nil || l.srv == nil || !l.ready {
+		if st == nil || !l.stateLocked().answers() {
 			l.mu.Unlock()
 			return nil, -1
 		}

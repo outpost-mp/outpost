@@ -1139,11 +1139,10 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb := n.stats.sample()
 	hb.RunningJobs = n.runningIDs()
 	hb.Workspaces = wsCount
-	hb.LoadedModel, hb.InferenceRdy, hb.InferenceBusy, hb.LlamaError = n.llama.status()
-	if cold := n.llama.coldModel(); cold != "" {
-		// Unloaded for idleness: still this node's model, available, but cold.
-		hb.LoadedModel, hb.InferenceRdy, hb.IdleUnloaded = cold, true, true
-	}
+	chat := n.llama.look()
+	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
+	hb.IdleUnloaded = chat.state == llamaCold // still this node's model, available, but cold
+	hb.InferenceRdy = chat.state == llamaReady || hb.IdleUnloaded
 	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield
 	// is llama-server's business: there, the owner's server is the program using the GPU.
 	n.ext.observe(&hb)

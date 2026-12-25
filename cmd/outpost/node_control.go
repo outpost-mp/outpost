@@ -402,9 +402,9 @@ func (n *Node) controlMux(token string) *http.ServeMux {
 
 func (n *Node) controlStatus() controlStatus {
 	host, _ := os.Hostname()
-	model, ready, _, _ := n.llama.status()
+	chat := n.llama.look()
 	st := controlStatus{Version: Version, NodeID: n.config().NodeID, Name: host, Controller: n.config().Controller,
-		Online: n.isOnline(), Paused: n.isPaused(), Model: model, ModelReady: ready, RunningJobs: n.runningCount(),
+		Online: n.isOnline(), Paused: n.isPaused(), ModelReady: chat.state == llamaReady, RunningJobs: n.runningCount(),
 		Service: os.Getenv("INVOCATION_ID") != "" || os.Getenv("OUTPOST_SERVICE") == "1"}
 	if ep := n.rpc.current(); ep != "" {
 		st.Lending = ep
@@ -413,10 +413,11 @@ func (n *Node) controlStatus() controlStatus {
 	st.Problem = n.problem
 	n.mu.Unlock()
 	_, st.PausedBy, _ = n.pauseInfo()
-	st.ModelCold = n.llama.coldModel()
-	n.llama.mu.Lock()
-	st.Pooled = n.llama.srv != nil && n.llama.opts.pooled()
-	n.llama.mu.Unlock()
+	if chat.state == llamaCold {
+		st.ModelCold = chat.model
+	} else {
+		st.Model, st.Pooled = chat.model, chat.pooled
+	}
 	return st
 }
 

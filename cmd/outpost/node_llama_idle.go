@@ -26,10 +26,8 @@ func (l *llamaMgr) setIdleAfter(d time.Duration) {
 
 // coldModel is the model unloaded for idleness ("" when none).
 func (l *llamaMgr) coldModel() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.cold != nil && l.srv == nil {
-		return l.cold.Name
+	if v := l.look(); v.state == llamaCold {
+		return v.model
 	}
 	return ""
 }
@@ -39,12 +37,13 @@ func (l *llamaMgr) coldModel() string {
 // controller). Everything that unloads the model for a while asks this, through goCold; a new count or state that stands
 // in the way goes here and nowhere else. l.mu must be held.
 func (l *llamaMgr) inUseLocked() error {
+	s := l.stateLocked()
 	switch {
-	case l.srv == nil:
+	case !s.running():
 		return errUnloadNothing
 	case l.opts.pooled():
 		return errUnloadPooled
-	case !l.ready || l.checking > 0: // checking: a speed check may be running a placement that is only being tried
+	case !s.answers() || l.checking > 0: // checking: a speed check may be running a placement that is only being tried
 		return errUnloadLoading
 	case l.busy > 0:
 		return errUnloadBusy

@@ -201,9 +201,10 @@ func (l *llamaMgr) yieldObserve(in yieldIn, now time.Time) {
 	l.mu.Lock()
 	// checking: the speed checks of a load: they keep the GPU busy without a request
 	in.ours = l.busy > 0 || l.checking > 0 || now.Sub(l.lastUsed) < 20*time.Second
-	in.loaded = l.srv != nil && l.ready && l.cold == nil // cold is set before a server is stopped for idleness
+	s := l.stateLocked()
+	in.loaded = s.answers()
 	in.pooled = in.loaded && l.opts.pooled()
-	in.cold = l.srv == nil && l.cold != nil
+	in.cold = s == llamaCold
 	l.mu.Unlock()
 	l.yieldMu.Lock()
 	was := l.yield.yielding

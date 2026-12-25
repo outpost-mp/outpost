@@ -32,10 +32,7 @@ func (n *Node) markModelBusy(name string) func() {
 // being copied or downloaded right now.
 func (n *Node) protectedModels() map[string]bool {
 	p := map[string]bool{}
-	if m := n.llama.loadedModel(); m != "" {
-		p[m] = true
-	}
-	if m := n.llama.coldModel(); m != "" {
+	if m := n.llama.look().model; m != "" { // one look: a model loaded again between two would be in neither
 		p[m] = true
 	}
 	if d := n.llama.draftModel(); d != "" {

@@ -181,7 +181,7 @@ func (n *Node) relockLoaded() {
 			switch {
 			case l.loading > 0:
 				return errUnloadLoading
-			case l.srv != nil && l.ready && l.locked == want:
+			case l.stateLocked().answers() && l.locked == want:
 				return errRelocked
 			}
 			return nil
