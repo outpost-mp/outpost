@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log"
+	"slices"
 	"sync/atomic"
 )
 
@@ -140,13 +141,21 @@ func (n *Node) mayLoad(ticket int) error {
 // stopSideServers stops the picture server and the embedding, speech and reranking servers; each
 // starts again when it is next needed.
 func (n *Node) stopSideServers() {
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
-		if e != nil {
-			e.stop()
-		}
-	}
+	n.stopSmallServers()
 	if n.sd != nil {
 		n.sd.stop()
+	}
+}
+
+// smallServers are the embedding, speech, reranking and decision servers this node has.
+func (n *Node) smallServers() []*embedMgr {
+	return slices.DeleteFunc([]*embedMgr{n.embed, n.speech, n.rerank, n.decide}, func(e *embedMgr) bool { return e == nil })
+}
+
+// stopSmallServers stops them; each starts again when it is next needed.
+func (n *Node) stopSmallServers() {
+	for _, e := range n.smallServers() {
+		e.stop()
 	}
 }
 

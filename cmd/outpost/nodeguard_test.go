@@ -343,16 +343,13 @@ var nodeFieldGuards = []fieldGuardSet{
 			"fetchMu":  "fetchStops",
 			"kvDropMu": "kvGone kvGoneAll",
 			gMu: "trialNote trialNoteRead execEnabled sandbox hbSeconds jobs wsLastUsed wsInUse opsNow updating restarting " +
-				"paused pausedBy pausedUntil stoppedJobs online problem lnpAsked artifacts freedNote freedAt busyModels scopes " +
-				"storage crashes lastCrash linkEnd linkTry metalFailed storageMax storageFull limitNote pendingRoom limitAt " +
+				"pause disk down online artifacts busyModels scopes crashes lastCrash metalFailed " +
 				"storeBytes", // storeMu guards the store's folder, not this number
 		}),
 		allow: map[string]string{
-			"node.go: runNode: uses n.cfg without n.fpMu":                       "before the node connects: nothing else runs yet",
-			"node.go: runNode: uses n.otherCfg without n.fpMu":                  "before the node connects: nothing else runs yet",
-			"node_control.go: Node.loadPaused: uses n.paused without n.mu":      "called once by runNode before anything else runs",
-			"node_control.go: Node.loadPaused: uses n.pausedBy without n.mu":    "called once by runNode before anything else runs",
-			"node_control.go: Node.loadPaused: uses n.pausedUntil without n.mu": "called once by runNode before anything else runs",
+			"node.go: runNode: uses n.cfg without n.fpMu":                 "before the node connects: nothing else runs yet",
+			"node.go: runNode: uses n.otherCfg without n.fpMu":            "before the node connects: nothing else runs yet",
+			"node_control.go: Node.loadPaused: uses n.pause without n.mu": "called once by runNode before anything else runs",
 		},
 	},
 	{
@@ -633,13 +630,13 @@ func childProgramFaults(ns *nodeSource, list map[string]string) []string {
 			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "stop" {
 				named[field(sel.X)] = true
 			}
-		case *ast.CompositeLit: // []*embedMgr{n.embed, ...}, which the loop stops one by one
-			for _, e := range x.Elts {
-				named[field(e)] = true
-			}
 		}
 		return true
 	})
+	smallToo := len(callsNamed(stop, "stopSmallServers")) > 0
+	if f := ns.funcs["Node.stopSmallServers"]; f == nil || len(callsNamed(f, "smallServers")) == 0 || len(callsNamed(f, "stop")) == 0 {
+		smallToo = false
+	}
 	var small []string // the Node's fields that hold one of the small servers
 	for _, f := range ns.structs["Node"] {
 		typ := strings.TrimPrefix(f.typ, "*")
@@ -649,11 +646,12 @@ func childProgramFaults(ns *nodeSource, list map[string]string) []string {
 		if typ == "embedMgr" {
 			small = append(small, f.name)
 		}
-		if !named[f.name] {
+		if !named[f.name] && !(smallToo && typ == "embedMgr") {
 			bad = append(bad, fmt.Sprintf("stopServers does not stop n.%s (%s): its program would outlive the node on an update, a restart or a removal", f.name, typ))
 		}
 	}
-	// The small servers are named one by one in several places: each place names all of them.
+	// The small servers are named one by one in one place, and that names all of them.
+	listed := false
 	for file, f := range ns.files {
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
@@ -684,6 +682,11 @@ func childProgramFaults(ns *nodeSource, list map[string]string) []string {
 				return true
 			})
 			for _, in := range lists {
+				if fd.Name.Name != "smallServers" {
+					bad = append(bad, fmt.Sprintf("%s: %s lists the small model servers itself: use n.smallServers(), or a new one is forgotten here", file, fd.Name.Name))
+					continue
+				}
+				listed = true
 				if miss := missing(small, in); len(miss) > 0 {
 					bad = append(bad, fmt.Sprintf("%s: %s lists the small model servers without n.%s", file, fd.Name.Name, strings.Join(miss, ", n.")))
 				}
@@ -698,6 +701,9 @@ func childProgramFaults(ns *nodeSource, list map[string]string) []string {
 				bad = append(bad, fmt.Sprintf("%s: %s stops some of the small model servers and not n.%s", file, fd.Name.Name, strings.Join(miss, ", n.")))
 			}
 		}
+	}
+	if len(small) > 0 && !listed {
+		bad = append(bad, "Node.smallServers does not list the small model servers any more: this check reads its []*embedMgr{...}")
 	}
 	sort.Strings(bad)
 	return bad
@@ -793,7 +799,9 @@ func (e *embedMgr) ensure() error {
 }
 `
 	const stopAll = `
-func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; n.sd.stop() }
+func (n *Node) smallServers() []*embedMgr { return []*embedMgr{n.embed, n.speech} }
+func (n *Node) stopSmallServers() { for _, e := range n.smallServers() { e.stop() } }
+func (n *Node) stopServers() { n.stopSmallServers(); n.sd.stop() }
 `
 	const good = types + ensure + stopAll
 	list := map[string]string{"embedMgr": "embedMgr.ensure", "sdMgr": "sdMgr.ensure"}
@@ -815,12 +823,16 @@ type holder struct { m *newMgr }
 		{"a child made by hand", good + `func (e *embedMgr) more() { e.srv = &child{} }`, "embedMgr.more makes a child itself"},
 		{"a second Wait", good + `func (e *embedMgr) again(cmd *exec.Cmd) { _ = cmd.Wait() }`, "embedMgr.again (f.go) calls cmd.Wait() 1 times, want 0"},
 		{"a second Wait through the child", good + `func (e *embedMgr) again() { _ = e.srv.cmd.Wait() }`, "embedMgr.again (f.go) calls cmd.Wait() 1 times, want 0"},
-		{"stopServers names one and does not stop it", types + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; if n.sd != nil { } }`,
+		{"stopServers names one and does not stop it", strings.Replace(good, "n.sd.stop()", "if n.sd != nil { }", 1),
 			"stopServers does not stop n.sd"},
-		{"stopServers leaves one out", types + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() } }`,
+		{"stopServers leaves one out", strings.Replace(good, "; n.sd.stop()", "", 1),
 			"stopServers does not stop n.sd"},
-		{"a list of the small servers that is short", good + `func (n *Node) clean() { for _, e := range []*embedMgr{n.embed} { e.stop() } }`,
-			"clean lists the small model servers without n.speech"},
+		{"stopServers leaves the small ones out", strings.Replace(good, "n.stopSmallServers(); ", "", 1), "stopServers does not stop n.embed"},
+		{"stopSmallServers stops nothing", strings.Replace(good, "{ e.stop() } }\nfunc", "{ _ = e } }\nfunc", 1), "stopServers does not stop n.speech"},
+		{"the list of the small servers is short", strings.Replace(good, "{n.embed, n.speech}", "{n.embed}", 1),
+			"smallServers lists the small model servers without n.speech"},
+		{"a second list of the small servers", good + `func (n *Node) clean() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() } }`,
+			"clean lists the small model servers itself"},
 		{"one small server stopped by name, another not", good + `func (n *Node) install() { n.embed.stop() }`,
 			"install stops some of the small model servers and not n.speech"},
 	} {
@@ -837,7 +849,7 @@ type holder struct { m *newMgr }
 // itself, in the order the messages arrive: taken inside the goroutine that does the work, a cancel or a stop that
 // arrives right behind its request can overtake it (a cancel that found no job to cancel, an unload that ran
 // before the load it followed).
-var readerInOrder = map[string]bool{"acceptJob": true, "begin": true, "beginLoad": true, "opBegin": true}
+var readerInOrder = map[string]bool{"acceptJob": true, "begin": true, "beginLoad": true, "beginBoth": true, "opBegin": true}
 
 // readerQuick lists what the reader of the connection may call itself, with the reason it is quick. Everything
 // else runs beside the reader (go ...): while the reader is in a call, no cancel, no settings and no sign of

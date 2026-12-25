@@ -34,6 +34,15 @@ import (
 	"time"
 )
 
+// pauseState is the node's pause (tray icon or web UI), kept in <data>/paused. Guarded by Node.mu. A laptop's rest on
+// battery is not in it: ask Node.isPaused.
+type pauseState struct {
+	on      bool
+	by      string          // tray | web
+	until   time.Time       // resume on its own after this (zero: no end)
+	stopped map[string]bool // jobs cancelled by "Pause now" in the tray; reported as retryable
+}
+
 // exitQuit is the exit code for a deliberate quit (use quitExitCode, update.go); the systemd unit does not
 // restart on it (RestartPreventExitStatus).
 const exitQuit = 75
@@ -53,7 +62,7 @@ func pausedPath(dataDir string) string  { return filepath.Join(dataDir, "paused"
 
 func (n *Node) isPaused() bool {
 	n.mu.Lock()
-	p := n.paused
+	p := n.pause.on
 	n.mu.Unlock()
 	return p || n.restWhy() != ""
 }
@@ -73,12 +82,12 @@ type pauseFile struct {
 func (n *Node) setPausedBy(p bool, by string, until time.Time) {
 	n.pauseMu.Lock() // the file must end as the state does: a resume right after a pause used to be able to delete it first
 	n.mu.Lock()
-	changed := n.paused != p || n.pausedBy != by || !n.pausedUntil.Equal(until)
-	n.paused = p
+	changed := n.pause.on != p || n.pause.by != by || !n.pause.until.Equal(until)
+	n.pause.on = p
 	if p {
-		n.pausedBy, n.pausedUntil = by, until
+		n.pause.by, n.pause.until = by, until
 	} else {
-		n.pausedBy, n.pausedUntil = "", time.Time{}
+		n.pause.by, n.pause.until = "", time.Time{}
 	}
 	n.mu.Unlock()
 	if p {
@@ -116,7 +125,7 @@ func (n *Node) loadPaused() {
 	if json.Unmarshal(b, &pf) != nil || pf.By == "" {
 		pf = pauseFile{By: "tray"}
 	}
-	n.paused, n.pausedBy, n.pausedUntil = true, pf.By, pf.Until
+	n.pause.on, n.pause.by, n.pause.until = true, pf.By, pf.Until
 }
 
 // pauseInfo is the pause state for the heartbeat. A pause somebody asked for is named before a rest (node_rest.go).
@@ -124,14 +133,14 @@ func (n *Node) pauseInfo() (bool, string, *time.Time) {
 	rest := n.restWhy()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !n.paused {
+	if !n.pause.on {
 		return rest != "", rest, nil
 	}
-	if n.pausedUntil.IsZero() {
-		return true, n.pausedBy, nil
+	if n.pause.until.IsZero() {
+		return true, n.pause.by, nil
 	}
-	u := n.pausedUntil
-	return true, n.pausedBy, &u
+	u := n.pause.until
+	return true, n.pause.by, &u
 }
 
 // pauseOver: the pause has run out by the seconds counted or by the clock on the wall, whichever comes first (the
@@ -145,7 +154,7 @@ func (n *Node) pauseTimer() {
 	for {
 		time.Sleep(15 * time.Second)
 		n.mu.Lock()
-		due := n.paused && !n.pausedUntil.IsZero() && pauseOver(n.pausedUntil, time.Now())
+		due := n.pause.on && !n.pause.until.IsZero() && pauseOver(n.pause.until, time.Now())
 		n.mu.Unlock()
 		if due {
 			n.setPausedBy(false, "timer", time.Time{})
@@ -179,12 +188,12 @@ func (n *Node) pauseNow() { n.pauseNowBy("tray", time.Time{}) }
 func (n *Node) pauseNowBy(by string, until time.Time) {
 	n.setPausedBy(true, by, until)
 	n.mu.Lock()
-	if n.stoppedJobs == nil {
-		n.stoppedJobs = map[string]bool{}
+	if n.pause.stopped == nil {
+		n.pause.stopped = map[string]bool{}
 	}
 	var cancels []context.CancelFunc
 	for id, c := range n.jobs {
-		n.stoppedJobs[id] = true
+		n.pause.stopped[id] = true
 		cancels = append(cancels, c)
 	}
 	n.mu.Unlock()
@@ -200,8 +209,8 @@ func (n *Node) pauseNowBy(by string, until time.Time) {
 // retryable failure the controller can hand to another node.
 func (n *Node) markStoppedByPause(res *JobResult) {
 	n.mu.Lock()
-	stopped := n.stoppedJobs[res.JobID]
-	delete(n.stoppedJobs, res.JobID)
+	stopped := n.pause.stopped[res.JobID]
+	delete(n.pause.stopped, res.JobID)
 	n.mu.Unlock()
 	if stopped && res.Status == "cancelled" {
 		res.Status, res.Error = "failed", errf("busy", true, "node was paused; the work goes to another node")
@@ -410,7 +419,7 @@ func (n *Node) controlStatus() controlStatus {
 		st.Lending = ep
 	}
 	n.mu.Lock()
-	st.Problem = n.problem
+	st.Problem = n.down.problem
 	n.mu.Unlock()
 	_, st.PausedBy, _ = n.pauseInfo()
 	if chat.state == llamaCold {

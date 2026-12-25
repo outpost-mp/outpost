@@ -27,8 +27,8 @@ func TestRoomAtTheLimit(t *testing.T) {
 	if err := n.makeRoomUnderLimit(100, "x", rp); err != nil {
 		t.Errorf("exactly up to the limit: %v", err)
 	}
-	if err := n.makeRoomUnderLimit(101, "x", rp); err == nil || !strings.Contains(err.Error(), "set to refuse") || n.limitNote == "" {
-		t.Errorf("a byte over it: %v, note %q", err, n.limitNote)
+	if err := n.makeRoomUnderLimit(101, "x", rp); err == nil || !strings.Contains(err.Error(), "set to refuse") || n.disk.refused == "" {
+		t.Errorf("a byte over it: %v, note %q", err, n.disk.refused)
 	}
 	// Removing the only model makes exactly the room that is missing.
 	size := dirBytes(filepath.Join(n.modelsDir(), "old"))
@@ -36,13 +36,13 @@ func TestRoomAtTheLimit(t *testing.T) {
 	if err := n.makeRoomUnderLimit(size+1, "x", rp); err == nil || !strings.Contains(err.Error(), "would not be enough") || !exist(n, "old") {
 		t.Errorf("a byte more than can be freed: %v", err)
 	}
-	if err := n.makeRoomUnderLimit(size, "x", rp); err != nil || exist(n, "old") || !strings.Contains(n.freedNote, "old to stay under the") {
-		t.Errorf("exactly what can be freed: %v, note %q", err, n.freedNote)
+	if err := n.makeRoomUnderLimit(size, "x", rp); err != nil || exist(n, "old") || !strings.Contains(n.disk.freed, "old to stay under the") {
+		t.Errorf("exactly what can be freed: %v, note %q", err, n.disk.freed)
 	}
 	// A copy under way takes room before its bytes are there, but not twice for itself.
 	dir := filepath.Join(n.modelsDir(), "coming")
 	writeBytes(t, filepath.Join(dir, "a.part"), 30)
-	n.pendingRoom = map[string]pendingCopy{"coming": {dir, 100}, "nearly": {dir, 10}}
+	n.disk.coming = map[string]pendingCopy{"coming": {dir, 100}, "nearly": {dir, 10}}
 	if a, b := n.pendingBytes(""), n.pendingBytes("coming"); a != 70 || b != 0 {
 		t.Errorf("still to come: %d, and %d besides itself", a, b)
 	}
@@ -140,12 +140,12 @@ func TestPauseEnds(t *testing.T) {
 	for text, want := range map[string]string{`{"by":"web","until":"2026-01-02T03:04:05Z"}`: "web", `{"by":""}`: "tray", `{"by":3}`: "tray", ``: "tray"} {
 		n := &Node{dataDir: t.TempDir()}
 		os.WriteFile(pausedPath(n.dataDir), []byte(text), 0o600)
-		if n.loadPaused(); !n.paused || n.pausedBy != want || n.pausedUntil.IsZero() == (want == "web") {
-			t.Errorf("%q: paused %v by %q until %v", text, n.paused, n.pausedBy, n.pausedUntil)
+		if n.loadPaused(); !n.pause.on || n.pause.by != want || n.pause.until.IsZero() == (want == "web") {
+			t.Errorf("%q: paused %v by %q until %v", text, n.pause.on, n.pause.by, n.pause.until)
 		}
 	}
 	n := &Node{dataDir: t.TempDir()}
-	if n.loadPaused(); n.paused {
+	if n.loadPaused(); n.pause.on {
 		t.Error("paused without a file")
 	}
 }
@@ -177,7 +177,7 @@ func TestTrayButtons(t *testing.T) {
 	t.Setenv("INVOCATION_ID", "")
 	t.Setenv("OUTPOST_SERVICE", "")
 	n.setOnline(true)
-	n.problem = "no key"
+	n.down.problem = "no key"
 	code, s, _ := press("/status", "http://127.0.0.1:1")
 	if code != 200 || !s.Online || s.Paused || s.Service || s.Pooled || s.Lending != "" || s.NodeID != "n1" || s.Problem != "no key" || s.Version != Version {
 		t.Fatalf("status: %d %+v", code, s)

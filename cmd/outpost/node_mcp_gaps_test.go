@@ -345,11 +345,11 @@ func TestMCPNodeSaysWhy(t *testing.T) {
 	if s := n.mcpState(); s != "its kernel is too old" {
 		t.Errorf("%q", s)
 	}
-	n.paused = true
+	n.pause.on = true
 	if s := n.mcpState(); s != "the node is paused" {
 		t.Errorf("%q", s)
 	}
-	n.paused = false
+	n.pause.on = false
 	n.tell("mcp.start", MCPStart{RunID: "aaaaaaaaaaaa"})
 	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "aaaaaaaaaaaa" || !strings.Contains(s.Error, "not finished checking") {
 		t.Errorf("before the check is done: %+v", s)

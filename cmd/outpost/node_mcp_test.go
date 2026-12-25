@@ -255,7 +255,7 @@ func TestNodeMCPRefuses(t *testing.T) {
 		"local":      func(n *Node) { n.local = true },
 		"exec":       func(n *Node) { n.execEnabled = false },
 		"no sandbox": func(n *Node) { n.sandbox = sandbox.Off },
-		"paused":     func(n *Node) { n.paused = true },
+		"paused":     func(n *Node) { n.pause.on = true },
 		"updating":   func(n *Node) { n.updating = true },
 	} {
 		n := ok()

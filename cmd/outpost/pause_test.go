@@ -25,8 +25,8 @@ func TestPauseFromWebIsRememberedWithItsEnd(t *testing.T) {
 	// A restart reads it back.
 	m := &Node{dataDir: n.dataDir}
 	m.loadPaused()
-	if !m.paused || m.pausedBy != "web" || m.pausedUntil.IsZero() {
-		t.Fatalf("after restart: %v %q %v", m.paused, m.pausedBy, m.pausedUntil)
+	if !m.pause.on || m.pause.by != "web" || m.pause.until.IsZero() {
+		t.Fatalf("after restart: %v %q %v", m.pause.on, m.pause.by, m.pause.until)
 	}
 	n.applyPause(NodePause{Mode: "resume"})
 	if p, _, _ := n.pauseInfo(); p {
@@ -42,8 +42,8 @@ func TestOldPausedFileReadsAsTray(t *testing.T) {
 	os.WriteFile(pausedPath(dir), []byte("paused from the tray icon\n"), 0o600)
 	n := &Node{dataDir: dir}
 	n.loadPaused()
-	if !n.paused || n.pausedBy != "tray" || !n.pausedUntil.IsZero() {
-		t.Fatalf("%v %q %v", n.paused, n.pausedBy, n.pausedUntil)
+	if !n.pause.on || n.pause.by != "tray" || !n.pause.until.IsZero() {
+		t.Fatalf("%v %q %v", n.pause.on, n.pause.by, n.pause.until)
 	}
 }
 

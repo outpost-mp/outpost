@@ -14,6 +14,14 @@ import (
 	"outpost/internal/platform"
 )
 
+// linkDown is why the node is not connected, or was not. Guarded by Node.mu.
+type linkDown struct {
+	ended    string    // how the last connection to the controller ended
+	failed   string    // why it could not be made again
+	problem  string    // why connecting fails, when the tray can help (node_lnp.go)
+	lnpAsked time.Time // last time the macOS Local Network prompt was requested
+}
+
 var (
 	procStarted    = time.Now()
 	machineAtStart = platform.MachineUptime()
@@ -83,9 +91,9 @@ func (n *Node) noteLink(welcomed bool, err error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if welcomed {
-		n.linkEnd, n.linkTry = text, ""
+		n.down.ended, n.down.failed = text, ""
 	} else {
-		n.linkTry = text
+		n.down.failed = text
 	}
 }
 
@@ -94,10 +102,10 @@ func (n *Node) linkStory() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
-	case n.linkEnd == "":
-		return n.linkTry
-	case n.linkTry == "" || n.linkTry == n.linkEnd:
-		return n.linkEnd
+	case n.down.ended == "":
+		return n.down.failed
+	case n.down.failed == "" || n.down.failed == n.down.ended:
+		return n.down.ended
 	}
-	return n.linkEnd + "; then, trying again: " + n.linkTry
+	return n.down.ended + "; then, trying again: " + n.down.failed
 }

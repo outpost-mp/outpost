@@ -75,8 +75,8 @@ func TestStorageLimitRemovesOldModelsFirst(t *testing.T) {
 			t.Errorf("%s exists=%v want %v", name, !want, want)
 		}
 	}
-	if n.freedNote == "" || !strings.Contains(n.freedNote, "storage limit") {
-		t.Errorf("note: %q", n.freedNote)
+	if n.disk.freed == "" || !strings.Contains(n.disk.freed, "storage limit") {
+		t.Errorf("note: %q", n.disk.freed)
 	}
 }
 
@@ -93,8 +93,8 @@ func TestStorageLimitRefuses(t *testing.T) {
 	if !exist(n, "old") {
 		t.Error("refuse must not delete")
 	}
-	if !strings.Contains(n.limitNote, "Refused incoming") || n.limitAt == 0 || n.hello().LimitNote == "" {
-		t.Errorf("note: %q", n.limitNote)
+	if !strings.Contains(n.disk.refused, "Refused incoming") || n.disk.refusedAt == 0 || n.hello().LimitNote == "" {
+		t.Errorf("note: %q", n.disk.refused)
 	}
 	// It fits under the limit: no error, nothing touched.
 	if err := n.makeRoom(50, "small", rp); err != nil {
