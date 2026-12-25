@@ -70,7 +70,7 @@ func TestBrowseResultKeepsConsole(t *testing.T) {
 	if out := formatBrowseResult(&browseResult{Text: "x"}, 3000); !strings.Contains(out, "no errors or warnings") {
 		t.Fatal(out)
 	}
-	if out := formatBrowseOutput(&ExecOutput{ExitCode: 1, StderrTail: "could not start the browser"}, 3000); !strings.HasPrefix(out, "error:") {
+	if out := formatBrowseOutput(t.TempDir(), &ExecOutput{ExitCode: 1, StderrTail: "could not start the browser"}, 3000); !strings.HasPrefix(out, "error:") {
 		t.Fatal(out)
 	}
 }

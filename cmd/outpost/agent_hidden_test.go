@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +17,7 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 	repo := r.task.repoDir()
 	for f, text := range map[string]string{
 		".outpostignore": "# private\nsecrets/\n*.env\nkeep/*\n!keep/open.txt\ntop/one.txt\n", "secrets/key.txt": "hush", "app.env": "TOKEN=hush",
-		"keep/a.txt": "hush", "keep/open.txt": "fine", "src/env.py": "x = 1 # hush is not here", "secretsfile.txt": "fine", "top/one.txt": "hush", "top/two.txt": "fine",
+		"keep/a.txt": "hush", "keep/open.txt": "fine", "src/env.py": "x = 1 # hush is not here", "src/top/one.txt": "fine", "secretsfile.txt": "fine", "top/one.txt": "hush", "top/two.txt": "fine",
 		"node_modules/p/index.js": "hush",
 	} {
 		writeAt(t, filepath.Join(repo, f), text)
@@ -41,11 +45,20 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 	refused("write_file", map[string]any{"path": "secrets/new.txt", "content": "x"})
 	refused("write_file", map[string]any{"path": "ld/new.txt", "content": "x"})
 	refused("list_files", map[string]any{"dir": "secrets"})
+	refused("list_files", map[string]any{"dir": "ld"})
 	refused("search", map[string]any{"pattern": "hush", "dir": "secrets/"})
-	for _, name := range []string{"write_file", "append_file"} {
-		if got := a.do(name, map[string]any{"path": "./.outpostignore", "content": "!secrets/", "shrink": true}); !strings.Contains(got, "only a person changes it") {
-			t.Errorf("%s of the list itself: %s", name, got)
+	if err := os.Symlink(".outpostignore", filepath.Join(repo, "rules")); err != nil {
+		t.Skip(err)
+	}
+	for _, name := range []string{"write_file", "append_file", "edit_file"} {
+		for _, p := range []string{"./.outpostignore", ".OutpostIgnore", "rules"} {
+			if got := a.do(name, map[string]any{"path": p, "content": "!secrets/", "old_text": "secrets/", "new_text": "", "shrink": true}); !strings.Contains(got, "only a person changes it") {
+				t.Errorf("%s of the list itself as %s: %s", name, p, got)
+			}
 		}
+	}
+	if got := a.do("read_file", map[string]any{"path": "node_modules/p/index.js"}); !strings.Contains(got, "never shown to models") {
+		t.Errorf("node_modules: %s", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(repo, "app.env")); string(b) != "TOKEN=hush" {
 		t.Errorf("app.env is now %q", b)
@@ -75,12 +88,12 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 
 	// Commands use the hidden files; only the ones that would just print them are refused.
 	for _, cmd := range []string{"cat app.env", "ls && head -n 3 ./secrets/key.txt", "grep -r token secrets/", "cat 'secrets/'*", "sudo cat app.env | sort", "cat < app.env", "FOO=1 grep -n -e TOKEN app.env",
-		"sed -n 1,5p top/one.txt", "cat top/one*", `grep -E "TOKEN|x y" app.env`, "grep -c TOKEN app.env", "awk '{print $1}' app.env"} {
+		"sed -n 1,5p top/one.txt", "cat top/one*", `grep -E "TOKEN|x y" app.env`, "grep -c TOKEN app.env", "cd secrets && cat key.txt", "cat -A app.env", "awk '{print $1}' app.env"} {
 		refused("run", map[string]any{"command": cmd})
 	}
 	for _, cmd := range []string{"python3 src/env.py --config app.env", "cat src/env.py", "make deps && cat node_modules/other/package.json", "grep -r x .", "make test",
 		"grep -rn foo . | grep -v secrets", "ls -R | grep app.env", "grep -r --exclude-dir secrets foo src", "grep x src/env.py > app.env", "cat top/*",
-		"make build && cat app.env", "go2 run ./sort app.env"} {
+		"make build && cat app.env", "go2 run ./sort app.env", "cd src && cat top/one.txt", "grep -rne secrets src", "cat src/env.py # not app.env", "grep -q x app.env && make test", "sed -i s/x/y/ app.env && cat src/env.py"} {
 		if got := a.do("run", map[string]any{"command": cmd}); got != "exit code 0\nran" {
 			t.Errorf("%s: %s", cmd, got)
 		}
@@ -90,6 +103,18 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 	}
 	if got := a.browse(t.Context(), "keep", nil); !strings.Contains(got, "must be a file") {
 		t.Errorf("browse a folder: %s", got)
+	}
+	page := func(address string) string {
+		b, _ := json.Marshal(browseResult{URL: address, Text: "hush"})
+		return formatBrowseOutput(repo, &ExecOutput{StdoutTail: string(b)}, 4000)
+	}
+	if got := page("file:///work/job-1/secrets/key.txt?a#b"); !strings.Contains(got, says) || strings.Contains(got, "hush") {
+		t.Errorf("a page that led on to a hidden file: %s", got)
+	}
+	for _, ok := range []string{"file:///work/job-1/src/top/one.txt", "file:///work/job-1/keep/open.txt", "http://127.0.0.1:8000/x"} {
+		if got := page(ok); !strings.Contains(got, "hush") {
+			t.Errorf("%s: %s", ok, got)
+		}
 	}
 	if got := agentSees(repo, []string{"app.env", "src/env.py"}); len(got) != 1 || got[0] != "src/env.py" {
 		t.Errorf("deleted files named to the agent: %v", got)
@@ -124,5 +149,39 @@ func TestAnAgentSeesEverythingElse(t *testing.T) {
 		if got := hiddenFile(repo, p); (got != "") != want {
 			t.Errorf("%s: %q", p, got)
 		}
+	}
+}
+
+// A fix that comes as file blocks, from the agent or from the single request that stands in for it, is held to the same.
+func TestFixBlocksForHiddenFilesAreIgnored(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls == 2 { // the second round's agent: no tools with this model
+			w.WriteHeader(400)
+			w.Write([]byte(`{"error":{"message":"tools are not supported by this model"}}`))
+			return
+		}
+		w.Write([]byte(`{"content":[{"type":"text","text":"<<<FILE app.env>>>\nx\n<<<END>>>\n<<<FILE .outpostignore>>>\nx\n<<<END>>>\n<<<FILE calc.go>>>\npackage calc\n<<<END>>>"}],"usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
+	c := &Controller{dataDir: t.TempDir()}
+	enc, _ := c.encrypt("sk-test")
+	c.settings = defaultSettings()
+	c.settings.AnthropicKeyEnc = enc
+	for round := range 2 {
+		tk := agentTask(t, map[string]string{"calc.go": "old", "app.env": "TOKEN", ".outpostignore": "*.env\n"})
+		changed, err := c.fixOnce(context.Background(), tk, tk.Plan, "go test ./...", "FAIL", nil, 0)
+		if err != nil || len(changed) != 1 || changed[0] != "calc.go" {
+			t.Errorf("round %d: changed %v, %v", round, changed, err)
+		}
+		for f, want := range map[string]string{"app.env": "TOKEN", ".outpostignore": "*.env\n"} {
+			if b, _ := os.ReadFile(filepath.Join(tk.repoDir(), f)); string(b) != want {
+				t.Errorf("round %d: %s is now %q", round, f, b)
+			}
+		}
+	}
+	if calls != 3 {
+		t.Errorf("%d requests, want 3: one that ends with blocks, one refused and one without tools", calls)
 	}
 }

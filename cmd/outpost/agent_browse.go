@@ -147,12 +147,12 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 		}
 		return "error: could not run the browser: " + err.Error()
 	}
-	return formatBrowseOutput(out, a.resCap)
+	return formatBrowseOutput(t.repoDir(), out, a.resCap)
 }
 
 // formatBrowseOutput turns the driver's JSON into what the model reads. The page text is clipped first;
 // the console and failed-request sections always stay.
-func formatBrowseOutput(out *ExecOutput, capChars int) string {
+func formatBrowseOutput(repo string, out *ExecOutput, capChars int) string {
 	if out.ExitCode != 0 {
 		msg := strings.TrimSpace(out.StderrTail)
 		if msg == "" {
@@ -163,6 +163,9 @@ func formatBrowseOutput(out *ExecOutput, capChars int) string {
 	var r browseResult
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out.StdoutTail)), &r); err != nil {
 		return "error: the browser gave no readable answer"
+	}
+	if why := pageHidden(repo, r.URL); why != "" {
+		return why
 	}
 	return formatBrowseResult(&r, capChars)
 }

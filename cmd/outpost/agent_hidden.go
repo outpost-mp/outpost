@@ -7,6 +7,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,7 +26,7 @@ func hiddenBy(ig *ignoreSet, repo, rel string) string {
 	}
 	p := relSlash(repo, full) // what the tools open: "a/../b" and "../repo/b" are b
 	st, statErr := os.Stat(full)
-	hides := func(p string) bool {
+	hides := func(full, p string) bool {
 		if p == "" {
 			return false
 		}
@@ -36,14 +37,37 @@ func hiddenBy(ig *ignoreSet, repo, rel string) string {
 		}
 		return ig.ignored(p)
 	}
-	switch hit := hides(p) || hides(behindLinks(repo, full)); {
+	real := behindLinks(repo, full)
+	switch hit := hides(full, p) || hides(filepath.Join(repo, filepath.FromSlash(real)), real); {
 	case !hit:
 		return ""
+	case leftOut.MatchString(p) || leftOut.MatchString(real):
+		return fmt.Sprintf("error: %s is out of your reach: .git and node_modules are never shown to models or changed by them. They are not missing.", p)
 	case statErr != nil:
 		return fmt.Sprintf("error: what is at %s is hidden from you by %s, so you can neither read nor write there. Choose another path, or say in your answer that a person has to do it.", p, ignoreFileName)
 	}
 	return fmt.Sprintf("error: %s is hidden from you by %s, so its content is not shown and you cannot change it. It is not missing: builds and tests still use it. "+
 		"Do not try to get at it another way. If you cannot go on without it, say so in your answer.", p, ignoreFileName)
+}
+
+// leftOut are the folders that loadIgnore hides in every project, with or without a list.
+var leftOut = regexp.MustCompile(`(^|/)(\.git|node_modules)(/|$)`)
+
+// pageHidden is hiddenFile for the address a browser ended at: a page can lead on to any file, by a link or by itself.
+// The project's copy lies in a folder that only the node knows, so the longest end that is a file here is the one.
+func pageHidden(repo, address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	for p := strings.Trim(u.Path, "/"); p != ""; _, p, _ = strings.Cut(p, "/") {
+		if full, err := safeJoin(repo, p); err == nil {
+			if _, err := os.Lstat(full); err == nil {
+				return hiddenFile(repo, p)
+			}
+		}
+	}
+	return ""
 }
 
 // relSlash is full as a path from repo with slashes, "" for repo itself.
@@ -135,9 +159,10 @@ var showsFiles = map[string]bool{"cat": false, "tac": false, "nl": false, "head"
 	"grep": true, "egrep": true, "fgrep": true, "rg": true, "sed": true, "awk": true, "select-string": true, "findstr": true}
 
 var (
-	// takesValue are their options whose value is a word of its own.
-	takesValue = regexp.MustCompile(`^(-[ABCefmgt]|--(exclude|exclude-dir|include|regexp|max-count|expression|lines|bytes|glob|type))$`)
+	// takesValue are options of those with a pattern whose value is a word of its own.
+	takesValue = regexp.MustCompile(`^(-[ABCfmgt]|-[a-zA-Z]*e|--(exclude|exclude-dir|include|regexp|max-count|expression|lines|bytes|glob|type))$`)
 	givesPat   = regexp.MustCompile(`^(-[a-zA-Z]*e|--regexp|--expression)(=|$)`) // the pattern comes with an option
+	printsNone = regexp.MustCompile(`^((e|f)?grep|rg) (.* )?(-[a-zA-Z]*[qlL]|--quiet)( |$)|^sed (.* )?(-[nrEsz]*i|--in-place)`)
 	noQuotes   = strings.NewReplacer(`"`, "", "'", "", "`", "")
 	quoted     = regexp.MustCompile("'[^']*'|\"[^\"]*\"")
 	inQuotes   = regexp.MustCompile(`[;&|<>()\s]`)
@@ -149,7 +174,7 @@ var (
 // hidden files (python3 vendor/run.py), and a program can still print one: this stops the agent's obvious next try only.
 func showsHidden(repo, command string) string {
 	ig := loadIgnore(repo)
-	seen := map[string]bool{}
+	seen, cwd := map[string]bool{}, ""
 	command = quoted.ReplaceAllStringFunc(command, func(q string) string { return inQuotes.ReplaceAllString(q, "_") }) // grep "a|b" file
 	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(";&|\n()", r) }) {
 		words := strings.Fields(noQuotes.Replace(strings.ReplaceAll(cmdRedir.ReplaceAllString(part, ""), "<", " ")))
@@ -159,19 +184,32 @@ func showsHidden(repo, command string) string {
 		if len(words) == 0 {
 			continue
 		}
+		if i := slices.IndexFunc(words, func(w string) bool { return strings.HasPrefix(w, "#") }); i >= 0 {
+			words = words[:i] // a comment
+		}
+		if len(words) == 0 || printsNone.MatchString(strings.Join(words, " ")) {
+			continue
+		}
 		pattern, shows := showsFiles[strings.ToLower(path.Base(words[0]))]
 		if !shows {
 			switch words[0] {
-			case "cd", "ls", "echo", "pwd", "set", "true":
+			case "cd":
+				if len(words) != 2 || strings.ContainsAny(words[1][:1], "/~$-") {
+					return "" // no telling where it goes on
+				}
+				cwd = path.Join(cwd, words[1])
+				continue
+			case "ls", "echo", "pwd", "set", "true":
 				continue
 			}
 			return "" // it may have made the files that are shown after it, as a build does
 		}
-		pattern = pattern && !slices.ContainsFunc(words, givesPat.MatchString)
+		searches := pattern
+		pattern = searches && !slices.ContainsFunc(words, givesPat.MatchString)
 		for i := 1; i < len(words); i++ {
 			w := words[i]
 			if strings.HasPrefix(w, "-") {
-				if takesValue.MatchString(w) {
+				if searches && takesValue.MatchString(w) {
 					i++
 				}
 				continue
@@ -180,7 +218,10 @@ func showsHidden(repo, command string) string {
 				pattern = false
 				continue
 			}
-			if seen[w] {
+			if strings.HasPrefix(w, "/") {
+				continue
+			}
+			if w = path.Join(cwd, w); seen[w] {
 				continue
 			}
 			seen[w] = true
