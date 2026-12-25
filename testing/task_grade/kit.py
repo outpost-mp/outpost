@@ -68,7 +68,10 @@ def py(code, **kw):
 def js(code, **kw):
     """Runs an ES module in the project folder (so it can import './x.js' or, through createRequire, CommonJS)."""
     name = "_grade_check.mjs"
-    write(name, "import assert from 'node:assert/strict';\nimport {createRequire} from 'node:module';\nconst require = createRequire(import.meta.url);\n"
+    # Node prints a failed assert as a page of properties, of which only the end would be kept: say what came out instead.
+    say = ("process.on('uncaughtException', e => { const j = v => { try { return JSON.stringify(v) ?? String(v); } catch { return String(v); } };\n"
+           "  console.error(e?.code === 'ERR_ASSERTION' ? `got ${j(e.actual)?.slice(0, 130)}, want ${j(e.expected)?.slice(0, 130)}` : String(e?.stack || e).split('\\n').slice(0, 2).join(' ').slice(0, 290)); process.exit(1); });\n")
+    write(name, say + "import assert from 'node:assert/strict';\nimport {createRequire} from 'node:module';\nconst require = createRequire(import.meta.url);\n"
                 "const load = async p => { const m = await import(p); return {...(m.default && typeof m.default === 'object' ? m.default : {}), ...m}; };\n" + code)
     try:
         return run("node", name, **kw)
