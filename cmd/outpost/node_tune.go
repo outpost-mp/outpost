@@ -447,7 +447,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		return nil, errors.New("the model is answering a request: try again when the node is idle")
 	}
 	var prev *ModelLoad
-	if l.cmd != nil {
+	if l.srv != nil {
 		if l.opts.pooled() {
 			l.mu.Unlock()
 			return nil, errors.New("this node serves a pooled model: unload it first")

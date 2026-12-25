@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"testing"
 )
 
@@ -92,7 +91,7 @@ func TestLlamaThinkBudgetStopsAndNoThinkIsSent(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Params: InferenceParams{MaxTokens: 100, ThinkBudget: 10}}
 	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil || out == nil || out.FinishReason != "think_limit" || out.Text != "" {

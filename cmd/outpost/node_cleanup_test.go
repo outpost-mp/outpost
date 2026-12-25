@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -32,7 +31,7 @@ func TestCleanupKeepsProtectedAndStaysInsideModelsDir(t *testing.T) {
 	writeStoredModel(t, n, "partial", 500, false)
 	os.WriteFile(filepath.Join(n.modelsDir(), "partial", "b.gguf.part"), []byte("x"), 0o644)
 
-	n.llama.cmd, n.llama.model = &exec.Cmd{}, "loaded" // as while llama-server runs
+	n.llama.srv, n.llama.model = fakeChild(), "loaded" // as while llama-server runs
 	n.saveAutoload(&ModelLoad{Name: "reload"})
 	defer n.markModelBusy("copying")()
 
@@ -77,7 +76,7 @@ func TestRemoveModelKeepsProtected(t *testing.T) {
 	writeStoredModel(t, n, "loaded", 1000, true)
 	writeStoredModel(t, n, "reload", 1000, true)
 	writeStoredModel(t, n, "copying", 1000, true)
-	n.llama.cmd, n.llama.model = &exec.Cmd{}, "loaded"
+	n.llama.srv, n.llama.model = fakeChild(), "loaded"
 	n.saveAutoload(&ModelLoad{Name: "reload"})
 	defer n.markModelBusy("copying")()
 	for _, name := range []string{"old", "loaded", "reload", "copying"} {

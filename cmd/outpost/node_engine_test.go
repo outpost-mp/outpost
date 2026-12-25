@@ -179,7 +179,7 @@ func TestAttachingUnloadsTheNodesOwnModel(t *testing.T) {
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	n.llama.mu.Lock()
-	n.llama.cmd, n.llama.exited, n.llama.model = cmd, exited, "local-gguf"
+	n.llama.srv, n.llama.model = &child{n: n, cmd: cmd, exited: exited, how: llamaStop}, "local-gguf"
 	n.llama.mu.Unlock()
 	os.MkdirAll(n.llamaDir(), 0o755)
 	n.saveAutoload(&ModelLoad{Name: "local-gguf"})
@@ -430,7 +430,7 @@ func TestAttachWaitsForARunningAnswerAndIgnoresGPUYield(t *testing.T) {
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
 	n.llama.mu.Lock()
-	n.llama.cmd, n.llama.exited, n.llama.model, n.llama.busy = cmd, exited, "local-gguf", 1
+	n.llama.srv, n.llama.model, n.llama.busy = &child{n: n, cmd: cmd, exited: exited, how: llamaStop}, "local-gguf", 1
 	n.llama.mu.Unlock()
 	if n.releaseLlamaForEngine() {
 		t.Fatal("the node's own model was stopped in the middle of an answer")

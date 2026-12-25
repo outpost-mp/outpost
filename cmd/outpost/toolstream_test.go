@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"testing"
 )
 
@@ -26,7 +25,7 @@ func TestChatToolDeltas(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 	var got []ToolDelta
 	out, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}, func(bool, string) {}, nil,
 		func(d ToolDelta) { got = append(got, d) })

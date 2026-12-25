@@ -243,8 +243,8 @@ func (n *Node) runningBuildDirs() []string {
 	var out []string
 	if n.llama != nil {
 		n.llama.mu.Lock()
-		if c := n.llama.cmd; c != nil && c.Dir != "" {
-			out = append(out, c.Dir)
+		if c := n.llama.srv; c != nil && c.cmd.Dir != "" {
+			out = append(out, c.cmd.Dir)
 		}
 		n.llama.mu.Unlock()
 	}

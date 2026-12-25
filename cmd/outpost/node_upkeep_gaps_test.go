@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -547,7 +546,7 @@ func TestHeartbeatTellsTheNodesState(t *testing.T) {
 	if n.applySettings(NodeSettings{}); n.hbSeconds != 9 {
 		t.Errorf("a heartbeat interval of 0 was taken: %d", n.hbSeconds)
 	}
-	n.llama.cmd, n.llama.model = &exec.Cmd{}, "m"
+	n.llama.srv, n.llama.model = fakeChild(), "m"
 	if hb = n.buildHeartbeat(); hb.LoadedModel != "m" {
 		t.Errorf("model %q", hb.LoadedModel)
 	}

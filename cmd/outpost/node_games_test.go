@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os/exec"
 	"testing"
 	"time"
 )
@@ -120,7 +119,7 @@ func TestYieldObserveWithAGame(t *testing.T) {
 	if e := l.wake("m"); e == nil {
 		t.Error("a request loaded the model in the middle of a game")
 	}
-	p := &llamaMgr{n: n, cmd: &exec.Cmd{}, ready: true, opts: ModelLoad{Name: "m", RPC: []string{"x:1"}}}
+	p := &llamaMgr{n: n, srv: fakeChild(), ready: true, opts: ModelLoad{Name: "m", RPC: []string{"x:1"}}}
 	p.yield.on = true
 	if !p.opts.pooled() {
 		t.Fatal("the test's model is not pooled")

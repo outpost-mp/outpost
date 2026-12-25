@@ -61,7 +61,7 @@ func TestStorageLimitRemovesOldModelsFirst(t *testing.T) {
 	age(t, n, "newer", time.Hour)
 	age(t, n, "hf", 100*time.Hour)
 	n.llama.model = "loaded"
-	n.llama.cmd = nil
+	n.llama.srv = nil
 	used := n.measureStorage().Total
 	n.applySettings(NodeSettings{StorageLimit: used + 500})
 	rp := &Reclaim{Enabled: false, Names: []string{"old", "newer", "loaded"}, Direct: []string{"hf"}}

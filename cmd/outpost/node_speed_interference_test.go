@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +74,7 @@ func TestMoeUnconfirmedVerdictIsRetried(t *testing.T) {
 
 // A load's own speed checks keep the GPU busy without a request: not another program, not idle.
 func TestSpeedCheckIsNotAnotherProgram(t *testing.T) {
-	l := &llamaMgr{cmd: &exec.Cmd{}, ready: true, checking: 1, idleAfter: time.Second}
+	l := &llamaMgr{srv: fakeChild(), ready: true, checking: 1, idleAfter: time.Second}
 	l.yield.on = true
 	now := time.Now()
 	l.yieldObserve(yieldIn{pct: 90, known: true}, now)

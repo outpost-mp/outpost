@@ -302,7 +302,7 @@ func TestAFrozenServerIsRestartedAfterStop(t *testing.T) {
 		"slow":   {okPage, slowPage, false},
 	} {
 		l := idleTestMgr("m", nil)
-		l.cmd = exec.Command("true") // never started: only its identity counts
+		l.srv = &child{cmd: exec.Command("true")} // never started: only its identity counts
 		l.port = stuckLlama(t, true, tc.health, tc.slots)
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		_, _ = ask(l, ctx)

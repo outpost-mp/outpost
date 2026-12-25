@@ -40,7 +40,7 @@ func loadedStartNode(t *testing.T) (s *startNode, sent func() []Envelope, noStar
 
 func (s *startNode) killServer() {
 	s.llama.mu.Lock()
-	proc := s.llama.cmd.Process
+	proc := s.llama.srv.cmd.Process
 	s.llama.mu.Unlock()
 	proc.Kill()
 }

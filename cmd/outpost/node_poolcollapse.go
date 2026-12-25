@@ -10,7 +10,6 @@ package main
 import (
 	"context"
 	"log"
-	"os/exec"
 	"strings"
 	"time"
 	"unicode"
@@ -75,9 +74,9 @@ func (a *answerTail) collapsed() bool {
 // watchCollapse returns what to do with each piece of an answer and at its end, or nils for a model on this node alone.
 func (l *llamaMgr) watchCollapse(emit func(reasoning bool, text string)) (func(reasoning bool, text string), func()) {
 	l.mu.Lock()
-	epoch, cmd, pooled := l.epoch, l.cmd, len(l.fwds) > 0
+	epoch, srv, pooled := l.epoch, l.srv, len(l.fwds) > 0
 	l.mu.Unlock()
-	if !pooled || cmd == nil {
+	if !pooled || srv == nil {
 		return emit, func() {}
 	}
 	var think, text answerTail
@@ -90,16 +89,16 @@ func (l *llamaMgr) watchCollapse(emit func(reasoning bool, text string)) (func(r
 			emit(reasoning, s)
 		}, func() {
 			if think.n+text.n > 0 {
-				l.noteCollapse(epoch, cmd, think.collapsed() || text.collapsed())
+				l.noteCollapse(epoch, srv, think.collapsed() || text.collapsed())
 			}
 		}
 }
 
 // noteCollapse counts the answers that collapsed, and looks at the pool after one.
-func (l *llamaMgr) noteCollapse(epoch int, cmd *exec.Cmd, collapsed bool) {
+func (l *llamaMgr) noteCollapse(epoch int, srv *child, collapsed bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.epoch != epoch || l.cmd != cmd || !l.ready || l.testingLocked() { // another server by now, or it is being looked at
+	if l.epoch != epoch || l.srv != srv || !l.ready || l.testingLocked() { // another server by now, or it is being looked at
 		return
 	}
 	if !collapsed {
@@ -111,7 +110,7 @@ func (l *llamaMgr) noteCollapse(epoch int, cmd *exec.Cmd, collapsed bool) {
 	}
 	l.collapses++
 	l.testing, l.collapsing, l.lastErr = epoch, collapseLooking, "" // from here on nobody else asks it
-	go l.checkCollapse(epoch, cmd, l.collapses%collapseLong == 0)
+	go l.checkCollapse(epoch, srv, l.collapses%collapseLong == 0)
 }
 
 // What llamaMgr.collapsing says of the pool that is loaded.
@@ -169,7 +168,7 @@ func (l *llamaMgr) poolRepeats(ctx int, long bool) bool {
 }
 
 // checkCollapse asks the pooled model questions of its own and starts its server again when it only repeats itself.
-func (l *llamaMgr) checkCollapse(epoch int, cmd *exec.Cmd, long bool) {
+func (l *llamaMgr) checkCollapse(epoch int, srv *child, long bool) {
 	verdict := 0
 	defer func() {
 		l.mu.Lock()
@@ -191,18 +190,18 @@ func (l *llamaMgr) checkCollapse(epoch int, cmd *exec.Cmd, long bool) {
 		return
 	}
 	l.mu.Lock()
-	if l.epoch != epoch || l.cmd != cmd {
+	if l.epoch != epoch || l.srv != srv {
 		l.mu.Unlock()
 		return
 	}
 	l.nonsense = true
 	l.mu.Unlock()
 	log.Printf("the answers of the pooled model are endless repeats: loading it again")
-	l.killHungCmd(cmd) // its watch starts it again, with the helpers it had
+	l.killHungSrv(srv) // its watch starts it again, with the helpers it had
 	gone := time.Now() // since when there has been no server
 	for end := time.Now().Add(l.n.loadLimitOf(opts)); ; time.Sleep(100 * time.Millisecond) {
 		l.mu.Lock()
-		over, none, back := l.epoch != epoch, l.cmd == nil, l.cmd != nil && l.cmd != cmd && l.ready
+		over, none, back := l.epoch != epoch, l.srv == nil, l.srv != nil && l.srv != srv && l.ready
 		if back {
 			l.reloadedAt = time.Now() // not when it began: a big pool can take longer than collapseEvery
 		}

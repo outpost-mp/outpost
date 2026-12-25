@@ -31,17 +31,17 @@ func TestServerComesBackAfterAGoodRun(t *testing.T) {
 			}
 			l.mu.Lock()
 			l.readyAt = time.Now().Add(-x.ran)
-			first, exited := l.cmd, l.exited
+			first := l.srv
 			l.mu.Unlock()
 			if x.hung {
 				l.killHung()
 			} else {
-				_ = first.Process.Kill()
+				_ = first.cmd.Process.Kill()
 			}
-			<-exited
+			<-first.exited
 			for noticed := false; !noticed; time.Sleep(time.Millisecond) { // until then it still counts as running
 				l.mu.Lock()
-				noticed = l.cmd != first
+				noticed = l.srv != first
 				l.mu.Unlock()
 			}
 			came := false

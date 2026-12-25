@@ -3,7 +3,6 @@
 package main
 
 import (
-	"os/exec"
 	"testing"
 	"time"
 )
@@ -13,30 +12,11 @@ import (
 func TestStopServersStopsEveryServer(t *testing.T) {
 	n := &Node{dataDir: t.TempDir(), stats: newStatSampler()}
 	n.llama, n.embed, n.speech, n.rerank, n.sd, n.rpc = newLlamaMgr(n), newEmbedMgr(n), newSpeechMgr(n), newRerankMgr(n), newSDMgr(n), newRPCMgr(n)
-	start := func() (*exec.Cmd, chan struct{}) {
-		cmd := exec.Command("sleep", "300")
-		if err := cmd.Start(); err != nil {
-			t.Skipf("cannot start a test program: %v", err)
-		}
-		exited := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(exited) }()
-		t.Cleanup(func() { _ = cmd.Process.Kill() })
-		return cmd, exited
-	}
-	var cmds []*exec.Cmd
-	var exits []chan struct{}
-	add := func() (*exec.Cmd, chan struct{}) {
-		c, e := start()
-		cmds, exits = append(cmds, c), append(exits, e)
-		return c, e
-	}
-	n.llama.cmd, n.llama.exited = add()
-	keep := func(how childStop) *child {
-		c, e := add()
-		return &child{n: n, cmd: c, exited: e, how: how}
-	}
-	n.embed.srv, n.speech.srv, n.rerank.srv = keep(smallStop), keep(smallStop), keep(smallStop)
-	n.sd.srv, n.rpc.srv = keep(sdStop), keep(rpcStop)
+	start := func(how childStop) *child { return testChild(t, n, how, "exec sleep 300") }
+	n.llama.srv = start(llamaStop)
+	n.embed.srv, n.speech.srv, n.rerank.srv = start(smallStop), start(smallStop), start(smallStop)
+	n.sd.srv, n.rpc.srv = start(sdStop), start(rpcStop)
+	all := []*child{n.llama.srv, n.embed.srv, n.speech.srv, n.rerank.srv, n.sd.srv, n.rpc.srv}
 
 	done := make(chan struct{})
 	go func() { n.stopServers(false); close(done) }()
@@ -46,11 +26,11 @@ func TestStopServersStopsEveryServer(t *testing.T) {
 		t.Fatal("stopServers did not return")
 	}
 	names := []string{"chat model", "embedding", "speech", "rerank", "picture", "lending"}
-	for i, e := range exits {
+	for i, c := range all {
 		select {
-		case <-e:
+		case <-c.exited:
 		case <-time.After(5 * time.Second):
-			t.Errorf("the %s server (pid %d) is still running after stopServers", names[i], cmds[i].Process.Pid)
+			t.Errorf("the %s server (pid %d) is still running after stopServers", names[i], c.cmd.Process.Pid)
 		}
 	}
 }

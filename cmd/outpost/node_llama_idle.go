@@ -28,7 +28,7 @@ func (l *llamaMgr) setIdleAfter(d time.Duration) {
 func (l *llamaMgr) coldModel() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cold != nil && l.cmd == nil {
+	if l.cold != nil && l.srv == nil {
 		return l.cold.Name
 	}
 	return ""
@@ -38,7 +38,7 @@ func (l *llamaMgr) coldModel() string {
 // never unloaded: its helpers would have to be restarted by the controller.
 func (l *llamaMgr) idleCheck(now time.Time) bool {
 	l.mu.Lock()
-	if l.idleAfter <= 0 || l.cmd == nil || !l.ready || l.checking > 0 || l.busy > 0 || l.opts.pooled() ||
+	if l.idleAfter <= 0 || l.srv == nil || !l.ready || l.checking > 0 || l.busy > 0 || l.opts.pooled() ||
 		now.Sub(l.lastUsed) < l.idleAfter {
 		l.mu.Unlock()
 		return false
@@ -90,7 +90,7 @@ var (
 func (l *llamaMgr) unloadNow(why string) (string, error) {
 	l.mu.Lock()
 	switch {
-	case l.cmd == nil:
+	case l.srv == nil:
 		l.mu.Unlock()
 		return "", errUnloadNothing
 	case l.opts.pooled():
@@ -161,7 +161,7 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		l.at("wake:failed")
 		l.mu.Lock()
 		undone := l.acted > ticket || (l.seq == ticket && l.newest == "")
-		if l.cmd == nil && l.cold == nil && !undone {
+		if l.srv == nil && l.cold == nil && !undone {
 			l.cold = cold
 		}
 		l.mu.Unlock()

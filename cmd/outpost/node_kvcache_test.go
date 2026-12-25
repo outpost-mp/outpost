@@ -110,7 +110,7 @@ func kvNode(t *testing.T, parallel int) (*Node, *fakeSlots) {
 		n.kvAfterStop(st)
 	})
 	l := n.llama
-	l.cmd, l.ready, l.model, l.port, l.kv = &exec.Cmd{}, true, "m", port, st
+	l.srv, l.ready, l.model, l.port, l.kv = fakeChild(), true, "m", port, st
 	return n, f
 }
 
@@ -396,7 +396,7 @@ func TestKVCleanupOrderForAModelCopy(t *testing.T) {
 	writeStoredModel(t, n, "unused", 1000, true)
 	writeStoredModel(t, n, "loaded", 1000, true)
 	age(t, n, "unused", 48*time.Hour)
-	n.llama.model, n.llama.cmd = "loaded", &exec.Cmd{}
+	n.llama.model, n.llama.srv = "loaded", fakeChild()
 	oldest := writeKV(t, n, 1, 400, 72*time.Hour)
 	middle := writeKV(t, n, 2, 400, 24*time.Hour)
 	newest := writeKV(t, n, 3, 400, time.Hour)
@@ -619,7 +619,7 @@ func TestKVUnloadNeverRemovesModels(t *testing.T) {
 	l := n.llama
 	l.mu.Lock()
 	st, srv := l.kv, l.kvServerLocked()
-	l.kv, l.cmd, l.model = nil, nil, ""
+	l.kv, l.srv, l.model = nil, nil, ""
 	l.mu.Unlock()
 	n.kvBeforeStop(st, srv)
 	if !exist(n, "next") {

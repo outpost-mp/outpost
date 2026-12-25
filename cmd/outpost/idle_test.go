@@ -5,7 +5,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +64,7 @@ func idleTestMgr(model string, rpc []string) *llamaMgr {
 	l := newLlamaMgr(n)
 	n.llama = l
 	n.rpc = newRPCMgr(n)
-	l.cmd, l.ready, l.model = &exec.Cmd{}, true, model
+	l.srv, l.ready, l.model = fakeChild(), true, model
 	l.opts = ModelLoad{Name: model, RPC: rpc}
 	l.idleAfter = time.Minute
 	l.lastUsed = time.Now().Add(-time.Hour)
@@ -109,7 +108,7 @@ func TestIdleCheckSkips(t *testing.T) {
 		"busy":       func(l *llamaMgr) { l.busy = 1 },
 		"recent":     func(l *llamaMgr) { l.lastUsed = now },
 		"not ready":  func(l *llamaMgr) { l.ready = false },
-		"not loaded": func(l *llamaMgr) { l.cmd = nil },
+		"not loaded": func(l *llamaMgr) { l.srv = nil },
 	} {
 		l := idleTestMgr("m", nil)
 		mod(l)

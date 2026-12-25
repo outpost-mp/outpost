@@ -61,10 +61,10 @@ func askLoaded(t *testing.T) (s *startNode, ask func() (string, *ErrInfo), wrong
 	pid = func() int {
 		s.llama.mu.Lock()
 		defer s.llama.mu.Unlock()
-		if s.llama.cmd == nil {
+		if s.llama.srv == nil {
 			return 0
 		}
-		return s.llama.cmd.Process.Pid
+		return s.llama.srv.cmd.Process.Pid
 	}
 	return s, ask, wrong, pid
 }
