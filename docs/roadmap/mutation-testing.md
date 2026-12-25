@@ -138,6 +138,10 @@ One bug was found and handed to the work on the controller: a chat that read an 
 
 Still weak: the start of model servers (`node_llama.go`), the test of a pool on the node (`node_poolcheck.go`, whose own tests are slower than the limit, so the real number is better), an update of everything (`rollout.go`), and how a tool round of a chat ends (`chat_tools.go`).
 
+## Only the new code, only the new tests
+
+`-since` breaks only the lines that differ from a commit or branch, and `-tests` tries what went unnoticed again with only the tests just added. In the sixth round the second try of 4,700 breaks took about 5 minutes that way.
+
 ## Not covered
 
 What is still unnoticed is mostly texts, sort orders and limits that are off by one. The code that only runs on Windows and macOS was not broken at all, because the tool runs on Linux.

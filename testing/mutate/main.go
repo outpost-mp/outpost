@@ -71,6 +71,7 @@ type runner struct {
 	muts      []mutant
 	tests     []test
 	slow      float64
+	only      *regexp.Regexp // -tests: the tests to run (nil: all)
 	runSeq    int
 	mu        sync.Mutex
 }
@@ -81,6 +82,8 @@ func main() {
 		files  = flag.String("files", "", "only breaks in files whose path matches this expression")
 		funcs  = flag.String("funcs", "", "only breaks in functions whose name matches this expression")
 		ops    = flag.String("ops", "", "only these kinds of break, comma separated")
+		since  = flag.String("since", "", "only breaks in lines that differ from this commit or branch")
+		tests  = flag.String("tests", "", "with -retry: run only the tests whose name matches this expression, such as the ones just added")
 		sample = flag.Int("sample", 0, "try at most this many, picked at random")
 		seed   = flag.Int64("seed", 1, "seed for -sample")
 		jobs   = flag.Int("j", 2*runtime.NumCPU(), "test programs to run at the same time")
@@ -99,6 +102,15 @@ func main() {
 	}()
 	r := &runner{out: *out, slow: *slow}
 	want, err := newFilter(*files, *funcs, *ops)
+	if err == nil && *since != "" {
+		want.lines, err = changedLines(*since)
+	}
+	if err == nil && *tests != "" {
+		r.only, err = regexp.Compile(*tests)
+		if err == nil && !*retry {
+			err = errors.New("-tests needs -retry: a break that only the other tests notice would be listed as not noticed")
+		}
+	}
 	switch {
 	case err != nil:
 	case *report:
@@ -115,10 +127,11 @@ func main() {
 	}
 }
 
-// filter picks breaks by file, function and kind.
+// filter picks breaks by file, function, kind and line.
 type filter struct {
 	file, fn *regexp.Regexp
 	ops      string
+	lines    map[string]bool // "file:line" of the lines to break (nil: all)
 }
 
 func newFilter(files, funcs, ops string) (f filter, err error) {
@@ -131,7 +144,71 @@ func newFilter(files, funcs, ops string) (f filter, err error) {
 }
 
 func (f filter) match(m mutant) bool {
+	if f.lines != nil && !f.lines[m.File+":"+strconv.Itoa(m.Line)] {
+		return false
+	}
 	return f.file.MatchString(m.File) && f.fn.MatchString(m.Func) && (f.ops == "" || strings.Contains(","+f.ops+",", ","+m.Op+","))
+}
+
+var hunkHead = regexp.MustCompile(`^@@ -\S+ \+(\d+)(?:,(\d+))? @@`)
+
+// changedLines lists the lines of Go code, as "file:line", that are new or different in the working tree since
+// the point where it left rev. The paths are relative to the module, as in a mutant.
+func changedLines(rev string) (map[string]bool, error) {
+	run := func(name string, args ...string) (string, error) {
+		c := exec.Command(name, args...)
+		c.Stderr = os.Stderr
+		b, err := c.Output()
+		if err != nil {
+			return "", fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	mod, err := run("go", "env", "GOMOD")
+	if err != nil {
+		return nil, err
+	}
+	git := func(args ...string) (string, error) { // names as they are, whatever the user's git settings say
+		return run("git", append([]string{"-C", filepath.Dir(mod), "-c", "core.quotePath=false"}, args...)...)
+	}
+	base, err := git("merge-base", rev, "HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("-since %s: %w", rev, err)
+	}
+	diff, err := git("diff", "-U0", "--relative", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base, "--", "*.go")
+	if err != nil {
+		return nil, err
+	}
+	lines, file := map[string]bool{}, ""
+	for l := range strings.SplitSeq(diff, "\n") {
+		if f, is := strings.CutPrefix(l, "+++ b/"); is {
+			file = f
+		}
+		if m := hunkHead.FindStringSubmatch(l); m != nil {
+			at, _ := strconv.Atoi(m[1])
+			n := 1
+			if m[2] != "" {
+				n, _ = strconv.Atoi(m[2])
+			}
+			for i := range n {
+				lines[file+":"+strconv.Itoa(at+i)] = true
+			}
+		}
+	}
+	added, err := git("ls-files", "--others", "--exclude-standard", "--", "*.go") // not known to git yet: all of it is new
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range strings.FieldsFunc(added, func(c rune) bool { return c == '\n' }) {
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(mod), f))
+		if err != nil {
+			return nil, err
+		}
+		for i := range strings.Count(string(b), "\n") + 1 {
+			lines[f+":"+strconv.Itoa(i+1)] = true
+		}
+	}
+	return lines, nil
 }
 
 func (r *runner) run(pkgs string, want filter, sample int, seed int64, jobs int, retry, list bool) error {
@@ -394,7 +471,10 @@ func killMarked(mark string) {
 // learn runs every test on its own once, with nothing broken, and records which breaks each one reaches.
 // The record is kept in the out folder and used again while the test programs stay the same.
 func (r *runner) learn(jobs int) error {
-	stamp := ""
+	stamp, record := "", "tests.json"
+	if r.only != nil { // kept apart, so that the record of all tests stays
+		stamp, record = r.only.String()+"\n", "tests-chosen.json"
+	}
 	for _, b := range r.bins {
 		if b == "" {
 			continue
@@ -405,7 +485,7 @@ func (r *runner) learn(jobs int) error {
 		}
 		stamp += string(out)
 	}
-	file := filepath.Join(r.out, "tests.json")
+	file := filepath.Join(r.out, record)
 	var saved struct {
 		Stamp string `json:"stamp"`
 		Tests []test `json:"tests"`
@@ -426,8 +506,13 @@ func (r *runner) learn(jobs int) error {
 			return fmt.Errorf("list tests of %s: %w", r.pkgs[i].ImportPath, err)
 		}
 		for _, n := range strings.Fields(string(out)) {
-			r.tests = append(r.tests, test{Pkg: i, Name: n})
+			if r.only == nil || r.only.MatchString(n) {
+				r.tests = append(r.tests, test{Pkg: i, Name: n})
+			}
 		}
+	}
+	if len(r.tests) == 0 {
+		return errors.New("no test to run")
 	}
 	start := time.Now()
 	parallel(jobs, len(r.tests), func(i int) {
@@ -583,8 +668,9 @@ func (r *runner) tryAll(picked []mutant, jobs int, retry bool) error {
 	if err != nil {
 		return err
 	}
-	tried, missed := map[string]bool{}, map[string]bool{}
+	tried, missed, last := map[string]bool{}, map[string]bool{}, map[string]result{}
 	for _, x := range old {
+		last[x.key()] = x
 		tried[x.key()], missed[x.key()] = true, !x.noticed()
 	}
 	var todo []mutant
@@ -608,6 +694,9 @@ func (r *runner) tryAll(picked []mutant, jobs int, retry bool) error {
 		x := r.try(todo[i], reach[todo[i].ID])
 		if stopping.Load() {
 			return
+		}
+		if was, is := last[x.key()]; is && r.only != nil && !x.noticed() {
+			x = was // the chosen tests say nothing about whether the others reach it
 		}
 		b, _ := json.Marshal(x)
 		mu.Lock()
