@@ -473,6 +473,28 @@ func TestTaskStaysPausedWhileACallWaitsAtTheCap(t *testing.T) {
 	}
 }
 
+// A node that is just leaving still has its connection on record for a moment. A button pressed in that moment got
+// "failed to write msg: use of closed network connection" (found by testing/cluster_drill.py: Pause right after a
+// restart). The answer now says what happened and what to do.
+func TestASendToALeavingNodeSaysWhatToDo(t *testing.T) {
+	c := chatController(t)
+	c.mu.Lock()
+	c.nodes["n1"] = &NodeRec{ID: "n1", Hello: &Hello{Features: []string{"node.pause"}}}
+	c.mu.Unlock()
+	quietNode(t, c, "n1")
+	c.mu.Lock()
+	nc := c.peekLiveLocked("n1").conn
+	c.mu.Unlock()
+	nc.conn.CloseNow()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/nodes/n1/pause", strings.NewReader(`{"mode":"drain"}`))
+	r.SetPathValue("id", "n1")
+	c.handlePauseNode(w, r)
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "connection was lost as this was sent: wait until it is connected again") {
+		t.Errorf("%d %s", w.Code, w.Body.String())
+	}
+}
+
 // A call that pauses again after a Resume listens on the same channel as a call that still waits for that Resume
 // to be passed on. When it got there first it went on without any Resume for it (and the test above timed out once
 // under the race check, waiting for it to wait again). The wake-up goes back for the call it was for.

@@ -137,6 +137,11 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			node := strings.TrimPrefix(t.Planner, "node:")
 			t.mu.Unlock()
+			if crashes < maxPlannerCrashes && !c.nodeKnown(node) {
+				crashes++
+				attempt-- // removed from the cluster in the middle of the call: the next call finds another planner
+				continue
+			}
 			if crashes < maxPlannerCrashes && c.plannerMayReturn(node) {
 				crashes++
 				t.logf("warn", "%s stopped while planning (%s). Waiting for it to come back, then asking it again.", c.nodeLabel(node), withoutErrCode(err.Error()))
@@ -146,6 +151,9 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 				}
 			}
 			err = crash // what went wrong, not "no model is loaded" while it still starts
+			if c.nodeKnown(node) && c.nothingComing(node) {
+				err = fmt.Errorf("%s, the node that plans this task, has no model loaded: load one on the Nodes page, then try again", c.nodeLabel(node))
+			}
 		}
 		if err != nil {
 			if ctx.Err() == nil {

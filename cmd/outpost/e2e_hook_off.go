@@ -2,5 +2,8 @@
 
 package main
 
-func (*Node) mcpTestBuild()       {} // see e2e_hook.go
-func (*Controller) mcpTestBuild() {}
+import "net/http"
+
+func (*Node) mcpTestBuild()                    {} // see e2e_hook.go
+func (*Controller) mcpTestBuild()              {}
+func (*Controller) drillRoutes(*http.ServeMux) {} // see drill_e2e.go
