@@ -144,6 +144,7 @@ type sdMgr struct {
 	tail     *tailBuf
 	taken    bool      // the last server ended because another program has its port
 	crash    string    // how the last server crashed, "" when it did not (sdCrash)
+	ended    string    // how it ended, with its last lines (exitText); "" when it was stopped
 	started  time.Time // when the running server was started
 	answered bool      // and whether it has answered since: until then it is loading its model
 	lastUsed time.Time
@@ -329,7 +330,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	m.mu.Lock()
 	leaving := srv.keep()
 	if leaving == nil {
-		m.srv, m.port, m.loaded, m.tail, m.key, m.crash = srv, port, loadedKey, tail, key, ""
+		m.srv, m.port, m.loaded, m.tail, m.key, m.crash, m.ended = srv, port, loadedKey, tail, key, "", ""
 		m.started, m.answered, m.keyFile = time.Now(), false, keyFile
 	}
 	m.gen++
@@ -356,7 +357,8 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		m.mu.Lock()
 		if m.gen == gen {
 			m.srv, m.loaded, m.key, m.taken, m.crash = nil, "", "", taken, sdCrash(srv.err, tail.String())
-			log.Printf("sd-server exited (%v): %s", srv.err, lastLines(tail.String(), 4))
+			m.ended = exitText(srv.err, tail.String(), 4)
+			log.Printf("sd-server exited%s", m.ended)
 		}
 		m.mu.Unlock()
 		m.n.resendHello()
@@ -418,18 +420,18 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		running, tail, taken, crash := m.srv != nil || m.testURL != "", m.tail, m.taken, m.crash
+		running, tail, taken, crash, ended := m.srv != nil || m.testURL != "", m.tail, m.taken, m.crash, m.ended
 		m.mu.Unlock()
 		if !running {
-			msg := "sd-server stopped while loading the model"
-			if tail != nil {
-				msg += ": " + lastLines(tail.String(), 4)
+			if ended == "" && tail != nil { // stopped on purpose
+				ended = lastSaid(tail.String(), 4)
 			}
+			msg := "sd-server stopped while loading the model" + ended
 			if taken {
 				return fmt.Errorf("%w (%s)", errPortTaken, msg)
 			}
 			if crash != "" {
-				return fmt.Errorf("%w while loading the model (%s): %s", errSDCrashed, crash, lastLines(tail.String(), 4))
+				return fmt.Errorf("%w while loading the model%s", errSDCrashed, ended)
 			}
 			return errors.New(msg)
 		}

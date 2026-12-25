@@ -301,6 +301,10 @@ node. Load a smaller model, or this one with a smaller context; what fits on whi
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
 24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.
 
+**The load fails with "signal: illegal instruction".** The processor lacks an instruction set that the program needs,
+usually AVX2. In a virtual machine, set the processor type to `host`. On a real machine that is too old, use another node
+(Intel Macs get a compatible build by themselves).
+
 **A picture fails with "sd-server does not run here".** The processor or system of that node is too old for
 stable-diffusion.cpp, or a library is missing, which the message then names. Outpost sends no more pictures to that node
 until it is restarted or updated, or for a day, and other nodes make them. You see the message only when no other node

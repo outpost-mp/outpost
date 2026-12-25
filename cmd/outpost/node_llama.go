@@ -292,6 +292,7 @@ type llamaMgr struct {
 	busy    int
 	served  int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr string
+	ended   string // how the last server ended by itself (exitText), "" while there is one
 	logTail *tailBuf
 	gen     int           // bumps on every start/stop so stale watchers exit
 	oomAt   uint64        // oomKills when this process started
@@ -1147,7 +1148,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	l.collapses = 0
 	l.hung, l.nonsense, l.readyAt, l.again, l.againErr = false, false, time.Time{}, false, nil
-	l.srv, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = srv, port, ml.Name, ml, false, "", tail
+	l.srv, l.port, l.model, l.opts, l.ready, l.lastErr, l.ended, l.logTail = srv, port, ml.Name, ml, false, "", "", tail
 	l.locked = locked
 	l.key = key
 	l.oomAt, l.noRoom = oomAt, false
@@ -1191,8 +1192,9 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 	}
 	tail := ""
 	if l.logTail != nil {
-		tail = lastLines(l.logTail.String(), 4)
+		tail = l.logTail.String()
 	}
+	l.ended = exitText(err, tail, 4)
 	nonsense := l.nonsense
 	l.nonsense = false
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
@@ -1212,16 +1214,13 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 	fwds := l.fwds
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
-	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
+	lastErr := "llama-server exited" + l.ended
 	noRAM := !hung && killedForMemory(err, l.oomAt) // a hung server was killed by the watchdog, whatever the count says
 	if noRAM {
 		lastErr = noRAMText
 	}
-	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
-		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
-	}
 	if a := absentHelper(l.fwds, true); a != nil && !hung { // it may have ended for that: the model did not fit without the helper, say
-		lastErr = fmt.Sprintf("%v (%v): %s", a, err, tail)
+		lastErr = fmt.Sprintf("%v%s", a, l.ended)
 	} else if h := cutHelper(l.fwds); h != "" {
 		lastErr = fmt.Sprintf("the connection to %s, "+helperLost+", and llama-server stops then (%v)", h, err)
 	}
@@ -1416,7 +1415,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			l.mu.Unlock()
 			return errSuperseded
 		}
-		srv, tail, port, lastErr := l.srv, l.logTail, l.port, l.lastErr
+		srv, tail, port, lastErr, ended := l.srv, l.logTail, l.port, l.lastErr, l.ended
 		if srv != ownOf {
 			own, ownOf, work = ownCheck{}, srv, loadWatch{}
 		}
@@ -1436,11 +1435,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			if strings.Contains(lastErr, helperLost) || strings.Contains(lastErr, helperAbsent) { // says more than the server's last lines
 				return errors.New(lastErr)
 			}
-			msg := serverStoppedLoading
-			if tail != nil {
-				msg += ": " + lastLines(tail.String(), 4)
-			}
-			return errors.New(msg)
+			return errors.New(serverStoppedLoading + ended)
 		}
 		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
 		if err == nil {

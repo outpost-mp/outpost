@@ -220,9 +220,9 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 			return fmt.Errorf("%w chosen for the RPC server (%s)", errPortTaken, lastLines(tail.String(), 3))
 		}
 		if gone {
-			return fmt.Errorf("RPC server stopped while starting (%v): %s", srv.err, lastLines(tail.String(), 3))
+			return fmt.Errorf("RPC server stopped while starting%s", exitText(srv.err, tail.String(), 3))
 		}
-		return fmt.Errorf("RPC server did not start: %s", lastLines(tail.String(), 3))
+		return fmt.Errorf("RPC server did not start in time%s", lastSaid(tail.String(), 3))
 	}
 	// No LAN port: the RPC server stays on loopback and serveStream (below) is its only way in.
 	endpoint := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -249,7 +249,7 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 	log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
 	go func() {
 		<-srv.exited
-		err := srv.err
+		ended := exitText(srv.err, tail.String(), 3)
 		r.mu.Lock()
 		mine := r.gen == gen
 		if mine {
@@ -260,8 +260,8 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 		if !mine {
 			return
 		}
-		log.Printf("RPC server exited (%v): %s", err, lastLines(tail.String(), 3))
-		r.n.noteCrash(fmt.Sprintf("memory lending: the RPC server exited (%v): %s", err, lastLines(tail.String(), 3)))
+		log.Printf("RPC server exited%s", ended)
+		r.n.noteCrash("memory lending: the RPC server exited" + ended)
 		if restarts := crashesBefore(restarts, time.Since(up)); restarts < 5 {
 			time.Sleep(time.Duration(2+3*restarts) * time.Second)
 			// stop() during the wait (the pool ended, or another start took
