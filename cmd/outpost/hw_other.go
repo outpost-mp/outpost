@@ -7,5 +7,6 @@ type winStats struct{}
 
 func windowsCPU(*CPUInfo)                       {}
 func windowsGPUs() []GPUInfo                    { return []GPUInfo{} }
+func gpuReadTrouble() string                    { return "" }
 func windowsIntegratedGPUs() []GPUInfo          { return []GPUInfo{} }
 func (s *statSampler) sampleWindows(*Heartbeat) {}

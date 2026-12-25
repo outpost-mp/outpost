@@ -18,6 +18,7 @@ type nodeLive struct {
 	poolBack   time.Time // its pool failed on a newer llama.cpp build and on the one before: when (pool_newbuild.go)
 	peerBad    time.Time // skipped as a source of model files until then: it served data that failed its hash
 	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
+	gpuTry     time.Time // when its model was last loaded again to use its graphics card (gpu_unused.go)
 	decideRan  time.Time // its last answer from the decision model (decide.go)
 
 	update   *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)
@@ -31,6 +32,7 @@ type nodeLive struct {
 
 	conn       *nodeConn  // its connection; nil while it is offline
 	hb         *Heartbeat // its last heartbeat; nil until one came in this run of the controller
+	gpuTries   int        // how often that was tried in a row
 	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
 	placing    *placing   // an automatic load under way on it (chat_switch.go)

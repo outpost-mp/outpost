@@ -125,6 +125,7 @@ type Node struct {
 	relocking   atomic.Bool   // a relockLoaded is waiting for a quiet moment
 	roomMu      sync.Mutex    // one room check (and its cleanup) at a time (reserveRoom)
 
+	gpus    gpuMemory                 // the graphics cards it had last, and the look for them while there are none (node_gpulook.go)
 	gpuStop atomic.Pointer[time.Time] // when a model server last ended (node_freevram.go)
 }
 
@@ -332,6 +333,7 @@ func runNode(args []string) error {
 	go n.unsavedLoop() // unsaved.go
 	go sweepTemps(*data, "work", "agent", "mcp", "engines")
 	go n.pauseTimer()
+	n.gpus.start(n)
 	go n.autoload()
 	go n.verifyModelsBackground()
 	go n.llama.idleLoop(context.Background())
@@ -1050,7 +1052,7 @@ func (n *Node) hello() Hello {
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 		NetLock: netLockState(), MCPRun: n.mcpState(),
-		gpuDirs: hw.gpuDirs,
+		gpuDirs: hw.gpuDirs, MissingGPUs: n.gpus.said(n, hw.GPUs),
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()
@@ -1127,6 +1129,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.Workspaces = wsCount
 	chat := n.llama.look()
 	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
+	hb.LoadedWithoutGPU = chat.model != "" && chat.blind && n.gpus.have()
 	hb.IdleUnloaded = chat.state == llamaCold // still this node's model, available, but cold
 	hb.InferenceRdy = chat.state == llamaReady || hb.IdleUnloaded
 	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield

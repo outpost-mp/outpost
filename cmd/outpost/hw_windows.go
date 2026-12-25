@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"outpost/internal/platform"
@@ -98,10 +99,15 @@ type winGPU struct {
 }
 
 var (
-	gpuOnce       sync.Once
+	gpuMu         sync.Mutex // guards the four below
+	gpuRead       time.Time  // the last look
 	gpuList       []winGPU
 	gpuIntegrated []winGPU // Intel iGPUs and AMD APUs, listed apart from gpuList
+	gpuTrouble    string   // why that look found no card
 )
+
+// winGPUAgain is how soon a list without a card is read again.
+const winGPUAgain = 2 * time.Second
 
 // IID_IDXGIFactory1 {770aae78-f26f-4dba-a829-253c83d1b387}
 var iidDXGIFactory1 = syscall.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
@@ -130,63 +136,116 @@ func comCall(obj uintptr, i int, args ...uintptr) uintptr {
 	return r
 }
 
+// windowsGPUList is the graphics cards with memory of their own. A list with a card in it is kept for as long as the
+// program runs; an empty one is read again, at most every winGPUAgain. One read at the start that came back empty used
+// to be kept too: the node had no graphics card until it was restarted.
 func windowsGPUList() []winGPU {
-	gpuOnce.Do(func() {
-		defer func() { recover() }()
-		if procCreateDXGIFactory1.Find() != nil {
-			return
-		}
-		var factory uintptr
-		if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); hr != 0 || factory == 0 {
-			return
-		}
-		defer comCall(factory, 2) // Release
-		seen := map[string]bool{}
-		for i := 0; i < 16; i++ {
-			var adapter uintptr
-			// IDXGIFactory1::EnumAdapters1 is vtable slot 12.
-			if hr := comCall(factory, 12, uintptr(i), uintptr(unsafe.Pointer(&adapter))); hr != 0 || adapter == 0 {
-				break // DXGI_ERROR_NOT_FOUND: no more adapters
-			}
-			var d dxgiAdapterDesc1
-			hr := comCall(adapter, 10, uintptr(unsafe.Pointer(&d))) // IDXGIAdapter1::GetDesc1
-			comCall(adapter, 2)
-			if hr != 0 || d.Flags&2 != 0 { // DXGI_ADAPTER_FLAG_SOFTWARE (Basic Render Driver)
-				continue
-			}
-			g := winGPU{GPUInfo: GPUInfo{Name: strings.TrimSpace(syscall.UTF16ToString(d.Description[:])), VRAMBytes: uint64(d.DedicatedVideoMemory)},
-				luid: fmt.Sprintf("0x%08X_0x%08X", uint32(d.LuidHigh), d.LuidLow)}
-			switch d.VendorID {
-			case 0x1002:
-				g.Vendor, g.Backend = "amd", "vulkan"
-			case 0x10de:
-				g.Vendor, g.Backend = "nvidia", "cuda"
-			case 0x8086:
-				g.Vendor, g.Backend = "intel", "vulkan"
-			default:
-				continue
-			}
-			if seen[g.luid] {
-				continue // a duplicate entry
-			}
-			if g.VRAMBytes < 1<<30 {
-				if g.Vendor != "nvidia" { // Intel iGPU or AMD APU: kept apart, never counted as VRAM
-					g.Integrated = true
-					seen[g.luid] = true
-					gpuIntegrated = append(gpuIntegrated, g)
-				}
-				continue
-			}
-			seen[g.luid] = true
-			gpuList = append(gpuList, g)
-		}
-	})
+	gpuMu.Lock()
+	defer gpuMu.Unlock()
+	if len(gpuList) > 0 || !gpuRead.IsZero() && time.Since(gpuRead) < winGPUAgain {
+		return gpuList
+	}
+	gpuRead = time.Now()
+	list, integrated, trouble := readDXGI()
+	gpuList, gpuTrouble = list, trouble
+	if len(integrated) > 0 || trouble == "" { // a read that failed says nothing about the graphics in the CPU
+		gpuIntegrated = integrated
+	}
 	return gpuList
+}
+
+// windowsGPUsRead is the list as it was read last, for the readings of every heartbeat: they do not look again.
+func windowsGPUsRead() []winGPU {
+	gpuMu.Lock()
+	defer gpuMu.Unlock()
+	return gpuList
+}
+
+// gpuReadTrouble says why the last look at the graphics cards failed, or what it saw instead of one.
+func gpuReadTrouble() string {
+	gpuMu.Lock()
+	defer gpuMu.Unlock()
+	return gpuTrouble
+}
+
+// readDXGI asks Windows for its graphics cards. trouble is set when that failed or gave no card to use.
+func readDXGI() (list, integrated []winGPU, trouble string) {
+	defer func() {
+		if p := recover(); p != nil {
+			trouble = fmt.Sprintf("reading them failed: %v", p)
+		}
+	}()
+	if err := procCreateDXGIFactory1.Find(); err != nil {
+		return nil, nil, err.Error()
+	}
+	var factory uintptr
+	if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); hr != 0 || factory == 0 {
+		return nil, nil, fmt.Sprintf("CreateDXGIFactory1 failed (0x%08X)", uint32(hr))
+	}
+	defer comCall(factory, 2) // Release
+	seen := map[string]bool{}
+	var other []string // what was passed over
+	for i := 0; i < 16; i++ {
+		var adapter uintptr
+		// IDXGIFactory1::EnumAdapters1 is vtable slot 12.
+		if hr := comCall(factory, 12, uintptr(i), uintptr(unsafe.Pointer(&adapter))); hr != 0 || adapter == 0 {
+			if uint32(hr) != 0x887A0002 { // DXGI_ERROR_NOT_FOUND: no more adapters
+				other = append(other, fmt.Sprintf("EnumAdapters1 failed (0x%08X)", uint32(hr)))
+			}
+			break
+		}
+		var d dxgiAdapterDesc1
+		hr := comCall(adapter, 10, uintptr(unsafe.Pointer(&d))) // IDXGIAdapter1::GetDesc1
+		comCall(adapter, 2)
+		if hr != 0 {
+			other = append(other, fmt.Sprintf("GetDesc1 failed (0x%08X)", uint32(hr)))
+			continue
+		}
+		name := strings.TrimSpace(syscall.UTF16ToString(d.Description[:]))
+		other = append(other, fmt.Sprintf("%s (%d MB)", name, d.DedicatedVideoMemory>>20))
+		if d.Flags&2 != 0 { // DXGI_ADAPTER_FLAG_SOFTWARE (Basic Render Driver)
+			continue
+		}
+		g := winGPU{GPUInfo: GPUInfo{Name: name, VRAMBytes: uint64(d.DedicatedVideoMemory)},
+			luid: fmt.Sprintf("0x%08X_0x%08X", uint32(d.LuidHigh), d.LuidLow)}
+		switch d.VendorID {
+		case 0x1002:
+			g.Vendor, g.Backend = "amd", "vulkan"
+		case 0x10de:
+			g.Vendor, g.Backend = "nvidia", "cuda"
+		case 0x8086:
+			g.Vendor, g.Backend = "intel", "vulkan"
+		default:
+			continue
+		}
+		if seen[g.luid] {
+			continue // a duplicate entry
+		}
+		if g.VRAMBytes < 1<<30 {
+			if g.Vendor != "nvidia" { // Intel iGPU or AMD APU: kept apart, never counted as VRAM
+				g.Integrated = true
+				seen[g.luid] = true
+				integrated = append(integrated, g)
+			}
+			continue
+		}
+		seen[g.luid] = true
+		list = append(list, g)
+	}
+	if len(list) == 0 {
+		trouble = "Windows listed no display adapter"
+		if len(other) > 0 {
+			trouble = "Windows listed only: " + strings.Join(other, ", ")
+		}
+	}
+	return list, integrated, trouble
 }
 
 // windowsIntegratedGPUs lists Intel iGPUs and AMD APUs (under 1 GB of dedicated memory).
 func windowsIntegratedGPUs() []GPUInfo {
 	windowsGPUList()
+	gpuMu.Lock()
+	defer gpuMu.Unlock()
 	out := []GPUInfo{}
 	for _, g := range gpuIntegrated {
 		out = append(out, g.GPUInfo)
@@ -234,7 +293,7 @@ func (s *statSampler) sampleWindows(hb *Heartbeat) {
 			hb.SwapUsedBytes = commit - hb.RAMUsedBytes
 		}
 	}
-	gpus := windowsGPUList()
+	gpus := windowsGPUsRead()
 	if len(gpus) == 0 {
 		return
 	}

@@ -184,6 +184,7 @@ type Hello struct {
 	SpecChecks        []SpecCheck  `json:"spec_checks,omitempty"`     // verdicts on MTP / n-gram drafting per model (node_speccheck.go)
 	NvidiaDriver      string       `json:"nvidia_driver,omitempty"`   // installed NVIDIA driver version (Windows), decides whether the CUDA build is tried
 	IntegratedGPUs    []GPUInfo    `json:"integrated_gpus,omitempty"` // Intel iGPUs and AMD APUs, also listed next to a discrete GPU (then unused); kept apart from GPUs so they never count as VRAM
+	MissingGPUs       []GPUInfo    `json:"missing_gpus,omitempty"`    // the cards this node had when it last saw any, while it finds none (node_gpulook.go)
 	MissingDrivers    []GPUInfo    `json:"missing_drivers,omitempty"` // Linux: GPUs (discrete or integrated) with no Vulkan driver installed, so they sit unused
 	GPUTrials         []GPUTrial   `json:"gpu_trials,omitempty"`      // Vulkan and CUDA timings on these GPUs (cuda.go)
 	CUDABlocked       bool         `json:"-"`                         // controller only: a CUDA install failed here lately
@@ -329,6 +330,7 @@ type Heartbeat struct {
 	Battery           *LaptopInfo `json:"battery,omitempty"`             // only from laptops
 	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
+	LoadedWithoutGPU  bool        `json:"loaded_without_gpu,omitempty"`  // LoadedModel was loaded while no graphics card was found, and there is one now (node_gpulook.go)
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
 	OOMKills          uint64      `json:"oom_kills,omitempty"`           // programs the system killed for lack of memory since the machine started (Linux)
 	ServerCrashes     int         `json:"server_crashes,omitempty"`      // model servers that died on their own since this program started

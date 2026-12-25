@@ -42,6 +42,7 @@ const (
 // nodeLockKind names the kind of every lock the Node reaches through its fields, as "Type.field".
 var nodeLockKind = map[string]string{
 	"Node.mu":            lockState,
+	"gpuMemory.mu":       lockState,
 	"Node.fpMu":          lockState, // who this node is (cfg, otherCfg)
 	"Node.specMu":        lockState, // speccheck.json and specHelp
 	"Node.moeMu":         lockState, // moecheck.json and moeHelp
@@ -335,7 +336,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
 			"fpMu":     "cfg otherCfg",
@@ -359,7 +360,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gStart:    "n pause",
 			gOwn:      "rechecking",
 			"yieldMu": "yield",
-			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
+			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted blind " +
 				"key fwds idleAfter lastUsed cold kv locked loading checking testing collapses collapsing reloadedAt nonsense again againErr portTries telling",
 		}),
 	},

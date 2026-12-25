@@ -47,6 +47,7 @@ type llamaView struct {
 	state   llamaState
 	model   string // the model that runs, or is to be loaded again (llamaCold); "" for the other states
 	pooled  bool   // it runs, pooled
+	blind   bool   // that model was loaded while no graphics card was found
 	busy    int
 	lastErr string
 }
@@ -56,7 +57,7 @@ type llamaView struct {
 func (l *llamaMgr) look() llamaView {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	v := llamaView{state: l.stateLocked(), busy: l.busy, lastErr: l.lastErr}
+	v := llamaView{state: l.stateLocked(), blind: l.blind, busy: l.busy, lastErr: l.lastErr}
 	switch {
 	case v.state.running():
 		v.model, v.pooled = l.model, l.opts.pooled()

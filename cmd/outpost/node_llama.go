@@ -283,6 +283,7 @@ type llamaMgr struct {
 	logTail *tailBuf
 	gen     int           // bumps on every start/stop so stale watchers exit
 	oomAt   uint64        // oomKills when this process started
+	blind   bool          // the model was loaded while no graphics card was found (node_gpulook.go)
 	noRoom  bool          // it ran out of memory, and so did the try to start it again: nothing more is tried
 	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
 	seq     int           // the newest ticket of a request for this manager (begin; node_gpu.go)
@@ -581,6 +582,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}
+	blind := len(detectHardware().GPUs) == 0
 	l.at("load:checked")
 	var ok bool                              // is this still the newest request?
 	epoch, err := l.n.takeGPU(gpuChat, want) // only now: a load that failed a check above has not touched what runs
@@ -594,7 +596,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	l.mu.Lock()
 	if l.epoch == epoch {
-		l.asked = asked
+		l.asked, l.blind = asked, blind
 	}
 	l.mu.Unlock()
 	l.touch()

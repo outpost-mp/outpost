@@ -206,6 +206,9 @@ func sdVariant(h *Hello) (variant, note string) {
 			hasGPU = true
 		}
 	}
+	if v := buildForMissingGPU(h, h.SDRuntime); v != "" {
+		return v, ""
+	}
 	switch h.OS {
 	case "linux":
 		if h.Arch != "amd64" {

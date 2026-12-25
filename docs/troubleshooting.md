@@ -301,6 +301,12 @@ node. Load a smaller model, or this one with a smaller context; what fits on whi
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
 24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.
 
+**The model runs on the processor although the node has a graphics card.** A node that misses its card, for example right
+after an update, looks for it again by itself, and Outpost loads the model again on the card once nothing uses the node.
+The node's History says "Graphics card not found" and "Graphics card found again", and on Windows the node's log says what
+Windows listed instead. If the card stays missing for more than a few minutes, check its driver and restart the machine.
+A model loaded with 0 GPU layers stays on the processor, as asked.
+
 **The model loads but is very slow.** It does not fit in GPU memory, or the node has no GPU. Use **Pick best** on
 the node, which only suggests models expected to reach your target speed (8 tokens a second by default), or see
 [Models](models.md) for context size and the other ways to make a model fit.
