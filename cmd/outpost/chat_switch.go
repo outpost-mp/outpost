@@ -106,6 +106,16 @@ func (c *Controller) modelMayServeLocked(need, name string) bool {
 	return c.modelSuitsLocked(need, name)
 }
 
+// servesNeedLocked says whether a loaded model answers a need: it suits it, or it is one of the role's fallbacks.
+// c.mu must be held.
+func (c *Controller) servesNeedLocked(cfg RoleCfg, need, loaded string) bool {
+	if loaded == "" {
+		return false
+	}
+	fallback, _ := c.roleServesLocked(cfg, need, loaded)
+	return fallback || c.modelSuitsLocked(need, loaded)
+}
+
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
@@ -527,10 +537,7 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
-		ok := hb != nil && hb.LoadedModel != "" && c.modelSuitsLocked(need, hb.LoadedModel)
-		if hb != nil && !ok {
-			ok, _ = c.roleServesLocked(cfg, need, hb.LoadedModel) // one of the role's fallbacks is loaded
-		}
+		ok := hb != nil && c.servesNeedLocked(cfg, need, hb.LoadedModel)
 		c.mu.Unlock()
 		if ok {
 			return need, "", nil // a suitable model is loaded: nothing to do

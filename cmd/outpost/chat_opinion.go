@@ -132,7 +132,10 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 		fail(409, "there is no text in this answer to judge")
 		return
 	}
-	hist := chatHistoryDocs(ch.Messages[:i+1], nil, ch.docText)
+	msgs := slices.Clone(ch.Messages[:i+1])
+	// An answer with an error may have text all the same (a task it asked for did not start): that is what is judged.
+	msgs[i].Text, msgs[i].Error = firstNonEmpty(m.Text, m.Partial), ""
+	hist := chatHistoryDocs(msgs, nil, ch.docText)
 	ctx, cancel := context.WithTimeout(forItem(asUser(context.Background(), ch.Owner), ch.ID), lineLongest(opinionWait)+adviceLimit)
 	if ch.opinions == nil {
 		ch.opinions = map[string]context.CancelFunc{}

@@ -140,6 +140,7 @@ func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
 		ct.ssh = true
 	}
 	ct.asked = true
+	ct.flag = outsideFrom(r.Context()) // what this command reads marks its result (not the history's mark)
 	out, _ := ct.exec(r.Context(), cmd.Tool, args)
 	return searchClip(out, 6000)
 }
@@ -197,13 +198,15 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
 		res := "The command failed; see the controller log."
+		outside := &outsideFlag{}
+		ctx = context.WithValue(ctx, outsideKey{}, outside)
 		// Deferred, so a command that ends early still leaves the chat free. What /ssh printed came from another
-		// machine: it stays in the history, so the mark stays with it.
+		// machine, and a task's text may come from the web: it stays in the history, so the mark stays with it.
 		defer func() {
 			if p := recover(); p != nil { // running after a fault (crash.go)
 				defer crashAfterCleanup("the command /"+name, p)()
 			}
-			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: name == "ssh"})
+			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: name == "ssh" || outside.get()})
 		}()
 		res = c.runCommand(r.WithContext(ctx), ch, text)
 		return true

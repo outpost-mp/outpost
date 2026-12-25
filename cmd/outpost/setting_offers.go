@@ -550,6 +550,7 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 
 // chatOfferDone takes the card off the message, remembers a Not now, and after
 // an apply regenerates that answer when it is the latest and the chat is idle.
+// Not an answer that started a task or wrote to a thread: it would do so again.
 func (c *Controller) chatOfferDone(ch *Chat, msgID, key string, applied bool) bool {
 	ch.mu.Lock()
 	i := ch.msgIndex(msgID)
@@ -559,7 +560,7 @@ func (c *Controller) chatOfferDone(ch *Chat, msgID, key string, applied bool) bo
 	if !applied && !slices.Contains(ch.OffersDeclined, key) {
 		ch.OffersDeclined = append(ch.OffersDeclined, key)
 	}
-	if applied && i >= 1 && i == len(ch.Messages)-1 && ch.Busy == "" && ch.Messages[i].Role == "assistant" && len(ch.Messages[i].Tasks) == 0 {
+	if applied && i >= 1 && i == len(ch.Messages)-1 && ch.Busy == "" && ch.Messages[i].Role == "assistant" && len(ch.Messages[i].Tasks)+len(ch.Messages[i].Threads) == 0 {
 		all := ch.cutTail(i)
 		c.beginAnswerLocked(ch, all, len(all)) // unlocks ch.mu
 		return true

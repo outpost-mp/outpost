@@ -391,7 +391,7 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 			if name == ".keep" {
 				continue
 			}
-			if f.Blob || f.InlineB64 == "" {
+			if f.Blob || f.InlineB64 == "" && f.Bytes > 0 { // an empty file comes back inline, with nothing in it
 				blobs = true
 				skipped = append(skipped, name+" (too big to return)")
 				continue

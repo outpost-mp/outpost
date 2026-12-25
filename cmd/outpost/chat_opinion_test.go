@@ -263,3 +263,26 @@ func TestSecondOpinionOfAPaidAnswersOwnModel(t *testing.T) {
 		}
 	}
 }
+
+// An answer can have text and an error: the task it asked for did not start. The advisor judges the text.
+func TestSecondOpinionOnAnAnswerWithAnError(t *testing.T) {
+	c, ch, do, _, big, mu := opinionRig(t)
+	c.settings.Advisor = "model:big-one"
+	ch.mu.Lock()
+	ch.Messages[1].Error = "could not start a task: no node"
+	id := ch.Messages[1].ID
+	ch.mu.Unlock()
+	if code, body := do("opinion", `{"msg_id":"`+id+`"}`); code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	waitOpinion(t, ch, 1)
+	mu.Lock()
+	defer mu.Unlock()
+	msgs := (*big)[0].Messages
+	if q := msgs[len(msgs)-1].Content; !strings.Contains(q, "User:\nhow many?") || !strings.Contains(q, "The answer to judge:\necho: how many?") {
+		t.Errorf("the advisor was asked: %q", q)
+	}
+	if ch.msgCopy(1).Error == "" {
+		t.Error("the saved answer lost its error")
+	}
+}

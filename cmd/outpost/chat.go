@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"outpost/internal/store"
 )
@@ -260,7 +261,7 @@ func (c *Controller) loadChats() {
 			log.Printf("chat %s could not be read and is left out: %v", e.Name(), explainErr(err))
 			continue
 		}
-		if n := len(ch.Messages); ch.Busy != "" && n > 0 && ch.Messages[n-1].Role == "user" {
+		if n := len(ch.Messages); ch.Busy != "" && n > 0 && (ch.Messages[n-1].Role == "user" || len(ch.PendingAlts) > 0) {
 			// Saved while an answer was on its way and never finished: say so,
 			// so the message does not sit there unanswered without a word.
 			// The versions of an answer that was being written again go on the note,
@@ -268,7 +269,7 @@ func (c *Controller) loadChats() {
 			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 		}
 		ch.PendingAlts, ch.PendingVer = nil, 0
-		stopCutOffResearch(ch.Messages)
+		stopCutOffResearch(ch.Messages, "stopped: the controller restarted while this research was running")
 		opinionCutOff(ch.Messages)
 		ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
@@ -280,21 +281,24 @@ const chatRestartNote = "The controller restarted while this was being answered.
 
 // stopCutOffResearch marks research answers that were still working when the controller ended as
 // stopped: nothing runs them after a restart, and a card saved as "writing" would show as live for
-// ever, with a Stop button that stops nothing. Not saved here: the next save of the chat keeps it.
-func stopCutOffResearch(msgs []ChatMsg) {
+// ever, with a Stop button that stops nothing. The same goes for the copy in a branch. why is the error shown. Not
+// saved here: the next save of the chat keeps it.
+func stopCutOffResearch(msgs []ChatMsg, why string) {
 	for i := range msgs {
-		r := msgs[i].Research
-		if r == nil || r.Stage == "done" || r.Stage == "failed" || r.Stage == "stopped" {
+		if r := msgs[i].Research; r == nil || r.Stage == "done" || r.Stage == "failed" || r.Stage == "stopped" {
 			continue
 		}
+		r := *msgs[i].Research // a copy: a branch's message shares it with the chat where the research goes on
+		r.Lanes = slices.Clone(r.Lanes)
 		r.Stage = "stopped"
+		msgs[i].Research = &r
 		for j := range r.Lanes {
 			if l := &r.Lanes[j]; l.Status == "waiting" || l.Status == "working" {
 				l.Status = "stopped"
 			}
 		}
 		if msgs[i].Error == "" {
-			msgs[i].Error = "stopped: the controller restarted while this research was running"
+			msgs[i].Error = why
 		}
 	}
 }
@@ -459,7 +463,7 @@ func (req *chatReq) check() error {
 	if req.Text == "" && len(req.Images) == 0 && len(req.Docs) == 0 {
 		return errors.New("type a message first")
 	}
-	if len(req.Text) > maxChatMsgChars {
+	if utf8.RuneCountInString(req.Text) > maxChatMsgChars {
 		return fmt.Errorf("messages are limited to %d characters", maxChatMsgChars)
 	}
 	return nil
@@ -766,9 +770,6 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		for _, m := range ch.Messages {
 			askMem = askMem && m.Suggest == ""
 		}
-	}
-	if askMem {
-		ch.MemTries++
 	}
 	ch.PendingAlts, ch.PendingVer = alts, ver
 	ch.saveLocked()
@@ -1097,7 +1098,8 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 		abort.Need = need
 		return *abort
 	}
-	msg := c.answerChatNode(ctx, chatID, pref, hist, askMem, run, started)
+	// The choice of the node has to know the need as well: a suitable model may be loaded, even for this very message.
+	msg := c.answerChatNode(context.WithValue(ctx, chatNeedKey{}, need), chatID, pref, hist, askMem, run, started)
 	msg.Need, msg.Note = need, joinNotes(note, msg.Note)
 	return msg
 }
@@ -1141,7 +1143,7 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 				// No other node could answer either: say what happened to the
 				// first one, not only why the next try failed, and claim no answer
 				// "on another node" that never came.
-				msg.Error = droppedOutError(firstErr, msg.Error, len(skip) > 0)
+				msg.Error = droppedOutError(firstErr, msg.Error, len(skip) > 0 && msg.Node != "")
 				return msg
 			}
 			if msg.Error != "" { // stopped: nothing was answered, so nothing was answered again
@@ -1229,8 +1231,8 @@ var errNoOtherNode = errors.New("no other node is ready to take over: load the m
 
 // droppedOutError is the error of an answer whose node dropped out and whose
 // retry failed too: first is why the first node stopped, retry why the next try failed.
-// otherTried says whether the retry went to another node (false after a
-// planned restart, when it waited for the same one).
+// otherTried says whether the retry ran on another node (false when it got none,
+// and after a planned restart, when it waited for the same one).
 func droppedOutError(first, retry string, otherTried bool) string {
 	first = strings.TrimRight(withoutErrCode(first), ". ")
 	retry = withoutErrCode(retry)
@@ -1442,16 +1444,16 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if askMem && (outsideFrom(ctx).get() || pj.tainted() || (ct != nil && ct.isTainted()) || chatOutside(c.getChat(chatID))) {
 		// The memory question is asked on the prompt of this answer (memoryOnChat), and that prompt holds outside
 		// text: a page, a connector's reply or another machine's output could word the "fact" itself, and a
-		// remembered fact is in every later chat. No suggestion from such an answer, and it does not use up
-		// one of the chat's tries (as stopAskLocked).
+		// remembered fact is in every later chat. No suggestion from such an answer.
 		askMem = false
-		if ch := c.getChat(chatID); ch != nil {
-			ch.mu.Lock()
-			ch.MemTries = max(ch.MemTries-1, 0)
-			ch.mu.Unlock()
-		}
 	}
 	if askMem && out.FinishReason != repeatFinish {
+		// Counted here, where it is asked: an answer that failed, was stopped or was not a node's uses up no try.
+		if ch := c.getChat(chatID); ch != nil {
+			ch.mu.Lock()
+			ch.MemTries++
+			ch.mu.Unlock()
+		}
 		// Only what the person typed goes in the list of "the owner's messages": not an attached document, a page
 		// from a link or a quoted answer, which the content also holds, and not a message Outpost wrote for them.
 		// (When the question rides on the answer's prompt, memoryOnChat, the model still sees the conversation,

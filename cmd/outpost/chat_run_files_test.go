@@ -354,3 +354,14 @@ func TestDocLostIsQuick(t *testing.T) {
 		t.Log(d)
 	}
 }
+
+func TestAnEmptyFileIsReturned(t *testing.T) {
+	c := chatController(t)
+	r := &codeRunner{c: c, ch: &Chat{ID: "c1", dir: t.TempDir()}}
+	r.stub = func(string, string) (*ExecOutput, map[string][]byte, error) {
+		return &ExecOutput{}, map[string][]byte{"__init__.py": {}}, nil
+	}
+	if out := r.run(t.Context(), `{"language":"python","code":"x"}`); strings.Contains(out, "Not returned") || !strings.Contains(out, "out/__init__.py") {
+		t.Errorf("%s", out)
+	}
+}

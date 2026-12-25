@@ -604,15 +604,22 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 					return nil
 				}
 			} else if round >= maxRounds {
+				failed := "OpenSCAD still fails after " + strconv.Itoa(round) + " rounds: " + firstLine(errText, 300)
+				c.cad.mu.Lock()
+				works := rec.Version > 0 // the saved file is one that rendered
+				c.cad.mu.Unlock()
+				if works {
+					c.cadLog(rec, "Keeping the last working model.")
+					return errors.New(failed + ". The last working model was kept.")
+				}
 				_ = c.cadSaveCode(rec, code, params, keep)
-				return errors.New("OpenSCAD still fails after " + strconv.Itoa(round) + " rounds: " + firstLine(errText, 300))
+				return errors.New(failed)
 			}
 			msgs = append(msgs, ChatMessage{Role: "user", Content: cadFixPrompt(code, errText)})
 			continue
 		}
 		size, tris, _ := stlStats(stl)
 		c.cadLog(rec, "Round %d: rendered %.1f × %.1f × %.1f mm, %d triangles.", round, size[0], size[1], size[2], tris)
-		c.cadUpdate(rec, func() { rec.Overrides = keep })
 		if err := c.cadSaveResult(rec, code, stl, true); err != nil {
 			return err
 		}
@@ -708,6 +715,9 @@ func (c *Controller) cadSaveResult(rec *CadRec, code string, stl []byte, newCode
 	c.cadUpdate(rec, func() {
 		rec.Size, rec.Tris, rec.STLBytes = size, tris, int64(len(stl))
 		rec.Params = params
+		if newCode {
+			rec.Overrides = nil // a new file starts from its own values
+		}
 		rec.Version++
 	})
 	return nil

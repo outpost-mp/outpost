@@ -48,7 +48,7 @@ part instead, reading the linked page and looking up the measurements of the dev
 
 **Faster follow-ups (prompt cache).** A node keeps the processed start of the last prompt and skips it when the next
 message starts with the same text. To make that happen more often, a follow-up in an Auto chat goes back to the node
-(with the same model loaded) that answered last. If that node is busy and the chat is long (about 1,000 prompt
+(with the same model loaded) that answered last, unless the message needs a coding or vision model and that node has none (see *Auto picks a model for each message* below). If that node is busy and the chat is long (about 1,000 prompt
 tokens or more) it waits a few seconds, otherwise any free node answers. Long chats are also trimmed in steps of
 four turns instead of one message per turn, so the start of the prompt stays the same for several messages. In
 an answer's **Details** (below), *N of M prompt tokens reused* shows how much the node did not have to read again (*N prompt tokens, none reused* when nothing was reused or the
@@ -128,7 +128,8 @@ attached, **coding** when it looks like code work (code blocks, file names such 
 bug, compile, refactor), otherwise **general**. This is a few simple rules, with no extra model call, and
 the answer's **Details** end with a *chosen for coding ▾* menu: change it and the message is answered again for that need.
 If a loaded model suits the need (a model that is both coding and vision suits both), chat uses it and nothing
-changes. Otherwise, on nodes whose **Model control** is **Automatic** (the default, see [Model control](cluster.md#model-control-and-yielding-the-gpu)), chat looks for
+changes: the message goes to a node that has such a model, first to the one that answered this chat last if its model suits. When every
+node with a suitable model is busy, chat waits a few seconds for one of them, then any free node answers. If no loaded model suits, on nodes whose **Model control** is **Automatic** (the default, see [Model control](cluster.md#model-control-and-yielding-the-gpu)), chat looks for
 a node that is idle and whose model chat did not change in the last 10 minutes, and picks the cheapest way to
 get a suitable model:
 
@@ -254,7 +255,7 @@ there; under an answer, **Regenerate** asks again, **Try on…** asks again on a
 **Branch** starts a new chat with the conversation up to that point (its images and instructions come
 too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
-goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
+goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text.
 
 **The same chat in several places.** You can have a chat open in several tabs, on a phone and on a computer at once. Each place
 shows new messages, names and answers by itself, also after a laptop slept or the network was away. When two places send in the

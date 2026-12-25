@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -178,5 +179,30 @@ func TestMemRideFallsBackPerModel(t *testing.T) {
 	}
 	if !r.ok("n2", "m") || !r.ok("n1", "other") {
 		t.Fatal("the fallback is per node and model")
+	}
+}
+
+// An answer that never came asked for no fact, so it uses up none of the chat's questions.
+func TestFailedAnswersUseNoMemoryQuestion(t *testing.T) {
+	c := chatController(t)
+	c.settings.MemorySuggestOff = false
+	c.lives = hbLives(map[string]*Heartbeat{})
+	m := mux2(c)
+	var made struct{ ID string }
+	json.Unmarshal(chatDo(m, "POST", "/api/chats", `{"text":"hello"}`).Body.Bytes(), &made)
+	ch := c.getChat(made.ID)
+	waitChatIdle(t, ch, 2)
+	if ch.msgCopy(1).Error == "" || ch.MemTries != 0 {
+		t.Errorf("error %q, %d questions counted", ch.msgCopy(1).Error, ch.MemTries)
+	}
+	c.lives = hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}})
+	specs, mu := &[]InferenceSpec{}, &sync.Mutex{}
+	fakeInferNode(t, c, "n", specs, mu)
+	chatDo(m, "POST", "/api/chats/"+made.ID+"/messages", `{"text":"hello again"}`)
+	waitChatIdle(t, ch, 4)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ch.Messages[3].Error != "" || ch.MemTries != 1 {
+		t.Errorf("error %q, %d questions counted, want 1", ch.Messages[3].Error, ch.MemTries)
 	}
 }

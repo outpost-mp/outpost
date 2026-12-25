@@ -228,3 +228,123 @@ func TestNewChatCommandNeedsACommand(t *testing.T) {
 		t.Fatalf("a refused command left %d chats behind", len(c.chats))
 	}
 }
+
+// versionRig is a chat with these messages and a node that answers.
+func versionRig(t *testing.T, msgs ...ChatMsg) (*Controller, *Chat, func(what, body string) *httptest.ResponseRecorder, func() []InferenceSpec) {
+	c := chatController(t)
+	specs, mu := &[]InferenceSpec{}, &sync.Mutex{}
+	fakeInferNode(t, c, "n", specs, mu)
+	os.MkdirAll(c.chatsDir(), 0o700)
+	ch := &Chat{ID: "c1", Node: "auto", dir: c.chatsDir(), Messages: msgs}
+	c.chats["c1"] = ch
+	m := http.NewServeMux()
+	m.HandleFunc("POST /api/chats/{id}/edit", c.handleChatEdit)
+	m.HandleFunc("POST /api/chats/{id}/regenerate", c.handleChatRegenerate)
+	m.HandleFunc("POST /api/chats/{id}/version", c.handleChatVersion)
+	m.HandleFunc("POST /api/chats/{id}/branch", c.handleChatBranch)
+	return c, ch, func(what, body string) *httptest.ResponseRecorder {
+			return chatDo(m, "POST", "/api/chats/c1/"+what, body)
+		}, func() []InferenceSpec {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]InferenceSpec(nil), *specs...)
+		}
+}
+
+func branchOf(t *testing.T, c *Controller, r *httptest.ResponseRecorder) *Chat {
+	t.Helper()
+	var br struct{ ID string }
+	json.Unmarshal(r.Body.Bytes(), &br)
+	nb := c.getChat(br.ID)
+	if nb == nil {
+		t.Fatalf("no branch: %d %s", r.Code, r.Body)
+	}
+	return nb
+}
+
+func TestBranchKeepsItsRunFiles(t *testing.T) {
+	c, ch, do, _ := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "plot"}, ChatMsg{ID: "b", Role: "assistant", Text: "ok",
+		Runs: []CodeRun{{ID: "run_1", Lang: "python", Files: []RunFile{{Name: "x.csv", File: "run_1-x.csv", Bytes: 1}}}}})
+	os.MkdirAll(ch.runsDir(), 0o700)
+	os.WriteFile(filepath.Join(ch.runsDir(), "run_1-x.csv"), []byte("1"), 0o600)
+	nb := branchOf(t, c, do("branch", `{"msg_id":"b"}`))
+	if _, ok := c.clearChatRuns(ch); !ok {
+		t.Fatal("not cleared")
+	}
+	if f := nb.msgCopy(1).Runs[0].Files; len(f) != 1 {
+		t.Errorf("clearing the first chat took the file from the branch: %+v", f)
+	}
+	if f := ch.msgCopy(1).Runs[0].Files; len(f) != 0 {
+		t.Errorf("not cleared in the first chat: %+v", f)
+	}
+}
+
+func TestBranchDoesNotShowResearchThatRunsElsewhere(t *testing.T) {
+	c, ch, do, _ := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "q"},
+		ChatMsg{ID: "r", Role: "assistant", Research: &ResearchRun{Stage: "lanes", Lanes: []ResearchLane{{Q: "x", Status: "working"}}}})
+	ch.Busy, ch.projRes = "answering", true
+	m := branchOf(t, c, do("branch", `{"msg_id":"r"}`)).msgCopy(1)
+	if m.Research.Stage != "stopped" || m.Research.Lanes[0].Status != "stopped" || !strings.Contains(m.Error, "branched") {
+		t.Errorf("the branch: %+v %q", m.Research, m.Error)
+	}
+	if r := ch.msgCopy(1); r.Research.Stage != "lanes" || r.Research.Lanes[0].Status != "working" || r.Error != "" {
+		t.Errorf("the chat where it runs: %+v %q", r.Research, r.Error)
+	}
+}
+
+func TestEditKeepsTheSkillAndTheOutsideMark(t *testing.T) {
+	_, ch, do, _ := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "typo", Skill: "sk1", SkillName: "review", Outside: true}, ChatMsg{ID: "b", Role: "assistant", Text: "ok"})
+	if r := do("edit", `{"msg_id":"a","text":"fixed"}`); r.Code != 200 {
+		t.Fatalf("%d %s", r.Code, r.Body)
+	}
+	waitChatIdle(t, ch, 2)
+	if m := ch.msgCopy(0); m.Text != "fixed" || m.Skill != "sk1" || m.SkillName != "review" || !m.Outside {
+		t.Errorf("after the edit: %+v", m)
+	}
+}
+
+// A research report follows the answer that started it: there is no question for a model to answer again.
+func TestRegenerateNeedsAQuestion(t *testing.T) {
+	_, ch, do, specs := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "compare X and Y"}, ChatMsg{ID: "b", Role: "assistant", Text: "Starting research."},
+		ChatMsg{ID: "r", Role: "assistant", Text: "the report", Question: "compare X and Y", Research: &ResearchRun{Stage: "done"}})
+	if r := do("regenerate", `{"msg_id":"r"}`); r.Code != 409 || !strings.Contains(r.Body.String(), "in a new message") {
+		t.Errorf("%d %s", r.Code, r.Body)
+	}
+	if waitChatIdle(t, ch, 3); ch.msgCopy(2).Text != "the report" || len(specs()) != 0 {
+		t.Errorf("changed: %+v", ch.msgCopy(2))
+	}
+	if r := do("regenerate", `{"msg_id":"b"}`); r.Code != 200 {
+		t.Errorf("the answer before it: %d %s", r.Code, r.Body)
+	}
+	waitChatIdle(t, ch, 2)
+}
+
+func TestSwitchingAtTheVersionLimitDropsNone(t *testing.T) {
+	var alts []ChatAlt
+	for i := range maxChatVersions - 1 {
+		alts = append(alts, ChatAlt{Msgs: []ChatMsg{{ID: newID("m"), Role: "assistant", Text: "v" + strings.Repeat("'", i)}}})
+	}
+	_, ch, do, _ := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "q"}, ChatMsg{ID: "b", Role: "assistant", Text: "newest", Alts: alts, Ver: len(alts)})
+	do("version", `{"msg_id":"b","ver":0}`)
+	if m := ch.msgCopy(1); m.Text != "v" || len(m.Alts) != maxChatVersions-1 {
+		t.Errorf("asked for the first version, got %q; %d of %d versions left", m.Text, len(m.Alts)+1, maxChatVersions)
+	}
+}
+
+func TestMessageLimitCountsCharacters(t *testing.T) {
+	_, ch, do, _ := versionRig(t, ChatMsg{ID: "a", Role: "user", Text: "q"})
+	long := strings.Repeat("中", maxChatMsgChars)
+	if err := (&chatReq{Text: long}).check(); err != nil {
+		t.Error(err)
+	}
+	if err := (&chatReq{Text: long + "中"}).check(); err == nil {
+		t.Error("one too many was taken")
+	}
+	if r := do("edit", `{"msg_id":"a","text":"`+long+`中"}`); r.Code != 400 {
+		t.Errorf("one too many in an edit: %d", r.Code)
+	}
+	if r := do("edit", `{"msg_id":"a","text":"`+long+`"}`); r.Code != 200 {
+		t.Errorf("an edit: %d %s", r.Code, r.Body)
+	}
+	waitChatIdle(t, ch, 2)
+}
