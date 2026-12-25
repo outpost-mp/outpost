@@ -6,6 +6,7 @@ package main
 // Changes shows it and Undo puts the files back.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -111,7 +112,7 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 		if err != nil {
 			return fmt.Errorf("renaming %s: %w", r.From, err)
 		}
-		if _, err := os.Stat(to); err == nil {
+		if _, err := os.Stat(to); err == nil && !t.halfRenamed(r.To, to, b) {
 			return fmt.Errorf("cannot rename %s to %s: %s already exists", r.From, r.To, r.To)
 		}
 		if err := t.writeFile(r.To, string(b)); err != nil {
@@ -154,6 +155,19 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 	t.saveLocked()
 	t.mu.Unlock()
 	return nil
+}
+
+// halfRenamed says whether the file at a rename's new path (p on disk) is this rename's own, cut off before the old
+// file was removed: this round added it, and it still has exactly what the old one has.
+func (t *Task) halfRenamed(rel, p string, old []byte) bool {
+	t.mu.Lock()
+	n := max(t.Round, 1)
+	t.mu.Unlock()
+	snapMu.Lock()
+	added := readManifest(t.roundDir(n)).Files[shortRel(rel)] == "added"
+	snapMu.Unlock()
+	b, err := os.ReadFile(p)
+	return added && err == nil && bytes.Equal(b, old)
 }
 
 // removeFile deletes a project file, keeping its content for the round so Undo

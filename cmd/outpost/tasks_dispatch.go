@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
+	"log"
 	"maps"
 	"os"
 	"path"
@@ -21,7 +22,59 @@ import (
 	"time"
 )
 
+// How long a run of executeTask that ends waits for the subtasks it started, and how long the next one waits for that
+// run. Both only matter after a Stop (or a fault): a subtask then ends as soon as its call does. The bound is for one
+// that hangs all the same: Stop must not hang with it. Variables so that tests need not wait.
+var (
+	subtaskStopWait = 30 * time.Second
+	workStopWait    = 45 * time.Second // longer, so that the earlier run gives up first
+)
+
+// beginWork makes this the task's run that works on its files, once the run before it (stopped a moment ago) and
+// every subtask that one started have ended: they could still write a file or a status that this run has begun anew.
+// It does not look at the run's own context, or a third run could start while the first still writes. The function it
+// returns ends the work, after waiting for this run's own subtasks.
+func (t *Task) beginWork(subs *sync.WaitGroup) (end func()) {
+	mine := make(chan struct{})
+	t.mu.Lock()
+	before := t.work
+	t.work = mine
+	t.mu.Unlock()
+	if before != nil {
+		select {
+		case <-before:
+		default: // said in the task too: it shows as running while nothing happens
+			t.logf("info", "Waiting for the run that was stopped to end its last call.")
+			select {
+			case <-before:
+			case <-time.After(workStopWait):
+				log.Printf("task %s: the run before this one has not ended after %s; going on beside it", t.ID, workStopWait)
+			}
+		}
+	}
+	return func() {
+		ended := make(chan struct{})
+		go func() { subs.Wait(); close(ended) }()
+		select {
+		case <-ended:
+		case <-time.After(subtaskStopWait): // the program's log, not the task's: after a fault its lock may be held (crash.go)
+			log.Printf("task %s: a subtask of a run that ended is still working after %s; not waiting for it any longer", t.ID, subtaskStopWait)
+		}
+		close(mine)
+	}
+}
+
 func (c *Controller) executeTask(ctx context.Context, t *Task) {
+	var subs sync.WaitGroup // the subtasks' own goroutines
+	endWork := t.beginWork(&subs)
+	ctx, stop := context.WithCancel(ctx)
+	defer func() { // after leaveLine below: nobody waits in line behind a run that ends
+		stop()
+		endWork()
+	}()
+	if ctx.Err() != nil {
+		return // stopped or deleted while it waited for the run before it: none of the plan's renames or deletes any more
+	}
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -162,7 +215,8 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				placed++
 				delete(readySince, id)
 				running++
-				c.redoByPlanner(ctx, t, specs[id], state[id], func(err error) { done <- doneMsg{id, err} })
+				subs.Add(1)
+				c.redoByPlanner(ctx, t, specs[id], state[id], func(err error) { done <- doneMsg{id, err}; subs.Done() }) // reported last
 				continue
 			}
 			free := c.inTurn(spot, c.freeScores(scores, ""))
@@ -250,7 +304,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				groupsMu.Unlock()
 				newGroups, newSpecs = append(newGroups, grp), append(newSpecs, specs[id])
 			}
+			subs.Add(1)
 			go func(id, node string, grp *bonGroup) {
+				defer subs.Done()
 				var once sync.Once
 				primary := node
 				release := func() { once.Do(func() { c.releaseNode(primary) }) }
@@ -280,7 +336,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 					err = c.runSubtask(ctx, t, specs[id], node)
 				}
 				release()
-				if err == nil {
+				if err == nil && ctx.Err() == nil {
 					t.mu.Lock()
 					review := t.Review
 					t.mu.Unlock()
@@ -288,10 +344,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 						c.reviewSubtask(ctx, t, specs[id], node)
 					}
 					t.mu.Lock()
-					st := t.subtask(id)
-					now := time.Now()
-					st.Status, st.Ended = "done", &now
-					t.saveLocked()
+					// Not after a Stop: a Try again or a new plan may already have set the subtask to pending for the next
+					// run. Left as it is, it is settled when that run begins, or when this one ends (settleSubtasksLocked).
+					if ctx.Err() == nil {
+						st := t.subtask(id)
+						now := time.Now()
+						st.Status, st.Ended = "done", &now
+						t.saveLocked()
+					}
 					t.mu.Unlock()
 				}
 				done <- doneMsg{id, err}
@@ -456,6 +516,9 @@ func (c *Controller) runSubtask(ctx context.Context, t *Task, spec PlanSubtask, 
 	res, err := c.generateSubtask(ctx, t, spec, node, "", true)
 	if err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return errCancelled // the answer came after Stop: nothing of a stopped run is written any more
 	}
 	return c.commitSubtask(t, spec, node, res)
 }
@@ -1010,6 +1073,9 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 			}
 			return fmt.Errorf("the planner did not write %s", f)
 		}
+	}
+	if ctx.Err() != nil {
+		return errCancelled // the answer came after Stop: nothing of a stopped run is written any more
 	}
 	for _, f := range spec.Files {
 		if err := t.writeFile(f, got[f]); err != nil {

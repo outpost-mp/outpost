@@ -53,6 +53,7 @@ func runChildLoop(agentDir string, args []string) {
 		if errors.As(err, &ee) {
 			switch childExitAction(ee.ExitCode()) {
 			case "relaunch":
+				_ = os.Setenv(replacedRunningEnv, "1") // for the next child: what the last one started lives on (projects_git.go)
 				pick.reset()
 				continue
 			case "quit":
@@ -83,6 +84,7 @@ func relaunch(agentDir string, args []string) {
 	}
 	cmd := exec.Command(self, stripJoin(args)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Env = append(os.Environ(), replacedRunningEnv+"=1") // as in runChildLoop; the new process hands it to its child
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
 		log.Printf("relaunch: starting %s: %v", self, explainErr(err))
