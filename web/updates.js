@@ -20,7 +20,7 @@ function nodeUpdRow(n) {
     } else if (u && u.state === 'failed') prog = `<span class="error-msg u2">${esc(u.error)}</span>`;
     else if (u && u.state === 'done' && (srvNow() - new Date(u.updated)) < 600000) prog = `<span class="st-done">✓ updated</span>`;
     const ro0 = state.rollout;
-    if (ro0 && !ro0.ended && (ro0.state === 'checking' && ro0.canary === n.id || (ro0.wave || []).includes(n.id)) && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
+    if (ro0 && !ro0.ended && (ro0.wave || []).includes(n.id) && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
     const busy = u && UPD_BUSY.includes(u.state);
     const canUpdate = updIndiv && n.update_to && n.online && !busy;
     const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
@@ -130,7 +130,7 @@ function renderUpdates() {
   // A controller restart that waits for downloads, uploads or copies to finish (restart_hold.go).
   const hold = state.restart_hold, holdWaiting = hold && !hold.ended && hold.state === 'waiting';
   const holdFailed = hold && hold.state === 'failed' && recent(hold);
-  const roText = () => ro.text + (!ro.rest ? '' : ro.state === 'rolling' ? `; ${ro.rest} more follow` : `; ${ro.rest} more wait until it passes a quick check`);
+  const roText = () => ro.text + (!ro.rest ? '' : ro.state === 'rolling' ? `; ${ro.rest} more follow` : `; ${ro.rest} more wait until the first pass a quick check`);
   // One line for the whole run when Update everything is running or just ended badly, else the node rollout.
   const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: (roRunning && ueRunning ? roText() : ue.text) + (ueRunning ? '…' : ''), bad: ue.state === 'failed' }
     : roRunning ? { text: roText() + '…', bad: false }
