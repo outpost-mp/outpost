@@ -68,7 +68,9 @@ proof that nothing could arrive; a run started in the instant a put-back finishe
 Found by the bug hunt of 2026-12-25 ([bug-hunt-2026-12-25b](bug-hunt-2026-12-25b.md)) and fixed: a later task with **Pick models for each
 node** that found a node already on its pick (the model an earlier task had loaded, not yet put back) loaded nothing and so had no loan;
 the node went back to its previous model, or to none, as soon as the earlier task had ended and the node was left alone for 10 minutes,
-for example while the later task waited for an answer. Such a task now joins the loan (`joinLoans`).
+for example while the later task waited for an answer. Such a task is now named on the loan too (`joinLoans`); whether the model stays at
+the end is still the choice of the task that loaded it. A task that picks models also waits for a put-back that is under way on any node
+before it plans, because such a node still reports the model that is about to go.
 
 Left: a model unloaded from the node's own tray menu looks like one that crashed, so the previous model is still put back; three
 controller restarts during one slow put-back count as its three tries; an ordinary user's node list shows the id of the task a node is

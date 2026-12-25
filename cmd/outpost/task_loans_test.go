@@ -972,7 +972,7 @@ func TestALaterTaskThatKeepsABorrowedModelHoldsItToo(t *testing.T) {
 		if len(r.ran()) != before {
 			t.Fatalf("between %v: the model was taken from under the second task: %v", between, r.ran())
 		}
-		if ln := r.loan("n1"); ln == nil || ln.Task != "b" || !ln.names("a") || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 || ln.Back {
+		if ln := r.loan("n1"); ln == nil || ln.Task != "a" || !ln.names("b") || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 || ln.Back {
 			t.Fatalf("between %v: the note on the node: %+v", between, ln)
 		}
 		if r.prefs("n1") != "task-model 2048" {
@@ -993,22 +993,84 @@ func TestALaterTaskThatKeepsABorrowedModelHoldsItToo(t *testing.T) {
 	}
 }
 
-// A task without "Pick models for each node", and a node that runs something else than a task's model, join no loan.
+// A task without "Pick models for each node" joins no loan, a node that runs something else than a task's model
+// is not joined, and a task joins once.
 func TestOnlyATaskThatPicksModelsJoinsALoan(t *testing.T) {
-	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"})
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own", "n3": "own"})
 	a := r.task(t, "a", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
 	r.borrow(t, "n1", "task-model", "a")
+	r.borrow(t, "n3", "task-model", "a")
+	r.online("n3", "other") // changed without the controller: not a task's model any more
 	setStatus(a, "done")
 	plain := r.task(t, "p", "running")
 	plain.AutoModels = false
 	r.c.prepareTaskModels(shortCtx(t), plain)
-	if ln := r.loan("n1"); ln == nil || ln.Task != "a" || r.loan("n2") != nil {
+	if ln := r.loan("n1"); ln == nil || ln.names("p") || r.loan("n2") != nil {
 		t.Fatalf("notes: %+v and %+v", ln, r.loan("n2"))
 	}
 	again := r.task(t, "a2", "running")
 	r.c.prepareTaskModels(shortCtx(t), again)
-	r.c.prepareTaskModels(shortCtx(t), again) // a Resume does not join twice
-	if ln := r.loan("n1"); ln == nil || ln.Task != "a2" || len(ln.Was) != 1 || r.loan("n2") != nil {
+	kept := []ModelSwap{{Node: "n1", Model: "task-model"}, {Node: "n2", Model: "own"}, {Node: "n3", Model: "other"}, {Node: "gone"}}
+	r.c.joinLoans("a2", kept) // once more, as after a put-back that failed: it joins once
+	if ln := r.loan("n1"); ln == nil || ln.Task != "a" || !ln.names("a2") || len(ln.Was) != 1 || r.loan("n2") != nil {
 		t.Fatalf("notes after a task that picks: %+v and %+v", ln, r.loan("n2"))
+	}
+	if ln := r.loan("n3"); ln == nil || ln.names("a2") {
+		t.Fatalf("a node that runs another model was joined: %+v", ln)
+	}
+}
+
+// The task that loaded the model decides whether it stays at the end, not one that only found it there.
+func TestJoiningALoanLeavesTheKeepChoiceToTheTaskThatLoaded(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	a := r.task(t, "a", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
+	a.KeepModels = true
+	r.borrow(t, "n1", "task-model", "a")
+	b := r.task(t, "b", "running")
+	r.c.prepareTaskModels(shortCtx(t), b)
+	setStatus(a, "done")
+	r.pass(t, time.Now())
+	if ln := r.loan("n1"); ln == nil || !ln.names("b") {
+		t.Fatalf("the first task ended and the note is %+v: the second one still works with the model", ln)
+	}
+	setStatus(b, "done")
+	r.pass(t, time.Now().Add(time.Hour))
+	if got := r.ran(); len(got) != 1 || r.loan("n1") != nil || r.prefs("n1") != "task-model 2048" {
+		t.Fatalf("the model was to stay: loads %v, note %+v, settings %q", got, r.loan("n1"), r.prefs("n1"))
+	}
+	if swapStates(a) != "kept" || swapStates(b) != "kept" {
+		t.Errorf("the cards say %q and %q", swapStates(a), swapStates(b))
+	}
+}
+
+// A task that picks models plans with what the nodes run. While another task's model is on its way back the node
+// still reports that model, so the plan waits for the put-back.
+func TestATaskThatPicksWaitsForAPutBackOnAnyNode(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	a := r.task(t, "a", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "a")
+	setStatus(a, "done")
+	hold, loading := make(chan struct{}), make(chan struct{})
+	r.mu.Lock()
+	r.in = func(string, ModelLoad) { close(loading); <-hold }
+	r.mu.Unlock()
+	r.c.loanPass(time.Now())
+	<-loading
+	b := r.task(t, "b", "running")
+	planned := make(chan struct{})
+	go func() { r.c.prepareTaskModels(shortCtx(t), b); close(planned) }()
+	select {
+	case <-planned:
+		t.Fatal("the second task planned while the node's previous model was being put back")
+	case <-time.After(time.Second):
+	}
+	close(hold)
+	select {
+	case <-planned:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the second task still waits after the put-back")
+	}
+	if r.loan("n1") != nil || r.prefs("n1") != "own 8192" || swapStates(b) != "" {
+		t.Errorf("after the put-back: note %+v, settings %q, second card %q", r.loan("n1"), r.prefs("n1"), swapStates(b))
 	}
 }

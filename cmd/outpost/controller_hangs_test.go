@@ -501,3 +501,29 @@ func TestAWakeUpAtTheCapIsNotTakenByALaterCall(t *testing.T) {
 		t.Fatalf("the next Resume did not wake call 3: woken to %d, waiting %v", tk.capWokenTo, tk.capWaiting)
 	}
 }
+
+// A second Resume that comes while the wake-up of the first is still on its way to a waiting call finds the
+// channel full and its own wake-up is dropped. It must still wake the call that began to wait in between.
+func TestAResumeIsNotLostBehindAWakeUpOnItsWay(t *testing.T) {
+	r := lifeRig(t, "paused_cap")
+	tk := r.task
+	ch := make(chan struct{}, 1)
+	ch <- struct{}{} // passed on for call 2, not taken yet
+	tk.mu.Lock()
+	tk.resume, tk.capWaiting, tk.capSeq, tk.capWokenTo = ch, map[int]string{2: "", 3: ""}, 3, 2
+	tk.mu.Unlock()
+	if w := post(r.c, r.c.handleResumeTask, "t1", `{"cap_usd":9}`); w.Code != 200 {
+		t.Fatalf("resume %d", w.Code)
+	}
+	<-ch // call 3 gets there first
+	if !tk.passResume(3, ch) {
+		t.Fatal("call 3 put the wake-up back: the second Resume was for it too, and nothing else would wake it")
+	}
+	if len(ch) != 1 {
+		t.Fatal("call 3 did not pass the wake-up on to call 2")
+	}
+	<-ch
+	if !tk.passResume(2, ch) || len(tk.capWaiting) != 0 || len(ch) != 0 {
+		t.Fatalf("call 2: waiting %v, %d wake-up(s) left", tk.capWaiting, len(ch))
+	}
+}
