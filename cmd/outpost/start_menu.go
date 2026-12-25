@@ -1,7 +1,5 @@
 package main
 
-import "fmt"
-
 // The Windows Start menu entry "Outpost" brings the tray icon back after "Close this icon only" or Quit,
 // without signing in again. Windows services cannot show icons, so the entry runs the tray as the person who
 // clicked it. The files are placed and removed in start_menu_windows.go.
@@ -14,7 +12,7 @@ const trayOpenArg = "open"
 
 // startMenuArgs is what the entry passes to outpost.exe.
 func startMenuArgs(data string, service bool) string {
-	s := fmt.Sprintf(`tray --data "%s"`, data)
+	s := "tray --data " + winQuote(data)
 	if service {
 		s += " --service"
 	}

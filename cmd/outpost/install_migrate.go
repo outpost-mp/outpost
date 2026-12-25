@@ -395,10 +395,14 @@ func keepInstalledFlags(fsf *flag.FlagSet, unit string) {
 		if given[name] || fsf.Lookup(name) == nil {
 			continue
 		}
-		if fsf.Lookup(name).Value.String() != old[i+1] {
-			fmt.Printf("Keeping --%s %s from the existing service.\n", name, old[i+1])
+		val := old[i+1]
+		if name == "data" && !filepath.IsAbs(val) {
+			val = filepath.Join("/", val) // an older install wrote it as typed, and systemd starts the service in /
 		}
-		_ = fsf.Set(name, old[i+1])
+		if fsf.Lookup(name).Value.String() != val {
+			fmt.Printf("Keeping --%s %s from the existing service.\n", name, val)
+		}
+		_ = fsf.Set(name, val)
 	}
 }
 

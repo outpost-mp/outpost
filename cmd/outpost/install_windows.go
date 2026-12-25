@@ -5,7 +5,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,18 +12,19 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
 const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 // installNodeWindows sets Outpost up for the signed-in user: the exe lives in
-// C:\ProgramData\outpost (one folder to exclude from antivirus), and the tray
+// C:\ProgramData\outpost (one folder to exclude from antivirus; windowsExe says where for another --data), and the tray
 // icon starts at login and runs the node in the background.
 func installNodeWindows(args []string) error {
 	fsf := flag.NewFlagSet("install node", flag.ExitOnError)
 	join := fsf.String("join", "", "join token from the controller UI (not needed if this machine already joined)")
-	data := fsf.String("data", defaultDataDir("node"), "data directory")
+	data := fsf.String("data", "", "data directory (default: the installed node's, else "+defaultDataDir("node")+")")
 	name := fsf.String("name", "", "display name to register with (default: computer name)")
 	noService := fsf.Bool("no-service", false, "run as a per-user background app instead of a Windows service")
 	noDefender := fsf.Bool("no-defender-exclusion", false, "do not add the Microsoft Defender exclusion")
@@ -33,6 +33,15 @@ func installNodeWindows(args []string) error {
 		return err // before the join code is used, so it still works
 	}
 	asService := !*noService
+	oldExe, oldData := installedNode()
+	if *data == "" {
+		kept, err := keptNodeData(oldData, defaultDataDir("node"))
+		if err != nil {
+			return err
+		}
+		*data = kept
+	}
+	*data = installDataDir(*data, defaultDataDir("node"))
 
 	for _, d := range []string{*data, filepath.Join(*data, "work"), filepath.Join(*data, "models"), filepath.Join(*data, "agent")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -41,40 +50,57 @@ func installNodeWindows(args []string) error {
 	}
 	cfgPath := filepath.Join(*data, "node.json")
 	if *join != "" {
-		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
+		cfg, joined, err := joinForInstall(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
 			return err
 		}
 		if err := writeNodeConfig(cfgPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
+		if joined {
+			fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
+		}
 	} else if _, err := os.Stat(cfgPath); err != nil {
 		return fmt.Errorf("no node config in %s; add --join TOKEN (from Add node in the controller UI)", *data)
 	} else {
 		fmt.Printf("Using the existing node config in %s\n", *data)
 	}
 
+	exe := windowsExe(*data)
+	// What runs now is stopped only here: with a wrong or expired join code the install ends above, and the running
+	// node must go on. From here on every error starts it again.
+	hadService := installedService() != nil
+	restart := func() error { return nil }
+	if asService {
+		if hadService {
+			stopInstalledService()
+			restart = startServiceAsUser
+		}
+	}
+	if asService || !hadService { // a per-user install leaves a service that is still there alone
+		if quitUserNode(*data) && !hadService { // it holds the node lock, and its tray would start it again
+			restart = func() error {
+				startTrayDetached(launcherFor(*data, exe), *data)
+				return nil
+			}
+		}
+	}
+	return orRestart(func() error {
+		return finishNodeWindows(*data, exe, oldExe, asService, *noDefender)
+	}, restart)
+}
+
+// finishNodeWindows is the part of the install during which no node runs. oldExe is the program an earlier install
+// uses ("" without one).
+func finishNodeWindows(data, exe, oldExe string, asService, noDefender bool) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	exe := filepath.Join(filepath.Dir(*data), "outpost.exe")
-	if asService {
-		// A node from a previous install may be running; free the exe. Only now: with a wrong or expired
-		// join code the install ends above, and the running node must go on.
-		stopInstalledService()
-	}
-	endOldRollbackIn(*data)
+	endOldRollbackIn(data)
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(exe)) {
-		tmp := exe + ".new"
-		_ = os.Remove(tmp) // a file left there by someone else would keep its owner
-		if err := copyFile(self, tmp, 0o755); err != nil {
-			return fmt.Errorf("copy to %s: %w", exe, err)
-		}
-		_ = os.Remove(exe)
-		if err := os.Rename(tmp, exe); err != nil {
-			return fmt.Errorf("%s is in use; quit Outpost from its tray icon (or close its window) and run install again", exe)
+		if err := putProgram(self, exe, os.Rename); err != nil {
+			return err
 		}
 		fmt.Println("Installed", exe)
 	}
@@ -85,46 +111,49 @@ func installNodeWindows(args []string) error {
 	if asService {
 		// Before the Defender exclusion and the service: only SYSTEM and administrators may write here
 		// (full review P2-16), or any local account could plant a program that runs as SYSTEM.
-		recordInstallingUser(*data)
-		if err := lockProgramFolder(*data); err != nil {
-			fmt.Printf("Could not restrict %s to administrators (%v).\nOther accounts on this PC may be able to write there; fix the folder's permissions by hand.\n", filepath.Dir(*data), err)
+		recordInstallingUser(data)
+		if err := lockProgramFolder(data); err != nil {
+			fmt.Printf("Could not restrict %s to administrators (%v).\nOther accounts on this PC may be able to write there; fix the folder's permissions by hand.\n", lockRoot(data), err)
 		}
-		if !*noDefender {
-			addDefenderExclusion(filepath.Dir(*data))
+		if !noDefender {
+			addDefenderExclusion(lockRoot(data))
 		}
-		quitUserNode(*data) // a node from an earlier per-user install holds the node lock
-		if err := installService(exe, *data); err != nil {
+		if err := installService(exe, data); err != nil {
 			return err
 		}
-		if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s" --service`, exe, *data)); err != nil {
+		if err := setRunKey(trayCommand(exe, data, true)); err != nil {
 			return err
 		}
-		installStartMenuEntry(exe, *data, true)
-		startTrayDetached(exe, *data, "--service")
+		installStartMenuEntry(exe, data, true)
+		startTrayDetached(exe, data, "--service")
+		removeOldExe(oldExe, data)
 		fmt.Println("The Outpost Node service is installed. It starts at boot, before anyone signs in, and restarts if it stops.")
 		fmt.Println("Look for the tent icon in the notification area after you sign in (it may be under the ^ arrow).")
 		fmt.Println("Stop or remove it: `outpost.exe uninstall node` (admin), or `sc stop OutpostNode`.")
-		fmt.Printf("Logs: %s\n", nodeLogPath(*data))
+		fmt.Printf("Logs: %s\n", nodeLogPath(data))
 		return nil
 	}
 
 	// Per-user mode: the node runs as this person, and the folder is under C:\ProgramData, where any local
 	// account may create files. Lock it to this person (full review P2-16, the part left open in the first fix).
-	_ = os.Remove(filepath.Join(*data, userACLMarker)) // lock again: an install is when a person looks at the result
-	if fileExists(filepath.Join(*data, aclMarker)) && !isElevated() {
-		fmt.Printf("%s was locked for the Windows service earlier and only administrators may change it.\nRun this command from an Administrator PowerShell, or run `outpost.exe install node` there to use the service.\n", filepath.Dir(*data))
-	} else if err := lockUserFolder(*data); err != nil {
-		fmt.Printf("Could not restrict %s to your account (%v).\nOther accounts on this PC may be able to write there.\n", filepath.Dir(*data), err)
+	_ = os.Remove(filepath.Join(data, userACLMarker)) // lock again: an install is when a person looks at the result
+	if fileExists(filepath.Join(data, aclMarker)) && !isElevated() {
+		fmt.Printf("%s was locked for the Windows service earlier and only administrators may change it.\nRun this command from an Administrator PowerShell, or run `outpost.exe install node` there to use the service.\n", lockRoot(data))
+	} else if err := lockUserFolder(data); err != nil {
+		fmt.Printf("Could not restrict %s to your account (%v).\nOther accounts on this PC may be able to write there.\n", lockRoot(data), err)
 	} else {
 		// The service's marker, if any, stays: a service that is still installed would otherwise lock the
 		// folder to SYSTEM and administrators again at its next start and shut this account out.
-		fmt.Printf("Only your account and administrators can read or change %s.\n", lockRoot(*data))
+		fmt.Printf("Only your account and administrators can read or change %s.\n", lockRoot(data))
 	}
-	if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s"`, exe, *data)); err != nil {
+	if err := setRunKey(trayCommand(exe, data, false)); err != nil {
 		return err
 	}
-	installStartMenuEntry(exe, *data, false)
-	startTrayDetached(exe, *data)
+	installStartMenuEntry(exe, data, false)
+	startTrayDetached(exe, data)
+	if installedService() == nil { // or the service still starts it
+		removeOldExe(oldExe, data)
+	}
 	fmt.Println("Outpost runs in the background and starts when you sign in to Windows.")
 	fmt.Println("To run it as a Windows service (starts at boot, no sign-in needed), open an Administrator PowerShell and run this install command again without --no-service.")
 	fmt.Println("Look for the tent icon in the notification area (it may be under the ^ arrow).")
@@ -133,9 +162,33 @@ func installNodeWindows(args []string) error {
 		fmt.Println("Without administrator rights the installer cannot add a Windows Firewall rule, so Windows may ask to allow Outpost on the network after each update.\n" +
 			"  Run this install command once in an Administrator PowerShell to stop those prompts.")
 	}
-	fmt.Printf("Logs: %s\n", nodeLogPath(*data))
-	fmt.Printf("If Microsoft Defender blocks updates, in an admin PowerShell run:\n  Add-MpPreference -ExclusionPath '%s'\n", filepath.Dir(*data))
+	fmt.Printf("Logs: %s\n", nodeLogPath(data))
+	fmt.Printf("If Microsoft Defender blocks updates, in an admin PowerShell run:\n  Add-MpPreference -ExclusionPath %s\n", psQuote(lockRoot(data)))
 	return nil
+}
+
+// removeOldExe removes the program an earlier install put beside the data folder instead of inside it (oldWindowsExe).
+// oldExe is what the service or the sign-in entry started until now, so no other file is touched.
+func removeOldExe(oldExe, data string) {
+	if !strings.EqualFold(oldExe, oldWindowsExe(data)) || strings.EqualFold(oldExe, windowsExe(data)) || !fileExists(oldExe) {
+		return
+	}
+	fmt.Printf("Outpost's program moved from %s into the node's own folder, which other accounts cannot change.\n", oldExe)
+	if os.Remove(oldExe) != nil { // a tray icon still runs from it
+		p, err := windows.UTF16PtrFromString(oldExe)
+		if err == nil {
+			err = windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+		}
+		if err == nil {
+			fmt.Println("  The old file is still in use; Windows removes it at the next restart.")
+		} else {
+			fmt.Println("  The old file is still in use; delete it after the next restart.")
+		}
+	}
+	if isElevated() {
+		dir := filepath.Dir(oldExe)
+		fmt.Printf("  If the earlier install made Microsoft Defender skip all of %s, undo that with: Remove-MpPreference -ExclusionPath %s\n", dir, psQuote(dir))
+	}
 }
 
 func setRunKey(cmdline string) error {
@@ -167,14 +220,6 @@ func startTrayDetached(exe, data string, extra ...string) {
 	}
 	_ = cmd.Process.Release()
 	time.Sleep(time.Second)
-}
-
-// quitUserNode asks a node running from an earlier per-user install to quit.
-func quitUserNode(data string) {
-	t := &trayApp{dataDir: data, client: &http.Client{Timeout: 4 * time.Second}}
-	if _, err := t.call("POST", "/quit"); err == nil {
-		time.Sleep(3 * time.Second)
-	}
 }
 
 // openPeerPortWindows lets other nodes reach this node's model-sharing port (8444),
