@@ -92,6 +92,7 @@ type ChatMsg struct {
 	// cost of a cloud planner's answer. Old versions ignore them.
 	Tasks []string `json:"tasks,omitempty"`
 	Reads []string `json:"reads,omitempty"`
+	Held  string   `json:"held,omitempty"` // what a paid model was not given, and why; always shown under the answer
 	// Cmd is the slash command this answer is the result of ("/status"); the result is the Text (chat_commands.go).
 	Cmd      string  `json:"cmd,omitempty"`
 	Question string  `json:"question,omitempty"`

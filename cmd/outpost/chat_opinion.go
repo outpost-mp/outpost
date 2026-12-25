@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -97,6 +98,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := ch.Messages[i]
+	fromArtifacts := usedArtifacts(ch.Messages[:i+1])
 	if req.Stop {
 		if stop := ch.opinions[m.ID]; stop != nil {
 			stop()
@@ -115,6 +117,9 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	case advisorIs(choice, m.Model):
 		fail(409, errAdvisorSame.Error())
 		return
+	case fromArtifacts && advisorPaid(choice):
+		fail(409, errAdvisorHeld.Error())
+		return
 	case m.Opinion.working():
 		fail(409, "the advisor is already reading this answer")
 		return
@@ -129,7 +134,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.opinions[m.ID] = cancel
 	ask := adviceAsk{uid: ch.Owner, id: "opinion_" + ch.ID, title: "Second opinion in a chat", job: "second opinion", system: opinionSystem,
-		skip: m.Model, wait: opinionWait}
+		skip: m.Model, wait: opinionWait, nodesOnly: fromArtifacts}
 	instructions, outside := ch.Instructions, false
 	for _, x := range ch.Messages[:i+1] {
 		outside = outside || x.Outside
@@ -163,6 +168,16 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 		taskLive.changed("chat_" + ch.ID)
 	}()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// usedArtifacts reports whether an answer among msgs was written from Artifacts: searched passages, or files
+// of the project's Artifacts that the model opened (runArtifactTool writes those notes). web/chat.js has the same test.
+func usedArtifacts(msgs []ChatMsg) bool {
+	return slices.ContainsFunc(msgs, func(m ChatMsg) bool {
+		return m.Searched != "" || len(m.Sources) > 0 || slices.ContainsFunc(m.Reads, func(r string) bool {
+			return strings.HasPrefix(r, noteReadArtifact) || strings.HasPrefix(r, noteListedArtifacts)
+		})
+	})
 }
 
 // setOpinionLocked puts an opinion on a message, also when the message has become an older version since.

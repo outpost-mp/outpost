@@ -65,6 +65,9 @@ type projectReads struct {
 	carried bool
 	// arts is the project's Artifacts folder, read by list_artifacts and read_artifact; "" when it holds nothing (projects_chat_artifacts.go).
 	arts string
+	// artsHeld: a paid model answers, so the Artifacts tools refuse; held is the line for the person once it tried.
+	artsHeld bool
+	held     string
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.

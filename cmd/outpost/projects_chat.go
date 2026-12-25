@@ -38,6 +38,7 @@ type ProjectChatMsg struct {
 	Error string    `json:"error,omitempty"`
 	Cost  float64   `json:"cost_usd,omitempty"`
 	Reads []string  `json:"reads,omitempty"` // assistant: files it listed, read, searched or outlined
+	Held  string    `json:"held,omitempty"`  // assistant: what a paid model was not given, and why (projects_chat_artifacts.go)
 	// Suggest is a fact for this project's memory offered by a node planner (memory.go).
 	Suggest string `json:"suggest,omitempty"`
 	// A research answer (projects_research.go): the question, the lanes, and the Stash resource the report went to.
@@ -549,6 +550,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	pr := newProjectReads(repo)
 	pr.fromGit = p.GitURL != ""
 	pr.withArtifacts(p.artifactsDir())
+	pr.artsHeld = isCloudPlanner(planner)
 	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
@@ -613,16 +615,16 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
-		return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes}
+		return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes, Held: pr.held}
 	case err != nil:
-		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes}
+		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes, Held: pr.held}
 	}
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
-	msg.Who, msg.Cost, msg.Reads = who, cost, pr.Notes
+	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, pr.held
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
 		ask := pc.MemTries < maxMemoryTries

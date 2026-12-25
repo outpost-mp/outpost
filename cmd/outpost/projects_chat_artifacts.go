@@ -25,6 +25,15 @@ const projectArtifactsHelp = `
 
 The project also has Artifacts: files the owner uploaded to the project, kept apart from the code. list_files and read_file do not see them; use list_artifacts and read_artifact. When the owner names a file you cannot find with list_files, look in the Artifacts.`
 
+// The notes an answer keeps about what it opened; usedArtifacts reads them.
+const (
+	noteReadArtifact    = "Read Artifacts/"
+	noteListedArtifacts = "Listed Artifacts"
+)
+
+// artifactsHeldNote is shown under a paid model's answer that wanted to look into the Artifacts.
+const artifactsHeldNote = "Files in this project's Artifacts are never sent to paid models, so this answer was written without them. Ask again with a model on your nodes to use them."
+
 // withArtifacts lets pr read the project's Artifacts folder when it holds any file.
 func (pr *projectReads) withArtifacts(dir string) {
 	if files, _, _ := listUploads(dir); len(files) > 0 {
@@ -45,9 +54,14 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 	if pr.arts == "" || (name != "list_artifacts" && name != "read_artifact") {
 		return "", false
 	}
+	if pr.artsHeld {
+		pr.held = artifactsHeldNote
+		return "error: the project's Artifacts are never sent to paid models such as you, neither their names nor their text. Do not try again. " +
+			"Tell the owner in one line that you cannot see them and that a model on their own nodes can, then answer what you can without them.", true
+	}
 	if name == "list_artifacts" {
 		dir := readRel(s("dir"))
-		pr.note("Listed " + strings.TrimSuffix("Artifacts/"+dir, "/"))
+		pr.note(strings.TrimSuffix(noteListedArtifacts+"/"+dir, "/"))
 		files, _, cut := listUploads(pr.arts)
 		var b strings.Builder
 		for _, f := range files {
@@ -70,7 +84,7 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 		return "error: path is required", true
 	}
 	from, to := n("start_line"), n("end_line")
-	pr.note("Read Artifacts/" + rel)
+	pr.note(noteReadArtifact + rel)
 	if docKind(rel) == "" || docKind(rel) == "text" || docKind(rel) == "csv" {
 		return readFileText(pr.arts, rel, from, to, resCap), true
 	}
