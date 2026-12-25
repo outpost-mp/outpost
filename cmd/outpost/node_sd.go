@@ -200,17 +200,26 @@ func newSDCmd(server string, args []string) *exec.Cmd {
 // sdStop is how sd-server is stopped: killed at once, with its group. There is nothing it could save.
 var sdStop = childStop{group: true, giveUp: 10 * time.Second}
 
-func (m *sdMgr) stop() {
+func (m *sdMgr) stop() { m.stopWhen(func() bool { return true }) }
+
+// stopWhen stops the server when allowed says so. A picture counts itself under the same lock before it uses the
+// server, so allowed can look at that. It reports whether there was one that was stopped.
+func (m *sdMgr) stopWhen(allowed func() bool) bool {
 	m.mu.Lock()
+	if !allowed() {
+		m.mu.Unlock()
+		return false
+	}
 	srv := m.srv
 	m.srv, m.loaded, m.key, m.taken = nil, "", "", false // stopped on purpose: not started again
 	m.gen++
 	m.mu.Unlock()
 	if srv == nil {
-		return
+		return false
 	}
 	srv.stop()
 	m.n.resendHello()
+	return true
 }
 
 // authorize adds the server's key to a request the node makes to it. Without it a command in the exec
@@ -393,12 +402,8 @@ func (m *sdMgr) idleLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			m.mu.Lock()
-			idle := m.srv != nil && m.busy == 0 && now.Sub(m.lastUsed) >= sdIdleAfter
-			m.mu.Unlock()
-			if idle {
-				log.Printf("sd-server was idle for %s; stopping it to free memory", sdIdleAfter)
-				m.stop()
+			if m.stopWhen(func() bool { return m.srv != nil && m.busy == 0 && now.Sub(m.lastUsed) >= sdIdleAfter }) {
+				log.Printf("sd-server was idle for %s and was stopped to free memory", sdIdleAfter)
 			}
 		}
 	}
@@ -517,12 +522,10 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 	}()
 
 	if !n.sd.running() || n.sd.loadedKey() != genKey(spec) {
-		if n.vllm.active() {
-			res.Status, res.Error = "failed", errf("busy", true, "this node is serving a vLLM model, which holds its graphics card; unload it to make pictures here")
+		if _, err := n.takeGPU(gpuPicture, 0); errors.Is(err, errVLLMHolds) {
+			res.Status, res.Error = "failed", errf("busy", true, "%v", err)
 			return
-		}
-		// Take the GPU from the chat model; it loads again on its next request.
-		if _, err := n.llama.unloadNow("making room for an image model"); err != nil && !errors.Is(err, errUnloadNothing) && !errors.Is(err, errUnloadPooled) {
+		} else if err != nil {
 			res.Status, res.Error = "failed", errf("busy", true, "the graphics memory could not be freed (%v): unload the node's model, then try again", err)
 			return
 		}
@@ -687,13 +690,6 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 			seq++
 		}
 	}
-}
-
-// idle reports that no generation is running (a chat request may take the GPU back).
-func (m *sdMgr) idle() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.busy == 0 && m.testURL == ""
 }
 
 // collectGenerated lists the picture or clip a generate job wrote. Up to sdInlineMax it

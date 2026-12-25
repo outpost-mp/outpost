@@ -875,9 +875,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				}
 				n.vllm.forget() // an explicit load replaces an idle-unloaded vLLM model at once, before any wake
 				if ml.Engine == engineVLLM {
-					vt, lt := n.vllm.begin(), n.llama.begin() // both tickets in arrival order, here
+					ticket := n.beginBoth() // in arrival order, here
 					end := n.opBegin("model.load", ml.Name)
-					go func() { defer end(); n.vllm.load(ml, vt, lt) }()
+					go func() { defer end(); n.vllm.load(ml, ticket) }()
 					break
 				}
 				if ml.Engine != "" {
@@ -913,11 +913,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}()
 		case "model.unload":
 			n.vllm.forget()
-			want, vt := n.llama.begin(), n.vllm.begin()
-			go func() {
-				if n.vllm.stopIf(vt) {
-					n.saveAutoload(nil)
-				} else if _, ok := n.llama.stopIf(want); ok { // a load that came in after this unload keeps its model
+			ticket := n.beginBoth()
+			go func() { // a load that came in after this unload keeps its model, one that came before gives way
+				had := n.vllm.stopIf(ticket)
+				if _, ok := n.llama.stopIf(ticket); ok || had {
 					n.saveAutoload(nil)
 				}
 				n.opStatus("model.unload", "", "done", 0, 0, "")

@@ -357,22 +357,14 @@ func (n *Node) releaseLlamaForEngine() bool {
 	if !n.ext.attached() {
 		return false
 	}
-	if n.vllm.stop() { // a vLLM model Outpost was serving: the attached server takes its place
-		log.Printf("attached server: the vLLM model was unloaded, the attached server is this node's model now")
-		n.saveAutoload(nil)
-		return true
-	}
-	m := n.llama.look().model
+	m := firstNonEmpty(n.vllm.modelName(), n.llama.look().model)
 	if m == "" {
 		return false
 	}
-	if n.ext.sinceAttach() >= engineBusyGrace {
-		n.llama.stop()
-	} else if !n.llama.stopUnlessBusy() {
+	if _, err := n.takeGPU(gpuOwn, 0); err != nil {
 		return false // an answer is being written: let it finish, and look again at the next pass
 	}
 	log.Printf("attached server: %s was unloaded, the attached server is this node's model now", m)
-	n.saveAutoload(nil)
 	return true
 }
 

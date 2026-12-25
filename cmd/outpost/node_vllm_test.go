@@ -166,8 +166,7 @@ func vllmNode(t *testing.T) *Node {
 
 // vload is a vLLM load request as the node's message loop makes it.
 func vload(n *Node, ml ModelLoad) {
-	vt, lt := n.vllm.begin(), n.llama.begin()
-	n.vllm.load(ml, vt, lt)
+	n.vllm.load(ml, n.beginBoth())
 }
 
 // hfFolder stores a small Hugging Face folder model on the node.
@@ -724,19 +723,19 @@ func TestVLLMRequestsKeepTheirOrder(t *testing.T) {
 	}
 	// A load arrives, then an unload. The unload's goroutine runs first; the older load must then
 	// start nothing, although the unload found the node as it was.
-	vt, lt := n.vllm.begin(), n.llama.begin()
+	older := n.beginBoth()
 	later := n.vllm.begin()
 	if !n.vllm.stopIf(later) {
 		t.Error("the unload had a model to stop")
 	}
-	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, vt, lt)
+	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, older)
 	if n.vllm.active() {
 		t.Error("a load that arrived before the unload started a model after it")
 	}
 	// A llama.cpp request that arrived after a vLLM load and already acted wins the same way.
-	vt, lt = n.vllm.begin(), n.llama.begin()
+	older = n.beginBoth()
 	n.llama.stopIf(n.llama.begin())
-	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, vt, lt)
+	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, older)
 	if n.vllm.active() {
 		t.Error("a vLLM load went ahead after a newer llama.cpp request")
 	}

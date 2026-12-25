@@ -444,7 +444,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	l.mu.Lock()
 	if l.busy > 0 {
 		l.mu.Unlock()
-		return nil, errors.New("the model is answering a request: try again when the node is idle")
+		return nil, errAnswering
 	}
 	var prev *ModelLoad
 	if l.srv != nil {
@@ -484,15 +484,17 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}()
 	if prev != nil {
 		want := l.begin()
-		_, ok, busyNow := l.stopForLoad(want)
-		if busyNow { // a request began since the look above
-			prev = nil // the model stays: nothing to put back
-			return nil, errors.New("the model is answering a request: try again when the node is idle")
+		if _, err := n.takeGPU(gpuTune, want); err != nil {
+			// A request began since the look above, and the model stays. Or a newer load came in, which decides what
+			// runs: putting the old model back would replace it.
+			prev = nil
+			if errors.Is(err, errLoadReplaced) {
+				err = errors.New("another load came in")
+			}
+			return nil, err
 		}
-		if !ok {
-			prev = nil // the newer load decides what runs: putting the old model back would replace it
-			return nil, errors.New("another load came in")
-		}
+	} else {
+		n.sd.stopIdle() // it would take memory from what is measured
 	}
 
 	hw := detectHardware()

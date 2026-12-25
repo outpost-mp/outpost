@@ -372,7 +372,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gIsLock: "opMu mu wakeMu",
 			gStart:  "n pause",
 			gOwn:    "installing",
-			gMu:     "seq loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gMu:     "seq wants loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",
@@ -869,8 +869,7 @@ var readerQuick = map[string]string{
 	"n.ext.attached":    "reads a field under the engine's lock",
 	"n.vllm.active":     "reads fields under the manager's lock",
 	"n.vllm.forget":     "sets two fields under the manager's lock",
-	"n.vllm.begin":      "takes a ticket under the manager's lock",
-	"n.llama.begin":     "takes a ticket under the manager's lock",
+	"n.beginBoth":       "takes a ticket under each manager's lock, one after the other",
 	"n.llama.beginLoad": "takes a ticket under the manager's lock",
 	"n.rpc.ops.add":     "puts the work in a queue that runs beside the reader",
 	"n.setPin":          "writes node.json: two small files",

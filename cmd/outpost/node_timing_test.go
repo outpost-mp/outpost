@@ -230,9 +230,9 @@ func TestLoadReplacedByAStopIsReported(t *testing.T) {
 
 	// A newer load of the same model still says nothing for the older one: its own result answers both.
 	old := s.llama.beginLoad(ml.Name)
-	s.llama.beginLoad(ml.Name)
+	newer := s.llama.beginLoad(ml.Name)
 	before := len(statusesOf(sent(), "model.load"))
-	if _, ok := s.llama.stopIf(old + 1); !ok { // the newer one gets there first
+	if _, ok := s.llama.stopIf(newer); !ok { // the newer one gets there first
 		t.Fatal("the newer load could not go ahead")
 	}
 	s.loadAsked(ml, old)

@@ -285,7 +285,7 @@ type llamaMgr struct {
 	oomAt   uint64        // oomKills when this process started
 	noRoom  bool          // it ran out of memory, and so did the try to start it again: nothing more is tried
 	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
-	seq     int           // tickets handed out by begin, in arrival order
+	seq     int           // the newest ticket of a request for this manager (begin; node_gpu.go)
 	acted   int           // the newest ticket that stopped the server: older tickets are stale
 	key     string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
 	fwds    []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
@@ -383,21 +383,22 @@ const opReplaced = "replaced by a newer request"
 // is handed to a goroutine. When two requests both reach the point of stopping the server,
 // the newer ticket wins whatever order the goroutines run in. A request that fails early and
 // never stops anything does not disturb a load that is already running.
-func (l *llamaMgr) begin() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.seq++
-	l.newest = ""
-	return l.seq
-}
+func (l *llamaMgr) begin() int { return l.beginLoad("") }
 
 // beginLoad is begin for a load of model name.
 func (l *llamaMgr) beginLoad(name string) int {
+	t := nextTicket()
+	l.arrived(t, name)
+	return t
+}
+
+// arrived puts a ticket down as the newest request, unless one with a newer ticket was quicker.
+func (l *llamaMgr) arrived(ticket int, name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.seq++
-	l.newest = name
-	return l.seq
+	if ticket > l.seq {
+		l.seq, l.newest = ticket, name
+	}
 }
 
 // newestLoadIs reports whether the newest request is a load of model name (it reports its own result).
@@ -417,19 +418,28 @@ func (l *llamaMgr) stopIf(ticket int) (int, bool) {
 	return l.stopCore(func() bool { return ticket > l.acted }, true, ticket)
 }
 
-// stopForLoad is stopIf for a request that takes the model away to put another in its place (a load, a tuning run).
-// It also does nothing while a request is being answered, and says so (busy). That look and the stop are one locked
+// makeWay is stopIf for a request that takes the model away to put another in its place (takeGPU).
+// It also does nothing while a request is being answered (errAnswering). That look and the stop are one locked
 // step, and a request counts itself under the same lock (takeTurn): the look a load takes when it begins is minutes
 // old by the time its model has been hashed, and a request that began since was cut off in the middle of its answer.
-func (l *llamaMgr) stopForLoad(ticket int) (epoch int, ok, busy bool) {
-	epoch, ok = l.stopCore(func() bool {
-		if ticket <= l.acted {
-			return false
+func (l *llamaMgr) makeWay(ticket int) (epoch int, err error) {
+	epoch, _ = l.stopCore(func() bool {
+		switch {
+		case ticket <= l.acted:
+			err = errLoadReplaced
+		case l.busy > 0:
+			err = errAnswering
 		}
-		busy = l.busy > 0
-		return !busy
+		return err == nil
 	}, true, ticket)
-	return epoch, ok, busy
+	return epoch, err
+}
+
+// actedSince reports whether a request with this ticket or a newer one has stopped the server already.
+func (l *llamaMgr) actedSince(ticket int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return ticket <= l.acted
 }
 
 // stopUnlessBusy is stop, except while a request is being answered: then it does nothing and reports false. The look and
@@ -552,11 +562,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	busy := l.busy
 	l.mu.Unlock()
 	if busy > 0 || l.n.vllm.busyNow() > 0 {
-		fail("the model is answering a request: try again when the node is idle")
+		fail("%v", errAnswering)
 		return true
 	}
 	if l.n.tuning() {
-		fail("this node is being tuned; try again in a few minutes")
+		fail("%v", errTuning)
 		return true
 	}
 	note := "" // what the person who picked the settings should know about this load
@@ -572,36 +582,21 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		return true
 	}
 	l.at("load:checked")
-	l.mu.Lock()
-	stale := want <= l.acted
-	l.mu.Unlock()
-	if stale { // before the look at the other engine: a load that was replaced says so, and is not a failure
+	var ok bool                              // is this still the newest request?
+	epoch, err := l.n.takeGPU(gpuChat, want) // only now: a load that failed a check above has not touched what runs
+	if errors.Is(err, errLoadReplaced) {
 		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
 		return false
 	}
-	if l.n.vllm.busyNow() > 0 { // again: the check above can have taken minutes
-		fail("the model is answering a request: try again when the node is idle")
+	if err != nil {
+		fail("%v", err)
 		return true
-	}
-	epoch, ok, busyNow := l.stopForLoad(want)
-	if busyNow {
-		fail("the model is answering a request: try again when the node is idle")
-		return true
-	}
-	if !ok {
-		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
-		return false
 	}
 	l.mu.Lock()
 	if l.epoch == epoch {
 		l.asked = asked
 	}
 	l.mu.Unlock()
-	// One engine holds the GPU. Only here, once this load is the one that goes ahead: a load that
-	// failed a check above has not touched the vLLM model (node_vllm.go).
-	if l.n.vllm.stop() {
-		l.n.saveAutoload(nil)
-	}
 	l.touch()
 	l.n.touchModel(ml.Name)
 	files := make([]string, 0, len(m.Files))
@@ -1977,9 +1972,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 
 // runInference handles a job with kind "inference".
 func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult) {
-	if n.sd != nil && n.sd.running() && n.sd.idle() {
-		n.sd.stop() // an image model holds GPU memory the chat model needs
-	}
+	n.sd.stopIdle() // an image model holds GPU memory the chat model needs
 	var spec InferenceSpec
 	if err := json.Unmarshal(jd.Spec, &spec); err != nil || len(spec.Messages) == 0 {
 		res.Status, res.Error = "failed", errf("bad_request", false, "inference spec needs messages")
