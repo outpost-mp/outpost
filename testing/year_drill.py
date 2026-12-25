@@ -486,7 +486,8 @@ def seed(d):
     os.makedirs(DIR + "/pack/llama-fake", exist_ok=True); exe = DIR + "/pack/llama-fake/llama-server"
     text = open(HERE + "/e2e/fake_llama_server.py").read()
     text = re.sub(r"time\.sleep\((.+?)\)(?=[;\n])", r"time.sleep(\1 * 0.01)", text).replace("STARTED < 1", "STARTED < 0.05")
-    text = re.sub(r"with open\(os\.path\.join\(os\.environ\.get\(\"OUTPOST_E2E_DIR\".*\n.*\n", "pass\n", text)
+    text = re.sub(r"with open\(os\.path\.join\(os\.environ\.get\(\"OUTPOST_E2E_DIR\", \"\.\"\), \"prompts\.log\".*\n.*\n", "pass\n", text)  # it would fill the disk
+    compile(text, exe, "exec")  # a stand-in that does not start would make a year without a single answer
     open(exe, "w").write(text); os.chmod(exe, 0o755)
     with tarfile.open(f"{rt}/{arc}", "w:gz") as t: t.add(DIR + "/pack/llama-fake", "llama-fake")
     b = open(f"{rt}/{arc}", "rb").read(); meta["sha256"], meta["bytes"] = hashlib.sha256(b).hexdigest(), len(b)
