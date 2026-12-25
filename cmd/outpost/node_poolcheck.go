@@ -174,7 +174,7 @@ func (l *llamaMgr) whyNoAnswer(e *ErrInfo) string {
 // or "". An answer that stops where it should ("OK", "23") is far too short for it.
 func repeatedPiece(s string) string {
 	s = strings.TrimSpace(s)
-	for p := 1; p <= 12; p++ {
+	for p := 1; p <= collapsePiece; p++ {
 		if len(s) >= max(24, 6*p) && s[p:] == s[:len(s)-p] {
 			return s[:p]
 		}

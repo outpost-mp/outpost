@@ -39,6 +39,11 @@ func runFakeLlamaServer(args []string) {
 			}
 		}()
 	}
+	if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
+		if b, _ := os.ReadFile(f); strings.HasPrefix(string(b), "lost") { // a new server has its wits back
+			_ = os.WriteFile(f, nil, 0o644)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		// $OUTPOST_FAKE_SICK names a file: while it is there the server runs but never becomes ready.
@@ -71,7 +76,11 @@ func runFakeLlamaServer(args []string) {
 				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{}}],\"prompt_progress\":{\"total\":4000,\"cache\":0,\"processed\":%d,\"time_ms\":1}}\n\n", n)
 				w.(http.Flusher).Flush()
 			}
+			own := strings.Contains(string(body), poolShortAsk)
 			switch {
+			case string(mode) == "lost" || string(mode) == "always" || string(mode) == "loops" && !own && !long || string(mode) == "lost long" && !own: // node_poolcollapse_test.go
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", "Well, "+strings.Repeat("@ ", 1500))
+				return
 			case strings.HasPrefix(string(mode), "say "): // "say short|long": that piece 24 times
 				a, b, _ := strings.Cut(string(mode)[4:], "|")
 				if long {
