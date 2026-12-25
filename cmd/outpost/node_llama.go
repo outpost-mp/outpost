@@ -308,6 +308,11 @@ type llamaMgr struct {
 	portTries int   // times that happened since the load began
 	telling   int   // epoch of the load that still has to report how it ended: a start that fails meanwhile is its to report (notStarted)
 
+	collapses  int       // answers of a pooled model in a row that ended in endless repeats (node_poolcollapse.go)
+	collapsing int       // what is known of that: collapseLooking, collapseModel, or 0
+	reloadedAt time.Time // when it was last started again for that
+	nonsense   bool      // and this process was ended for it (with hung)
+
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
 	locked   bool // the running server was started behind the network lock (node_quiet.go)
@@ -877,6 +882,7 @@ func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op s
 	l.mu.Lock()
 	if l.epoch == epoch {
 		l.portTries, l.telling = 0, epoch
+		l.collapsing, l.reloadedAt = 0, time.Time{}
 		if l.testing = 0; ml.pooled() {
 			l.testing = epoch // before the server runs: nobody may ask it ahead of the test
 		}
@@ -1111,7 +1117,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		}
 		return errSuperseded
 	}
-	l.hung, l.readyAt, l.again, l.againErr = false, time.Time{}, false, nil
+	l.collapses = 0
+	l.hung, l.nonsense, l.readyAt, l.again, l.againErr = false, false, time.Time{}, false, nil
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -1158,6 +1165,8 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if l.logTail != nil {
 		tail = lastLines(l.logTail.String(), 4)
 	}
+	nonsense := l.nonsense
+	l.nonsense = false
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
 	seq := l.seq
 	if !l.readyAt.IsZero() { // it did work
@@ -1202,6 +1211,8 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		return
 	}
 	switch {
+	case nonsense:
+		l.n.noteCrash(ml.Name + ": its answers became endless repeats, so the pooled model was loaded again")
 	case hung:
 		l.n.noteCrash(ml.Name + ": llama-server stopped answering, so it was stopped and started again")
 	case wasUp:
@@ -1456,6 +1467,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	// saving and loading chat caches, which can take a while and happens before
 	// the request itself, so a load, an unload or the idle unload does not take
 	// the server away in the middle.
+	l.awaitCollapse(ctx)
 	l.mu.Lock()
 	testing := l.testingLocked()
 	l.mu.Unlock()
@@ -1471,6 +1483,8 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		l.lastUsed = time.Now()
 		l.mu.Unlock()
 	}()
+	emit, ended := l.watchCollapse(emit)
+	defer ended() // before the turn is given back
 	st, slot := l.kvAcquire(ctx, spec.KV)
 	if st == nil {
 		return l.chatSlot(ctx, spec, emit, prog, tool, nil, -1)
