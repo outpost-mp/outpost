@@ -16,6 +16,7 @@ on:
       - Dependabot notices
       - Upgrade drill
       - Soak
+      - Container image
     types: [completed]
 
 permissions:

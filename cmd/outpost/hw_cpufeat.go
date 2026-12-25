@@ -52,6 +52,7 @@ const vmThreadsMin = 8
 // hardware threads for everything else. A virtual machine usually shows every virtual CPU as a core of
 // its own, so llama.cpp takes them all, and its threads wait for each other at every step: one other busy
 // program then stalls them all (measured: 13 down to 3 tok/s). One CPU left free avoids that.
+// Also set where this program may not use the whole machine.
 var vmThreads = sync.OnceValue(func() int {
 	if runtime.GOOS != "linux" {
 		return 0
@@ -59,6 +60,12 @@ var vmThreads = sync.OnceValue(func() int {
 	b, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
 		return 0
+	}
+	if all := strings.Count("\n"+string(b), "\nprocessor"); cpuCount() < all {
+		// Not all of the machine is ours (a container with a CPU limit), and llama.cpp counts the whole machine.
+		c := CPUInfo{Cores: all}
+		linuxCPU(&c)
+		return min(cpuCount(), c.Cores)
 	}
 	return vmThreadsFrom(string(b), runtime.NumCPU())
 })

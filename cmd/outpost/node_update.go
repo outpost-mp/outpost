@@ -22,6 +22,10 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		status("failed", "the built-in node updates with the controller")
 		return
 	}
+	if inContainer() {
+		status("failed", "this node "+msgImageDecides)
+		return
+	}
 	fail := func(format string, a ...any) {
 		msg := withDefenderHint(advised(fmt.Sprintf(format, a...)), n.dataDir)
 		log.Printf("update to %s failed: %s", u.Version, msg)
@@ -122,6 +126,10 @@ func (n *Node) applyRollback(version string) {
 	}
 	if n.local {
 		status("failed", "the built-in node rolls back with the controller")
+		return
+	}
+	if inContainer() {
+		status("failed", "this node "+msgImageDecides)
 		return
 	}
 	n.mu.Lock()

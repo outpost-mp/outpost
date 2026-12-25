@@ -153,6 +153,9 @@ func movedMachine(was, now whereFile) bool {
 func (c *Controller) noteMoves() {
 	now := whereFile{Listen: c.listen, Advertise: c.advertise, Auto: c.advertiseAuto, OS: runtime.GOOS, Arch: runtime.GOARCH, Machine: machineID(), At: time.Now()}
 	now.Host, _ = os.Hostname()
+	if inContainer() {
+		now.Host, now.Machine = containerHost, ""
+	}
 	var was whereFile
 	if b, err := os.ReadFile(c.wherePath()); err == nil {
 		_ = json.Unmarshal(b, &was)

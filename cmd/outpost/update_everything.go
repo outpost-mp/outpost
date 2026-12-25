@@ -52,6 +52,15 @@ func (c *Controller) endEverything(state, text string) {
 
 // controllerReleaseLocked is the uploaded release for this controller when it is newer than the running one.
 func (c *Controller) controllerReleaseLocked() *Release {
+	if inContainer() {
+		return nil // container.go
+	}
+	return c.newerOwnReleaseLocked()
+}
+
+// newerOwnReleaseLocked is the stored release for the controller's system when it is newer than the running one, also
+// where it cannot be installed because the controller runs in a container.
+func (c *Controller) newerOwnReleaseLocked() *Release {
 	rel := c.releases[thisPlatform()]
 	if rel == nil || compareVersions(rel.Version, Version) <= 0 {
 		return nil

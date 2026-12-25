@@ -420,7 +420,7 @@ func (r *rpcMgr) startTLS(bin string, rs RPCStart, wantGen int) {
 	}
 	threads := rs.Threads
 	if threads <= 0 {
-		threads = runtime.NumCPU()
+		threads = cpuCount()
 	}
 	cfg := rpcConfig{Host: rs.Host, Threads: threads, TLS: true, Token: rs.Token}
 	r.mu.Lock()

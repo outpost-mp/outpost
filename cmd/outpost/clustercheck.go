@@ -159,7 +159,11 @@ func (c *Controller) checkNode(row *checkRow) {
 		c.setStep(row, "version", "warn", "unknown")
 	case compareVersions(hello.AgentVersion, Version) < 0:
 		c.setStep(row, "version", "warn", hello.AgentVersion+" · update")
-		c.addNote(row, "warn", fmt.Sprintf("runs %s, older than the controller (%s). Update it on the Updates page.", hello.AgentVersion, Version), "")
+		how := "Update it on the Updates page."
+		if hello.Container {
+			how = "It runs in a container: start it from the newer image."
+		}
+		c.addNote(row, "warn", fmt.Sprintf("runs %s, older than the controller (%s). %s", hello.AgentVersion, Version, how), "")
 	default:
 		c.setStep(row, "version", "ok", hello.AgentVersion)
 	}

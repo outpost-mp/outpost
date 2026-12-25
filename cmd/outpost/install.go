@@ -582,6 +582,10 @@ func restartControllerService() error {
 		}
 		fmt.Println("Restarted outpost-controller; sign in with the new password.")
 	} else {
+		if inContainer() {
+			fmt.Println("Restart the container so the change takes effect.")
+			return nil
+		}
 		fmt.Println("If a controller is running by hand, restart it so the change takes effect.")
 	}
 	return nil

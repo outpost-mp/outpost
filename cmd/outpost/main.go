@@ -137,7 +137,7 @@ func defaultDataDir(mode string) string {
 			return filepath.Join("/Library/Application Support/outpost", mode)
 		}
 	default:
-		if os.Geteuid() == 0 {
+		if os.Geteuid() == 0 || inContainer() { // the image's volume, also with --user
 			return filepath.Join("/var/lib/outpost", mode)
 		}
 	}

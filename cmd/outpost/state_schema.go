@@ -80,11 +80,15 @@ func restoreAdvice(agentDir, writtenBy string) string {
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool { return compareVersions(cands[i], cands[j]) < 0 })
-	if len(cands) > 0 {
-		return fmt.Sprintf("To go back to this version's data: stop the controller, copy the files in %s over the data folder (this loses what was changed since), then start it. Or install Outpost %s or newer again and nothing is lost.",
-			filepath.Join(agentDir, "state-before-"+cands[0]), orUnknown(writtenBy))
+	again := fmt.Sprintf("install Outpost %s or newer again", orUnknown(writtenBy))
+	if inContainer() {
+		again = fmt.Sprintf("run the image of Outpost %s or newer again", orUnknown(writtenBy))
 	}
-	return fmt.Sprintf("No state-before copy is kept for this. Install Outpost %s or newer again, or restore a backup made by this version.", orUnknown(writtenBy))
+	if len(cands) > 0 {
+		return fmt.Sprintf("To go back to this version's data: stop the controller, copy the files in %s over the data folder (this loses what was changed since), then start it. Or %s and nothing is lost.",
+			filepath.Join(agentDir, "state-before-"+cands[0]), again)
+	}
+	return fmt.Sprintf("No state-before copy is kept for this. To go on, %s, or restore a backup made by this version.", again)
 }
 
 // writeStateMark records the schema and version of the program that is about to write state, when they differ.
