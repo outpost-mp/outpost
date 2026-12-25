@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,5 +76,43 @@ func TestOperationReportsHaveALimit(t *testing.T) {
 	}
 	if !slices.Equal(left, []int64{16, 17, 18, 19, 20}) || n.mail.bytes != 100 {
 		t.Errorf("left %v, %d bytes", left, n.mail.bytes)
+	}
+}
+
+// systemd reads % and $ in a service's command line as its own, so a new data folder with one is refused. One that the
+// installed service uses already is not: it runs.
+func TestInstallRefusesAFolderSystemdMisreads(t *testing.T) {
+	unixOnly(t)
+	unit := func(dir string) string {
+		return unitText("node", "Outpost node", "alice", "/home/alice", []string{"node", "--data", dir})
+	}
+	for _, tc := range []struct {
+		dir, unit string
+		ok        bool
+	}{
+		{"/srv/outpost data", "", true},
+		{"/srv/50% x", "", false},
+		{"/srv/${HOME}", "", false},
+		{"/srv/50% x", unit("/srv/other"), false},
+		{"/srv/50% x", unit("/srv/50% x"), true},
+		{"/srv/50% x/", unit("/srv/50% x"), true},
+	} {
+		err := unitFolderOK(tc.dir, tc.unit)
+		if (err == nil) != tc.ok || err != nil && (!strings.Contains(err.Error(), tc.dir) || !strings.Contains(err.Error(), "--data DIR")) {
+			t.Errorf("%s: %v", tc.dir, err)
+		}
+	}
+
+	// Before anything is made and before the join code is used.
+	u, err := user.Current()
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := filepath.Join(t.TempDir(), "50% x")
+	if err := installNode([]string{"--user", u.Username, "--data", dir, "--join", "not a code"}); err == nil || !strings.Contains(err.Error(), "--data DIR") {
+		t.Errorf("install node: %v", err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("the folder was made")
 	}
 }
