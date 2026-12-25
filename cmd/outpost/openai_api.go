@@ -341,6 +341,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	var code int
 	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r)) })
 	if err != nil {
+		sayWhen(hold, err)
 		fail(code, oaiModelErr(code, err))
 		return
 	}

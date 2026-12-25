@@ -1644,14 +1644,14 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		}
 		if now := time.Now(); now.Sub(c.line.movedAt(spot)) > wait || now.Sub(start) > lineLongest(wait) {
 			switch {
-			case len(cands) == 0 && want != nil:
-				return "", noneErr
+			case len(cands) == 0 && want != nil: // one was expected all along (nodeMayBecomeReady)
+				return "", &askAgainErr{noneErr, retryLoading}
 			case len(cands) == 0 && pref != "" && pref != "auto":
 				return "", errors.New("that node is offline, paused or has no model ready: check it on the Nodes page, or pick another")
 			case len(cands) == 0:
-				return "", errors.New("no node has a model ready; load one on the Nodes page")
+				return "", &askAgainErr{errors.New("no node has a model ready; load one on the Nodes page"), retryLoading}
 			}
-			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", time.Since(start).Round(time.Second))
+			return "", &askAgainErr{fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", time.Since(start).Round(time.Second)), retrySoon}
 		}
 		c.awaitTurn(ctx, spot, woke, 500*time.Millisecond)
 		if err := ctx.Err(); err != nil {

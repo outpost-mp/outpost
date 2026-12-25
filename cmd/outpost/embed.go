@@ -98,6 +98,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	var cands []cand
 	old := false                  // a node was left out because its Outpost is too old for this job
 	resting := false              // a node was left out only because a job on it just failed
+	var rested time.Duration      // and the first of those is back after this
 	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
 	c.mu.Lock()
@@ -111,6 +112,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			continue
 		}
 		if until := c.peekLiveLocked(id).cooldown; !until.IsZero() && now.Before(until) {
+			if left := until.Sub(now); !resting || left < rested {
+				rested = left
+			}
 			resting = true
 			continue
 		}
@@ -138,7 +142,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		return "", errDecideNoRoom
 	}
 	if len(cands) == 0 && resting && feature == "" {
-		return "", errors.New("the nodes that could do this are resting after a job that just failed: try again in a minute")
+		return "", &askAgainErr{errors.New("the nodes that could do this are resting after a job that just failed: try again in a minute"), max(rested, time.Second)}
 	}
 	if len(cands) == 0 {
 		if feature != "" {
