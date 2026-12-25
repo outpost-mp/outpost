@@ -346,6 +346,9 @@ func (nc *nodeConn) send(typ string, body any) error { return nil }
 func (c *Controller) a() { c.b() }
 func (c *Controller) b() { time.Sleep(time.Second) }`, "calls c.a(), which c.b(), which sleeps"},
 		{"in a Locked helper", `func (c *Controller) fLocked() { time.Sleep(time.Second) }`, "holds Controller.mu and sleeps"},
+		{"the end of a program the node started", `func (c *Controller) f(n *Node) { srv, err := n.startChild(nil); c.mu.Lock(); if err != nil { srv.kill() }; c.mu.Unlock() }
+type child struct { exited chan struct{} }
+func (c *child) kill() { <-c.exited }`, "calls srv.kill(), which waits for a channel"},
 		{"after the lock", `func (c *Controller) f(id string) { c.mu.Lock(); nc := c.conns[id]; c.mu.Unlock(); nc.send("x", nil); time.Sleep(time.Second) }`, ""},
 		{"on another goroutine", `func (c *Controller) f(id string) { c.mu.Lock(); nc := c.conns[id]; go nc.send("x", nil); go func() { time.Sleep(time.Second) }(); c.mu.Unlock() }`, ""},
 		{"a select with a default", `func (t *Task) f() { t.mu.Lock(); select { case t.ch <- 1: default: }; t.mu.Unlock() }`, ""},
