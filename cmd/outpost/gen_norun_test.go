@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const notHereMsg = "sd-server does not run here: exit status 127 ./sd-server: CPU ISA level is lower than required"
+
+// twoGenNodes: node "n" makes pictures; "old" has the bigger card and no program yet, and its processor cannot run it.
+// installs counts what "old" was sent.
+func twoGenNodes(t *testing.T) (c *Controller, installs func() int) {
+	t.Helper()
+	c = sdPrepController(t)
+	srv, _, _ := sdCloud(t)
+	c.settings.ModelSource = srv.URL
+	def := imageModel("flux1-schnell-q8")
+	h := *c.nodes["n"].Hello
+	h.SDRuntime, h.Models = &RuntimeInfo{Build: "master-abc", Variant: "linux-x64-vulkan"}, []ModelInfo{{Name: def.Dir()}}
+	old := h
+	old.SDRuntime, old.RunID, old.GPUs = nil, "r1", []GPUInfo{{Vendor: "amd", VRAMBytes: 24 << 30}}
+	c.nodes["n"].Hello = &h
+	c.nodes["old"] = &NodeRec{ID: "old", Name: "old", Hello: &old}
+	var specs []GenSpec
+	var mu sync.Mutex
+	fakeGenNode(t, c, "n", []byte("\x89PNG\r\n\x1a\nimage"), &specs, &mu, func(GenSpec) *ErrInfo { return nil })
+	seen := sdNode(t, c, "old", func(string) string { return notHereMsg })
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { defer close(done); c.genLoop(stop) }()
+	t.Cleanup(func() { close(stop); <-done; c.gens.making.Wait() })
+	return c, func() int { return len(seen()) }
+}
+
+func askPicture(t *testing.T, c *Controller, count int) string {
+	t.Helper()
+	rec, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: count}, "ui")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.ID
+}
+
+func nodeBusy(c *Controller, id string, busy int) {
+	c.mu.Lock()
+	c.liveLocked(id).hb = &Heartbeat{InferenceBusy: busy}
+	c.mu.Unlock()
+	c.genKick()
+}
+
+// The fault from a real cluster: while the good node was busy, every picture went to a node whose processor cannot run
+// the program, and failed there.
+func TestPictureComesBackFromANodeThatCannotRunTheProgram(t *testing.T) {
+	c, installs := twoGenNodes(t)
+	nodeBusy(c, "n", 1)
+	first := askPicture(t, c, 1)
+	waitUntil(t, "the other node to be tried", func() bool { return installs() == 1 })
+	waitGen(t, c, first, "queued") // it waits for the good node
+	second := askPicture(t, c, 2)
+	time.Sleep(100 * time.Millisecond)
+	if n := installs(); n != 1 {
+		t.Fatalf("the node that cannot run it was tried %d times", n)
+	}
+	nodeBusy(c, "n", 0)
+	for _, id := range []string{first, second} {
+		for _, it := range waitGen(t, c, id, "done").Items {
+			if it.Node != "n" || it.Error != "" {
+				t.Errorf("made on %q, error %q", it.Node, it.Error)
+			}
+		}
+	}
+}
+
+// With no other node the pictures fail with the reason, also those behind the first; Retry tries the node again.
+func TestPicturesFailWhenOnlyThatNodeIsLeft(t *testing.T) {
+	c, installs := twoGenNodes(t)
+	c.mu.Lock()
+	c.nodes["n"].Hello.GPUs, c.nodes["n"].Hello.RAMBytes = nil, 1<<30 // too small now
+	c.mu.Unlock()
+	id := askPicture(t, c, 3)
+	for _, it := range waitGen(t, c, id, "failed").Items {
+		if !strings.Contains(it.Error, "not run") {
+			t.Errorf("picture %d: %q", it.Index, it.Error)
+		}
+	}
+	if n := installs(); n != 1 {
+		t.Errorf("tried %d times", n)
+	}
+	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), "old: stable-diffusion.cpp does not run") {
+		t.Errorf("a new picture: %v", err)
+	}
+	if code, body := genAsk(t, c, "POST", "/api/images/"+id+"/retry", ""); code != 200 {
+		t.Fatal(code, body)
+	}
+	waitUntil(t, "Retry to try the node again", func() bool { return installs() == 2 })
+	waitGen(t, c, id, "failed")
+}
+
+func TestWhatEndsTheMarkOfANode(t *testing.T) {
+	const v = "linux-x64-vulkan"
+	for name, change := range map[string]func(*Controller, *Hello){
+		"":                        func(*Controller, *Hello) {},
+		"a new build":             func(c *Controller, _ *Hello) { c.runtimes["sd-"+v] = &RuntimeRec{Build: "b2"} },
+		"a restart of the node":   func(_ *Controller, h *Hello) { h.RunID = "r2" },
+		"another Outpost version": func(_ *Controller, h *Hello) { h.AgentVersion = "9.9.9" },
+		"the program is there":    func(_ *Controller, h *Hello) { h.SDRuntime = &RuntimeInfo{Build: "b1", Variant: v} },
+		"an install that worked":  func(c *Controller, h *Hello) { c.noteSDRuns("n", v, "b1", h, nil) },
+		"a day later": func(c *Controller, _ *Hello) {
+			k := c.gens.noRun["n|"+v]
+			k.until = k.until.Add(-sdNoRunFor)
+			c.gens.noRun["n|"+v] = k
+		},
+	} {
+		c := genController(t)
+		c.runtimes["sd-"+v] = &RuntimeRec{Build: "b1"}
+		h := &Hello{RunID: "r1", AgentVersion: "1.0.0"}
+		c.noteSDRuns("n", v, "b1", h, errors.New(notHereMsg))
+		change(c, h)
+		if got := c.sdNoRunLocked("n", v, h); got != (name == "") {
+			t.Errorf("%q: marked %v", name, got)
+		}
+	}
+}
+
+func TestWhichInstallErrorsAreAboutTheNode(t *testing.T) {
+	for msg, want := range map[string]bool{
+		notHereMsg: true,
+		glibcTooOldMarker + ": this build needs glibc 2.38 or newer, this machine has glibc 2.31":                                      true,
+		"stable-diffusion.cpp needs libvulkan.so.1, which this machine does not have. Install it with: sudo apt install -y libvulkan1": true,
+		"download: connection reset":       false,
+		"extract: no space left on device": false,
+		"timed out waiting for runtime.sd": false,
+	} {
+		if got := saysNotHere(errors.New(msg)); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+	if saysNotHere(fmt.Errorf("%w: Outpost restarted there", errNodeAway)) {
+		t.Error("a node that went away says nothing about the program")
+	}
+	// A failed download on the node is no mark, and the picture is not sent elsewhere for it.
+	c := sdPrepController(t)
+	srv, _, _ := sdCloud(t)
+	c.settings.ModelSource = srv.URL
+	sdNode(t, c, "n", func(string) string { return "download: connection reset" })
+	if err := c.ensureSDOnNode(context.Background(), "n", imageModel("flux1-schnell-q8")); err == nil || isSDNotHere(err) || len(c.gens.noRun) != 0 {
+		t.Errorf("%v, marks %v", err, c.gens.noRun)
+	}
+}

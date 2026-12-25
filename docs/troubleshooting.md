@@ -301,6 +301,11 @@ node. Load a smaller model, or this one with a smaller context; what fits on whi
 switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
 24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.
 
+**A picture fails with "sd-server does not run here".** The processor or system of that node is too old for
+stable-diffusion.cpp, or a library is missing, which the message then names. Outpost sends no more pictures to that node
+until it is restarted or updated, or for a day, and other nodes make them. You see the message only when no other node
+can. After installing what was missing, press **Retry**.
+
 **The model runs on the processor although the node has a graphics card.** A node that misses its card, for example right
 after an update, looks for it again by itself, and Outpost loads the model again on the card once nothing uses the node.
 The node's History says "Graphics card not found" and "Graphics card found again", and on Windows the node's log says what

@@ -130,6 +130,14 @@ func checkLlamaRuns(server string) string {
 	return checkBinaryRuns(server, "llama-server", "llama.cpp", "version:")
 }
 
+// The words of checkBinaryRuns for a program that does not start on this machine. The controller looks for them
+// (saysNotHere), so they stay as they are: nodes of other versions say them too.
+const (
+	binaryNotHere = "does not run here"
+	binaryNoLib   = "which this machine does not have"
+	binaryNoStart = "still fails to start after supplying bundled libraries"
+)
+
 // checkBinaryRuns runs `server --version`, supplying bundled libraries the system
 // is missing (written next to the binary; llamaEnv puts that folder on the library
 // path). okMarker is text in the output that shows the program started even though
@@ -152,7 +160,7 @@ func checkBinaryRuns(server, exeName, product, okMarker string) string {
 		}
 		m := missingLibRe.FindSubmatch(out)
 		if m == nil {
-			return fmt.Sprintf("%s does not run here: %v %s", exeName, err, strings.TrimSpace(lastLines(string(out), 3)))
+			return fmt.Sprintf("%s "+binaryNotHere+": %v %s", exeName, err, strings.TrimSpace(lastLines(string(out), 3)))
 		}
 		lib := string(m[1])
 		gz, ok := bundledLibs[lib]
@@ -167,11 +175,11 @@ func checkBinaryRuns(server, exeName, product, okMarker string) string {
 			}
 		}
 		if pkg, ok := aptPackage[lib]; ok {
-			return fmt.Sprintf("%s needs %s, which this machine does not have. Install it with: sudo apt install -y %s", product, lib, pkg)
+			return fmt.Sprintf("%s needs %s, "+binaryNoLib+". Install it with: sudo apt install -y %s", product, lib, pkg)
 		}
-		return fmt.Sprintf("%s needs the system library %s, which this machine does not have.", product, lib)
+		return fmt.Sprintf("%s needs the system library %s, "+binaryNoLib+".", product, lib)
 	}
-	return exeName + " still fails to start after supplying bundled libraries"
+	return exeName + " " + binaryNoStart
 }
 
 func writeGunzip(dst string, gz []byte) error {

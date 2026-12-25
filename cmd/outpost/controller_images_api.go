@@ -263,6 +263,7 @@ func (c *Controller) handleRetryGen(w http.ResponseWriter, r *http.Request) {
 	if rec == nil {
 		return
 	}
+	c.retrySD(rec)
 	c.gens.mu.Lock()
 	for _, it := range rec.Items {
 		if it.Status == "failed" || it.Status == "cancelled" {
