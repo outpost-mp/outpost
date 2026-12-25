@@ -350,7 +350,7 @@ func openSockets(l *sealedLayout) error {
 			}
 			added[a] = true
 		}
-		ln, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(netip.AddrPortFrom(a, e.Port)))
+		ln, err := listenWhenThere(netip.AddrPortFrom(a, e.Port))
 		if err != nil {
 			return err
 		}
@@ -368,6 +368,18 @@ func openSockets(l *sealedLayout) error {
 		}
 	}
 	return nil // this process's own copies go at the exec
+}
+
+// listenWhenThere listens on an address that was just added. The kernel makes a new IPv6 address usable a moment later,
+// from work of its own (duplicate address detection, although it does nothing on loopback); until then a bind says
+// that there is no such address, and on a busy machine the program failed to start.
+func listenWhenThere(a netip.AddrPort) (*net.TCPListener, error) {
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		ln, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(a))
+		if err == nil || !errors.Is(err, unix.EADDRNOTAVAIL) || !a.Addr().Is6() || time.Now().After(end) {
+			return ln, err
+		}
+	}
 }
 
 func receiveSockets(f *os.File, n int, until time.Time) (files []*os.File, err error) {

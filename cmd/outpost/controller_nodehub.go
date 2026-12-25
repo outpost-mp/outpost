@@ -385,23 +385,69 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
+	res := c.readResult(nodeID, env)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.handleNodeMessageLocked(nodeID, env)
+	c.handleNodeMessageLocked(nodeID, env, res)
+}
+
+// readResult is a job's result, read before c.mu is taken: one can be many megabytes, and while it was read under the
+// lock no page, no other node and no sign of life to this one (keepAlive) got through. nil for any other message and
+// for one that cannot be read.
+type readResult struct {
+	JobResult
+	exec  *ExecOutput
+	infer *InferenceOutput
+}
+
+func (c *Controller) readResult(nodeID string, env *Envelope) *readResult {
+	if env.Type != "job.result" || nodeBodyTooBig(env.Type, env.Body) {
+		return nil
+	}
+	r := &readResult{}
+	if json.Unmarshal(env.Body, &r.JobResult) != nil {
+		return nil
+	}
+	c.mu.Lock()
+	kind := ""
+	if j := c.jobs[r.JobID]; j != nil && j.NodeID == nodeID && j.Ended == nil {
+		kind = j.Kind // never changes
+	}
+	c.mu.Unlock()
+	if len(r.Output) == 0 {
+		return r
+	}
+	switch kind {
+	case "exec":
+		var eo ExecOutput
+		if json.Unmarshal(r.Output, &eo) == nil {
+			clampFloats(&eo)
+			r.exec = &eo
+		}
+	case "inference":
+		var io InferenceOutput
+		if json.Unmarshal(r.Output, &io) == nil {
+			io.clean()
+			r.infer = &io
+		}
+	}
+	return r
 }
 
 // handleNodeMail handles a numbered report unless the controller has it already. Taking its number and acting on it
 // are one step: a replaced connection's reader may still hold report 7 when the new connection brings 8, and an old
 // "loading" must not land after the "done" that followed it.
 func (c *Controller) handleNodeMail(nodeID, run string, env *Envelope) {
+	res := c.readResult(nodeID, env)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.takeMailLocked(nodeID, run, env.Seq) {
-		c.handleNodeMessageLocked(nodeID, env)
+		c.handleNodeMessageLocked(nodeID, env, res)
 	}
 }
 
-func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
+// handleNodeMessageLocked acts on a message; res is what readResult made of it.
+func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *readResult) {
 	if c.nodes[nodeID] == nil {
 		return // removed in the web UI: its connection stays open for a moment, and must not bring its records back
 	}
@@ -488,8 +534,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 		j.OutBytes += len(o.Data)
 		j.Chunks = append(j.Chunks, outChunk{o.Seq, o.Stream, o.Data})
 	case "job.result":
-		var res JobResult
-		if json.Unmarshal(env.Body, &res) != nil {
+		if res == nil {
 			return
 		}
 		j := c.jobs[res.JobID]
@@ -506,19 +551,12 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 		default: // a job that has ended must not count as running for good
 			res.Status = "failed"
 		}
-		j.Result = &res
-		if j.Kind == "exec" {
-			var eo ExecOutput
-			if len(res.Output) > 0 && json.Unmarshal(res.Output, &eo) == nil {
-				clampFloats(&eo)
-				j.ExecOutput = &eo
-			}
-		} else if j.Kind == "inference" {
-			var io InferenceOutput
-			if len(res.Output) > 0 && json.Unmarshal(res.Output, &io) == nil {
-				io.clean()
-				j.Inference = &io
-			}
+		j.Result = &res.JobResult
+		if res.exec != nil {
+			j.ExecOutput = res.exec
+		}
+		if res.infer != nil {
+			j.Inference = res.infer
 		}
 		c.finishJobLocked(j, res.Status, nil)
 	case "node.hello_update":

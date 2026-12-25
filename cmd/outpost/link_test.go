@@ -418,12 +418,10 @@ func TestBigMessageOnASlowLink(t *testing.T) {
 		t.Fatal("the controller does not watch its end of the connection")
 	}
 	r.link.down.Store(true)
-	start = time.Now()
-	if err := nc.send("node.settings", strings.Repeat("x", 20<<20)); err == nil {
+	gaveUp := make(chan error, 1)
+	go func() { gaveUp <- nc.send("node.settings", strings.Repeat("x", 20<<20)) }()
+	if waitChan(t, gaveUp, "the controller to give up") == nil {
 		t.Error("20 MB went into a link that carries nothing")
-	}
-	if took := time.Since(start); took > 10*time.Second {
-		t.Errorf("gave up only after %s", took)
 	}
 }
 
