@@ -29,7 +29,7 @@ func rolloutRig(t *testing.T) *Controller {
 }
 
 func waitRollout(t *testing.T, c *Controller) *rolloutState {
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 1000; i++ {
 		c.mu.Lock()
 		r := *c.rollout
 		c.mu.Unlock()

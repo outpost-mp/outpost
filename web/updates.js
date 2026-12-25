@@ -20,7 +20,7 @@ function nodeUpdRow(n) {
     } else if (u && u.state === 'failed') prog = `<span class="error-msg u2">${esc(u.error)}</span>`;
     else if (u && u.state === 'done' && (srvNow() - new Date(u.updated)) < 600000) prog = `<span class="st-done">✓ updated</span>`;
     const ro0 = state.rollout;
-    if (ro0 && !ro0.ended && ro0.state === 'checking' && ro0.canary === n.id && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
+    if (ro0 && !ro0.ended && (ro0.state === 'checking' && ro0.canary === n.id || (ro0.wave || []).includes(n.id)) && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
     const busy = u && UPD_BUSY.includes(u.state);
     const canUpdate = updIndiv && n.update_to && n.online && !busy;
     const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
@@ -130,9 +130,10 @@ function renderUpdates() {
   // A controller restart that waits for downloads, uploads or copies to finish (restart_hold.go).
   const hold = state.restart_hold, holdWaiting = hold && !hold.ended && hold.state === 'waiting';
   const holdFailed = hold && hold.state === 'failed' && recent(hold);
+  const roText = () => ro.text + (!ro.rest ? '' : ro.state === 'rolling' ? `; ${ro.rest} more follow` : `; ${ro.rest} more wait until it passes a quick check`);
   // One line for the whole run when Update everything is running or just ended badly, else the node rollout.
-  const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: (roRunning && ueRunning ? `${ro.text}${ro.rest ? `; ${ro.rest} more wait until it passes a quick check` : ''}` : ue.text) + (ueRunning ? '…' : ''), bad: ue.state === 'failed' }
-    : roRunning ? { text: `${ro.text}${ro.rest ? `; ${ro.rest} more wait until it passes a quick check` : ''}…`, bad: false }
+  const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: (roRunning && ueRunning ? roText() : ue.text) + (ueRunning ? '…' : ''), bad: ue.state === 'failed' }
+    : roRunning ? { text: roText() + '…', bad: false }
     : recent(ro) && ro.state === 'failed' ? { text: `${ro.text} (${ago(ro.ended)})`, bad: true }
     : holdFailed ? { text: `${hold.text} (${ago(hold.ended)})`, bad: true } : null;
   const total = uc.nodes + (uc.ctl ? 1 : 0), working = roRunning || ueRunning || ctlUpdating || holdWaiting;
@@ -143,8 +144,8 @@ function renderUpdates() {
   const det = `<button type="button" class="small link-btn" data-act="upd-toggle" aria-expanded="${open}">${open ? '▾' : '▸'} Details</button>`;
   let bar0;
   if (working) {
-    // Real progress: machines finished out of all the machines in this run. The nodes still waiting for the first
-    // one's check (ro.rest) and the controller (last, when it has an update) count as not done yet; a node that is
+    // Real progress: machines finished out of all the machines in this run. The nodes still waiting for their
+    // turn (ro.rest) and the controller (last, when it has an update) count as not done yet; a node that is
     // downloading or installing earns part of a machine, so the bar moves while a long download runs.
     const flagged = state.nodes.filter((n) => n.update && (n.update_to || n.update.state === 'done') && (UPD_BUSY.includes(n.update.state) || n.update.state === 'done') && srvNow() - new Date(n.update.updated) < 3600e3);
     const done = flagged.filter((n) => n.update.state === 'done').length;
@@ -166,7 +167,7 @@ function renderUpdates() {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
   } else if (total) {
     const sub = uc.offline ? `${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : '';
-    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button class="small" data-act="gh-check" ${g.busy ? 'disabled' : ''} title="Looks for a newer release now">${g.busy && g.busy.startsWith('checking') ? 'Checking…' : 'Check now'}</button><button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes, and the controller last (it restarts).">Update everything</button></div>`;
+    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button class="small" data-act="gh-check" ${g.busy ? 'disabled' : ''} title="Looks for a newer release now">${g.busy && g.busy.startsWith('checking') ? 'Checking…' : 'Check now'}</button><button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes in small groups, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
     const src = !state.github_updates ? '' : !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
     const other = state.nodes.filter((n) => n.version_gap).length; // on another version, with nothing stored to change that
@@ -258,7 +259,7 @@ $('btn-gh-check').onclick = () => ghAction('/api/github-updates/check', 'Checked
 async function updateEverything() {
   const uc = updateCounts();
   const parts = [uc.nodes ? `${uc.nodes} node${uc.nodes === 1 ? '' : 's'}` : '', uc.ctl ? 'the controller' : ''].filter(Boolean).join(' and ');
-  const order = uc.nodes ? 'One node goes first and is checked; if it fails it is rolled back and nothing else is touched. ' : '';
+  const order = uc.nodes ? 'One node goes first and is checked, then the others in small groups. A node that fails is rolled back and the rest are left as they are. ' : '';
   const ctl = uc.ctl ? 'The controller updates last and restarts: tasks on a local planner pick up where they stopped, Claude and OpenRouter tasks wait for you to press Resume, and it waits for running tasks and for model downloads, uploads and copies to nodes to finish first. ' : '';
   if (!await askConfirm(`Update ${parts}? ${order}${ctl}`.trim(), { ok: 'Update everything' })) return;
   try {

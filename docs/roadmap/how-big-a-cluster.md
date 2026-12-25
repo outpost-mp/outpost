@@ -13,4 +13,4 @@ Outpost was pushed until something gave: nodes per controller, models per node, 
 - **Models per node.** 20,000 files are fine. Above about 25,000 the node's report passes 4 MB and it was refused without a usable reason; now it says why.
 - **Updating more than 1,000 selected nodes** answered "pick at least one node".
 
-Left alone: an update of hundreds of nodes starts them all together after the first one passes, which made pages slow (up to 8 s at 500 nodes) while they download.
+Left alone: an update of hundreds of nodes started them all together after the first one passed, which made pages slow (up to 8 s at 500 nodes) while they download. Since then they update in waves (update-nodes-in-waves.md).
