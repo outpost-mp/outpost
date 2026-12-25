@@ -761,7 +761,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 				all = false
 			}
 		}
-		if !all || (!stale && time.Since(last[id]) < 90*time.Second) {
+		if !all || (!stale && (time.Since(last[id]) < poolRetryFirst || time.Now().Before(c.peekLiveLocked(id).poolNext))) {
 			continue
 		}
 		if old := c.poolTLSBlockerLocked(id, n.Pool); old != "" {
@@ -773,10 +773,14 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id)
+		if stale {
+			c.poolFreshLocked(id) // a member is back: what failed before may work now
+		}
 		c.peekLiveLocked(id).poolStale = time.Time{}
 		last[id] = time.Now()
 		ctx, cancel := context.WithCancel(context.Background())
 		p := newPipeline(cancel)
+		p.auto = true
 		c.pipelines[id] = p
 		todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
 	}
@@ -789,12 +793,14 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		go func(j job) {
 			defer c.endPipeline(j.id, j.p)
 			log.Printf("pool keeper: starting the pooled model on %s again", c.nodeLabel(j.id))
-			if err := c.loadPipeline(j.ctx, j.id, j.ml); err != nil {
-				if j.ctx.Err() != nil {
-					return
-				}
-				log.Printf("the pooled model on %s did not start again: %v", c.nodeLabel(j.id), explainErr(err))
-				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: explainErr(err)})
+			err := c.loadPipeline(j.ctx, j.id, j.ml)
+			if j.ctx.Err() != nil {
+				return
+			}
+			again := c.poolTried(j.id, err)
+			if err != nil {
+				log.Printf("the pooled model on %s did not start again: %v%s", c.nodeLabel(j.id), explainErr(err), again)
+				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: explainErr(err) + again})
 			}
 		}(j)
 	}
@@ -804,6 +810,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 type pipeline struct {
 	cancel  context.CancelFunc
 	release bool          // Release to a node: a copy to it, not a model being set up on it
+	auto    bool          // the pool keeper started it by itself: it gives way to a person's load
 	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
 	once    sync.Once
 }

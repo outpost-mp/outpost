@@ -15,6 +15,7 @@ type nodeLive struct {
 	cooldown   time.Time // left alone until then, after a job failed there (tasks_calls.go)
 	updateTold time.Time // when its last failed update was notified (updateNoteDueLocked)
 	poolStale  time.Time // a pooled main node: when it or a helper reconnected (controller_models_pool.go)
+	poolNext   time.Time // its pool failed to load: the pool keeper leaves it alone until then (pool_retry.go)
 	poolBack   time.Time // its pool failed on a newer llama.cpp build and on the one before: when (pool_newbuild.go)
 	peerBad    time.Time // skipped as a source of model files until then: it served data that failed its hash
 	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
@@ -32,6 +33,7 @@ type nodeLive struct {
 
 	conn       *nodeConn  // its connection; nil while it is offline
 	hb         *Heartbeat // its last heartbeat; nil until one came in this run of the controller
+	poolFails  int        // how often its pool failed to load in a row (pool_retry.go)
 	gpuTries   int        // how often that was tried in a row
 	reserved   int        // calls holding it (see slotsLocked); `exclusive` while it is measured or tuned
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)

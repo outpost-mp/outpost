@@ -107,6 +107,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
   loads the pooled model again once everyone is online (usually within 15 seconds). A restart of the controller
   alone leaves the model loaded: the nodes of a pool are connected to each other directly.
+- **A pool that does not load is tried again by itself**, after about 90 seconds and then after twice as long each time, up to an hour; the error says when. When one of its nodes comes back, it is tried at once. You need not wait for any of this: **Load** on the main node stops such a try, for the pool or for another model. A model that you delete from the main node while its pool is not loaded is not copied there again: that ends the pool, as **Unload** does.
 - **Unload** on the main node ends the pool and frees the helpers. Switching pooling off in Settings
   dissolves every pool, unloads the pooled models and tells all nodes to stop lending.
 - **Upgrading:** if a pool was already configured when you upgraded, pooling is left on so it keeps
