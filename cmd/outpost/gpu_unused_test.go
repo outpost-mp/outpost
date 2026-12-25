@@ -199,7 +199,7 @@ func TestModelStaysOnTheProcessorWhenTheCardFails(t *testing.T) {
 	}
 	var last ModelLoad
 	g.body(t, "model.load", &last)
-	if last.GPULayers != "0" || c.nodes["a"].LoadPrefs.GPULayers != "" {
+	if last.GPULayers != "0" || !last.GPUFailed || c.nodes["a"].LoadPrefs.GPULayers != "" {
 		t.Errorf("last load: layers %q; kept settings: %q", last.GPULayers, c.nodes["a"].LoadPrefs.GPULayers)
 	}
 }
@@ -222,5 +222,65 @@ func TestMissingCardIsInTheHistoryOnce(t *testing.T) {
 	c.nodeEventsStore().mu.Unlock()
 	if len(got) != 2 || !strings.Contains(got[0], "not found: Card One") || !strings.Contains(got[1], "found again: Card One") {
 		t.Errorf("history: %q", got)
+	}
+}
+
+// A node that was away for a moment says nothing about its card: no load on the processor is sent.
+func TestNodeAwayIsNotHeldAgainstTheCard(t *testing.T) {
+	c, g := slowNode(t)
+	g.hello(func(h *Hello) { h.Runtime = &RuntimeInfo{Build: "b200", Variant: "linux-x64-vulkan"} })
+	c.mu.Lock()
+	c.liveLocked("a").mail = &mailBox{run: "r1"}
+	c.mu.Unlock()
+	g.mu.Lock()
+	g.answer["model.load"] = func(json.RawMessage) { // Outpost restarts there in the middle of the load
+		c.mu.Lock()
+		c.liveLocked("a").mail = &mailBox{run: "r2"}
+		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m"}
+		c.mu.Unlock()
+	}
+	g.mu.Unlock()
+	beat(t, c, Heartbeat{LoadedModel: "m", InferenceRdy: true, LoadedWithoutGPU: true})
+	settled(t, c)
+	if got := g.loads(); !slices.Equal(got, []string{"model.load m"}) {
+		t.Errorf("the node was told %q", got)
+	}
+}
+
+// While an update is checked, the check asks the model a question: loading it then made a good update look bad.
+func TestModelIsNotMovedDuringAnUpdateCheck(t *testing.T) {
+	c, g := slowNode(t)
+	up := Heartbeat{LoadedModel: "m", InferenceRdy: true}
+	for _, st := range []string{"canary", "checking", "rolling"} {
+		c.mu.Lock()
+		c.rollout = &rolloutState{State: st}
+		c.mu.Unlock()
+		beat(t, c, up)
+		settled(t, c)
+	}
+	if got := g.loads(); len(got) != 0 {
+		t.Fatalf("the node was told %q", got)
+	}
+	c.mu.Lock()
+	c.rollout.State = "done"
+	c.mu.Unlock()
+	beat(t, c, up)
+	settled(t, c)
+	if got := g.loads(); len(got) != 2 {
+		t.Errorf("after the update: %q", got)
+	}
+}
+
+// The build for the card does not run on the node: the model that works is left alone.
+func TestModelIsLeftAloneWithoutABuildForTheCard(t *testing.T) {
+	was := gpuBuildWait
+	gpuBuildWait = 200 * time.Millisecond
+	t.Cleanup(func() { gpuBuildWait = was })
+	c, g := slowNode(t)
+	g.fails("runtime.install", "runtime", "linux-x64-vulkan", "it does not start here")
+	beat(t, c, Heartbeat{LoadedModel: "m", InferenceRdy: true})
+	settled(t, c)
+	if got := g.loads(); slices.Contains(got, "model.load m") || len(got) == 0 {
+		t.Errorf("the node was told %q", got)
 	}
 }

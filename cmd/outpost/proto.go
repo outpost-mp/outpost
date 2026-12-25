@@ -637,6 +637,9 @@ type ModelLoad struct {
 	// default, by layers) or "tensor" (every layer split across the GPUs, experimental; opt-in).
 	SplitMode string `json:"split_mode,omitempty"`
 	DraftPath string `json:"draft_path,omitempty"` // set by the node
+	// GPUFailed: a load on the graphics card just failed, and this one (0 GPU layers) stands in for it until the card is
+	// tried again (gpu_unused.go).
+	GPUFailed bool `json:"gpu_failed,omitempty"`
 	// SpecType is set by the node only (node_speccheck.go): "draft-mtp" or "ngram-mod" once a
 	// speed check showed it is faster for this model here. Never taken from the controller.
 	SpecType string `json:"spec_type,omitempty"`

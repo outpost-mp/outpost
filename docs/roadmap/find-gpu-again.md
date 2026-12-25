@@ -24,8 +24,9 @@ not known; the node now logs what Windows said.
   stable-diffusion.cpp. Those run on the processor as well.
 - A model that runs on the processor although the node has a card (loaded before the card was found, or on the
   processor's build) is loaded again when nothing uses the node (`gpu_unused.go`). At most once an hour, with longer waits
-  after each further try. Not for pools, attached servers, a paused node, a game on the card, or a load with 0 GPU layers.
-  When the load on the card fails, the model goes back to the processor.
+  after each further try. Not for pools, attached servers, a paused node, a game on the card, or a load with 0 GPU layers,
+  and not while an update is being rolled out and checked. When the load on the card fails, the model goes back to the
+  processor until the next try. When no build for the card can be installed, the running model is left alone.
 - The node's History says when a card went missing, when it was found, and when the model was loaded again for it.
 
 **Found and left.**

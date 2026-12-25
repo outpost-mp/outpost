@@ -80,6 +80,10 @@ func TestNodeFindsItsGraphicsCardLater(t *testing.T) {
 	if hb := n.buildHeartbeat(); hb.LoadedWithoutGPU || !hb.InferenceRdy {
 		t.Errorf("after the next load: without the card %v, ready %v", hb.LoadedWithoutGPU, hb.InferenceRdy)
 	}
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048, GPUFailed: true})
+	if hb := n.buildHeartbeat(); !hb.LoadedWithoutGPU {
+		t.Error("a model that stands in for a failed load on the card should be reported, so that the card is tried again")
+	}
 }
 
 // A card that a later hello misses is looked for again, although the node had found it at the start.
