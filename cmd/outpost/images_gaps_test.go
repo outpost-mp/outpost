@@ -1068,6 +1068,7 @@ func TestPictureTimeStartsWhenTheNodeIsReady(t *testing.T) {
 	}
 	c.gens.mu.Unlock()
 	waitGen(t, c, askPicture(t, c, 1), "done")
+	sdNode(t, c, "n", func(string) string { return "" }) // from here on the node answers no picture: a quick answer could win against the limit
 	c.gens.mu.Lock()
 	genDrawLimit = time.Nanosecond
 	c.gens.prepStub = func(context.Context, string, *ImageModelDef) error { return nil }
