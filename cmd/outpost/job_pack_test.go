@@ -53,8 +53,7 @@ func TestManyInputsArePacked(t *testing.T) {
 			t.Fatalf("%s: packed = %v", id, packed)
 		}
 		fetched = 0
-		c.jobs = map[string]*JobRec{"j": {ID: "j", NodeID: id}}
-		c.jobBlobs = map[string]map[string]string{"j": from}
+		c.jobs = map[string]*JobRec{"j": {ID: "j", NodeID: id, srcs: from}}
 		n := &Node{cfg: NodeConfig{Controller: srv.URL, NodeKey: "k"}}
 		c.nodes["new"].KeyHash, c.nodes["old"].KeyHash = "", ""
 		c.nodes[id].KeyHash = hashSecret("node", "k")

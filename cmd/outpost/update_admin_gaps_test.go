@@ -215,7 +215,6 @@ func TestRoomForANodeUpdate(t *testing.T) {
 
 func TestLinkTestMeasures(t *testing.T) {
 	c := linkRig()
-	c.waiters = map[string]chan *JobResult{}
 	for _, id := range []string{"a", "b"} {
 		c.nodes[id].Name = "node-" + id
 		c.nodes[id].Hello.Features = append(c.nodes[id].Hello.Features, "node.ask")

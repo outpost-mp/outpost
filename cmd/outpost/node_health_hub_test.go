@@ -19,7 +19,7 @@ func hubController(t *testing.T) (*Controller, string) {
 		dataDir: t.TempDir(),
 		nodes:   map[string]*NodeRec{"n1": {ID: "n1", KeyHash: hashSecret("node", key), Name: "n1"}},
 
-		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
+		jobs:      map[string]*JobRec{},
 		pipelines: map[string]*pipeline{},
 	}
 	return c, key

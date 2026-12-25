@@ -382,7 +382,7 @@ func TestFolderModelsOffered(t *testing.T) {
 func trialFixture(t *testing.T, answer *JobResult) *Controller {
 	t.Helper()
 	c, g := loadFixture(t)
-	c.waiters, c.jobs = map[string]chan *JobResult{}, map[string]*JobRec{}
+	c.jobs = map[string]*JobRec{}
 	g.hello(func(h *Hello) { h.Runtime = &RuntimeInfo{Build: "b300", Variant: h.Runtime.Variant} })
 	c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
 	c.rtCache.stLoaded = true
@@ -395,8 +395,8 @@ func trialFixture(t *testing.T, answer *JobResult) *Controller {
 		if answer.Status == "unloaded" {
 			c.liveLocked("a").hb = &Heartbeat{}
 		}
-		if ch := c.waiters[job.JobID]; ch != nil {
-			ch <- answer
+		if j := c.jobs[job.JobID]; j != nil && j.wait != nil {
+			j.wait <- answer
 		}
 	}
 	return c

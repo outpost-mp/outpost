@@ -11,12 +11,41 @@ import (
 	"time"
 )
 
+// active reports whether the job was sent and has not ended.
+func (j *JobRec) active() bool { return j.Status == "dispatched" || j.Status == "running" }
+
+// newJobLocked records a job that is about to be sent to a node.
+func (c *Controller) newJobLocked(nodeID string, job *JobDispatch, command string) *JobRec {
+	j := &JobRec{ID: job.JobID, NodeID: nodeID, NodeName: displayName(c.nodes[nodeID]), Kind: job.Kind, Command: command, Status: "dispatched", Created: time.Now()}
+	j.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
+	c.addJobLocked(j)
+	return j
+}
+
+// addJobLocked keeps j and drops the oldest ended jobs past maxJobsKept.
+func (c *Controller) addJobLocked(j *JobRec) {
+	c.jobs[j.ID] = j
+	c.jobOrder = append(c.jobOrder, j.ID)
+	for i := 0; i < len(c.jobOrder) && len(c.jobOrder) > maxJobsKept; {
+		if old := c.jobs[c.jobOrder[i]]; old != nil && old.active() {
+			i++ // a command that runs for days must not keep every job after it, each with up to a megabyte of output
+			continue
+		}
+		c.dropJobLocked(c.jobOrder[i])
+	}
+}
+
 // dispatchJob sends a job to a node and records it for the UI. The returned
 // channel receives the result once (or a "lost"/"failed" result if the node
 // disappears).
 func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string, item ...string) (<-chan *JobResult, error) {
+	return c.dispatchJobFiles(nodeID, job, nil, command, item...)
+}
+
+// dispatchJobFiles is dispatchJob for a job whose node downloads some inputs: srcs is input path -> file here.
+func (c *Controller) dispatchJobFiles(nodeID string, job *JobDispatch, srcs map[string]string, command string, item ...string) (<-chan *JobResult, error) {
 	c.mu.Lock()
-	n, ok := c.nodes[nodeID]
+	_, ok := c.nodes[nodeID]
 	nc := c.peekLiveLocked(nodeID).conn
 	if !ok || nc == nil {
 		c.mu.Unlock()
@@ -25,19 +54,17 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 	if job.JobID == "" {
 		job.JobID = newID("job")
 	}
-	rec := &JobRec{ID: job.JobID, NodeID: nodeID, NodeName: displayName(n), Kind: job.Kind, Command: command, Status: "dispatched", Created: time.Now()}
-	rec.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
+	rec := c.newJobLocked(nodeID, job, command)
 	if len(item) > 0 {
 		rec.item = item[0] // what the job is for, so that deleting it drops this record (forget.go)
 		_, rec.dropped = c.forgotten[rec.item]
 	}
-	c.addJobLocked(rec)
 	ch := make(chan *JobResult, 1)
-	c.waiters[job.JobID] = ch
+	rec.wait, rec.srcs = ch, srcs
 	c.mu.Unlock()
 	if err := nc.send("job.dispatch", job); err != nil {
 		c.mu.Lock()
-		delete(c.waiters, job.JobID)
+		rec.wait = nil // the caller gets the error itself
 		c.finishJobLocked(rec, "failed", errf("send_failed", true, "%v", err))
 		c.mu.Unlock()
 		return nil, err
@@ -70,7 +97,7 @@ func jobDueAfter(timeoutS int) time.Duration {
 func (c *Controller) sweepOverdueJobsLocked() (tell []func()) {
 	now := monoNow()
 	for _, j := range c.jobs {
-		if (j.Status != "dispatched" && j.Status != "running") || j.due == 0 || now < j.due {
+		if !j.active() || j.due == 0 || now < j.due {
 			continue
 		}
 		log.Printf("job %s (%s) on %s: no report of its end %s after its time limit; given up as lost", j.ID, j.Kind, nodeInLog(j.NodeName, j.NodeID), jobLateGrace)
@@ -82,13 +109,13 @@ func (c *Controller) sweepOverdueJobsLocked() (tell []func()) {
 	return tell
 }
 
-// notifyWaiterLocked delivers a job's result to whoever dispatched it.
-func (c *Controller) notifyWaiterLocked(j *JobRec) {
-	ch, ok := c.waiters[j.ID]
-	if !ok {
+// notifyWaiter delivers a job's result to whoever dispatched it; c.mu held.
+func (j *JobRec) notifyWaiter() {
+	ch := j.wait
+	if ch == nil {
 		return
 	}
-	delete(c.waiters, j.ID)
+	j.wait = nil
 	res := j.Result
 	if res == nil {
 		res = &JobResult{JobID: j.ID, Status: j.Status}
@@ -198,6 +225,7 @@ func (c *Controller) cancelJob(jobID string) {
 	var nc *nodeConn
 	if j != nil {
 		nc = c.peekLiveLocked(j.NodeID).conn
+		j.srcs = nil // whoever wanted the result has gone, and may remove the files
 	}
 	c.mu.Unlock()
 	if nc != nil {
@@ -216,7 +244,7 @@ func inlineFile(path string, data []byte) FileEntry {
 func orphanJobsLocked(jobs map[string]*JobRec, running []string) []string {
 	var out []string
 	for _, id := range running {
-		if j := jobs[id]; j == nil || (j.Status != "dispatched" && j.Status != "running") {
+		if j := jobs[id]; j == nil || !j.active() {
 			out = append(out, id)
 		}
 	}
