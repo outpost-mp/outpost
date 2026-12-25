@@ -44,11 +44,9 @@ icon and its control server (`tray*.go`, `node_control.go`), the macOS and Windo
 
 **Found and left.**
 
-- An admin command on a Linux controller (`sudo outpost share ...`) passes itself on to the newest copy in the
-  controller's data folder, and the Models page gives the command with that copy's path. That is root, outside the
-  service's confinement, running a file the confined service can write, which the service lockdown rules say must not
-  happen. Closing it needs a decision (check the copy's signature first, which branch builds do not have, or keep admin
-  commands in the root-owned `/usr/local/bin/outpost` and update that copy too), so it is left for the owner.
+- Closed 2026-12-25: `sudo outpost share ...` on a Linux controller ran the newest copy in the controller's data folder
+  as root. It now stays in `/usr/local/bin`, by the owner's choice; see
+  [admin-commands-installed-program.md](admin-commands-installed-program.md).
 - A node rolled back to a release without the `joined-as` note, joined to another controller there and then updated
   again is wiped at that start, although it changed controller a while ago: the note still names the earlier join.
 - The wipe after a join runs before the node connects; with many GB of task caches that start takes longer.

@@ -769,11 +769,11 @@ function renderShares(list) {
       <label class="check" title="Models you store on the controller are downloaded into this folder instead of the controller's disk. One folder at most."><input type="checkbox" data-share-dl="${esc(s.id)}" ${s.downloads ? 'checked' : ''}> Download here</label>
       <button class="small danger" data-share-del="${esc(s.id)}">Remove</button></div></td></tr>`).join('')}</tbody></table></div>`);
 }
-let shareOS = '', shareMountBase = '/mnt/outpost', shareExe = '';
+let shareOS = '', shareMountBase = '/mnt/outpost', shareExe = '', shareExeUpdate = null;
 async function loadShares() {
   try {
     const r = await api('/api/model-shares');
-    shareOS = r.os || ''; shareMountBase = r.mount_base || shareMountBase; shareExe = r.exe || '';
+    shareOS = r.os || ''; shareMountBase = r.mount_base || shareMountBase; shareExe = r.exe || ''; shareExeUpdate = r.exe_update || null;
     renderShares(r.shares || []);
     const win = shareOS === 'windows';
     $('set-mount-form').classList.toggle('hidden', win);
@@ -781,8 +781,13 @@ async function loadShares() {
   } catch (e) { /* not an admin, or offline: the card stays as it was */ }
 }
 // Mount a share: the command for `outpost share mount` (share_mount.go), run with sudo on the controller.
-// It names the running binary by full path: plain `outpost` is the copy from the first install, which
-// web-UI updates do not replace.
+// It names the installed program (/usr/local/bin/outpost), never the copy the service updates in its data folder:
+// the service can write there, and this command runs as root. Updates from the web UI do not replace the installed
+// program, so when it is older than the controller (u, from admin_exe.go) a command that updates it comes first.
+function exeUpdateText(u) {
+  const why = u.have ? `The installed program (${u.path}) is ${u.have}, older than this controller (${u.want}): updates here do not replace it.` : `This machine has no working Outpost program at ${u.path}.`;
+  return `${why} ${u.fetches ? `Paste this first. It downloads version ${u.want}, checks it and installs it; the controller keeps running.` + (u.want.includes('-') ? ' If it answers 404, that build is no longer on GitHub: update the controller, then open this page again.' : '') : `Put the file ${u.file} of ${u.want} in your home folder on that machine, from where you get your updates, then paste this first.`}`;
+}
 const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 function mountName(target) {
   const last = target.replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || 'share';
@@ -803,10 +808,13 @@ $('set-mount-go').onclick = async () => {
   const cmd = `sudo ${exe} share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
   const mp = shareMountBase + '/' + name;
   if (!await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run')) return;
-  setHTML('set-mount-out', `<p class="hint">Run this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
+  const u = shareExeUpdate;
+  setHTML('set-mount-out', `${u ? `<p class="hint">${esc(exeUpdateText(u))}</p>
+    <div class="btns"><code class="mono" id="set-mount-update">${esc(u.cmd)}</code><button class="small" id="set-mount-update-copy">Copy</button></div>` : ''}<p class="hint">${u ? 'Then run' : 'Run'} this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
     <div class="btns"><code class="mono" id="set-mount-cmd">${esc(cmd)}</code><button class="small" id="set-mount-copy">Copy</button></div>
     <p class="hint">To undo: <code>${esc(`sudo ${exe} share unmount ${shq(name)}`)}</code>, then Remove the folder above.</p>`);
-  $('set-mount-copy').onclick = () => { navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Select the command and copy it')); };
+  const copy = (id, text) => { if ($(id)) $(id).onclick = () => { navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Select the command and copy it')); }; };
+  copy('set-mount-copy', cmd); if (u) copy('set-mount-update-copy', u.cmd);
 };
 async function shareCall(path, method, body, msg) {
   try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); return true; } catch (e) {

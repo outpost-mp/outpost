@@ -47,5 +47,3 @@ func traySwitchToNewest(dataDir string, args []string) {
 	}
 	os.Exit(0)
 }
-
-func cliSwitchToNewest([]string) {}
