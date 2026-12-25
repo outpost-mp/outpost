@@ -162,6 +162,38 @@ func TestDamagedChats(t *testing.T) {
 	}
 }
 
+// A version without second copies deletes a chat and leaves its copy, so a rollback to one takes the copies away first.
+func TestRollbackDropsChatCopies(t *testing.T) {
+	for to, dropped := range map[string]bool{"1.5.14": true, "1.5.16-dev.400": true, "1.5.16": false, "1.6.0": false} {
+		c := testController(t)
+		os.MkdirAll(c.chatsDir(), 0o700)
+		put := func(name, s string) { writeAt(t, filepath.Join(c.chatsDir(), name), s) }
+		for _, name := range []string{"a.json", "a.json.bak", "b.json.bak", "c.json.bak"} {
+			put(name, `{"id":"`+name[:1]+`"}`)
+		}
+		put("b.json", `{"id":"b","ti`)
+		ch := &Chat{ID: "a", dir: c.chatsDir()}
+		c.chats = map[string]*Chat{"a": ch}
+		c.dropChatCopies(to)
+		ch.mu.Lock()
+		ch.saveLocked() // an answer that ends before the older version starts
+		ch.mu.Unlock()
+		noChatCopies.Store(false)
+		var left []string
+		ents, _ := os.ReadDir(c.chatsDir())
+		for _, e := range ents {
+			left = append(left, e.Name())
+		}
+		want := "a.json b.json b.json.bak c.json.bak" // the damaged and the missing chat keep theirs
+		if !dropped {
+			want = "a.json a.json.bak b.json b.json.bak c.json.bak"
+		}
+		if got := strings.Join(left, " "); got != want {
+			t.Errorf("rollback to %s leaves %s, want %s", to, got, want)
+		}
+	}
+}
+
 // Internet access stays off when what is left of the settings says that it was.
 func TestDamagedSettingsStayLocal(t *testing.T) {
 	c := testController(t)

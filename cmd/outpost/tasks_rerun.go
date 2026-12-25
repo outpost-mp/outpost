@@ -150,6 +150,25 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 	return restored, old + 1, nil
 }
 
+// settleSubtasksLocked is called when no run of the task is writing any more: at start-up, when a
+// run has ended, and before a new run looks for work. A subtask still marked as being written goes
+// back to pending, and one that was written and waited for its review counts as done (its files are
+// on disk; the review is skipped). Left as they were, such rows showed a spinner on a stopped task
+// for ever, and a later run passed them over: it only takes pending subtasks, so the task could
+// end "done" with a subtask never written. It returns whether anything changed; t.mu must be held.
+func (t *Task) settleSubtasksLocked() bool {
+	changed := false
+	for _, s := range t.Subtasks {
+		switch s.Status {
+		case "running":
+			s.Status, changed = "pending", true
+		case "written", "reviewing":
+			s.Status, changed = "done", true
+		}
+	}
+	return changed
+}
+
 // resetFailedSubtasksLocked puts failed subtasks back to pending and returns how
 // many there were; t.mu must be held.
 func (t *Task) resetFailedSubtasksLocked() int {

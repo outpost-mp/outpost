@@ -434,6 +434,7 @@ connectors, SSH servers, HTTP APIs, Artifacts), so that something you removed is
 - **Four things stop the start,** because going on would do harm: accounts, `secret.key` or the certificate with both copies damaged, and a `chats`, `projects` or `tasks` folder that cannot be listed.
 - **What cannot be noticed:** a changed letter that still leaves a readable file (a word in a chat, a number in a setting), and damage inside your own project files and Artifacts. Model files are checked against their SHA-256.
 - **After an update from an older version** chats, projects, tasks and models get their second copy the next time they are saved; everything else gets it at the first start.
+- **Roll back on the controller, to a version before 1.5.16,** deletes the second copies of the chats first, because those versions do not know them and would leave the text of a chat you delete on the disk.
 
 A new password, sign-in, API token, share link or node setting is answered only once it is on the disk, so what the web UI
 says is saved survives a crash or a power cut one moment later, and a token you revoked stays revoked. Uploads, models and

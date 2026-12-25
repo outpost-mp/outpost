@@ -110,6 +110,11 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/health" and time.time() - STARTED < 1:  # as while a real one loads the model
             self.send_response(503); self.send_header("content-type", "application/json"); self.end_headers()
             self.wfile.write(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}'); return
+        # As a real one: only /health is answered without the key. The node takes a server that answers /props to
+        # anyone for another program on its port (node_port.go), and waits for its own.
+        key = os.environ.get("LLAMA_API_KEY", "")
+        if key and self.path not in ("/health", "/v1/health") and self.headers.get("Authorization") != "Bearer " + key:
+            self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"unauthorized"}'); return
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers()
         self.wfile.write(b'[{"id":0,"id_task":1,"is_processing":true,"n_prompt_tokens_processed":50,"next_token":[{"n_decoded":20}]}]' if self.path == "/slots" else b'{"status":"ok"}')
     def do_POST(self):

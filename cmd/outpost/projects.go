@@ -143,6 +143,9 @@ func (c *Controller) loadProjects() {
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
 		store.FinishSwap(p.repoDir())
+		if n := dropGitLocks(p.repoDir()); n > 0 { // does nothing after an update in place, see there
+			log.Printf("project %s: removed %d lock file(s) that a git command left behind when it was cut off", p.ID, n)
+		}
 		if p.GitURL != "" {
 			if n := flattenRepoLinks(p.repoDir()); n > 0 {
 				log.Printf("project %s: %d link(s) in its cloned repository are now plain files, as git keeps them when links are off", p.ID, n)

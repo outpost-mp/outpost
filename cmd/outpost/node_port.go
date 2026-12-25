@@ -43,6 +43,18 @@ func answersAnyone(client *http.Client, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+// refusesNoKey reports whether url turns away a request without a key (401 or 403), as a llama-server started with a
+// key does for /props. Any other answer, or none, is not our server: a program with no such page says 404, and one that
+// says yes to everything 200.
+func refusesNoKey(client *http.Client, url string) bool {
+	resp, err := client.Get(url)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
 // vllmPortTaken looks at the end of what vLLM wrote only: it writes much, and an earlier line is not why it ended.
 func vllmPortTaken(out string) bool {
 	return strings.Contains(strings.ToLower(lastLines(out, 20)), portTakenVLLM)

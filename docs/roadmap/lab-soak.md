@@ -15,4 +15,6 @@ First night (2026-12-23): empty answers of a very small model (`empty-answer-gua
 
 Second night (2026-12-24): the node rollback was refused because the load kept the node busy; the soak now holds back new work while it asks, as it did for updates. A newer release is installed before any other break. A stuck task is reported with its parts and whether the node was writing.
 
+Third night (2026-12-25): the first rollbacks from a version with second copies of chats to one without. Chats deleted on the old version left their copy on the disk; `dropChatCopies` in `controller_update.go` now deletes the copies before such a rollback.
+
 Not covered: Windows and macOS nodes, GPUs, big models, more than one node, a leak too slow to rise by a fifth in a day.

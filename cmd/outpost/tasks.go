@@ -405,14 +405,7 @@ func (c *Controller) loadTasks() {
 		case "queued", "planning", "running", "testing", "building", "fixing", "paused_cap":
 			t.PausedFrom = t.Status
 			t.Status = "interrupted"
-			for _, s := range t.Subtasks {
-				if s.Status == "running" {
-					s.Status = "pending"
-				}
-				if s.Status == "written" || s.Status == "reviewing" {
-					s.Status = "done" // files are on disk; the review is skipped
-				}
-			}
+			t.settleSubtasksLocked()
 			msg := "The controller restarted while this task was active. Click Resume to continue where it stopped."
 			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
 			if t.AutoResume {
@@ -429,6 +422,10 @@ func (c *Controller) loadTasks() {
 			}
 		default:
 			t.AutoResume = false
+			// Stopped or failed with subtasks under way, and saved like that (tasks_rerun.go).
+			if taskEnded(t.Status) && t.settleSubtasksLocked() {
+				t.saveLocked()
+			}
 		}
 		for i := range t.Messages {
 			t.Messages[i].Pending = false // no agent is waiting after a restart
