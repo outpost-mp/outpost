@@ -517,22 +517,17 @@ class Cluster:
             return out
         for x in self.settle("loaded", loaded, 30): self.bad.append(("loaded", x))
 
-        def own():
-            d, out = self.debug(), []
-            for s in self.slots:
-                n = d["nodes"].get(s["id"]) or {}
-                if s["intent"] and n.get("loaded") != s["intent"] and not n.get("loan"):
-                    # A load the node refused or could not do is in its History, with the reason: the person was told.
-                    ev = self.quiet_get(f"/api/nodes/{s['id']}/events")
-                    ev = ev if isinstance(ev, list) else (ev or {}).get("events") or []
-                    told = [e for e in ev if e.get("kind") == "load_failed" and when(e.get("t")) >= s["at"] and s["intent"] in json.dumps(e) and (e.get("error") or e.get("text"))]
-                    if told:
-                        s["intent"] = None; continue
-                    out.append(f"node{s['n']}: a person loaded {s['intent']}, it now runs {n.get('loaded') or 'no model'}")
-            return out
-        # waited for: a node that just gave its model back from a task runs none for a second, until its own is loaded again
-        for x in self.settle("own-model", own, 30): self.bad.append(("own-model", x))
         d = self.debug()
+        for s in self.slots:
+            n = d["nodes"].get(s["id"]) or {}
+            if s["intent"] and n.get("loaded") != s["intent"] and not n.get("loan"):
+                # A load the node refused or could not do is in its History, with the reason: the person was told.
+                ev = self.quiet_get(f"/api/nodes/{s['id']}/events")
+                ev = ev if isinstance(ev, list) else (ev or {}).get("events") or []
+                told = [e for e in ev if e.get("kind") == "load_failed" and when(e.get("t")) >= s["at"] and s["intent"] in json.dumps(e) and (e.get("error") or e.get("text"))]
+                if told:
+                    s["intent"] = None; continue
+                self.bad.append(("own-model", f"node{s['n']}: a person loaded {s['intent']}, it now runs {n.get('loaded') or 'no model'}"))
 
         for kind, path in (("chat", "/api/chats"), ("task", "/api/tasks"), ("project", "/api/projects")):
             ids = {x["id"] for x in self.look(path + ("?project=all" if kind == "chat" else ""))}

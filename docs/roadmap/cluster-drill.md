@@ -12,6 +12,7 @@ Earlier drills each tested one kind of trouble (crashes, bad networks, wrong clo
 - **A button pressed while a node is leaving.** For a moment after a node's connection breaks, the controller still has it on record; Pause, Unload and the like then answered "failed to write msg: use of closed network connection". The answer now says the connection was lost and to try again once the node is connected (`nodeConn.send`).
 
 **Found and left:**
+- (2026-12-25) A load a person asked for is forgotten without a word when the controller stops or is killed while the node still fetches the model or its llama.cpp build. The node then runs nothing, and a task that borrows it afterwards leaves it empty again. Three steps show it: unload node2, load a model it does not have, kill the controller.
 - A load a person asks for while the node answers a request is refused by the node ("the model is answering a request"), after the controller has already saved it as the node's load settings. When the node was on loan to a task, the loan note goes with the old settings, so the task's model stays loaded and the node's earlier model is not put back. The person is told the load failed (node card, History); the node just keeps a model nobody chose until the next load.
 - An interrupted task planned by a node resumes by itself only when that same node is back with a model, and says so after ten minutes; a task kept from resuming by safe mode waits for Resume without a time limit, and its nodes stay on loan meanwhile.
 
