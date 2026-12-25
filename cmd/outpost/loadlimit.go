@@ -119,7 +119,7 @@ var errReadySlow = fmt.Errorf("%w", errReadyTimeout)
 func loadLimitErr(ran, still time.Duration, seen bool) error {
 	switch {
 	case still >= readyStuck:
-		return fmt.Errorf("%w: llama-server was stuck: it neither read nor computed anything for %s. Load the model again; if it happens again, try another llama.cpp build under Settings → Updates", errReadyTimeout, minutesText(still))
+		return fmt.Errorf("%w: "+serverStuckLoading+": it neither read nor computed anything for %s. Load the model again; if it happens again, try another llama.cpp build under Settings → Updates", errReadyTimeout, minutesText(still))
 	case seen && still < readyLately:
 		return fmt.Errorf("%w: it was still working after %s, so the load was slow, not stuck. A faster disk (or, for a pool, a faster network) or a smaller model helps", errReadySlow, minutesText(ran))
 	}

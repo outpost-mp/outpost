@@ -144,6 +144,13 @@ func (c *Controller) noteNewBuildLocked(id string, hb *Heartbeat) {
 	}()
 }
 
+// loadBuildFault says whether a load failed in a way that a llama.cpp build can be the cause of: llama-server ended before
+// or after it was ready, or did nothing any more. The words are those of the node (waitReady, watch, loadLimitErr).
+func loadBuildFault(err error) bool {
+	m := err.Error()
+	return !crashOfNoRoom(m) && (strings.Contains(m, serverStoppedLoading) || strings.Contains(m, "llama-server exited") || strings.Contains(m, serverStuckLoading))
+}
+
 // crashOfNoRoom says whether the node's words for a crash tell of memory that ran out: the machine's, or the GPU's in
 // the words of llama.cpp and the drivers. Only Linux says when its system killed a program for memory, so a bare kill counts.
 func crashOfNoRoom(crash string) bool {
@@ -155,18 +162,4 @@ func crashOfNoRoom(crash string) bool {
 		}
 	}
 	return false
-}
-
-// loadAgain sends a model to its node once more, after a change of llama.cpp there, and waits for it.
-func (c *Controller) loadAgain(ctx context.Context, id string, ml ModelLoad) error {
-	nc, err := c.nodeConnSoon(ctx, id)
-	if err != nil {
-		return err
-	}
-	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
-	c.loanSent(id)
-	if err := nc.send("model.load", ml); err != nil {
-		return err
-	}
-	return c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
 }

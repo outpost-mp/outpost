@@ -523,7 +523,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if loadErr == nil && len(pool) == 0 {
 		go c.proveTrial(id) // when this node is trying a newer llama.cpp build, one short call proves it
 	}
-	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && strings.Contains(loadErr.Error(), "llama-server exited") {
+	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && loadBuildFault(loadErr) {
 		if c.rollBackRuntime(ctx, id, ml, fresh, loadErr.Error(), false) {
 			return nil
 		}
@@ -572,6 +572,20 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 	}
 	c.takeFreshBuild(id)
 	return false
+}
+
+// loadAgain sends a model to its node once more, after a change of llama.cpp there, and waits for it.
+func (c *Controller) loadAgain(ctx context.Context, id string, ml ModelLoad) error {
+	nc, err := c.nodeConnSoon(ctx, id)
+	if err != nil {
+		return err
+	}
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
+	if err := nc.send("model.load", ml); err != nil {
+		return err
+	}
+	return c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
 }
 
 // ensureModelOnNode gets a library model's files onto the node: from another

@@ -1183,7 +1183,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
 	if h := cutHelper(l.fwds); h != "" {
-		lastErr = fmt.Sprintf("the connection to %s, which lends this model memory, was lost, and llama-server stops then (%v)", h, err)
+		lastErr = fmt.Sprintf("the connection to %s, "+helperLost+", and llama-server stops then (%v)", h, err)
 	}
 	l.lastErr = lastErr
 	l.mu.Unlock()
@@ -1336,6 +1336,14 @@ func (l *llamaMgr) baseURL() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", l.port)
 }
 
+// What the node says when a load ends without a model. The controller reads these words to tell whether a new llama.cpp
+// build may be the cause (loadBuildFault), also those of nodes on another Outpost version: do not change them.
+const (
+	serverStoppedLoading = "llama-server stopped while loading"
+	serverStuckLoading   = "llama-server was stuck"
+	helperLost           = "which lends this model memory, was lost"
+)
+
 // waitReady waits until the server started for the request that holds epoch answers. It
 // gives up with errSuperseded as soon as another request or a stop has come in, so it
 // never reports another load's server as its own.
@@ -1370,7 +1378,10 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)
 			}
-			msg := "llama-server stopped while loading"
+			if strings.Contains(lastErr, helperLost) { // says more than the server's last lines
+				return errors.New(lastErr)
+			}
+			msg := serverStoppedLoading
 			if tail != nil {
 				msg += ": " + lastLines(tail.String(), 4)
 			}

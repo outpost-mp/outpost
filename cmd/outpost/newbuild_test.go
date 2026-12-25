@@ -248,3 +248,35 @@ func TestNodeReportsACrashAsTheControllerReadsIt(t *testing.T) {
 	}
 	s.llama.stop()
 }
+
+// Going back after a failed load waited for words that no node says before its server is ready, so it never happened.
+// This takes them from the real node code with a server that ends at the start.
+func TestNodeReportsAFailedLoadAsTheControllerReadsIt(t *testing.T) {
+	s := newStartNode(t)
+	s.model("m", "m.gguf")
+	s.write("refuse", "-m\n") // it says so and ends, whatever the settings
+	sent := recordNodeSends(t, s.Node)
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0"})
+	var said string
+	waitFor(t, func() bool {
+		for _, st := range statusesOf(sent(), "model.load") {
+			if strings.HasPrefix(st, "failed") {
+				said = st
+			}
+		}
+		return said != ""
+	})
+	if !loadBuildFault(errors.New(said)) {
+		t.Errorf("the controller would not go back a build after %q", said)
+	}
+	for text, want := range map[string]bool{
+		loadLimitErr(time.Hour, readyStuck, true).Error():            true,
+		loadLimitErr(time.Hour, 0, true).Error():                     false,
+		"llama-server stopped while loading: ErrorOutOfDeviceMemory": false,
+		noRAMText: false,
+	} {
+		if loadBuildFault(errors.New(text)) != want {
+			t.Errorf("%q: %v", text, !want)
+		}
+	}
+}

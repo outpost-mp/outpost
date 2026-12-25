@@ -895,7 +895,6 @@ func TestLoansAreWiredIn(t *testing.T) {
 	for file, wants := range map[string][]string{
 		"cluster_tools.go":             {"if cur := ct.loadedOn(id); cur == pk.name {\n\t\tct.c.endLoan(id)"},
 		"controller_models_nodeops.go": {"c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml); err != nil"},
-		"newbuild.go":                  {"c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml); err != nil"},
 		"controller_vllm.go":           {"c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml)"},
 		"model_use.go":                 {"loaded[ln.Prev.Name] = true", "keep[ln.Prev.Name] = true"},
 		"tasks_models.go":              {"if ml.Loan != nil {\n\t\tc.nodesSavedNow()", "c.loadForTask(wctx, s.Node, s.Model, t.ID)", "c.settleSwaps(t)"},
@@ -913,7 +912,7 @@ func TestLoansAreWiredIn(t *testing.T) {
 		}
 	}
 	// Every model.load that goes to a node is announced on the loan first.
-	for _, file := range []string{"controller_models_nodeops.go", "newbuild.go", "controller_vllm.go"} {
+	for _, file := range []string{"controller_models_nodeops.go", "controller_vllm.go"} {
 		b, _ := os.ReadFile(file)
 		if n, m := strings.Count(string(b), `nc.send("model.load"`), strings.Count(string(b), "c.loanSent(id)\n\tif err := nc.send(\"model.load\""); n != m {
 			t.Errorf("%s sends model.load %d times, %d of them after loanSent", file, n, m)
