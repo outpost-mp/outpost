@@ -99,7 +99,7 @@ func scriptable(name string) bool {
 type scriptRun struct {
 	calls   int           // tool calls scripts made in this answer
 	compute time.Duration // how long its scripts computed
-	placed  atomic.Bool   // its script holds one of scriptSlots now
+	placed  atomic.Bool   // its script holds one of scriptSlots now (one flag is enough only because an answer's tool calls run one after another)
 }
 
 type scriptRunKey struct{}

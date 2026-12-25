@@ -49,7 +49,12 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 		return
 	}
 	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
+		gone := c.getProject(ch.ProjectID) == nil
 		ch.mu.Lock()
+		if gone || ch.deleted { // removed while this waited
+			ch.mu.Unlock()
+			return
+		}
 		if ch.Busy == "" {
 			if autoSteps(ch.Messages) >= maxAutoSteps {
 				ch.mu.Unlock()
