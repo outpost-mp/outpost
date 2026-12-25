@@ -207,7 +207,7 @@ func TestDraftingInstructions(t *testing.T) {
 func TestTestFilesAndOutsidePaths(t *testing.T) {
 	for p, want := range map[string]bool{
 		"test_a.py": true, "test_a.txt": false, "A_TEST.PY": true, "a_test.go": true, "a_spec.rb": true, "a_test.rb": true, "ATest.java": true, "ATests.java": true, "ATests.cs": true, "ATest.cs": true, "ATest.php": true, "a_test.cpp": true, "a_test.c": true,
-		"x/a.test.js": true, "a.spec.tsx": true, "a.test.mjs": true, "a.spec.cjs": true, "a.test.css": false, "a.js": false,
+		"x/a.test.js": true, "a.spec.tsx": true, "a.test.mjs": true, "a.spec.cjs": true, "a.test.css": false, "a.js": false, "test.js": true, "test-csv.mjs": true, "csv-test.js": true, "csv_test.cjs": true, "test/csv.mjs": true, "latest.js": false, "contest.js": false,
 		`tests\a.py`: true, "x/test/a.rs": true, "__tests__/a.js": true, "spec/a.ts": true, "spec/a.rb": true, "test/A.java": true, "tests/a.go": true, "tests/data.json": false, "testing/a.py": false, "src/main.go": false, "tests.py": false,
 	} {
 		if isTestFilePath(p) != want {

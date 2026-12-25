@@ -154,6 +154,25 @@ stop
 tail -n 20 preview.log >&2
 exit $rc`
 
+// browserNoiseRe matches lines Chromium prints on every machine without a desktop session.
+var browserNoiseRe = regexp.MustCompile(`ERROR:dbus/|Failed to connect to the bus`)
+
+// browserFailed says why the browser gave no picture: a FATAL line when there is one, else the first line that is not noise.
+func browserFailed(out *ExecOutput) error {
+	why := ""
+	for _, l := range strings.Split(out.StderrTail, "\n") {
+		if l = strings.TrimSpace(l); l == "" || browserNoiseRe.MatchString(l) {
+			continue
+		}
+		if strings.Contains(l, ":FATAL:") {
+			why = l
+			break
+		}
+		why = firstNonEmpty(why, l)
+	}
+	return fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(firstNonEmpty(why, "it did not say why"), 400))
+}
+
 // appNoStart is the preview's error when nothing answers at the app's address, with the end of what the app printed.
 type appNoStart struct{ tail string }
 
@@ -255,7 +274,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			if err == nil && out.ExitCode == 97 {
 				err = appNoStart{strings.TrimSpace(out.StderrTail)}
 			} else if err == nil && out.ExitCode != 0 {
-				err = fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(strings.TrimSpace(out.StderrTail), 400))
+				err = browserFailed(out)
 			}
 			if err != nil {
 				return nil, err
@@ -275,12 +294,19 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			w, h int
 		}{{"desktop", shotDesktopW, shotDesktopH}, {"phone", shotPhoneW, shotPhoneH}} {
 			outName := "shot-" + v.kind + ".png"
-			out, files, err = c.runCollectJob(ctx, node, shotArgv(chromeArgs(bin, outName, v.w, v.h, tg.Page)), inputs, srcs, []string{outName}, t.Title+" · screenshots")
+			for try := 0; ; try++ {
+				out, files, err = c.runCollectJob(ctx, node, shotArgv(chromeArgs(bin, outName, v.w, v.h, tg.Page)), inputs, srcs, []string{outName}, t.Title+" · screenshots")
+				if err != nil || try > 0 || out.ExitCode <= 128 || len(files[outName]) > 0 {
+					break
+				}
+				// the browser itself crashed (128 and up is a signal): that is seldom the page's doing
+				t.logf("warn", "%v. Trying the screenshot once more.", browserFailed(out))
+			}
 			if err != nil {
 				return nil, err
 			}
 			if out.ExitCode != 0 && len(files[outName]) == 0 {
-				return nil, fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(strings.TrimSpace(out.StderrTail), 400))
+				return nil, browserFailed(out)
 			}
 			name := t.shotName(i, tg.Label, v.kind)
 			if err := t.saveShot(name, files[outName]); err != nil {

@@ -30,13 +30,19 @@ func isTestFilePath(p string) bool {
 		return true
 	}
 	for _, ext := range []string{".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"} {
-		if strings.HasSuffix(base, ".test"+ext) || strings.HasSuffix(base, ".spec"+ext) {
+		name, ok := strings.CutSuffix(base, ext)
+		if !ok {
+			continue
+		}
+		// the last four are the other names that node --test looks for
+		if strings.HasSuffix(name, ".test") || strings.HasSuffix(name, ".spec") || name == "test" ||
+			strings.HasPrefix(name, "test-") || strings.HasSuffix(name, "-test") || strings.HasSuffix(name, "_test") {
 			return true
 		}
 	}
 	for _, seg := range strings.Split(path.Dir(p), "/") {
 		if seg == "tests" || seg == "test" || seg == "__tests__" || seg == "spec" {
-			return strings.HasSuffix(base, ".py") || strings.HasSuffix(base, ".rs") || strings.HasSuffix(base, ".js") ||
+			return strings.HasSuffix(base, ".py") || strings.HasSuffix(base, ".rs") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs") || strings.HasSuffix(base, ".cjs") ||
 				strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".rb") || strings.HasSuffix(base, ".java") || strings.HasSuffix(base, ".go")
 		}
 	}

@@ -402,7 +402,8 @@ again, up to twice. This does not count as a wrong answer.
 **When the planner cannot make a plan.** If a local planner's answer is still not a usable plan after its
 retries, the task no longer just fails. The plan card says "The planner could not make a usable plan. Run it
 as a single agent task instead?" with one button, **Run as one agent task**: one agent with the tools above
-works through the whole request alone, and you can reply to change the request instead. It always waits for
+works through the whole request alone, and you can reply to change the request instead. At the end the usual tests for the project run: Go, Rust, Python's
+`unittest`, or `npm test` when the package has a test script and no dependencies. It always waits for
 your yes (a task started by a schedule has nobody to ask and starts on its own, as other plans do). With agent mode
 turned off the task still fails with the old message.
 

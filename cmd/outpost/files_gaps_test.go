@@ -491,7 +491,13 @@ func TestProjectFileCountIsKeptForAWhile(t *testing.T) {
 func TestPreviewOfAnApp(t *testing.T) {
 	png := string([]byte("\x89PNG\r\n\x1a\n1234"))
 	var res JobResult
-	c, tk, node := buildRig(t, func(JobDispatch, ExecSpec) JobResult { return res })
+	var onJob func() JobResult
+	c, tk, node := buildRig(t, func(JobDispatch, ExecSpec) JobResult {
+		if onJob != nil {
+			return onJob()
+		}
+		return res
+	})
 	c.nodes["lin"].Hello.Tools = []ToolInfo{{Name: "chromium", Cmd: "chromium"}}
 	plan := &Plan{PreviewCommand: "python3 app.py", PreviewURL: "http://127.0.0.1:5000/"}
 	targets := previewTargets(tk, plan)
@@ -526,6 +532,29 @@ func TestPreviewOfAnApp(t *testing.T) {
 	if _, err := c.renderShots(t.Context(), tk, targets); err == nil || !strings.Contains(err.Error(), "the browser failed (exit 1): chrome crashed") {
 		t.Errorf("browser: %v", err)
 	}
+	noise := "[1:2:ERROR:dbus/bus.cc:405] Failed to connect to the bus: x\n"
+	for tail, want := range map[string]string{noise: "it did not say why", noise + "odd\n[1:2:FATAL:zygote.cc:1] no memory\nmore": "[1:2:FATAL:zygote.cc:1] no memory", noise + "odd": "odd"} {
+		if got := browserFailed(&ExecOutput{ExitCode: 134, StderrTail: tail}).Error(); got != "the browser failed (exit 134): "+want {
+			t.Errorf("%q", got)
+		}
+	}
+	// A page's screenshot: a browser that crashed once is asked once more, one that keeps crashing is not.
+	crashes, calls := 1, 0
+	onJob = func() JobResult {
+		if calls++; calls <= crashes {
+			return execDone(ExecOutput{ExitCode: 134, StderrTail: noise})
+		}
+		return execDone(ExecOutput{}, inlineFile("shot-desktop.png", []byte(png)), inlineFile("shot-phone.png", []byte(png)))
+	}
+	page := []shotTarget{{Label: "index.html", Page: "index.html"}}
+	if shots, err := c.renderShots(t.Context(), tk, page); err != nil || len(shots) != 1 || calls != 3 {
+		t.Errorf("one crash: %+v %v after %d jobs", shots, err, calls)
+	}
+	crashes, calls = 9, 0
+	if _, err := c.renderShots(t.Context(), tk, page); err == nil || !strings.Contains(err.Error(), "exit 134") || calls != 2 {
+		t.Errorf("it keeps crashing: %v after %d jobs", err, calls)
+	}
+	onJob = nil
 	if s := c.appBroken(t.Context(), tk, &Plan{PreviewPage: "index.html"}); s != "" {
 		t.Errorf("a page is no program: %q", s)
 	}
