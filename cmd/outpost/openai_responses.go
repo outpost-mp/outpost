@@ -268,9 +268,12 @@ func (req *respRequest) spec() (InferenceSpec, respNames, error) {
 			call(it.CallID, it.Name, string(b))
 		case "function_call_output", "custom_tool_call_output":
 			flush()
-			out, _, err := respText(it.Output)
+			out, imgs, err := respText(it.Output)
 			if err != nil {
 				return spec, names, fmt.Errorf("input.%d: output: %v", i, err)
+			}
+			for range imgs {
+				out = strings.TrimPrefix(out+"\n"+toolImageNote, "\n")
 			}
 			spec.Messages = append(spec.Messages, ChatMessage{Role: "tool", ToolCallID: it.CallID, Content: out})
 		default:
@@ -283,6 +286,10 @@ func (req *respRequest) spec() (InferenceSpec, respNames, error) {
 	spec.Messages = respTidy(spec.Messages)
 	return spec, names, nil
 }
+
+// toolImageNote stands for a picture in a tool's output, on this API and Anthropic's. It is not handed on as one: a tool
+// message cannot carry it, and a model that cannot see would refuse every later turn of the conversation.
+const toolImageNote = "[image omitted: a picture in a tool's output cannot be shown to the model here]"
 
 // respTidy suits strict chat templates: every system message (instructions, developer items, wherever they
 // are) is folded into one at the top, and user messages in a row become one.

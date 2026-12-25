@@ -425,6 +425,27 @@ func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
 	if s := <-texts; !strings.Contains(s, "elsewhere") {
 		t.Errorf("told %s", s)
 	}
+	// Restarts, by day and before the next night: the settings file is all that is left of the last result.
+	for night := 3; night <= 4; night++ {
+		c.mu.Lock()
+		_ = c.saveSettingsLocked()
+		c.lastBackup, c.settings.LastBackup = nil, nil
+		c.mu.Unlock()
+		c.loadSettings()
+		if err := c.runScheduledBackup(); err != nil { // the copy is new enough: it is only read back
+			t.Fatal(err)
+		}
+		if b := c.lastBackup; b == nil || !b.Verified || !strings.Contains(b.Error, "elsewhere") {
+			t.Errorf("after a restart: %+v", b)
+		}
+		fs := copies()
+		if err := os.Rename(fs[len(fs)-1], filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour-time.Duration(night)*time.Second).Format("20060102-150405")+".opb")); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.runScheduledBackup(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	select {
 	case s := <-texts:
 		t.Errorf("told again: %s", s)

@@ -73,17 +73,42 @@ type mailWalk struct {
 	attach   []string
 	parts    int
 	forwards []string
+	quiet    bool // the message's text is known already: only attachments and forwarded messages are still taken
 }
 
 type mailText struct {
 	text string
-	html bool
+	kind string // text/plain, text/html or another text type
 }
 
-func (w *mailWalk) add(text string, html bool) {
+func (w *mailWalk) add(text, kind string) {
 	if strings.TrimSpace(text) != "" { // some programs send an empty plain part beside the HTML
-		w.texts = append(w.texts, mailText{text, html})
+		w.texts = append(w.texts, mailText{text, kind})
 	}
+}
+
+// mailMediaType is mime.ParseMediaType for headers as programs really write them: when one parameter is malformed, as in
+// name=my page.html without quotes, it still gives the type and the other parameters, and that one as it stands.
+func mailMediaType(v string) (string, map[string]string) {
+	kind, params, err := mime.ParseMediaType(v)
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		return "", nil
+	}
+	if err == nil {
+		return kind, params
+	}
+	params = map[string]string{}
+	// Each one is read behind a short type: behind the header's own, a long type with many of them took minutes.
+	for _, one := range strings.Split(v, ";")[1:] {
+		if _, p, err := mime.ParseMediaType("a/b;" + one); err == nil {
+			for k, val := range p {
+				params[k] = val
+			}
+		} else if k, val, ok := strings.Cut(one, "="); ok {
+			params[strings.ToLower(strings.TrimSpace(k))] = strings.Trim(val, "\" \t\r\n")
+		}
+	}
+	return kind, params
 }
 
 func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
@@ -97,11 +122,11 @@ func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
 		}
 		return ""
 	}
-	ctype, params, err := mime.ParseMediaType(get("Content-Type"))
-	if err != nil || ctype == "" {
-		ctype, params = "text/plain", map[string]string{}
+	ctype, params := mailMediaType(get("Content-Type"))
+	if ctype == "" || strings.HasPrefix(ctype, "multipart/") && params["boundary"] == "" { // no parts to be found: read it as it is
+		ctype, params = "text/plain", nil
 	}
-	disp, dparams, _ := mime.ParseMediaType(get("Content-Disposition"))
+	disp, dparams := mailMediaType(get("Content-Disposition"))
 	name := dparams["filename"]
 	if name == "" {
 		name = params["name"]
@@ -118,30 +143,30 @@ func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
 	if strings.HasPrefix(ctype, "multipart/") {
 		mr := multipart.NewReader(body, params["boundary"])
 		alt := ctype == "multipart/alternative"
-		before := len(w.texts)
+		before, quiet := len(w.texts), w.quiet
 		for w.parts <= maxMailParts {
 			p, err := mr.NextRawPart()
 			if err != nil {
 				break
 			}
 			w.part(p.Header, p, depth+1)
-			if alt && slices.ContainsFunc(w.texts[before:], func(t mailText) bool { return !t.html }) { // an alternative's plain text is enough
-				w.texts = append(w.texts[:before], slices.DeleteFunc(w.texts[before:], func(t mailText) bool { return t.html })...)
-				for {
-					if _, err := mr.NextRawPart(); err != nil {
-						break
-					}
-				}
-				break
+			if alt && !w.quiet && slices.ContainsFunc(w.texts[before:], func(t mailText) bool { return t.kind == "text/plain" }) { // an alternative's plain text is enough
+				w.texts = append(w.texts[:before], slices.DeleteFunc(w.texts[before:], func(t mailText) bool { return t.kind == "text/html" })...)
+				w.quiet = true // Apple Mail puts the attachments in the HTML alternative
 			}
 		}
+		w.quiet = quiet
 		return
 	}
-	if disp == "attachment" || (name != "" && disp != "inline") || !(strings.HasPrefix(ctype, "text/") || ctype == "message/rfc822") {
+	// The first part is the message itself: a name on it does not make it an attachment.
+	if disp == "attachment" || (name != "" && disp != "inline" && w.parts > 1) || !(strings.HasPrefix(ctype, "text/") || ctype == "message/rfc822") {
 		if name == "" {
 			name = "unnamed " + ctype
 		}
 		w.attach = append(w.attach, name)
+		return
+	}
+	if w.quiet && ctype != "message/rfc822" {
 		return
 	}
 	data, _ := io.ReadAll(io.LimitReader(body, maxMailPart))
@@ -151,9 +176,9 @@ func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
 			w.forwards = append(w.forwards, t)
 		}
 	case "text/html":
-		w.add(htmlToText(mailCharset(params["charset"], data)), true)
+		w.add(htmlToText(mailCharset(params["charset"], data)), ctype)
 	default:
-		w.add(mailCharset(params["charset"], data), false)
+		w.add(mailCharset(params["charset"], data), ctype)
 	}
 }
 

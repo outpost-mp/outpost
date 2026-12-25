@@ -312,3 +312,32 @@ func TestCheckRefuses(t *testing.T) {
 		t.Errorf("at the limits: %v", err)
 	}
 }
+
+func TestNewestOld(t *testing.T) {
+	day := func(n int) string { return now.AddDate(0, 0, -n).Format(time.RFC3339) }
+	wheel := func(n int, more string) string {
+		return fmt.Sprintf(`[{"packagetype":"bdist_wheel","upload_time_iso_8601":%q%s}]`, day(n), more)
+	}
+	c := stub(map[string]string{
+		npmHost + "weekly": fmt.Sprintf(`{"dist-tags":{"latest":"1.10.0"},"versions":{"1.8.0":{},"1.9.0":{},"1.9.5":{"deprecated":"broken"},"1.10.0":{},"2.0.0-beta.1":{},"3.0.0":{}},
+			"time":{"1.8.0":%q,"1.9.0":%q,"1.9.5":%q,"1.9.9":%q,"1.10.0":%q,"2.0.0-beta.1":%q,"3.0.0":%q}}`, day(40), day(30), day(20), day(20), day(5), day(20), day(20)),
+		npmHost + "slow": fmt.Sprintf(`{"dist-tags":{"latest":"1.1.0"},"versions":{"1.0.0":{},"1.1.0":{}},"time":{"1.0.0":%q,"1.1.0":%q}}`, day(90), day(60)),
+		npmHost + "new":  fmt.Sprintf(`{"dist-tags":{"latest":"1.0.0"},"versions":{"1.0.0":{}},"time":{"1.0.0":%q}}`, day(2)),
+		"https://pypi.org/pypi/weekly/json": fmt.Sprintf(`{"info":{"version":"1.10"},"urls":[{"upload_time_iso_8601":%q}],"releases":{"1.8":%s,"1.9.post1":%s,"1.9":%s,"1.9.1":%s,"1.9.2rc1":%s,"1.9.3":[],"1.10":%s}}`,
+			day(5), wheel(40, ""), wheel(25, ""), wheel(30, ""), wheel(20, `,"yanked":true`), wheel(20, ""), wheel(5, "")),
+	})
+	for _, tc := range []struct{ reg, name, want string }{{NPM, "weekly", "1.9.0"}, {NPM, "slow", "1.1.0"}, {NPM, "new", "1.0.0"}, {PyPI, "weekly", "1.9.post1"}} {
+		if d, err := c.NewestOld(context.Background(), tc.reg, tc.name); err != nil || d.Version != tc.want || d.Name != tc.name {
+			t.Errorf("%s %s: %+v %v", tc.reg, tc.name, d, err)
+		}
+	}
+	for _, s := range []string{"1.9 1.10", "1.0 1.0.1", "1.0 1.0.post0", "2024.1 1!0.1", "1.0.0 1.0.1-rc.1"} {
+		a, b, _ := strings.Cut(s, " ")
+		if compareVer(a, b) >= 0 || compareVer(b, a) <= 0 {
+			t.Error(s)
+		}
+	}
+	if compareVer("1.0", "1.0.0") != 0 {
+		t.Error("1.0 is 1.0.0")
+	}
+}

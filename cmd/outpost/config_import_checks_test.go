@@ -112,6 +112,8 @@ func TestImportKeepsEveryKeepSetting(t *testing.T) {
 			} else {
 				file[name] = []map[string]any{{"name": "changed", "path": "/mnt/changed"}}
 			}
+		case reflect.Pointer:
+			file[name] = map[string]any{"file": "changed"}
 		default:
 			t.Fatalf("%s: add a case for kind %s", name, cur.Kind())
 		}

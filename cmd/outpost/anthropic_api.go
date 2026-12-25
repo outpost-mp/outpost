@@ -183,6 +183,11 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 						return spec, fmt.Errorf("messages.%d: tool_result: %v", i, err)
 					}
 					out := antText(inner)
+					for _, in := range inner {
+						if in.Type == "image" {
+							out = strings.TrimPrefix(out+"\n"+toolImageNote, "\n")
+						}
+					}
 					if b.IsError {
 						out = "Error: " + out
 					}
@@ -248,14 +253,14 @@ func antStop(out *InferenceOutput) string {
 	return "end_turn"
 }
 
-// antToolInput turns a tool call's argument string into the input object.
+// antToolInput turns a tool call's argument string into the input object. The text stays as the model wrote it: decoded
+// and written again, a whole number above 2^53, such as an id, would be another one.
 func antToolInput(args string) json.RawMessage {
-	var v map[string]any
+	var v map[string]json.RawMessage
 	if json.Unmarshal([]byte(args), &v) != nil || v == nil {
 		return json.RawMessage("{}")
 	}
-	b, _ := json.Marshal(v)
-	return b
+	return json.RawMessage(args)
 }
 
 func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Request) {

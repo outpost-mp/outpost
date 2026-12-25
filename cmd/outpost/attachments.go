@@ -2,9 +2,10 @@ package main
 
 // Task attachments. The composer can send files with a new task:
 //
-//   - a .zip becomes the task's starting files (extracted into the task's repo,
-//     which for a project task is the project's repo); a single top-level folder
-//     in the archive is stripped, as GitHub's "Download ZIP" adds one;
+//   - a .zip becomes the task's starting files (extracted into the task's repo; for
+//     a project task they wait in the task's folder until no other task works in the
+//     project: placeStart); a single top-level folder in the archive is stripped, as
+//     GitHub's "Download ZIP" adds one;
 //   - a PDF, DOCX, XLSX or ODT is read into text (docextract.go) and kept as
 //     <task>/attachments/<name>.txt, shown to the planner like a text file;
 //   - any other file must be text and is kept under <task>/attachments, to be shown
@@ -16,10 +17,13 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -161,9 +165,16 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			continue
 		}
 		if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
-			n, err := unpackAttachedZip(f.Data, t.repoDir())
+			dest := t.repoDir()
+			if t.repo != "" { // the project's: nothing in it changes while the task may still be refused
+				dest = t.startDir()
+			}
+			n, err := unpackAttachedZip(f.Data, dest)
 			if err == nil && n > 0 { // with nothing to use there may be no folder yet
-				err = syncTree(t.repoDir())
+				err = syncTree(dest)
+			}
+			if err == nil && t.repo != "" {
+				err = t.startFits()
 			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
@@ -280,9 +291,324 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 		if err := os.WriteFile(p, b, 0o600); err != nil {
 			return n, err
 		}
+		if f.Mode()&0o111 != 0 { // a script such as gradlew: the tests run it
+			if err := setExec(p); err != nil {
+				return n, err
+			}
+		}
 		n++
 	}
 	return n, nil
+}
+
+// isExec says whether a file has an execute bit. Windows keeps none.
+func isExec(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode()&0o111 != 0
+}
+
+func setExec(p string) error {
+	st, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	return os.Chmod(p, st.Mode().Perm()|0o111)
+}
+
+// startDir holds the files of the zips attached to a project task until they are put into the project.
+func (t *Task) startDir() string { return filepath.Join(t.dir, "start") }
+
+// startFiles lists what waits in startDir, as slash paths.
+func (t *Task) startFiles() (rels []string, err error) {
+	err = filepath.WalkDir(t.startDir(), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(t.startDir(), p)
+		rels = append(rels, filepath.ToSlash(rel))
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return rels, err
+}
+
+// startFits says why a waiting file cannot be put into the project: a folder stands there, or a file where its folder goes.
+func (t *Task) startFits() error {
+	rels, err := t.startFiles()
+	if err != nil {
+		return err
+	}
+	for _, rel := range rels {
+		p, err := safeJoin(t.repoDir(), rel)
+		if err != nil {
+			return err
+		}
+		if st, err := os.Stat(p); err == nil && !st.Mode().IsRegular() {
+			return fmt.Errorf("%s is a folder in the project and a file in the archive: rename one of them", rel)
+		}
+		for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+			if st, err := os.Stat(filepath.Join(t.repoDir(), filepath.FromSlash(d))); err == nil && !st.IsDir() {
+				return fmt.Errorf("%s is a file in the project and a folder in the archive: rename one of them", d)
+			}
+		}
+	}
+	return nil
+}
+
+// placeStart puts the files of the attached zips into the project before the task is planned, once no other task works
+// there. What they replace is kept as round 0, which no Undo takes back (a request that is edited or run again still
+// needs its starting files), and which tells an Undo in another task that this one changed them. False: the task ended.
+func (c *Controller) placeStart(ctx context.Context, t *Task) bool {
+	if rels, err := t.startFiles(); err == nil && len(rels) == 0 {
+		return true
+	}
+	if p := c.getProject(t.ProjectID); p != nil {
+		select {
+		case p.slot <- struct{}{}:
+		default:
+			t.logf("info", "The attached files wait: another task in project %q is not finished. It is working, or it waits for a person.", p.Name)
+			t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Another task in this project is not finished: it is still working, or it needs you (an answer, or Resume at its spending cap). When it finishes, the attached files are put into the project and planning starts."})
+			// The status stays "planning", because that is where a restart has to go on; the mark says that nothing runs.
+			t.waitsForProject(1)
+			select {
+			case p.slot <- struct{}{}:
+				t.logf("info", "The project is free: putting the attached files into it.") // also the sign of life that checkStalled counts from
+				t.waitsForProject(-1)
+			case <-ctx.Done():
+				t.waitsForProject(-1)
+				return false
+			}
+		}
+		defer func() { <-p.slot }()
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	files, replaced, err := t.placeFiles(ctx)
+	if err != nil {
+		var half *halfPlaced
+		switch errors.As(err, &half); {
+		case t.isDeleted():
+			if half != nil {
+				log.Printf("task %s was deleted while its attached files were put into the project: %v", t.ID, err)
+			}
+		case ctx.Err() != nil:
+			if half != nil {
+				t.logf("warn", "Stopped while the attached files were put into the project: %s.", half.left)
+			}
+		case half != nil:
+			c.failTask(t, fmt.Errorf("the attached files could not be put into the project: %w. Solve that, then press Try again", err))
+		default:
+			c.failTask(t, fmt.Errorf("the attached files could not be put into the project, and it was left as it was: %w", err))
+		}
+		return false
+	}
+	if files > 0 {
+		note := "Put " + countOf(files, "attached file") + " into the project."
+		if replaced > 0 {
+			note = fmt.Sprintf("Put %s into the project; %d of them replaced a file that was different.", countOf(files, "attached file"), replaced)
+		}
+		t.logf("info", "%s", note)
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: note})
+	}
+	return ctx.Err() == nil
+}
+
+// waitsForProject counts the runs of the task that wait in placeStart: a run that was stopped can still be ending when the next one waits.
+func (t *Task) waitsForProject(n int) {
+	t.mu.Lock()
+	t.projectWaits += n
+	t.mu.Unlock()
+}
+
+// placeStopped says why placeFiles must not go on: the task was deleted or stopped.
+func (t *Task) placeStopped(ctx context.Context) error {
+	if t.isDeleted() {
+		return errTaskDeleted
+	}
+	return ctx.Err()
+}
+
+// startPlaced says whether the project's file rel has the content of the attached one.
+func (t *Task) startPlaced(rel string) bool {
+	to, err := safeJoin(t.repoDir(), rel)
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(t.startDir(), filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	now, err := os.ReadFile(to)
+	return err == nil && bytes.Equal(now, b)
+}
+
+// placeFiles copies startDir into the project's files and removes it. A crash on the way leaves it, and the next try
+// goes on; an error, a stop or a delete puts everything back.
+func (t *Task) placeFiles(ctx context.Context) (files, replaced int, err error) {
+	t.placeMu.Lock() // a delete waits for it (retire)
+	defer t.placeMu.Unlock()
+	if err := t.placeStopped(ctx); err != nil { // deleted: its folder may be gone
+		return 0, 0, err
+	}
+	rels, err := t.startFiles()
+	if err == nil && len(rels) == 0 { // another run of this task did it while this one waited
+		return 0, 0, nil
+	}
+	if err == nil {
+		err = t.placeAll(ctx, rels)
+	}
+	if err != nil {
+		return 0, 0, t.unplace(err)
+	}
+	for _, how := range readManifest(t.roundDir(0)).Files {
+		if how == "modified" {
+			replaced++
+		}
+	}
+	return len(rels), replaced, nil
+}
+
+func (t *Task) placeAll(ctx context.Context, rels []string) error {
+	if err := t.startFits(); err != nil {
+		return err
+	}
+	var todo []string
+	for _, rel := range rels {
+		if err := t.placeStopped(ctx); err != nil {
+			return err
+		}
+		to, err := safeJoin(t.repoDir(), rel)
+		if err != nil {
+			return err
+		}
+		if from := filepath.Join(t.startDir(), filepath.FromSlash(rel)); !t.startPlaced(rel) || isExec(from) && !isExec(to) {
+			todo = append(todo, rel)
+		}
+	}
+	if err := t.keepStart(ctx, todo); err != nil {
+		return err
+	}
+	for _, rel := range todo {
+		if err := t.placeStopped(ctx); err != nil {
+			return err
+		}
+		from := filepath.Join(t.startDir(), filepath.FromSlash(rel))
+		b, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		to, err := safeJoin(t.repoDir(), rel)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if st, err := os.Stat(to); err == nil {
+			mode = st.Mode().Perm()
+		}
+		if isExec(from) {
+			mode |= 0o111
+		}
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(to, b, mode); err != nil { // never half a file, which the next run would take for somebody's work
+			return err
+		}
+	}
+	if err := syncTree(t.repoDir()); err != nil {
+		return err
+	}
+	// In one step: with only some of them left, a later run would put those over newer work.
+	gone := t.startDir() + ".done"
+	if err := os.RemoveAll(gone); err != nil {
+		return err
+	}
+	if err := os.Rename(t.startDir(), gone); err != nil {
+		return err
+	}
+	syncDir(t.dir)
+	_ = os.RemoveAll(gone) // what is left goes with the task
+	return nil
+}
+
+// halfPlaced is the error of placeFiles when it could not put everything back after cause.
+type halfPlaced struct {
+	cause error
+	left  string
+}
+
+func (e *halfPlaced) Error() string { return e.cause.Error() + ". " + e.left }
+func (e *halfPlaced) Unwrap() error { return e.cause }
+
+// unplace takes back what placeFiles wrote before cause, also in a run before a restart. When a file cannot be put
+// back, the error is a halfPlaced, and the next try has all it needs.
+func (t *Task) unplace(cause error) error {
+	dir := t.roundDir(0)
+	m := readManifest(dir)
+	failed, others := 0, false
+	var first error
+	for rel := range m.Files {
+		theirs, err := t.unplaceFile(dir, m, rel)
+		if err != nil {
+			if failed++; first == nil {
+				first = err
+			}
+		}
+		others = others || theirs
+	}
+	if failed > 0 {
+		return &halfPlaced{cause, fmt.Sprintf("%s of the project could not be put back (%v); the task keeps the originals", countOf(failed, "file"), first)}
+	}
+	if !others { // else round 0 may have the only copy of what was there before
+		_ = os.Remove(filepath.Join(dir, "manifest.json")) // first: a manifest without its originals would mislead
+		_ = os.RemoveAll(dir)
+	}
+	return cause
+}
+
+// unplaceFile puts one file back that has the attached content. One with another content was not written yet, or
+// another task changed it since (theirs): it stays.
+func (t *Task) unplaceFile(dir string, m roundManifest, rel string) (theirs bool, err error) {
+	to, err := safeJoin(t.repoDir(), rel)
+	if err != nil {
+		return true, nil // a link there now: not ours
+	}
+	st, err := os.Stat(to)
+	if os.IsNotExist(err) {
+		return m.Files[rel] != "added", nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !st.Mode().IsRegular() {
+		return true, nil
+	}
+	now, err := os.ReadFile(to)
+	if err != nil {
+		return false, err
+	}
+	old, oldErr := os.ReadFile(filepath.Join(dir, "orig", filepath.FromSlash(rel)))
+	if !t.startPlaced(rel) {
+		return m.Files[rel] == "added" || oldErr != nil || !bytes.Equal(now, old), nil
+	}
+	if m.Files[rel] == "added" {
+		if err := os.Remove(to); err != nil {
+			return false, err
+		}
+		pruneEmptyDirs(filepath.Dir(to), t.repoDir())
+		return false, nil
+	}
+	if oldErr != nil {
+		return false, oldErr
+	}
+	mode, ok := m.Modes[rel]
+	if !ok {
+		mode = st.Mode().Perm()
+	}
+	return false, writeFileAtomic(to, old, mode)
 }
 
 // attachmentContext renders a task's text attachments for the planner, using at most budget bytes.

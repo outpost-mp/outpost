@@ -250,6 +250,9 @@ func (c *Controller) startAPILoadLocked(plan *chatLoadPlan, ended func(error)) *
 		if err := c.runChatLoad(context.Background(), plan); err != nil {
 			l.err = &loadErr{code: http.StatusBadGateway, msg: fmt.Sprintf("could not load %s on %s: %v", plan.Model, plan.NodeName, err), err: err}
 		}
+		if l.err != nil {
+			c.noteLoadFailed(plan.Node, plan.Model, l.err) // another node comes first next time (betterNamedPlan)
+		}
 		c.mu.Lock()
 		ended(l.err)
 		delete(c.apiLoads, plan.Model)
@@ -332,6 +335,9 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 		}
 		hb := c.peekLiveLocked(id).hb
 		p, no := c.planOnNodeFilter(id, n, hb, "", model, true, false)
+		if p != nil {
+			p.failed = c.failedThereLocked(id, model)
+		}
 		switch {
 		case p == nil && code == 404:
 			why = "it does not fit on a node that may change its model"
@@ -369,9 +375,13 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 	return best, nil
 }
 
-// betterNamedPlan: on disk before a download, a download before removals, then
+// betterNamedPlan: a node where the model failed to load comes after the others, the latest failure last; but nothing is
+// removed from a disk because a load failed elsewhere. Then on disk before a download, a download before removals, and
 // an empty node before one whose model would be replaced.
 func betterNamedPlan(a, b *chatLoadPlan) bool {
+	if (a.class == 2) == (b.class == 2) && !a.failed.Equal(b.failed) {
+		return a.failed.Before(b.failed) // zero: it did not fail there
+	}
 	if a.class != b.class {
 		return a.class < b.class
 	}

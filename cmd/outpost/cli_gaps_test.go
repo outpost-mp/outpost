@@ -499,6 +499,8 @@ func TestCLIWaitEnds(t *testing.T) {
 		"not JSON":                   {get: cliReply{200, "<html>"}, code: cliConnError, text: "error:", gets: waitMaxFailures},
 		"interrupted for good":       {get: at("interrupted"), code: cliNeedsYou, text: "resume it in the web UI"},
 		"interrupted, comes back":    {get: seq(task(jm{"status": "interrupted", "auto_resume": true}), task(jm{"status": "interrupted", "auto_resume": true}), at("done")), code: cliOK, text: "will resume by itself"},
+		"at the task's cap":          {get: at("paused_cap"), args: []string{"--timeout", "20s"}, code: cliNeedsYou, text: "its spending cap", gets: 1},
+		"at the monthly cap":         {get: task(jm{"status": "paused_cap", "cap_kind": "monthly"}), args: []string{"--timeout", "20s"}, code: cliNeedsYou, text: "the monthly spending cap", gets: 1},
 		"held plan":                  {get: task(jm{"status": "awaiting_approval", "hold_reason": "it deletes files"}), code: cliNeedsYou, text: "held for a click: it deletes files"},
 		"held plan, narrow token":    {get: task(jm{"status": "awaiting_approval", "hold_reason": "it deletes files"}), approve: cliReply{403, ""}, args: []string{"--approve"}, code: cliNeedsYou, text: "it deletes files"},
 		"approval refused":           {get: at("awaiting_approval"), approve: cliReply{409, `{"error":"no node is free"}`}, args: []string{"--approve"}, code: cliFailed, text: "no node is free"},
@@ -534,6 +536,10 @@ func TestCLIWaitOnASavedTask(t *testing.T) {
 		"cancelled":   {jm{"task": "task_9", "status": "cancelled"}, nil, cliFailed, "cancelled", 1},
 		"needs you":   {jm{"task": "task_9", "status": "awaiting_answers"}, nil, cliNeedsYou, "needs a person", 1},
 		"plan":        {jm{"task": "task_9", "status": "awaiting_approval"}, nil, cliNeedsYou, "needs a person", 1},
+		"at the cap":  {jm{"task": "task_9", "status": "paused_cap", "cap_kind": "monthly"}, []string{"--timeout", "20s"}, cliNeedsYou, "monthly spending cap", 1},
+		"interrupted": {jm{"task": "task_9", "status": "interrupted", "auto_resume": false}, []string{"--timeout", "20s"}, cliNeedsYou, "resume it in the web UI", 1},
+		"resumes":     {jm{"task": "task_9", "status": "interrupted", "auto_resume": true}, []string{"--timeout", "20ms"}, cliTimeout, "still interrupted", 0},
+		"older one":   {jm{"task": "task_9", "status": "interrupted"}, []string{"--timeout", "20ms"}, cliTimeout, "still interrupted", 0},
 		"another run": {jm{"task": "task_10", "status": "done"}, nil, cliConnError, "another run", 1},
 		"no token":    {cliReply{401, ""}, nil, cliConnError, "401", 1},
 		"not allowed": {cliReply{403, ""}, nil, cliConnError, "403", 1},
@@ -752,6 +758,8 @@ func TestCLIExecExitCodes(t *testing.T) {
 		"success":              {job("succeeded", exit(0)), 0, ""},
 		"no output kept":       {job("succeeded", nil), 0, ""},
 		"its own code":         {job("failed", exit(42)), 42, ""},
+		"killed":               {job("succeeded", exit(-1)), cliExecNoCode, "ended without an exit code"},
+		"never started":        {job("failed", jm{"exec_output": jm{"exit_code": -1}, "result": jm{"error": jm{"message": "no such program"}}}), cliExecNoCode, "no such program"},
 		"lost":                 {job("lost", exit(0)), cliExecNoCode, "job lost"},
 		"timed out":            {job("timed_out", exit(0)), cliExecNoCode, "job timed_out"},
 		"cancelled":            {job("cancelled", exit(0)), cliExecNoCode, "job cancelled"},
@@ -954,7 +962,9 @@ func TestCLINodesListAndUpdates(t *testing.T) {
 		"releases":       []jm{{"platform": "linux-amd64", "version": "1.10.0"}, {"platform": "darwin-arm64", "version": "1.9.0"}},
 		"github_updates": jm{"enabled": true, "error": "no network", "host": "Gitea"},
 		"nodes": []jm{
-			cliNodeJSON("n1", "behind", jm{"hello": hello("1.9.0", "linux", "amd64")}), // 1.9 is older than 1.10
+			cliNodeJSON("n1", "behind", jm{"hello": hello("1.9.0", "linux", "amd64"), "update_to": "1.10.0"}),
+			cliNodeJSON("nb", "boxed", jm{"hello": hello("1.9.0", "linux", "amd64"), "image_to": "1.10.0"}),
+			cliNodeJSON("nl", "builtin", jm{"hello": hello("1.9.0", "linux", "amd64"), "local": true}), // runs the controller's binary: no update of its own
 			cliNodeJSON("n2", "current", jm{"hello": hello("1.10.0", "linux", "amd64"), "running_jobs": 1}),
 			cliNodeJSON("n3", "ahead", jm{"hello": hello("1.10.0", "darwin", "arm64"), "heartbeat": jm{"paused": true}}),
 			cliNodeJSON("n4", "asleep", jm{"online": false, "asleep_since": since}),
@@ -987,7 +997,7 @@ func TestCLINodesListAndUpdates(t *testing.T) {
 	}
 	out, _ = r.wantRun(cliOK, "1 node(s) can be updated", "updates")
 	got = rows(out)
-	if got["behind"] != "idle 1.9.0 1.10.0" || got["current"] != "busy 1.10.0 -" || got["ahead"] != "paused 1.10.0 -" {
+	if got["behind"] != "idle 1.9.0 1.10.0" || got["current"] != "busy 1.10.0 -" || got["boxed"] != "idle 1.9.0 1.10.0 (new image)" || got["builtin"] != "idle 1.9.0 -" || got["ahead"] != "paused 1.10.0 -" {
 		t.Errorf("updates:\n%s", out)
 	}
 	for _, want := range []string{"controller 1.10.0 (linux-amd64), can roll back to 1.9.0", "Gitea): last check failed: no network"} {
@@ -998,7 +1008,7 @@ func TestCLINodesListAndUpdates(t *testing.T) {
 	for _, args := range [][]string{{"nodes", "--json"}, {"nodes", "list", "--json"}} {
 		out, _ := r.wantRun(cliOK, "", args...)
 		var list []jm
-		if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) != 10 {
+		if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) != 12 {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
@@ -1094,4 +1104,128 @@ func TestCLIBench(t *testing.T) {
 		}
 	})
 	wg.Wait()
+}
+
+// Words left over behind the prompt or the ID mean that it was not quoted: nothing is sent, instead of a part of it.
+func TestCLIRefusesWordsItWouldDrop(t *testing.T) {
+	r := newCLIRig(t, map[string]any{"POST /api/tasks": jm{"id": "task_1"}, "POST /api/tasks/t1/cancel": jm{"ok": true}, "GET /api/tasks/t1": jm{"id": "t1", "status": "done"}})
+	for _, c := range []struct {
+		text string
+		args []string
+	}{
+		{"put the whole prompt in quotes", []string{"task", "run", "fix", "the", "login", "bug", "--planner", "node:n1", "--wait"}},
+		{"one task ID at a time", []string{"task", "cancel", "t1", "t2"}},
+		{"one task ID at a time", []string{"task", "get", "t1", "t2"}},
+		{"--approve needs --wait", []string{"task", "run", "do it", "--approve"}},
+	} {
+		r.wantRun(2, c.text, c.args...)
+	}
+	if len(r.seen) != 0 {
+		t.Errorf("sent %q", r.seen)
+	}
+	r.wantRun(cliOK, "task_1", "task", "run", "--planner", "auto", "fix the login bug", "")
+	r.wantRun(cliOK, "cancel sent", "task", "cancel", "t1")
+	r.wantRun(cliOK, "--follow does nothing", "task", "run", "do it", "--follow")
+}
+
+func TestCLIModelLoadKeepsThePool(t *testing.T) {
+	load := func(model string) map[string]any {
+		r := newCLIRig(t, map[string]any{
+			"GET /api/state":  jm{"nodes": []jm{cliNodeJSON("n1", "main", jm{"pool": []string{"n2"}, "load_prefs": jm{"name": "big", "ctx": 8192}})}},
+			"GET /api/models": jm{"models": []jm{{"name": "big", "status": "ready"}, {"name": "small", "status": "ready"}}}, "POST /api/nodes/n1/load": jm{"ok": true}})
+		r.wantRun(cliOK, "loading "+model, "models", "load", model, "--node", "main", "--ctx", "16384")
+		return r.posted("/api/nodes/n1/load")
+	}
+	if p := load("big"); fmt.Sprint(p["pool"], p["ctx"]) != "[n2] 16384" {
+		t.Errorf("the same model again: %v", p)
+	}
+	if p := load("small"); fmt.Sprint(p["pool"]) != "[]" {
+		t.Errorf("another model: %v", p)
+	}
+}
+
+// While a pool's helpers start, the state still shows what the node did before.
+func TestCLIWaitLoadedPassesOverAnOldFailure(t *testing.T) {
+	at := func(when string, ready bool) jm {
+		return jm{"nodes": []jm{cliNodeJSON("n1", "box", jm{"heartbeat": jm{"loaded_model": "m", "inference_ready": ready}})},
+			"ops": jm{"n1": jm{"op": "model.load", "target": "m", "state": "failed", "error": "no memory", "updated": when}}}
+	}
+	for _, c := range []struct {
+		last jm
+		code int
+	}{{at("old", true), cliOK}, {at("new", false), cliFailed}} {
+		steps := []jm{at("old", false), at("old", false), c.last}
+		r := newCLIRig(t, map[string]any{"GET /api/state": func(n int) any { return steps[min(n, 3)-1] }})
+		cl := r.client()
+		cl.oldOp = "old"
+		var out strings.Builder
+		if code := cl.waitLoaded("n1", "m", "", false, 20*time.Second, time.Millisecond, &out, &out); code != c.code {
+			t.Errorf("exit %d, want %d: %s", code, c.code, out.String())
+		}
+	}
+}
+
+func TestCLIFindModelLeavesOtherKindsAlone(t *testing.T) {
+	list := []cliModel{{Name: "qwen3-coder-30b-a3b-q4km", Status: "ready"}, {Name: "qwen3-embedding-0.6b-q8", Status: "ready", Embedding: true}}
+	if m, err := findModel(list, "qwen3"); err != nil || m.Embedding {
+		t.Errorf("%+v %v", m, err)
+	}
+	if m, err := findModel(list, "qwen3-embedding-0.6b-q8"); err != nil || !m.Embedding {
+		t.Errorf("by its full name: %+v %v", m, err)
+	}
+	if _, err := findModel(list, "embedding"); err == nil || !strings.Contains(err.Error(), "full name") {
+		t.Errorf("only another kind matches: %v", err)
+	}
+}
+
+func TestCLIRefusedTokenAndLostConnectionExit3(t *testing.T) {
+	state := jm{"nodes": []jm{cliNodeJSON("n1", "box", nil)}}
+	r := newCLIRig(t, map[string]any{"GET /api/state": cliReply{401, ""}, "GET /api/projects/p/download": cliReply{403, ""}})
+	r.wantRun(cliConnError, "401", "nodes", "bench", "box")
+	r.wantRun(cliConnError, "403", "projects", "get", "p", "--files", t.TempDir())
+	r = newCLIRig(t, map[string]any{"GET /api/state": state, "GET /api/nodes/n1/logs": cliReply{401, ""}, "GET /api/projects/p/download": cliReply{404, ""}})
+	r.wantRun(cliConnError, "401", "nodes", "logs", "box")
+	r.wantRun(cliFailed, "404", "projects", "get", "p", "--files", t.TempDir())
+	r.wantRun(cliFailed, "", "nodes", "bench", "nosuch")
+	addr := r.URL
+	fp := fpOf(r.Server)
+	r.Close()
+	for _, args := range [][]string{{"nodes", "bench", "box"}, {"projects", "get", "p", "--files", t.TempDir()}} {
+		if code, _, e := runWith(t, append(args, "--controller", addr, "--fingerprint", fp)...); code != cliConnError {
+			t.Errorf("%v with nobody there: exit %d %s", args, code, e)
+		}
+	}
+}
+
+func TestCLIChecksumNeedsALink(t *testing.T) {
+	r := newCLIRig(t, map[string]any{"POST /api/models": jm{"name": "m"}})
+	r.wantRun(2, "--sha256", "models", "add", "owner/repo", "--file", "a.gguf", "--sha256", strings.Repeat("a", 64))
+	r.wantRun(2, "--sha256", "models", "add", "some-id", "--sha256", strings.Repeat("a", 64))
+	if len(r.seen) != 0 {
+		t.Errorf("sent %q", r.seen)
+	}
+}
+
+func TestCLIWaitModelEndsWhenPaused(t *testing.T) {
+	model := func(status, why string) jm {
+		return jm{"models": []jm{{"name": "m", "status": status, "error": why}}}
+	}
+	wait := func(steps ...jm) (int, string) {
+		r := newCLIRig(t, map[string]any{"GET /api/models": func(n int) any { return steps[min(n, len(steps))-1] }})
+		var out strings.Builder
+		code := r.client().waitModel("m", 20*time.Second, 5*time.Millisecond, &out, &out)
+		return code, out.String()
+	}
+	if code, out := wait(model("downloading", ""), model("paused", "stopped by a controller restart")); code != cliNeedsYou || !strings.Contains(out, "controller restart") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	if code, out := wait(model("paused", ""), model("paused", ""), model("ready", "")); code != cliOK { // a restart for an update goes on by itself
+		t.Errorf("exit %d: %s", code, out)
+	}
+	was := cliPauseWait
+	cliPauseWait = 30 * time.Millisecond
+	defer func() { cliPauseWait = was }()
+	if code, out := wait(model("paused", "")); code != cliNeedsYou || !strings.Contains(out, "Resume") {
+		t.Errorf("exit %d: %s", code, out)
+	}
 }

@@ -17,8 +17,7 @@ func (c *Controller) handleHealth(w http.ResponseWriter, r *http.Request) {
 	running := 0
 	for _, t := range list {
 		t.mu.Lock()
-		switch t.Status {
-		case "planning", "running", "testing", "building", "fixing":
+		if t.workingLocked() {
 			running++
 		}
 		t.mu.Unlock()

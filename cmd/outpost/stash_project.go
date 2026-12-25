@@ -49,6 +49,17 @@ func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
 	return s, nil
 }
 
+// sharedStash says whether the folder is the searchable files of a project the person is in. Their chats and tasks are
+// given its passages, so they may open the one an answer names; everything else about the folder is the owner's.
+func (c *Controller) sharedStash(uid, id string) bool {
+	s := c.stashGet(id)
+	if s == nil {
+		return false
+	}
+	_, project := s.label()
+	return project != "" && c.projectAccess(uid, c.getProject(project)) != ""
+}
+
 // handleProjectStash returns the project's stash id, creating the stash the first time.
 func (c *Controller) handleProjectStash(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
@@ -62,6 +73,23 @@ func (c *Controller) handleProjectStash(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, 200, map[string]string{"id": s.ID})
+}
+
+// roundQuestion is what the project's documents are searched for: what the person wrote in this round, the newest first
+// (the search reads only so much), or the task's request when they wrote nothing.
+func (t *Task) roundQuestion() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var said []string
+	for i := len(t.Messages) - 1; i >= 0; i-- {
+		if m := t.Messages[i]; m.Round == t.Round && m.Role == "user" && m.Kind != "steer" && !m.Superseded && strings.TrimSpace(m.Text) != "" {
+			said = append(said, m.Text)
+		}
+	}
+	if len(said) == 0 {
+		said = []string{t.Prompt}
+	}
+	return clip(strings.Join(said, "\n"), 1500)
 }
 
 // stashContext is a block for the planner prompt with the passages of the task's project stash that
@@ -81,10 +109,7 @@ func (c *Controller) stashContext(ctx context.Context, t *Task) string {
 		t.logf("info", "The project has searchable Artifacts, but this task plans in the cloud, so its documents are not sent. Use a node planner to include them.")
 		return ""
 	}
-	t.mu.Lock()
-	q := clip(strings.TrimSpace(t.Prompt), 1500)
-	t.mu.Unlock()
-	hits, _, err := c.stashSearch(ctx, []string{s.ID}, q, stashTaskK)
+	hits, _, err := c.stashSearch(ctx, []string{s.ID}, t.roundQuestion(), stashTaskK)
 	if err != nil {
 		return ""
 	}

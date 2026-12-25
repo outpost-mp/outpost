@@ -72,7 +72,7 @@ func readDocContent(name string, data []byte) (d docContent, ok bool) {
 	if err != nil {
 		return d, false
 	}
-	d.short = d.short || len(text) >= maxDocText || strings.Contains(text, "(not read past this point") || partCut(d.kind, data)
+	d.short = d.short || len(text) >= maxDocText || strings.Contains(text, docStopped) || strings.Contains(text, "(not read past this point") || partCut(d.kind, data)
 	table := d.kind == "xlsx" || d.kind == "ods" || d.kind == "csv"
 	sheet := ""
 	for ln := range strings.SplitSeq(text, "\n") {
@@ -165,9 +165,11 @@ func docxLines(data []byte) (lines []docLine, short bool, err error) {
 					inText = true
 				case "tab", "br", "cr":
 					para.WriteByte(' ')
+				case "noBreakHyphen":
+					para.WriteByte('-')
 				case "tr":
 					rows++ // a table inside a cell counts as more text of that cell
-				case "Fallback": // the same drawing once more, for old versions of Word
+				case "Fallback", "moveFrom": // the same drawing once more, for old versions of Word; text that is read where it was moved to
 					if dec.Skip() != nil {
 						return lines, true, nil
 					}

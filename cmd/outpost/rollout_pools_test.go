@@ -19,11 +19,22 @@ func poolRig(t *testing.T, c *Controller, helpers ...string) {
 	t.Cleanup(func() { poolMateWait = w })
 }
 
+// changeReportLocked changes a node's last report as the controller does: with a new copy, since the old one is read without c.mu.
+func changeReportLocked(c *Controller, id string, change func(*Heartbeat)) {
+	hb := *c.peekLiveLocked(id).hb
+	change(&hb)
+	c.liveLocked(id).hb = &hb
+}
+
+func setReadyLocked(c *Controller, id string, ready bool) {
+	changeReportLocked(c, id, func(hb *Heartbeat) { hb.InferenceRdy = ready })
+}
+
 // poolBack is what the controller notes when a node of the pool is back: the model has to be loaded again.
 func poolBack(c *Controller) {
 	c.nodes["n00"].PoolDue = true
 	c.liveLocked("n00").poolStale = time.Now()
-	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	setReadyLocked(c, "n00", false)
 }
 
 // loadPool ends the loading of the pooled model.
@@ -32,7 +43,7 @@ func loadPool(c *Controller) {
 	defer c.mu.Unlock()
 	c.nodes["n00"].PoolDue = false
 	c.liveLocked("n00").poolStale = time.Time{}
-	c.peekLiveLocked("n00").hb.InferenceRdy = true
+	setReadyLocked(c, "n00", true)
 }
 
 func TestFirstNodeIsNotOfAPoolWhenItCan(t *testing.T) {
@@ -159,7 +170,7 @@ func TestRestOfAPoolDoesNotWaitForOtherSystems(t *testing.T) {
 	got, r := waves(t, c, func(id string) bool {
 		switch id {
 		case "w0":
-			c.peekLiveLocked(id).hb.InferenceRdy = false
+			setReadyLocked(c, id, false)
 		case "n00":
 			poolBack(c)
 		case "n01":
@@ -170,7 +181,7 @@ func TestRestOfAPoolDoesNotWaitForOtherSystems(t *testing.T) {
 			time.AfterFunc(200*time.Millisecond, func() {
 				loadPool(c)
 				c.mu.Lock()
-				c.peekLiveLocked("w0").hb.InferenceRdy = true
+				setReadyLocked(c, "w0", true)
 				c.mu.Unlock()
 			})
 		}
@@ -320,7 +331,7 @@ func TestPoolThatFailedBeforeIsNoVerdict(t *testing.T) {
 		poolRig(t, c, "n01")
 		c.liveLocked("n00").poolFails = tc.fails
 		if !tc.answers {
-			c.peekLiveLocked("n00").hb.InferenceRdy = false
+			setReadyLocked(c, "n00", false)
 			c.pipelines = map[string]*pipeline{"n00": {cancel: func() {}, auto: true}}
 		}
 		if _, err := c.startRollout(nodeIDs(c)); err != nil {
@@ -340,12 +351,12 @@ func TestPoolThatFailedBeforeIsNoVerdict(t *testing.T) {
 func TestPoolThatWorksAgainIsJudged(t *testing.T) {
 	c := waveRig(t, "big", "")
 	poolRig(t, c, "n01")
-	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	setReadyLocked(c, "n00", false)
 	run := &rolloutRun{failing: map[string]bool{"n00": true}, pools: map[string]bool{}}
 	if c.poolsThatWorkAgainLocked(run); !run.failing["n00"] || run.pools["n00"] {
 		t.Error("a pool that does not answer is taken for one that works")
 	}
-	c.peekLiveLocked("n00").hb.InferenceRdy = true
+	setReadyLocked(c, "n00", true)
 	if c.poolsThatWorkAgainLocked(run); run.failing["n00"] || !run.pools["n00"] {
 		t.Error("a pool that answers again is still left out")
 	}
@@ -369,7 +380,7 @@ func TestModelInPlaceOfAFailedPoolIsChecked(t *testing.T) {
 		}
 		_, r := waves(t, c, func(string) bool {
 			c.liveLocked("n00").poolStale = time.Now()
-			c.peekLiveLocked("n00").hb.InferenceRdy = comesBack
+			setReadyLocked(c, "n00", comesBack)
 			return true
 		})
 		if want := map[bool]string{true: "done", false: "failed"}[comesBack]; r.State != want || (calls > 0) != comesBack {

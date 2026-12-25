@@ -4,7 +4,7 @@ package main
 //
 // The zip holds the controller's recent log, versions, node hardware,
 // state and history, the event logs of recent tasks and Settings with every key, token,
-// password and URL removed. Node logs are fetched from each online node over
+// password and address removed. Node logs are fetched from each online node over
 // its existing connection (node_ask.go). Nothing is written to disk.
 
 import (
@@ -16,6 +16,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,26 +52,76 @@ func (c *Controller) handleNodeLogs(w http.ResponseWriter, r *http.Request) {
 // secretKey matches settings fields that must never leave the controller.
 var secretKey = regexp.MustCompile(`(?i)(enc|token|key|secret|pass(word)?|url|hash)$`)
 
-// redact blanks every secret-looking field in a JSON value.
+// ownWords are the settings fields that hold text people wrote.
+var ownWords = map[string]bool{"instructions": true, "chat_instructions": true, "chat_personas": true}
+
+const removed = "(removed)"
+
+// redact blanks every secret-looking field in a JSON value, and every address in the other ones.
 func redact(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, x := range t {
-			if secretKey.MatchString(k) {
+			if secretKey.MatchString(k) || ownWords[k] {
 				if s, ok := x.(string); ok && s == "" {
 					continue
 				}
-				t[k] = "(removed)"
+				t[k] = removed
 				continue
 			}
 			t[k] = redact(x)
 		}
 	case []any:
+		secret := false // the item before was an argument like --api-key
 		for i := range t {
-			t[i] = redact(t[i])
+			s, isText := t[i].(string)
+			name, _, has := strings.Cut(s, "=")
+			arg := isText && strings.HasPrefix(s, "-") && secretKey.MatchString(name)
+			switch {
+			case arg && has:
+				t[i] = name + "=" + removed
+			case secret && isText && !strings.HasPrefix(s, "--"): // a key can begin with one "-"
+				t[i] = removed
+			default:
+				t[i] = redact(t[i])
+			}
+			secret = arg && !has || isText && diagBearerAlone.MatchString(s)
 		}
+	case string:
+		return withoutAddresses(t)
 	}
 	return v
+}
+
+var (
+	diagBearer      = regexp.MustCompile(`(?i)\b(bearer\s+)[^\s"',;]+`)
+	diagBearerAlone = regexp.MustCompile(`(?i)\bbearer\s*$`) // the token is the next argument
+	diagURL         = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+	diagShare       = regexp.MustCompile(`(^|[\s"'(])(\\\\|//)[^\s\\/"']+`) // \\server\folder or //server/folder
+	diagLookup      = regexp.MustCompile(`\blookup [^\s:]+`)                // Go's "dial tcp: lookup NAME on SERVER"
+	diagHost        = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}:\d{1,5}\b`)
+	diagIPv4        = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	diagMAC         = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b`)
+	diagIPv6        = regexp.MustCompile(`\w*:[\w:.%]*`) // or anything else with a colon: ParseAddr decides
+)
+
+// withoutAddresses takes web, network and hardware addresses, and the token after "Bearer", out of a text: they can
+// stand in any field (a proxy list, the address a node connected from, an error). This machine's own (127.0.0.1, 0.0.0.0) say nothing and stay.
+func withoutAddresses(s string) string {
+	s = diagBearer.ReplaceAllString(s, "${1}"+removed)
+	s = diagURL.ReplaceAllString(s, removed)
+	s = diagShare.ReplaceAllString(s, "${1}${2}"+removed)
+	s = diagLookup.ReplaceAllString(s, "lookup "+removed)
+	s = diagHost.ReplaceAllString(s, removed)
+	s = diagMAC.ReplaceAllString(s, removed)
+	ip := func(m string) string {
+		end := strings.TrimRight(m, ":.")
+		if a, err := netip.ParseAddr(end); err != nil || a.IsLoopback() || a.IsUnspecified() {
+			return m
+		}
+		return removed + m[len(end):]
+	}
+	return diagIPv6.ReplaceAllStringFunc(diagIPv4.ReplaceAllStringFunc(s, ip), ip)
 }
 
 func redactedJSON(x any) []byte {

@@ -542,6 +542,7 @@ func TestMCPServerChatAnswers(t *testing.T) {
 		{"writing", msg(func(m *ChatMsg) { m.Text = "half" }), "Still writing; call chat_reply again.\n\nSo far:\nhalf", false},
 		{"", nil, "No answer in chat c yet.", false},
 		{"", msg(func(m *ChatMsg) { m.Error = "out of memory" }), "The answer failed: out of memory", true},
+		{"", msg(func(m *ChatMsg) { m.Error, m.Partial = "stopped", "a long review" }), "The answer failed: stopped\n\nWhat it had written until then:\na long review", true},
 		{"", msg(func(m *ChatMsg) { m.Text = "plain" }), "plain", false},
 		{"", msg(func(m *ChatMsg) { m.Text, m.Error, m.Model, m.TPS, m.Cut = "most", "cut off", "m", 12.34, true }), "most\n\n(m, 12.3 tok/s, stopped at the length limit)", false},
 	} {
@@ -607,5 +608,34 @@ func TestMCPServerChatAnswers(t *testing.T) {
 	}
 	if u := mcpUser(context.Background()); owns(u.ID, "") || owns(u.ID, adminID) {
 		t.Error("nobody owns the admin's things")
+	}
+}
+
+// answer_task sends every answer or none: one left out without a word would have the planner decide for itself.
+func TestMCPServerAnswersAreCheckedAgainstTheQuestions(t *testing.T) {
+	d := newMCPDoor(t)
+	tk := tabsTask(t, d.Controller, "awaiting_answers")
+	t.Cleanup(tk.retire) // the answers start the planning, which must not write once the test is over
+	tk.Messages = append(tk.Messages, TaskMessage{ID: "m4", Role: "assistant", Kind: "questions", Questions: []Question{
+		{ID: "q1", Question: "Which databases?", Options: []string{"SQLite", "Postgres"}, Multi: true}, {ID: "q2", Question: "Name?"}}})
+	n := len(tk.Messages)
+	d.says("task_status", map[string]any{"task_id": tk.ID}, "SQLite | Postgres (several may be chosen")
+	for want, answers := range map[string]any{
+		`no waiting question has the id "Name?". The ids are: q1, q2`: map[string]any{"Name?": "x"},
+		"the answer to q2 must be text":                               map[string]any{"q2": 5.0},
+		"the answer to q1 must be text":                               map[string]any{"q1": []any{"SQLite", true}},
+		"answers must be an object":                                   []any{"SQLite"},
+	} {
+		d.refuses("answer_task", map[string]any{"task_id": tk.ID, "answers": answers}, want)
+	}
+	if tk.mu.Lock(); len(tk.Messages) != n || tk.Status != "awaiting_answers" {
+		t.Error("a refused answer changed the task")
+	}
+	tk.mu.Unlock()
+	d.says("answer_task", map[string]any{"task_id": tk.ID, "answers": map[string]any{"q1": []any{"SQLite", "Postgres"}, "q2": "shop"}}, "Answers sent")
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
+	if m := tk.Messages[n]; m.Text != "Which databases? → SQLite, Postgres\nName? → shop" {
+		t.Errorf("%q", m.Text)
 	}
 }

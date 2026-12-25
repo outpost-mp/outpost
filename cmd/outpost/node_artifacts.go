@@ -64,6 +64,10 @@ func (n *Node) writeInputs(ctx context.Context, dir, jobID string, inputs []File
 					return e
 				}
 				blobs += size - f.Bytes
+			} else if f.Mode == execMode {
+				if err := os.Chmod(p, 0o755); err != nil {
+					return errf("disk_full", true, "%v", err)
+				}
 			}
 			continue
 		}
@@ -77,6 +81,11 @@ func (n *Node) writeInputs(ctx context.Context, dir, jobID string, inputs []File
 		}
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			return errf("disk_full", true, "%v", err)
+		}
+		if f.Mode == execMode {
+			if err := os.Chmod(p, 0o755); err != nil {
+				return errf("disk_full", true, "%v", err)
+			}
 		}
 	}
 	return nil

@@ -27,11 +27,10 @@ import (
 // and of a long page the model is given the parts that match the question, not just the start.
 
 const (
-	webPageMaxBytes = 4 << 20  // of a page: a long one is mostly scripts and markup
-	webPageAtOnce   = 4        // pages turned into text at the same time; a heavy one takes 100 MB for a moment
-	webDocMaxBytes  = 15 << 20 // of a PDF or office file
-	webPageMaxText  = 400_000  // characters kept of one page; read_page gives them a part at a time
-	webWallText     = 1500     // a robot check, a sign-in or a "not found" page holds less text than this
+	webPageAtOnce  = 4        // pages turned into text at the same time; a heavy one takes 100 MB for a moment
+	webDocMaxBytes = 15 << 20 // of a PDF or office file
+	webPageMaxText = 400_000  // characters kept of one page; read_page gives them a part at a time
+	webWallText    = 1500     // a robot check, a sign-in or a "not found" page holds less text than this
 )
 
 // webPage is what was read from one address.
@@ -64,6 +63,9 @@ func takeSlot(ctx context.Context, slots chan struct{}) error {
 	}
 	return ctx.Err()
 }
+
+// webPageMaxBytes is how much of a page is read: a long one is mostly scripts and markup. Variable for tests.
+var webPageMaxBytes int64 = 4 << 20
 
 // fetchWebPageMax is fetchWebPage with its own limits for a page and for a PDF or office file.
 func fetchWebPageMax(ctx context.Context, raw string, allowPrivate bool, pageMax, docMax int64) (webPage, error) {
@@ -885,10 +887,12 @@ const (
 	resultsReadRoom = 700             // characters given of each to a model that can open the page itself
 	resultsOnceRoom = 1400            // and to one that cannot
 	resultsReadWait = 6 * time.Second // a slow site must not hold up the answer
-	resultsPageMax  = 1 << 20         // bytes of a page opened unasked
 	resultsDocMax   = 4 << 20         // and of a PDF or office file; a bigger one waits for read_page
 	resultsReadMin  = 5000            // characters one tool result may take, below which only the snippets are given
 )
+
+// resultsPageMax is how many bytes of a page are read when it is opened unasked. Variable for tests.
+var resultsPageMax int64 = 1 << 20
 
 // resultPageFetch opens one search result; tests that are not about it open none.
 var resultPageFetch = realResultPageFetch

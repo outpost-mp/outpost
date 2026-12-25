@@ -771,7 +771,7 @@ func TestGettingANodeReadyForPictures(t *testing.T) {
 		t.Errorf("GitHub was asked: %v", hits)
 	}
 	mu.Unlock()
-	args, err := c.genArgs(context.Background(), def)
+	args, err := c.genArgs(context.Background(), "n", def)
 	if err != nil || len(args) != len(def.Files) || args[0] != (GenArg{Flag: "--diffusion-model", File: "q8_0.gguf"}) {
 		t.Errorf("arguments: %+v %v", args, err)
 	}
@@ -978,5 +978,55 @@ func TestV1ImageFileBelongsToItsOwner(t *testing.T) {
 	}
 	if got := get("0", nil); got != 404 {
 		t.Errorf("nobody: %d", got)
+	}
+}
+
+// A node that has the program and the model makes pictures without the internet.
+func TestPictureWithoutTheInternet(t *testing.T) {
+	c, _ := twoGenNodes(t, 0)
+	def := imageModel("flux1-schnell-q8")
+	var files []ModelFile
+	for _, f := range def.Files {
+		files = append(files, ModelFile{Path: f.Match, Bytes: f.Bytes})
+	}
+	c.mu.Lock()
+	h := *c.nodes["n"].Hello
+	h.Models = []ModelInfo{{Name: def.Dir(), Files: files}}
+	c.nodes["n"].Hello = &h
+	c.settings.ModelSource = deadURL()
+	c.mu.Unlock()
+	waitGen(t, c, askPicture(t, c, 1), "done")
+	names := []string{"flux1-schnell-q8_0.gguf", "ae.safetensors", "clip_l.safetensors", "t5xxl_fp16.safetensors"}
+	if a := genArgsFrom(names, def); len(a) != 4 || a[0] != (GenArg{Flag: "--diffusion-model", File: names[0]}) {
+		t.Errorf("%+v", a)
+	}
+	if a := genArgsFrom(names[:3], def); a != nil {
+		t.Errorf("a file is missing: %+v", a)
+	}
+}
+
+// Getting a model onto the node may take longer than a picture may; a picture that takes too long says so.
+func TestPictureTimeStartsWhenTheNodeIsReady(t *testing.T) {
+	was := genDrawLimit
+	t.Cleanup(func() { genDrawLimit = was })
+	c, _ := twoGenNodes(t, 0)
+	c.gens.mu.Lock()
+	genDrawLimit = 2 * time.Second
+	c.gens.prepStub = func(ctx context.Context, _ string, _ *ImageModelDef) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(3 * time.Second):
+			return nil
+		}
+	}
+	c.gens.mu.Unlock()
+	waitGen(t, c, askPicture(t, c, 1), "done")
+	c.gens.mu.Lock()
+	genDrawLimit = time.Nanosecond
+	c.gens.prepStub = func(context.Context, string, *ImageModelDef) error { return nil }
+	c.gens.mu.Unlock()
+	if it := waitGen(t, c, askPicture(t, c, 1), "failed").Items[0]; !strings.Contains(it.Error, "it took longer than") {
+		t.Errorf("%q", it.Error)
 	}
 }

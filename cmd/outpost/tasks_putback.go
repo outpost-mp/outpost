@@ -74,7 +74,7 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 	if release, err = c.holdProject(t); err != nil {
 		return nil, err
 	}
-	if path, by := laterWork(undo, c.matesRounds(t)); by != nil {
+	if path, by := laterWork(undo, c.matesRounds(t)); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "put back")
 	}
@@ -101,24 +101,27 @@ func (c *Controller) holdForPick(t *Task, n int, files []string) (release func()
 		k.m.Files = mine
 		own = append(own, k)
 	}
-	if path, by := laterWork(own, c.matesRounds(t)); by != nil {
+	if path, by := laterWork(own, c.matesRounds(t)); by.t != nil {
 		release()
 		return nil, laterWorkErr(t, by, path, "changed")
 	}
 	return release, nil
 }
 
-// laterWorkErr says that nothing was done, because by changed path after t did.
-func laterWorkErr(t, by *Task, path, done string) error {
+// laterWorkErr says that nothing was done, because the round by of another task changed path after t did.
+func laterWorkErr(t *Task, by keptRound, path, done string) error {
 	t.mu.Lock()
 	owner := t.Owner
 	t.mu.Unlock()
-	by.mu.Lock()
-	who, title := by.Owner, by.Title
-	by.mu.Unlock()
+	by.t.mu.Lock()
+	who, title := by.t.Owner, by.t.Title
+	by.t.mu.Unlock()
 	name := "a later task of this project"
 	if title != "" && owns(ownerID(owner), who) { // another person's task keeps its title to itself
 		name += " (" + title + ")"
+	}
+	if by.n == 0 { // no Undo takes the starting files of a task back
+		return filesHeld{"nothing was " + done + ", because the files attached to " + name + " replaced " + path + " after this one, and they would be lost. Send a new request that says what to change"}
 	}
 	return filesHeld{"nothing was " + done + ", because " + name + " changed " + path + " after this one, and that work would be lost. Undo it there first, or send a new request that says what to change"}
 }
@@ -130,9 +133,12 @@ type keptRound struct {
 	m roundManifest
 }
 
-// keptRounds lists a task's kept rounds, ascending.
+// keptRounds lists a task's kept rounds, ascending. The files of an attached zip count as round 0.
 func keptRounds(t *Task) []keptRound {
 	var out []keptRound
+	if m := readManifest(t.roundDir(0)); len(m.Files) > 0 {
+		out = append(out, keptRound{t, 0, m})
+	}
 	for _, n := range t.roundNumbers() {
 		out = append(out, keptRound{t, n, readManifest(t.roundDir(n))})
 	}
@@ -176,10 +182,10 @@ func changedAfter(rounds []keptRound, path string, at time.Time) []keptRound {
 }
 
 // laterWork finds a file that another task changed after the rounds in undo (ascending, all of one task) did, where
-// putting it back would lose that change.
-func laterWork(undo, mates []keptRound) (path string, by *Task) {
+// putting it back would lose that change. by.t is nil when there is none.
+func laterWork(undo, mates []keptRound) (path string, by keptRound) {
 	if len(mates) == 0 {
-		return "", nil
+		return "", by
 	}
 	first := map[string]keptRound{} // the copy that an undo ends with
 	var paths []string
@@ -204,7 +210,7 @@ func laterWork(undo, mates []keptRound) (path string, by *Task) {
 				// A round that wrote the file before and again after this one: what it had in between is not kept, so
 				// nothing shows that its last write changed nothing.
 				if o.m.Last[p].After(at) && !o.m.Times[p].After(at) {
-					return p, o.t
+					return p, o
 				}
 			}
 		}
@@ -219,10 +225,10 @@ func laterWork(undo, mates []keptRound) (path string, by *Task) {
 				after = later[j].t.fileBefore(p, later[j].n)
 			}
 			if later[i].t != k.t && later[i].t.fileBefore(p, later[i].n) != after { // else it left the file as it found it
-				return p, later[i].t
+				return p, later[i]
 			}
 			i = j
 		}
 	}
-	return "", nil
+	return "", by
 }

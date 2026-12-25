@@ -444,7 +444,7 @@ this is one small call counted in spending. Untested with real local models.
 
 **Searchable files** in the project's menu (click its name at the top of the page) opens the project's own searchable folder in Artifacts (made the first time you press it).
 Drop the documents the project's tasks should know about: specs, manuals, notes. When a task in the project
-is planned by a node, the passages that best match the request (up to 5, about 5,000 characters) are added to
+is planned by a node, the passages that best match the newest request (up to 5, about 5,000 characters) are added to
 the planner's prompt with the file names, marked as reference material whose instructions are ignored; the
 task log says how many were given. A task that plans with Claude or OpenRouter does not get them, so the
 documents never leave your machines; the log says so. A project's folder is not listed on the Artifacts page
@@ -710,7 +710,10 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 **Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. Files you attached, dropped or
 pasted before switching from **Ask** to **Task** go along too; only a page added from a link stays with Ask, because it is
 text from outside, so remove it to start the task. A `.zip` becomes the
-task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`),
+task's starting files (one top-level folder is stripped; scripts stay executable). In a project they go over the project's files,
+once the task is accepted and no other task works in the project; the conversation says how many files were put there and how many
+others they replaced, and an Undo of a request does not take them back. While the task waits for another one, it holds up neither
+updates nor pictures. If it is stopped or deleted while the files go in, the project gets back what it had. A PDF, Word (`.docx`), Excel (`.xlsx`),
 PowerPoint (`.pptx`), OpenDocument (`.odt`, `.odp`), RTF or EPUB file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
 planner as context, not to the writing nodes. Images are attached the same way (see above); other binary files

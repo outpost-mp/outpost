@@ -126,10 +126,15 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 			switch j.Status {
 			case "dispatched", "running":
 			default:
-				if j.ExecOutput != nil && j.Status != "lost" && j.Status != "timed_out" && j.Status != "cancelled" {
+				noCode := j.ExecOutput != nil && j.ExecOutput.ExitCode < 0 // ended by a signal, or never started
+				if j.ExecOutput != nil && !noCode && j.Status != "lost" && j.Status != "timed_out" && j.Status != "cancelled" {
 					return j.ExecOutput.ExitCode
 				}
 				msg := j.Status
+				if noCode && j.Status == "succeeded" {
+					fmt.Fprintln(errOut, "the command ended without an exit code: it crashed, or it was stopped from outside (for example because memory ran out)")
+					return cliExecNoCode
+				}
 				if j.Result != nil && j.Result.Error != nil && j.Result.Error.Message != "" {
 					msg += ": " + j.Result.Error.Message
 				}
@@ -263,10 +268,6 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, string(raw))
 		return cliOK
 	}
-	newest := map[string]string{}
-	for _, r := range st.Releases {
-		newest[r.Platform] = r.Version
-	}
 	line := fmt.Sprintf("controller %s (%s)", st.Version, st.Platform)
 	if st.UpdateTo != "" {
 		line += ", update to " + st.UpdateTo + " ready"
@@ -313,14 +314,12 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 		ver, avail := "-", "-"
 		if h := n.Hello; h != nil {
 			ver = firstNonEmpty(h.AgentVersion, "-")
-			if v := newest[h.OS+"-"+h.Arch]; v != "" && compareVersions(v, h.AgentVersion) > 0 {
-				avail = v
-				if h.Container {
-					avail += " (new image)"
-				} else {
-					behind++
-				}
-			}
+		}
+		if n.UpdateTo != "" { // the controller's word: its built-in node, for one, has no update of its own
+			avail = n.UpdateTo
+			behind++
+		} else if n.ImageTo != "" {
+			avail = n.ImageTo + " (new image)"
 		}
 		fmt.Fprintf(out, "%s %-8s %-10s %s\n", cliCol(n.label(), 18), n.state(), cliClip(ver, 10), avail)
 	}

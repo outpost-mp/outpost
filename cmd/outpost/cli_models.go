@@ -38,8 +38,8 @@ func (c *cliClient) models() ([]cliModel, json.RawMessage, error) {
 	return v.Models, raw, err
 }
 
-// findModel picks a ready library model by exact name or label, else the shortest name containing the words
-// (the same rule as /load in chat).
+// findModel picks a ready library model by exact name or label, else the shortest name containing the words. A part of a
+// name finds only models that chat: an embedding or speech model is not loaded in the place of one by accident.
 func findModel(models []cliModel, want string) (*cliModel, error) {
 	w := strings.ToLower(strings.TrimSpace(want))
 	var ready []*cliModel
@@ -54,16 +54,25 @@ func findModel(models []cliModel, want string) (*cliModel, error) {
 		}
 	}
 	var hits []*cliModel
+	var other *cliModel
 	for _, m := range ready {
-		if strings.Contains(strings.ToLower(m.Name+" "+m.Label), w) {
-			hits = append(hits, m)
+		if !strings.Contains(strings.ToLower(m.Name+" "+m.Label), w) {
+			continue
 		}
+		if m.Embedding || m.Speech || m.Rerank || m.Decision {
+			other = m
+			continue
+		}
+		hits = append(hits, m)
 	}
 	if len(hits) == 0 {
 		for i := range models {
-			if strings.Contains(strings.ToLower(models[i].Name+" "+models[i].Label), w) {
+			if models[i].Status != "ready" && strings.Contains(strings.ToLower(models[i].Name+" "+models[i].Label), w) {
 				return nil, fmt.Errorf("%s is in the library but %s, not ready", models[i].Name, firstNonEmpty(models[i].Status, "not ready"))
 			}
+		}
+		if other != nil {
+			return nil, fmt.Errorf("only %s matches %q, and it is a model for another job (%s): give its full name if you mean it", other.Name, want, modelKind(other))
 		}
 		return nil, fmt.Errorf("no model in the library matches %q (see outpost models)", want)
 	}
@@ -164,7 +173,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	if c == nil {
 		return code
 	}
-	st, _, err := c.state()
+	st, raw, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
@@ -213,6 +222,9 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 		req["gpu_layers"], req["threads"], req["extra_args"] = p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
 		req["cache_type"], req["flash_attn"], req["draft"], req["parallel"], req["cpu_moe"] = p.CacheType, p.FlashAttn, p.Draft, p.Parallel, p.CPUMoe
 		req["split_mode"] = p.SplitMode
+		if len(node.Pool) > 0 { // without it the controller takes the pool apart
+			req["pool"] = node.Pool
+		}
 		if *ctx == 0 {
 			req["ctx"] = p.Ctx
 		}
@@ -237,6 +249,13 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	if h := node.Heartbeat; h != nil {
 		before, wasReady = h.LlamaError, h.LoadedModel == m.Name && h.InferenceRdy
 	}
+	var ops struct {
+		Ops map[string]struct {
+			Updated string `json:"updated"`
+		} `json:"ops"`
+	}
+	_ = json.Unmarshal(raw, &ops)
+	c.oldOp = ops.Ops[node.ID].Updated
 	body, _ := json.Marshal(req)
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(node.ID)+"/load", strings.NewReader(string(body)), "application/json")
 	if err != nil {
@@ -269,10 +288,11 @@ func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, time
 		time.Sleep(poll)
 		var ops struct {
 			Ops map[string]*struct {
-				Op     string `json:"op"`
-				Target string `json:"target"`
-				State  string `json:"state"`
-				Error  string `json:"error"`
+				Op      string `json:"op"`
+				Target  string `json:"target"`
+				State   string `json:"state"`
+				Error   string `json:"error"`
+				Updated string `json:"updated"`
 			} `json:"ops"`
 		}
 		st, raw, err := c.state()
@@ -286,7 +306,7 @@ func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, time
 			}
 		} else {
 			failures = 0
-			if op := ops.Ops[nodeID]; op != nil && op.Target == model {
+			if op := ops.Ops[nodeID]; op != nil && op.Target == model && (op.Updated == "" || op.Updated != c.oldOp) {
 				if op.State == "failed" {
 					fmt.Fprintf(errOut, "error: %s failed: %s\n", firstNonEmpty(op.Op, "load"), firstNonEmpty(op.Error, "no reason given"))
 					return cliFailed

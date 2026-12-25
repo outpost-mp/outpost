@@ -110,6 +110,10 @@ func cliModelAdd(args []string, out, errOut io.Writer) int {
 	default:
 		req["catalog_id"] = src
 	}
+	if *sha != "" && req["url"] == nil {
+		fmt.Fprintln(errOut, "error: --sha256 is checked only for a https link to one file, so nothing was sent. Leave it out, or give the file's link")
+		return 2
+	}
 	body, _ := json.Marshal(req)
 	b, status, err := c.do("POST", "/api/models", strings.NewReader(string(body)), "application/json")
 	if err != nil {
@@ -136,10 +140,14 @@ func cliModelAdd(args []string, out, errOut io.Writer) int {
 	return c.waitModel(m.Name, *timeout, 3*time.Second, out, errOut)
 }
 
+// cliPauseWait is how long waitModel gives a paused download to go on by itself; a variable so a test can lower it.
+var cliPauseWait = time.Minute
+
 // waitModel polls the library until the model is ready or failed, showing download progress now and then.
 func (c *cliClient) waitModel(name string, timeout, poll time.Duration, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
 	failures, lastPct, lastStatus := 0, -1, ""
+	var paused time.Time // since when
 	for {
 		models, _, err := c.models()
 		if err != nil {
@@ -166,6 +174,17 @@ func (c *cliClient) waitModel(name string, timeout, poll time.Duration, out, err
 			case "failed":
 				fmt.Fprintf(errOut, "error: %s failed: %s\n", name, firstNonEmpty(m.Error, "no reason given"))
 				return cliFailed
+			case "paused":
+				if paused.IsZero() {
+					paused = time.Now()
+				}
+				// Without a reason it may be a controller that restarts for an update, which goes on by itself.
+				if m.Error != "" || time.Since(paused) > cliPauseWait {
+					fmt.Fprintf(errOut, "the download of %s is paused (%s); press Resume on the Models page\n", name, firstNonEmpty(m.Error, "somebody pressed Pause"))
+					return cliNeedsYou
+				}
+			default:
+				paused = time.Time{}
 			}
 			if m.Status != lastStatus {
 				fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), m.Status)
@@ -225,7 +244,7 @@ func cliNodeBench(args []string, out, errOut io.Writer) int {
 	n, before, err := read()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliFailed
+		return cliErrCode(err)
 	}
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/benchmark", strings.NewReader("{}"), "application/json")
 	if err != nil {
@@ -334,7 +353,7 @@ func cliProjectGet(args []string, out, errOut io.Writer) int {
 	}
 	if err := c.downloadZip("/api/projects/"+url.PathEscape(pos[0])+"/download", *files); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliFailed
+		return cliErrCode(err)
 	}
 	fmt.Fprintf(errOut, "files written to %s\n", *files)
 	return cliOK

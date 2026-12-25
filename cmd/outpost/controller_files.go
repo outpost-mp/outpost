@@ -62,7 +62,7 @@ func repoJobInputs(repo string) (inputs []FileEntry, srcs map[string]string, ski
 			}
 			blobs += f.Bytes
 			srcs[f.Path] = abs
-			inputs = append(inputs, FileEntry{Path: f.Path, SHA256: sum, Bytes: f.Bytes, Mode: "0644", Blob: true})
+			inputs = append(inputs, FileEntry{Path: f.Path, SHA256: sum, Bytes: f.Bytes, Mode: jobMode(abs), Blob: true})
 			continue
 		}
 		data, err := os.ReadFile(abs)
@@ -70,9 +70,22 @@ func repoJobInputs(repo string) (inputs []FileEntry, srcs map[string]string, ski
 			continue
 		}
 		inline += f.Bytes
-		inputs = append(inputs, inlineFile(f.Path, data))
+		in := inlineFile(f.Path, data)
+		in.Mode = jobMode(abs)
+		inputs = append(inputs, in)
 	}
 	return inputs, srcs, skipped
+}
+
+// execMode is the Mode of a job's file that the node makes executable; any other changes nothing (older nodes
+// read none). Without it "./gradlew test" ended in "Permission denied", which counted as failed tests.
+const execMode = "0755"
+
+func jobMode(p string) string {
+	if isExec(p) {
+		return execMode
+	}
+	return "0644"
 }
 
 // handleServeJobInput gives a node a blob input of the job dispatched to it.
@@ -489,6 +502,9 @@ func writeZip(w io.Writer, items []zipItem) error {
 		if st != nil {
 			hdr.Modified = st.ModTime()
 			hdr.SetMode(0o644)
+			if st.Mode()&0o111 != 0 {
+				hdr.SetMode(0o755)
+			}
 		}
 		fw, err := zw.CreateHeader(hdr)
 		if err == nil {

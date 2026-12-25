@@ -113,7 +113,7 @@ func (c *Controller) renderMetrics() string {
 	own.Started = 0 // given just above
 	p.procSamples("outpost_controller_", "the controller", []procRow{{"", own}})
 	p.sample("outpost_controller_lock_wait_seconds", "gauge", "How long this page waited for the controller's main lock.", "", lockWait.Seconds())
-	if free := diskFree(c.dataDir); c.dataDir != "" && free > 0 {
+	if free := diskFree(c.dataDir); c.dataDir != "" && (free > 0 || diskTotal(c.dataDir) > 0) { // 0 free of a known disk is a full one
 		p.sample("outpost_controller_disk_free_bytes", "gauge", "Free space where the controller keeps its data.", "", float64(free))
 	}
 	online := 0

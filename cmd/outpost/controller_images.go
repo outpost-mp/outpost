@@ -471,10 +471,22 @@ func hasFeature(list []string, f string) bool {
 	return false
 }
 
-// genFilesFor maps a catalog entry's files to the names a node stored. The node's
+// genArgs maps a catalog entry's files to the names a node stored. The node's
 // manifest has the base names resolved from the repository, so the controller
-// reads them from the node's model list when it can, else from a fresh lookup.
-func (c *Controller) genArgs(ctx context.Context, d *ImageModelDef) ([]GenArg, error) {
+// reads them from the node's model list when it can: that works without the
+// internet, and after a file got another name there. Else from a fresh lookup.
+func (c *Controller) genArgs(ctx context.Context, node string, d *ImageModelDef) ([]GenArg, error) {
+	c.mu.Lock()
+	var names []string
+	if mi := storedOn(c.nodes[node], d.Dir()); mi != nil {
+		for _, f := range mi.Files {
+			names = append(names, f.Path)
+		}
+	}
+	c.mu.Unlock()
+	if args := genArgsFrom(names, d); args != nil {
+		return args, nil
+	}
 	fetch, err := c.resolveImageFiles(ctx, d)
 	if err != nil {
 		return nil, err
@@ -484,6 +496,19 @@ func (c *Controller) genArgs(ctx context.Context, d *ImageModelDef) ([]GenArg, e
 		args[i] = GenArg{Flag: f.Flag, File: fetch[i].Path}
 	}
 	return args, nil
+}
+
+// genArgsFrom picks a model's files from the names a node stored, or nil when one is missing or not certain.
+func genArgsFrom(names []string, d *ImageModelDef) []GenArg {
+	args := make([]GenArg, 0, len(d.Files))
+	for _, f := range d.Files {
+		name, err := pickRepoFile(names, f.Match)
+		if err != nil || slices.ContainsFunc(args, func(a GenArg) bool { return a.File == name }) {
+			return nil
+		}
+		args = append(args, GenArg{Flag: f.Flag, File: name})
+	}
+	return args
 }
 
 // ---------- fit ----------
@@ -734,6 +759,9 @@ func (c *Controller) dispatchGens() (waiting bool) {
 
 var errGenCancelled = errors.New("cancelled")
 
+// genDrawLimit is how long a node may take over one picture or clip once it is ready for it. A variable for tests.
+var genDrawLimit = 2 * time.Hour
+
 // failGenItem ends a picture. A retryable failure goes back in the queue once; one that only says that the program does
 // not run on that node does not count as a try.
 func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err error, retry bool) {
@@ -769,7 +797,8 @@ func (it *GenItem) requeue() {
 }
 
 func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *ImageModelDef) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	// Getting the node ready has limits of its own: a model may take many hours to download.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c.gens.mu.Lock()
 	it.cancel = cancel
@@ -797,7 +826,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		args = c.gens.argsStub(def)
 	} else {
 		var err error
-		if args, err = c.genArgs(ctx, def); err != nil {
+		if args, err = c.genArgs(ctx, gn.ID, def); err != nil {
 			c.failGenItem(rec, it, gn.ID, err, false)
 			return
 		}
@@ -816,6 +845,8 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
 		return
 	}
+	ctx, drawn := context.WithTimeout(ctx, genDrawLimit) // it.cancel ends this one too
+	defer drawn()
 	ch, err := c.dispatchJob(gn.ID, job, rec.Kind+": "+shortText(rec.Prompt, 60), rec.ID)
 	if err != nil {
 		c.failGenItem(rec, it, gn.ID, err, true)
@@ -826,7 +857,11 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	case res = <-ch:
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)
-		c.failGenItem(rec, it, gn.ID, errGenCancelled, false)
+		err := errGenCancelled
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("it took longer than %s, so it was stopped", formatIdleDuration(genDrawLimit))
+		}
+		c.failGenItem(rec, it, gn.ID, err, false)
 		return
 	}
 	if res.Status != "succeeded" {

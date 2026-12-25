@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -278,6 +279,13 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 				return
 			}
 			id := pathParam(pat, r.URL.EscapedPath(), "id")
+			if s.owned == "stash" && pat == "GET /api/stash/{id}/passages/{n}" {
+				// Only by the number an answer gave: places in the list (0, 1, 2 ...) would read out the whole folder.
+				if n, _ := strconv.Atoi(pathParam(pat, r.URL.EscapedPath(), "n")); n >= minPassageRef && c.sharedStash(u.ID, id) {
+					mux.ServeHTTP(w, r)
+					return
+				}
+			}
 			owner, ok := c.ownerOfItem(s.owned, id)
 			// An id that is nobody's gets the same answer as somebody else's item, word for word: each handler
 			// has its own text for "no such item", and the difference told a person which ids exist.

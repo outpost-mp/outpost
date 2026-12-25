@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,5 +173,21 @@ func TestLaunchPlans(t *testing.T) {
 	}
 	if strings.Contains(env, "ANTHROPIC_API_KEY") || strings.Contains(env, "=old") || strings.Contains(env, "stale") || strings.Contains(env, "OUTPOST_TOKEN") || strings.Contains(env, "_MCP_TOKEN") || strings.Contains(env, "_CHAT_TOKEN") {
 		t.Fatalf("leftovers in %s", env)
+	}
+}
+
+// Go's Transport makes a TLS config of its own at its first request, which is not a pinned certificate.
+func TestLaunchCertOnlyForAPinnedController(t *testing.T) {
+	srv := launchStub(t, nil, 0)
+	defer srv.Close()
+	launchEnvClean(t)
+	c, _ := newCLIClientToken(cliCommon{controller: srv.URL}, "mcp", "x", io.Discard, io.Discard)
+	_, _, _ = c.do("GET", "/", nil, "")
+	if p, err := c.launchCert(); p != "" || err != nil {
+		t.Errorf("a certificate the system judges was saved: %q %v", p, err)
+	}
+	c, _ = newCLIClientToken(cliCommon{controller: srv.URL, fingerprint: fpOf(srv)}, "mcp", "x", io.Discard, io.Discard)
+	if p, err := c.launchCert(); p == "" || err != nil {
+		t.Errorf("a pinned one was not: %q %v", p, err)
 	}
 }

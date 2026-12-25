@@ -35,10 +35,9 @@ func (c *Controller) anyTaskWorking() bool {
 	c.mu.Unlock()
 	for _, t := range list {
 		t.mu.Lock()
-		s := t.Status
+		working := t.workingLocked()
 		t.mu.Unlock()
-		switch s {
-		case "planning", "running", "testing", "building", "fixing":
+		if working {
 			return true
 		}
 	}

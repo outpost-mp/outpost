@@ -545,7 +545,7 @@ func (c *Controller) ghLoop() {
 }
 
 // tasksBusy is true while a task is working (activeStatus: planning, running,
-// building, testing or fixing). It takes c.mu and each task's lock in turn,
+// building, testing or fixing), and not only waiting for its project (workingLocked). It takes c.mu and each task's lock in turn,
 // never both at once, so the caller must not hold c.mu.
 func (c *Controller) tasksBusy() bool {
 	c.mu.Lock()
@@ -556,7 +556,7 @@ func (c *Controller) tasksBusy() bool {
 	c.mu.Unlock()
 	for _, t := range list {
 		t.mu.Lock()
-		busy := activeStatus(t.Status)
+		busy := t.workingLocked() || t.holdsProject && t.Status == "done" // done, but its commit and push go on, and the next task is about to start
 		t.mu.Unlock()
 		if busy {
 			return true

@@ -346,3 +346,105 @@ func TestMCPAskLoadsAModelByName(t *testing.T) {
 		t.Fatalf("%q, %d loads", txt, loads.Load())
 	}
 }
+
+// Two nodes can load the model and on one of them it always fails: the other one gets the next request. A node where it
+// failed is still used when it is the only one.
+func TestAModelThatFailedOnOneNodeIsLoadedOnAnother(t *testing.T) {
+	c, m, _ := byNameMux(t)
+	mark := c.loadStub
+	c.mu.Lock()
+	addNode(c, "a", "") // comes before "n", which answers
+	c.liveLocked("n").hb = &Heartbeat{}
+	c.mu.Unlock()
+	var tried []string
+	c.loadStub = func(ctx context.Context, p *chatLoadPlan) error {
+		tried = append(tried, p.Node)
+		if p.Node == "a" {
+			return errors.New("out of memory")
+		}
+		return mark(ctx, p)
+	}
+	ask := func(want int) {
+		t.Helper()
+		rec := send(m, "POST", "/v1/chat/completions", `{"model":"`+byNameModel+`","messages":[{"role":"user","content":"hi"}]}`, tokHdr)
+		if rec.Code != want {
+			t.Fatalf("%d %s, tried %v", rec.Code, rec.Body, tried)
+		}
+		c.mu.Lock()
+		delete(c.apiFails, byNameModel) // the two minutes pass
+		c.mu.Unlock()
+	}
+	ask(502)
+	c.mu.Lock()
+	conn := c.peekLiveLocked("n").conn
+	c.liveLocked("n").conn = nil
+	c.mu.Unlock()
+	ask(502) // nothing else is there
+	c.mu.Lock()
+	c.liveLocked("n").conn = conn
+	c.mu.Unlock()
+	ask(200)
+	if got := strings.Join(tried, " "); got != "a a n" {
+		t.Errorf("nodes tried: %s", got)
+	}
+}
+
+func TestBetterNamedPlanAfterAFailure(t *testing.T) {
+	at := time.Now()
+	disk, failed, later := &chatLoadPlan{Node: "a"}, &chatLoadPlan{Node: "a", failed: at}, &chatLoadPlan{Node: "a", failed: at.Add(time.Minute)}
+	for _, tc := range []struct {
+		what string
+		a, b *chatLoadPlan
+	}{
+		{"a download on a node where it did not fail", &chatLoadPlan{Node: "b", class: 1}, failed},
+		{"the node where it failed longer ago", &chatLoadPlan{Node: "b", failed: at}, later},
+		{"no removals because of a failure", failed, &chatLoadPlan{Node: "b", class: 2}},
+		{"on disk before a download", disk, &chatLoadPlan{Node: "b", class: 1}},
+	} {
+		if !betterNamedPlan(tc.a, tc.b) || betterNamedPlan(tc.b, tc.a) {
+			t.Error(tc.what)
+		}
+	}
+}
+
+// The names that mean "any model" also with the suffix that Ollama apps add.
+func TestAutoWithLatestSuffix(t *testing.T) {
+	_, m, _ := byNameMux(t)
+	for _, name := range []string{"auto", "auto:latest", "outpost:latest"} {
+		if rec := send(m, "POST", "/ollama/api/chat", `{"model":"`+name+`","stream":false,"messages":[{"role":"user","content":"hi"}]}`, tokHdr); rec.Code != 200 {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestToolInputKeepsTheModelsText(t *testing.T) {
+	for in, want := range map[string]string{`{"id":1234567890123456789}`: `{"id":1234567890123456789}`, `[1]`: "{}", `null`: "{}", `{"a":`: "{}", "": "{}"} {
+		if got := string(antToolInput(in)); got != want {
+			t.Errorf("%q: %s", in, got)
+		}
+	}
+}
+
+// A picture in a tool's output is named in the text the model gets, on both APIs that can carry one.
+func TestPictureInToolOutputIsMentioned(t *testing.T) {
+	var r respRequest
+	var a antRequest
+	if err := json.Unmarshal([]byte(`{"input":[{"role":"user","content":"look"},{"type":"function_call","call_id":"c1","name":"view","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"shot"},{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]}]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"messages":[{"role":"user","content":"look"},{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"view","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","content":[{"type":"text","text":"shot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}]}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	rs, _, err := r.spec()
+	as, err2 := a.spec()
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	for api, spec := range map[string]InferenceSpec{"responses": rs, "anthropic": as} {
+		if m := spec.Messages[len(spec.Messages)-1]; m.Role != "tool" || m.ToolCallID != "c1" || m.Content != "shot\n"+toolImageNote {
+			t.Errorf("%s: %+v", api, m)
+		}
+	}
+}

@@ -387,7 +387,7 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 // returns its path; "" when the certificate is not pinned (a certificate the system already trusts).
 func (c *cliClient) launchCert() (string, error) {
 	tr, _ := c.http.Transport.(*http.Transport)
-	if tr == nil || tr.TLSClientConfig == nil {
+	if tr == nil || !c.pinned {
 		return "", nil
 	}
 	u, err := url.Parse(c.base)

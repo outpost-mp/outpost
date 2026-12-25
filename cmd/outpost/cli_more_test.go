@@ -403,7 +403,7 @@ func TestCLIExecSpendingUpdatesCompletion(t *testing.T) {
 		writeJSON(w, 200, map[string]any{"version": "1.2.0", "platform": "linux-amd64", "controller_update_to": "1.2.5",
 			"releases":       []map[string]any{{"platform": "linux-amd64", "version": "1.2.5"}},
 			"github_updates": map[string]any{"enabled": true, "latest": "1.2.5", "host": "GitHub"},
-			"nodes": []map[string]any{{"id": "nd_1", "name": "box", "online": true, "heartbeat": map[string]any{},
+			"nodes": []map[string]any{{"id": "nd_1", "name": "box", "online": true, "update_to": "1.2.5", "heartbeat": map[string]any{},
 				"hello": map[string]any{"agent_version": "1.2.0", "os": "linux", "arch": "amd64"}}}})
 	})
 	mux.HandleFunc("POST /api/nodes/nd_1/jobs", func(w http.ResponseWriter, r *http.Request) {

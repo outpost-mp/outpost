@@ -1,11 +1,26 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
+
+// The last backup's result, with the folder it is in, is this controller's own.
+func TestConfigExportLeavesOutTheLastBackup(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	c.settings = defaultSettings()
+	c.settings.LastBackup = &backupCheck{File: "nightly-one.zip"}
+	e, err := c.buildConfigExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := e.Settings["last_backup"]; ok {
+		t.Errorf("exported: %v", v)
+	}
+}
 
 func TestConfigExportHasNoSecretsAndRoundTrips(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "box", Labels: []string{"gpu"}}}}
@@ -114,5 +129,31 @@ func TestImportOfAnotherChannelDropsTheHold(t *testing.T) {
 	}
 	if c.settings.GitHubBranch != "dev" || c.settings.GitHubHoldVersion != "" || c.ghState.Latest != "" {
 		t.Errorf("channel %q, hold %q, newest %q", c.settings.GitHubBranch, c.settings.GitHubHoldVersion, c.ghState.Latest)
+	}
+}
+
+func TestImportOfAHigherMonthlyCapWakesTheTasks(t *testing.T) {
+	c := testController(t)
+	c.settings.MonthlyCapUSD = 1
+	_ = c.recordSpendFor("claude", "x", "x", "Claude", &llmResponse{CostUSD: 1})
+	task := &Task{ID: "t1", Status: "running", CapUSD: 5, resume: make(chan struct{}, 1), dir: t.TempDir()}
+	c.tasks["t1"] = task
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { done <- c.pauseForCap(ctx, task, 0.1, "monthly") }()
+	waitFor(t, func() bool { task.mu.Lock(); defer task.mu.Unlock(); return task.Status == "paused_cap" })
+	if _, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{"monthly_cap_usd": 50.0}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the task still waits at the monthly cap")
+		cancel()
+		<-done
 	}
 }

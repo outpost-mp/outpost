@@ -204,7 +204,7 @@ func TestRolloutLeavesTheLastCopy(t *testing.T) {
 	c := waveRig(t, "m", "m", "", "")
 	c.nodes["n02"].ExecEnabled = false
 	c.nodes["n00"].Name = "z" // so that a node without the model goes first
-	c.peekLiveLocked("n01").hb.InferenceRdy = true
+	setReadyLocked(c, "n01", true)
 	// n02 is idle without a model; n00 and n01 rank higher, so make them busy at the start.
 	c.jobs["j0"] = &JobRec{ID: "j0", NodeID: "n00", Status: "running"}
 	c.jobs["j1"] = &JobRec{ID: "j1", NodeID: "n01", Status: "running"}
@@ -216,7 +216,7 @@ func TestRolloutLeavesTheLastCopy(t *testing.T) {
 	c.mu.Unlock()
 	got, r := waves(t, c, func(id string) bool {
 		if id == "n00" {
-			c.peekLiveLocked(id).hb.InferenceRdy = false // back, and loading for good
+			setReadyLocked(c, id, false) // back, and loading for good
 		}
 		return true
 	})
@@ -355,13 +355,13 @@ func TestRolloutTakesAPoolTogether(t *testing.T) {
 	}
 	// The first pool is away: the second one's helper waits as its main node does, the node without a model goes.
 	run.touched["n00"] = true
-	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	setReadyLocked(c, "n00", false)
 	wave, _, why = c.nextWaveLocked(run, rest, 2)
 	if !slices.Equal(wave, []string{"n05"}) || why["n03"] != "big" || why["n04"] != "big" {
 		t.Errorf("wave %v, why %v", wave, why)
 	}
 	// Back, but its pool is about to be set up again.
-	c.peekLiveLocked("n00").hb.InferenceRdy = true
+	setReadyLocked(c, "n00", true)
 	c.liveLocked("n00").poolStale = time.Now()
 	if m := c.servesNowLocked("n00"); m != "" {
 		t.Errorf("a pool that is being set up again counts as serving %s", m)
@@ -392,7 +392,7 @@ func TestPooledMainNodeIsOnlyStillLoading(t *testing.T) {
 	c := waveRig(t, "big", "")
 	on := true
 	c.settings.PoolingEnabled = &on
-	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	setReadyLocked(c, "n00", false)
 	c.peekLiveLocked("n00").hb.LlamaError = "a helper is away"
 	if err := c.checkCanaryModel("n00", time.Now()); err == nil || errors.Is(err, errStillLoading) {
 		t.Errorf("alone: %v", err)

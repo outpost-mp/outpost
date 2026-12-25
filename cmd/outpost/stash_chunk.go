@@ -3,6 +3,7 @@ package main
 // Stash: cutting a resource's text into passages.
 
 import (
+	"fmt"
 	"path"
 	"regexp"
 	"strconv"
@@ -387,34 +388,88 @@ func looksLikeColumns(row string) bool {
 	return true
 }
 
-// dropRunning leaves out the lines that stand at the top or bottom of most pages, such as "Service Manual, edition 4   17".
+// dropRunning leaves out the lines that stand at the top or at the bottom of most pages, such as "Service Manual, edition
+// 4   17". Their numbers are the same everywhere or count the pages: the rows of a table look alike too, and theirs do not.
 func dropRunning(lines []textLine) []textLine {
-	edge := func(i int) bool {
-		return i == 0 || i == len(lines)-1 || lines[i-1].page != lines[i].page || lines[i+1].page != lines[i].page
-	}
-	shape := func(s string) string {
-		return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsDigit(r) || unicode.IsSpace(r) }), " ")
-	}
-	pages, seen := 0, map[string]int{}
-	for i, l := range lines {
-		if i == 0 || lines[i-1].page != l.page {
-			pages++
+	const top, bottom = 0, 1
+	at := func(i, edge int) bool {
+		if edge == top {
+			return i == 0 || lines[i-1].page != lines[i].page
 		}
-		if edge(i) {
-			seen[shape(l.text)]++
+		return i == len(lines)-1 || lines[i+1].page != lines[i].page
+	}
+	pages := 0
+	for i := range lines {
+		if at(i, top) {
+			pages++
 		}
 	}
 	if pages < 4 {
 		return lines
 	}
+	drop := map[int]bool{}
+	for _, edge := range []int{top, bottom} {
+		alike := map[string][]int{} // the lines at this edge that differ in their numbers only
+		for i, l := range lines {
+			if at(i, edge) && len(l.text) < 200 {
+				shape := strings.Join(strings.Fields(digitRun.ReplaceAllString(l.text, " 0 ")), " ")
+				alike[shape] = append(alike[shape], i)
+			}
+		}
+		for _, group := range alike {
+			if 3*len(group) < 2*pages {
+				continue
+			}
+			same, counts := map[string]int{}, map[string]int{} // by the number's place in the line
+			keys := func(i, k int, num string) (string, string) {
+				n := 0
+				for _, r := range num {
+					n = (10*n + digitValue(r)) % 1000000
+				}
+				return fmt.Sprint(k, "=", num), fmt.Sprint(k, "+", n-lines[i].page)
+			}
+			for _, i := range group {
+				for k, num := range digitRun.FindAllString(lines[i].text, -1) {
+					a, b := keys(i, k, num)
+					same[a]++
+					counts[b]++
+				}
+			}
+			var running []int
+			for _, i := range group {
+				ok := true
+				for k, num := range digitRun.FindAllString(lines[i].text, -1) {
+					a, b := keys(i, k, num)
+					ok = ok && 3*max(same[a], counts[b]) >= 2*pages
+				}
+				if ok {
+					running = append(running, i)
+				}
+			}
+			if 3*len(running) >= 2*pages {
+				for _, i := range running {
+					drop[i] = true
+				}
+			}
+		}
+	}
 	out := make([]textLine, 0, len(lines))
 	for i, l := range lines {
-		if s := shape(l.text); edge(i) && 3*seen[s] >= 2*pages && len(s) < 200 {
-			continue
+		if !drop[i] {
+			out = append(out, l)
 		}
-		out = append(out, l)
 	}
 	return out
+}
+
+var digitRun = regexp.MustCompile(`\p{Nd}+`)
+
+// digitValue is the value of a digit of any script: their ten digits begin at ...0 (Latin, Arabic, Thai) or ...6 (Hindi).
+func digitValue(r rune) int {
+	if zero := r &^ 0xF; unicode.IsDigit(zero) {
+		return int(r - zero)
+	}
+	return int(r&0xF) - 6
 }
 
 // isProse says whether a file is a document rather than program code or settings, where "# x" is a remark and no heading.

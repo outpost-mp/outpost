@@ -658,7 +658,7 @@ func (c *Controller) handleTemplateStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	tk.mu.Lock()
-	out := map[string]any{"task": tk.ID, "status": tk.Status, "test_status": tk.TestStatus, "build_status": tk.BuildStatus,
+	out := map[string]any{"task": tk.ID, "status": tk.Status, "test_status": tk.TestStatus, "build_status": tk.BuildStatus, "auto_resume": tk.AutoResume, "cap_kind": tk.CapKind,
 		"created": tk.Created, "ended": tk.Ended, "result_bytes": tk.ResultBytes}
 	tk.mu.Unlock()
 	writeJSON(w, 200, out)

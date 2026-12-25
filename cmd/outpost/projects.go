@@ -232,7 +232,14 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		}
 		t.setStatus("running")
 	}
-	defer func() { <-p.slot }()
+	t.setHoldsProject(true)
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("execTask", p)()
+		}
+		t.setHoldsProject(false)
+		<-p.slot
+	}()
 	c.runWithTaskModels(ctx, t)
 	t.mu.Lock()
 	done := t.Status == "done"
@@ -240,6 +247,12 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 	if done && p.GitURL != "" {
 		c.exportRound(t, p)
 	}
+}
+
+func (t *Task) setHoldsProject(on bool) {
+	t.mu.Lock()
+	t.holdsProject = on
+	t.mu.Unlock()
 }
 
 // ---------- HTTP ----------
@@ -663,7 +676,7 @@ func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	projectChats.Delete(pc.path)
 	c.removeProjectChats(p.ID)
 	removeForGood(p.dir)
-	c.spendDeleted("projchat_" + p.ID)
+	c.spendDeleted("projchat_"+p.ID, "projdraft_"+p.ID, "prreview_"+p.ID) // each has the project's name in its title
 }
 
 // archiveName is a safe folder name for an archived project.

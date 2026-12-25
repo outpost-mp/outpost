@@ -352,12 +352,22 @@ func (c *Controller) handleStashPassage(w http.ResponseWriter, r *http.Request) 
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if n >= minPassageRef { // from an answer (passageRef, snippetRef)
+		if n = s.findPassageLocked(n); n < 0 {
+			writeJSON(w, 404, map[string]string{"error": "this passage is no longer in the folder: its file was removed, or changed or indexed again since the answer. For an answer of an older version it can also be that several passages begin alike"})
+			return
+		}
+	}
 	if s.idx == nil || n < 0 || n >= len(s.idx.ps) {
 		writeJSON(w, 404, map[string]string{"error": gone("passage")})
 		return
 	}
 	p := s.idx.ps[n]
 	out := map[string]any{"passage": p, "index": n, "resource": s.resourceNameLocked(p.Res), "stash": s.Name}
+	if !owns(c.me(r).ID, s.Owner) { // a member of the project: the passage the answer was given, and no more of the file
+		writeJSON(w, 200, out)
+		return
+	}
 	if n > 0 && s.idx.ps[n-1].Res == p.Res {
 		out["before"] = s.idx.ps[n-1].Text
 	}
@@ -365,6 +375,47 @@ func (c *Controller) handleStashPassage(w http.ResponseWriter, r *http.Request) 
 		out["after"] = s.idx.ps[n+1].Text
 	}
 	writeJSON(w, 200, out)
+}
+
+// findPassageLocked finds the place of the passage that a passageRef or a snippetRef stands for, or -1. s.mu is held for
+// reading. Of passages that only begin alike it takes the one on the right page, and none when that leaves several.
+func (s *Stash) findPassageLocked(ref int) int {
+	if s.idx == nil {
+		return -1
+	}
+	names := map[string]string{}
+	for _, r := range s.Resources {
+		names[r.ID] = r.Name
+	}
+	same, alike, onPage := -1, []int(nil), []int(nil)
+	left := ref & 255 // passages with the same text still to be passed over
+	for i, p := range s.idx.ps {
+		name, ok := names[p.Res]
+		if !ok {
+			continue
+		}
+		if passageRef(name, p.Text, 0) == ref&^255 {
+			if same = i; left == 0 {
+				return i
+			}
+			left--
+		}
+		if at := snippetRef(name, snippetOf(p.Text), p.Page); at>>8 == ref>>8 {
+			alike = append(alike, i)
+			if at == ref {
+				onPage = append(onPage, i)
+			}
+		}
+	}
+	switch {
+	case same >= 0: // one of its repeats is gone: the text is the same
+		return same
+	case len(alike) == 1:
+		return alike[0]
+	case len(onPage) == 1:
+		return onPage[0]
+	}
+	return -1
 }
 
 func (s *Stash) resourceNameLocked(id string) string {
@@ -440,6 +491,11 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 		}
 		for _, h := range hits {
 			h.Stash, h.near = s.ID, nearFor(s.Model)
+			for i := h.Index - 1; i >= 0 && ix.ps[i].Res == h.Res; i-- {
+				if ix.ps[i].Text == h.Text {
+					h.before++
+				}
+			}
 			all = append(all, hitView{StashHit: h, ResName: s.resourceNameLocked(h.Res)})
 		}
 		s.mu.RUnlock()

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -455,5 +456,342 @@ func TestAdviceReadsTheNodes(t *testing.T) {
 	}
 	if a, b, z := got[0], got[1], got[2]; a.CanGPU || a.HasCard || !b.CanGPU || b.HasCard || !z.CanGPU || !z.HasCard || z.VRAM <= 0 || z.VRAM > 8*gb || a.VRAM != 0 {
 		t.Errorf("what can be added: %+v", got)
+	}
+}
+
+// attachRig is a controller with one project that has files, and a function that asks for a task with zips in it.
+func attachRig(t *testing.T) (c *Controller, p *Project, create func(img string, zips ...[]byte) (*Task, int, error)) {
+	c = chatController(t)
+	c.tasks = map[string]*Task{}
+	p = &Project{ID: "pA", Name: "A", dir: filepath.Join(c.dataDir, "projects", "pA"), slot: make(chan struct{}, 1)}
+	c.projects = map[string]*Project{"pA": p}
+	writeAt(t, filepath.Join(p.repoDir(), "main.go"), "mine")
+	writeAt(t, filepath.Join(p.repoDir(), "same.go"), "same")
+	retireTasksAtCleanup(t, c)
+	return c, p, func(img string, zips ...[]byte) (*Task, int, error) {
+		req := createReq{Project: "pA", Prompt: "p", Planner: "node:n"}
+		if img != "" {
+			req.Images = []imageUpload{{Name: "a.png", Data: img}}
+		}
+		var files []attachedFile
+		for i, z := range zips {
+			files = append(files, attachedFile{fmt.Sprintf("%d.zip", i), z})
+		}
+		return c.createTask(req, files, createOpts{Owner: adminID})
+	}
+}
+
+func TestRefusedTaskLeavesTheProjectAlone(t *testing.T) {
+	c, p, create := attachRig(t)
+	writeAt(t, filepath.Join(p.repoDir(), "dir", "x.go"), "x")
+	was := treeOf(t, p.repoDir())
+	good := zipPairs(t, "x/main.go", "from the zip", "x/new.go", "n")
+	for name, tc := range map[string]struct {
+		img  string
+		zips [][]byte
+	}{
+		"a picture that cannot be read": {"data:image/png;base64,bm90IGEgcGljdHVyZQ==", [][]byte{good}},
+		"a second zip that is damaged":  {"", [][]byte{good, []byte("junk")}},
+		"a path outside, further on":    {"", [][]byte{zipPairs(t, "a.go", "1", "z/../../../x", "2")}},
+		"a file where a folder is":      {"", [][]byte{zipPairs(t, "a.go", "1", "dir", "2")}},
+		"a folder where a file is":      {"", [][]byte{zipPairs(t, "a.go", "1", "main.go/b", "2")}},
+	} {
+		if _, code, err := create(tc.img, tc.zips...); err == nil || code != 400 {
+			t.Errorf("%s: %d %v", name, code, err)
+		}
+		if got := treeOf(t, p.repoDir()); got != was {
+			t.Errorf("%s: the project is now %s", name, got)
+		}
+	}
+	if left, _ := os.ReadDir(c.tasksDir()); len(c.tasks) != 0 || len(left) != 0 {
+		t.Errorf("%d tasks, %d folders left", len(c.tasks), len(left))
+	}
+}
+
+func TestAttachedZipWaitsForTheTaskThatWorksInTheProject(t *testing.T) {
+	_, p, create := attachRig(t)
+	was := treeOf(t, p.repoDir())
+	p.slot <- struct{}{} // another task works
+	tk, _, err := create("", zipPairs(t, "main.go", "from the zip", "same.go", "same", "new.go", "n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func(text string) bool {
+		tk.mu.Lock()
+		defer tk.mu.Unlock()
+		for _, m := range tk.Messages {
+			if strings.Contains(m.Text, text) {
+				return true
+			}
+		}
+		return false
+	}
+	waitFor(t, func() bool { return said("Another task in this project is not finished") })
+	if got := treeOf(t, p.repoDir()); got != was {
+		t.Errorf("under a running task the project became %s", got)
+	}
+	<-p.slot
+	waitFor(t, func() bool { return said("Put 3 attached files into the project; 1 of them replaced") })
+	want := "main.go=from the zip new.go=n same.go=same"
+	if got := treeOf(t, p.repoDir()); got != want {
+		t.Errorf("then it is %s", got)
+	}
+	if fileExists(tk.startDir()) {
+		t.Error("the waiting files are still there")
+	}
+	waitFor(t, func() bool { return len(p.slot) == 0 })
+	// What was replaced is kept, and other tasks see it as this task's change; an Undo or an edited request leaves it.
+	if rounds := keptRounds(tk); len(rounds) != 1 || rounds[0].n != 0 || tk.fileBefore("main.go", 0).content != "mine" || len(rounds[0].m.Files) != 2 {
+		t.Errorf("kept: %+v", rounds)
+	}
+	if len(tk.roundNumbers()) != 0 {
+		t.Error("the files count as a request")
+	}
+	if n, err := tk.rewindTo(0); n != 0 || err != nil || treeOf(t, p.repoDir()) != want {
+		t.Errorf("an edited request took back %d of its starting files: %v", n, err)
+	}
+}
+
+func TestAttachedZipSurvivesAStopAndARestartOnTheWay(t *testing.T) {
+	c, p, _ := attachRig(t)
+	tk := &Task{ID: "t1", ProjectID: "pA", dir: filepath.Join(c.tasksDir(), "t1"), repo: p.repoDir(), Round: 1}
+	t.Cleanup(tk.retire)
+	if err := c.applyAttachments(tk, []attachedFile{{"a.zip", zipPairs(t, "main.go", "new", "b.go", "b")}}); err != nil || !tk.Seeded {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if c.placeStart(ctx, tk) || len(p.slot) != 0 || !strings.Contains(treeOf(t, p.repoDir()), "main.go=mine") {
+		t.Error("a stopped task changed the project, or holds it")
+	}
+	// Cut off after the first file: the second run ends the work and still knows the original.
+	if err := tk.keepStart(t.Context(), []string{"main.go", "b.go"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "main.go"), "new")
+	if !c.placeStart(t.Context(), tk) || treeOf(t, p.repoDir()) != "b.go=b main.go=new same.go=same" || tk.fileBefore("main.go", 0).content != "mine" {
+		t.Errorf("after a restart: %s", treeOf(t, p.repoDir()))
+	}
+	if !c.placeStart(t.Context(), tk) { // nothing left to do
+		t.Error("the next planning does not start")
+	}
+}
+
+func TestAttachedZipThatCannotBePlacedChangesNothing(t *testing.T) {
+	c, p, _ := attachRig(t)
+	tk := &Task{ID: "t1", ProjectID: "pA", dir: filepath.Join(c.tasksDir(), "t1"), repo: p.repoDir(), Round: 1, Status: "planning"}
+	t.Cleanup(tk.retire)
+	if err := c.applyAttachments(tk, []attachedFile{{"a.zip", zipPairs(t, "main.go", "new", "z", "z")}}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "z", "x"), "x") // the task before made a folder there
+	was := treeOf(t, p.repoDir())
+	if c.placeStart(t.Context(), tk) {
+		t.Error("the planning goes on")
+	}
+	tk.mu.Lock()
+	status, why := tk.Status, tk.Error
+	tk.mu.Unlock()
+	if status != "failed" || !strings.Contains(why, "z is a folder") || treeOf(t, p.repoDir()) != was || len(p.slot) != 0 {
+		t.Errorf("%s %q: %s", status, why, treeOf(t, p.repoDir()))
+	}
+	if err := os.RemoveAll(filepath.Join(p.repoDir(), "z")); err != nil {
+		t.Fatal(err)
+	}
+	if !c.placeStart(t.Context(), tk) || treeOf(t, p.repoDir()) != "main.go=new same.go=same z=z" { // Try again
+		t.Errorf("tried again: %s", treeOf(t, p.repoDir()))
+	}
+}
+
+func TestTaskThatWaitsForItsProjectIsNotAtWork(t *testing.T) {
+	c, p, create := attachRig(t)
+	p.slot <- struct{}{} // the task ahead waits for a person
+	tk, _, err := create("", zipPairs(t, "main.go", "z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := func() bool {
+		tk.mu.Lock()
+		defer tk.mu.Unlock()
+		return tk.projectWaits > 0
+	}
+	waitFor(t, waits)
+	if c.checkStalled(time.Now().Add(20*time.Minute)) != 0 || c.tasksBusy() || c.anyTaskWorking() {
+		t.Error("it counts as stuck or at work")
+	}
+	tk.mu.Lock()
+	if tk.Status != "planning" { // where a restart has to go on
+		t.Errorf("status %s", tk.Status)
+	}
+	for i := range tk.Events {
+		tk.Events[i].Time = time.Now().Add(-time.Hour)
+	}
+	tk.placeMu.Lock() // the wait ends, the files are not there yet
+	tk.mu.Unlock()
+	<-p.slot
+	waitFor(t, func() bool { return !waits() })
+	if c.checkStalled(time.Now()) != 0 || !c.tasksBusy() || !c.anyTaskWorking() {
+		t.Error("after the wait it is not at work, or stuck at once")
+	}
+	tk.placeMu.Unlock()
+}
+
+// placeRig is a project task with a zip that is not in the project yet, and a function that makes another task of the project.
+func placeRig(t *testing.T, pairs ...string) (c *Controller, p *Project, tk *Task, mate func(id string) *Task) {
+	c, p, _ = attachRig(t)
+	mate = func(id string) *Task {
+		x := &Task{ID: id, Title: id, ProjectID: "pA", dir: filepath.Join(c.tasksDir(), id), repo: p.repoDir(), Round: 1, Status: "done"}
+		c.tasks[id] = x
+		return x
+	}
+	tk = mate("zip")
+	if err := c.applyAttachments(tk, []attachedFile{{"a.zip", zipPairs(t, pairs...)}}); err != nil {
+		t.Fatal(err)
+	}
+	return c, p, tk, mate
+}
+
+func TestAttachedZipKeepsWorkDoneSinceARestartOnTheWay(t *testing.T) {
+	c, p, tk, mate := placeRig(t, "main.go", "zip", "b.go", "b", "same.go", "new")
+	if err := tk.keepStart(t.Context(), []string{"main.go", "b.go", "same.go"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "same.go"), "new") // this one was put there before the restart
+	other := mate("t2")
+	for _, f := range []string{"main.go", "b.go"} {
+		if err := other.writeFile(f, "work of t2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !c.placeStart(t.Context(), tk) || treeOf(t, p.repoDir()) != "b.go=b main.go=zip same.go=new" {
+		t.Errorf("the project is %s", treeOf(t, p.repoDir()))
+	}
+	for f, want := range map[string]string{"main.go": "work of t2", "b.go": "work of t2", "same.go": "same"} {
+		if got := tk.fileBefore(f, 0).content; got != want {
+			t.Errorf("kept of %s: %q", f, got)
+		}
+	}
+	if _, err := c.putBack(other, 0); err == nil || !strings.Contains(err.Error(), "the files attached to") || strings.Contains(err.Error(), "Undo it there") {
+		t.Errorf("undo of the other task: %v", err)
+	}
+	if err := mate("t3").writeFile("main.go", "later"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.putBack(tk, -1); err == nil || !strings.Contains(err.Error(), "Undo it there first") {
+		t.Errorf("a later request can be undone, but the answer is %v", err)
+	}
+}
+
+func TestFailedPlacementSparesWorkDoneSinceARestart(t *testing.T) {
+	c, p, tk, mate := placeRig(t, "main.go", "zip", "same.go", "new", "z", "z")
+	if err := tk.keepStart(t.Context(), []string{"main.go", "same.go", "z"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "same.go"), "new")
+	if err := mate("t2").writeFile("main.go", "work of t2"); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "z", "x"), "x") // a folder where a file must go
+	if c.placeStart(t.Context(), tk) || treeOf(t, p.repoDir()) != "main.go=work of t2 same.go=same z/x=x" {
+		t.Errorf("the project is %s", treeOf(t, p.repoDir()))
+	}
+}
+
+func TestStopOrDeleteDuringThePlacementPutsEverythingBack(t *testing.T) {
+	for _, how := range []string{"stop", "delete"} {
+		const n = 300
+		var pairs []string
+		for i := range n {
+			pairs = append(pairs, fmt.Sprintf("d/f%03d.txt", i), "zip", fmt.Sprintf("new/f%03d.txt", i), "zip")
+		}
+		c, p, tk, _ := placeRig(t, append(pairs, "g", "g")...)
+		for i := range n {
+			writeAt(t, filepath.Join(p.repoDir(), fmt.Sprintf("d/f%03d.txt", i)), "mine")
+		}
+		was := treeOf(t, p.repoDir())
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan bool, 1)
+		go func() { ended <- c.placeStart(ctx, tk) }()
+		waitFor(t, func() bool { return textAt(filepath.Join(p.repoDir(), "d/f003.txt")) == "zip" })
+		if how == "delete" {
+			c.deleteTaskNow(tk) // no run is noted in the task, as when the wait for it was given up
+			if got := treeOf(t, p.repoDir()); got != was {
+				t.Error("the delete ended with files of the zip in the project")
+			}
+		} else {
+			cancel()
+		}
+		if <-ended {
+			t.Errorf("%s: planning goes on", how)
+		}
+		cancel()
+		if treeOf(t, p.repoDir()) != was || len(p.slot) != 0 || fileExists(filepath.Join(p.repoDir(), "new")) {
+			t.Errorf("%s: the project is not as it was", how)
+		}
+		if how == "stop" && (!c.placeStart(t.Context(), tk) || textAt(filepath.Join(p.repoDir(), "new/f299.txt")) != "zip") {
+			t.Error("a later message does not put the files there")
+		}
+		if how == "delete" && fileExists(tk.dir) {
+			t.Error("the task's folder came back")
+		}
+	}
+}
+
+func TestFailureSaysWhenTheProjectIsNotAsItWas(t *testing.T) {
+	c, p, tk, _ := placeRig(t, "main.go", "zip", "z", "z")
+	if err := tk.keepStart(t.Context(), []string{"main.go"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "main.go"), "zip")
+	writeAt(t, filepath.Join(p.repoDir(), "z", "x"), "x") // this fails it
+	orig := filepath.Join(tk.roundDir(0), "orig", "main.go")
+	if err := os.Rename(orig, orig+".away"); err != nil { // and this cannot be put back
+		t.Fatal(err)
+	}
+	if c.placeStart(t.Context(), tk) {
+		t.Error("planning goes on")
+	}
+	if strings.Contains(tk.Error, "left as it was") || !strings.Contains(tk.Error, "z is a folder") || !strings.Contains(tk.Error, "1 file of the project could not be put back") {
+		t.Errorf("it says %q", tk.Error)
+	}
+	if err := os.Rename(orig+".away", orig); err != nil {
+		t.Fatal(err)
+	}
+	if c.placeStart(t.Context(), tk) || textAt(filepath.Join(p.repoDir(), "main.go")) != "mine" || !strings.Contains(tk.Error, "left as it was") {
+		t.Errorf("tried again: %q", tk.Error)
+	}
+}
+
+// A restart cut the placing short, and the task is deleted before a run went on with it.
+func TestDeleteAfterARestartDuringThePlacementPutsEverythingBack(t *testing.T) {
+	c, p, tk, _ := placeRig(t, "main.go", "zip", "new.go", "n")
+	was := treeOf(t, p.repoDir())
+	if err := tk.keepStart(t.Context(), []string{"main.go", "new.go"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "main.go"), "zip")
+	writeAt(t, filepath.Join(p.repoDir(), "new.go"), "n")
+	c.deleteTaskNow(tk)
+	if now := treeOf(t, p.repoDir()); now != was {
+		t.Errorf("the project was %s and is %s", was, now)
+	}
+	if _, err := os.Stat(tk.dir); !os.IsNotExist(err) {
+		t.Errorf("the task's folder: %v", err)
+	}
+}
+
+// An update must not restart the controller while a finished task still commits and pushes.
+func TestTaskThatStillPushesHoldsAnUpdate(t *testing.T) {
+	c, _, tk, _ := placeRig(t, "main.go", "zip")
+	if c.tasksBusy() {
+		t.Fatal("busy with nothing going on")
+	}
+	tk.setHoldsProject(true)
+	if !c.tasksBusy() {
+		t.Error("the commit and push do not count")
+	}
+	tk.setHoldsProject(false)
+	if c.tasksBusy() {
+		t.Error("still busy afterwards")
 	}
 }

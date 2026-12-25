@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -170,5 +171,47 @@ func TestAboutStash(t *testing.T) {
 	}
 	if aboutStash(nil) {
 		t.Error("nothing found")
+	}
+}
+
+// The rows of a table that goes on over many pages look alike without their digits, as page numbers do.
+func TestRowsAtPageEdgesAreKept(t *testing.T) {
+	for name, form := range map[string]string{"tabs": "%d\t%d.%d\t%d.%d", "spaces": "%d %d.%d %d.%d", "words": "Unit %d  %d%d  %d%d"} {
+		var b strings.Builder
+		var rows []string
+		for p := 1; p <= 6; p++ {
+			fmt.Fprintf(&b, "[page %d]\nPump Manual, edition 4   %d\n", p, p+10)
+			for i := 0; i < 5; i++ {
+				rows = append(rows, fmt.Sprintf(form, 1900+p*10+i, p, i, 100+p*7, i))
+				b.WriteString(rows[len(rows)-1] + "\n")
+			}
+			fmt.Fprintf(&b, "Page %d of 6\n\n", p)
+		}
+		text := b.String()
+		for _, headed := range []bool{true, false} {
+			if !headed {
+				text = regexp.MustCompile(`(?m)^(Pump|Page).*\n`).ReplaceAllString(text, "")
+			}
+			all := ""
+			for _, x := range cutPassages("r", "rain.pdf", text, 800, 120) {
+				all += x.Text + "\n"
+			}
+			for _, row := range rows {
+				if !strings.Contains(all, row) {
+					t.Errorf("%s: %q is in no passage", name, row)
+				}
+			}
+			if strings.Contains(all, "edition 4") || strings.Contains(all, "of 6") {
+				t.Errorf("%s: the running lines are still there", name)
+			}
+		}
+	}
+}
+
+func TestDigitValue(t *testing.T) {
+	for r, want := range map[rune]int{'0': 0, '7': 7, '٣': 3, '९': 9, '०': 0, '๕': 5} {
+		if got := digitValue(r); got != want {
+			t.Errorf("%c: %d", r, got)
+		}
 	}
 }

@@ -43,7 +43,9 @@ type cliClient struct {
 	http   *http.Client
 	out    io.Writer
 	errOut io.Writer
-	follow bool // waitTask also prints the task's new log lines (--follow)
+	follow bool   // waitTask also prints the task's new log lines (--follow)
+	pinned bool   // the certificate is trusted by its fingerprint, not by the system's roots
+	oldOp  string // when the node's last operation from before this load was noted: it says nothing about the load (waitLoaded)
 }
 
 type cliCommon struct {
@@ -146,7 +148,9 @@ func newCLIClientToken(cc cliCommon, token, from string, out, errOut io.Writer) 
 		fmt.Fprintf(errOut, "trusting the server at %s with fingerprint %s (saved). Compare it with Settings → Security and tokens → Advanced in the web UI\n", base, got)
 		tr.TLSClientConfig = pinnedTLS(got)
 	}
-	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut}, 0
+	// Asked of the Transport later, the answer is wrong: it makes a TLS config of its own at its first request.
+	pinned := tr.TLSClientConfig != nil
+	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut, pinned: pinned}, 0
 }
 
 // isLoopbackHost reports whether host names this machine: localhost or a loopback address.
@@ -211,7 +215,7 @@ func (c *cliClient) do(method, path string, body io.Reader, ctype string) ([]byt
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, c.explain(err)
+		return nil, 0, cliNetErr{c.explain(err)}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
@@ -230,7 +234,28 @@ func (c *cliClient) getJSON(path string, v any) ([]byte, error) {
 	return b, json.Unmarshal(b, v)
 }
 
-func apiError(code int, b []byte) error {
+// cliNetErr is a request that got no answer, and cliAPIErr one that the controller answered with an error.
+type cliNetErr struct{ error }
+
+func (e cliNetErr) Unwrap() error { return e.error }
+
+type cliAPIErr struct {
+	error
+	code int
+}
+
+// cliErrCode is the exit code for a request that failed.
+func cliErrCode(err error) int {
+	var api cliAPIErr
+	if errors.As(err, new(cliNetErr)) || errors.As(err, &api) && (api.code == 401 || api.code == 403) {
+		return cliConnError
+	}
+	return cliFailed
+}
+
+func apiError(code int, b []byte) error { return cliAPIErr{apiErrorText(code, b), code} }
+
+func apiErrorText(code int, b []byte) error {
 	var e struct{ Error json.RawMessage }
 	if json.Unmarshal(b, &e) == nil && len(e.Error) > 0 {
 		var msg string
@@ -318,7 +343,7 @@ func cliUsage(w io.Writer) int {
   outpost task get ID [--files DIR] [--json]
   outpost task cancel ID
   outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
-  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--follow] [--approve] [--timeout 2h] [--json]
+  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait [--approve] [--follow] [--timeout 2h]] [--json]
   outpost task wait ID [--approve] [--follow] [--timeout 2h]   (attach to a task that is already running; --follow also prints its log)
   outpost task logs ID [--follow]
   outpost task answer ID "ANSWER"...  [--note TEXT]   (the planner's questions in order, "-" for no preference; or a worker's question)
@@ -513,6 +538,7 @@ type cliTaskView struct {
 	TestStatus string `json:"test_status"`
 	AutoResume bool   `json:"auto_resume"`
 	HoldReason string `json:"hold_reason"`
+	CapKind    string `json:"cap_kind"`
 	Plan       *struct {
 		Summary string `json:"summary"`
 	} `json:"plan"`
@@ -553,6 +579,9 @@ func cliTaskGet(args []string, out, errOut io.Writer) int {
 	id, rest := splitPrompt(args)
 	if fs.Parse(rest) != nil || id == "" {
 		fmt.Fprintln(errOut, "usage: outpost task get ID [--files DIR] [--json]")
+		return 2
+	}
+	if cliExtraWords(fs, id, cliOneID, errOut) {
 		return 2
 	}
 	c, code := newCLIClient(cc, out, errOut)
@@ -610,7 +639,7 @@ func (c *cliClient) downloadZip(path, dir string) error {
 	long.Timeout = 0
 	resp, err := long.Do(req)
 	if err != nil {
-		return c.explain(err)
+		return cliNetErr{c.explain(err)}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -691,6 +720,9 @@ func unzipReader(r io.ReaderAt, size int64, dir string) error {
 		if cerr := w.Close(); err == nil {
 			err = cerr // a full disk or a dropped network drive can show up only here
 		}
+		if err == nil && f.Mode()&0o111 != 0 {
+			err = setExec(dst)
+		}
 		if err != nil {
 			return err
 		}
@@ -712,7 +744,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	var attach multiFlag
 	fs.Var(&attach, "attach", "a file to attach (repeatable)")
 	wait := fs.Bool("wait", false, "wait for the task to finish")
-	approve := fs.Bool("approve", false, "approve the plan when it is ready")
+	approve := fs.Bool("approve", false, "with --wait: approve the plan when it is ready")
 	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
 	follow := fs.Bool("follow", false, "with --wait: also print the task's log lines as they come (to stderr)")
@@ -721,6 +753,16 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	if fs.Parse(rest) != nil || strings.TrimSpace(prompt) == "" {
 		fmt.Fprintln(errOut, `usage: outpost task run "PROMPT" [flags]`)
 		return 2
+	}
+	if cliExtraWords(fs, prompt, "put the whole prompt in quotes", errOut) {
+		return 2
+	}
+	if *approve && !*wait {
+		fmt.Fprintln(errOut, "error: --approve needs --wait: the plan is approved when it is ready, and without --wait nothing is there to do it. Nothing was sent.")
+		return 2
+	}
+	if *follow && !*wait {
+		fmt.Fprintln(errOut, "note: --follow does nothing without --wait")
 	}
 	c, code := newCLIClient(cc, out, errOut)
 	if c == nil {
@@ -766,6 +808,18 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	c.follow = *follow
 	return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
 }
+
+// cliExtraWords refuses what is left of a command line after its prompt or ID. The flags after such a word are not read:
+// "task run fix the bug --wait" started a task called "fix" and did not wait.
+func cliExtraWords(fs *flag.FlagSet, first, advice string, errOut io.Writer) bool {
+	if strings.TrimSpace(strings.Join(fs.Args(), "")) == "" {
+		return false
+	}
+	fmt.Fprintf(errOut, "error: %q after %q is not expected: %s. Nothing was sent.\n", fs.Arg(0), first, advice)
+	return true
+}
+
+const cliOneID = "give one task ID at a time"
 
 // splitPrompt takes the first argument that is not a flag (or a flag's value) as the prompt.
 func splitPrompt(args []string) (string, []string) {
@@ -857,6 +911,9 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 				fmt.Fprintf(errOut, "the plan is ready; approve it in the web UI or run again with --approve (task %s)\n", id)
 				return cliNeedsYou
 			}
+		case "paused_cap":
+			fmt.Fprintf(errOut, "task %s is paused at %s\n", id, capAdvice(t.CapKind))
+			return cliNeedsYou
 		case "interrupted":
 			if !t.AutoResume {
 				fmt.Fprintf(errOut, "task %s was interrupted; resume it in the web UI\n", id)
@@ -896,6 +953,14 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 	}
 }
 
+// capAdvice names the spending cap a task is paused at, and what lets it go on.
+func capAdvice(kind string) string {
+	if kind == "monthly" {
+		return "the monthly spending cap: raise it in Settings, or pick a planner on a node for the task in the web UI"
+	}
+	return "its spending cap: open it in the web UI to raise the cap and resume, or to pick a planner on a node"
+}
+
 func printQuestions(t cliTaskView, w io.Writer) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		if m := t.Messages[i]; m.Kind == "questions" {
@@ -916,6 +981,9 @@ func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
 	id, rest := splitPrompt(args)
 	if fs.Parse(rest) != nil || id == "" {
 		return cliUsage(errOut)
+	}
+	if cliExtraWords(fs, id, cliOneID, errOut) {
+		return 2
 	}
 	c, code := newCLIClient(cc, out, errOut)
 	if c == nil {

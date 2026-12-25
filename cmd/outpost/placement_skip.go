@@ -7,6 +7,7 @@ package main
 // work: the node's program restarted, its llama.cpp build or its copy of the model is another one, or the library's copy
 // is. A load that was undone stays undone until a person loads the model there or saves the lineup. Either ends when the
 // lineup is saved. Only fillLineup goes by this: a chat, a task or an API request that asks for the model still loads it.
+// An API request takes a node where it did not fail first (failedThereLocked), and a load of its own that fails is noted here too.
 // It is kept in memory only, so a restart of the controller tries everything again.
 
 import (
@@ -57,11 +58,25 @@ func (c *Controller) turnedDownLocked(id, model string, now time.Time) bool {
 	if !ok || t.undone {
 		return ok
 	}
+	return c.sameFactsLocked(id, model, t) && !t.due(now)
+}
+
+func (c *Controller) sameFactsLocked(id, model string, t turnedDown) bool {
 	f := c.loadFactsLocked(id, model)
 	if f.bytes == 0 {
 		f.bytes = t.was.bytes // a copy that is gone (a node deletes a damaged one) is no reason to hope; a new one is
 	}
-	return f == t.was && !t.due(now)
+	return f == t.was
+}
+
+// failedThereLocked is when the model last failed to load on the node, if nothing changed since that may make it work;
+// else zero. c.mu must be held.
+func (c *Controller) failedThereLocked(id, model string) time.Time {
+	t, ok := c.peekLiveLocked(id).turnedDown[model]
+	if !ok || t.at.IsZero() || !c.sameFactsLocked(id, model, t) {
+		return time.Time{}
+	}
+	return t.at
 }
 
 // noteLoadFailed has the lineup leave the model alone there for a while. A load that never got its turn says nothing about it.

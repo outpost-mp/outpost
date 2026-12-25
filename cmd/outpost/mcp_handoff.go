@@ -250,7 +250,11 @@ func mcpReplyText(id, busy string, last *ChatMsg) (string, bool) {
 		return "No answer in chat " + id + " yet.", false
 	}
 	if last.Error != "" && last.Text == "" {
-		return "The answer failed: " + last.Error, true
+		s := "The answer failed: " + last.Error
+		if last.Partial != "" {
+			s += "\n\nWhat it had written until then:\n" + mcpClip(last.Partial, 200<<10)
+		}
+		return s, true
 	}
 	text := mcpClip(last.Text, 200<<10)
 	var meta []string

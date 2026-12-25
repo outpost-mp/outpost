@@ -105,7 +105,11 @@ func writePack(ctx context.Context, file string, files []FileEntry, srcs map[str
 		if err != nil {
 			return err
 		}
-		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: f.Path, Size: int64(len(data)), Mode: 0o644}); err != nil {
+		mode := int64(0o644)
+		if f.Mode == execMode {
+			mode = 0o755
+		}
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: f.Path, Size: int64(len(data)), Mode: mode}); err != nil {
 			return err
 		}
 		if _, err := tw.Write(data); err != nil {
@@ -168,6 +172,11 @@ func unpackInputs(dir, file string, limit int64) (int64, *ErrInfo) {
 				return total, errf("disk_full", true, "%v", err)
 			}
 			return total, bad(err)
+		}
+		if h.Mode == 0o755 { // and no other bits
+			if err := os.Chmod(p, 0o755); err != nil {
+				return total, errf("disk_full", true, "%v", err)
+			}
 		}
 	}
 }

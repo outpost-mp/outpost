@@ -449,7 +449,7 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		if run.passed > 0 {
 			msg += fmt.Sprintf(" Updated: %s.", countOf(run.passed, "node"))
 		}
-		if rest > 0 || run.passed == 0 {
+		if rest > 0 {
 			msg += fmt.Sprintf(" Not updated: the other %s.", countOf(rest, "node"))
 		}
 		if len(run.left) > 0 {

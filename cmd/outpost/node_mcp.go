@@ -272,12 +272,15 @@ func (n *Node) mcpMessage(env Envelope) bool {
 
 // ---- runs ----
 
+// errMCPNotNow is why this node starts no program now. It says nothing about the program that was to start.
+type errMCPNotNow struct{ error }
+
 func (n *Node) mcpStart(q MCPStart) {
 	m := &n.mcp
 	say := func(err error) {
 		s := MCPStarted{RunID: q.RunID}
 		if err != nil {
-			s.Error = err.Error()
+			s.Error, s.Busy = err.Error(), errors.As(err, new(errMCPNotNow))
 		}
 		_ = n.mcpSend("mcp.started", s)
 	}
@@ -285,7 +288,7 @@ func (n *Node) mcpStart(q MCPStart) {
 		return
 	}
 	if err := n.mcpAllowed(); err != nil {
-		go say(err)
+		go say(errMCPNotNow{err})
 		return
 	}
 	m.mu.Lock()
@@ -295,9 +298,9 @@ func (n *Node) mcpStart(q MCPStart) {
 		m.mu.Unlock()
 		return // asked twice
 	case m.groups == nil && m.start == nil:
-		err = errors.New("this node has not finished checking whether it can seal off a program")
+		err = errMCPNotNow{errors.New("this node has not finished checking whether it can seal off a program")}
 	case len(m.runs) >= mcpMaxRuns:
-		err = fmt.Errorf("%d programs already run on this node; try again when one has been idle for a while", mcpMaxRuns)
+		err = errMCPNotNow{fmt.Errorf("%d programs already run on this node; try again when one has been idle for a while", mcpMaxRuns)}
 	}
 	if err != nil {
 		m.mu.Unlock()

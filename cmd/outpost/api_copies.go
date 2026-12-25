@@ -198,7 +198,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 			continue // too slow to be worth sending requests to
 		}
 		p := &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: name, Label: firstNonEmpty(m.Label, name), Bytes: m.BytesTotal,
-			Download: !o.OnNode, Prev: c.peekLiveLocked(id).hb.LoadedModel, Ctx: ctx}
+			Download: !o.OnNode, Prev: c.peekLiveLocked(id).hb.LoadedModel, Ctx: ctx, failed: c.failedThereLocked(id, name)}
 		if best == nil || betterCopy(p, best, o, bestOpt) {
 			best, bestOpt = p, o
 		}
@@ -206,9 +206,11 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 	return best
 }
 
-// betterCopy: on disk before a download, then an empty node, then the faster one.
+// betterCopy: a node where the model did not fail to load, then on disk before a download, then an empty node, then the faster one.
 func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 	switch {
+	case !a.failed.Equal(b.failed):
+		return a.failed.Before(b.failed)
 	case a.Download != b.Download:
 		return !a.Download
 	case (a.Prev == "") != (b.Prev == ""):

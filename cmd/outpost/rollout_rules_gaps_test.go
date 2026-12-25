@@ -41,7 +41,7 @@ func TestWhatANodeServesDuringAnUpdate(t *testing.T) {
 		"offline":        {func(c *Controller) { c.liveLocked("a").conn = nil }, "", "big"},
 		"no report yet":  {func(c *Controller) { c.liveLocked("a").hb = nil }, "", "big"},
 		"paused":         {func(c *Controller) { c.liveLocked("a").hb.Paused = true }, "", "big"},
-		"not ready":      {func(c *Controller) { c.liveLocked("a").hb.InferenceRdy = false }, "", "big"},
+		"not ready":      {func(c *Controller) { setReadyLocked(c, "a", false) }, "", "big"},
 		"being loaded":   {func(c *Controller) { c.pipelines["a"] = &pipeline{} }, "", "big"},
 		"being released": {func(c *Controller) { c.pipelines["a"] = &pipeline{release: true} }, "m", "big"},
 		"downloading": {func(c *Controller) {
@@ -125,12 +125,12 @@ func TestHowAPoolStandsDuringAnUpdate(t *testing.T) {
 		"the main node is away":                     {func(c *Controller) { c.liveLocked("p").conn = nil }, state{away: true, coming: true}},
 		"a helper is about to restart":              {func(c *Controller) { c.liveLocked("q").update = &UpdateStatus{State: "sent", Updated: time.Now()} }, state{coming: true}},
 		"to be set up again":                        {func(c *Controller) { c.nodes["p"].PoolDue = true }, state{coming: true}},
-		"the model is loading":                      {func(c *Controller) { c.liveLocked("p").hb.InferenceRdy = false }, state{coming: true}},
+		"the model is loading":                      {func(c *Controller) { setReadyLocked(c, "p", false) }, state{coming: true}},
 		"paused":                                    {func(c *Controller) { c.liveLocked("p").hb.Paused = true }, state{}},
 		"a game has the card":                       {func(c *Controller) { h := c.liveLocked("p").hb; h.InferenceRdy, h.GPUYielding = false, true }, state{}},
-		"unloaded by hand":                          {func(c *Controller) { c.liveLocked("p").hb.InferenceRdy = false; c.nodes["p"].LoadPrefs = nil }, state{}},
-		"no pool any more":                          {func(c *Controller) { c.liveLocked("p").hb.InferenceRdy = false; c.nodes["p"].Pool = nil }, state{settled: true}},
-		"pooling was switched off":                  {func(c *Controller) { c.liveLocked("p").hb.InferenceRdy = false; c.settings.PoolingEnabled = nil }, state{settled: true}},
+		"unloaded by hand":                          {func(c *Controller) { setReadyLocked(c, "p", false); c.nodes["p"].LoadPrefs = nil }, state{}},
+		"no pool any more":                          {func(c *Controller) { setReadyLocked(c, "p", false); c.nodes["p"].Pool = nil }, state{settled: true}},
+		"pooling was switched off":                  {func(c *Controller) { setReadyLocked(c, "p", false); c.settings.PoolingEnabled = nil }, state{settled: true}},
 	} {
 		c, run := midUpdate(t)
 		tc.change(c)
@@ -155,12 +155,12 @@ func TestHowAPoolStandsDuringAnUpdate(t *testing.T) {
 func TestAFailingPoolJudgesOnceItAnswers(t *testing.T) {
 	c, run := midUpdate(t)
 	run.failing["p"], run.pools = true, map[string]bool{}
-	c.liveLocked("p").hb.InferenceRdy = false
+	setReadyLocked(c, "p", false)
 	c.poolsThatWorkAgainLocked(run)
 	if !run.failing["p"] || run.pools["p"] {
 		t.Fatal("a pool that does not answer was taken back")
 	}
-	c.liveLocked("p").hb.InferenceRdy = true
+	setReadyLocked(c, "p", true)
 	c.poolsThatWorkAgainLocked(run)
 	if run.failing["p"] || !run.pools["p"] {
 		t.Error("a pool that answers is not judged")
@@ -219,7 +219,7 @@ func TestHowTheWaitForAModelEnds(t *testing.T) {
 		"paused meanwhile":    {"a", true, func(c *Controller) { h := c.liveLocked("a").hb; h.Paused, h.InferenceRdy = true, false }, func(err error) bool { return err == nil }},
 		"a game has the card": {"a", true, func(c *Controller) { h := c.liveLocked("a").hb; h.GPUYielding, h.InferenceRdy = true, false }, func(err error) bool { return err == nil }},
 		"a helper stays away": {"p", true, func(c *Controller) { c.liveLocked("q").conn = nil }, func(err error) bool { return errors.Is(err, errPoolAway) }},
-		"still loading":       {"a", false, func(c *Controller) { c.liveLocked("a").hb.InferenceRdy = false }, func(err error) bool { return errors.Is(err, errStillLoading) }},
+		"still loading":       {"a", false, func(c *Controller) { setReadyLocked(c, "a", false) }, func(err error) bool { return errors.Is(err, errStillLoading) }},
 		"an old report":       {"a", false, func(c *Controller) { c.liveLocked("a").hb.recv = time.Now().Add(-time.Hour) }, func(err error) bool { return errors.Is(err, errStillLoading) }},
 		"no report":           {"a", false, func(c *Controller) { c.liveLocked("a").hb = nil }, func(err error) bool { return errors.Is(err, errStillLoading) }},
 		"the load failed": {"a", false, func(c *Controller) {

@@ -360,3 +360,12 @@ func TestGivenUpUploadStaysGone(t *testing.T) {
 		t.Error("the upload is back in the library folder")
 	}
 }
+
+// The controller reads 0 as "unknown", and offered such a node more models.
+func TestNodeTellsOfACompletelyFullDisk(t *testing.T) {
+	n := testNode(t)
+	fakeRoom(t, 0, 0)
+	if free := n.hello().ModelsFreeBytes; free != 1 {
+		t.Errorf("a full disk is reported as %d", free)
+	}
+}

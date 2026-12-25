@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -346,4 +347,24 @@ func TestATaskFromAnAnswerThatReadOutsideTextIsHeld(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Loading the same model again keeps the nodes that lend it memory, while they are there.
+func TestLoadFromChatKeepsThePool(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	on := true
+	c.settings.PoolingEnabled = &on
+	c.nodes["n"].LoadPrefs, c.nodes["n"].Pool = &ModelLoad{Name: "big"}, []string{"h"}
+	ct := c.newClusterTools(a.ID, true, "")
+	if b := ct.loadBody("n", "big"); fmt.Sprint(b["pool"]) != "[]" {
+		t.Errorf("a helper that is away: %v", b)
+	}
+	c.liveLocked("h").conn = &nodeConn{}
+	if b := ct.loadBody("n", "big"); fmt.Sprint(b["pool"]) != "[h]" {
+		t.Errorf("the same model again: %v", b)
+	}
+	if b := ct.loadBody("n", "small"); fmt.Sprint(b["pool"]) != "[]" {
+		t.Errorf("another model: %v", b)
+	}
+	c.liveLocked("h").conn = nil
 }

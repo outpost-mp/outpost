@@ -324,7 +324,7 @@ project:owner            POST /api/projects/{id}/git
 project:owner            POST /api/projects/{id}/pr-review
 project:owner            POST /api/projects/{id}/pr-review/post
 project:owner            POST /api/projects/{id}/share
-project:edit             POST /api/projects/{id}/stash
+project:owner            POST /api/projects/{id}/stash
 project:edit             POST /api/projects/{id}/suggestions/{sid}/{act}
 admin                    POST /api/recovered/dismiss
 admin                    POST /api/releases

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -671,5 +672,186 @@ func TestStashChatHelpers(t *testing.T) {
 	m.Text = "No citation."
 	if f.apply(m); len(m.Sources) != 3 {
 		t.Errorf("cited none: %+v", m)
+	}
+}
+
+// The number saved with an answer still opens its passage when the list around it has changed, and nothing else.
+func TestSourceChipOpensItsOwnPassage(t *testing.T) {
+	r := newStashRig(t)
+	v := r.create(`{"name":"M"}`)
+	ids := map[string]string{}
+	for _, f := range [][2]string{{"a.txt", "The office closes at noon in December."}, {"b.txt", "The pump warranty lasts twelve months."}, {"c.txt", "Parking costs four euros."}} {
+		var res Resource
+		json.Unmarshal(r.do("POST", "/api/stash/"+v.ID+"/resources?name="+f[0], f[1]).Body.Bytes(), &res)
+		ids[f[0]] = res.ID
+		r.waitReady(v.ID)
+	}
+	_, f := r.c.withStash(t.Context(), []string{v.ID}, []ChatMessage{{Role: "user", Content: "How long is the pump warranty in months?"}})
+	if f == nil || len(f.sources) == 0 || f.sources[0].Resource != "b.txt" {
+		t.Fatalf("%+v", f)
+	}
+	src := f.sources[0]
+	b, _ := json.Marshal(src)
+	var back, old StashSource
+	if json.Unmarshal(b, &back); back != src {
+		t.Errorf("saved and read again: %+v", back)
+	}
+	was := src
+	was.Index = 1 // what older versions saved: its place in the list
+	b, _ = json.Marshal(was)
+	if json.Unmarshal(b, &old); old.Index < minPassageRef {
+		t.Errorf("an answer of an older version: %+v", old)
+	} else if s := r.c.stashGet(v.ID); s.findPassageLocked(old.Index) != s.findPassageLocked(src.Index) {
+		t.Errorf("an answer of an older version opens passage %d", s.findPassageLocked(old.Index))
+	}
+	open := func() (int, string) {
+		rec := r.do("GET", "/api/stash/"+v.ID+"/passages/"+strconv.Itoa(src.Index), "")
+		return rec.Code, rec.Body.String()
+	}
+	r.do("DELETE", "/api/stash/"+v.ID+"/resources/"+ids["a.txt"], "")
+	if code, body := open(); code != 200 || !strings.Contains(body, "warranty") {
+		t.Errorf("after another file was removed: %d %s", code, body)
+	}
+	r.do("POST", "/api/stash/"+v.ID+"/reindex", "")
+	r.waitReady(v.ID)
+	if code, body := open(); code != 200 || !strings.Contains(body, "warranty") {
+		t.Errorf("after Re-index: %d %s", code, body)
+	}
+	r.do("DELETE", "/api/stash/"+v.ID+"/resources/"+ids["b.txt"], "")
+	if code, body := open(); code != 404 || !strings.Contains(body, "no longer in the folder") {
+		t.Errorf("after its file was removed: %d %s", code, body)
+	}
+}
+
+func TestQuestionsWithoutSpacesStandAlone(t *testing.T) {
+	ask := func(q string) string {
+		return stashQuestion([]ChatMessage{{Role: "user", Content: "公司的年假政策是怎样规定的？"}, {Role: "assistant", Content: "x"}, {Role: "user", Content: q}})
+	}
+	if q := ask("水泵的保修期是多少个月？"); strings.Contains(q, "年假") {
+		t.Errorf("a whole question is searched for as %q", q)
+	}
+	if q := ask("那酒店呢？"); !strings.Contains(q, "年假") {
+		t.Errorf("a question that leans on the one before it is searched for as %q", q)
+	}
+}
+
+func TestFollowUpSearchesTheDocumentsForItself(t *testing.T) {
+	c := chatController(t)
+	p := &Project{ID: "p1", Name: "Dice", dir: t.TempDir(), slot: make(chan struct{}, 1)}
+	c.projects = map[string]*Project{"p1": p}
+	s, _ := c.projectStash(p, true)
+	s.Resources = []*Resource{{ID: "r1", Name: "dice.md", Status: resReady}, {ID: "r2", Name: "tax.md", Status: resReady}}
+	s.idx = &stashIndex{ps: []Passage{{Res: "r1", N: 1, Text: "The dice roller supports custom faces, twelve sides."}, {Res: "r2", N: 1, Text: "Invoice export: tax rate is 21 percent, rounded per line."}}}
+	s.idx.build()
+	tk := &Task{ID: "t1", dir: t.TempDir(), ProjectID: "p1", Planner: "node:n", Prompt: "Add custom faces to the dice roller", Round: 2,
+		Messages: []TaskMessage{{Role: "user", Kind: "text", Round: 1, Text: "Add custom faces to the dice roller"}, {Role: "user", Kind: "text", Round: 2, Text: "Now add the invoice export with the right tax rate"}}}
+	if got := c.stashContext(t.Context(), tk); !strings.Contains(got, "21 percent") {
+		t.Errorf("round 2 planner gets %q", got)
+	}
+	tk.Messages = nil
+	if q := tk.roundQuestion(); q != tk.Prompt {
+		t.Errorf("with nothing written: %q", q)
+	}
+}
+
+func TestProjectFoldersDoNotCountAsArtifactsFolders(t *testing.T) {
+	c := chatController(t)
+	c.projects = map[string]*Project{}
+	for i := 0; i <= maxStashes; i++ {
+		p := &Project{ID: fmt.Sprint("p", i), Name: fmt.Sprint("P", i), dir: t.TempDir(), slot: make(chan struct{}, 1)}
+		if _, err := c.projectStash(p, true); err != nil {
+			t.Fatalf("project %d: %v", i+1, err)
+		}
+	}
+	for i := 0; i <= maxStashes; i++ {
+		if _, err := c.stashCreate("", fmt.Sprint("F", i), "", ""); (err != nil) != (i == maxStashes) {
+			t.Fatalf("folder %d: %v", i+1, err)
+		}
+	}
+	if _, err := c.projectStash(&Project{ID: "px", Name: "X", dir: t.TempDir(), slot: make(chan struct{}, 1)}, true); err != nil {
+		t.Errorf("a project beside %d ordinary folders: %v", maxStashes, err)
+	}
+}
+
+// Run with -race: names change while chats and lists read them.
+func TestFolderNamesAreReadUnderTheirLock(t *testing.T) {
+	c := chatController(t)
+	s, err := c.stashCreate("", "A", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			n := fmt.Sprint("N", i)
+			_ = c.stashApplyUpdate(s, &n, nil, nil, nil)
+		}
+	}()
+	for range 50 {
+		c.stashList()
+		c.stashName(s.ID)
+		c.withStash(t.Context(), []string{s.ID}, []ChatMessage{{Role: "user", Content: "How long is the pump warranty in months?"}})
+		_, _ = c.stashCreate("", "N1", "", "")
+	}
+	<-done
+}
+
+// The passages of a table all begin with its first row; each answer still opens its own.
+func TestSourceOfALongTableOpensItsOwnPassage(t *testing.T) {
+	head := "Order number\tCustomer name\tDelivery address\tPostal code\tCity\tCountry\tProduct description\tQuantity ordered\tUnit price\tDiscount\tShipping method\tTracking number\tOrder status\tResponsible employee\tRemarks from customer\tInvoice sent"
+	var b strings.Builder
+	for p := range 3 {
+		fmt.Fprintf(&b, "[page %d]\n%s\n", p+1, head)
+		for i := range 40 {
+			fmt.Fprintf(&b, "%d\tCust%d\tStreet\t1\tCity\tNL\tpump\t2\t3\t4\tpost\tT%d\topen\tAnn\tnone\tyes\n", i, i, p)
+		}
+	}
+	ps := cutPassages("r", "orders.pdf", b.String(), 800, 120)
+	if len(ps) < 6 || snippetOf(ps[0].Text) != snippetOf(ps[1].Text) {
+		t.Fatalf("%d passages, or they do not begin alike", len(ps))
+	}
+	s := &Stash{Resources: []*Resource{{ID: "r", Name: "orders.pdf"}}, idx: &stashIndex{ps: ps}}
+	for i, p := range ps {
+		if got := s.findPassageLocked(passageRef("orders.pdf", p.Text, 0)); got != i {
+			t.Errorf("passage %d opens %d", i, got)
+		}
+	}
+	// Of an answer of an older version only the start and the page are known.
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 1)); got != -1 {
+		t.Errorf("several on that page fit, and %d was taken", got)
+	}
+	s.idx.ps = []Passage{ps[0], ps[len(ps)-1]}
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 3)); got != 1 {
+		t.Errorf("the one on page 3 is 1, not %d", got)
+	}
+	s.idx.ps = s.idx.ps[:1]
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 2)); got != 0 {
+		t.Errorf("the only one is 0, not %d", got)
+	}
+	// The same text more than once in a file.
+	s.idx.ps = []Passage{{Res: "r", Text: "Same."}, {Res: "r", Text: "Other."}, {Res: "r", Text: "Same."}}
+	for before, want := range []int{0, 2, 2} {
+		if got := s.findPassageLocked(passageRef("orders.pdf", "Same.", before)); got != want {
+			t.Errorf("repeat %d opens %d, want %d", before, got, want)
+		}
+	}
+}
+
+// What the search says of a passage leads back to it, also when its file holds the same text twice.
+func TestSearchTellsRepeatsApart(t *testing.T) {
+	r := newStashRig(t)
+	v := r.create(`{"name":"M"}`)
+	r.upload(v.ID, "a.txt", "[page 1]\nThe pump warranty lasts twelve months.\n[page 2]\nThe pump warranty lasts twelve months.\n")
+	s := r.c.stashGet(v.ID)
+	r.idle(s)
+	hits, _, err := r.c.stashSearch(t.Context(), []string{v.ID}, "pump warranty months", 5)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("%d hits, %v", len(hits), err)
+	}
+	for _, h := range hits {
+		if got := s.findPassageLocked(passageRef(h.ResName, h.Text, h.before)); got != h.Index {
+			t.Errorf("the hit at %d opens %d", h.Index, got)
+		}
 	}
 }

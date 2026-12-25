@@ -52,6 +52,7 @@ type MCPStart struct {
 type MCPStarted struct {
 	RunID string `json:"run_id"`
 	Error string `json:"error,omitempty"`
+	Busy  bool   `json:"busy,omitempty"` // with Error: the node could start none now (no room, paused, still checking) and did not try the program (older nodes say so for no room, or never)
 }
 
 // MCPCall hands a program one JSON-RPC message; MCPReply brings its answer.

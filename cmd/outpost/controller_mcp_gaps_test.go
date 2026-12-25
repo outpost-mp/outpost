@@ -869,3 +869,51 @@ func TestMCPLookOfAConnectorRemovedMeanwhile(t *testing.T) {
 	remove.Store(v.ID)
 	m.api(t, "POST", "/api/mcp/look", map[string]any{"connector": v.ID}, 404, nil)
 }
+
+// A node that starts no program at all refuses for a reason of its own: the program is not to blame.
+func TestPausedNodeDoesNotStopAProgramForGood(t *testing.T) {
+	m := newMCPCluster(t)
+	id := m.install(t).ID
+	m.n.setPaused(true)
+	m.until(t, "the pause to be known", func() bool { return m.mcpHeldBack("box") })
+	m.mcpStopConn(id)
+	for range mcpMaxFails {
+		if _, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err == nil || !strings.Contains(err.Error(), "the node is paused") {
+			t.Errorf("while paused: %v", err)
+		}
+	}
+	m.n.setPaused(false)
+	if _, err := m.call(t, adminID, id, "env", map[string]any{"name": "REGION"}); err != nil {
+		t.Errorf("after Resume: %v", err)
+	}
+}
+
+// A package with a release every week always has a newest version that is too young; the one before it is offered.
+func TestMCPOffersTheNewestOldEnough(t *testing.T) {
+	day := func(n int) string { return time.Now().AddDate(0, 0, -n).Format(time.RFC3339) }
+	c := mcpGapFixture(t)
+	c.mcp.fetch = func(context.Context, string, int64) ([]byte, error) {
+		return json.Marshal(jm{"dist-tags": jm{"latest": "1.4.0"}, "versions": jm{"1.0.0": jm{}, "1.2.0": jm{}, "1.3.0": jm{}, "1.4.0": jm{}},
+			"time": jm{"1.0.0": day(200), "1.2.0": day(30), "1.3.0": day(20), "1.4.0": day(5)}})
+	}
+	l := stubProgramRec("1.0.0", mcpReady, "a")
+	l.Program.Registry, l.Lock.Registry = mcppkg.NPM, mcppkg.NPM
+	l.Lock.Main.Published = time.Now().AddDate(0, 0, -200)
+	c.setMCPConns(&Connector{ID: "c", Name: "C", Local: l})
+	c.mcpLookForNewer("c")
+	if n := c.connByID("c").Local.Newer; n == nil || n.Version != "1.3.0" {
+		t.Errorf("offered: %+v", n)
+	}
+}
+
+// A start refused because the node already runs all the programs it may says nothing about this program.
+func TestAStartRefusedForLackOfRoomIsNoFailure(t *testing.T) {
+	c := mcpGapFixture(t)
+	m := &c.mcp
+	r := mcpRunOf("full", "a", "c1", "u")
+	m.runs = map[string]*ctlRun{"full": r}
+	fromNode(c, "a", "mcp.started", MCPStarted{RunID: "full", Error: "4 programs already run here", Busy: true})
+	if !isClosed(r.ended) || r.startErr == nil || m.fails["c1"] != 0 {
+		t.Errorf("run %+v, fails %v", r, m.fails)
+	}
+}
