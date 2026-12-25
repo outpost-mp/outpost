@@ -623,6 +623,9 @@ type ModelLoad struct {
 	// SpecType is set by the node only (node_speccheck.go): "draft-mtp" or "ngram-mod" once a
 	// speed check showed it is faster for this model here. Never taken from the controller.
 	SpecType string `json:"spec_type,omitempty"`
+	// Loan is kept by the controller only, in the node's saved load settings (task_loans.go): the node runs this model
+	// for a task, and this is what it ran before. It is taken off before the settings go to a node.
+	Loan *TaskLoan `json:"loan,omitempty"`
 }
 
 // MoECheck is a node's verdict on where one mixture-of-experts model's experts go (node_moecheck.go).

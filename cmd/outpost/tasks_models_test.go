@@ -76,18 +76,4 @@ func TestTaskEnded(t *testing.T) {
 	}
 }
 
-func TestRestoreLeavesHandChangedModel(t *testing.T) {
-	c := &Controller{nodes: map[string]*NodeRec{"n1": {ID: "n1"}}, lives: hbLives(map[string]*Heartbeat{"n1": {LoadedModel: "picked-by-hand"}})}
-	tk := &Task{ID: "t", AutoModels: true, dir: t.TempDir(),
-		ModelSwaps: []ModelSwap{{Node: "n1", Model: "task-model", Prev: "old", State: "loaded"}}}
-	c.restoreTaskModels(tk)
-	if tk.ModelSwaps[0].State != "kept" {
-		t.Fatalf("state = %q, want kept", tk.ModelSwaps[0].State)
-	}
-	// KeepModels: nothing is touched.
-	tk.ModelSwaps[0].State, tk.KeepModels = "loaded", true
-	c.restoreTaskModels(tk)
-	if tk.ModelSwaps[0].State != "loaded" {
-		t.Fatalf("KeepModels changed state to %q", tk.ModelSwaps[0].State)
-	}
-}
+// What happens to a task's models when it ends is tested in task_loans_test.go.

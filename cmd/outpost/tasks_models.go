@@ -3,9 +3,11 @@ package main
 // Per-node models for tasks. When the owner approves a plan with "Pick models
 // for each node" on, the controller loads the best-fit model (best_fit.go) on
 // each node that allows it (NodeRec.TaskModels) before any subtask starts, and
-// puts each node's previous model back when the task's run ends. A failed load
+// puts each node's previous model back when the task has ended. A failed load
 // leaves the node on its current model; the task carries on with what is
 // loaded. Models are only switched before work starts, never during a subtask.
+// What a node ran before is written into the node's own saved record when the
+// load starts, and putting it back is the work of task_loans.go.
 //
 // pickTaskModels is pure so the choice can be tested without a cluster.
 
@@ -166,6 +168,7 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 		s.NodeName, s.Label = c.nodeLabelLocked(s.Node), labels[s.Model]
 		if n := c.nodes[s.Node]; n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == s.Prev {
 			pl := *n.LoadPrefs
+			pl.Loan = nil
 			s.PrevLoad = &pl
 		}
 	}
@@ -213,8 +216,9 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 		return
 	}
 	swaps, _ := c.taskModelPlan(t)
+	held := c.loanSwapsOf(t.ID, swaps) // nodes that still run a model of an earlier round of this task: they stay on the card
 	t.mu.Lock()
-	t.ModelSwaps, t.SwapsOver = append([]ModelSwap{}, swaps...), false
+	t.ModelSwaps, t.SwapsOver = append(append([]ModelSwap{}, swaps...), held...), false
 	t.saveLocked()
 	t.mu.Unlock()
 	if len(swaps) == 0 {
@@ -236,7 +240,7 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := c.loadForTask(wctx, s.Node, s.Model)
+			err := c.loadForTask(wctx, s.Node, s.Model, t.ID)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
@@ -271,70 +275,6 @@ func (c *Controller) setSwapState(t *Task, i int, state, errText string) {
 	t.mu.Unlock()
 }
 
-// restoreTaskModels puts back each node's previous model after the run, when
-// the task asked for it. A node whose model was changed by someone else in the
-// meantime is left alone.
-func (c *Controller) restoreTaskModels(t *Task) {
-	t.mu.Lock()
-	if !t.AutoModels || t.KeepModels || len(t.ModelSwaps) == 0 {
-		t.SwapsOver = swapsOver(t.ModelSwaps)
-		t.mu.Unlock()
-		return
-	}
-	swaps := append([]ModelSwap(nil), t.ModelSwaps...)
-	t.mu.Unlock()
-	defer func() {
-		if p := recover(); p != nil { // running after a fault (crash.go)
-			defer crashAfterCleanup("restoreTaskModels", p)()
-		}
-
-		t.mu.Lock()
-		t.SwapsOver = swapsOver(t.ModelSwaps)
-		t.saveLocked()
-		t.mu.Unlock()
-	}()
-	for i, s := range swaps {
-		if s.State == "loading" { // the task was stopped meanwhile
-			c.setSwapState(t, i, "failed", "stopped while it was loading")
-			continue
-		}
-		if s.State != "loaded" {
-			continue
-		}
-		c.mu.Lock()
-		hb := c.peekLiveLocked(s.Node).hb
-		cur := ""
-		if hb != nil {
-			cur = hb.LoadedModel
-		}
-		c.mu.Unlock()
-		if cur != s.Model {
-			c.setSwapState(t, i, "kept", "")
-			continue // changed by hand since; leave it
-		}
-		var err error
-		if s.Prev == "" {
-			err = c.unloadForTask(s.Node)
-		} else {
-			ml := ModelLoad{Name: s.Prev}
-			if s.PrevLoad != nil {
-				ml = *s.PrevLoad
-			}
-			ctx, cancel := context.WithTimeout(asUser(context.Background(), t.Owner), taskModelWait)
-			err = c.loadWithPrefs(ctx, s.Node, ml, restoreFreeWait)
-			cancel()
-		}
-		if err != nil {
-			t.logf("warn", "Could not put %s back on %s: %v", orNothing(s.Prev), c.nodeLabel(s.Node), err)
-			c.setSwapState(t, i, "loaded", err.Error())
-			continue
-		}
-		c.recordPlace(PlaceEvent{Node: s.Node, Action: "load", Model: orNothing(s.Prev), Why: fmt.Sprintf("task %q ended; put the previous model back", t.Title)})
-		t.logf("info", "Put %s back on %s.", orNothing(s.Prev), c.nodeLabel(s.Node))
-		c.setSwapState(t, i, "restored", "")
-	}
-}
-
 func orNothing(s string) string {
 	if s == "" {
 		return "no model"
@@ -344,7 +284,8 @@ func orNothing(s string) string {
 
 // loadForTask gets a model into the library if needed (catalog models are
 // added with direct storage: the node downloads them) and loads it.
-func (c *Controller) loadForTask(ctx context.Context, id, name string) error {
+// task is the task the model is for ("" for a chat or a placement): the node is then on loan to it (task_loans.go).
+func (c *Controller) loadForTask(ctx context.Context, id, name, task string) error {
 	if err := c.ensureInLibrary(ctx, name); err != nil {
 		return err
 	}
@@ -354,7 +295,11 @@ func (c *Controller) loadForTask(ctx context.Context, id, name string) error {
 	if m == nil {
 		return errors.New("the model is not in the library: add it on the Models page")
 	}
-	return c.loadWithPrefs(ctx, id, ModelLoad{Name: name, Ctx: m.Ctx}, prepareFreeWait)
+	ml := ModelLoad{Name: name, Ctx: m.Ctx}
+	if task != "" {
+		ml.Loan = &TaskLoan{Task: task}
+	}
+	return c.loadWithPrefs(ctx, id, ml, prepareFreeWait)
 }
 
 // A load refused because the node was taken by something else: nothing was tried.
@@ -363,7 +308,9 @@ var (
 	errNodeSettingUp  = errors.New("the node is already setting up a model")
 )
 
-// loadWithPrefs runs a load the way the Load button does and waits for it.
+// loadWithPrefs runs a load the way the Load button does and waits for it. With ml.Loan set it is a task's load,
+// or the put-back after one (task_loans.go); any other load ends a loan the node was on, because it replaces the
+// node's saved load settings, which is where the loan is written.
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
 	// Wait for calls running on the node (other tasks) to end; once the
 	// pipeline is set the node takes no new work until the load is done.
@@ -417,6 +364,17 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	if ml.Ctx <= 0 {
 		ml.Ctx = m.Ctx
 	}
+	if ml.Loan != nil {
+		if ml.Loan.Back {
+			if !sameLoan(n.LoadPrefs, ml.Loan) { // somebody changed the node since the put-back was decided: it is theirs now
+				c.mu.Unlock()
+				cancel()
+				return errLoanGone
+			}
+		} else {
+			ml.Loan = c.newLoanLocked(id, ml.Loan.Task, ml.Name)
+		}
+	}
 	c.pipelines[id] = p
 	prefs := ml
 	n.LoadPrefs = &prefs
@@ -424,7 +382,11 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	c.mu.Unlock()
 	c.leaveLine(spot)
 	defer c.endPipeline(id, p)
-	err := c.loadPipeline(pctx, id, ml)
+	run := c.loadPipeline
+	if c.pipelineStub != nil {
+		run = c.pipelineStub
+	}
+	err := run(pctx, id, ml)
 	if err != nil && pctx.Err() == nil {
 		c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: explainErr(err)})
 	}
@@ -512,8 +474,8 @@ func modelFromCatalog(ce *CatalogEntry, storage string) *ModelRec {
 }
 
 // runWithTaskModels runs the task's execution phase between loading its
-// models and putting the previous ones back. The restore only happens once the
-// task has ended (done, failed or cancelled): a task paused for an answer, or
+// models and the point where the previous ones may go back. They only go back once
+// the task has ended (done, failed or cancelled): a task paused for an answer, or
 // stopped by a controller restart, keeps its models for when it goes on.
 func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
 	c.prepareTaskModels(ctx, t)
@@ -529,7 +491,7 @@ func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
 		}
 	}
 	if over() {
-		go c.restoreTaskModels(t)
+		c.settleSwaps(t) // the put-back itself starts once this run has ended (loanPass, woken by startTask)
 	}
 }
 

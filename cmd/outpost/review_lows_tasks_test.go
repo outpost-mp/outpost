@@ -179,11 +179,11 @@ func TestModelsArePickedAgainOnlyAfterTheTaskEnded(t *testing.T) {
 		states string
 		again  bool
 	}{{"", true}, {"restored kept failed", true}, {"loading", true}} {
-		tk := &Task{ID: "t1", AutoModels: true, dir: t.TempDir(), ModelSwaps: []ModelSwap{}}
+		tk := &Task{ID: "t1", Status: "done", AutoModels: true, dir: t.TempDir(), ModelSwaps: []ModelSwap{}}
 		for _, s := range strings.Fields(tc.states) {
 			tk.ModelSwaps = append(tk.ModelSwaps, ModelSwap{State: s})
 		}
-		if c.restoreTaskModels(tk); tk.SwapsOver != tc.again {
+		if c.settleSwaps(tk); tk.SwapsOver != tc.again {
 			t.Errorf("%q: picks again = %v", tc.states, tk.SwapsOver)
 		}
 	}

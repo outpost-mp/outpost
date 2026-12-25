@@ -161,9 +161,12 @@ type Controller struct {
 	opWake        wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
 	line          fairLine                                                                                         // everything that waits for a model slot, in turn (fairline.go)
 	embedTurns    turnLock                                                                                         // one batch of texts at a time on each node (embed.go)
+	loanKick      wakeup                                                                                           // fired when a task ended or was deleted: its nodes may get their models back (task_loans.go)
+	loanStart     time.Time                                                                                        // when this run of the controller first looked at the loans; zero in most tests
 	nodeWake      wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat or a released slot (acquireNodeWhere, which also looks again by itself every half second)
 	modelShares   shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub     func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
+	pipelineStub  func(ctx context.Context, id string, ml ModelLoad) error                                         // tests: stands in for loadPipeline in loadWithPrefs
 	loadStub      func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
 	execStub      func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for commands on a node
 	dataDir       string
@@ -418,6 +421,7 @@ func runController(args []string) error {
 	go c.offlineSweeper()
 	go c.clockLoop()
 	go c.poolKeeper()
+	go c.loanLoop()
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.netRetryLoop()

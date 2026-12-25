@@ -400,6 +400,7 @@ func (c *Controller) releaseAfterFailedLoad(ctx context.Context, pool []string, 
 }
 
 func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) (err error) {
+	ml.Loan = nil // the controller's own note (task_loans.go): a node keeps what it is sent, and nothing of a task may stay there
 	c.mu.Lock()
 	n := c.nodes[id]
 	m := c.models[ml.Name]

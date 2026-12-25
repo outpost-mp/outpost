@@ -827,7 +827,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 		if err := c.loadWithPrefs(lctx, plan.Node, ModelLoad{Name: plan.Model, Ctx: plan.Ctx}, prepareFreeWait); err != nil {
 			return err
 		}
-	} else if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
+	} else if err := c.loadForTask(lctx, plan.Node, plan.Model, ""); err != nil {
 		return err
 	}
 	c.chatSw.noteSwitch(plan.Node)

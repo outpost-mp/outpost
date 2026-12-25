@@ -21,7 +21,7 @@ A read of everything the controller saves found three things that a restart, or 
 Found and left: **a task's own models** stay on the nodes, the card saying "loaded" or "loading", when the controller ends while they are
 being put back, when an interrupted or queued task is stopped by hand, and when a follow-up plan is approved before they were put back. A
 first fix was taken out after review: putting models back after a restart needs rules for a node that is not back yet, for two tasks that
-changed the same node, and for a put-back that is weeks old. It needs its own design. Also left: a plan's rename that was cut between writing the new file and removing the old one fails every retry with "already exists"
+changed the same node, and for a put-back that is weeks old. It got its own design and is built: [task-model-loans.md](task-model-loans.md). Also left: a plan's rename that was cut between writing the new file and removing the old one fails every retry with "already exists"
 (a window of milliseconds); a model adopted from the controller's disk whose file changed size meanwhile stays "checking files"; reports
 from threads to the project chat held in memory for up to 10 minutes are lost; a scheduled run is lost if the controller ends between
 saving its next time and making the task; a part file of a scheduled backup stays in the backup folder.

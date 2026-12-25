@@ -121,11 +121,20 @@ Each task is a conversation:
    are only in the catalog are added to the library and downloaded by the node. A load waits up to
    10 minutes for other tasks' calls on that node to end. If a load fails, that node keeps its model
    and the task carries on. With *Put each node's previous model back* on (the default), each node gets
-   its old model back (or none, if it had none) once the task is done, failed or cancelled; a node whose
-   model you changed by hand meanwhile is left alone. A task paused for an answer or stopped by a
-   controller restart keeps its models until it ends. Trying again, redoing a subtask or running the plan
+   its old model back (or none, if it had none) once the task is done, failed, cancelled or deleted. A node
+   where anybody loaded or unloaded a model meanwhile (you, a chat that needed one, another automatic load)
+   is left alone, even when the model has the same name. A task paused for an answer or stopped by a
+   controller restart keeps its models until it ends or you stop it. Trying again, redoing a subtask or running the plan
    again after that picks and loads models anew. The progress card lists what was loaded and put
-   back. Not yet tried on a real cluster.
+   back, or "left loaded" with the reason. The controller notes on each node's saved record which task
+   borrowed it and what it ran before, so nothing is lost when the controller restarts, even in the
+   middle of putting a model back: it carries on afterwards. A node that is offline gets its model back
+   when it returns (within 7 days; after that it stays as it is). A node that something else used after
+   the task ended (a chat, another task, an API client) keeps the task's model until it has been left
+   alone for 10 minutes, and after a controller restart every put-back waits those 10 minutes. If the
+   previous model fails to load it is tried three times, 5 minutes apart. When two tasks changed the same
+   node, it goes back to what it ran before either once the later one ends. Models that an Outpost from
+   before this was built had loaded for a task stay loaded. Not yet tried on a real cluster.
 4. **Progress is live.** A strip fills in as subtasks finish, with which node wrote and checked each. Each running subtask has a "live output" pane showing what the model is writing; it starts collapsed, click to expand. An expanded pane stays open and keeps its scroll position, and keeps showing the last call's output (marked "finished") until the next call starts, so it no longer goes blank between the fixer's calls. The pane names the node (and "checking" during a review) and says "waiting for output" until the first token; a thinking model's reasoning is shown there too. As in chats, a thinking model on a node may spend about 55% of the length limit on thinking; if it has not started its answer by then, it is stopped and asked again to answer directly. While a node is still reading a long prompt, its pane header says how far it has got, for example "reading the prompt: 7,420 of 18,950 tokens, about 2 min left", so a slow CPU node does not look stuck (needs a llama.cpp build that reports prompt progress; older builds just show "waiting for output").
    While the tests run and the fixer works, a **Tests and fixes** card under the subtasks lists each step: the test run and which node ran it with a count such as "4 failing of 12" (when the runner prints one), what the fixer read, ran and edited, and how long the current step has been going. If the node is offline or paused, or a model has produced no text for two minutes, a warning says so instead of the card looking busy. If the planner's node restarts or is updated in the middle of a fix round, the controller waits (up to 10 minutes) for it to come back and repeats that round without using one up. The "The controller restarted, so this task resumed automatically" line in the thread appears only after the controller restarts; a node restart shows up on this card instead.
    A running subtask expands to show the text its node is writing, with tokens per second, and
