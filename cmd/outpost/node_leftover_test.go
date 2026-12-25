@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,28 @@ import (
 )
 
 // Faults that reviews of the node had written down and left (docs/roadmap, "Found and left").
+
+// A small model server that dies while nobody asks for it is not counted as running, and starts again when needed.
+func TestSmallServerThatDiesIsForgotten(t *testing.T) {
+	s := newStartNode(t)
+	s.model("small", "small.gguf")
+	s.embed = newEmbedMgr(s.Node)
+	t.Cleanup(s.embed.stop)
+	if _, ei := s.embed.ensure(context.Background(), "small"); ei != nil {
+		t.Fatal(ei.Message)
+	}
+	if m := s.embed.modelName(); m != "small" {
+		t.Fatalf("running with %q", m)
+	}
+	s.embed.mu.Lock()
+	proc := s.embed.cmd.Process
+	s.embed.mu.Unlock()
+	proc.Kill()
+	waitFor(t, func() bool { return s.embed.modelName() == "" })
+	if _, ei := s.embed.ensure(context.Background(), "small"); ei != nil || s.embed.modelName() != "small" {
+		t.Errorf("it did not start again: %v", ei)
+	}
+}
 
 // A picture server that never answers is stopped when its time is up.
 func TestPictureServerThatNeverAnswersIsStopped(t *testing.T) {
