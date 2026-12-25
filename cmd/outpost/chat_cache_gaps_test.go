@@ -314,7 +314,7 @@ func TestKVSweepRemovesUnfinishedSaves(t *testing.T) {
 	// Anything else in the folder is not a cache and is not counted or deleted as one.
 	os.MkdirAll(filepath.Join(n.kvDir(), strings.Repeat("ab", 16)+".kv"), 0o755)
 	put(n.kvDir(), "short.kv", 0)
-	put(n.kvDir(), strings.Repeat("AB", 16)+".kv", 0)
+	put(n.kvDir(), strings.Repeat("CD", 16)+".kv", 0) // other letters than the folder: Mac and Windows disks ignore case
 	if got := n.kvFiles(); len(got) != 0 {
 		t.Errorf("listed as caches: %v", got)
 	}
