@@ -17,7 +17,7 @@ does not defend against, see [the threat model](threat-model.md).
 | Ordinary account | Role *user*. Has its own chats, tasks, projects, saved tasks, Artifacts, pictures, 3D models, memory and skills |
 | Project member | An ordinary account or admin a project is shared with, as **Can use** or **Can edit** |
 | Admin | Role *admin*. Runs the cluster, and can open any item by its address |
-| API token | Acts as the person who made it. **Chat only**, **Chat and pictures**, **MCP only**, **Full access**, or a saved-task token |
+| API token | Acts as the person who made it. **Chat only**, **Chat and images**, **MCP only**, **Full access**, or a saved-task token |
 | Link | An invite link, a notification button link or a task's public link: whoever has the address |
 | Node | A machine that joined with a join code and holds a node key |
 | MCP client | A tool connected to `/mcp` with an admin's MCP only or Full access token |
@@ -58,10 +58,10 @@ waiting in line for it does not start.
 
 **An admin** does everything an ordinary account does, plus the cluster. Some things take a browser session and
 never an API token: accounts, sign-ins, API tokens, certificates, backups, settings export and import, connectors,
-saved SSH servers and saved APIs, and making or removing a task's public link.
+saved APIs, adding or changing saved SSH servers, and making or removing a task's public link.
 
 **API tokens.** *Chat only* reaches the model APIs (`/v1`, `/anthropic`, `/ollama`) and nothing else. *Chat and
-pictures* adds the picture API. *MCP only* reaches `/mcp`, for admins. A saved-task token starts headless saved tasks
+images* adds the picture API. *MCP only* reaches `/mcp`, for admins. A saved-task token starts headless saved tasks
 of its owner and reads their status. *Full access* does what its owner does in the web UI, except the session-only
 things above; it cannot approve a plan held for a click unless it was made with **May approve held plans**, and it
 can only answer *no* to a question card in a chat. On the web UI's own API (`/api/`) every token that is not Full

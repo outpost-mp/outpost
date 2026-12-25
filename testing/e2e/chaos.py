@@ -82,7 +82,7 @@ def pids(kind):
 
 
 RIG_ENV = {"OUTPOST_E2E_DIR": E.rstrip("/"), "OUTPOST_ANTHROPIC_URL": "http://127.0.0.1:18700",
-           "OUTPOST_TEST_DDG": "http://127.0.0.1:18700/ddg", "OUTPOST_GITHUB_API": "http://127.0.0.1:1", "OUTPOST_NO_PYLIBS": "1"}
+           "OUTPOST_TEST_DDG": "http://127.0.0.1:18700/ddg", "OUTPOST_GITHUB_API": "http://127.0.0.1:1", "OUTPOST_TEST_HF": "http://127.0.0.1:18700/hf", "OUTPOST_NO_PYLIBS": "1"}
 
 
 def start(kind):

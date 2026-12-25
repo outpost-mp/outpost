@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -154,6 +155,17 @@ func (r *rpcMgr) start(rs RPCStart) {
 // moved r.gen meanwhile, the new process is killed and errRPCSuperseded returned,
 // so no stray RPC server keeps lending memory.
 func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error {
+	for try := 1; ; try++ {
+		err := r.launchOnce(bin, cfg, restarts, wantGen)
+		if !errors.Is(err, errPortTaken) || try == maxPorts {
+			return err
+		}
+		log.Printf("another program took the port chosen for the RPC server; trying another one")
+	}
+}
+
+// launchOnce is one try of launch; errPortTaken when the server ended because another program has its port.
+func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) error {
 	local := 0
 	for i := range rpcPorts {
 		p := rpcPortBase + (rpcFirst()+i)%rpcPorts
@@ -212,6 +224,9 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 	}
 	if !ok || gone {
 		kill()
+		if gone && strings.Contains(tail.String(), portTakenRPC) {
+			return fmt.Errorf("%w chosen for the RPC server (%s)", errPortTaken, lastLines(tail.String(), 3))
+		}
 		if gone {
 			return fmt.Errorf("RPC server stopped while starting (%v): %s", waitErr, lastLines(tail.String(), 3))
 		}

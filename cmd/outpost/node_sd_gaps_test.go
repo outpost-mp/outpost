@@ -21,7 +21,8 @@ import (
 // The node's side of making a picture, against a stand-in sd-server that really starts (docs/roadmap/mutation-testing.md, fourth round).
 
 // runFakeSDServer is the test binary standing in for sd-server. It answers only requests that carry the key it was
-// started with. Files next to it change what it does: "old" has no key option, "crash" ends at once.
+// started with. Files next to it change what it does: "old" has no key option and does not
+// say that it cannot listen, "crash" ends at once.
 func runFakeSDServer(args []string) {
 	here := func(name string) bool {
 		_, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), name))
@@ -53,7 +54,7 @@ func runFakeSDServer(args []string) {
 		key = strings.TrimSpace(string(b))
 	}
 	_ = os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "args"), []byte(strings.Join(args, "\n")), 0o600)
-	_ = http.ListenAndServe("127.0.0.1:"+arg("--listen-port"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	err := http.ListenAndServe("127.0.0.1:"+arg("--listen-port"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (key == "") != here("old") || key != "" && r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(401)
 			return
@@ -68,6 +69,10 @@ func runFakeSDServer(args []string) {
 			fmt.Fprintf(w, `{"status":"completed","result":{"images":[{"b64_json":%q}]}}`, base64.StdEncoding.EncodeToString([]byte("a picture")))
 		}
 	}))
+	if err != nil && !here("old") {
+		fmt.Println("[ERROR] failed to listen on: http://127.0.0.1:" + arg("--listen-port")) // sd-server's words
+		os.Exit(1)
+	}
 }
 
 // sdTestNode is a node with the picture model "img-flux1-schnell-q8" and, with a build name, a stand-in sd-server.

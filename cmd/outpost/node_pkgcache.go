@@ -227,6 +227,46 @@ func (n *Node) wipeCaches() {
 	n.forgetAttached()    // an attached server's address and the key typed for it (node_engine.go)
 }
 
+// joinedAsPath names the file that says which join the node's kept things belong to (the node's id).
+func (n *Node) joinedAsPath() string { return filepath.Join(n.dataDir, "joined-as") }
+
+// leaveOldCluster runs when the node starts. A node that was joined to another controller since it last ran (the
+// tray's "Join a different controller", or the install or node command with a new join code) has left a cluster
+// without being removed from it, so nothing wiped what that cluster left here. It is wiped now, as it is for a
+// removed node: the task caches, the chats' saved caches (sealed, and their keys stay with the old controller, so
+// they would only take room until they are a month old), the key an admin of the old cluster typed for an attached
+// server, and the model and memory lending the old controller had set up. Models stay. A second join at the same
+// controller keeps the node's id, and nothing is wiped then.
+//
+// The same check at the next start covers a start that was cut off half way: the file is written last.
+func (n *Node) leaveOldCluster() {
+	n.fpMu.Lock()
+	id, unsure := n.cfg.NodeID, n.otherCfg != nil
+	n.fpMu.Unlock()
+	if id == "" || unsure { // unsure: the two copies of node.json differ, and the controller has yet to say which one holds
+		return
+	}
+	was, err := os.ReadFile(n.joinedAsPath())
+	old := strings.TrimSpace(string(was))
+	if old == id {
+		return
+	}
+	if err == nil && old != "" { // an empty file says as little as none // no file: the first start with this check, and nothing says there was another join
+		log.Printf("this node has joined another controller since it last ran: removing what the cluster it left kept here (task caches, saved chat caches, a key typed for an attached server); models stay")
+		n.wipeCaches()
+		n.saveAutoload(nil)
+		_ = os.Remove(n.rpcConfigPath())
+		_ = os.RemoveAll(n.rpcCacheDir())
+		n.ext.reload()
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("%s could not be read: %v", n.joinedAsPath(), explainErr(err))
+		return
+	}
+	if err := writeFileAtomic(n.joinedAsPath(), []byte(id+"\n"), 0o600); err != nil {
+		log.Printf("%s could not be written: %v", n.joinedAsPath(), explainErr(err))
+	}
+}
+
 // retireCache copies the verified packages out of a task cache, then deletes it.
 func (n *Node) retireCache(dir string) {
 	n.storeMu.Lock()

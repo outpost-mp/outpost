@@ -143,6 +143,7 @@ type sdMgr struct {
 	port     int
 	loaded   string // which model and options the running server has loaded
 	tail     *tailBuf
+	taken    bool // the last server ended because another program has its port
 	lastUsed time.Time
 	busy     int
 	gen      int
@@ -201,7 +202,7 @@ func newSDCmd(server string, args []string) *exec.Cmd {
 func (m *sdMgr) stop() {
 	m.mu.Lock()
 	cmd, exited := m.cmd, m.exited
-	m.cmd, m.exited, m.loaded, m.key = nil, nil, "", ""
+	m.cmd, m.exited, m.loaded, m.key, m.taken = nil, nil, "", "", false // stopped on purpose: not started again
 	m.gen++
 	m.mu.Unlock()
 	if cmd == nil {
@@ -262,6 +263,17 @@ func (m *sdMgr) baseURL() string {
 
 // ensure makes the server run with spec's model and returns once it answers.
 func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error {
+	for try := 1; ; try++ {
+		err := m.ensureOnce(ctx, spec, modelDir)
+		if !errors.Is(err, errPortTaken) || try == maxPorts || ctx.Err() != nil {
+			return err
+		}
+		log.Printf("another program took the port chosen for sd-server; trying another one")
+	}
+}
+
+// ensureOnce is one try of ensure; errPortTaken when the server ended because another program has its port.
+func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) error {
 	loadedKey := genKey(spec)
 	m.mu.Lock()
 	if m.testURL != "" {
@@ -281,7 +293,7 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	if rt == nil {
 		return errors.New("stable-diffusion.cpp is not installed on this node yet: making an image from the Images page installs it")
 	}
-	port, err := freePort()
+	port, err := m.n.newPort()
 	if err != nil {
 		return err
 	}
@@ -324,9 +336,11 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	go func() {
 		err := cmd.Wait()
 		close(exited)
+		// It loads the model first and opens the port after that. Not every build says that it could not, so look too.
+		taken := strings.Contains(tail.String(), portTakenSD) || !portFree("127.0.0.1", port)
 		m.mu.Lock()
 		if m.gen == gen {
-			m.cmd, m.exited, m.loaded, m.key = nil, nil, "", ""
+			m.cmd, m.exited, m.loaded, m.key, m.taken = nil, nil, "", "", taken
 			log.Printf("sd-server exited (%v): %s", err, lastLines(tail.String(), 4))
 		}
 		m.mu.Unlock()
@@ -341,12 +355,15 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		running, tail := m.cmd != nil || m.testURL != "", m.tail
+		running, tail, taken := m.cmd != nil || m.testURL != "", m.tail, m.taken
 		m.mu.Unlock()
 		if !running {
 			msg := "sd-server stopped while loading the model"
 			if tail != nil {
 				msg += ": " + lastLines(tail.String(), 4)
+			}
+			if taken {
+				return fmt.Errorf("%w (%s)", errPortTaken, msg)
 			}
 			return errors.New(msg)
 		}

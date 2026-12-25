@@ -302,6 +302,10 @@ type llamaMgr struct {
 
 	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
+	again     bool  // its port was taken: watch is starting it with another one, and waitReady waits for that
+	againErr  error // why that start failed
+	portTries int   // times that happened since the load began
+
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
 	locked   bool // the running server was started behind the network lock (node_quiet.go)
@@ -352,6 +356,7 @@ func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string)
 	return model, l.ready, l.busy, l.lastErr
 }
 
+// The rest of a model server's life with its port is in node_port.go.
 func freePort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -819,6 +824,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 
 // startAndWait starts llama-server for a load and waits until it answers.
 func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
+	l.mu.Lock()
+	if l.epoch == epoch {
+		l.portTries = 0
+	}
+	l.mu.Unlock()
 	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
 		return err
 	}
@@ -960,7 +970,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if l.n.leavingErr() != nil {
 		return errLeavingLoad
 	}
-	port, err := freePort()
+	port, err := l.n.newPort()
 	if err != nil {
 		return err
 	}
@@ -1048,7 +1058,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		}
 		return errSuperseded
 	}
-	l.hung, l.readyAt = false, time.Time{}
+	l.hung, l.readyAt, l.again, l.againErr = false, time.Time{}, false, nil
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
@@ -1099,6 +1109,13 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
+	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
+	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
+	// Also one that counted as ready: then the program that has the port answered in its place.
+	again := !hung && l.portTries < maxPorts-1 && l.logTail != nil && strings.Contains(l.logTail.String(), portTaken)
+	if l.again = again; again {
+		l.portTries++
+	}
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -1115,6 +1132,17 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	l.lastErr = lastErr
 	l.mu.Unlock()
 	l.n.kvAfterStop(kv)
+	if again {
+		log.Printf("%s: another program took the port chosen for llama-server; trying another one", ml.Name)
+		if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
+			l.mu.Lock()
+			if l.gen == gen {
+				l.again, l.againErr, l.lastErr = false, err, err.Error()
+			}
+			l.mu.Unlock()
+		}
+		return
+	}
 	switch {
 	case hung:
 		l.n.noteCrash(ml.Name + ": llama-server stopped answering, so it was stopped and started again")
@@ -1234,7 +1262,15 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			return errSuperseded
 		}
 		cmd, tail, port, lastErr := l.cmd, l.logTail, l.port, l.lastErr
+		again, againErr := l.again, l.againErr
 		l.mu.Unlock()
+		if cmd == nil && againErr != nil { // as it is: a node that is leaving is not a model that does not start
+			return againErr
+		}
+		if cmd == nil && again { // watch starts it with another port
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
 		if cmd == nil {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)

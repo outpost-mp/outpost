@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -473,5 +477,94 @@ func TestRequestThatBeginsWhileALoadChecksIsNotCutOff(t *testing.T) {
 	s.llama.load(ModelLoad{Name: "b", GPULayers: "0", Ctx: 2048})
 	if m, ready, _, _ := s.llama.status(); m != "b" || !ready {
 		t.Errorf("after the request ended the load of b gave model %q, ready %v: %s", m, ready, s.lastErr())
+	}
+}
+
+// Another program takes the port between Outpost choosing it and llama-server opening it: the load goes on with another
+// port. Before, it failed, or it was held against the automatic settings that were being tried.
+func TestLoadGoesOnWhenItsPortIsTaken(t *testing.T) {
+	s := newStartNode(t)
+	s.model("m", "m.gguf")
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	go func() {
+		for {
+			c, err := held.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	taken, asked := held.Addr().(*net.TCPAddr).Port, 0
+	s.pickPort = func() (int, error) {
+		if asked++; asked <= 2 {
+			return taken, nil
+		}
+		return freePort()
+	}
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
+	if m, ready, _, _ := s.llama.status(); m != "m" || !ready || asked != 3 {
+		t.Errorf("model %q, ready %v after %d ports: %s", m, ready, asked, s.lastErr())
+	}
+	// It does not try for ever.
+	s.pickPort = func() (int, error) { asked++; return taken, nil }
+	asked = 0
+	e, _ := s.llama.stopIf(s.llama.begin())
+	err = s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e)
+	if err == nil || asked != 3 || !strings.Contains(err.Error(), "couldn't bind") {
+		t.Errorf("after %d ports: %v", asked, err)
+	}
+	s.llama.stop()
+}
+
+// The program that has the port may be a model server too and say that it is ready: that is not the end of the load's
+// server by a crash either.
+func TestPortTakenByAnotherModelServer(t *testing.T) {
+	s := newStartNode(t)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer other.Close()
+	var asked atomic.Int32
+	s.pickPort = func() (int, error) {
+		if asked.Add(1) == 1 {
+			return other.Listener.Addr().(*net.TCPAddr).Port, nil
+		}
+		return freePort()
+	}
+	e, _ := s.llama.stopIf(s.llama.begin())
+	if err := s.llama.startAndWait(s.rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", "model.load", e); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the server on its own port", func() bool {
+		s.llama.mu.Lock()
+		defer s.llama.mu.Unlock()
+		return asked.Load() == 2 && s.llama.cmd != nil
+	})
+	if err := s.llama.waitReady(e, 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.crashes != 0 {
+		t.Errorf("counted as a crash: %s", s.lastCrash)
+	}
+}
+
+// Pause and Resume pressed right after each other: what a restart finds is what the node says.
+func TestPauseFileEndsAsTheStateDoes(t *testing.T) {
+	n := newStartNode(t)
+	for i := range 200 {
+		var wg sync.WaitGroup
+		for _, p := range []bool{true, false} {
+			wg.Add(1)
+			go func() { defer wg.Done(); n.setPausedBy(p, "web", time.Time{}) }()
+		}
+		wg.Wait()
+		if _, err := os.Stat(pausedPath(n.dataDir)); (err == nil) != n.isPaused() {
+			t.Fatalf("round %d: paused %v, but its file says otherwise (%v)", i, n.isPaused(), err)
+		}
 	}
 }

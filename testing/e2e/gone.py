@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 U = "https://127.0.0.1:18460"
 TAG = "qz" + secrets.token_hex(5)  # letters and digits only, so it reads the same in JSON, in a URL and in a file name
 RIG_ENV = {"OUTPOST_E2E_DIR": E.rstrip("/"), "OUTPOST_ANTHROPIC_URL": "http://127.0.0.1:18700", "OUTPOST_TEST_DDG": "http://127.0.0.1:18700/ddg",
-           "OUTPOST_GITHUB_API": "http://127.0.0.1:1", "OUTPOST_TEST_MCP": E + "mcp", "OUTPOST_NO_PYLIBS": "1"}
+           "OUTPOST_GITHUB_API": "http://127.0.0.1:1", "OUTPOST_TEST_HF": "http://127.0.0.1:18700/hf", "OUTPOST_TEST_MCP": E + "mcp", "OUTPOST_NO_PYLIBS": "1"}
 T0 = time.time()
 
 # What may stay after a delete: (where it was found, marker) patterns -> why. Everything else is a failure.

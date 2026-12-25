@@ -285,7 +285,7 @@ as `vulkan-radeon`). `outpost doctor` shows whether the Vulkan loader is found.
 this message means even that was not enough. Free space on the node, pick a smaller model, or raise the node's
 storage limit if one is set (the node's details, **Storage**).
 
-**`the controller cannot save` at the top of the page, or `cannot be saved now: the disk is full`.** The controller's disk
+**`the controller cannot save` at the top of the page, or `cannot be saved now: The disk is full there`.** The controller's disk
 is full. Free space first and restart later: what could not be saved is kept in memory and is written within seconds of
 there being room, but a restart before that loses it. *Settings → Storage and backup → Storage* shows what can go. See
 [When the controller's disk is full](operations.md#where-things-live).
@@ -324,10 +324,10 @@ HTTPS to the repository (nothing is checked in Local-only mode). If you set your
 the five binaries and `SHA256SUMS`; use **Test connection** under **Settings → Updates**. You can always drop the
 binaries on the Nodes page by hand.
 
-**A download is discarded: `SHA-256 does not match SHA256SUMS`, or the signature is missing or wrong.** The file is
+**A download is discarded: `the download does not match SHA256SUMS and was discarded`, or the signature is missing or wrong.** The file is
 not what the release says it is. Do not install it by hand. Check again later; if it stays, report it.
 
-**"Node has running jobs" or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
+**"the node has running jobs" or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
 are back.
 
 **The controller does not restart and the bar says it is waiting.** It waits for running tasks (up to an hour) and

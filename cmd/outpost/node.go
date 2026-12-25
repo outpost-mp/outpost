@@ -88,14 +88,16 @@ type Node struct {
 	rerank      *embedMgr  // reranking server, on demand (node_rerank.go)
 	decide      *embedMgr  // decision server, on demand (node_decide.go)
 	rpc         *rpcMgr
-	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
-	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
-	pausedBy    string          // tray | web
-	pausedUntil time.Time       // resume on its own after this (zero: no end)
-	stoppedJobs map[string]bool // jobs cancelled by "Pause now" in the tray; reported as retryable
-	online      bool            // connected and welcomed by the controller
-	problem     string          // why connecting fails, when the tray can help (node_lnp.go)
-	lnpAsked    time.Time       // last time the macOS Local Network prompt was requested
+	pickPort    func() (int, error) // nil outside tests, which hand out a port that is taken (newPort)
+	sleep       nodeSleep           // sleep when idle (node_sleep.go); its own lock
+	paused      bool                // no new work (tray icon or web UI); kept in <data>/paused
+	pauseMu     sync.Mutex          // held while the pause changes, here and in that file; taken before mu
+	pausedBy    string              // tray | web
+	pausedUntil time.Time           // resume on its own after this (zero: no end)
+	stoppedJobs map[string]bool     // jobs cancelled by "Pause now" in the tray; reported as retryable
+	online      bool                // connected and welcomed by the controller
+	problem     string              // why connecting fails, when the tray can help (node_lnp.go)
+	lnpAsked    time.Time           // last time the macOS Local Network prompt was requested
 	tools       toolCache
 	mcp         nodeMCP     // MCP servers that run as a program (node_mcp.go); its own lock
 	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
@@ -326,6 +328,7 @@ func runNode(args []string) error {
 		_ = writeNodeConfig(cfgPath, cfg) // a config from an older version has no second copy yet, or an outdated one
 	}
 
+	n.leaveOldCluster()
 	n.loadPaused()
 	n.startControl()
 	freed := n.sweepWorkRoot()
@@ -611,6 +614,7 @@ func (n *Node) sendHelloFirst(conn *websocket.Conn, link *movingConn, h Hello) e
 	if err := writeMoving(conn, link, b); err != nil {
 		return err
 	}
+	n.stats.follow(h.gpuDirs)
 	n.conn, n.link = conn, link
 	return nil
 }
@@ -1053,6 +1057,7 @@ func (n *Node) hello() Hello {
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 		NetLock: netLockState(), MCPRun: n.mcpState(),
+		gpuDirs: hw.gpuDirs,
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()

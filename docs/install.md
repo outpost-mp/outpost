@@ -21,7 +21,7 @@ updates the service and keeps existing data and passwords.
 | Network | Port **8443** (web UI and nodes), reachable from your browser and every node | Port **8444** to the other machines (models are copied between nodes), and outbound access to the controller |
 | Needs | `curl` for the one-paste install | Nothing else; the controller supplies llama.cpp, models and tools |
 
-The installer opens port 8444 on nodes in ufw, firewalld or Windows Firewall when one is active. It
+The installer opens port 8444 on nodes: in ufw or firewalld when one is active, and with a Windows Firewall rule on Windows. It
 does **not** open 8443 on the controller: if the controller has a firewall, allow it yourself
 (`sudo ufw allow 8443/tcp`). Nodes reach the controller by the address it advertises, so give the
 controller a fixed address (a DHCP reservation or a DNS name). Outpost contacts
@@ -318,8 +318,9 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
   restart the model loads again as usual.
 - **Open controller web UI.**
 - **Join a different controller…:** opens a small local page (the address carries a one-time code, never the node's control token) where you paste a join code from
-  the other controller's **Add node** dialog. Models stay on disk; the old settings are kept as
-  `node.json.prev`.
+  the other controller's **Add node** dialog. Models stay on disk. The settings for the old controller are not kept
+  (to go back, join it again with a new code), and what the old cluster left on the machine is removed: task caches, saved chat caches, and a key
+  typed in its web UI for an attached server.
 - **Quit Outpost:** stops the node and closes the icon. On Linux the service stays stopped until
   **Start Outpost** in the tray (asks for your password), `sudo systemctl start outpost-node`, or
   the next boot.

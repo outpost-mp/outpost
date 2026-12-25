@@ -33,10 +33,14 @@ func TestFreeControllerCopy(t *testing.T) {
 	if c.models["m1"].Storage != "direct" {
 		t.Fatalf("copy was not freed: %s", c.models["m1"].Storage)
 	}
-	waitUntil(t, "the stored file to go", func() bool {
-		_, err := os.Stat(filepath.Join(dir, "a.gguf"))
-		return err != nil
-	})
+	c.mu.Lock()
+	stop, run := c.models["m1"].cancel, c.models["m1"].running
+	c.mu.Unlock()
+	stop() // the look-up of the model that follows would go to Hugging Face
+	waitRun(run)
+	if _, err := os.Stat(filepath.Join(dir, "a.gguf")); err == nil {
+		t.Error("the stored file is still there")
+	}
 }
 
 func TestFreeControllerCopyWaitsForQueuedSends(t *testing.T) {

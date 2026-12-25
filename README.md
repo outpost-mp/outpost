@@ -82,7 +82,7 @@ The [Getting started guide](docs/getting-started.md) walks through each step wit
 
 Download the binary for each machine's platform from the [releases page](https://github.com/outpost-mp/outpost/releases):
 `outpost-linux-amd64`, `outpost-linux-arm64`, `outpost-darwin-amd64`, `outpost-darwin-arm64`
-or `outpost-windows-amd64.exe`. The release checksums are signed and the install command checks them; the programs themselves are not code-signed (see [docs/BUILDING.md](docs/BUILDING.md) to verify downloads or build from source).
+or `outpost-windows-amd64.exe`. The install command checks the download against the release checksums, which are signed (the controller checks the signature when it updates); the programs themselves are not code-signed (see [docs/BUILDING.md](docs/BUILDING.md) to verify downloads or build from source).
 
 ### Controller (Linux, systemd)
 

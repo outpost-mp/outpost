@@ -89,7 +89,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   offline when its pool was unloaded and starts lending again after a restart is told to stop when it reports in.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
 - **At most 16 devices:** llama.cpp spreads a model over at most 16 graphics cards and processors. The main node's
-  processor is one, each of its graphics cards is one, and a helper counts once per graphics card, built-in graphics included, or once if it has none.
+  processor is one, each of its graphics cards is one (on a Mac main node Metal is one and Apple's Accelerate library one more), and a helper counts once per graphics card, built-in graphics included, or once if it has none.
   That makes at most 15 helpers with one device each; a bigger pool is refused with the number to leave out. Fewer
   is faster: with a tiny model on one test machine, 1 helper wrote 88 tokens a second, 4 wrote 20 and 15 wrote 7.
 - **Over TLS:** the helper's RPC server listens on
@@ -364,7 +364,8 @@ Start your server with an API key and bound to this machine only. Then, as an ad
 (`http://127.0.0.1:8000`), the key, and the name Outpost should show. The node tries the server before it saves
 anything, so a wrong address or key is reported in the dialog. The key is sent to the node once, kept there in
 a file only the Outpost service can read (`engine.key` in the node's data folder), and is not kept by the
-controller or shown again. Detaching the server, or removing the node from the cluster, deletes that file.
+controller or shown again. Detaching the server, removing the node from the cluster, or joining the node to
+another controller deletes that file.
 **Change…** and **Detach** are in the node's details afterwards. From the web UI
 the address must be the node's own machine.
 
@@ -377,6 +378,8 @@ outpost engine status
 sudo outpost engine detach
 ```
 
+- `outpost engine status` asks the server with the rights of the node's own account, also when it is run with
+  `sudo`, so it shows what the node sees: a key file that only root can read shows as one that cannot be read.
 - The node picks the change up within half a minute. It unloads its own llama.cpp model (after an answer
   in progress has finished, or after ten minutes) and loads no other while a server is attached. Tuning runs
   and lending memory to a pool are refused there too. After `detach` it has no model until one is loaded again.
