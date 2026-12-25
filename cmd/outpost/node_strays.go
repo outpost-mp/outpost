@@ -238,7 +238,17 @@ func (n *Node) adoptModel(name string) {
 			fail("%v", err)
 			return
 		}
+		// An empty mark: a move that is cut off must not look like a download that stopped, which a clean-up deletes.
+		mark := filepath.Join(dir, downloadingFile)
+		if err := os.WriteFile(mark, nil, 0o644); err != nil {
+			os.Remove(dir)
+			fail("%v", err)
+			return
+		}
 		if err := moveModelFiles(stray.Files, n.modelsDir(), dir); err != nil {
+			if len(ggufFilesIn(dir)) == 0 { // a part that could not be moved back keeps its mark
+				os.Remove(mark)
+			}
 			os.Remove(dir)
 			fail("%v", err)
 			return
@@ -265,6 +275,7 @@ func (n *Node) adoptModel(name string) {
 		fail("%v", err)
 		return
 	}
+	_ = os.Remove(filepath.Join(dir, downloadingFile))
 	n.markVerified(name, true)
 	n.touchModel(name)
 	log.Printf("model %s adopted (%s)", name, humanBytes(total))

@@ -67,10 +67,11 @@ var nvidiaSMIRun = swappableOf(runNvidiaSMI)
 func runNvidiaSMI() map[string]nvidiaStat { return querySMI(smiTool) }
 
 func querySMI(tool *hwTool) map[string]nvidiaStat {
+	asked := time.Now()
 	// power.draw is asked for with the rest; a driver that rejects it falls back to the plain query.
 	out, hung := tool.ask("--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits")
 	rows := parseNvidiaSMI(out)
-	if len(rows) == 0 && !hung {
+	if len(rows) == 0 && !hung && time.Since(asked) < tool.limit/3 { // a driver that rejects a field says so at once
 		out, _ = tool.ask("--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits")
 		rows = parseNvidiaSMI(out)
 	}

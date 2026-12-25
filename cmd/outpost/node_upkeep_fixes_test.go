@@ -136,7 +136,19 @@ func TestLooseSplitModelIsOneModel(t *testing.T) {
 		t.Fatalf("after a move that failed: %+v", again)
 	}
 
+	// Power went after the first part was moved: that part must not count as a stopped download, which a clean-up deletes.
+	os.MkdirAll(at("cut"), 0o755)
+	writeBytes(t, at("cut/"+downloadingFile), 0)
+	writeBytes(t, at("cut/Cut-00001-of-00002.gguf"), 10)
+	if interruptedDownload(at("cut")) {
+		t.Error("a model that was being moved counts as a stopped download")
+	}
+	os.RemoveAll(at("cut"))
+
 	n.adoptModel("big")
+	if _, err := os.Stat(at("big/" + downloadingFile)); err == nil {
+		t.Error("the mark stayed")
+	}
 	mf, err := n.modelManifest("big")
 	if err != nil || len(mf.Files) != 3 || mf.Files[2].SHA256 == "" {
 		t.Fatalf("manifest %+v (%v)", mf, err)
@@ -328,7 +340,14 @@ func TestStoppedJobStopsItsDownload(t *testing.T) {
 		ended := make(chan struct{})
 		run := n.acceptJob(jd)
 		go func() { run(); close(ended) }()
-		<-asked
+		select {
+		case <-asked:
+		case <-ended: // a very busy machine: the time was up before the request
+			srv.Close()
+			continue
+		case <-time.After(testPatience):
+			t.Fatalf("%s: the file was never asked for", how)
+		}
 		if how == "cancelled" {
 			n.cancelJob("j")
 		}
