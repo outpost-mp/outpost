@@ -1,26 +1,19 @@
 package main
 
-// Every field of the settings form, sent through the save and read back.
-//
-// handleSaveSettings is one function that every new setting edits. This test holds three things about it, so that
-// it can be taken apart later without a setting getting lost on the way:
+// Every field of the settings form (settings_form.go), sent through the save and read back:
 //
 //  1. every field of the form has a line in settingsFormCases (a new one fails the test until it has);
-//  2. a field that is sent arrives: in the live settings, and in settings.json;
+//  2. a field that is sent arrives: in the live settings, and in settings.json, and no other setting changes with it;
 //  3. a save that the disk refuses answers 500 and leaves the live settings exactly as they were.
 
 import (
 	"bytes"
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net"
 	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -95,37 +88,16 @@ var settingsFormCases = map[string]settingsFormCase{
 	"sandbox":             {body: `{"sandbox":"strict"}`, key: "sandbox", want: `"strict"`},
 }
 
-// settingsFormTags reads the json names of the form's fields from the source of handleSaveSettings.
+// settingsFormTags are the json names of the form's fields.
 func settingsFormTags(t *testing.T) []string {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), "controller_settings.go", nil, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out []string
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Name.Name != "handleSaveSettings" {
-			continue
+	for f := range reflect.TypeFor[settingsForm]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" {
+			t.Errorf("%s of the settings form has no json name", f.Name)
 		}
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			vs, ok := n.(*ast.ValueSpec)
-			if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "req" {
-				return true
-			}
-			if st, ok := vs.Type.(*ast.StructType); ok {
-				for _, fl := range st.Fields.List {
-					if fl.Tag == nil {
-						t.Errorf("a field of the settings form has no json name")
-						continue
-					}
-					tag, _ := strconv.Unquote(fl.Tag.Value)
-					name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
-					out = append(out, name)
-				}
-			}
-			return false
-		})
+		out = append(out, name)
 	}
 	return out
 }
@@ -133,7 +105,7 @@ func settingsFormTags(t *testing.T) []string {
 func TestEverySettingsFormFieldHasACase(t *testing.T) {
 	tags := settingsFormTags(t)
 	if len(tags) < 40 {
-		t.Fatalf("read %d fields of the settings form; the test is not reading handleSaveSettings", len(tags))
+		t.Fatalf("read %d fields of the settings form; the test is not reading it", len(tags))
 	}
 	have := map[string]bool{}
 	for _, tag := range tags {

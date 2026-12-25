@@ -16,6 +16,12 @@ update check knew was cleared, for a change that was reported as failed.
 - `settingsInEffectLocked` is the one place that tells local-only mode, the trusted proxies and the health limits
   what the settings say; starting, saving and undoing a failed save all use it.
 - `TestRefusedSettingsSaveHasNoSideEffects` holds this, beside the round-trip test of every field.
+- **Split by group.** The save was one function of 503 lines. `cmd/outpost/settings_form.go` holds the form
+  (`settingsForm`), the save itself (`changeSettings`) and one function per group: notifications, planning, chat,
+  models, nodes, access and updates. A group checks its fields and changes the copy in one place; it may refuse at any
+  point, because nothing is in effect yet. A new setting needs a field, a few lines in its group and a line in
+  `settingsFormCases`. The old and the new code were given the same 270 forms, valid and not, from two starting
+  states: the answers, the settings and the two side effects were the same.
 
 Other places that save a single setting keep `saveSettingsLocked`, which puts the last saved settings back.
 
