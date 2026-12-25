@@ -92,6 +92,8 @@ var controllerFieldGuard = map[string]string{
 // The scan walks each with that lock held until the function lets it go, and fails on a call to one from a place
 // where the lock is not held.
 var fieldGuardHeldByCaller = map[string]string{
+	"settingsChange.modelsLocked":  gMu, // a group of changeSettings, which holds c.mu
+	"settingsChange.updatesLocked": gMu, // the same
 	"Controller.usableNow":         gMu, // "c.mu must be held"
 	"Controller.storageRoom":       gMu, // "c.mu must be held"
 	"Controller.modelCurrent":      gMu, // "c.mu must be held"
