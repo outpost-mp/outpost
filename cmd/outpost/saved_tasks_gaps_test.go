@@ -604,5 +604,7 @@ func TestUnattendedRunsEnd(t *testing.T) {
 			t.Errorf("%s: stopped %v, %s", id, stopped[id], tk.Status)
 		}
 	}
+	c.mu.Lock() // a failed run still tells its triggers and its next step in the background
+	defer c.mu.Unlock()
 	c.tasks = map[string]*Task{}
 }

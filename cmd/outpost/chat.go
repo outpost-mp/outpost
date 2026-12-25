@@ -1737,15 +1737,15 @@ func (c *Controller) pickedNodeAway(pref string) error {
 		return errors.New("the node picked here was removed: pick another model")
 	}
 	why := "has no model ready: load one on the Nodes page"
-	live := c.peekLiveLocked(pref)
+	hb := c.peekLiveLocked(pref).hb
 	switch {
-	case live.conn == nil:
+	case c.peekLiveLocked(pref).conn == nil:
 		why = "is offline: connect it again"
-	case live.hb != nil && live.hb.PausedBy == "battery":
+	case hb != nil && hb.PausedBy == "battery":
 		why = "is a laptop on battery: plug it in"
-	case live.hb != nil && live.hb.PausedBy == "heat":
+	case hb != nil && hb.PausedBy == "heat":
 		why = "is too hot to work: let it cool down"
-	case live.hb != nil && live.hb.Paused:
+	case hb != nil && hb.Paused:
 		why = "is paused: resume it on the Nodes page"
 	}
 	return fmt.Errorf("%s %s, or pick another model", displayName(n), why)

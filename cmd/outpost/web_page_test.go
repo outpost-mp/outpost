@@ -458,7 +458,7 @@ func TestReadPageGoesPastWhatASearchRead(t *testing.T) {
 	webBlocked = func(net.IP, string) bool { return false }
 	resultPageFetch = realResultPageFetch
 	defer func() { webBlocked, resultPageFetch = oldBlocked, oldFetch }()
-	filler := strings.Repeat(`<p class="`+strings.Repeat("c", 60)+`">w x</p>`, 20000)
+	filler := strings.Repeat(`<p class="`+strings.Repeat("c", 600)+`">w x</p>`, 2000) // few tags: reading them is slow under the race detector
 	var hits atomic.Int32
 	var down atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

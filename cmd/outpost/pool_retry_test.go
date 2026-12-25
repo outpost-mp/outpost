@@ -297,7 +297,8 @@ func TestAFailedPoolLeavesAnAnsweringModelAlone(t *testing.T) {
 
 	// With nothing else running the pool is the wanted state, and it is tried on and on.
 	for name, hb := range map[string]*Heartbeat{"nothing": {}, "the pool's own": {LoadedModel: "m", LlamaError: "no"}, "a model that stopped": {LoadedModel: "x", LlamaError: "no"}} {
-		if fresh(hb); !try() || !try() {
+		fresh(hb)
+		if first, second := try(), try(); !first || !second {
 			t.Errorf("%s runs: the pool is given up", name)
 		}
 	}
