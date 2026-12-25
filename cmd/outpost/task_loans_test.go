@@ -528,6 +528,35 @@ func TestAPutBackThatFailsIsGivenUpAfterThreeTries(t *testing.T) {
 	}
 }
 
+// A previous model that is in the library but not ready cannot be loaded: nothing is started for it, twice a minute
+// for days, and it goes back once its download is done.
+func TestAPutBackWaitsForAModelThatIsNotReady(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "done", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "t1")
+	status := func(s string) {
+		r.c.mu.Lock()
+		r.c.models["own"].Status = s
+		r.c.mu.Unlock()
+	}
+	for _, s := range []string{"failed", "paused", "downloading"} {
+		status(s)
+		r.c.loanPass(time.Now())
+		if busy, _ := r.c.loansBusy("t1", true); busy {
+			t.Errorf("%s: a put-back was started", s)
+		}
+		r.pass(t, time.Now())
+	}
+	if ln := r.loan("n1"); ln == nil || ln.Tries != 0 || len(r.ran()) != 1 || swapStates(tk) != "loaded" {
+		t.Fatalf("loan %+v, loads %v, card %q", ln, r.ran(), swapStates(tk))
+	}
+	status("ready")
+	r.pass(t, time.Now())
+	if got := r.ran(); len(got) != 2 || got[1] != "n1 own 8192" || r.loan("n1") != nil || swapStates(tk) != "restored" {
+		t.Errorf("loads %v, loan %+v, card %q", got, r.loan("n1"), swapStates(tk))
+	}
+}
+
 // Somebody unloads the node while its previous model is on the way back: the node is theirs.
 func TestAChangeDuringThePutBackWins(t *testing.T) {
 	r := newLoanRig(t, map[string]string{"n1": "own"})

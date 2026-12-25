@@ -596,6 +596,9 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		if !ln.Tried.IsZero() && now.Sub(ln.Tried) < loanRetry {
 			return loanWait, "", ""
 		}
+		if ln.Prev != nil && c.models[ln.Prev.Name].Status != "ready" {
+			return loanWait, "", "" // its download failed or is not done: a load would be refused before it reached the node
+		}
 		return loanGo, "", ""
 	}
 	return loanEnd, "", "" // changed without the controller (the node's own menu, a server attached and removed)
