@@ -43,6 +43,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -197,6 +198,7 @@ func (n *Node) sweepCaches() {
 		log.Printf("removed the old shared build cache %s", n.sandboxCacheDir())
 	}
 	n.storeMu.Lock()
+	rebuildGoLists(n.pkgStoreDir()) // older versions kept the lists where they hid newer versions (sandbox.GoProxy)
 	old := filepath.Join(n.pkgStoreDir(), "npm")
 	if _, err := os.Stat(old); err == nil {
 		removeTree(old)
@@ -209,11 +211,32 @@ func (n *Node) sweepCaches() {
 		return nil
 	})
 	n.storeMu.Unlock()
-	entries, _ := os.ReadDir(n.cacheRoot())
-	for _, e := range entries {
-		n.retireCache(filepath.Join(n.cacheRoot(), e.Name()))
+	for _, dir := range n.cachesLeft() {
+		n.retireCache(dir)
 	}
 	n.storeSize()
+}
+
+// cachesLeft takes the task caches from before the restart out of use, all in one step, and returns their folders. The
+// one of a job that has started meanwhile stays: a task that was interrupted goes on with its old cache.
+func (n *Node) cachesLeft() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var left []string
+	entries, _ := os.ReadDir(n.cacheRoot())
+	for _, e := range entries {
+		dir := filepath.Join(n.cacheRoot(), e.Name())
+		if n.scopes[e.Name()] != nil {
+			continue
+		}
+		if !strings.Contains(e.Name(), ".gone-") { // else it has been taken out of use already
+			dir = retireName(dir)
+		}
+		if dir != "" {
+			left = append(left, dir)
+		}
+	}
+	return left
 }
 
 // wipeCaches deletes every cache and the package store (node removed).
@@ -388,7 +411,7 @@ func promoteGoModules(modCache, store string) int {
 		return filepath.SkipDir
 	})
 	if added > 0 {
-		rebuildGoLists(store)
+		rebuildGoLists(filepath.Dir(store))
 	}
 	return added
 }
@@ -625,13 +648,18 @@ func matchGlobs(globs, target string) bool {
 	return false
 }
 
-// rebuildGoLists writes each module's @v/list from the versions it holds and
-// drops .info and .zip files whose .mod is gone (after the size cap).
-func rebuildGoLists(store string) {
+// rebuildGoLists writes each module's @v/list from the versions the store (go) holds and
+// drops .info and .zip files whose .mod is gone (after the size cap). The lists go to a folder of their own
+// (go-lists), which only a command without the network is shown (sandbox.GoProxy).
+func rebuildGoLists(storeDir string) {
+	store, lists := filepath.Join(storeDir, "go"), filepath.Join(storeDir, sandbox.GoLists)
 	_ = filepath.WalkDir(store, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() || d.Name() != "@v" {
 			return nil
 		}
+		_ = os.Remove(filepath.Join(p, "list"))
+		rel, _ := filepath.Rel(store, p)
+		list := filepath.Join(lists, rel, "list")
 		files, _ := os.ReadDir(p)
 		have := map[string]bool{}
 		for _, f := range files {
@@ -657,10 +685,22 @@ func rebuildGoLists(store string) {
 		}
 		sort.Strings(vers)
 		if len(vers) == 0 {
-			_ = os.Remove(filepath.Join(p, "list"))
+			_ = os.RemoveAll(filepath.Dir(list))
 			return filepath.SkipDir
 		}
-		_ = writeAtomic(filepath.Join(p, "list"), []byte(strings.Join(vers, "\n")+"\n"))
+		// The go command asks the proxy that gave it the list for the version it picks, too, but not for the files.
+		infos, _ := os.ReadDir(filepath.Dir(list))
+		for _, f := range infos {
+			if v, ok := strings.CutSuffix(f.Name(), ".info"); ok && !have[v] {
+				_ = os.Remove(filepath.Join(filepath.Dir(list), f.Name()))
+			}
+		}
+		for v := range have {
+			if f := filepath.Join(filepath.Dir(list), v+".info"); !fileExists(f) {
+				_ = copyFileAtomic(filepath.Join(p, v+".info"), f)
+			}
+		}
+		_ = writeAtomic(list, []byte(strings.Join(vers, "\n")+"\n"))
 		return filepath.SkipDir
 	})
 }
@@ -896,7 +936,7 @@ func capStore(store string, max int64) {
 			total -= e.size
 		}
 	}
-	rebuildGoLists(filepath.Join(store, "go"))
+	rebuildGoLists(store)
 }
 
 func touch(p string) { now := time.Now(); _ = os.Chtimes(p, now, now) }
@@ -1032,17 +1072,32 @@ func copyTree(src, dst string) error {
 // removeTree deletes a folder even when the go command made parts of it
 // read-only (the module cache does).
 func removeTree(p string) {
-	_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type()&fs.ModeSymlink == 0 {
-			if d.IsDir() {
-				_ = os.Chmod(q, 0o700)
-			} else {
-				_ = os.Chmod(q, 0o600)
-			}
-		}
-		return nil
-	})
-	if err := os.RemoveAll(p); err != nil {
+	if err := deleteTree(p); err != nil {
 		log.Printf("could not delete %s: %v", p, explainErr(err))
 	}
+}
+
+// deleteTree deletes a folder and everything in it, also what a command made read-only. A command may have left links
+// in it that lead anywhere, so the rights are changed through os.Root, which stays inside the folder.
+func deleteTree(p string) error {
+	if os.RemoveAll(p) == nil {
+		return nil
+	}
+	if st, err := os.Lstat(p); err == nil && st.IsDir() {
+		_ = os.Chmod(p, 0o700) // before it is opened
+		if root, err := os.OpenRoot(p); err == nil {
+			_ = fs.WalkDir(root.FS(), ".", func(q string, d fs.DirEntry, err error) error {
+				switch {
+				case err != nil:
+				case d.IsDir():
+					_ = root.Chmod(q, 0o700) // WalkDir reads the folder after this
+				case runtime.GOOS == "windows" && d.Type().IsRegular(): // only there does the file's own mark count
+					_ = root.Chmod(q, 0o600)
+				}
+				return nil
+			})
+			root.Close()
+		}
+	}
+	return os.RemoveAll(p)
 }

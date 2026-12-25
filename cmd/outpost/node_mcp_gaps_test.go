@@ -423,3 +423,22 @@ func TestMCPNodeFollowsTheSwitch(t *testing.T) {
 	m.n.mcpSettings(true)
 	m.until(t, "and that it can again", func() bool { return m.mcpNodes()[0].OK })
 }
+
+// G-5: with a data folder reached through a link, Outpost's own Node.js looked like one from a foreign folder.
+func TestMCPNodeRuntimeInALinkedDataFolder(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	real, link := t.TempDir(), filepath.Join(t.TempDir(), "node")
+	n := &Node{dataDir: link}
+	bin := filepath.Join(n.toolchainDir(), "node", "bin", "node")
+	if err := errors.Join(os.Symlink(real, link), os.MkdirAll(filepath.Dir(bin), 0o755), os.WriteFile(bin, nil, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	toolsAre(n, ToolInfo{Name: "node", Path: bin, Version: "v22.1.0", Managed: true})
+	rt, err := n.mcpRuntime(mcppkg.NPM)
+	real, _ = filepath.EvalSymlinks(real)
+	if err != nil || rt.mount != filepath.Join(real, "toolchains", "node") {
+		t.Errorf("%+v %v", rt, err)
+	}
+}

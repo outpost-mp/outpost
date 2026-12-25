@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // Tests added after breaking this package on purpose (docs/roadmap/mutation-testing.md).
@@ -78,7 +80,7 @@ func TestWrapRefusesWhatItCannotEnforce(t *testing.T) {
 		}
 		closed := !p.Net
 		if err != nil || p.Landlock != (tc.caps.ABI > 0) || p.NetNS != (closed && tc.caps.UserNetNS) || p.LLNet != (closed && !tc.caps.UserNetNS) ||
-			p.Seccomp != (p.Mode == Strict && tc.caps.Seccomp) || cmd.SysProcAttr != nil || len(cmd.Args) != 4 || cmd.Args[2] != watchFlag || cmd.Env == nil || len(cmd.Env) != 0 {
+			p.Seccomp != (p.Mode == Strict && tc.caps.Seccomp) || cmd.SysProcAttr != nil || len(cmd.Args) != 3 || cmd.Args[2] != watchFlag || cmd.Env == nil || len(cmd.Env) != 0 {
 			t.Errorf("%s: %v %+v env %v", tc.name, err, p, cmd.Env)
 		}
 	}
@@ -119,8 +121,12 @@ func TestSandboxChildRefusals(t *testing.T) {
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "broken"), []byte("not a program"), 0o755)
-	child := func(args ...string) (int, string) {
+	child := func(policy *os.File, args ...string) (int, string) {
 		cmd := exec.Command(os.Args[0], append([]string{"sandbox-child"}, args...)...)
+		if policy != nil {
+			cmd.ExtraFiles = []*os.File{policy}
+			defer policy.Close()
+		}
 		out, err := cmd.CombinedOutput()
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -128,36 +134,81 @@ func TestSandboxChildRefusals(t *testing.T) {
 		}
 		return 0, string(out)
 	}
-	pol := func(argv ...string) string {
-		return (&Policy{Mode: Basic, Dir: dir, Tmp: filepath.Join(dir, "tmp"), Argv: argv, Env: []string{"PATH=/usr/bin:/bin"}}).Encode()
+	pol := func(argv ...string) *Policy {
+		return &Policy{Mode: Basic, Dir: dir, Tmp: filepath.Join(dir, "tmp"), Argv: argv, Env: []string{"PATH=/usr/bin:/bin"}}
 	}
+	sealed := func(p *Policy) *os.File {
+		f, err := policyFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	// open is a file with the text, in memory or on disk, with some of the seals or none.
+	open := func(text string, inMemory bool, seals int) *os.File {
+		if !inMemory {
+			p := filepath.Join(t.TempDir(), "policy")
+			os.WriteFile(p, []byte(text), 0o600)
+			f, err := os.Open(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+		fd, err := unix.MemfdCreate("test", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := os.NewFile(uintptr(fd), "test")
+		f.WriteString(text)
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	good, err := pol("echo", "ran").Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(good)
 	type run struct {
-		code int
-		says string
-		args []string
+		code   int
+		says   string
+		policy *os.File
+		args   []string
 	}
 	runs := []run{
-		{125, "missing policy", nil},
-		{125, "missing policy", []string{pol(echo, "ran"), "more"}},
-		{125, "bad policy", []string{"%%%"}},
-		{125, "bad policy", []string{"bm90IGpzb24="}},
-		{125, "bad policy", []string{pol()}},
-		{127, "command not found", []string{pol("no-such-command-here")}},
-		{127, "command not found", []string{pol("./no-such-command-here")}},
-		{126, "broken", []string{pol("./broken")}},
-		{0, "ran", []string{pol("echo", "ran")}},
-		{125, "missing program", []string{netLockFlag}},
-		{125, "missing program", []string{netLockFlag, "80"}},
+		{125, "missing policy", nil, nil},
+		{125, "missing policy", nil, []string{watchFlag}},
+		{125, "missing policy", nil, []string{text}},
+		{125, "missing policy", sealed(pol(echo, "ran")), []string{"more"}},
+		{125, "missing policy", sealed(pol(echo, "ran")), []string{watchFlag, "more"}},
+		{125, "missing policy", open(text, false, 0), nil},
+		{125, "missing policy", open(text, false, 0), []string{watchFlag}},
+		{125, "missing policy", open(text, true, 0), nil}, // could still be changed
+		{125, "missing policy", open(text, true, policySeals&^unix.F_SEAL_WRITE), []string{watchFlag}},
+		{125, "bad policy", open("", true, policySeals), nil},
+		{125, "bad policy", open(text[:len(text)/2], true, policySeals), nil},
+		{125, "bad policy", open(text[:len(text)-1], true, policySeals), []string{watchFlag}},
+		{125, "bad policy", open(text+text, true, policySeals), nil},
+		{125, "bad policy", sealed(pol()), nil},
+		{127, "command not found", sealed(pol("no-such-command-here")), nil},
+		{127, "command not found", sealed(pol("./no-such-command-here")), nil},
+		{126, "broken", sealed(pol("./broken")), nil},
+		{0, "ran", sealed(pol("echo", "ran")), nil},
+		{0, "ran", sealed(pol("echo", "ran")), []string{watchFlag}},
+		{125, "missing program", nil, []string{netLockFlag}},
+		{125, "missing program", nil, []string{netLockFlag, "80"}},
 	}
 	for _, port := range []string{"0", "-1", "65536", "x", "80,,99999"} {
-		runs = append(runs, run{125, "bad port", []string{netLockFlag, port, echo, "ran"}})
+		runs = append(runs, run{125, "bad port", nil, []string{netLockFlag, port, echo, "ran"}})
 	}
 	if ok, _ := NetLockAvailable(); ok {
-		runs = append(runs, run{0, "ran", []string{netLockFlag, "", echo, "ran"}}, run{0, "ran", []string{netLockFlag, "1,65535", echo, "ran"}},
-			run{126, "broken", []string{netLockFlag, "", filepath.Join(dir, "broken")}})
+		runs = append(runs, run{0, "ran", nil, []string{netLockFlag, "", echo, "ran"}}, run{0, "ran", nil, []string{netLockFlag, "1,65535", echo, "ran"}},
+			run{126, "broken", nil, []string{netLockFlag, "", filepath.Join(dir, "broken")}})
 	}
 	for _, r := range runs {
-		code, out := child(r.args...)
+		code, out := child(r.policy, r.args...)
 		if code != r.code || !strings.Contains(out, r.says) || r.says != "ran" && strings.Contains(out, "ran\n") {
 			t.Errorf("%.60q: exit %d, %q; want %d, %q", r.args, code, out, r.code, r.says)
 		}

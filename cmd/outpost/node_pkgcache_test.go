@@ -12,12 +12,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"outpost/internal/sandbox"
 )
 
 func TestHash1KnownAnswer(t *testing.T) {
@@ -98,7 +101,7 @@ func TestPromoteGoModules(t *testing.T) {
 	if fileExists(filepath.Join(store, "example.com", "bad", "@v", "v1.0.0.zip")) {
 		t.Error("a zip that does not match the checksum database was stored")
 	}
-	if b, _ := os.ReadFile(filepath.Join(store, "example.com", "!foo", "@v", "list")); string(b) != "v1.0.0\n" {
+	if b, _ := os.ReadFile(filepath.Join(filepath.Dir(store), sandbox.GoLists, "example.com", "!foo", "@v", "list")); string(b) != "v1.0.0\n" {
 		t.Errorf("list = %q", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(store, "example.com", "!foo", "@v", "v1.0.0.info")); !strings.Contains(string(b), `"Version":"v1.0.0"`) {
@@ -387,7 +390,7 @@ func TestCapStore(t *testing.T) {
 	if fileExists(filepath.Join(v, "v1.0.0.mod")) || !fileExists(filepath.Join(v, "v1.1.0.zip")) {
 		t.Error("the cap should drop the oldest files first")
 	}
-	if b, _ := os.ReadFile(filepath.Join(v, "list")); string(b) != "v1.1.0\n" {
+	if b, _ := os.ReadFile(filepath.Join(store, sandbox.GoLists, "m", "@v", "list")); string(b) != "v1.1.0\n" {
 		t.Errorf("list = %q", b)
 	}
 }
@@ -498,6 +501,125 @@ func TestHashZipRefusesCountlessFiles(t *testing.T) {
 		f.Close()
 		if _, err := hashZip(p); (err == nil) != ok || err != nil && !errors.Is(err, errPackageTooBig) {
 			t.Errorf("%d files: %v", n, err)
+		}
+	}
+}
+
+// G-1: the clean-up at the start of a node checks old packages for minutes, and then deleted the cache of a task that had
+// gone on meanwhile, with its command running.
+func TestSweepLeavesTheCacheOfARunningJob(t *testing.T) {
+	n := newTestPeerNode(t)
+	asked, answer := make(chan struct{}, 9), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-answer
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	old := sumDBURL
+	sumDBURL = srv.URL
+	defer func() { sumDBURL = old }()
+
+	put := func(p ...string) string {
+		f := filepath.Join(append([]string{n.cacheRoot()}, p...)...)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o755), os.WriteFile(f, []byte("module example.com/m\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	put("task_a", "gomod", "cache", "download", "example.com", "m", "@v", "v1.0.0.mod")
+	put("task_b", "go-build", "old.o")
+	kept := put("task_c", "go-build", "old.o")
+	put("task_d.gone-1a2b3c4d", "x") // left by a crash
+
+	_, releaseC := n.acquireCache("task_c", "job0") // there before the clean-up looks
+	defer releaseC()
+	done := make(chan struct{})
+	go func() { n.sweepCaches(); close(done) }()
+	<-asked
+	dir, release := n.acquireCache("task_b", "job1") // while it is busy with task_a
+	defer release()
+	mine := filepath.Join(dir, "running.o")
+	if err := os.WriteFile(mine, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	close(answer)
+	<-done
+	if !fileExists(mine) || !fileExists(kept) {
+		t.Errorf("files of running jobs: started meanwhile %v, before %v", fileExists(mine), fileExists(kept))
+	}
+	left, _ := os.ReadDir(n.cacheRoot())
+	var names []string
+	for _, e := range left {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, " ") != "task_b task_c" {
+		t.Errorf("caches left: %v", names)
+	}
+}
+
+// G-2: the store's own list of versions came before the proxy's, so "x@latest" was the newest version some earlier task had
+// used, and "x@v1.5" failed. Without the network the store's list is all there is.
+func TestStoreDoesNotHideNewerGoVersions(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip(err)
+	}
+	mk := func(vers ...string) string {
+		store := t.TempDir()
+		v := filepath.Join(store, "go", "example.com", "m", "@v")
+		if err := os.MkdirAll(v, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range vers {
+			os.WriteFile(filepath.Join(v, x+".mod"), []byte("module example.com/m\n"), 0o644)
+			os.WriteFile(filepath.Join(v, x+".info"), []byte(`{"Version":"`+x+`"}`), 0o644)
+			makeModZip(t, filepath.Join(v, x+".zip"), "example.com/m@"+x, map[string]string{"go.mod": "module example.com/m\n", "m.go": "package m\n"})
+		}
+		return store
+	}
+	n := newTestPeerNode(t)
+	n.dataDir = t.TempDir()
+	if err := os.Rename(mk("v1.0.0", "v1.1.0"), n.pkgStoreDir()); err != nil {
+		t.Fatal(err)
+	}
+	oldList := filepath.Join(n.pkgStoreDir(), "go", "example.com", "m", "@v", "list") // as older versions left it
+	if err := os.WriteFile(oldList, []byte("v1.0.0\nv1.1.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n.sweepCaches()
+	if fileExists(oldList) {
+		t.Error("the list of an older version is still there")
+	}
+	public := mk("v1.0.0", "v1.1.0", "v1.5.0", "v1.5.1")
+	os.WriteFile(filepath.Join(public, "go", "example.com", "m", "@v", "list"), []byte("v1.0.0\nv1.1.0\nv1.5.0\nv1.5.1\n"), 0o644)
+	upstream := sandbox.FileURL(filepath.Join(public, "go"))
+
+	goCmd := func(network bool, args ...string) string {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n\ngo 1.20\n\nrequire example.com/m v1.1.0\n"), 0o644)
+		os.WriteFile(filepath.Join(dir, "x.go"), []byte("package x\n\nimport _ \"example.com/m\"\n"), 0o644)
+		c := exec.Command("go", args...)
+		c.Dir = dir
+		c.Env = append(os.Environ(), "GOPROXY="+sandbox.GoProxy(n.pkgStoreDir(), upstream, network), "GONOSUMDB=*", "GOFLAGS=-mod=mod -modcacherw",
+			"GOMODCACHE="+filepath.Join(dir, "mod"), "GOTOOLCHAIN=local", "GOWORK=off")
+		b, err := c.CombinedOutput()
+		return strings.TrimSpace(fmt.Sprintf("%s %v", strings.TrimSpace(string(b)), err))
+	}
+	for _, c := range []struct {
+		network bool
+		query   string
+		want    string
+	}{
+		{true, "latest", "v1.5.1"}, {true, "v1.5", "v1.5.1"}, {true, ">=v1.2.0", "v1.5.0"}, {true, "v1.1.0", "v1.1.0"},
+		{false, "latest", "v1.1.0"}, {false, "v1.0.0", "v1.0.0"},
+	} {
+		if got := goCmd(c.network, "list", "-m", "example.com/m@"+c.query); got != "example.com/m "+c.want+" <nil>" {
+			t.Errorf("network %v, @%s: %s, want %s", c.network, c.query, got, c.want)
+		}
+	}
+	for _, network := range []bool{true, false} { // the usual case: exact versions in go.mod
+		if got := goCmd(network, "build", "./..."); !strings.HasSuffix(got, "<nil>") {
+			t.Errorf("network %v: go build: %s", network, got)
 		}
 	}
 }

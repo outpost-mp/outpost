@@ -18,7 +18,7 @@ import (
 	"unsafe"
 )
 
-// Linux sandbox: the node re-runs its own binary as "sandbox-child <policy>".
+// Linux sandbox: the node re-runs its own binary as "sandbox-child", with the policy in an open file (policy_linux.go).
 // That process locks itself in and then execs the command, because Go cannot run
 // code between fork and exec. A watcher in between ends what the command leaves running
 // (watch_linux.go). Layers (see sandboxCaps):
@@ -228,22 +228,37 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 			p.Seccomp = c.Seccomp
 		}
 	}
+	p.RO = append(p.RO, systemROFound()...)
 	p.Root = c.Root && !showsWholeSystem(p)
 	if p.Root {
 		p.RW = append(p.RW, "/dev/pts") // its own (see devices); the machine's holds this account's open terminals
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return unavailable("cannot find the node binary: %v", err)
+	if len(cmd.ExtraFiles) > 0 {
+		return unavailable("a sandboxed command cannot be given open files")
 	}
-	exe = strings.TrimSuffix(exe, " (deleted)")
-	cmd.Path, cmd.Args = exe, []string{exe, "sandbox-child", watchFlag, p.Encode()} // the watcher makes the namespaces
+	f, err := policyFile(p)
+	if err != nil {
+		return unavailable("cannot hand the command to the sandbox: %v", err)
+	}
+	cmd.ExtraFiles = []*os.File{f}                                                // policyFD
+	cmd.Path, cmd.Args = selfExe, []string{"outpost", "sandbox-child", watchFlag} // the watcher makes the namespaces
 	cmd.Env = []string{}
 	return nil
 }
 
-// Attach has nothing to add on Linux: the watcher ends what a command leaves behind.
-func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) { return func(bool) {} }
+// selfExe is this very program, also right after an update replaced its file: the watcher and the child must be of the
+// version that wrote the policy.
+const selfExe = "/proc/self/exe"
+
+// Attach runs after the command started. The watcher has the policy now, and ends what the command leaves behind.
+func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) {
+	for _, f := range cmd.ExtraFiles {
+		if f.Name() == policyName {
+			f.Close()
+		}
+	}
+	return func(bool) {}
+}
 
 func PlatformMode(mode string) string { return mode }
 
@@ -289,13 +304,14 @@ func RunChild(args []string) {
 		fmt.Fprintf(os.Stderr, "outpost sandbox: "+format+"\n", a...)
 		os.Exit(code)
 	}
-	if len(args) != 1 {
+	if len(args) != 0 {
 		die(125, "missing policy")
 	}
-	p, err := DecodePolicy(args[0])
+	p, f, err := takePolicy()
 	if err != nil {
-		die(125, "bad policy: %v", err)
+		die(125, "%v", err)
 	}
+	f.Close() // nothing of it is left for the command
 	if p.NetNS {
 		if err := loopbackUp(); err != nil {
 			die(125, "network namespace: %v", err)
