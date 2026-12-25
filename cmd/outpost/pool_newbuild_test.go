@@ -62,7 +62,7 @@ func TestPoolDoesNotSwapBuildsForNothing(t *testing.T) {
 	if err := runLoad(t, c, ModelLoad{Name: "m"}); err == nil || !strings.Contains(err.Error(), "on b300") {
 		t.Errorf("the first failure is the one to report: %v", err)
 	}
-	if c.poolFailed("b300") != "" || notified(c, "update_failed") != 0 || c.nodes["a"].PoolBuild != "" {
+	if c.poolFailed("b300") != "" || notified(c, "update_failed") != 0 || c.nodes["a"].PoolBuild != "b200" {
 		t.Error("the build was blamed")
 	}
 	before := len(a.told())
@@ -191,9 +191,16 @@ func TestPoolStillGetsTheNewerBuildItNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTold(t, "a model that needs it", a, "model.load m", "runtime.install b300", "model.load m")
-	if c.nodes["a"].PoolBuild != "b300" || c.poolFailed("b200") != "" || notified(c, "update_failed") != 0 {
+	if c.nodes["a"].PoolBuild != "b200" || c.poolFailed("b200") != "" || notified(c, "update_failed") != 0 {
 		t.Errorf("noted %q; b200 blamed: %q", c.nodes["a"].PoolBuild, c.poolFailed("b200"))
 	}
+
+	// The next model goes back to the build that works in pools.
+	a.loadsOnlyOn(serverStoppedLoading, "b200")
+	if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil {
+		t.Error(err)
+	}
+	wantTold(t, "the next model", a, "model.load m", "runtime.install b300", "model.load m", "runtime.install b200", "model.load m")
 
 	c, a, _, _ = poolBuildFixture(t)
 	c.settings.LlamaBuild = "b300"
@@ -239,4 +246,58 @@ func TestOtherPoolsWaitForTheVerdict(t *testing.T) {
 	if c.poolFailed("b300") == "" || c.poolTry != (poolTry{}) {
 		t.Errorf("no verdict: %+v", c.poolTry)
 	}
+}
+
+// Another pool that passed on the build does not make it good for the one it failed on: that would swap builds and send
+// a notification at every load.
+func TestPoolThatFailedStaysOffTheBuildOthersUse(t *testing.T) {
+	c, a, _, _ := poolBuildFixture(t)
+	c.nodes["d"].PoolBuild = "b300"
+	a.loadsOnlyOn(poolBad, "b200")
+	for range 3 {
+		if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantTold(t, "three loads", a, "runtime.install b300", "model.load m", "runtime.install b200", "model.load m", "model.load m", "model.load m")
+}
+
+// A try that ends without a verdict leaves every node on the newer build. The pool still knows the one before it.
+func TestPoolKnowsItsBuildAfterATryWithoutVerdict(t *testing.T) {
+	c, a, _, _ := poolBuildFixture(t)
+	a.loadsOnlyOn("not enough memory")
+	if err := runLoad(t, c, ModelLoad{Name: "m"}); err == nil {
+		t.Fatal("no error")
+	}
+	a.loadsOnlyOn(poolBad, "b200")
+	if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	wantTold(t, "both loads", a, "runtime.install b300", "model.load m", "model.load m", "runtime.install b200", "model.load m")
+}
+
+// A new pool of nodes that already run the failed build takes the one another pool worked on.
+func TestNewPoolOnAFailedBuild(t *testing.T) {
+	c, a, _, _ := poolBuildFixture(t)
+	for _, g := range []string{"a", "b"} {
+		c.nodes[g].Hello.Runtime = &RuntimeInfo{Build: "b300", Variant: c.nodes[g].Hello.Runtime.Variant}
+	}
+	c.nodes["d"].PoolBuild = "b200"
+	c.setPoolFailed("b300", "it hung")
+	if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	wantTold(t, "new pool", a, "runtime.install b200", "model.load m")
+}
+
+// A pool does not leave a build that is held in Settings.
+func TestPoolStaysOnAHeldBuild(t *testing.T) {
+	c, a, _, _ := poolBuildFixture(t)
+	c.settings.LlamaBuild = "b200"
+	c.nodes["a"].PoolBuild = "b300"
+	a.loadsOnlyOn(poolBad, "b300")
+	if err := runLoad(t, c, ModelLoad{Name: "m"}); err == nil || c.poolFailed("b200") != "" {
+		t.Errorf("%v", err)
+	}
+	wantTold(t, "held", a, "model.load m")
 }

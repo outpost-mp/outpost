@@ -448,7 +448,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 				}
 			}
 			c.poolLoaded(id, pool, err)
-			if err == nil {
+			if err == nil && !pr.once {
 				c.notePoolBuild(id, pr.build)
 			}
 		}()

@@ -37,6 +37,7 @@ type poolRun struct {
 	force string // load on this build, whatever is out
 	build string // what it loaded on; "" when it did not get that far
 	good  string // the build to try when that one fails; "" when there is none
+	once  bool   // with force: for this load only, the pool goes on knowing the other build
 	kept  bool   // it stayed on the build it knew, and good is the newer one that failed in a pool before
 	done  func() // ends the note that this pool tries a build first; nil when there is none
 	stage string // how far it got: "" (nothing sent yet), "install", "helpers", "files", "load"
@@ -68,58 +69,63 @@ func (c *Controller) setPoolFailed(build, why string) {
 // poolBuildNow is the build the pool of main loads on now, when build is the one it should have (poolBuild). It notes a
 // first try of build; pr.done ends that and must be called when the outcome is noted.
 func (c *Controller) poolBuildNow(ctx context.Context, main string, members []string, build string, pr *poolRun) string {
+	if build == "" || c.llamaPin() == build {
+		return build // the owner holds the nodes to it: no other build is put in its place
+	}
 	failed := c.poolFailed(build)
-	held := c.llamaPin() == build // the owner's choice: it is tried even when it failed elsewhere
-	var variants []string
+	var variants, others []string
+	own, passed := "", false
 	c.mu.Lock()
 	shared := c.sharedBuildLocked(members)
-	good, passed := shared, false
 	for id, n := range c.nodes {
 		if n == nil {
 			continue
 		}
-		if n.PoolBuild == build {
-			passed = true
+		switch {
+		case id == main:
+			own = n.PoolBuild
+		case n.PoolBuild != "" && n.PoolBuild != build && !slices.Contains(others, n.PoolBuild):
+			others = append(others, n.PoolBuild)
 		}
-		if id == main && n.PoolBuild != "" {
-			good = n.PoolBuild
-		}
+		passed = passed || n.PoolBuild == build
 		if slices.Contains(members, id) && n.Hello != nil {
 			if v, _ := nodeVariant(n.Hello); v != "" && !slices.Contains(variants, v) {
 				variants = append(variants, v)
 			}
 		}
 	}
-	other := c.poolTry.build == build && c.poolTry.main != main && !passed
 	c.mu.Unlock()
-	if good == "" || good == build || build == "" {
+	good := firstNonEmpty(own, shared)
+	if own == "" && good == build && failed != "" {
+		good = highestBuild(others) // its nodes came to the build that failed one by one: what another pool worked on
+	}
+	if good == "" || good == build {
 		return build
 	}
-	canStay := good == shared
-	if !canStay && len(variants) > 0 { // a member has another build: is there a file of this one for all?
+	if good != shared { // a member has another build: is there a file of this one for all?
 		rels, _ := c.latestReleases(ctx, false)
-		canStay = c.releaseHasAll(ctx, rels, variants, good, false)
+		if len(variants) == 0 || !c.releaseHasAll(ctx, rels, variants, good, false) {
+			return build
+		}
 	}
-	if !canStay {
-		return build
+	if own == "" && good == shared {
+		c.notePoolBuild(main, good) // before the nodes change builds: a try without a verdict must not lose it
 	}
-	switch {
-	case failed != "" && !passed && !held:
-		pr.good, pr.kept = build, true // a model that needs the newer build still gets it
+	if failed != "" {
 		log.Printf("the pool of %s stays on llama.cpp %s: %s failed in a pool (%s)", c.nodeLabel(main), good, build, failed)
-		return good
-	case other && !held:
-		log.Printf("the pool of %s stays on llama.cpp %s while another pool tries %s", c.nodeLabel(main), good, build)
+		pr.good, pr.kept = build, true // a model that needs the newer build still gets it
 		return good
 	}
 	pr.good = good
 	if passed {
 		return build
 	}
+	label := c.nodeLabel(main)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.poolTry.main != "" && c.poolTry.main != main {
-		if c.poolTry.build == build && !held { // another pool began it just now
+	if t := c.poolTry; t.main != "" && t.main != main {
+		if t.build == build {
+			log.Printf("the pool of %s stays on llama.cpp %s while another pool tries %s", label, good, build)
 			pr.good = ""
 			return good
 		}
@@ -180,7 +186,7 @@ func (c *Controller) poolGoesBack(ctx context.Context, id string, ml ModelLoad, 
 		c.waitHelloBuild(ctx, id, pr.build)
 	}
 	log.Printf("the pool of %s could not load %s on llama.cpp %s (%v); trying %s", label, ml.Name, pr.build, explainErr(first), pr.good)
-	if err := c.loadPipelineOn(ctx, id, ml, &poolRun{force: pr.good}); err != nil {
+	if err := c.loadPipelineOn(ctx, id, ml, &poolRun{force: pr.good, once: pr.kept}); err != nil {
 		if ctx.Err() == nil {
 			log.Printf("the pool of %s did not load %s on llama.cpp %s either: %v", label, ml.Name, pr.good, explainErr(err))
 			c.mu.Lock()
