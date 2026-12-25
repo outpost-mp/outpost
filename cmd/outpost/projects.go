@@ -233,7 +233,13 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		t.setStatus("running")
 	}
 	t.setHoldsProject(true)
-	defer func() { t.setHoldsProject(false); <-p.slot }()
+	defer func() {
+		if p := recover(); p != nil {
+			defer crashAfterCleanup("execTask", p)()
+		}
+		t.setHoldsProject(false)
+		<-p.slot
+	}()
 	c.runWithTaskModels(ctx, t)
 	t.mu.Lock()
 	done := t.Status == "done"

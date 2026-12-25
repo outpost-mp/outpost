@@ -100,7 +100,7 @@ func TestStartOfAWave(t *testing.T) {
 	c.peekLiveLocked("n03").conn = nil
 	run := &rolloutRun{version: map[string]string{"linux-amd64": "9.9.9"}, tested: map[string]string{}, touched: map[string]bool{},
 		failing: map[string]bool{"n01": true}, pools: map[string]bool{}, gaveUp: map[string]bool{"n01": true, "n05": true}}
-	c.peekLiveLocked("n01").hb.InferenceRdy = false // the failing pool loads once more, and shows its model's name
+	setReadyLocked(c, "n01", false) // the failing pool loads once more, and shows its model's name
 	infos, busy, replaced := c.startWave(run, []string{"n00", "n01", "n03", "n04", "n05"})
 	if len(infos) != 1 || infos[0].id != "n01" || infos[0].hadModel || infos[0].version != "9.9.9" || !slices.Equal(busy, []string{"n05"}) || replaced {
 		t.Errorf("%+v, busy %v, replaced %v", infos, busy, replaced)
@@ -113,7 +113,7 @@ func TestStartOfAWave(t *testing.T) {
 	}
 	// A helper stops the model of its main node; a pool that answers by now is judged from here on.
 	clear(run.touched)
-	c.peekLiveLocked("n01").hb.InferenceRdy = true
+	setReadyLocked(c, "n01", true)
 	c.liveLocked("n01").update = nil
 	if infos, _, _ = c.startWave(run, []string{"n02"}); len(infos) != 1 || !run.touched["n01"] || run.touched["n02"] || !run.pools["n01"] || run.failing["n01"] {
 		t.Errorf("%+v, touched %v, pools %v, failing %v", infos, run.touched, run.pools, run.failing)
@@ -242,7 +242,7 @@ func TestPooledModelHasItsTimeAfterTheLastHelper(t *testing.T) {
 	answers(t, c)
 	c.nodes["n00"].LoadPrefs = nil
 	rolloutModelWait = time.Second // put back by waveRig
-	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	setReadyLocked(c, "n00", false)
 	c.liveLocked("n01").update = &UpdateStatus{State: "downloading", Updated: time.Now()}
 	done := make(chan error, 1)
 	go func() { done <- c.checkCanaryModel("n00", time.Now().Add(-time.Minute)) }()
@@ -253,7 +253,7 @@ func TestPooledModelHasItsTimeAfterTheLastHelper(t *testing.T) {
 	}
 	c.mu.Lock()
 	c.liveLocked("n01").update.State = "done"
-	c.peekLiveLocked("n00").hb.InferenceRdy = true
+	setReadyLocked(c, "n00", true)
 	c.mu.Unlock()
 	if err := waitChan(t, done, "the check"); err != nil {
 		t.Error(err)
@@ -356,7 +356,7 @@ func TestSystemThatCannotBegin(t *testing.T) {
 		t.Errorf("%d wait", rest)
 	}
 	got, r := waves(t, c, func(id string) bool {
-		c.peekLiveLocked(id).hb.Paused = true // so nothing is checked, and its copy stays away
+		changeReportLocked(c, id, func(hb *Heartbeat) { hb.Paused = true }) // so nothing is checked, and its copy stays away
 		return true
 	})
 	if len(got) != 1 || r.State != "done" || len(r.Canaries) != 1 || !r.skippedLocked("windows-amd64") {
@@ -420,9 +420,9 @@ func TestWaitForThePoolsAtTheEnd(t *testing.T) {
 	rig := func() (*Controller, *rolloutRun) {
 		c, run := midUpdate(t)
 		c.rollout = &rolloutState{}
-		c.liveLocked("p").hb.InferenceRdy = false
+		setReadyLocked(c, "p", false)
 		c.nodes["a"].Pool, c.nodes["a"].LoadPrefs = []string{"b"}, &ModelLoad{Name: "m"}
-		c.liveLocked("a").hb.InferenceRdy = false
+		setReadyLocked(c, "a", false)
 		run.pools["a"] = true
 		return c, run
 	}
@@ -455,7 +455,7 @@ func TestWaitForThePoolsAtTheEnd(t *testing.T) {
 		return c.rollout.Text == "Updated 0 of 5; waiting for the pooled model on node-p to be loaded again" && c.rollout.State == "rolling"
 	})
 	c.mu.Lock()
-	c.liveLocked("p").hb.InferenceRdy = true
+	setReadyLocked(c, "p", true)
 	c.mu.Unlock()
 	if got := waitChan(t, done, "the pool"); got != "node-a" {
 		t.Errorf("%q", got)

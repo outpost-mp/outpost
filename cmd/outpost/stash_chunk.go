@@ -411,7 +411,7 @@ func dropRunning(lines []textLine) []textLine {
 	for _, edge := range []int{top, bottom} {
 		alike := map[string][]int{} // the lines at this edge that differ in their numbers only
 		for i, l := range lines {
-			if at(i, edge) && len(l.text) < 300 {
+			if at(i, edge) && len(l.text) < 200 {
 				shape := strings.Join(strings.Fields(digitRun.ReplaceAllString(l.text, " 0 ")), " ")
 				alike[shape] = append(alike[shape], i)
 			}

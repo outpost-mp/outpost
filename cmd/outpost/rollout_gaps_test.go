@@ -77,7 +77,7 @@ func TestWhichNodeIsUpdatedFirst(t *testing.T) {
 		c.nodes[id] = &NodeRec{ID: id, Name: id, ExecEnabled: id == "exec" || id == "both" || id == "busy" || id == "paused"}
 		c.liveLocked(id).hb = &Heartbeat{Paused: id == "paused"}
 		if id == "model" || id == "both" || id == "busy" || id == "paused" {
-			c.peekLiveLocked(id).hb.LoadedModel = "m"
+			changeReportLocked(c, id, func(hb *Heartbeat) { hb.LoadedModel = "m" })
 		}
 	}
 	c.jobs["j"] = &JobRec{ID: "j", NodeID: "busy", Status: "running"}
@@ -526,7 +526,7 @@ func TestCheckWaitsForABigModel(t *testing.T) {
 	if got := c.copiesBackWait(run) - rolloutModelWait; got != 30*time.Minute {
 		t.Errorf("a wave waits %s more, want what the slowest model needs", got)
 	}
-	c.liveLocked("b").hb.InferenceRdy = true
+	setReadyLocked(c, "b", true)
 	if got := c.copiesBackWait(run) - rolloutModelWait; got != 0 {
 		t.Errorf("a wave waits %s more for a model that is back", got)
 	}
