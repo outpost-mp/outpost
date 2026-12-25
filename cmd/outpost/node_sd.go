@@ -142,7 +142,8 @@ type sdMgr struct {
 	port     int
 	loaded   string // which model and options the running server has loaded
 	tail     *tailBuf
-	taken    bool // the last server ended because another program has its port
+	taken    bool   // the last server ended because another program has its port
+	crash    string // how the last server crashed, "" when it did not (sdCrash)
 	lastUsed time.Time
 	busy     int
 	gen      int
@@ -323,7 +324,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	m.mu.Lock()
 	leaving := srv.keep()
 	if leaving == nil {
-		m.srv, m.port, m.loaded, m.tail, m.key = srv, port, loadedKey, tail, key
+		m.srv, m.port, m.loaded, m.tail, m.key, m.crash = srv, port, loadedKey, tail, key, ""
 	}
 	m.gen++
 	gen := m.gen
@@ -345,7 +346,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		taken := strings.Contains(tail.String(), portTakenSD) || !portFree("127.0.0.1", port)
 		m.mu.Lock()
 		if m.gen == gen {
-			m.srv, m.loaded, m.key, m.taken = nil, "", "", taken
+			m.srv, m.loaded, m.key, m.taken, m.crash = nil, "", "", taken, sdCrash(srv.err, tail.String())
 			log.Printf("sd-server exited (%v): %s", srv.err, lastLines(tail.String(), 4))
 		}
 		m.mu.Unlock()
@@ -365,12 +366,43 @@ var sdReadyLimit = 15 * time.Minute
 // errSDNotReady: sd-server runs but did not answer within the time it was given.
 var errSDNotReady = errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
 
+// errSDCrashed: sd-server ended by a fault of its own.
+var errSDCrashed = errors.New("sd-server crashed")
+
+// sdCrash says how a program that ended with err crashed, "" when it did not: it was stopped, ended by itself with an
+// error, or the machine had no memory left for it, which says nothing about the next, smaller picture.
+func sdCrash(err error, output string) string {
+	if err == nil || crashOfNoRoom(output) {
+		return ""
+	}
+	how := strings.ToLower(err.Error())
+	for _, s := range []string{"segmentation", "illegal instruction", "bus error", "abort", "floating point", "trap", // Linux, macOS
+		"0xc0000005", "0xc000001d", "0xc0000094", "0xc00000fd", "0xc0000374", "0xc0000409"} { // Windows
+		if strings.Contains(how, s) {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// crashed waits a moment for the end of a server that stopped answering, and says how it crashed ("": it did not).
+func (m *sdMgr) crashed() string {
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		m.mu.Lock()
+		up, crash := m.srv != nil, m.crash
+		m.mu.Unlock()
+		if !up || time.Now().After(end) {
+			return crash
+		}
+	}
+}
+
 func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 5 * time.Second}
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		running, tail, taken := m.srv != nil || m.testURL != "", m.tail, m.taken
+		running, tail, taken, crash := m.srv != nil || m.testURL != "", m.tail, m.taken, m.crash
 		m.mu.Unlock()
 		if !running {
 			msg := "sd-server stopped while loading the model"
@@ -379,6 +411,9 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 			}
 			if taken {
 				return fmt.Errorf("%w (%s)", errPortTaken, msg)
+			}
+			if crash != "" {
+				return fmt.Errorf("%w while loading the model (%s): %s", errSDCrashed, crash, lastLines(tail.String(), 4))
 			}
 			return errors.New(msg)
 		}
@@ -551,6 +586,8 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		code := "load_failed"
 		if errors.Is(err, errVLLMHolds) {
 			code = "busy"
+		} else if errors.Is(err, errSDCrashed) {
+			code = sdCrashCode
 		}
 		res.Status, res.Error = "failed", errf(code, true, "%v", err)
 		return
@@ -561,6 +598,11 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		res.Status = ctxStatus(ctx)
 		return
 	case e != nil:
+		if e.Retryable {
+			if crash := n.sd.crashed(); crash != "" {
+				e = errf(sdCrashCode, true, "%v while making the picture (%s)", errSDCrashed, crash)
+			}
+		}
 		res.Status, res.Error = "failed", e
 		return
 	}

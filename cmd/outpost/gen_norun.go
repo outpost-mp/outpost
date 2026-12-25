@@ -17,6 +17,7 @@ import (
 type sdNoRun struct {
 	build, run, agent string // the build tried, and the node's RunID and Outpost version then
 	until             time.Time
+	gen               string // the request whose picture made it crash (noteSDCrash)
 }
 
 // sdNoRunFor is how long a finding counts at most: a library can be installed without a restart. A program that was
@@ -67,6 +68,65 @@ func (c *Controller) sdNoRunLocked(id, variant string, h *Hello) bool {
 	}
 	rt := c.runtimes["sd-"+variant]
 	return rt != nil && rt.Build == k.build && h.RunID == k.run && h.AgentVersion == k.agent && time.Now().Before(k.until)
+}
+
+// sdCrashCode is the node's code for a picture that ended because its sd-server crashed (sdCrash).
+const sdCrashCode = "crashed"
+
+func sdCrashKey(node, model string) string { return node + "|model:" + model }
+
+// noteSDCrash is told that sd-server crashed on a node while it made a picture of rec, and says whether the node gets no
+// more pictures of that model for now, as if the program did not start there. One crash is enough, unless the node
+// has made pictures of that model: then it may be an accident or the fault of this request, so it takes a second one
+// with another request and no good picture in between, and counts for blockedFor only.
+func (c *Controller) noteSDCrash(id string, rec *GenRec) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[id]
+	if n == nil || n.Hello == nil {
+		return false
+	}
+	c.gens.mu.Lock()
+	defer c.gens.mu.Unlock()
+	key, h := sdCrashKey(id, rec.Model), n.Hello
+	is := sdNoRun{build: sdBuild(h), run: h.RunID, agent: h.AgentVersion, gen: rec.ID}
+	was, again := c.gens.noRun[key]
+	again = again && was.build == is.build && was.run == is.run && was.agent == is.agent && was.gen != is.gen
+	switch {
+	case !c.gens.madeOnLocked(id, rec.Model):
+		is.until = time.Now().Add(sdNoRunFor)
+	case again:
+		is.until = time.Now().Add(blockedFor)
+	}
+	if c.gens.noRun == nil {
+		c.gens.noRun = map[string]sdNoRun{}
+	}
+	c.gens.noRun[key] = is
+	return !is.until.IsZero()
+}
+
+// madeOnLocked says whether one of the kept pictures of a model was made on that node. gens.mu must be held.
+func (g *genStore) madeOnLocked(node, model string) bool {
+	for _, rec := range g.recs {
+		if rec.Model == model && slices.ContainsFunc(rec.Items, func(it *GenItem) bool { return it.Status == "done" && it.Node == node }) {
+			return true
+		}
+	}
+	return false
+}
+
+func sdBuild(h *Hello) string {
+	if h.SDRuntime == nil {
+		return ""
+	}
+	return h.SDRuntime.Build
+}
+
+// sdCrashesLocked says whether sd-server is known to crash on a node with a model. The same things as in sdNoRunLocked
+// end it. gens.mu must be held.
+func (c *Controller) sdCrashesLocked(id, model string, h *Hello) bool {
+	k, ok := c.gens.noRun[sdCrashKey(id, model)]
+	return ok && sdBuild(h) == k.build && h.RunID == k.run && h.AgentVersion == k.agent && time.Now().Before(k.until)
 }
 
 // genBackSoon is how long a node that is gone still counts as one that may make a picture: a restart or an update.

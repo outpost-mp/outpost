@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math/rand"
 	"net/http"
 	"os"
@@ -132,7 +133,8 @@ type genStore struct {
 	turns    map[string]int64 // person -> when they last had a turn (dispatchGens)
 	busy     map[string]bool  // nodes running a picture now
 	prep     map[string]*sync.Mutex
-	noRun    map[string]sdNoRun // node|variant -> stable-diffusion.cpp does not start there (gen_norun.go)
+	noRun    map[string]sdNoRun   // node|variant -> stable-diffusion.cpp does not start there; node|model:id -> it crashed there (gen_norun.go)
+	waits    map[string]time.Time // busy node -> since when pictures wait for it (gen_wait.go)
 	kick     chan struct{}
 	saveMu   sync.Mutex     // one meta.json write at a time, so the newest state is always the one left on disk
 	making   sync.WaitGroup // pictures being made; one still writes its record after its status says done
@@ -496,7 +498,8 @@ type GenNode struct {
 	CanRun   bool   `json:"can_run"`
 	Why      string `json:"why,omitempty"` // when it cannot run now
 	VRAM     int64  `json:"vram"`
-	noRun    bool   // stable-diffusion.cpp is known not to start there (gen_norun.go)
+	noRun    bool   // stable-diffusion.cpp is known not to start there, or crashes with this model (gen_norun.go)
+	brief    bool   // busy with something that ends soon: not a game, and not memory lent to a pool (gen_wait.go)
 }
 
 // genNodesFramesLocked evaluates every node for a model at a size, for a clip of
@@ -537,14 +540,18 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 		}
 		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
 		hb := c.peekLiveLocked(id).hb
-		gn.noRun = c.sdNoRunLocked(id, variant, hello)
+		crashes := c.sdCrashesLocked(id, d.ID, hello)
+		gn.noRun = crashes || c.sdNoRunLocked(id, variant, hello)
 		gn.Paused = hb != nil && hb.Paused
 		gn.Busy = c.gens.busy[id] || (hb != nil && (hb.InferenceBusy != 0 || hb.GPUGame)) || c.pipelines[id] != nil || lenders[id] != ""
+		gn.brief = gn.Busy && lenders[id] == "" && (hb == nil || !hb.GPUGame)
 		switch {
 		case !gn.Online:
 			gn.Why = "offline"
 		case gn.Fit == fitNo:
 			gn.Why = "the model does not fit in this node's memory at this size"
+		case crashes:
+			gn.Why = "stable-diffusion.cpp crashed on this machine with this model"
 		case gn.noRun:
 			gn.Why = "stable-diffusion.cpp does not run on this machine"
 		case !hasFeature(hello.Features, "node.gen"):
@@ -648,10 +655,14 @@ func (c *Controller) dispatchGens() (waiting bool) {
 		def  *ImageModelDef
 	}
 	var start []todo
+	held := map[string]bool{} // the busy nodes that pictures wait for
 	c.gens.mu.Lock()
 	pause := c.gens.settings.PauseForTasks
 	c.gens.mu.Unlock()
 	if pause && c.anyTaskWorking() {
+		c.gens.mu.Lock()
+		clear(c.gens.waits) // the pictures wait for the tasks now, not for a node
+		c.gens.mu.Unlock()
 		return true // picture work waits for the coding tasks (gen_priority.go)
 	}
 	c.mu.Lock()
@@ -675,7 +686,8 @@ func (c *Controller) dispatchGens() (waiting bool) {
 			if i < 0 || def == nil {
 				continue
 			}
-			if n := pickGenNode(c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames)); n != nil {
+			nodes := c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames)
+			if n := pickGenNode(nodes); !c.gens.waitLocked(nodes, n, held, time.Now()) && n != nil {
 				next = &todo{rec, rec.Items[i], *n, def}
 			}
 		}
@@ -689,10 +701,12 @@ func (c *Controller) dispatchGens() (waiting bool) {
 		c.gens.turns[ownerID(next.rec.Owner)] = c.gens.turn
 		it, n := next.it, next.node
 		c.gens.busy[n.ID] = true
+		delete(c.gens.waits, n.ID) // the next picture's wait for it begins now
 		it.Status, it.Node, it.NodeName, it.Started = "preparing", n.ID, n.Name, time.Now()
 		it.active, it.again, it.jobID = true, false, ""
 		start = append(start, *next)
 	}
+	maps.DeleteFunc(c.gens.waits, func(id string, _ time.Time) bool { return !held[id] })
 	hopeless := c.failHopelessLocked()
 	for _, rec := range c.gens.recs {
 		waiting = waiting || slices.ContainsFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
@@ -808,6 +822,9 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		retry := false
 		if res.Error != nil {
 			e, retry = res.Error, res.Error.Retryable
+			if res.Error.Code == sdCrashCode && c.noteSDCrash(gn.ID, rec) {
+				e, retry = sdNotHere{e}, c.drawsElsewhere(rec, def, gn.ID)
+			}
 		}
 		if res.Status == "cancelled" {
 			c.gens.mu.Lock()
@@ -850,6 +867,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	}
 	delete(c.gens.busy, gn.ID)
 	it.active = false
+	delete(c.gens.noRun, sdCrashKey(gn.ID, def.ID))
 	it.Status, it.Seconds, it.Bytes, it.Step, it.cancel, it.Ext = "done", out.Seconds, arts[0].Bytes, it.Steps, nil, ext
 	if out.ComputeBytes > 0 && rec.Kind == genImage {
 		if c.gens.settings.Observed == nil {

@@ -40,6 +40,11 @@ new starts rendering while any task is planning, writing, testing or fixing; ren
 never interrupted. (The *Allow the image API* tick on the same card was not being saved before; it is now.)
 The page was checked in a headless browser against stand-in data only.
 
+**Which node makes a picture.** A free node that has the model, with a graphics card first. While that node is busy, the
+picture waits for it, for up to 5 minutes, before it goes to a node that has to download the model or use its processor.
+It does not wait while a game runs there. A node on which the picture program does not start or crashes is left out
+([troubleshooting](troubleshooting.md)).
+
 ## The OpenAI-style image API
 
 Off by default. Turn it on under **Settings → Images** ("Allow the image API"), and make an API
