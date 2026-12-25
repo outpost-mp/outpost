@@ -1,8 +1,8 @@
 ---
 title: One owner type for every server program a node starts
-status: In progress (the small model servers, the picture server and the lending server use it; vLLM and the chat model follow); untested on the real cluster, real Windows and real Macs
+status: In progress (every server program but the chat model uses it; that one follows); untested on the real cluster, real Windows and real Macs
 size: M
-manual: Nothing to see in the web UI; no behaviour changes. On a node, embeddings, speech, reranking and decisions still start on the first request, stop after five minutes without one, and start again after their server was killed by hand; a picture can be made, and a pool of two nodes loads and answers; an update or restart of the node leaves none of its server programs running
+manual: Nothing to see in the web UI; no behaviour changes. On a node, embeddings, speech, reranking and decisions still start on the first request, stop after five minutes without one, and start again after their server was killed by hand; a picture can be made, and a pool of two nodes loads and answers; a vLLM model loads, unloads and is replaced by another one; an update or restart of the node leaves none of its server programs running
 ---
 Stage B of the node's design review of 2026-12-24 (`docs/roadmap/node-design-guards.md`). A node keeps five kinds
 of server program running, and the rules for doing that right were written out in each of their managers: wait for a
