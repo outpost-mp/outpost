@@ -53,7 +53,7 @@ var controllerFieldGuard = map[string]string{
 
 	// Set before the controller serves anyone.
 	"dataDir": gStart, "listen": gStart, "catShapesKick": gStart, "resumeWake": gStart, "safeMode": gStart,
-	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gMu,
+	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gMu, "began": gMu,
 	// Tests only.
 	"nodeGone": gStart, "inferStub": gStart, "loadStub": gStart, "execStub": gStart, "restartHook": gStart,
 	"admitHook": gStart, "pipelineStub": gStart,
