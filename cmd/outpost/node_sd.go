@@ -134,12 +134,11 @@ func checkSDRuns(server string) string {
 // ---------- the server process ----------
 
 // sdMgr supervises one sd-server. It starts for a job, stays for the next one
-// and stops after sdIdleAfter (the Wait is called once, in watch, as everywhere).
+// and stops after sdIdleAfter.
 type sdMgr struct {
 	n        *Node
 	mu       sync.Mutex
-	cmd      *exec.Cmd
-	exited   chan struct{}
+	srv      *child // the running server; nil when there is none
 	port     int
 	loaded   string // which model and options the running server has loaded
 	tail     *tailBuf
@@ -170,7 +169,7 @@ func (m *sdMgr) modelDir() string {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cmd == nil || m.loaded == "" {
+	if m.srv == nil || m.loaded == "" {
 		return ""
 	}
 	var k struct{ D string }
@@ -181,11 +180,11 @@ func (m *sdMgr) modelDir() string {
 func (m *sdMgr) running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cmd != nil || m.testURL != ""
+	return m.srv != nil || m.testURL != ""
 }
 
 // newSDCmd builds the sd-server command: its own process group, so stop() can kill
-// the whole group. setProcGroup also sets a Cancel function on Unix, which Go only
+// the whole group (sdStop). setProcGroup also sets a Cancel function on Unix, which Go only
 // accepts on a command made with CommandContext; this one is stopped by stop() instead
 // (killProcGroup), so Cancel is cleared. Without that, Start fails with "command with a
 // non-nil Cancel was not created with CommandContext".
@@ -193,31 +192,24 @@ func newSDCmd(server string, args []string) *exec.Cmd {
 	cmd := exec.Command(server, args...)
 	cmd.Dir = filepath.Dir(server)
 	cmd.Env = llamaEnv(filepath.Dir(server))
-	cmd.WaitDelay = 5 * time.Second
 	setProcGroup(cmd)
 	cmd.Cancel = nil
 	return cmd
 }
 
+// sdStop is how sd-server is stopped: killed at once, with its group. There is nothing it could save.
+var sdStop = childStop{group: true, giveUp: 10 * time.Second}
+
 func (m *sdMgr) stop() {
 	m.mu.Lock()
-	cmd, exited := m.cmd, m.exited
-	m.cmd, m.exited, m.loaded, m.key, m.taken = nil, nil, "", "", false // stopped on purpose: not started again
+	srv := m.srv
+	m.srv, m.loaded, m.key, m.taken = nil, "", "", false // stopped on purpose: not started again
 	m.gen++
 	m.mu.Unlock()
-	if cmd == nil {
+	if srv == nil {
 		return
 	}
-	killProcGroup(cmd)
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-	if exited != nil {
-		select {
-		case <-exited:
-		case <-time.After(10 * time.Second):
-		}
-	}
+	srv.stop()
 	m.n.resendHello()
 }
 
@@ -280,7 +272,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		m.mu.Unlock()
 		return nil
 	}
-	same := m.cmd != nil && m.loaded == loadedKey
+	same := m.srv != nil && m.loaded == loadedKey
 	m.mu.Unlock()
 	if same {
 		return m.waitReady(ctx, 30*time.Second)
@@ -314,34 +306,31 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	m.n.lockEngineNet(cmd)
-	if err := cmd.Start(); err != nil {
+	srv, err := m.n.startChild(cmd, sdStop)
+	if err != nil {
 		return err
 	}
-	exited := make(chan struct{})
 	log.Printf("sd-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	m.mu.Lock()
-	leaving := m.n.leavingErr() // stopServers began while it started: its stop of this manager may have passed
+	leaving := srv.keep()
 	if leaving == nil {
-		m.cmd, m.exited, m.port, m.loaded, m.tail, m.key = cmd, exited, port, loadedKey, tail, key
+		m.srv, m.port, m.loaded, m.tail, m.key = srv, port, loadedKey, tail, key
 	}
 	m.gen++
 	gen := m.gen
 	m.mu.Unlock()
 	if leaving != nil {
-		killProcGroup(cmd)
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		srv.kill()
 		return leaving
 	}
 	go func() {
-		err := cmd.Wait()
-		close(exited)
+		<-srv.exited
 		// It loads the model first and opens the port after that. Not every build says that it could not, so look too.
 		taken := strings.Contains(tail.String(), portTakenSD) || !portFree("127.0.0.1", port)
 		m.mu.Lock()
 		if m.gen == gen {
-			m.cmd, m.exited, m.loaded, m.key, m.taken = nil, nil, "", "", taken
-			log.Printf("sd-server exited (%v): %s", err, lastLines(tail.String(), 4))
+			m.srv, m.loaded, m.key, m.taken = nil, "", "", taken
+			log.Printf("sd-server exited (%v): %s", srv.err, lastLines(tail.String(), 4))
 		}
 		m.mu.Unlock()
 		m.n.resendHello()
@@ -365,7 +354,7 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
-		running, tail, taken := m.cmd != nil || m.testURL != "", m.tail, m.taken
+		running, tail, taken := m.srv != nil || m.testURL != "", m.tail, m.taken
 		m.mu.Unlock()
 		if !running {
 			msg := "sd-server stopped while loading the model"
@@ -405,7 +394,7 @@ func (m *sdMgr) idleLoop(ctx context.Context) {
 			return
 		case now := <-t.C:
 			m.mu.Lock()
-			idle := m.cmd != nil && m.busy == 0 && now.Sub(m.lastUsed) >= sdIdleAfter
+			idle := m.srv != nil && m.busy == 0 && now.Sub(m.lastUsed) >= sdIdleAfter
 			m.mu.Unlock()
 			if idle {
 				log.Printf("sd-server was idle for %s; stopping it to free memory", sdIdleAfter)

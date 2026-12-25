@@ -99,7 +99,7 @@ func TestPlainLendingRefused(t *testing.T) {
 	n.rpc = newRPCMgr(n)
 	n.rpc.start(RPCStart{Host: "192.0.2.5", Port: 50052, Allow: []string{"192.0.2.9"}, Threads: 1})
 	n.rpc.mu.Lock()
-	lending := n.rpc.cmd != nil || n.rpc.endpoint != "" || n.rpc.target != ""
+	lending := n.rpc.srv != nil || n.rpc.endpoint != "" || n.rpc.target != ""
 	n.rpc.mu.Unlock()
 	if lending {
 		t.Fatal("a plain lending request started lending")

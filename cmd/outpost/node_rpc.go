@@ -38,9 +38,8 @@ type rpcConfig struct {
 type rpcMgr struct {
 	n        *Node
 	mu       sync.Mutex
-	cmd      *exec.Cmd
-	exited   chan struct{} // closed once cmd.Wait returns
-	target   string        // the RPC server's loopback address
+	srv      *child // the running RPC server; nil when there is none
+	target   string // the RPC server's loopback address
 	endpoint string
 	token    string // the TLS pool's stream token, while lending that way
 	gen      int
@@ -85,7 +84,7 @@ func (n *Node) rpcConfigPath() string { return filepath.Join(n.llamaDir(), "rpc.
 func (r *rpcMgr) current() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cmd == nil {
+	if r.srv == nil {
 		return ""
 	}
 	return r.endpoint
@@ -186,17 +185,11 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 	cmd.Env = append(llamaEnv(filepath.Dir(bin)), "LLAMA_CACHE="+r.n.rpcCacheDir())
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second
 	r.n.lockEngineNet(cmd) // it only listens, on 127.0.0.1 behind the peer server
-	if err := cmd.Start(); err != nil {
+	srv, err := r.n.startChild(cmd, rpcStop)
+	if err != nil {
 		return err
 	}
-	// The only Wait for this process (exec.Cmd.Wait may be called once): everything below, and
-	// stop(), waits on exited instead.
-	exited := make(chan struct{})
-	var waitErr error
-	go func() { waitErr = cmd.Wait(); close(exited) }()
-	kill := func() { _ = cmd.Process.Kill(); <-exited }
 	// Wait until it accepts connections.
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(local))
 	ok, gone := false, false
@@ -207,7 +200,7 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 			break
 		}
 		select {
-		case <-exited:
+		case <-srv.exited:
 			gone = true
 		case <-time.After(200 * time.Millisecond):
 		}
@@ -218,18 +211,18 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 		// must still be running rpcSettle after the port answered. (A server that needs longer than
 		// that to reach its port is not caught here; the watcher below then drops the target.)
 		select {
-		case <-exited:
+		case <-srv.exited:
 			gone = true
 		case <-time.After(rpcSettle):
 		}
 	}
 	if !ok || gone {
-		kill()
+		srv.kill()
 		if gone && strings.Contains(tail.String(), portTakenRPC) {
 			return fmt.Errorf("%w chosen for the RPC server (%s)", errPortTaken, lastLines(tail.String(), 3))
 		}
 		if gone {
-			return fmt.Errorf("RPC server stopped while starting (%v): %s", waitErr, lastLines(tail.String(), 3))
+			return fmt.Errorf("RPC server stopped while starting (%v): %s", srv.err, lastLines(tail.String(), 3))
 		}
 		return fmt.Errorf("RPC server did not start: %s", lastLines(tail.String(), 3))
 	}
@@ -241,28 +234,28 @@ func (r *rpcMgr) launchOnce(bin string, cfg rpcConfig, restarts, wantGen int) er
 	r.mu.Lock()
 	if r.gen != wantGen {
 		r.mu.Unlock()
-		kill()
+		srv.kill()
 		return errRPCSuperseded
 	}
-	if err := r.n.leavingErr(); err != nil { // also for a server that is started again after it ended by itself
+	if err := srv.keep(); err != nil {
 		r.mu.Unlock()
-		kill()
+		srv.kill()
 		return err
 	}
 	r.target = addr
-	r.cmd, r.exited, r.endpoint = cmd, exited, endpoint
+	r.srv, r.endpoint = srv, endpoint
 	r.gen++
 	gen := r.gen
 	r.mu.Unlock()
 	up := time.Now()
 	log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
 	go func() {
-		<-exited
-		err := waitErr
+		<-srv.exited
+		err := srv.err
 		r.mu.Lock()
 		mine := r.gen == gen
 		if mine {
-			r.cmd, r.exited = nil, nil
+			r.srv = nil
 			r.target = "" // nothing of ours listens there now: pool streams are refused until the restart
 		}
 		r.mu.Unlock()
@@ -297,11 +290,14 @@ func (r *rpcMgr) stop(forget bool) {
 	r.stopInner(forget)
 }
 
+// rpcStop is how the RPC server is stopped.
+var rpcStop = childStop{ask: 5 * time.Second}
+
 // stopInner is stop for callers that already hold opMu.
 func (r *rpcMgr) stopInner(forget bool) {
 	r.mu.Lock()
-	cmd, exited, tok := r.cmd, r.exited, r.token
-	r.cmd, r.exited, r.endpoint, r.target, r.token = nil, nil, "", "", ""
+	srv, tok := r.srv, r.token
+	r.srv, r.endpoint, r.target, r.token = nil, "", "", ""
 	if r.tokStop != nil {
 		close(r.tokStop)
 		r.tokStop = nil
@@ -311,14 +307,8 @@ func (r *rpcMgr) stopInner(forget bool) {
 	if tok != "" {
 		r.n.peerRevokeStream(tok)
 	}
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Signal(osInterrupt())
-		select {
-		case <-exited:
-		case <-time.After(5 * time.Second):
-			_ = cmd.Process.Kill()
-			<-exited
-		}
+	if srv != nil {
+		srv.stop()
 		log.Printf("stopped lending memory")
 	}
 	if forget {
