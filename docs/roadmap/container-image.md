@@ -22,7 +22,7 @@ One image, `ghcr.io/outpost-mp/outpost`, for the controller and for a node (beta
 
 ## The sandbox in a container
 
-Docker's defaults leave Landlock, but no user namespaces: no network of its own for a command, and *strict* closes TCP only. `container/seccomp.json` is Docker's profile plus eight system calls, and gives both. `CAP_SYS_ADMIN` alone does not. Programs as connectors need a cgroup of a systemd service and stay off.
+Docker's defaults leave Landlock, but no user namespaces: no network of its own for a command, and *strict* closes TCP only. `container/seccomp.json` is Docker's profile plus eight system calls, and gives both. `CAP_SYS_ADMIN` alone does not. Under Docker's AppArmor profile (GitHub's Ubuntu 24.04 machines, amd64 and arm64) `mount` is refused, so only the network is closed off, not local sockets; with `apparmor=unconfined` that is no better there. Programs as connectors need a cgroup of a systemd service and stay off.
 
 ## Publishing
 

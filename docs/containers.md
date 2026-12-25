@@ -47,7 +47,7 @@ If the Nodes page says that a card was found without a driver, the container doe
 A node runs commands only after you allow it on the Nodes page, as always. Three things are different in a container:
 
 - **The sandbox needs one more option** to give a command its own network and its own view of the files. Docker blocks the system calls for that. Download [`seccomp.json`](https://github.com/outpost-mp/outpost/blob/main/container/seccomp.json) and add `--security-opt seccomp=seccomp.json`. It is Docker's own list with eight more calls. Without it commands are still confined to their folders, and in *strict* with the network off they still cannot open TCP connections, but UDP and local sockets are not closed.
-- On Ubuntu and Debian, Docker also puts containers under AppArmor, which can refuse the same things. A node's details list what its sandbox really enforces: look for `netns` and `sockets`.
+- **On Ubuntu and Debian** Docker also puts containers under AppArmor. There, with the option above, a command gets a network of its own, but still sees the local sockets inside the container. Switching AppArmor off for the container did not help on Ubuntu 24.04. A node's details list what its sandbox really enforces: `netns` is the network, `sockets` the rest.
 - **What you install by hand is gone** with the next image. Tools that Outpost installs itself (Go, Node.js, `uv`) go to the volume and stay.
 
 [Connectors that are programs](chat-and-api.md#programs-as-connectors) do not run on a node in a container. Do not use `--privileged` or mount `/var/run/docker.sock` to get there: a command that breaks out of the sandbox would then own the machine.
