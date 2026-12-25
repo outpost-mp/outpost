@@ -1314,7 +1314,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			// Ours refuses a request without its key. A program that does not has the port that ours was to have:
 			// its "ready" is not the model's, and ours is about to end and be started with another port (watch).
 			// When ours does not end, it has the port after all (ownAfter).
-			if ok && own.ours(client, fmt.Sprintf("http://127.0.0.1:%d", port), "llama-server") {
+			if ok && own.ours(client, fmt.Sprintf("http://127.0.0.1:%d", port), "llama-server", tail != nil && strings.Contains(tail.String(), portTaken)) {
 				l.at("ready:answered")
 				l.mu.Lock()
 				if l.epoch != epoch {

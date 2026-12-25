@@ -71,9 +71,13 @@ type ownCheck struct {
 
 // ours reports whether the server at base, which just said that it is ready, counts as the one this node started.
 // The caller looks at its own process between two calls: this only answers for a process that still runs.
-func (o *ownCheck) ours(client *http.Client, base, what string) bool {
+// lostPort: the process has written that it could not listen, so whatever answers is not it, however long it lingers.
+func (o *ownCheck) ours(client *http.Client, base, what string, lostPort bool) bool {
 	if refusesNoKey(client, base+"/props") {
 		return true
+	}
+	if lostPort {
+		return false
 	}
 	if o.since.IsZero() {
 		o.since = time.Now()

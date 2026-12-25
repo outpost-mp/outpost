@@ -216,7 +216,12 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			if ok && own.ours(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port), "the "+e.what()+" server") {
+			if ok && own.ours(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port), "the "+e.what()+" server", strings.Contains(tail.String(), portTaken)) {
+				select {
+				case <-exited: // it ended while it was asked: the next round reports that
+					continue
+				default:
+				}
 				return port, nil, false
 			}
 		}
