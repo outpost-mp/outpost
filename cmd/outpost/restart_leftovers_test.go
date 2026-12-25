@@ -142,3 +142,40 @@ func TestAWindowsRestartIsMarkedAsAReplacement(t *testing.T) {
 		}
 	}
 }
+
+// A rename cut off between writing the new file and removing the old one is finished by the next run, and Undo still
+// brings the old file back. A new path that somebody else's file is at stays refused, also when it was the same text.
+func TestARenameThatWasCutOffIsFinished(t *testing.T) {
+	at := time.Now()
+	plan := &Plan{Rename: []PlanRename{{From: "a.txt", To: "sub/b.txt"}}}
+	rig := func() (*Task, string) {
+		tk := &Task{ID: "t", Round: 1, dir: t.TempDir(), Approved: &at, Plan: plan}
+		t.Cleanup(tk.flush)
+		writeAt(t, filepath.Join(tk.repoDir(), "a.txt"), "text")
+		return tk, tk.repoDir()
+	}
+	tk, repo := rig()
+	if err := tk.writeFile("sub/b.txt", "text"); err != nil { // and here the controller ended
+		t.Fatal(err)
+	}
+	if err := (&Controller{}).applyFileOps(tk, plan); err != nil || there(filepath.Join(repo, "a.txt")) || textAt(filepath.Join(repo, "sub/b.txt")) != "text" {
+		t.Fatalf("%v, a.txt still there: %v", err, there(filepath.Join(repo, "a.txt")))
+	}
+	if _, err := tk.rewindTo(0); err != nil || textAt(filepath.Join(repo, "a.txt")) != "text" || there(filepath.Join(repo, "sub/b.txt")) {
+		t.Errorf("undone: %v, a.txt %q", err, textAt(filepath.Join(repo, "a.txt")))
+	}
+	for _, own := range []bool{false, true} { // a file that was there before the round; one this round added, changed since
+		tk, repo = rig()
+		text := "text"
+		if own {
+			if err := tk.writeFile("sub/b.txt", "text"); err != nil {
+				t.Fatal(err)
+			}
+			text = "changed"
+		}
+		writeAt(t, filepath.Join(repo, "sub/b.txt"), text)
+		if err := (&Controller{}).applyFileOps(tk, plan); err == nil || !strings.Contains(err.Error(), "already exists") || !there(filepath.Join(repo, "a.txt")) || textAt(filepath.Join(repo, "sub/b.txt")) != text {
+			t.Errorf("own %v: %v", own, err)
+		}
+	}
+}
