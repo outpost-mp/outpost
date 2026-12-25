@@ -72,7 +72,7 @@
     if (on && !saved) saved = secs.map((x) => x.classList.contains('hidden'));
     const counts = {}, best = {}; let n = 0;
     units.forEach((u) => {
-      u.ok = !on || words.every((w) => u.text.includes(w));
+      u.ok = !on || (words.every((w) => u.text.includes(w)) && !(document.body.classList.contains('is-user') && u.card.closest('[data-admin]'))); // a plain user does not see the admin's cards
       u.score = on ? words.reduce((a, w) => a + (u.name.includes(w) ? 100 : 0) + (u.lab.includes(w) ? 10 : 0) + (u.kw.includes(w) ? 8 : 0) + 1, 0) : 0;
     });
     const ranked = [...units].sort((a, b) => b.score - a.score || a.idx - b.idx);

@@ -27,8 +27,7 @@ async function wizOpen(s, again, adv) {
     where: s.keep_model_copies ? 'keep' : 'nodes', nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
     os: /Windows/i.test(navigator.userAgent) ? 'win' : 'unix', cmdId: '',
     local: !!s.local_node, opts: {}, optsBusy: {}, optsRetry: {}, pick: {},
-    upd: s.github_updates === false ? 'off' : s.github_auto_install ? 'install' : 'check',
-    own: s.own_net || 'chat', localOnly: !!s.local_only, tls: null, certOpen: false, pemFor: '',
+    ...wizPrivacy(s), tls: null, certOpen: false, pemFor: '',
   };
   $('wizard').classList.remove('hidden');
   document.body.classList.add('wiz-on');
@@ -39,6 +38,8 @@ async function wizOpen(s, again, adv) {
   wizShares(true);
   api('/api/tls').then((t) => { if (wiz) { wiz.tls = t; if (wiz.step === 5 && !wiz.adv) wizRender(); } }).catch(() => {});
 }
+// The Privacy step's three choices as they are saved.
+const wizPrivacy = (s) => ({ upd: s.github_updates === false ? 'off' : s.github_auto_install ? 'install' : 'check', own: s.own_net || 'chat', localOnly: !!s.local_only });
 async function wizClose() {
   if (!wiz) return;
   const again = wiz.again, step1 = wiz.step === 1 && !wiz.adv;
@@ -437,6 +438,12 @@ async function wizSave(step) {
     return true;
   } catch (e) { toast(e.message, 6000); return false; }
 }
+// A skipped step shows what is saved again, not what was picked and never sent (wizAdvReset does this for the second setup).
+function wizSkipBack() {
+  const s = wiz.s;
+  if (wiz.step === 1) { Object.assign(wiz, { name: s.instance_name || '', accent: s.instance_accent || '' }); applyBrand({ name: s.instance_name, accent: s.instance_accent }); }
+  if (wiz.step === 5) Object.assign(wiz, wizPrivacy(s));
+}
 async function wizGo(to) {
   if (!wiz) return;
   wiz.step = Math.max(wizFirst(), Math.min(wizSteps().length, to));
@@ -452,7 +459,7 @@ $('wizard').addEventListener('click', async (e) => {
   const act = t.dataset.wz;
   if (act === 'later') return wizClose();
   if (act === 'back') return wizGo(wiz.step - 1);
-  if (act === 'skip') { if (wiz.adv) wizAdvReset(); else if (wiz.step === 2) await wizNasDrop(); if (!wiz) return; if (wiz.step === 1 && !wiz.adv) applyBrand({ name: wiz.s.instance_name, accent: wiz.s.instance_accent }); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
+  if (act === 'skip') { if (wiz.adv) wizAdvReset(); else if (wiz.step === 2) await wizNasDrop(); if (!wiz) return; if (!wiz.adv) wizSkipBack(); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
   if (act === 'next') {
     t.disabled = true;
     const ok = await wizSave(wiz.step);
@@ -483,7 +490,7 @@ $('wizard').addEventListener('click', async (e) => {
     wizAdvStart(); wizRender(); $('wizard').scrollTop = 0;
     return;
   }
-  if (act === 'nas-make') { t.disabled = true; await wizNasMake(); return; }
+  if (act === 'nas-make') { t.disabled = true; await wizNasMake(); t.disabled = false; return; } // the same mistake twice draws nothing new
   if (act === 'nas-change') { await wizNasDrop(); if (!wiz) return; wiz.nas = { ...wiz.nas, id: '', cmd: '', added: false, wait: false, err: '', auto: true, dl: true, test: null, testing: false }; wizNasRender(); return; }
   if (act === 'nas-test') return wizNasTest();
   if (act === 'nas-copy' || act === 'nas-update-copy') { try { await copyText($(act === 'nas-copy' ? 'wz-nas-cmd' : 'wz-nas-update').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
@@ -537,6 +544,7 @@ $('wizard').addEventListener('change', async (e) => {
 });
 $('wizard').addEventListener('toggle', (e) => { if (wiz && e.target.id === 'wz-cert') wiz.certOpen = e.target.open; }, true);
 $('wizard').addEventListener('keydown', (e) => {
+  if (composing(e)) return; // Enter accepts a word of an input method
   if (e.key === 'Enter' && e.target.dataset.nas) { e.preventDefault(); const m = $('wizard').querySelector('[data-wz=nas-make]'); if (m) m.click(); return; }
   if (e.key === 'Enter' && e.target.id === 'wz-name') { e.preventDefault(); const n = $('wizard').querySelector('[data-wz=next]'); if (n) n.click(); }
 });

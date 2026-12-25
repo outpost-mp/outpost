@@ -155,7 +155,7 @@ function skRender() {
 
 // Unsaved edits (guard.js asks before leaving the page or opening another skill).
 function skDirty() { skKeepText(); return !!skState.edit && JSON.stringify(skState.edit) !== skState.orig; }
-function skDropEdit() { skState.edit = null; skState.newDraft = false; }
+function skDropEdit() { skState.edit = null; skState.newDraft = false; if (page === 'skills') skRender(); } // the link clicked may be the skill already open: nothing else takes the editor away
 async function skDropOK() { return !skDirty() || askConfirm('Drop your unsaved changes to this skill?', { ok: 'Drop them', danger: true }); }
 
 function skKeepText() { // the textarea's text back into the draft it was drawn from, before anything re-renders
@@ -168,7 +168,9 @@ function skToChat(text, sk) {
   location.hash = '#/chat';
   setTimeout(() => {
     if (sk) { const kind = sk.builtin && BUILTIN_SKILL_KIND[sk.name]; if (kind) skillSet(kind); else chatUserSkillSet(sk); }
-    const t = $('chat-text'); t.value = text; t.focus(); t.setSelectionRange(text.length, text.length);
+    const t = $('chat-text'); // a message being written there stays, below the text
+    if (!t.value.trim()) t.value = text; else if (text && !t.value.startsWith(text)) t.value = text + '\n\n' + t.value;
+    const at = text ? text.length : t.value.length; t.focus(); t.setSelectionRange(at, at);
     if (typeof autoGrow === 'function') autoGrow(t);
   }, 60);
 }
@@ -221,7 +223,13 @@ async function skUpload(file) {
     if (!r.ok) throw new Error(failText(r, b));
     toast(`Added ${b.skills.map((x) => x.name).join(', ')}${(b.warnings || []).length ? '. ' + b.warnings.join('; ') : ''}`, 6000);
     await skLoadList();
-    skGo(b.skills[0].id);
+    const id = b.skills[0].id;
+    if (id !== skState.sel) { skGo(id); return; }
+    // A new version of the skill that is open: the address stays the same, so it is read again here.
+    if (!(await skDropOK()) || id !== skState.sel) return;
+    const st = skState; st.edit = null; st.newDraft = false; st.ver = 0;
+    await skLoadDetail();
+    if (st === skState) skRender();
   } catch (e) { toast(e.message, 6000); }
 }
 
@@ -243,7 +251,13 @@ $('sk-root').addEventListener('click', (e) => {
   const v = e.target.closest('[data-sk-view]');
   if (v) { skState.view = v.dataset.skView; skRender(); }
 });
-$('sk-root').addEventListener('input', (e) => { if (e.target.id === 'sk-q') { skState.q = e.target.value; const pos = e.target.selectionStart; skRender(); const q = $('sk-q'); q.focus(); q.setSelectionRange(pos, pos); } });
+function skSearch(e) {
+  if (e.target.id !== 'sk-q') return;
+  skState.q = e.target.value;
+  if (e.isComposing) return; // a new box would end the input method's word; drawn when the word is done
+  const pos = e.target.selectionStart; skRender(); const q = $('sk-q'); q.focus(); q.setSelectionRange(pos, pos);
+}
+['input', 'compositionend'].forEach((t) => $('sk-root').addEventListener(t, skSearch));
 $('sk-root').addEventListener('change', async (e) => {
   if (e.target.id === 'sk-ver') { skState.ver = Number(e.target.value); await skLoadDetail(); skRender(); }
   if (e.target.id === 'sk-file') { const f = e.target.files[0]; e.target.value = ''; skUpload(f); }

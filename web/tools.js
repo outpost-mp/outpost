@@ -318,7 +318,7 @@ async function saveStorage(run) {
   catch (e) { toast(e.message); }
 }
 $('st-save').onclick = () => saveStorage(false);
-$('st-run').onclick = () => saveStorage(true);
+$('st-run').onclick = async () => { if (await saveStorage(true)) SaveBar.saved($('st-run')); }; // it saves the form too
 
 // Chats by size: what each chat takes, with clearing of the files its code made, or deleting it.
 async function loadStorageChats() {

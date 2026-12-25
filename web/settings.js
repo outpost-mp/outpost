@@ -81,16 +81,17 @@ let settingsSeq = 0; // the newest read wins, and a save makes a read already on
 async function loadSettings() {
   const seq = ++settingsSeq;
   let got; try { got = await api('/api/settings'); } catch (e) { return; }
+  if (!state) state = await api('/api/state').catch(() => null); // before the fields are filled: from there on nothing waits
   if (!got || seq !== settingsSeq) return; // no answer: Safari cancels a read when the page is left
   if (autosaves.size) { revWaits = true; return; } // a switch was just ticked and is not sent yet: read again after it is
   settings = got;
-  const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
   if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
     return;
   }
+  const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   $('set-key-state').innerHTML = settings.has_anthropic_key ? `<span class="st-done">· saved (${esc(settings.anthropic_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-or-key-state').innerHTML = settings.has_openrouter_key ? `<span class="st-done">· saved (${esc(settings.openrouter_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-searxng-state').innerHTML = settings.searxng_url ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
@@ -136,7 +137,6 @@ async function loadSettings() {
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
   $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatskills').checked = settings.chat_skills !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
-  if (!state) state = await api('/api/state').catch(() => null);
   if (state) $('set-planner').innerHTML = plannerOptions(shownPlanner(settings.default_planner));
   renderAutoOrder(settings.auto_order || ['local', 'claude', 'openrouter']);
   loadNotifySettings();
@@ -149,8 +149,9 @@ async function loadSettings() {
   loadCalls();
   SaveBar.putBack(unsaved);
   claudeModelNote(); // for the model now in the box, saved or not
+  brandPaint();
   markDefaults();
-  if (!unsaved.length) Guard.settingsReset();
+  if (!unsaved.length && !ownTyped()) Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
 const AUTO_NAMES = { local: 'A ready node (local model)', claude: 'Claude', openrouter: 'OpenRouter' };
@@ -218,7 +219,10 @@ $('nf-save').onclick = async () => {
   return keySaved('nf-ntfy-token', saveSettings({ notify: notifyBody() }, 'Notification settings saved'));
 };
 $('nf-test').onclick = async () => {
-  try { await post('/api/settings', { notify: notifyBody() }); $('nf-ntfy-token').value = ''; await post('/api/notifications/test'); toast('Test sent'); loadSettings(); } catch (e) { toast(e.message); }
+  try {
+    await post('/api/settings', { notify: notifyBody() }); $('nf-ntfy-token').value = ''; SaveBar.saved($('nf-test')); // saved, also when the test then fails
+    try { await post('/api/notifications/test'); toast('Test sent'); } finally { loadSettings(); }
+  } catch (e) { toast(e.message); }
 };
 // Desktop notifications: the controller keeps recent events; each tab asks for the ones after its last position.
 // The pushed state carries the newest id (notify_last), so a tab on the stream asks only when it moves.
@@ -238,6 +242,18 @@ async function pollNotifications() {
     }
   } catch (e) {}
 }
+// Boxes with their own Save button beside them, which the save bar does not follow: the saved value goes in only while
+// the box still shows what was put there last, so a redraw does not wipe what is being typed.
+const ownShown = new Map(); // box -> the saved value it was given
+const ownVal = (el) => (el.type === 'checkbox' ? el.checked : el.value);
+function ownFill(id, v) {
+  const el = $(id);
+  if (ownShown.has(el) && ownVal(el) !== ownShown.get(el)) return;
+  if (el.type === 'checkbox') el.checked = v; else if (el.value !== v) el.value = v;
+  ownShown.set(el, ownVal(el));
+}
+const ownSaved = (...ids) => ids.forEach((id) => ownShown.delete($(id))); // saved: the controller's spelling may go in
+const ownTyped = () => [...ownShown].some(([el, v]) => ownVal(el) !== v);
 async function loadSecurity() {
   try {
     if (!me.name) await loadMe(); // opened at Settings: who is signed in is not known yet
@@ -255,7 +271,7 @@ async function loadSecurity() {
     if ((tl.needs_repin || []).length) info += `<br><b>Waiting for the new certificate: ${tl.needs_repin.map(esc).join(', ')}.</b> They take it over by themselves when they next connect. Only a node on a version from before that handoff, still offline, needs <code>outpost repin --fingerprint ${esc(tl.fingerprint)}</code> run on it by hand.`;
     setHTML('tls-info', info);
     if (settings) {
-      $('bk-on').checked = !!settings.backup_enabled; $('bk-dir').value = settings.backup_dir || '';
+      ownFill('bk-on', !!settings.backup_enabled); ownFill('bk-dir', settings.backup_dir || '');
       $('bk-pass-state').textContent = settings.has_backup_pass ? '· saved' : '· not set';
       const lb = settings.last_backup, el = $('bk-last');
       el.classList.toggle('hidden', !lb);
@@ -302,7 +318,7 @@ $('bk-download').onclick = async () => {
   } catch (e) { toast(e.message); } finally { $('bk-download').disabled = false; }
 };
 $('bk-sched-save').onclick = async () => {
-  try { settings = await post('/api/backup/schedule', { enabled: $('bk-on').checked, dir: $('bk-dir').value, passphrase: $('bk-sched-pass').value }); $('bk-sched-pass').value = ''; toast('Schedule saved'); loadSecurity(); } catch (e) { toast(e.message); }
+  try { settings = await post('/api/backup/schedule', { enabled: $('bk-on').checked, dir: $('bk-dir').value, passphrase: $('bk-sched-pass').value }); $('bk-sched-pass').value = ''; ownSaved('bk-on', 'bk-dir'); Guard.settingsSaved(); toast('Schedule saved'); loadSecurity(); } catch (e) { toast(e.message); }
 };
 const autosaves = new Set(); // cards with a switch ticked but not sent yet: the form must not be drawn again before that (see revLoad in tabs.js)
 let quietSave = false; // an autosave must not redraw the form under the user's hands
@@ -327,14 +343,17 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time here or under Usage.' });
-  const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
+  const about = 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time here or under Usage.';
+  let v = '25', cap = NaN;
+  for (let again = ''; !(Number.isFinite(cap) && cap >= 0); again = 'That is not an amount. Type only the number, for example 25 or 12.50. ') { // never "no cap" from an amount that cannot be read
+    v = await askText('Set a monthly cap for cloud models?', v, { ok: 'Set cap', no: 'No cap', body: again + about });
+    cap = v === null ? 0 : Number(v.trim().replace(/^\$/, ''));
+  }
   try {
-    const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
     $('set-mcap').value = cap || '';
-    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time here or under Usage.');
+    toast(cap ? `Monthly cap set to $${cap}` : 'No monthly cap. Set one any time here or under Usage.');
     refresh();
   } catch (e) { toast(e.message); }
 }
@@ -443,11 +462,13 @@ $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-poo
 $('set-claude-save').onclick = async () => {
   const raw = $('set-mcap').value.trim(), cap = raw === '' ? 0 : Number(raw);
   if ($('set-mcap').validity.badInput || !Number.isFinite(cap) || cap < 0) return toast('The monthly cap is a number of dollars, for example 25. Leave it empty for no cap');
+  const each = $('set-cap').valueAsNumber; // the controller takes no other amount (planningLocked)
+  if (!(each > 0 && each <= 1000)) return toast('The cap per task is a number of dollars, more than 0 and at most 1000, for example 2');
   if (cap !== (settings.monthly_cap_usd || 0)) {
     try { await post('/api/spending/cap', { cap_usd: cap }); } catch (e) { toast(e.message); return; }
     settings.monthly_cap_usd = cap;
   }
-  return saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and caps saved');
+  return saveSettings({ claude_model: $('set-model').value, default_cap_usd: each }, 'Claude model and caps saved');
 };
 
 // The key test (claude_settings.go): the typed key, or the saved one when the box is empty. Saving a key tests it too.
@@ -518,7 +539,7 @@ $('cfg-file').onchange = async () => {
     if (!await askConfirm('Replace the settings, saved tasks and node labels in this file on this controller? Keys and passwords stay as they are.')) return;
     const r = await post('/api/config/import', body);
     toast(`Imported ${r.settings} settings, ${r.templates} saved tasks, ${r.labels} node labels`);
-    SaveBar.reset(); Guard.settingsReset(); loadSettings(); refresh(); // the form must not save the old values back
+    SaveBar.reset(); ownShown.clear(); Guard.settingsReset(); loadSettings(); refresh(); // the form must not save the old values back
   } catch (e) { toast(e.message); }
 };
 
@@ -527,7 +548,7 @@ $('set-health-save').onclick = () => {
   if (!(a >= 1) || !(r > a)) return toast('Red must be more points than amber, and amber at least 1');
   return saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
 };
-$('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15');
+$('set-health-default').onclick = async () => { if (await saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15')) SaveBar.saved($('set-health-default')); };
 
 async function loadScorecard() {
   const r = await api('/api/scorecard').catch(() => null);
@@ -559,8 +580,7 @@ function connectRender() {
   };
   document.querySelectorAll('#ct-tabs [data-ct]').forEach((b) => { b.classList.toggle('on', b.dataset.ct === connectTab); b.setAttribute('aria-selected', String(b.dataset.ct === connectTab)); });
   setHTML('ct-body', tabs[connectTab] || '');
-  if (settings && document.activeElement !== $('sec-proxies')) $('sec-proxies').value = settings.trusted_proxies || '';
-  if (settings && document.activeElement !== $('ct-cors')) $('ct-cors').value = (settings.api_cors_origins || []).join('\n');
+  if (settings) { ownFill('sec-proxies', settings.trusted_proxies || ''); ownFill('ct-cors', (settings.api_cors_origins || []).join('\n')); }
 }
 $('ct-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-ct]'); if (b) { connectTab = b.dataset.ct; connectRender(); } });
 $('ct-body').addEventListener('change', (e) => {
@@ -568,32 +588,32 @@ $('ct-body').addEventListener('change', (e) => {
   if (e.target.id === 'ct-mcp-approve') saveSettings({ mcp_allow_approve: e.target.checked }, e.target.checked ? 'MCP may approve plans' : 'You approve MCP plans');
 });
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
-$('sec-proxies-save').onclick = () => saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved');
-$('ct-cors-save').onclick = () => saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved');
+$('sec-proxies-save').onclick = async () => { if (await saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved')) ownSaved('sec-proxies'); };
+$('ct-cors-save').onclick = async () => { if (await saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved')) ownSaved('ct-cors'); };
 
 // Name and colour (admin): one Save; applied to this tab at once, other tabs pick it up on their next load.
-let brandPick = '';
+// The picked color is in a hidden field, so the save bar follows it like any other.
+function brandPaint() { document.querySelectorAll('#brand-swatches .brand-swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === $('brand-accent').value))); }
+$('brand-accent').addEventListener('input', brandPaint); // also after Discard
 function brandRender() {
   if (!settings || settings.limited) return;
   if (document.activeElement !== $('brand-name')) $('brand-name').value = settings.instance_name || '';
-  brandPick = settings.instance_accent || '';
-  document.querySelectorAll('#brand-swatches .brand-swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === brandPick)));
+  const accent = $('brand-accent').value = settings.instance_accent || '';
   const names = { '': 'blue', teal: 'teal', green: 'green', purple: 'purple', orange: 'orange', rose: 'rose' };
-  $('brand-sum').textContent = '· ' + (settings.instance_name || settings.instance_accent ? (settings.instance_name || 'Outpost') + ', ' + names[brandPick] : 'default: Outpost, blue');
+  $('brand-sum').textContent = '· ' + (settings.instance_name || settings.instance_accent ? (settings.instance_name || 'Outpost') + ', ' + names[accent] : 'default: Outpost, blue');
 }
 $('brand-swatches').addEventListener('click', (e) => {
   const b = e.target.closest('.brand-swatch'); if (!b) return;
-  brandPick = b.dataset.accent;
-  document.querySelectorAll('#brand-swatches .brand-swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  const el = $('brand-accent'); SaveBar.touch(el);
+  el.value = b.dataset.accent; el.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('brand-save').onclick = async () => {
-  const ok = await saveSettings({ instance_name: $('brand-name').value, instance_accent: brandPick }, 'Name and color saved');
+  const ok = await saveSettings({ instance_name: $('brand-name').value, instance_accent: $('brand-accent').value }, 'Name and color saved');
   if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
   return ok;
 };
 $('brand-reset').onclick = async () => {
-  $('brand-name').value = ''; brandPick = '';
-  await saveSettings({ instance_name: '', instance_accent: '' }, 'Name and color reset');
+  if (await saveSettings({ instance_name: '', instance_accent: '' }, 'Name and color reset')) SaveBar.saved($('brand-reset'));
   if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
 };
 
@@ -692,15 +712,26 @@ const SaveBar = (() => {
   document.addEventListener('input', () => { if (page === 'settings') draw(); }, true);
   // A card's own Save (Enter in a field, or a handler) saved it: forget its fields.
   document.addEventListener('click', (e) => { const b = e.target.closest('button.sb-btn'); if (b) { const c = b.closest('.card'); for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el); setTimeout(draw, 0); } }, true);
-  // loadSettings puts the saved values in every field; a field changed but not saved yet keeps its new value.
-  const unsaved = () => [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
+  // loadSettings puts the saved values in every field; a field changed but not saved yet keeps its new value. unsaved()
+  // notes those and shows their saved values again, the caller fills in the fields it has read (at once, without
+  // waiting for anything), and what they hold when putBack() is called is what is saved now: Discard goes back to that.
+  const set = (el, v) => { if (val(el) === v) return; if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; };
+  function unsaved() {
+    const keep = [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
+    for (const [el] of keep) if (el !== document.activeElement) set(el, orig.get(el)); // writing in a box being typed in moves its cursor
+    return keep;
+  }
   function putBack(keep) {
-    for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
+    const typing = keep.find(([el, v]) => el === document.activeElement && val(el) === v); // not filled in: its saved value is not known here
+    for (const el of orig.keys()) if (!typing || el !== typing[0]) orig.set(el, val(el));
+    for (const [el, v] of keep) set(el, v);
     draw();
   }
+  // saved: another button (at) of the card has just saved it all.
+  function saved(at) { const c = at.closest('.card'); for (const el of orig.keys()) if (c.contains(el)) orig.set(el, val(el)); Guard.settingsSaved(c); draw(); }
   // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
   const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
-  return { mark, draw, unsaved, putBack, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  return { mark, draw, unsaved, putBack, saved, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
 
