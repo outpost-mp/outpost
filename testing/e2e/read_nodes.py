@@ -105,7 +105,7 @@ async def main():
         async def jobs():
             def f(st): st["jobs"] = [{"id": f"j{k}", "node_id": f"nd_t{k % 4}", "node_name": "x", "command": "c", "status": "succeeded", "created": ts()} for k in range(50)]
             rig.edit = f; await draw(); t = await ev("nodeJobs(nodeById('nd_t9'))")
-            check("NODES-3 the list says what it covers", "newest jobs" in t, t[-120:])
+            check("NODES-3 the list says what it covers", "No recent jobs on this node" in t, t[-120:])
             t = await ev("() => { const w = me; me = {...me, role: 'user'}; try { return nodeJobs(nodeById('nd_t1')); } finally { me = w; } }")
             check("NODES-3 a plain user gets no empty job list", "Recent jobs" not in t, t[:80])
         async def load_gone():

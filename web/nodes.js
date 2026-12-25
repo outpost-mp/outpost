@@ -184,9 +184,9 @@ function nodeListView(nodes, dense) {
 // nodeJobs lists a node's latest jobs, under its full card in the details panel.
 function nodeJobs(n) {
   if (me.role !== 'admin') return ''; // a plain user is sent no jobs, so the list would always claim there were none
-  const jobs = (state.jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
+  const jobs = (state.jobs || []).concat(state.node_jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
   return `<div class="section-head"><h2>Recent jobs on ${esc(nodeName(n))}</h2></div>
-      ${jobs.length ? `<div class="table-wrap nd-jobs"><table><tbody>${jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td class="cmd"><button type="button" class="row-btn">${esc(j.command)}</button></td><td>${ago(j.created)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">None of the cluster\'s newest jobs ran on this node.</div>'}${nodeHistoryBox(n)}`;
+      ${jobs.length ? `<div class="table-wrap nd-jobs"><table><tbody>${jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td class="cmd"><button type="button" class="row-btn">${esc(j.command)}</button></td><td>${ago(j.created)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No recent jobs on this node.</div>'}${nodeHistoryBox(n)}`;
 }
 
 // nodeStatus is the short status word and colour shown in the details panel and compact rows.

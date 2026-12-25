@@ -153,12 +153,12 @@ function renderSideTasks(force) {
 // prompt, plan or messages contain them; those rows show a snippet. The Filter
 // panel narrows by status, project and last activity. Nothing is remembered
 // across reloads, so no task stays hidden by a forgotten filter.
-let sfQ = '', sfHits = new Map(), sfSeq = 0, sfTimer = null;
+let sfQ = '', sfMore = 0, sfHits = new Map(), sfSeq = 0, sfTimer = null;
 const sfWords = () => fold(sfQ).replace(/"/g, ' ').split(/\s+/).filter(Boolean);
 function sfActive() { return !!(sfQ.trim() || $('sf-status').value || $('sf-project').value || $('sf-age').value || $('sf-show').value); }
 function sfSnippet(kind, id) { const h = sfQ.trim() && sfHits.get(kind + ':' + id); return h && h.snippet ? h.snippet : ''; }
 function snipHTML(s) { return s ? `<span class="side-snip" dir="auto">${esc(s)}</span>` : ''; }
-function sfCountText(n) { return n ? `${n} match${n === 1 ? '' : 'es'}` : 'Nothing matches. <button class="link-btn" data-sf-clear>Clear search and filters</button>'; }
+function sfCountText(n) { return n ? `${n} match${n === 1 ? '' : 'es'}${sfQ.trim() && sfMore ? ` · ${sfMore} older not shown` : ''}` : 'Nothing matches. <button class="link-btn" data-sf-clear>Clear search and filters</button>'; }
 function sfKeep(it) {
   const st = $('sf-status').value, pr = $('sf-project').value, age = $('sf-age').value;
   const t = it.t;
@@ -201,8 +201,8 @@ async function sfFetch() {
   try {
     const hits = await api('/api/search?q=' + encodeURIComponent(q));
     if (seq !== sfSeq) return;
-    sfHits = new Map(hits.map((h) => [h.kind + ':' + h.id, h]));
-  } catch (e) { if (seq === sfSeq) sfHits = new Map(); }
+    sfHits = new Map(hits.map((h) => [h.kind + ':' + h.id, h])); sfMore = hits.length ? hits[hits.length - 1].more || 0 : 0; // the controller sends the newest 100
+  } catch (e) { if (seq === sfSeq) { sfHits = new Map(); sfMore = 0; } }
   renderSideTasks(true);
 }
 function sideSearch(q) {
