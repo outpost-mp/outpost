@@ -321,7 +321,7 @@
                   <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,.tif,.tiff,.bmp,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.pdf,.pot,.pps,.ppt,.xlt,.xls,.dot,.doc,.ods,.ppsx,.potx,.pptm,.xltm,.xltx,.numbers,.pages,.key,.xlsb,.xlsm,.dotm,.dotx,.docm,.docx,.xlsx,.pptx,.odt,.odp,.rtf,.epub,.zip,.tar,.tgz,.tbz2,.gz,.csv,.tsv,.msg,.mbox,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,.markdown,.ndjson,.ini,.cfg,.conf,.env,.properties,.htm,.svg,.bash,.zsh,.ps1,.bat,.mjs,.cjs,.tsx,.jsx,.cc,.hpp,.kt,.swift,.rb,.php,.cs,.lua,.pl,.r,.scala,.dart,.vue,.svelte,.tex,.rst,.diff,.patch,.gradle,.tf,.proto,.graphql,.scad,.ics,.ical,.vcf,.srt,.vtt,.eml,.ipynb,.geojson,.gpx,.kml,.plist,.org,.adoc,.asciidoc,.mdx,.hcl,.tfvars,.nix,.cmake,.groovy,.zig,.jl,.ex,.exs,.erl,.hs,.ml,.clj,.fs,.vb,.sol,.asm,.xaml,.csproj,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes: splits the question, searches the web on several nodes and writes a report with sources (saved to the project's Artifacts in a project)">Research</button></span>
-                  <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
+                  <select id="chat-node" class="hidden" tabindex="-1" aria-hidden="true"></select><button type="button" class="chat-pill pick-btn" id="pick-btn" aria-haspopup="menu" aria-expanded="false"></button>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
                   <button type="button" class="hidden" id="chat-net" aria-pressed="false" tabindex="-1" aria-hidden="true">Internet for code</button>
                   <span class="grow"></span>
@@ -337,9 +337,7 @@
                   <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
                   <div class="card opts hidden" id="nt-opts">
                     <div class="opts-grid">
-                      <select id="nt-planner" class="opt-field" aria-label="Planner"></select>
-                      <select id="nt-model" class="opt-field" aria-label="Claude model"></select>
-                      <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
+                      <label class="chip-input" id="nt-cap-wrap" title="The most a paid model may spend on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
                       <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
                       <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
                       <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node that allows commands and has Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
@@ -1713,6 +1711,8 @@
   <p class="hint pv-note">Runs in a sandboxed frame: scripts allowed, no network, no cookies, cannot reach Outpost.</p>
 </aside>
 <div id="chat-print" aria-hidden="true"></div>
+<div id="pick-shade" class="pick-shade hidden"></div>
+<div id="pick-menu" class="pick-menu hidden" role="menu" aria-label="Choose a model"></div>
 <script src="guard.js"></script>
 <script src="app.js"></script>
 <script src="tabs.js"></script>
@@ -1759,6 +1759,7 @@
 <script src="sshservers.js"></script>
 <script src="httpapis.js"></script>
 <script src="skills.js"></script>
+<script src="planner.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

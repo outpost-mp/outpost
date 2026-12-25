@@ -72,7 +72,7 @@ async def main():
             box = await pg.locator("section[data-page=chat] .chat-compose").first.bounding_box()
             proj = await pg.locator("#nt-project").bounding_box()
             assert proj["x"] + proj["width"] <= box["x"] + box["width"] + 1, f"the project box stays inside the chat box: {proj} {box}"
-            assert (await pg.locator("#chat-node").bounding_box())["width"] >= 110, "the model box keeps a usable width"
+            assert (await pg.locator("#pick-btn").bounding_box())["width"] >= 110, "the model box keeps a usable width"
             sb = await pg.locator("#chat-send").bounding_box()
             assert sb["x"] + sb["width"] > box["x"] + box["width"] - 40, "Start task stays at the right"
         finally:

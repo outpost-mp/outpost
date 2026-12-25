@@ -70,6 +70,7 @@ type projectChat struct {
 	chatID    string
 	onReading func([]string)
 	opinion   *opinionUse // answer again with this second opinion (chat_opinion.go)
+	pick      *cloudPick  // the paid model picked for this answer; nil: the project's planner answers
 }
 
 type projectChatView struct {
@@ -442,6 +443,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		pc.conv.mu.Unlock()
 	}
 	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
+	if pc.pick != nil {
+		planner, model, orModel, maxUSD, err = c.pickedPlanner(*pc.pick, uid)
+	}
 	if err != nil {
 		return ProjectChatMsg{Error: explainErr(err)}
 	}
@@ -451,7 +455,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	p.mu.Lock()
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
-	scope := offerScope{project: p, declinedFrom: pc.conv}
+	scope := offerScope{project: p, declinedFrom: pc.conv, pick: pc.pick}
 	system := c.projectChatSystemFor(p, uid) + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
@@ -710,7 +714,11 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	for _, prompt := range asks {
 		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold),
 		// unless this answer read outside text: then the person approves the plan first.
-		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold})
+		req := createReq{Prompt: prompt, Project: p.ID}
+		if pk := scope.pick; pk != nil { // the paid model that answered makes the plan, the nodes do the work
+			req.Planner, req.ClaudeModel, req.AfterPlan = pk.planner, pk.model, "auto"
+		}
+		t, _, terr := c.createTask(req, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold})
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue

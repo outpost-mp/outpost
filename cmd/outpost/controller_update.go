@@ -86,7 +86,7 @@ func (c *Controller) handleUploadRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, http.MaxBytesReader(w, r.Body, maxUploadBytes))
+	_, err = io.Copy(tmp, http.MaxBytesReader(w, untilQuiet(w, r.Body), maxUploadBytes))
 	tmp.Close()
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": "the upload failed: " + err.Error()})
@@ -207,6 +207,8 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+var errNodeBusy = errors.New("the node has running jobs: try again when it is idle, or pause it first so that no new ones start")
+
 func (c *Controller) startNodeUpdate(id string) error { return c.startNodeUpdateTo(id, "") }
 
 // startNodeUpdateTo sends the node the newest release for its system. With a sum it refuses any other build: a
@@ -230,7 +232,7 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 	}
 	if c.runningLocked(id) > 0 {
 		c.mu.Unlock()
-		return errors.New("the node has running jobs: try again when it is idle, or pause it first so that no new ones start")
+		return errNodeBusy
 	}
 	if probs := updatePreflight(n.Hello, rel); len(probs) > 0 {
 		c.mu.Unlock()
@@ -245,8 +247,8 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 }
 
 // handleUpdateSelected is "Update" on ticked nodes: POST /api/nodes/update {"ids":["a","b"]}.
-// It goes through the canary rollout (one node per platform first, the rest only
-// after it passes, rolled back if it fails), so ticking nodes never skips that guard. Nodes that are
+// It goes through the canary rollout (one node per platform first, the rest in waves
+// after it passes, rolled back if one fails), so ticking nodes never skips that guard. Nodes that are
 // offline, built in, or already current are left out and named in "skipped".
 func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request) {
 	var req struct {

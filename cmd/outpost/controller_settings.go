@@ -168,9 +168,6 @@ func (c *Controller) saveSettingsLocked() error {
 	b, _ := json.MarshalIndent(c.settings, "", "  ")
 	err := writeFileAtomicBackup(c.settingsPath(), b, 0o600)
 	if err == nil {
-		if secretDropped(c.settingsSaved, b) {
-			refreshCopy(c.settingsPath()) // a removed key must not stay readable in the copy of the save before
-		}
 		c.settingsSaved = b
 		refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
 		return nil

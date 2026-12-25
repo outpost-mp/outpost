@@ -6,7 +6,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -107,6 +109,25 @@ func (c *Controller) startEverything() (nodes int, controller bool, canary strin
 	return len(ids), controller, canary, nil
 }
 
+// ownBuildUntriedLocked says whether the build for the controller's own system is still untried although nodes of that
+// system were to be updated: none of them could start, and none runs the version from an earlier update.
+func (c *Controller) ownBuildUntriedLocked(ran *rolloutState, ids []string) bool {
+	if !ran.skippedLocked(thisPlatform()) {
+		return false
+	}
+	own, asked := c.releases[thisPlatform()], false
+	for id, n := range c.nodes {
+		if n.Local || n.Hello == nil || platformKey(n.Hello.OS, n.Hello.Arch) != thisPlatform() {
+			continue
+		}
+		if own != nil && n.Hello.AgentVersion == own.Version && c.peekLiveLocked(id).conn != nil {
+			return false
+		}
+		asked = asked || slices.Contains(ids, id)
+	}
+	return asked
+}
+
 func (c *Controller) runEverything(ids []string, controller bool) {
 	var ran *rolloutState // the rollout of this run
 	if len(ids) > 0 {
@@ -135,8 +156,12 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 		// The controller serves the node downloads: let them finish before it restarts.
 		c.waitNodeUpdates(ids, nodeUpdateWait)
 	}
+	updated := "All nodes are updated"
+	if ran != nil && len(ran.Left) > 0 { // written before the rollout ended, and not after
+		updated = countOf(len(ran.Left), "node") + " could not be updated: " + strings.Join(ran.Left[:min(10, len(ran.Left))], "; ")
+	}
 	if !controller {
-		c.endEverything("done", "All nodes are updated.")
+		c.endEverything("done", updated+".")
 		return
 	}
 	deadline := time.Now().Add(everythingTaskWait)
@@ -151,13 +176,18 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 	c.mu.Lock()
 	rel := c.controllerReleaseLocked()
 	untested := ran.untestedLocked(rel)
+	untried := len(ids) > 0 && c.ownBuildUntriedLocked(ran, ids)
 	c.mu.Unlock()
 	if untested {
 		c.endEverything("failed", "The nodes are updated, but "+errReplaced.Error()+", so the controller was not updated. Press Update everything again.")
 		return
 	}
+	if rel != nil && untried {
+		c.endEverything("failed", "The controller was not updated, because no node with its system ("+thisPlatform()+") could try v"+rel.Version+" first. Press Update everything again.")
+		return
+	}
 	if rel == nil {
-		c.endEverything("done", "All nodes are updated; the controller is already current.")
+		c.endEverything("done", updated+"; the controller is already current.")
 		return
 	}
 	// Model downloads, uploads and copies to nodes would be cut off: wait for them (restart_hold.go).
@@ -184,7 +214,7 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 	}
 	if rel == nil {
 		c.endHold(h, "done", "The controller already runs the newest release.")
-		c.endEverything("done", "All nodes are updated; the controller is already current.")
+		c.endEverything("done", updated+"; the controller is already current.")
 		return
 	}
 	c.setEverything("controller", fmt.Sprintf("Restarting the controller on v%s", rel.Version))

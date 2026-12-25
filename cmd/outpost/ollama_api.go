@@ -228,6 +228,7 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 	var code int
 	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, mayRemove) })
 	if err != nil {
+		sayWhen(hold, err)
 		fail(code, err.Error())
 		return
 	}
@@ -342,6 +343,7 @@ func (c *Controller) ollamaLoadOnly(w http.ResponseWriter, r *http.Request, req 
 		hold.during(func() { code, err = c.apiPreload(r.Context(), req.Model, mayRemove) })
 		if err != nil {
 			if r.Context().Err() == nil {
+				sayWhen(w, err)
 				ollamaError(w, code, err.Error())
 			}
 			return
@@ -401,6 +403,7 @@ func (c *Controller) handleOllamaEmbed(w http.ResponseWriter, r *http.Request) {
 	hold.during(func() { res, err = c.Embed(r.Context(), model, "", texts) })
 	if err != nil {
 		if r.Context().Err() == nil {
+			sayWhen(w, err)
 			ollamaError(w, embedErrCode(err), withoutErrCode(err.Error()))
 		}
 		return

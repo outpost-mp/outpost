@@ -39,17 +39,17 @@ the newer files in the same areas that had only been looked at as part of their 
 
 - A folder with `%` or `$` in its name given to `outpost install` (`--data`, `--allow-write` is handled) is written into the
   unit's `ExecStart=` as it is, and systemd reads both characters as its own. The unit is also read back by the installer and
-  the migration, so escaping them means changing both directions; such folder names are very rare on Linux.
+  the migration, so escaping them means changing both directions; such folder names are very rare on Linux. **Fixed since** by refusing such a folder at install: [leftovers-nodes](leftovers-nodes.md).
 - When a node reconnects in the instant a program is being started for a person, the run can be recorded with the old
-  connection and is then ended with it although it runs on the new one. The person's next call starts it again.
+  connection and is then ended with it although it runs on the new one. The person's next call starts it again. **Stays:** the person's next call starts the program again.
 - Removing a model whose folder cannot be moved aside (Windows, a file still open) deletes it by name a moment later after
   checking that no model has that name again; a model added in that very moment could lose files. A Linux controller always
-  moves the folder.
+  moves the folder. **Stays:** only a Windows controller, and it needs one to try a fix.
 - A node drops a call to a program without an answer when 32 calls to it are already under way; the controller then waits for
-  its own time limit. The program runner refuses the ninth call with an answer, so this is not reached.
+  its own time limit. The program runner refuses the ninth call with an answer, so this is not reached. **Stays:** not reached.
 
 - Eight scripts that each wait for a person's yes to a tool call hold every place scripts have on the controller, and a ninth
-  waits without a word until one of them is answered or stopped (`scriptSlots` in `chat_script.go`).
+  waits without a word until one of them is answered or stopped (`scriptSlots` in `chat_script.go`). **Fixed since** (a script that waits for its person holds no place): [leftovers-controller](leftovers-controller.md).
 
 ## Read, no fault found
 

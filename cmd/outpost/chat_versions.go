@@ -105,6 +105,7 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		MsgID string `json:"msg_id"`
 		Text  string `json:"text"`
 		Node  string `json:"node"`
+		Once  bool   `json:"once"` // Node is for this answer only
 	}
 	ch := c.chatForChange(w, r, &req)
 	if ch == nil {
@@ -130,9 +131,7 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 	imgs, docs, replyTo := ch.Messages[i].Images, ch.Messages[i].Docs, ch.Messages[i].ReplyTo
 	all := ch.cutTail(i)
 	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: imgs, Docs: docs, ReplyTo: replyTo, At: time.Now(), Alts: all, Ver: len(all)})
-	if req.Node != "" {
-		ch.setNodeLocked(req.Node)
-	}
+	ch.pickNodeLocked(req.Node, req.Once)
 	c.beginAnswerLocked(ch, nil, 0)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -143,6 +142,7 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 	var req struct {
 		MsgID string `json:"msg_id"`
 		Node  string `json:"node"`
+		Once  bool   `json:"once"` // Node is for this answer only
 		Need  string `json:"need"` // coding | vision | general: answer for this need (Auto only)
 		// Opinion: answer with the advisor's opinion on this answer (chat_opinion.go).
 		Opinion bool `json:"opinion"`
@@ -175,9 +175,7 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 	}
 	all := ch.cutTail(i)
 	ch.useOpinion = use
-	if req.Node != "" {
-		ch.setNodeLocked(req.Node)
-	}
+	ch.pickNodeLocked(req.Node, req.Once)
 	if validNeed(req.Need) {
 		ch.needOverride = req.Need
 	}

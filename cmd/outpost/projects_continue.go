@@ -16,6 +16,9 @@ import (
 // maxAutoSteps is how many Outpost-written continuations may follow one message of the owner's.
 const maxAutoSteps = 5
 
+// How often and how long an Outpost message tries to reach a conversation that is busy. One research run alone may take 45 minutes.
+var continuePoll, continueWait = 3 * time.Second, 2 * time.Hour
+
 const continueAsk = "Carry on with the owner's original request using this. If the next step is clear, start it (a task or research); ask the owner only if a real decision is left, and if everything is done, say so briefly."
 
 // autoSteps counts the continuations since the owner's last message.
@@ -45,8 +48,13 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 	if ch == nil || ch.ProjectID == "" || c.getProject(ch.ProjectID) == nil {
 		return
 	}
-	for i := 0; i < 120; i++ {
+	for start := time.Now(); time.Since(start) < continueWait; time.Sleep(continuePoll) {
+		gone := c.getProject(ch.ProjectID) == nil
 		ch.mu.Lock()
+		if gone || ch.deleted { // removed while this waited
+			ch.mu.Unlock()
+			return
+		}
 		if ch.Busy == "" {
 			if autoSteps(ch.Messages) >= maxAutoSteps {
 				ch.mu.Unlock()
@@ -58,7 +66,6 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 			return
 		}
 		ch.mu.Unlock()
-		time.Sleep(3 * time.Second)
 	}
 	log.Printf("project chat %s: %q not posted: the chat stayed busy", chatID, label)
 }

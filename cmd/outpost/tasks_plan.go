@@ -308,7 +308,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		t.Subtasks[i] = &SubtaskState{ID: s.ID, Status: "pending"}
 	}
 	t.EstimateUSD = 0
-	if isCloudPlanner(t.Planner) {
+	if isCloudPlanner(t.Planner) && t.AfterPlan == "" { // nothing more is paid for when a node takes over
 		files := 0
 		for _, s := range plan.Subtasks {
 			files += len(s.Files)
@@ -367,6 +367,8 @@ func autoApproveHold(t *Task, p *Plan) string {
 		return t.HoldReason
 	case t.LinkAnswered:
 		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
+	case t.AfterPlan != "":
+		return "a paid model made this plan, and your nodes start on it when you approve it"
 	case isCloudPlanner(t.Planner):
 		return "this plan uses a paid cloud planner, so it starts only when you approve the cost"
 	case len(p.Delete) > 0 || len(p.Rename) > 0:

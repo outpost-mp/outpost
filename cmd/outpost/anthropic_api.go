@@ -308,6 +308,7 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 	var code int
 	hold.during(func() { run, code, err = c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r)) })
 	if err != nil {
+		sayWhen(hold, err)
 		switch code {
 		case 404:
 			fail(404, "not_found_error", err.Error())

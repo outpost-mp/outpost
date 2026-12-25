@@ -934,7 +934,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	// Adding to the library and removing files take a while: they run on their own, and a failure shows in the node's details.
 	u, body := ct.user, ct.loadBody(id, pk.name)
 	go func() {
-		bctx, cancel := context.WithTimeout(context.Background(), chatLoadTimeout)
+		bctx, cancel := context.WithTimeout(context.Background(), ct.c.chatLoadLimit(pk.name))
 		defer cancel()
 		fail := func(err error) {
 			log.Printf("load %s on %s from chat failed: %v", pk.name, id, explainErr(err))

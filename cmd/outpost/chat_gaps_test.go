@@ -175,7 +175,7 @@ func TestNewChatRefusals(t *testing.T) {
 		{`{"text":" "}`, 400, "type a message first"},
 		{`{"text":"` + strings.Repeat("x", maxChatMsgChars+1) + `"}`, 400, "limited to 32000"},
 		{`{"text":"help","command":true}`, 400, "starts with /"},
-		{`{"text":"hi","node":"planner"}`, 400, "only answers in a project"},
+		{`{"text":"hi","node":"planner"}`, 400, "only answer in a project"},
 		{`{"text":"hi","skill":"nothere"}`, 400, "no such skill"},
 		{`{"text":"hi","project_id":"nothere"}`, 404, "project"},
 		{`{"text":"hi","project_id":"proj_b","parent_id":"main"}`, 400, "same project"},

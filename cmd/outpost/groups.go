@@ -367,7 +367,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		if ch.ProjectID != "" {
 			ch.Archived = false // a project conversation is never archived
 		}
-		if ch.ProjectID == "" && ch.Node == chatPlanner {
+		if ch.ProjectID == "" && projectOnlyNode(ch.Node) {
 			ch.Node = "auto" // the project's planner answers project conversations only
 		}
 	}
