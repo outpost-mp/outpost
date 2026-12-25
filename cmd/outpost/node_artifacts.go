@@ -11,9 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -71,15 +74,21 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, *ErrInfo) {
 	out := []FileEntry{}
 	seen := map[string]bool{}
-	var inline, blobs int64
+	var inline, blobs, sent int64 // sent: the list as it goes in the message; thousands of tiny files are mostly names and hashes
+	entrySize := func(f FileEntry, inlined int64) int64 {
+		b, _ := json.Marshal(f)
+		return int64(len(b)+len(`,,"inline_b64":""`)) + (inlined+2)/3*4
+	}
 	for _, pat := range patterns {
 		// The pattern is checked as text (glob characters cannot be resolved as a path on Windows),
 		// then every match with its links resolved.
 		if _, err := safeJoinLexical(dir, pat); err != nil {
 			return out, err.(*ErrInfo)
 		}
-		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pat)))
+		// Looked for from inside the folder: brackets in the folder's own path are no pattern.
+		matches, _ := fs.Glob(os.DirFS(dir), path.Clean(filepath.ToSlash(pat)))
 		for _, m := range matches {
+			m = filepath.Join(dir, filepath.FromSlash(m))
 			if !withinRootResolved(dir, m) {
 				return out, errf("path_denied", false, "pattern %q leaves the workspace through a link", pat)
 			}
@@ -89,8 +98,10 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 			}
 			rel, _ := filepath.Rel(dir, m)
 			rel = filepath.ToSlash(rel)
+			entry := FileEntry{Path: rel, SHA256: strings.Repeat("0", 2*sha256.Size), Bytes: info.Size()}
+			size := entrySize(entry, info.Size())
 			// Small files past the inline total go the same way as big ones, where the node can serve them.
-			if info.Size() > inlineMax || (inline+info.Size() > collectCap && n.peerInfo() != nil) {
+			if info.Size() > inlineMax || ((inline+info.Size() > collectCap || sent+size > collectInline) && n.peerInfo() != nil) {
 				if n.peerInfo() == nil {
 					return out, errf("collect_too_large", false, "%s is %d bytes and this node is not sharing files (peer server is off)", rel, info.Size())
 				}
@@ -102,16 +113,21 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 					return out, errf("collect_failed", true, "%s: %v", rel, err)
 				}
 				seen[m] = true
+				entry.SHA256, entry.Blob = sum, true
+				if sent += entrySize(entry, 0); sent > collectEntries {
+					return out, errf("collect_too_large", false, "there are too many files to bring back: make the artifact patterns narrower")
+				}
 				n.mu.Lock()
 				if n.artifacts == nil {
 					n.artifacts = map[string]string{}
 				}
 				n.artifacts[jobID+"/"+rel] = m
 				n.mu.Unlock()
-				out = append(out, FileEntry{Path: rel, SHA256: sum, Bytes: info.Size(), Blob: true})
+				out = append(out, entry)
 				continue
 			}
-			if inline += info.Size(); inline > collectCap {
+			inline += info.Size()
+			if sent += size; inline > collectCap || sent > collectEntries {
 				return out, errf("collect_too_large", false, "the small files to bring back are larger than %d bytes together: make the artifact patterns narrower", collectCap)
 			}
 			data, err := os.ReadFile(m)
@@ -120,10 +136,29 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 			}
 			sum := sha256.Sum256(data)
 			seen[m] = true
-			out = append(out, FileEntry{Path: rel, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(data)), InlineB64: base64.StdEncoding.EncodeToString(data)})
+			entry.SHA256, entry.Bytes, entry.InlineB64 = hex.EncodeToString(sum[:]), int64(len(data)), base64.StdEncoding.EncodeToString(data)
+			out = append(out, entry)
 		}
 	}
 	return out, nil
+}
+
+// withoutContent is a report that is too large for the controller, made small. The controller would close the connection
+// on it, and a report that is kept until it is confirmed (link.go) would then be sent again after every reconnect, for
+// ever. False: it says nothing without its content.
+func withoutContent(body any) (any, bool) {
+	switch v := body.(type) {
+	case JobResult:
+		return JobResult{JobID: v.JobID, Status: "failed", Files: []FileEntry{}, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
+			Error: errf("result_too_large", false, "the job's result is too large to send to the controller: have it bring back fewer files or less output")}, true
+	case OpStatus:
+		v.Error, v.Detail, v.BadPeers = shortText(v.Error, 4000), shortText(v.Detail, 4000), nil
+		return v, true
+	case UpdateStatus:
+		v.Error = shortText(v.Error, 4000)
+		return v, true
+	}
+	return nil, false
 }
 
 func hashFile(path string) (string, error) {

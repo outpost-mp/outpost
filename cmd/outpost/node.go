@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,12 +32,16 @@ import (
 )
 
 const (
-	inlineMax       = 1 << 20  // files above this move as blobs (see node_artifacts.go)
-	collectCap      = 22 << 20 // inline-collected bytes per job: as base64 they must fit the controller's 32 MiB message limit
+	inlineMax       = 1 << 20                // files above this move as blobs (see node_artifacts.go)
+	maxNodeMessage  = 32 << 20               // the controller closes the connection on a larger message (its SetReadLimit)
+	collectCap      = 22 << 20               // inline-collected bytes per job: as base64 they must fit maxNodeMessage
+	collectInline   = collectEntries - 3<<19 // small files are sent along up to here; the names of more than 5000 that are fetched fit after them
+	collectEntries  = 31 << 20               // the whole list of collected files as it is sent; the rest of maxNodeMessage is for the command's output
 	tailMax         = 64 << 10
 	workspaceTTL    = 30 * time.Minute
 	disconnectGrace = 60 * time.Second
 	fastReconnect   = 60 * time.Second // retry every second for this long after losing the controller
+	stopGrace       = 3 * time.Second  // how long what a stopped command started may take to end by itself (as watchGrace in the sandbox)
 )
 
 type NodeConfig struct {
@@ -585,6 +590,19 @@ func (n *Node) send(typ string, body any) error {
 	if err != nil {
 		return err
 	}
+	if len(b) > maxNodeMessage {
+		log.Printf("a %s message of %d bytes is larger than the controller takes; sending it without its content", typ, len(b))
+		less, ok := withoutContent(body)
+		if !ok {
+			return errors.New("the message is larger than the controller takes")
+		}
+		if env.Body, err = json.Marshal(less); err != nil {
+			return err
+		}
+		if b, err = json.Marshal(env); err != nil {
+			return err
+		}
+	}
 	if mail {
 		// Kept until the controller confirms it (link.go): when it cannot be sent now, or is lost on
 		// the way, it goes out after the next welcome. Until that welcome nothing may overtake what waits.
@@ -617,6 +635,7 @@ func (n *Node) sendHelloFirst(conn *websocket.Conn, link *movingConn, h Hello) e
 	}
 	n.stats.follow(h.gpuDirs)
 	n.conn, n.link = conn, link
+	n.tools.told(h.Tools)
 	return nil
 }
 
@@ -1208,10 +1227,14 @@ func (n *Node) closeWorkspace(id, reason string) {
 	}
 	dir := n.wsDir(id)
 	size := dirSize(dir)
-	err := os.RemoveAll(dir)
+	err := deleteTree(dir)
 	n.dropArtifacts(strings.TrimPrefix(id, "ws_"))
 	n.mu.Lock()
-	delete(n.wsLastUsed, id)
+	if err == nil && n.wsInUse[id] == 0 {
+		delete(n.wsLastUsed, id)
+	} else { // something is left, or a command is still in it and may write more: the janitor comes back for it
+		n.wsLastUsed[id] = time.Now()
+	}
 	n.mu.Unlock()
 	if err != nil {
 		log.Printf("cleanup of %s failed: %v", id, explainErr(err))
@@ -1223,14 +1246,22 @@ func (n *Node) closeWorkspace(id, reason string) {
 // sweepWorkRoot deletes everything under the work root (startup, removal, long disconnect).
 func (n *Node) sweepWorkRoot() int64 {
 	var freed int64
+	left := map[string]time.Time{} // could not be deleted now: the janitor tries them again
 	entries, _ := os.ReadDir(n.workRoot)
 	for _, e := range entries {
 		p := filepath.Join(n.workRoot, e.Name())
-		freed += dirSize(p)
-		_ = os.RemoveAll(p)
+		size := dirSize(p)
+		if err := deleteTree(p); err != nil {
+			log.Printf("cleanup of %s failed: %v", e.Name(), explainErr(err))
+			if validWSID(e.Name()) {
+				left[e.Name()] = time.Now()
+			}
+			continue
+		}
+		freed += size
 	}
 	n.mu.Lock()
-	n.wsLastUsed = map[string]time.Time{}
+	n.wsLastUsed = left
 	n.artifacts = nil
 	n.mu.Unlock()
 	return freed
@@ -1239,7 +1270,9 @@ func (n *Node) sweepWorkRoot() int64 {
 func (n *Node) workspaceJanitor() {
 	for range time.Tick(time.Minute) {
 		for _, id := range n.idleWorkspaces(time.Now()) {
-			n.closeWorkspace(id, "ttl")
+			if slices.Contains(n.idleWorkspaces(time.Now()), id) { // deleting the ones before it can take a while: not one that is used again
+				n.closeWorkspace(id, "ttl")
+			}
 		}
 		n.expireCacheScopes()
 	}
@@ -1499,7 +1532,7 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 			files, e := n.collectGenerated(dir, jd.JobID)
 			res.Files = files
 			for _, f := range files {
-				if f.Blob { // the controller fetches these, then closes the workspace
+				if f.Blob && e == nil { // the controller fetches these, then closes the workspace
 					private = false
 				}
 			}
@@ -1628,6 +1661,8 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	}
 	if mode != sandboxOff {
 		killProcGroup(cmd) // nothing a sandboxed job started may outlive it
+	} else if ctx.Err() != nil {
+		endProcGroup(cmd, stopGrace) // a command that was stopped leaves nothing running either; one that ended by itself may
 	}
 	cleanShared()
 	sw.close()
@@ -1655,6 +1690,9 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 
 	files, e := n.collectFiles(dir, jd.JobID, jd.Collect)
 	res.Files = files
+	if e != nil && res.Status == "succeeded" {
+		res.Status, res.Error = "failed", e // before the next step: nobody fetches the files of a failed job
+	}
 	for _, f := range files {
 		// Keep the workspace only while the controller fetches the big files
 		// of a job that ran to the end; a cancelled or timed-out job's files
@@ -1663,9 +1701,6 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 			private = false
 			break
 		}
-	}
-	if e != nil && res.Status == "succeeded" {
-		res.Status, res.Error = "failed", e
 	}
 	finish()
 }

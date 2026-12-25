@@ -17,6 +17,7 @@ var (
 	setProcGroup            = platform.SetProcGroup
 	killProcGroup           = platform.KillProcGroup
 	termProcGroup           = platform.TermProcGroup
+	endProcGroup            = platform.EndProcGroup
 	osInterrupt             = platform.OSInterrupt
 	windowsRAM              = platform.WindowsRAM
 	acquireNodeLock         = platform.AcquireNodeLock

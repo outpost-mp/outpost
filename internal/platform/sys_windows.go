@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -87,6 +88,9 @@ func OSInterrupt() os.Signal { return os.Kill }
 
 // KillProcGroup is a no-op on Windows for now (job objects come with the Windows sandbox).
 func KillProcGroup(cmd *exec.Cmd) {}
+
+// EndProcGroup has nothing to do here: a stopped command's job object has ended everything it started.
+func EndProcGroup(cmd *exec.Cmd, grace time.Duration) {}
 
 // TermProcGroup stops the command (Windows has no SIGTERM).
 func TermProcGroup(cmd *exec.Cmd) {
