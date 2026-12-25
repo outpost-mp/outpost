@@ -9,7 +9,9 @@ package main
 //     fails is rolled back, the version is held and the nodes still waiting are left alone.
 //   - A node that serves a model waits while the only other copies are on nodes that this rollout has restarted. A model
 //     with a single copy still pauses.
-//   - The nodes of a pool go together: any one of them stops the pooled model, so one stop is enough.
+//   - The nodes of a pool go together: any one of them stops the pooled model, so one stop is enough. A pool node goes
+//     first only when no other node of its system can, and the rest of its pool follows as soon as it passed. The
+//     rollout ends when the pooled models are loaded again, because the controller restarts next.
 
 import (
 	"errors"
@@ -32,6 +34,7 @@ type rolloutRun struct {
 	total   int
 	serves  map[string]string // node -> the model it served when the rollout began (a pool counts as its main node)
 	touched map[string]bool   // nodes (a pool: its main node) that this rollout restarted
+	pools   map[string]bool   // main nodes of the pools that had their model loaded, or loading, when it began
 	tested  map[string]string // system -> SHA-256 of the build its first node passed with
 	version map[string]string // system -> version of that build
 	passed  int
@@ -50,17 +53,29 @@ type modelCopies struct {
 
 // servesNowLocked is the model that calls can reach on this node now, or "".
 func (c *Controller) servesNowLocked(id string) string {
-	hb, u, stale := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).update, c.peekLiveLocked(id).poolStale
+	hb, stale := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).poolStale
 	if c.peekLiveLocked(id).conn == nil || hb == nil || hb.Paused || !hb.InferenceRdy {
 		return ""
 	}
-	if u != nil && slices.Contains([]string{"sent", "downloading", "installing", "restarting"}, u.State) && time.Since(u.Updated) < 10*time.Minute {
-		return "" // about to restart
+	if c.updatingLocked(id) || c.settingUpLocked(id) {
+		return "" // about to restart, or its model is being replaced
 	}
 	if n := c.nodes[id]; n != nil && len(n.Pool) > 0 && !stale.IsZero() && c.poolingOnLocked() {
 		return "" // its pool is about to be set up again
 	}
 	return hb.LoadedModel
+}
+
+// updatingLocked says whether the node was sent an update and has not restarted into it yet.
+func (c *Controller) updatingLocked(id string) bool {
+	u := c.peekLiveLocked(id).update
+	return u != nil && slices.Contains([]string{"sent", "downloading", "installing", "restarting"}, u.State) && time.Since(u.Updated) < 10*time.Minute
+}
+
+// settingUpLocked says whether the controller is loading a model on the node.
+func (c *Controller) settingUpLocked(id string) bool {
+	p := c.pipelines[id]
+	return p != nil && !p.release
 }
 
 func (c *Controller) modelCopiesLocked(run *rolloutRun) *modelCopies {
@@ -219,7 +234,10 @@ func (c *Controller) putOnHold(run *rolloutRun) (string, bool) {
 	return "", false
 }
 
-const stoppedReplaced = "A newer release replaced the tested one."
+const (
+	stoppedReplaced = "A newer release replaced the tested one."
+	wentBack        = "A node went back from v%s while the others were being updated."
+)
 
 // runWaves updates queue wave by wave after first nodes passed. It returns "" or why it stopped, and the nodes it did
 // not get to.
@@ -233,7 +251,7 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 			again, queue, busy = true, busy, nil // a node with running jobs gets a second chance at the end
 		}
 		if v, held := c.putOnHold(run); held {
-			return fmt.Sprintf("A node went back from v%s while the others were being updated.", v), len(queue) + len(busy)
+			return fmt.Sprintf(wentBack, v), len(queue) + len(busy)
 		}
 		size = waveSize(size, run.total)
 		wave, rest, why := c.waitWave(run, queue, size)
@@ -245,6 +263,11 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 			continue
 		}
 		queue = rest
+		if !again {
+			var held []string
+			wave, held = c.holdBusyPools(wave)
+			busy = append(busy, held...)
+		}
 		infos, wereBusy, replaced := c.startWave(run, wave)
 		if again {
 			for _, id := range wereBusy {
@@ -267,15 +290,20 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 
 // setWave shows which nodes are being updated now and how many still wait.
 func (c *Controller) setWave(state string, infos []canaryInfo, rest int, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rollout != nil {
+		c.rollout.State, c.rollout.Text, c.rollout.Wave, c.rollout.Rest = state, text, idsOf(infos), rest
+		c.rollout.checking = nil
+	}
+}
+
+func idsOf(infos []canaryInfo) []string {
 	ids := make([]string, len(infos))
 	for i, in := range infos {
 		ids[i] = in.id
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.rollout != nil {
-		c.rollout.State, c.rollout.Text, c.rollout.Wave, c.rollout.Rest = state, text, ids, rest
-	}
+	return ids
 }
 
 // leftText names the nodes that were left as they are, the first ten of them.

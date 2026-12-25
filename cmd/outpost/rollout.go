@@ -32,7 +32,7 @@ type rolloutState struct {
 	CanaryName string          `json:"canary_name"`
 	Version    string          `json:"version"`
 	Rest       int             `json:"rest"`               // nodes waiting for their turn
-	Wave       []string        `json:"wave,omitempty"`     // ids of the nodes being updated now, once the first ones passed
+	Wave       []string        `json:"wave,omitempty"`     // ids of the nodes being updated now
 	Canaries   []rolloutCanary `json:"canaries,omitempty"` // one first node per operating system and architecture
 	Text       string          `json:"text"`
 	Started    time.Time       `json:"started"`
@@ -41,6 +41,7 @@ type rolloutState struct {
 	Left     []string          `json:"left,omitempty"` // nodes that an ended rollout did not update, with the reason
 	wentBack string            // the last version that a node left while this rollout ran
 	tested   map[string]string // system -> SHA-256 of the build its first node runs
+	checking []canaryInfo      // nodes of this step that are back on the new version
 }
 
 // skippedLocked says whether a rollout ran without a first node for this system, so nothing vouches for that system's build.
@@ -72,7 +73,7 @@ func (r *rolloutState) running() bool {
 }
 
 // rankCanariesLocked orders ids best first for the first update: an idle node, preferring one
-// that can be checked (model loaded or commands on), then by name.
+// that can be checked (model loaded or commands on) and is in no pool, then by name.
 func (c *Controller) rankCanariesLocked(ids []string) []string {
 	type cand struct {
 		id    string
@@ -80,6 +81,12 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 		name  string
 	}
 	var cs []cand
+	pooled := map[string]bool{}
+	if c.poolingOnLocked() {
+		for helper, main := range c.lendersLocked() {
+			pooled[helper], pooled[main] = true, true
+		}
+	}
 	for _, id := range ids {
 		n := c.nodes[id]
 		if n == nil {
@@ -97,6 +104,9 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 		}
 		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.Paused {
 			s -= 8 // a paused node takes no work, so the checks cannot run on it: first only when no other node can be
+		}
+		if pooled[id] {
+			s -= 4 // it stops the model of its pool, and the rest of the pool may restart only after it passed
 		}
 		cs = append(cs, cand{id, s, displayName(n)})
 	}
@@ -175,13 +185,17 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		return "", errors.New("no node needs an update")
 	}
 	run := &rolloutRun{groups: groups, serves: map[string]string{}, touched: map[string]bool{},
-		tested: map[string]string{}, version: map[string]string{}}
+		tested: map[string]string{}, version: map[string]string{}, pools: map[string]bool{}}
 	for _, g := range groups {
 		run.total += len(g)
 	}
 	for id := range c.nodes {
 		if m := c.servesNowLocked(id); m != "" {
 			run.serves[id] = m
+		}
+		hb := c.peekLiveLocked(id).hb
+		if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && (c.settingUpLocked(id) || hb != nil && hb.LoadedModel != "") {
+			run.pools[id] = true
 		}
 	}
 	// A placeholder claims the rollout so a second click cannot start another while the first updates begin.
@@ -205,7 +219,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		rest += len(groups[k])
 	}
 	c.mu.Lock()
-	c.rollout = &rolloutState{State: "canary", Canary: infos[0].id, CanaryName: infos[0].name, Version: infos[0].version, Rest: rest,
+	c.rollout = &rolloutState{State: "canary", Canary: infos[0].id, CanaryName: infos[0].name, Version: infos[0].version, Rest: rest, Wave: idsOf(infos),
 		Started: c.rollout.Started, Text: text, tested: map[string]string{}}
 	c.addCanariesLocked(infos)
 	c.mu.Unlock()
@@ -402,12 +416,18 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 	for {
 		all = append(all, infos...)
 		queue = append(queue, run.queue(infos)...)
+		waiting := 0
+		for _, k := range run.waiting {
+			waiting += len(run.groups[k])
+		}
+		again := c.modelLater(run, infos, queue)
 		if problem := c.judge(run, infos, c.followNodes(infos), true); problem != "" {
-			rest := len(queue)
-			for _, k := range run.waiting {
-				rest += len(run.groups[k])
-			}
-			stop(problem, rest, true)
+			stop(problem, len(queue)+waiting, true)
+			return
+		}
+		var stopped string
+		if queue, stopped = c.restOfPools(run, queue, again, waiting); stopped != "" {
+			stop(stopped, len(queue)+waiting, stopped != stoppedReplaced)
 			return
 		}
 		if len(run.waiting) == 0 {
@@ -443,9 +463,13 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		stop(stopped, rest, stopped != stoppedReplaced)
 		return
 	}
+	notLoaded := c.waitPools(run)
 	msg := fmt.Sprintf("%s passed the check on v%s; %s updated after that.", strings.Join(namesOf(all), ", "), all[0].version, countOf(run.passed-len(all), "other node"))
 	if len(run.left) > 0 {
 		msg += " Not updated: " + run.leftText() + "."
+	}
+	if len(notLoaded) > 0 {
+		msg += " Not loaded again yet: the pooled model on " + strings.Join(notLoaded, ", ") + "."
 	}
 	c.mu.Lock()
 	c.rollout.Left = run.left
@@ -453,13 +477,16 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 	c.endRollout("done", msg)
 }
 
-// setRolloutChecking marks the rollout as checking once a first node is back. It keeps the first one's id
-// in Canary so the page's "updated, checking" chip works for it.
+// setRolloutChecking marks the rollout as checking once a first node is back, and names all that are.
 func (c *Controller) setRolloutChecking(in canaryInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r := c.rollout; r != nil && r.State != "rolling" { // a wave keeps its own line
+		r.checking = append(r.checking, in)
 		r.State, r.Text = "checking", fmt.Sprintf("%s is on v%s; checking it", in.name, in.version)
+		if len(r.checking) > 1 {
+			r.Text = someNames(r.checking) + " are updated; checking them"
+		}
 	}
 }
 
@@ -543,8 +570,9 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	for {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
+		settled := c.poolSettledLocked(id)
 		c.mu.Unlock()
-		if fresh := hb != nil && hb.recv.After(since); fresh && hb.InferenceRdy && hb.LoadedModel != "" {
+		if fresh := hb != nil && hb.recv.After(since); fresh && hb.InferenceRdy && hb.LoadedModel != "" && settled {
 			break
 		} else if fresh && (hb.Paused || hb.GPUYielding) {
 			return nil // paused meanwhile, or a game has the GPU: that says nothing about the build either
