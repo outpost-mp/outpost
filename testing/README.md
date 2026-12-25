@@ -58,7 +58,7 @@ Not every unnoticed break needs a test: a log text, a sort that only makes outpu
 
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on
-127.0.0.1, a stub Claude API (`mock_claude.py`, key `sk-test-key`) and a fake llama-server
+127.0.0.1, a stub Claude API (`mock_claude.py`, key `sk-test-key`; it also stands in for Hugging Face with `mock_hf.py`, so a model the controller fetches is the tiny test file) and a fake llama-server
 (`fake_llama_server.py`, shipped inside the stub llama.cpp archive in `fixtures/ctl-seed`).
 It enables exec on the node and loads the 1 MiB `tiny-test` model. State is in
 `testing/e2e/run/` (git-ignored); `run.sh down` stops everything, `run.sh pw` prints the

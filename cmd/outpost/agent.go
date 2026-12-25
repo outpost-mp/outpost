@@ -579,6 +579,10 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	t.mu.Unlock()
 	t.logf("info", "%s asks: %s", a.label, firstLine(question, 200))
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("ask", p)()
+		}
+
 		t.mu.Lock()
 		delete(t.asks, id)
 		for i := range t.Messages { // a cancelled or redone worker no longer waits: its question is not open any more

@@ -31,7 +31,7 @@ var (
 
 // lockAnswers reports whether mu can be taken within limit. It queues with a
 // real Lock, so a busy but healthy lock is always reached in its turn.
-func lockAnswers(mu *sync.Mutex, limit time.Duration) bool {
+func lockAnswers(mu sync.Locker, limit time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		mu.Lock()

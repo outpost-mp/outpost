@@ -302,10 +302,9 @@ type llamaMgr struct {
 
 	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
-	again     bool                // its port was taken: watch is starting it with another one, and waitReady waits for that
-	againErr  error               // why that start failed
-	portTries int                 // times that happened since the load began
-	pickPort  func() (int, error) // nil outside tests, which hand out a port that is taken
+	again     bool  // its port was taken: watch is starting it with another one, and waitReady waits for that
+	againErr  error // why that start failed
+	portTries int   // times that happened since the load began
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
@@ -357,6 +356,7 @@ func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string)
 	return model, l.ready, l.busy, l.lastErr
 }
 
+// The rest of a model server's life with its port is in node_port.go.
 func freePort() (int, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -837,10 +837,6 @@ func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op s
 	return l.waitReady(epoch, readyLimit)
 }
 
-// portTaken is what llama-server writes when it cannot listen: between Outpost choosing a free port and llama-server
-// opening it, another program got it.
-const portTaken = "couldn't bind HTTP server socket"
-
 // hasDraftArg reports whether the extra arguments already choose a draft model.
 func hasDraftArg(args []string) bool {
 	for _, a := range args {
@@ -974,11 +970,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if l.n.leavingErr() != nil {
 		return errLeavingLoad
 	}
-	pick := freePort
-	if l.pickPort != nil {
-		pick = l.pickPort
-	}
-	port, err := pick()
+	port, err := l.n.newPort()
 	if err != nil {
 		return err
 	}
@@ -1120,7 +1112,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
 	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
 	// Also one that counted as ready: then the program that has the port answered in its place.
-	again := !hung && l.portTries < 2 && l.logTail != nil && strings.Contains(l.logTail.String(), portTaken)
+	again := !hung && l.portTries < maxPorts-1 && l.logTail != nil && strings.Contains(l.logTail.String(), portTaken)
 	if l.again = again; again {
 		l.portTries++
 	}

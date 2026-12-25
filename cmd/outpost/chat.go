@@ -208,7 +208,12 @@ func (c *Controller) loadChats() {
 	c.chats = map[string]*Chat{}
 	ents, _ := os.ReadDir(c.chatsDir())
 	var lost []string
-	defer func() { c.noteItemsLost("chat", lost) }()
+	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("loadChats", p)()
+		}
+		c.noteItemsLost("chat", lost)
+	}()
 	for _, e := range ents {
 		if main, ok := strings.CutSuffix(e.Name(), ".json.bak"); ok {
 			// Not taken back by itself: an older version deletes a chat without its second copy.
@@ -1012,7 +1017,12 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
 func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) (res ChatMsg) {
-	defer func() { run.endTries(&res) }()
+	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("answerChatNode", p)()
+		}
+		run.endTries(&res)
+	}()
 	ctx = withSearchOnce(ctx)
 	acted, _ := ctx.Value(actedKey{}).(*actedFlag)
 	if acted == nil {

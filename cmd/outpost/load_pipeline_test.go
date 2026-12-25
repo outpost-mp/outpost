@@ -305,7 +305,7 @@ func TestLoadPipelineReleasesHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "defer func() { c.releaseAfterFailedLoad(ctx, pool, err) }()") {
+	if !strings.Contains(string(src), "\t\t\tc.releaseAfterFailedLoad(ctx, pool, err)\n\t\t}()") {
 		t.Fatal("loadPipeline no longer releases helpers with releaseAfterFailedLoad")
 	}
 }

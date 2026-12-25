@@ -83,6 +83,9 @@ func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, o
 	c.asks.m[req.Req] = askWaiter{node: nodeID, ch: ch}
 	c.asks.mu.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("ask", p)()
+		}
 		c.asks.mu.Lock()
 		delete(c.asks.m, req.Req)
 		c.asks.mu.Unlock()

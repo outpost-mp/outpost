@@ -502,6 +502,10 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	}
 	go func() {
 		defer func() {
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("handleReleaseModel", p)()
+			}
+
 			c.mu.Lock()
 			delete(c.releasing, name)
 			c.mu.Unlock()

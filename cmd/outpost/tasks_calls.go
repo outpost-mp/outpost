@@ -273,6 +273,10 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 			var used bool
 			infer = withThinkBudget(thinkingAsNotes(infer, c.nodeCtx(nodeID), &used), req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
 			defer func() {
+				if p := recover(); p != nil { // running after a fault (crash.go)
+					defer crashAfterCleanup("nodeCall", p)()
+				}
+
 				if note != "" && !used {
 					t.mu.Lock()
 					if t.thinkCuts == nil {
@@ -508,6 +512,10 @@ func (c *Controller) reserveNode(ctx context.Context, uid, id string) error {
 }
 
 func (c *Controller) releaseNode(id string) {
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("releaseNode", p)()
+	}
+
 	c.mu.Lock()
 	if c.peekLiveLocked(id).reserved <= 1 {
 		c.peekLiveLocked(id).reserved = 0

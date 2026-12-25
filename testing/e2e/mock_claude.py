@@ -1,6 +1,7 @@
 # Stub of the Claude Messages API for testing Outpost's planner, cost meter and cap.
 import json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import mock_hf
 
 PLAN = {
   "title": "Word Counter",
@@ -30,7 +31,15 @@ FIXED = "def count_words(text):\n    counts = {}\n    for w in text.lower().spli
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def hf(self):
+        found = mock_hf.answer(self.path)
+        kind, data = found or ("text/plain", b"not found")
+        self.send_response(200 if found else 404); self.send_header("content-type", kind); self.send_header("content-length", str(len(data))); self.end_headers()
+        if self.command != "HEAD": self.wfile.write(data)
+    def do_HEAD(self):
+        self.hf()
     def do_GET(self):
+        if self.path.startswith("/hf/"): return self.hf()
         # The models API: "claude-opus-9-1" is newer than any Outpost, claude-opus-4-5 is on its way out (claudekey.py).
         if not self.path.startswith("/v1/models"):
             return self.send(404, {"type": "error", "error": {"type": "not_found_error", "message": "no such path " + self.path}})

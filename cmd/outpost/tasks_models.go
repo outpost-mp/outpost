@@ -284,6 +284,10 @@ func (c *Controller) restoreTaskModels(t *Task) {
 	swaps := append([]ModelSwap(nil), t.ModelSwaps...)
 	t.mu.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("restoreTaskModels", p)()
+		}
+
 		t.mu.Lock()
 		t.SwapsOver = swapsOver(t.ModelSwaps)
 		t.saveLocked()
