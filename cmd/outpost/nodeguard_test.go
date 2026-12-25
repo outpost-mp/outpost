@@ -78,6 +78,7 @@ var nodeLockKind = map[string]string{
 	"copyTurns.mu":       lockState,
 	"copyTurn.mu":        lockTurn, // one copy of the same thing at a time (oneCopy)
 	"statSampler.mu":     lockState,
+	"nvidiaPower.mu":     lockState,
 	"tailBuf.mu":         lockState,
 	"peerState.mu":       lockState,
 	"pyLibsState.mu":     lockState,
@@ -398,7 +399,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "mu runMu",
 			gStart:  "n",
-			gMu:     "srv port loaded tail taken crash lastUsed busy gen testURL key",
+			gMu:     "srv port loaded tail taken crash started answered lastUsed busy gen testURL key keyFile",
 		}),
 	},
 }

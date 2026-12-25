@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +27,50 @@ func gpuPowerW(dev string) float64 {
 		}
 	}
 	return 0
+}
+
+// nvidiaPower is the draw of a Windows machine's NVIDIA cards, as nvidia-smi gives it. Unlike on Linux nothing else in the
+// heartbeat needs that program there, so the heartbeat never waits for it: it takes the last answer, and a new one is
+// fetched beside it.
+type nvidiaPower struct {
+	mu     sync.Mutex
+	watts  float64
+	at     time.Time // of watts
+	asked  time.Time
+	asking bool
+}
+
+const (
+	nvidiaPowerEvery = 30 * time.Second // the page sums it over hours: that is often enough
+	nvidiaPowerOld   = 2 * time.Minute  // an answer from before this is no longer the draw
+)
+
+// now is the last known draw in watts, or 0. ask is nvidiaSMI.
+func (p *nvidiaPower) now(at time.Time, ask func() map[string]nvidiaStat) float64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.asking && (p.asked.IsZero() || at.Sub(p.asked) >= nvidiaPowerEvery) {
+		p.asking, p.asked = true, at
+		go func() {
+			w := nvidiaWatts(ask())
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.asking, p.watts, p.at = false, w, at
+		}()
+	}
+	if at.Sub(p.at) > nvidiaPowerOld {
+		return 0
+	}
+	return p.watts
+}
+
+// nvidiaWatts adds up the cards' draw.
+func nvidiaWatts(rows map[string]nvidiaStat) float64 {
+	var w float64
+	for _, r := range rows {
+		w += r.PowerW
+	}
+	return float64(int(w*10)) / 10
 }
 
 // raplSampler turns the CPU package energy counters (microjoules) into watts between two samples.

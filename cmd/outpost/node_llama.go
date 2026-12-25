@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"outpost/internal/store"
+	"outpost/transfer"
 )
 
 // ---------- paths ----------
@@ -106,14 +107,17 @@ func (n *Node) controllerClient(timeout time.Duration) *http.Client {
 // fetchFile downloads path from the controller into dst, resuming a partial
 // dst+".part" and verifying size and SHA-256. progress is called periodically.
 func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64)) error {
-	return n.fetchFileWatched(urlPath, dst, wantSHA, wantBytes, progress, watchRoom(dst), fetchGiveUp)
+	return n.fetchFileWatched(context.Background(), urlPath, dst, wantSHA, wantBytes, progress, watchRoom(dst), fetchGiveUp)
 }
 
 // fetchFileWatched is fetchFile with a choice of room: nil for a job's inputs and for Outpost's own updates, which may use what is kept free for them.
-// giveUp is how long it may get nothing at all.
-func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch, giveUp time.Duration) error {
+// giveUp is how long it may get nothing at all. It stops when ctx ends; the .part stays then too.
+func (n *Node) fetchFileWatched(ctx context.Context, urlPath, dst, wantSHA string, wantBytes int64, progress func(done int64), room *roomWatch, giveUp time.Duration) error {
 	defer n.oneCopy("file " + dst)() // two writers would mix their bytes in the .part
 	part := dst + ".part"
+	if err := transfer.SettlePart(part, wantSHA); err != nil { // of a copy from other nodes that stopped: it can have holes
+		return err
+	}
 	h := sha256.New()
 	var have int64
 	if f, err := os.Open(part); err == nil {
@@ -143,7 +147,7 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		before := done
 		var again bool
 		var err error
-		done, again, err = n.fetchRest(urlPath, part, h, done, func(d int64) {
+		done, again, err = n.fetchRest(ctx, urlPath, part, h, done, func(d int64) {
 			if progress != nil && time.Since(last) > 2*time.Second {
 				progress(d)
 				last = time.Now()
@@ -155,13 +159,20 @@ func (n *Node) fetchFileWatched(urlPath, dst, wantSHA string, wantBytes int64, p
 		if done > before {
 			try, moved = 1, time.Now()
 		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !again || time.Since(moved) > giveUp {
 			return err
 		}
 		if try == 1 {
 			log.Printf("download %s stopped at %s, trying again: %v", filepath.Base(dst), humanBytes(done), explainErr(err))
 		}
-		time.Sleep(min(time.Duration(try)*time.Second, 10*time.Second))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(time.Duration(try)*time.Second, 10*time.Second)):
+		}
 	}
 	if wantBytes > 0 && done != wantBytes {
 		return fmt.Errorf("the copy is incomplete (%d of %d bytes): try again", done, wantBytes)
@@ -183,11 +194,11 @@ var fetchGiveUp, fetchSilent = 5 * time.Minute, 45 * time.Second
 
 // fetchRest appends what is missing after the first have bytes to part (hashed in h) and returns how many bytes part has
 // then. again says that the link was the trouble, so that asking again can help.
-func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress func(done int64), room *roomWatch) (done int64, again bool, err error) {
+func (n *Node) fetchRest(ctx context.Context, urlPath, part string, h hash.Hash, have int64, progress func(done int64), room *roomWatch) (done int64, again bool, err error) {
 	// If the controller goes silent without closing the connection (powered off,
 	// a dropped network path), no read would ever return. Drop the request after
 	// fetchSilent without data.
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stall := time.AfterFunc(fetchSilent, func() { cancel(errDownloadStalled) })
 	defer stall.Stop()
@@ -482,6 +493,9 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	}
 	if clearCold {
 		l.cold = nil
+		if ticket != -1 { // somebody wants no model here, or another one: what was wrong with the last one is over
+			l.lastErr = ""
+		}
 	}
 	srv := l.srv
 	l.last.set(srv)
@@ -547,7 +561,11 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("load %s: %s", ml.Name, msg)
 		l.mu.Lock()
-		l.lastErr = msg
+		// Not when the load was refused before it touched anything: the model that runs, or that is unloaded for
+		// idleness, is still fine. A request that waits for its own model to come back (wake) reads the reason here.
+		if l.srv == nil && (l.cold == nil || waiting) {
+			l.lastErr = msg
+		}
 		l.mu.Unlock()
 		l.n.opStatus(op, ml.Name, "failed", 0, 0, msg)
 	}

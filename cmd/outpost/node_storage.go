@@ -5,7 +5,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
+
+	"outpost/transfer"
 )
 
 // nodeDisk is what Outpost's folders take on this node, and the limit the controller set. Guarded by Node.mu.
@@ -201,6 +205,31 @@ func (n *Node) makeRoomUnderLimit(need int64, target string, rp *Reclaim) error 
 type pendingCopy struct {
 	dir   string
 	final int64
+}
+
+// arrivedBytes is how much of a file of size bytes is there. A copy from other nodes gives its .part the full size at
+// once, with holes that take no room on the disk yet, and lists the chunks that have arrived beside it: those count.
+func arrivedBytes(path string, size int64) int64 { return arrivedBytesOn(runtime.GOOS, path, size) }
+
+func arrivedBytesOn(goos, path string, size int64) int64 {
+	if goos == "windows" || !strings.HasSuffix(path, ".part") { // NTFS gives such a file all its room at the start
+		return size
+	}
+	if done, _, ok := transfer.PartDone(path); ok {
+		return min(done, size)
+	}
+	return size
+}
+
+// storedBytes is how much of a model file that is being fetched to dst is there, whole or in its .part.
+func storedBytes(dst string) int64 {
+	if st, err := os.Stat(dst); err == nil {
+		return st.Size()
+	}
+	if st, err := os.Stat(dst + ".part"); err == nil {
+		return arrivedBytes(dst+".part", st.Size())
+	}
+	return 0
 }
 
 // pendingBytes is what the copies in progress (other than except) have still

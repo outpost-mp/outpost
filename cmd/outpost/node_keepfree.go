@@ -1,6 +1,12 @@
 package main
 
-import "strings"
+import (
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
 
 // Node side of "keep memory free" (keepfree.go): when a model loads, leave the owner's reserve of GPU
 // memory for other programs. llama.cpp's own fitting (--fit-target, a margin per device on top of its
@@ -36,6 +42,30 @@ func applyKeepFree(ml *ModelLoad, keep int64, total uint64, nGPU int, hasFlag bo
 	}
 	if hasFlag {
 		ml.FitTargetMiB = fitDefaultMiB + int(keep/int64(nGPU)>>20)
+	}
+}
+
+// keepFreeFile keeps the last reserve of GPU memory the node heard, in bytes. A node that starts loads its model again
+// before the controller's settings arrive, and without this that load took the whole card. No file: no reserve.
+func (n *Node) keepFreeFile() string { return filepath.Join(n.dataDir, "keep-gpu-free") }
+
+func (n *Node) loadKeepFree() {
+	b, err := os.ReadFile(n.keepFreeFile())
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("could not read how much GPU memory to keep free; the controller will say it again: %v", explainErr(err))
+	}
+	v, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	n.keepVRAM.Store(max(v, 0))
+}
+
+// setKeepFree takes the reserve the controller sent, and saves it when it is another one.
+func (n *Node) setKeepFree(v int64) {
+	v = max(v, 0)
+	if n.keepVRAM.Swap(v) == v {
+		return
+	}
+	if err := os.WriteFile(n.keepFreeFile(), []byte(strconv.FormatInt(v, 10)+"\n"), 0o600); err != nil {
+		log.Printf("could not save how much GPU memory to keep free: %v", explainErr(err))
 	}
 }
 

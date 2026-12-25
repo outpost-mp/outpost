@@ -180,7 +180,9 @@ func nvidiaDriverVersion() string {
 		return nvidiaDrv.val
 	}
 	nvidiaDrv.at = time.Now()
-	nvidiaDrv.val = parseNvidiaDriver(cmdOut("nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"))
+	if out, hung := smiTool.ask("--query-gpu=driver_version", "--format=csv,noheader"); !hung { // else the last answer stays
+		nvidiaDrv.val = parseNvidiaDriver(out)
+	}
 	return nvidiaDrv.val
 }
 

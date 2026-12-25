@@ -8,10 +8,12 @@ package main
 // (package transfer), then closes the workspace.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"net/url"
@@ -24,7 +26,18 @@ import (
 // maxJobFiles caps the blob bytes moved in either direction for one job.
 const maxJobFiles = 2 << 30
 
-func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
+// stoppedStatus is how a job ends whose context is over, "" while it is not.
+func stoppedStatus(ctx context.Context) string {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "timed_out"
+	case ctx.Err() != nil:
+		return "cancelled"
+	}
+	return ""
+}
+
+func (n *Node) writeInputs(ctx context.Context, dir, jobID string, inputs []FileEntry) *ErrInfo {
 	var blobs int64
 	for _, f := range inputs {
 		p, err := safeJoin(dir, f.Path)
@@ -42,7 +55,7 @@ func (n *Node) writeInputs(dir, jobID string, inputs []FileEntry) *ErrInfo {
 				return errf("disk_full", true, "not enough disk space for %s", f.Path)
 			}
 			u := "/v1/jobs/" + url.PathEscape(jobID) + "/inputs?path=" + url.QueryEscape(f.Path)
-			if err := n.fetchFileWatched(u, p, f.SHA256, f.Bytes, nil, nil, disconnectGrace); err != nil {
+			if err := n.fetchFileWatched(ctx, u, p, f.SHA256, f.Bytes, nil, nil, disconnectGrace); err != nil {
 				return errf("fetch_failed", true, "file %s: %v", f.Path, err)
 			}
 			if f.Extract {

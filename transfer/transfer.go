@@ -27,6 +27,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -299,6 +300,7 @@ type Request struct {
 	Token    string
 	Chunk    int64            // 0 = ChunkSize; must match the peers' chunk list to be used
 	Progress func(done int64) // called after each finished chunk
+	Room     func() error     // when set, asked before each write (by one writer at a time); an error ends the copy
 }
 
 // Result lists peers that served data failing its chunk hash or the final hash.
@@ -328,6 +330,7 @@ type fetchState struct {
 	suspect  map[string]bool // sent a chunk that does not match another peer's hash list: bad only if that list proves right
 	f        *os.File
 	log      *os.File
+	roomMu   sync.Mutex // one question to req.Room at a time
 }
 
 // Fetch downloads req.ID from the peers into req.Dest.
@@ -349,12 +352,13 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer f.Close()
-	if err := f.Truncate(req.Size); err != nil {
+	st.f = f
+	here, err := f.Stat()
+	if err != nil {
 		return Result{}, err
 	}
-	st.f = f
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	fresh := !st.loadDone(part + ".done")
+	fresh := !st.loadDone(part+".done", here.Size())
 	if fresh {
 		flags |= os.O_TRUNC
 	}
@@ -363,10 +367,18 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer lg.Close()
-	if fresh {
+	if fresh { // written before the file gets its full size: after that, a chunk that is not there cannot be told from one that is
 		if _, err := fmt.Fprintln(lg, st.doneHead()); err != nil {
 			return Result{}, err
 		}
+		for i := range st.done {
+			if _, err := fmt.Fprintln(lg, i); err != nil {
+				return Result{}, err
+			}
+		}
+	}
+	if err := f.Truncate(req.Size); err != nil {
+		return Result{}, err
 	}
 	st.log = lg
 	for i := 0; i < st.n; i++ {
@@ -444,27 +456,109 @@ func (s *fetchState) doneHead() string {
 	return "sha256:" + strings.ToLower(s.req.SHA256) + ":" + strconv.FormatInt(s.chunk, 10)
 }
 
-// loadDone reads the list of finished chunks. It is false when there is none for this very file: a list left by an
-// older file of the same name would pass off its chunks as this one's. Lists from before 2026-12-24 do not say.
-func (s *fetchState) loadDone(path string) bool {
+// loadDone reads the list of finished chunks into s.done. It is false when the list has to be written anew: there is
+// none for this very file (a list left by an older file of the same name would pass off its chunks as this one's; lists
+// from before 2026-12-24 do not say), or it names chunks that a file of size bytes does not hold, because something else
+// cut the file since. Those are fetched again.
+func (s *fetchState) loadDone(path string, size int64) bool {
+	head, listed, ok := readDone(path)
+	if !ok || head != "" && head != s.doneHead() {
+		return false
+	}
+	whole := true
+	for _, i := range listed {
+		if i >= s.n {
+			continue
+		}
+		if min(int64(i+1)*s.chunk, s.req.Size) > size {
+			whole = false
+			continue
+		}
+		s.done[i] = true
+	}
+	return whole
+}
+
+// readDone reads a list of finished chunks: its first line ("" in a list from before 2026-12-24) and their numbers.
+func readDone(path string) (head string, chunks []int, ok bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return "", nil, false
 	}
 	lines := strings.Fields(string(b))
-	if len(lines) == 0 || strings.HasPrefix(lines[0], "sha256:") && lines[0] != s.doneHead() {
-		return false
+	if len(lines) == 0 {
+		return "", nil, false
+	}
+	if strings.HasPrefix(lines[0], "sha256:") {
+		head = lines[0]
 	}
 	for _, ln := range lines {
-		if i, err := strconv.Atoi(ln); err == nil && i >= 0 && i < s.n {
-			s.done[i] = true
+		if i, err := strconv.Atoi(ln); err == nil && i >= 0 {
+			chunks = append(chunks, i)
 		}
 	}
-	return true
+	return head, chunks, true
+}
+
+// PartDone says how much of an unfinished file has arrived when its list of finished chunks (part+".done") lies beside
+// it: done bytes in all, of which the first lead without a gap. Such a file has its full size from the start and holes
+// where chunks are missing, so its size says nothing. ok is false without a list: then the file has no holes.
+func PartDone(part string) (done, lead int64, ok bool) {
+	return partDone(part, "")
+}
+
+// partDone is PartDone; with a SHA-256, a list that belongs to another file counts as empty.
+func partDone(part, sha string) (done, lead int64, ok bool) {
+	head, chunks, ok := readDone(part + ".done")
+	if !ok {
+		_, err := os.Stat(part + ".done")
+		return 0, 0, err == nil // an empty list: nothing is known to have arrived
+	}
+	st, err := os.Stat(part)
+	if err != nil {
+		return 0, 0, true
+	}
+	chunk := int64(ChunkSize)
+	if f := strings.Split(head, ":"); len(f) == 3 {
+		if sha != "" && !strings.EqualFold(f[1], sha) {
+			return 0, 0, true
+		}
+		if c, err := strconv.ParseInt(f[2], 10, 64); err == nil && c > 0 {
+			chunk = c
+		}
+	}
+	have := map[int]bool{}
+	for _, i := range chunks {
+		if off := int64(i) * chunk; !have[i] && off/chunk == int64(i) && off < st.Size() {
+			have[i] = true
+			done += min(chunk, st.Size()-off)
+		}
+	}
+	for i := 0; have[i]; i++ {
+		lead = min(int64(i+1)*chunk, st.Size())
+	}
+	return done, lead, true
+}
+
+// SettlePart makes the unfinished file of a stopped Fetch one that an ordinary download can go on with: it is cut to
+// the chunks that arrived without a gap, and its list is removed. sha is the SHA-256 the file is to have ("" when not
+// known). Without a list it does nothing. When it is stopped halfway, both files still say the truth to Fetch and to
+// SettlePart: the list only counts as far as the file goes.
+func SettlePart(part, sha string) error {
+	_, lead, ok := partDone(part, sha)
+	if !ok {
+		return nil
+	}
+	if err := os.Truncate(part, lead); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(part); err != nil {
+			return err
+		}
+	}
+	return os.Remove(part + ".done")
 }
 
 func (s *fetchState) newReq(ctx context.Context, p Peer, path string) (*http.Request, error) {
-	r, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.Addr+path, nil)
+	r, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.Addr+(&url.URL{Path: path}).EscapedPath(), nil) // a file's name may hold #, ? or %
 	if err != nil {
 		return nil, err
 	}
@@ -706,16 +800,32 @@ type diskError struct{ error }
 
 // localWriter remembers that it was the write that failed, not the read from the peer.
 type localWriter struct {
-	w   io.Writer
-	err error
+	w    io.Writer
+	room func() error // nil: the room is not watched
+	err  error
 }
 
 func (l *localWriter) Write(p []byte) (int, error) {
+	if l.room != nil {
+		if l.err = l.room(); l.err != nil {
+			return 0, l.err
+		}
+	}
 	n, err := l.w.Write(p)
 	if err != nil {
 		l.err = err
 	}
 	return n, err
+}
+
+// room asks whether the disk still has room.
+func (s *fetchState) room() error {
+	if s.req.Room == nil {
+		return nil
+	}
+	s.roomMu.Lock()
+	defer s.roomMu.Unlock()
+	return s.req.Room()
 }
 
 func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int) error {
@@ -765,7 +875,7 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 	if resp.StatusCode != http.StatusPartialContent {
 		return refusal{fmt.Errorf("%s returned %s", p.Name, resp.Status)}
 	}
-	local := &localWriter{w: io.NewOffsetWriter(s.f, off)}
+	local := &localWriter{w: io.NewOffsetWriter(s.f, off), room: s.room}
 	var w io.Writer = local
 	if part.h != nil {
 		w = io.MultiWriter(w, part.h)

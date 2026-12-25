@@ -142,13 +142,16 @@ type sdMgr struct {
 	port     int
 	loaded   string // which model and options the running server has loaded
 	tail     *tailBuf
-	taken    bool   // the last server ended because another program has its port
-	crash    string // how the last server crashed, "" when it did not (sdCrash)
+	taken    bool      // the last server ended because another program has its port
+	crash    string    // how the last server crashed, "" when it did not (sdCrash)
+	started  time.Time // when the running server was started
+	answered bool      // and whether it has answered since: until then it is loading its model
 	lastUsed time.Time
 	busy     int
 	gen      int
 	testURL  string // tests: a stand-in server's address
 	key      string // random key the running sd-server was started with ("" = this build has no key option)
+	keyFile  string // the file it reads that key from, until it has answered
 	runMu    sync.Mutex
 }
 
@@ -242,14 +245,11 @@ func sdSupportsKeyFile(server string) bool {
 	if v, ok := sdKeyFlagCache.Load(server); ok {
 		return v.(bool)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, server, "-h")
-	cmd.Dir = filepath.Dir(server)
-	cmd.Env = llamaEnv(filepath.Dir(server))
-	cmd.WaitDelay = childWaitDelay
-	out, _ := cmd.CombinedOutput()
-	ok := strings.Contains(string(out), "--api-key-file")
+	help, ok := programHelp(server, "-h")
+	if !ok {
+		return false // for this start: it is asked again later
+	}
+	ok = strings.Contains(help, "--api-key-file")
 	sdKeyFlagCache.Store(server, ok)
 	return ok
 }
@@ -283,9 +283,13 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		return nil
 	}
 	same := m.srv != nil && m.loaded == loadedKey
+	loading, since := !m.answered, time.Since(m.started)
 	m.mu.Unlock()
-	if same {
-		return m.waitReady(ctx, 30*time.Second)
+	if same && !loading {
+		return m.waitReady(ctx, sdAnswerLimit)
+	}
+	if same { // the picture that started it was stopped before it was ready: it has what is left of its time
+		return m.waitLoaded(ctx, max(sdReadyLimit-since, min(sdAnswerLimit, sdReadyLimit)))
 	}
 	m.stop()
 	if err := m.n.leavingErr(); err != nil {
@@ -301,7 +305,8 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	}
 	args := sdServerArgs(spec, modelDir, port)
 	// A random key in a file only this process can read (not on the command line, which a sandboxed
-	// command can read); the file is removed once the server answers.
+	// command can read); the file is removed once the server answers or has ended, and not when a picture is
+	// stopped meanwhile: the server may not have read it yet, and would refuse every request after that.
 	var keyFile, key string
 	if sdSupportsKeyFile(rt.ServerPath) {
 		key = randHex(16)
@@ -309,7 +314,6 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		if err := os.WriteFile(keyFile, []byte(key+"\n"), 0o600); err != nil {
 			return err
 		}
-		defer os.Remove(keyFile)
 		args = append(args, "--api-key-file", keyFile)
 	}
 	cmd := newSDCmd(rt.ServerPath, args)
@@ -318,6 +322,7 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	m.n.lockEngineNet(cmd)
 	srv, err := m.n.startChild(cmd, sdStop)
 	if err != nil {
+		os.Remove(keyFile)
 		return err
 	}
 	log.Printf("sd-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
@@ -325,12 +330,14 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	leaving := srv.keep()
 	if leaving == nil {
 		m.srv, m.port, m.loaded, m.tail, m.key, m.crash = srv, port, loadedKey, tail, key, ""
+		m.started, m.answered, m.keyFile = time.Now(), false, keyFile
 	}
 	m.gen++
 	gen := m.gen
 	m.mu.Unlock()
 	if leaving != nil {
 		srv.kill()
+		os.Remove(keyFile)
 		return leaving
 	}
 	// A vLLM load can have come in since the card was asked for (takeGPU). It says so before it stops the picture
@@ -338,10 +345,12 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 	if m.n.vllm.holdsCard() {
 		m.stop()
 		srv.kill()
+		os.Remove(keyFile)
 		return errVLLMHolds
 	}
 	go func() {
 		<-srv.exited
+		os.Remove(keyFile)
 		// It loads the model first and opens the port after that. Not every build says that it could not, so look too.
 		taken := strings.Contains(tail.String(), portTakenSD) || !portFree("127.0.0.1", port)
 		m.mu.Lock()
@@ -352,8 +361,12 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		m.mu.Unlock()
 		m.n.resendHello()
 	}()
-	// Loading a large model from disk can take minutes.
-	err = m.waitReady(ctx, sdReadyLimit)
+	return m.waitLoaded(ctx, sdReadyLimit) // loading a large model from disk can take minutes
+}
+
+// waitLoaded is waitReady for a server that has not answered yet.
+func (m *sdMgr) waitLoaded(ctx context.Context, timeout time.Duration) error {
+	err := m.waitReady(ctx, timeout)
 	if errors.Is(err, errSDNotReady) {
 		m.stop() // it had its time: left running it keeps the GPU memory, and the next picture would wait for it again
 	}
@@ -362,6 +375,9 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 
 // sdReadyLimit is how long sd-server may take to answer after it was started.
 var sdReadyLimit = 15 * time.Minute
+
+// sdAnswerLimit is how long one that has its model loaded may take.
+const sdAnswerLimit = 30 * time.Second
 
 // errSDNotReady: sd-server runs but did not answer within the time it was given.
 var errSDNotReady = errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
@@ -423,6 +439,14 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
 			if ok {
+				m.mu.Lock()
+				m.answered = true
+				keyFile := m.keyFile
+				m.keyFile = ""
+				m.mu.Unlock()
+				if keyFile != "" {
+					os.Remove(keyFile)
+				}
 				return nil
 			}
 		}

@@ -1,0 +1,184 @@
+//go:build linux
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// scriptTool is a hwTool that runs a shell script.
+func scriptTool(t *testing.T, limit, quiet time.Duration, body string) (tool *hwTool, runs func() int, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	p := filepath.Join(dir, "smi")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nd="+dir+"\necho x >> \"$d/runs\"\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &hwTool{name: p, limit: limit, quiet: quiet}, func() int {
+		b, _ := os.ReadFile(filepath.Join(dir, "runs"))
+		return strings.Count(string(b), "x")
+	}, dir
+}
+
+const oneCard = `echo "00000000:01:00.0, 8192, 1024, 37, 54, 120.5"`
+
+// With a driver that hangs, a heartbeat used to wait for two queries for each card, and the node went offline.
+func TestHangingNvidiaSMIDoesNotHoldTheHeartbeat(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x10de"}, {"vendor": "0x10de"}, {"vendor": "0x10de"}})
+	const limit = 2 * time.Second
+	tool, runs, dir := scriptTool(t, limit, time.Hour, `[ -e "$d/well" ] || exec sleep 60; `+oneCard)
+	s := newStatSampler()
+	s.follow(linuxGPUDevices())
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat { return querySMI(tool) })
+
+	begin := time.Now()
+	if hb := s.sample(); len(hb.GPUUtilPct) != 3 {
+		t.Fatalf("readings: %v", hb.GPUUtilPct)
+	}
+	if took := time.Since(begin); took > 2*limit || runs() != 1 {
+		t.Errorf("a heartbeat waited %s for %d runs, want one run of at most %s", took, runs(), limit)
+	}
+	begin = time.Now()
+	for range 5 {
+		s.sample()
+	}
+	if took := time.Since(begin); took > limit || runs() != 1 {
+		t.Errorf("the next five heartbeats took %s and started it %d times", took, runs()-1)
+	}
+
+	// It is tried again beside the heartbeats, and used once it answers.
+	writeBytes(t, filepath.Join(dir, "well"), 1)
+	tool.mu.Lock()
+	tool.next = time.Now()
+	tool.mu.Unlock()
+	waitFor(t, func() bool { return s.sample().GPUUtilPct[0] == 37 })
+	if runs() > 3+int(time.Since(begin)/(10*time.Millisecond)) {
+		t.Errorf("%d runs", runs())
+	}
+}
+
+// A program that is stuck in the driver does not end when it is killed.
+func TestStuckToolIsNotStartedAgain(t *testing.T) {
+	tool, runs, _ := scriptTool(t, time.Second, 0, oneCard)
+	tool.hung, tool.running = true, 1 // it is still there, and its quiet time is over
+	for range 3 {
+		if out, hung := tool.ask(); out != "" || !hung {
+			t.Fatalf("%q %v", out, hung)
+		}
+	}
+	if tool.mu.Lock(); tool.running != 1 {
+		t.Error("another one was started beside it")
+	}
+	tool.running = 0 // it ended at last
+	tool.mu.Unlock()
+	waitFor(t, func() bool { _, hung := tool.ask(); return !hung })
+	if runs() == 0 {
+		t.Error("never asked again")
+	}
+}
+
+func TestToolThatFailsIsNotOneThatHangs(t *testing.T) {
+	tool, runs, _ := scriptTool(t, 20*time.Second, time.Hour, `case "$*" in *power.draw*) echo "Field power.draw is not a valid field"; exit 2;; esac; echo "00000000:01:00.0, 8192, 1024, 37, 54"`)
+	if got := querySMI(tool); got["0000:01:00.0"].UtilPct != 37 || runs() != 2 || tool.hangs() {
+		t.Errorf("a driver that refuses the power query: %+v after %d runs", got, runs())
+	}
+	gone := &hwTool{name: filepath.Join(t.TempDir(), "none"), limit: 20 * time.Second, quiet: time.Hour}
+	if got := querySMI(gone); got != nil || gone.hangs() {
+		t.Errorf("no nvidia-smi: %+v, hangs %v", got, gone.hangs())
+	}
+}
+
+func TestCardKeepsItsMemoryWhileNvidiaSMIHangs(t *testing.T) {
+	const slot = "0000:77:00.0"
+	t.Cleanup(func() { smiTotals.Delete(slot) })
+	if got := nvidiaVRAMTotal(slot, map[string]nvidiaStat{slot: {TotalB: 8 << 30}}, false); got != 8<<30 {
+		t.Fatal(got)
+	}
+	set := func(hung bool) {
+		smiTool.mu.Lock()
+		smiTool.hung, smiTool.next = hung, time.Now().Add(time.Hour)
+		smiTool.mu.Unlock()
+	}
+	set(true)
+	defer set(false)
+	if got := nvidiaVRAMTotal(slot, nil, false); got != 8<<30 {
+		t.Errorf("%d bytes while it hangs, want what it said before", got)
+	}
+	set(false)
+	if got := nvidiaVRAMTotal(slot, nil, false); got != 0 {
+		t.Errorf("%d bytes for a card nvidia-smi does not list", got)
+	}
+}
+
+// The heartbeat on Windows never waits for nvidia-smi.
+func TestNvidiaPowerIsReadBesideTheHeartbeat(t *testing.T) {
+	var p nvidiaPower
+	now := time.Now()
+	asks, gate := make(chan struct{}, 10), make(chan struct{})
+	ask := func() map[string]nvidiaStat {
+		asks <- struct{}{}
+		<-gate
+		return map[string]nvidiaStat{"a": {PowerW: 100.26}, "b": {PowerW: 50}}
+	}
+	for range 3 {
+		if w := p.now(now, ask); w != 0 { // does not wait for the gate
+			t.Fatalf("%v W before any answer", w)
+		}
+	}
+	<-asks
+	close(gate)
+	waitFor(t, func() bool { return p.now(now, ask) == 150.2 })
+	if len(asks) != 0 {
+		t.Error("asked again at once")
+	}
+	if w := p.now(now.Add(20*time.Second), ask); w != 150.2 || len(asks) != 0 {
+		t.Errorf("20 s later: %v W, asked %d times", w, len(asks))
+	}
+	stuck := make(chan struct{})
+	defer close(stuck)
+	hang := func() map[string]nvidiaStat { <-stuck; return nil }
+	if w := p.now(now.Add(time.Minute), hang); w != 150.2 {
+		t.Errorf("a minute later, while it asks: %v W", w)
+	}
+	if w := p.now(now.Add(5*time.Minute), hang); w != 0 {
+		t.Errorf("no answer for five minutes, and still %v W", w)
+	}
+}
+
+func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
+	s := newStartNode(t)
+	s.rt.Variant = "linux-x64-vulkan"
+	s.script("llama-bench", `echo run >> "$d/benched"; echo '[{"n_gen":32,"avg_ts":20}]'`)
+	runs := func() int {
+		b, _ := os.ReadFile(filepath.Join(s.dir, "benched"))
+		return strings.Count(string(b), "run")
+	}
+	add := func(name, file string, bytes int64) {
+		s.model(name, file)
+		s.manifest(name, ModelFile{Path: file, Bytes: bytes})
+	}
+	add("huge", "huge.gguf", 40<<30)
+	add("img-sdxl-turbo", "sd_xl.safetensors", 7<<30)
+	add("img-flux", "flux.gguf", 6<<30)
+	add("hf", "config.json", 5<<30)
+	add("nomic-embed-text-v1.5-q8", "nomic.gguf", 146<<20)
+	for range 2 {
+		if c := s.ensureGPUCheck(s.rt, "huge", false); c == nil || c.Skipped != gpuCheckNoModel || runs() != 0 {
+			t.Fatalf("no model can be timed: %+v, %d runs", c, runs())
+		}
+	}
+	add("little", "little.gguf", 9<<30)
+	if c := s.ensureGPUCheck(s.rt, "huge", true); c == nil || c.Skipped == "" || runs() != 0 {
+		t.Errorf("a request waits, and yet it is timed: %+v", c)
+	}
+	for range 2 {
+		if c := s.ensureGPUCheck(s.rt, "huge", false); c == nil || c.Skipped != "" || c.GPUTPS != 20 || c.Model != "little" || runs() != 2 {
+			t.Errorf("with a small model: %+v, %d runs (one for the CPU, one for the GPU)", c, runs())
+		}
+	}
+}

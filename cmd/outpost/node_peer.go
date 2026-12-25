@@ -102,9 +102,10 @@ func (n *Node) fetchFromPeers(mp ModelPush, f ModelFile, dst string, progress fu
 	for i, p := range mp.Peers {
 		peers[i] = transfer.Peer(p)
 	}
+	defer n.oneCopy("file " + dst)() // as fetchFileWatched: they use the same .part
 	res, err := transfer.Fetch(context.Background(), transfer.Request{
 		ID: mp.Name + "/" + f.Path, Dest: dst, Size: f.Bytes, SHA256: f.SHA256,
-		Peers: peers, Token: mp.PeerToken, Progress: progress,
+		Peers: peers, Token: mp.PeerToken, Progress: progress, Room: watchRoom(dst).check,
 	})
 	return res.Bad, err
 }
