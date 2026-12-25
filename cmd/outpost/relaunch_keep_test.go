@@ -69,4 +69,13 @@ func TestKeepRunningVersion(t *testing.T) {
 		t.Errorf("after a failed copy: %v", got)
 	}
 	keepRunningVersion(filepath.Join(mine, "not", "there")) // must only return
+
+	// Someone went back to an older version, and this program only stands in because that one did not start.
+	dir = t.TempDir()
+	os.WriteFile(filepath.Join(dir, agentBinaryName("0.0.1")), []byte("old"), 0o755)
+	os.WriteFile(pinPath(dir), []byte("0.0.1"), 0o644)
+	keepRunningVersion(dir)
+	if got, ok := selectTarget(dir); slicesHas(installedCopies(dir), Version) || readPin(dir) != "0.0.1" {
+		t.Errorf("the rollback was ended: %v %v, pin %q", got, ok, readPin(dir))
+	}
 }

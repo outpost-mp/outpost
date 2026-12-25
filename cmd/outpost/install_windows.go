@@ -97,6 +97,13 @@ func finishNodeWindows(data, exe, oldExe string, asService, noDefender bool) err
 	if err != nil {
 		return err
 	}
+	if asService {
+		// First, so that no other account can change the program between its copy and the lock: only SYSTEM and
+		// administrators may write here (full review P2-16), or any local account could plant a program that runs
+		// as SYSTEM. A folder that cannot be locked is reported below, where it is locked again for the new program.
+		recordInstallingUser(data)
+		_ = lockProgramFolder(data)
+	}
 	endOldRollbackIn(data)
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(exe)) {
 		if err := putProgram(self, exe, os.Rename); err != nil {
@@ -109,9 +116,7 @@ func finishNodeWindows(data, exe, oldExe string, asService, noDefender bool) err
 		openPeerPortWindows()
 	}
 	if asService {
-		// Before the Defender exclusion and the service: only SYSTEM and administrators may write here
-		// (full review P2-16), or any local account could plant a program that runs as SYSTEM.
-		recordInstallingUser(data)
+		// Again: the new program gets its rights, before the Defender exclusion and the service.
 		if err := lockProgramFolder(data); err != nil {
 			fmt.Printf("Could not restrict %s to administrators (%v).\nOther accounts on this PC may be able to write there; fix the folder's permissions by hand.\n", lockRoot(data), err)
 		}
@@ -175,7 +180,13 @@ func removeOldExe(oldExe, data string) {
 	}
 	fmt.Printf("Outpost's program moved from %s into the node's own folder, which other accounts cannot change.\n", oldExe)
 	if os.Remove(oldExe) != nil { // a tray icon still runs from it
-		p, err := windows.UTF16PtrFromString(oldExe)
+		// Under a name of its own: Windows remembers the name, and an older release installed again before the
+		// restart would put its program back under the usual one.
+		left := launcherSwap{exe: oldExe}.oldName()
+		if os.Rename(oldExe, left) != nil {
+			left = oldExe
+		}
+		p, err := windows.UTF16PtrFromString(left)
 		if err == nil {
 			err = windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 		}

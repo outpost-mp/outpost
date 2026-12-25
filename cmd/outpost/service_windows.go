@@ -255,12 +255,11 @@ func startServiceAsUser() error {
 }
 
 func stopService(s *mgr.Service) {
-	if st, err := s.Control(svc.Stop); err == nil {
-		for i := 0; i < 40 && st.State != svc.Stopped; i++ {
-			time.Sleep(250 * time.Millisecond)
-			if st, err = s.Query(); err != nil {
-				return
-			}
+	// The service gives its node 20 s to end. An error may mean that it is stopping already, so its state decides.
+	_, _ = s.Control(svc.Stop)
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+		if st, err := s.Query(); err != nil || st.State == svc.Stopped || st.State == svc.Running && st.Accepts&svc.AcceptStop == 0 {
+			return
 		}
 	}
 }

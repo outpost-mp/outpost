@@ -10,7 +10,13 @@ import (
 // For a program that a launcher started: nobody else makes the copy. A failure costs only the way back and never the
 // start; it is tried again at the next one. ensureSelfCopy writes under a name no launcher takes for a program, and
 // gives the copy its own name when it is whole and on disk.
+//
+// Not while an older version is pinned: then this program only stands in for one that did not start, and a copy newer
+// than the pin would end that rollback (selectTarget).
 func keepRunningVersion(agentDir string) {
+	if pin := readPin(agentDir); pin != "" && compareVersions(Version, pin) > 0 {
+		return
+	}
 	for _, c := range installedCopies(agentDir) {
 		if c.version != Version {
 			continue

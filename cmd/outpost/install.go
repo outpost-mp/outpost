@@ -456,7 +456,8 @@ func installNode(args []string) error {
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
 
-	if *data == "" {
+	kept := *data == ""
+	if kept {
 		usual := []string{filepath.Join(u.HomeDir, ".outpost", "node")}
 		if savedAccount != nil { // another account's own folder is not one to take over with --user
 			usual = append(usual, filepath.Join(savedAccount.HomeDir, ".outpost", "node"))
@@ -482,7 +483,12 @@ func installNode(args []string) error {
 	// The installer is root, and the account it installs for owns its home folder and, after a first
 	// install, the data folder. Everything below goes through os.Root, which refuses a link that leads
 	// out of the folder, so a planted link cannot make root create, overwrite or hand over a file elsewhere.
-	nd, err := openNodeDir(u.HomeDir, dir, *data != "", uid, gid)
+	var nd *os.Root
+	if kept = kept && *data != ""; kept { // the installed service's own folder, which nobody typed now
+		nd, err = openKeptDir(savedAccount, dir)
+	} else {
+		nd, err = openNodeDir(u.HomeDir, dir, *data != "", uid, gid)
+	}
 	if err != nil {
 		return err
 	}
@@ -742,6 +748,35 @@ func openNodeDir(home, dir string, explicit bool, uid, gid int) (*os.Root, error
 		}
 	}
 	return os.OpenRoot(dir)
+}
+
+// openKeptDir opens the data folder an installed service uses. An admin chose it once, but the service's account owns it
+// and may have put a link in its place since, so root takes it only when what it opens belongs to that account.
+func openKeptDir(owner *user.User, dir string) (*os.Root, error) {
+	if owner == nil {
+		return nil, fmt.Errorf("the account the installed service runs as does not exist; add --data %s to go on with its folder", dir)
+	}
+	uid, _ := strconv.Atoi(owner.Uid)
+	gid, _ := strconv.Atoi(owner.Gid)
+	var nd *os.Root
+	var err error
+	if rel, rerr := filepath.Rel(owner.HomeDir, dir); rerr == nil && rel != "." && filepath.IsLocal(rel) {
+		nd, err = openNodeDir(owner.HomeDir, dir, false, uid, gid)
+	} else {
+		nd, err = os.OpenRoot(dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	fi, err := nd.Stat(".")
+	if err == nil && !ownedBy(fi, uid) {
+		err = fmt.Errorf("%s does not belong to %s, the account the installed service runs as; if it is the right folder, add --data %s", dir, owner.Username, dir)
+	}
+	if err != nil {
+		nd.Close()
+		return nil, err
+	}
+	return nd, nil
 }
 
 func homeLinkError(dir string, err error) error {
