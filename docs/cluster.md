@@ -88,6 +88,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 - Helpers stop their own model while lending. Their details say **Lending memory to X**. A helper that was
   offline when its pool was unloaded and starts lending again after a restart is told to stop when it reports in.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
+- A helper keeps the parts of the model it was sent in a cache of its own (`llama/rpc-cache` in the node's data folder), so the next load of the same model starts sooner. The cache is removed when the pool ends, and emptied when the helper starts lending on another llama.cpp build than the one that filled it. It shows as *Pooling cache* in the node's storage bar and counts toward the node's storage limit.
 - **At most 16 devices:** llama.cpp spreads a model over at most 16 graphics cards and processors. The main node's
   processor is one, each of its graphics cards is one (on a Mac main node Metal is one and Apple's Accelerate library one more), and a helper counts once per graphics card, built-in graphics included, or once if it has none.
   That makes at most 15 helpers with one device each; a bigger pool is refused with the number to leave out. Fewer

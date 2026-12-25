@@ -25,3 +25,6 @@ changed the same node, and for a put-back that is weeks old. It got its own desi
 (a window of milliseconds); a model adopted from the controller's disk whose file changed size meanwhile stays "checking files"; reports
 from threads to the project chat held in memory for up to 10 minutes are lost; a scheduled run is lost if the controller ends between
 saving its next time and making the task; a part file of a scheduled backup stays in the backup folder.
+
+
+**Fixed since:** the plan's rename that was cut half way ([leftovers-tasks](leftovers-tasks.md)).
