@@ -61,7 +61,11 @@ func TestInstallEndpoints(t *testing.T) {
 	if w := installGet(c, "/install/bin/linux-amd64?t="+tok, "192.168.1.50"); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "#!") {
 		t.Fatalf("bin: %d", w.Code)
 	}
-	if w := installGet(c, "/install/bin/darwin-arm64?t="+tok, "192.168.1.50"); w.Code != 404 {
+	missing := "darwin-arm64"
+	if missing == thisPlatform() {
+		missing = "darwin-amd64" // the controller hands out its own program for its own platform
+	}
+	if w := installGet(c, "/install/bin/"+missing+"?t="+tok, "192.168.1.50"); w.Code != 404 {
 		t.Fatalf("missing release should 404, got %d", w.Code)
 	}
 	if w := installGet(c, "/install.ps1?t="+tok, "192.168.1.50"); w.Code != 200 || !strings.Contains(w.Body.String(), "Get-FileHash") {

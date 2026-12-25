@@ -68,8 +68,8 @@ func installStartMenuEntry(exe, data string, service bool) {
 // ensureStartMenuEntry adds the entry once on a service node that was installed before there was one: web-UI
 // updates do not run the installer again. It runs as SYSTEM, after the node folder was locked.
 func ensureStartMenuEntry(data string) {
-	marker, exe := filepath.Join(data, startMenuMarker), filepath.Join(filepath.Dir(data), "outpost.exe")
-	if os.Getenv("OUTPOST_SERVICE") != "1" || fileExists(marker) || !fileExists(exe) {
+	marker, exe := filepath.Join(data, startMenuMarker), launcherFor(data, "")
+	if os.Getenv("OUTPOST_SERVICE") != "1" || fileExists(marker) || exe == "" {
 		return
 	}
 	if err := addStartMenuEntry(exe, data, true); err != nil {

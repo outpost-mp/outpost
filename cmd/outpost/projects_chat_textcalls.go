@@ -268,8 +268,10 @@ func maskQuoted(text string) (string, func(string) string) {
 			continue
 		}
 		key := fmt.Sprintf("\x00q%d\x00", i)
-		saved[key] = s
-		out.WriteString(key)
+		// The line break after it stays, so that a tag below still stands at the start of a line.
+		body := strings.TrimSuffix(s, "\n")
+		saved[key] = body
+		out.WriteString(key + s[len(body):])
 	}
 	if len(saved) == 0 {
 		return text, func(s string) string { return s }

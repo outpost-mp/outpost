@@ -123,6 +123,12 @@ it stops, and you pass the real folder with `--data DIR`. A new data folder with
 refused, for a node and for a controller, because systemd reads both as something else. A `models`, `work` or `agent` folder that is
 a link is left as it is.
 
+**Running the install again** is safe on every system. Without `--data` it keeps the folder the installed node uses, and
+on Linux without `--user` the account (it prints both); if that folder is not there, say because its disk is not
+connected, it stops before the join code is used. If an install failed after it had joined, paste the same command
+again: the machine recognises its own code and goes on. `sudo outpost uninstall node` on Linux also removes the tray icon
+from the desktop login and the app menu.
+
 **What a node keeps.** Task results, project files, build artifacts, screenshots and generated pictures
 are stored on the controller only. A node runs each job in its own folder under `work/` in its data
 folder and deletes it when the job ends. When a job collected a file over 1 MB, the folder stays only
@@ -206,16 +212,20 @@ one signed in, restarts if it stops, and updates and rollbacks from the web UI r
 themselves. From a normal (non-admin) PowerShell the install stops before using the join code and
 says how to open an admin one, so the same code still works. The installer also adds the Microsoft
 Defender exclusion for `C:\ProgramData\outpost` (and prints how to undo it; skip with
-`--no-defender-exclusion`). The tray icon starts when you sign in and talks to the service;
+`--no-defender-exclusion`). With `--data` in a folder that is not inside one called `outpost` (`D:\ai\node`), `outpost.exe`, the
+exclusion and the restriction below apply to that data folder itself. Installs from before 2026-12-25 put `outpost.exe` beside
+such a folder, where other accounts may be able to change it: run the install command again as administrator to move it. The tray icon starts when you sign in and talks to the service;
 **Quit Outpost** there stops the service (it stays stopped until the next boot), and while it is
 stopped the tray shows **Start Outpost**, which starts it again without an admin prompt (the
 installer lets signed-in users start and stop this one service). The installer also makes `C:\ProgramData\outpost` writable by SYSTEM and administrators only, because the service runs the newest program in its `agent` folder as SYSTEM; other accounts can list the folder and run `outpost.exe`, and every signed-in account may read what the tray needs (the node folder's file list, the `agent` folder and `control.json`), never `node.json`, which holds the node's key. The tray's control token is in `control.json`, so any local account can pause, quit or re-point the node; on a PC shared with people you do not trust, do not install a node. A node installed earlier gets the same restriction the first time its service starts after an update. Remove it with
-`outpost.exe uninstall node` (admin; data and models are kept).
+`outpost.exe uninstall node` (admin; data and models are kept). That also ends the tray icons, and a node that was
+installed with `--no-service`. Running the install again works while the tray icon is open, and if it fails, the node that was
+running is started again. *These Windows changes are untested on a real PC.*
 
 `--no-service` installs the old per-user mode instead: a background process with a tray icon that
 runs only while you are signed in. Run the install again from an admin PowerShell (without
 `--no-service`) to switch an existing per-user node to the service; its `node.json` is kept, so no
-join code is needed. Either way the exe lives in `C:\ProgramData\outpost\outpost.exe` and logs go
+join code is needed. Either way, without `--data`, the exe lives in `C:\ProgramData\outpost\outpost.exe` and logs go
 to `C:\ProgramData\outpost\node\node.log`.
 
 **Windows Firewall prompts.** Each update runs a new exe (`node\agent\outpost-<version>.exe`), so a

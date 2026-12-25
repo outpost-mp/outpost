@@ -32,15 +32,21 @@ func refreshLauncher(data string) {
 	launcherRefreshOnce.Do(func() {
 		root := lockRoot(data)
 		self, err := os.Executable()
-		if err != nil || root == data {
+		if err != nil {
 			return
+		}
+		if old := oldWindowsExe(data); !strings.EqualFold(old, windowsExe(data)) {
+			if p, err := serviceProgram(data); err == nil && strings.EqualFold(p, old) {
+				log.Printf("the service starts %s, and other accounts on this PC may be able to change that file: run the install command again as administrator to move it into %s", old, root)
+				return
+			}
 		}
 		if !markerTrusted(filepath.Join(data, aclMarker), readTraySID(data)) {
 			log.Printf("not replacing the installed outpost.exe if it is old: %s is not locked to administrators", root)
 			return
 		}
 		s := launcherSwap{
-			exe: filepath.Join(root, "outpost.exe"), self: self,
+			exe: windowsExe(data), self: self,
 			servicePath:    func() (string, error) { return serviceProgram(data) },
 			setServicePath: func(p string) error { return setServiceProgram(p, data) },
 			prepare:        prepareLauncher,
@@ -48,10 +54,6 @@ func refreshLauncher(data string) {
 		}
 		logLauncherSwap(s.run())
 	})
-}
-
-func serviceCommand(exe, data string) string {
-	return fmt.Sprintf(`"%s" service --data "%s"`, exe, data)
 }
 
 // serviceProgram is the program the service starts, or "" when its command is not one the installer writes.

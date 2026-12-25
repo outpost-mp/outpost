@@ -104,7 +104,7 @@ Each task is a conversation:
 3. **The plan appears as a card.** Approve it, adjust the cap, or reply with changes ("use SQLite
    instead", "drop the web UI") and it revises the plan. Nothing runs until you approve, except
    for a task the project conversation started for you (see Projects below) and scheduled runs.
-   If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…"). The same hold applies in the next two requests after such an answer, to a report from a finished task that read outside text, and to a thread's answer that did. A `[start task]` or `[start thread]` block quoted inside a code fence or a `>` quote starts nothing.
+   If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…"). The same hold applies in the next two requests after such an answer, to a report from a finished task that read outside text, and to a thread's answer that did. In the list of threads that the project chat always sees, the text of such an answer is left out, so it holds nothing by itself; the model reads the thread when your question needs it. A `[start task]` or `[start thread]` block quoted inside a code fence or a `>` quote starts nothing.
    The card also says roughly how long the first pass will take, for example "about 9 min on 4
    nodes (writing 8 min, tests 1 min)", and each subtask shows "~3 min on gpu-desktop". The estimate
    assumes each subtask goes to the node where it would finish first (hard ones only to the strongest
@@ -612,7 +612,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   on whichever nodes are free, then a free node writes a report with numbered sources. The lanes show live
   as their own answer in the conversation, with **Stop** (which also stops an answer in progress); the
   report appears there when it is done and is saved to the project's **Artifacts** (searchable) as
-  `Research - <question>.md`, so the project's tasks find it like any other searchable file. One run per project
+  `Research - <question>.md` (when it cannot be saved there, a note says so and the report stays in the conversation), so the project's tasks find it like any other searchable file. One run per project
   at a time; a run cut off by a controller restart is marked stopped. **Clear project chat** waits until
   it finishes. **Untested:** real local models choosing when to research, and research on the real
   cluster (tested on the e2e rig with a stub model).

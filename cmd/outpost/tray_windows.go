@@ -75,7 +75,7 @@ func startNodeProcess(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	self = nodeLauncher(dataDir, self)
+	self = launcherFor(dataDir, self)
 	logf, err := openNodeConsoleLog(dataDir)
 	if err != nil {
 		return err

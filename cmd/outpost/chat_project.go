@@ -239,11 +239,23 @@ func (c *Controller) removeChat(id string) bool {
 		ch.cancel()
 	}
 	ch.mu.Unlock()
+	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	c.forgetJobs(id)   // the job records of its answers hold them too (forget.go)
 	c.dropCaptures(id) // the kept model calls of its answers hold the whole conversation (callcapture.go)
-	forgetUnsaved(filepath.Join(c.chatsDir(), id+".json"))
 	// The chat itself goes last: cut off before that, it is still listed and can be deleted again, while pictures and
 	// documents without a chat would stay on the disk with nothing to show them.
+	c.dropChatFiles(id)
+	os.Remove(filepath.Join(c.chatsDir(), id+".json.bak")) // before the chat itself, or it would be left as a missing chat
+	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
+	syncDir(c.chatsDir())          // or a power cut brings the deleted chat back
+	c.recallForget(id)             // its search vectors too
+	c.kvForgetChat(id)             // its cache key goes with it, and the nodes delete the file
+	taskLive.changed("chat_" + id) // whoever has it open elsewhere is told that it is gone
+	return true
+}
+
+// dropChatFiles removes what lies beside a chat's own file: pictures, documents, code runs and set-aside copies.
+func (c *Controller) dropChatFiles(id string) {
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
@@ -253,13 +265,6 @@ func (c *Controller) removeChat(id string) bool {
 			os.Remove(p)
 		}
 	}
-	os.Remove(filepath.Join(c.chatsDir(), id+".json.bak")) // before the chat itself, or it would be left as a missing chat
-	os.Remove(filepath.Join(c.chatsDir(), id+".json"))
-	syncDir(c.chatsDir())          // or a power cut brings the deleted chat back
-	c.recallForget(id)             // its search vectors too
-	c.kvForgetChat(id)             // its cache key goes with it, and the nodes delete the file
-	taskLive.changed("chat_" + id) // whoever has it open elsewhere is told that it is gone
-	return true
 }
 
 // removeProjectChats deletes the conversations of a project that is being deleted.
@@ -356,11 +361,8 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	}
 	pj.reads.fromGit = gitURL != ""
 	pj.reads.withArtifacts(p.artifactsDir())
-	if ch.ParentID == "" { // threads are read by the project chat only
-		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
-	}
+	pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	pj.help = projectToolsHelp + projectNoWebHelp
-	pj.ws.ask = searchClip(pj.last, 1000)
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
 	}
@@ -370,12 +372,13 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	pj.help += pj.reads.artifactsHelp()
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
-		if ch.Messages[i].Role == "user" {
+		if ch.Messages[i].Role == "user" && len(ch.Messages[i].Tasks) == 0 { // not one that only started a task
 			pj.last = ch.Messages[i].Text
 			break
 		}
 	}
 	ch.mu.Unlock()
+	pj.ws.ask = searchClip(pj.last, 1000)
 	pj.reads.onNote = func(n []string) {
 		ch.mu.Lock()
 		ch.Reading = n
@@ -427,6 +430,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	if pj.reads.thread != nil && h2[last].Role == "user" {
 		if t := c.namedThreads(pj.p, pj.owner, pj.last); t != "" {
 			h2[last].addOwn("\n\n" + t)
+			pj.reads.outside = pj.reads.outside || strings.Contains(t, threadOutsideNote)
 		}
 	}
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {

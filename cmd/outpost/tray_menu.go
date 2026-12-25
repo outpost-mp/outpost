@@ -8,8 +8,11 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type menuItem struct {
@@ -103,7 +106,23 @@ func (m *menuModel) click(id int) {
 	}
 }
 
-// state renders the whole menu as one JSON line (no trailing newline).
+// asciiJSON writes every letter outside ASCII as \uXXXX. The helper script reads the pipe in pieces that can end
+// anywhere, and a piece that ends inside a letter of two or more bytes is not text it can read.
+func asciiJSON(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for _, r := range string(b) {
+		if r < utf8.RuneSelf {
+			out = append(out, byte(r))
+			continue
+		}
+		for _, u := range utf16.AppendRune(nil, r) {
+			out = fmt.Appendf(out, "\\u%04x", u)
+		}
+	}
+	return out
+}
+
+// state renders the whole menu as one JSON line in ASCII (no trailing newline).
 func (m *menuModel) state() []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -118,7 +137,7 @@ func (m *menuModel) state() []byte {
 		st.Menu = append(st.Menu, menuEntryJSON{ID: it.id, Title: it.title, Tip: it.tip, Sep: it.sep, Checked: it.checked, Disabled: it.disabled})
 	}
 	b, _ := json.Marshal(st)
-	return b
+	return asciiJSON(b)
 }
 
 func (it *menuItem) set(f func()) {

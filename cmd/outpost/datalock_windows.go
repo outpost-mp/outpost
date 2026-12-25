@@ -104,7 +104,8 @@ func recordInstallingUser(data string) {
 // lockProgramFolder applies the rules above. It is safe to run again. A failure is returned and logged, and
 // leaves the node working with the folder's old rules. The folder that is locked is C:\ProgramData\outpost
 // (the parent of data) only when it really is a folder called "outpost" of its own; for a data folder somebody
-// put elsewhere (D:\ai\node), only the data folder itself is locked, never a parent that holds other things.
+// put elsewhere (D:\ai\node), only the data folder itself is locked, never a parent that holds other things; the
+// installer puts outpost.exe inside it then (windowsExe).
 func lockProgramFolder(data string) error {
 	root := lockRoot(data)
 	ownParent := root != data
@@ -144,9 +145,9 @@ func lockProgramFolder(data string) error {
 	var steps [][]string
 	if ownParent {
 		steps = append(steps, platform.GrantArgs(root, platform.SIDUsers, "(RX)")) // list the folder, nothing inherited
-		if exe := filepath.Join(root, "outpost.exe"); fileExists(exe) {
-			steps = append(steps, platform.GrantArgs(exe, platform.SIDUsers, "(RX)")) // the tray and the Run key run it
-		}
+	}
+	if exe := windowsExe(data); fileExists(exe) {
+		steps = append(steps, platform.GrantArgs(exe, platform.SIDUsers, "(RX)")) // the tray and the Run key run it
 	}
 	steps = append(steps, platform.GrantArgs(data, reader, "(RX)"))        // list node\ (the tray looks for node.json by name)
 	steps = append(steps, platform.GrantArgs(agent, reader, "(OI)(CI)RX")) // the tray switches to the newest copy
@@ -235,16 +236,6 @@ func markerTrusted(path, sid string) bool {
 		extra = append(extra, sid)
 	}
 	return platform.OwnerTrusted(path, extra...)
-}
-
-// lockRoot is the folder a lock applies to: C:\ProgramData\outpost when the data folder sits in a folder of
-// that name, otherwise the data folder itself (never a parent that may hold other things).
-func lockRoot(data string) string {
-	parent := filepath.Dir(data)
-	if strings.EqualFold(filepath.Base(parent), "outpost") && filepath.Dir(parent) != parent {
-		return parent
-	}
-	return data
 }
 
 // lockUserFolder is the lock for a per-user install (`install node --no-service`): the node runs as the
