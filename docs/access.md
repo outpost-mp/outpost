@@ -41,10 +41,10 @@ confine files.
 
 **A project member with Can use** chats in the project, runs tasks there (which write to the shared files), and reads
 and downloads its files. **Can edit** adds changing the instructions and the ordinary settings, writing and deleting
-files by hand, attaching a zip to a new task (it is unpacked over the project's files as it is), and the searchable
-files. **Only the owner** renames, pins, deletes, duplicates or shares the project,
-changes its git settings, its planner, its test and format commands and its Agent commands setting, and makes a public
-link to a task in it. When a project's owner or anyone it is shared with is not an admin, every task in it, an admin's
+files by hand, and attaching a zip to a new task (it is unpacked over the project's files as it is). **Only the owner**
+renames, pins, deletes, duplicates or shares the project, adds and removes its searchable files (everyone's chats and
+tasks there still search them), changes its git settings, its planner, its test and format commands and its Agent
+commands setting, and makes a public link to a task in it. When a project's owner or anyone it is shared with is not an admin, every task in it, an admin's
 too, runs its commands only on nodes that confine files, because the files those commands run are partly written by
 that person.
 

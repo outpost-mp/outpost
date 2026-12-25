@@ -19,6 +19,8 @@ async def wait_status(pg, words, timeout=180):
         t = await pg.inner_text("#tv-status")
         if any(w in t for w in words):
             return t
+        if "Done" in words and await pg.locator("[data-act=task-agent-answer][data-answer=Yes]").count():  # the stand-in fixer asks one thing and waits for it
+            await pg.locator("[data-act=task-agent-answer][data-answer=Yes]").first.click()
         await pg.wait_for_timeout(500)
     raise SystemExit(f"timed out waiting for {words}; status {t!r}")
 

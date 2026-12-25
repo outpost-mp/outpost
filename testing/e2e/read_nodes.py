@@ -4,7 +4,7 @@
 # Run after `sh testing/e2e/run.sh up`.
 import asyncio, datetime, json, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import BROWSER, launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 bad, errs = [], []
@@ -235,8 +235,9 @@ async def main():
             await ev("$('smp-model').dataset.name = 'chat-a'; $('smp-err').classList.add('hidden'); openModal('modal-sampling')")
             await pg.focus("#smp-temperature"); await pg.keyboard.type("0.7-"); odd = await ev("$('smp-temperature').validity.badInput"); await pg.click("#smp-save")
             await until("!$('smp-err').classList.contains('hidden') || $('modal-sampling').classList.contains('hidden')")
-            if odd: check("MODELS-14 text that is no number is not saved as empty", sent == [] and await pg.is_visible("#smp-err"), sent)
-            await pg.fill("#smp-temperature", "0.7"); await pg.click("#smp-save"); await until("$('modal-sampling').classList.contains('hidden')")
+            if odd:  # Safari never lets the second sign into the box: there the number was saved at once
+                check("MODELS-14 text that is no number is not saved as empty", sent == [] and await pg.is_visible("#smp-err"), sent); await pg.fill("#smp-temperature", "0.7"); await pg.click("#smp-save")
+            await until("$('modal-sampling').classList.contains('hidden')")
             check("MODELS-14 a number still saves", sent[-1:] == ['{"temperature":0.7}'], sent)
         async def try_out():
             mode = {"m": "ok"}; seen = []
@@ -279,7 +280,7 @@ async def main():
         await ctx.route("**/api/images/models", lambda r: j(r, {"models": [im("im-a", node("off-node", False)), im("im-b", node("on-node", True))]}))
         await ctx.route("**/api/images/*/files/*", lambda r: r.fulfill(status=404))
         async def video():
-            await pg.goto(U + "/#/image"); await pg.wait_for_selector("#img-results video"); t = await ev("() => { document.querySelector('#img-results video')._mine = 1; return document.querySelector('#img-results .sub').textContent; }")
+            await pg.wait_for_selector("#img-results video"); t = await ev("() => { document.querySelector('#img-results video')._mine = 1; return document.querySelector('#img-results .sub').textContent; }")
             await until(f"ago('{gens[0]['created']}') !== {json.dumps(t)}.match(/\\d+\\w ago/)?.[0]"); await ev("imgPoll()")
             got = await ev("[!!document.querySelector('#img-results video')._mine, document.querySelector('#img-results .sub').textContent]")
             check("MODELS-1 the video stays in place while its age counts on", got[0] and "ago" in got[1] and got[1] != t, got)
@@ -299,7 +300,9 @@ async def main():
             async with pg.expect_response("**/api/images?*q=a"): slow["a"].set()
             await asyncio.sleep(.2); got = await pg.inner_text("#img-results .gen-prompt >> nth=0"); await ev("imgQuery = $('img-search').value = ''")
             check("MODELS-17 an older search does not replace the newer one", got == "result for ab", got)
-        for f in [video, reuse, search]: await part(f)
+        if BROWSER == "webkit": gens.pop(0)  # Playwright's WebKit has no video support on Linux and crashes on the tag
+        await pg.goto(U + "/#/image")
+        for f in [reuse, search] if BROWSER == "webkit" else [video, reuse, search]: await part(f)
 
         # ---- New 3D model ----
         cad = lambda i: {"id": i, "title": "Part " + i, "prompt": i, "status": "done", "created": ts(60), "updated": ts(60), "max_rounds": 4, "round": 1, "version": 1, "tris": 0}

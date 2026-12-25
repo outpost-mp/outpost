@@ -284,7 +284,8 @@ async def approve_a_plan_not_seen(a, b, ph):
     t = await call(a, "GET", f"/api/tasks/{tid}")
     need(t["status"] == "awaiting_approval", f"a plan that was not on the screen was approved ({t['status']})")
     await b.unroute_all(behavior="ignoreErrors")
-    await b.evaluate("() => pollTask()"); await asyncio.sleep(1.5); await b.click("[data-act=task-approve]")
+    await b.evaluate("() => pollTask()"); await shows(b, "the new plan", "() => taskDetail.messages.filter((m) => m.kind === 'plan').length > 1")
+    await b.click("[data-act=task-approve]")
     await task_is(a, tid, "running", "testing", "done"); await call(a, "POST", f"/api/tasks/{tid}/cancel", {}, ok=False)
 
 @check

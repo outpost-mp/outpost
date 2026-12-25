@@ -5,7 +5,7 @@ one skill it makes is deleted again. Run after `sh testing/e2e/run.sh up`."""
 import asyncio, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import BROWSER, launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
@@ -129,7 +129,7 @@ async def own_boxes(r):  # 5
 
 async def caps(r):  # 10, 11
     pg = r.pg; await r.section("keys")
-    for typed in ("1500", "5-5"):
+    for typed in ("1500",) if BROWSER == "webkit" else ("1500", "5-5"):  # Safari leaves the second sign out of a number box: 55 is what is seen and sent
         r.posts.clear(); await pg.fill("#set-cap", ""); await pg.locator("#set-cap").press_sequentially(typed)
         await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_function("() => !SaveBar.saving()")
         check(not r.posts and "cap per task" in await pg.inner_text("#toast"), f"10: {typed} as the cap per task: sent {r.posts}")
@@ -188,7 +188,7 @@ async def usage(r):  # 1, 9, 15, 16
         await x.fulfill(json={**data, "month": m, "current": m == "2026-12"})
     await pg.route("**/api/spending**", answer); await pg.route("**/api/spending/*", answer)
     await pg.goto(U + "/#/spending"); await pg.wait_for_selector("#sp-top tr.click")
-    for box, typed in (("cap", "2-5"), ("kwh", "0.3-")):
+    for box, typed in () if BROWSER == "webkit" else (("cap", "2-5"), ("kwh", "0.3-")):  # not to be typed in Safari's number boxes
         sent.clear(); await pg.fill(f"#sp-{box}", ""); await pg.locator(f"#sp-{box}").press_sequentially(typed); await pg.click(f"#sp-{box}-save")
         await until(pg, f"document.getElementById('sp-{box}-msg').textContent !== ''", f"1: nothing is said about {typed}")
         check(not sent, f"1: {typed} is sent as {sent}")

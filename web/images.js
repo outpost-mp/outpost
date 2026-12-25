@@ -202,7 +202,9 @@ $('img-model').addEventListener('change', imgRender);
 
 // Settings: how long and how much to keep.
 async function imgLoadSettings() {
-  try { imgSet = await api('/api/images/settings'); } catch (e) { return; }
+  let got; try { got = await api('/api/images/settings'); } catch (e) { return; }
+  if (!got) return; // Safari cuts an answer off when the page is left: an empty one
+  imgSet = got;
   const unsaved = SaveBar.unsaved();
   if (document.activeElement !== $('set-img-days')) $('set-img-days').value = imgSet.retention_days;
   if (document.activeElement !== $('set-img-gb')) $('set-img-gb').value = imgSet.max_gb;

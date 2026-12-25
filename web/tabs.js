@@ -76,6 +76,21 @@ addEventListener('storage', (e) => {
   if (e.key !== TAB_USER || !e.newValue || !me.id || e.newValue === me.id) return;
   tabEmpty(); location.reload();
 });
+// Back can bring a page out of the browser's memory just as it was left (Safari does), and somebody else may have signed in
+// since, which a page in there does not hear. It stays empty until the controller has said who is signed in.
+addEventListener('pageshow', (e) => { if (e.persisted && me.id && loginFor === null) tabBack(); });
+async function tabBack() {
+  document.body.classList.add('signed-out');
+  while (loginFor === null) {
+    try {
+      const now = await api('/api/me');
+      if (now && now.id !== me.id) { tabLeave(now.id); return; }
+      if (now && loginFor === null) { document.body.classList.remove('signed-out'); return; }
+    } catch (e) { if (e.message === SIGNED_OUT) return; } // the sign-in page is there
+    toast('The controller did not answer. Trying again.', 3000);
+    await new Promise((r) => { setTimeout(r, 2000); });
+  }
+}
 
 // ---------- what is typed in the chat box ----------
 // Each chat has a draft of its own, kept in this tab: a reload, another page, or a phone that throws a tab away to save
