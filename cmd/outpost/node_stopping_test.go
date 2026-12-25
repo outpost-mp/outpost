@@ -54,3 +54,25 @@ func TestNobodyGoesAheadWhileAModelIsStillBeingStopped(t *testing.T) {
 		})
 	}
 }
+
+// A program that does not end holds up nobody for good, and nobody waits for it twice.
+func TestAProgramThatDoesNotEndIsNotWaitedForTwice(t *testing.T) {
+	old := endingLimit
+	endingLimit = 200 * time.Millisecond
+	defer func() { endingLimit = old }()
+	c := testChild(t, &Node{}, childStop{}, "exec sleep 60")
+	var l lastChild
+	l.set(c)
+	l.set(nil) // a stop that found no program changes nothing
+	if !l.wait() || c.ended() {
+		t.Error("did not wait for a program that runs")
+	}
+	if l.wait() {
+		t.Error("waited a second time")
+	}
+	l.set(c)
+	l.forget(c)
+	if l.wait() {
+		t.Error("waited for a program whose stop gave up on it")
+	}
+}

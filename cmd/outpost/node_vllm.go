@@ -148,6 +148,7 @@ type vllmMgr struct {
 	idleAfter  time.Duration // 0 = never
 	note       string        // what happened to the last update, for the node's details
 	wakeMu     sync.Mutex
+	taking     bool   // a load is taking the graphics card and may have no program yet (holdsCard)
 	forgot     bool   // an explicit load or unload arrived while a wake ran (forget)
 	runVer     string // the vLLM version of the process in srv
 
@@ -463,6 +464,22 @@ func (v *vllmMgr) active() bool {
 	return v.model != "" || v.cold != nil
 }
 
+func (v *vllmMgr) setTaking(on bool) {
+	v.mu.Lock()
+	v.taking = on
+	v.mu.Unlock()
+}
+
+// holdsCard is active, or a load that is just taking the graphics card: a picture must not be made beside either.
+func (v *vllmMgr) holdsCard() bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.taking || v.model != "" || v.cold != nil
+}
+
 // running reports whether vllm serve itself is up or starting (not merely idle-unloaded).
 func (v *vllmMgr) running() bool {
 	if v == nil {
@@ -750,6 +767,7 @@ func (v *vllmMgr) stopWhen(allowed func() bool, clearErr bool) bool {
 		defer v.n.noteGPUStop()
 		v.n.pushHeartbeat()
 		if !srv.stop() {
+			v.last.forget(srv)
 			log.Printf("vllm serve (pid %d) did not exit after being killed; going on without it", srv.cmd.Process.Pid)
 		}
 	}
@@ -823,6 +841,8 @@ func (v *vllmMgr) load(ml ModelLoad, ticket int) {
 	if replaced() { // the check of a large folder takes a while
 		return
 	}
+	v.setTaking(true) // from before the picture server is stopped until this load has a program or has ended
+	defer v.setTaking(false)
 	err = n.takeGPUForVLLM(ticket)
 	if errors.Is(err, errLoadReplaced) {
 		log.Printf("load %s (vLLM): a newer request came first", ml.Name)

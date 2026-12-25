@@ -369,7 +369,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gIsLock: "opMu mu wakeMu",
 			gStart:  "n pause",
 			gOwn:    "installing last",
-			gMu:     "seq wants loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gMu:     "seq wants loadSeq cancelLoad srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",

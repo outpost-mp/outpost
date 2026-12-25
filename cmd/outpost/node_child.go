@@ -114,13 +114,18 @@ func (l *lastChild) wait() bool {
 	case <-c.exited:
 	case <-time.After(endingLimit):
 		log.Printf("a model server (pid %d) that was being stopped has not ended; going on without it", c.cmd.Process.Pid)
-		l.p.CompareAndSwap(c, nil)
+		l.forget(c)
 	}
 	return true
 }
 
-// endingLimit is a little more than the longest stop: llama-server's (kvStopBudget and llamaStop) and vLLM's (vllmStop).
-const endingLimit = 40 * time.Second
+// forget is for a stop that gave up on its program: nobody waits for that one a second time.
+func (l *lastChild) forget(c *child) { l.p.CompareAndSwap(c, nil) }
+
+// endingLimit is well above the longest stop: llama-server's (kvStopBudget and llamaStop) and vLLM's (vllmStop) take
+// 35 seconds at most, and before either there is a heartbeat, which a dead connection can hold up, or a large chat
+// cache that is written to a slow disk. A variable for the tests.
+var endingLimit = 90 * time.Second
 
 // kill ends the program without asking and returns once it has ended (see stop).
 func (c *child) kill() bool {

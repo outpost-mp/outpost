@@ -85,13 +85,16 @@ func (n *Node) takeGPU(who gpuUser, ticket int) (epoch int, err error) {
 		}
 		return epoch, err
 	case gpuPicture:
-		if n.vllm.active() {
+		if n.vllm.holdsCard() { // sdMgr.ensureOnce asks again
 			return 0, errVLLMHolds
 		}
 		_, err = n.llama.unloadNow("making room for an image model") // it loads again on its next request
 		if errors.Is(err, errUnloadNothing) || errors.Is(err, errUnloadPooled) {
 			err = nil
 			n.waitStopped()
+			if n.vllm.holdsCard() { // a load that waited for the same model
+				err = errVLLMHolds
+			}
 		}
 		return 0, err
 	case gpuLend:
