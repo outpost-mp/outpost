@@ -727,6 +727,52 @@ func sdPrepController(t *testing.T) *Controller {
 	return srvC
 }
 
+// Getting a model onto the node can take hours: it answers chats and coding calls meanwhile, and the picture then waits
+// for the answer that is still being written.
+func TestNodeAnswersWhileItIsMadeReadyForAPicture(t *testing.T) {
+	c, _ := twoGenNodes(t, 0)
+	answered := make(chan struct{})
+	ready := make(chan string, 1)
+	c.gens.mu.Lock()
+	c.gens.prepStub = func(_ context.Context, id string, _ *ImageModelDef) error {
+		if c.nodeMakingPicture(id) {
+			t.Error("the node takes no calls while the model downloads")
+		}
+		if !c.pictureComing(id) {
+			t.Error("a model may be loaded there by itself while the picture's model downloads")
+		}
+		c.mu.Lock()
+		c.liveLocked(id).reserved++ // a chat begins
+		c.mu.Unlock()
+		ready <- id
+		return nil
+	}
+	c.gens.mu.Unlock()
+	pic := askPicture(t, c, 1)
+	id := <-ready
+	go func() {
+		defer close(answered)
+		for !c.nodeMakingPicture(id) { // no new calls once the model is there
+			time.Sleep(5 * time.Millisecond)
+		}
+		c.mu.Lock()
+		c.pipelines[id] = &pipeline{} // and somebody loads a chat model
+		c.liveLocked(id).reserved--
+		c.mu.Unlock()
+		time.Sleep(500 * time.Millisecond)
+		c.gens.mu.Lock()
+		if st := c.gens.recs[pic].Items[0].Status; st != "preparing" {
+			t.Errorf("the picture did not wait for the answer: %s", st)
+		}
+		c.gens.mu.Unlock()
+		c.mu.Lock()
+		delete(c.pipelines, id)
+		c.mu.Unlock()
+	}()
+	<-answered
+	waitGen(t, c, pic, "done")
+}
+
 func TestGettingANodeReadyForPictures(t *testing.T) {
 	c := sdPrepController(t)
 	srv, hits, mu := sdCloud(t)

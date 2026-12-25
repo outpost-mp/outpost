@@ -186,20 +186,34 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 	switch call.Name {
 	case "read_file":
 		p := strings.TrimPrefix(s("path"), "./")
+		if why := hiddenFile(repo, p); why != "" {
+			return why
+		}
 		if slices.Contains(a.t.deletedFiles(), p) {
 			return "(this change deleted the file; it had:)\n" + a.readFile(a.t.deletedDir(), p, n("start_line"), n("end_line"))
 		}
 		return a.readFile(repo, p, n("start_line"), n("end_line"))
 	case "list_files":
-		return listFilesText(repo, strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
+		dir := strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/")
+		if why := hiddenFile(repo, dir); why != "" {
+			return why
+		}
+		return listFilesText(repo, dir)
 	case "search":
-		return searchText(repo, s("pattern"), strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
+		dir := strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/")
+		if why := hiddenFile(repo, dir); why != "" {
+			return why
+		}
+		return searchText(repo, s("pattern"), dir)
 	case "search_docs":
 		return a.c.searchProjectDocs(ctx, a.t, s("query"))
 	case "edit_file":
 		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
 		if p == "" {
 			return "error: path is required"
+		}
+		if why := agentMayWrite(repo, p); why != "" {
+			return why
 		}
 		sp, err := safeJoin(repo, p)
 		if err != nil {
@@ -230,6 +244,9 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		content := s("content")
 		if p == "" {
 			return "error: path is required"
+		}
+		if why := agentMayWrite(repo, p); why != "" {
+			return why
 		}
 		var prev []byte
 		if sp, err := safeJoin(repo, p); err == nil {
@@ -412,7 +429,14 @@ func commaInt(n int) string {
 	return s
 }
 
-func listFilesText(repo, dir string) string { return listFilesIn(listRepo(repo), dir) }
+// listFilesText lists the files an agent may see.
+func listFilesText(repo, dir string) string {
+	files, hidden := visibleFiles(repo)
+	if dir != "" {
+		hidden = 0 // they may be anywhere
+	}
+	return hiddenNote(hidden) + listFilesIn(files, dir) // in front, where a long list that is cut keeps it
+}
 
 func listFilesIn(files []repoFile, dir string) string {
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
@@ -436,7 +460,12 @@ func listFilesIn(files []repoFile, dir string) string {
 }
 
 func searchText(repo, pattern, dir string) string {
-	return searchIn(repo, listRepo(repo), pattern, dir)
+	files, hidden := visibleFiles(repo)
+	out := searchIn(repo, files, pattern, dir)
+	if out == "no matches" && dir == "" && hidden > 0 {
+		out += "\n" + hiddenNote(hidden)
+	}
+	return out
 }
 
 func searchIn(repo string, files []repoFile, pattern, dir string) string {
@@ -486,6 +515,9 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	if w := outsideWorkspace(command); w != "" {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, commandLine(command, 120))
 		return scopeRefusal(w)
+	}
+	if w := showsHidden(t.repoDir(), command); w != "" {
+		return hiddenFile(t.repoDir(), w)
 	}
 	risks := commandRisks(command)
 	if len(risks) > 0 {
@@ -886,6 +918,10 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	// A model that ignored the tools may still have answered with file blocks.
 	for _, blk := range parseFileBlocks(a.Summary) {
 		p := strings.TrimPrefix(blk.Path, "./")
+		if why := agentMayWrite(t.repoDir(), p); why != "" {
+			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
+			continue
+		}
 		if err := t.writeFile(p, blk.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue

@@ -228,7 +228,7 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
 	hb := c.peekLiveLocked(id).hb
 	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
-		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
+		!n.Hours.open(now) || c.pictureComing(id) || now.Before(c.peekLiveLocked(id).cooldown) || c.restartingLocked(id, now) ||
 		now.Sub(c.peekLiveLocked(id).warmed) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
 		return false
 	}

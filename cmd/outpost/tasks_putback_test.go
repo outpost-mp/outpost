@@ -11,6 +11,11 @@ import (
 	"testing"
 )
 
+// fileBefore is path as it was before the task's round changed it.
+func (t *Task) fileBefore(path string, round int) fileVersion {
+	return keptRound{t, round, readManifest(t.roundDir(round))}.before(path)
+}
+
 // sharedFiles is a project with finished tasks a and b that work on the same files.
 func sharedFiles(t *testing.T) (c *Controller, p *Project, a, b *Task) {
 	t.Helper()

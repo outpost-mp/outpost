@@ -353,7 +353,7 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			if code == 404 {
 				why = "making room for it would remove other models, which only an admin's full access token may do"
 			}
-		case hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.nodeMakingPicture(id):
+		case hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.pictureComing(id):
 			why, code = "every node that can run it is busy, paused, outside its working hours or giving its GPU to a game or another program; try again later", 503
 			if hb.Paused || hb.GPUYielding || !n.Hours.open(now) {
 				soonest(retryMost)

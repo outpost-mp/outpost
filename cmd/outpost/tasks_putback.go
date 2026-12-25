@@ -202,7 +202,7 @@ func laterWork(undo, mates []keptRound) (path string, by keptRound) {
 	for _, p := range paths {
 		k := first[p]
 		now := k.t.fileNow(p)
-		if k.t.fileBefore(p, k.n) == now {
+		if k.before(p) == now {
 			continue // it is like that already
 		}
 		if at := k.m.Times[p]; !at.IsZero() {
@@ -222,9 +222,9 @@ func laterWork(undo, mates []keptRound) (path string, by keptRound) {
 			}
 			after := now
 			if j < len(later) {
-				after = later[j].t.fileBefore(p, later[j].n)
+				after = later[j].before(p)
 			}
-			if later[i].t != k.t && later[i].t.fileBefore(p, later[i].n) != after { // else it left the file as it found it
+			if later[i].t != k.t && later[i].before(p) != after { // else it left the file as it found it
 				return p, later[i]
 			}
 			i = j

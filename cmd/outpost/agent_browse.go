@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -96,6 +97,16 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 	if _, err := browseTarget(target, "/w"); err != nil {
 		return "error: " + err.Error()
 	}
+	if !strings.Contains(target, "://") {
+		if why := hiddenFile(t.repoDir(), target); why != "" {
+			return why
+		}
+		if p, err := safeJoin(t.repoDir(), target); err == nil {
+			if st, err := os.Stat(p); err == nil && st.IsDir() { // the browser would list it, with links to what is hidden
+				return "error: a file target must be a file, like index.html: use list_files to see what is in a folder"
+			}
+		}
+	}
 	argv := []string{}
 	if strings.Contains(target, "://") {
 		plan := t.Plan
@@ -136,12 +147,12 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 		}
 		return "error: could not run the browser: " + err.Error()
 	}
-	return formatBrowseOutput(out, a.resCap)
+	return formatBrowseOutput(t.repoDir(), out, a.resCap)
 }
 
 // formatBrowseOutput turns the driver's JSON into what the model reads. The page text is clipped first;
 // the console and failed-request sections always stay.
-func formatBrowseOutput(out *ExecOutput, capChars int) string {
+func formatBrowseOutput(repo string, out *ExecOutput, capChars int) string {
 	if out.ExitCode != 0 {
 		msg := strings.TrimSpace(out.StderrTail)
 		if msg == "" {
@@ -152,6 +163,9 @@ func formatBrowseOutput(out *ExecOutput, capChars int) string {
 	var r browseResult
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out.StdoutTail)), &r); err != nil {
 		return "error: the browser gave no readable answer"
+	}
+	if why := pageHidden(repo, r.URL); why != "" {
+		return why
 	}
 	return formatBrowseResult(&r, capChars)
 }
