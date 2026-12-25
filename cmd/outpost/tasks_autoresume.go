@@ -36,7 +36,7 @@ func (c *Controller) autoResumeInterrupted(wait, tick time.Duration) {
 		// dispatch holds a task's lock while it takes c.mu (nodeLabel), so
 		// holding both the other way round can freeze the controller.
 		c.mu.Lock()
-		off := c.settings.AutoResumeOff || c.safeMode
+		off := c.settings.AutoResumeOff || c.safeMode || crashRepeat.Load() // crash.go: not after a second crash within the hour
 		all := make([]*Task, 0, len(c.tasks))
 		for _, t := range c.tasks {
 			all = append(all, t)

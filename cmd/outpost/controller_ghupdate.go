@@ -199,7 +199,14 @@ func (c *Controller) fetchForAddNode() {
 	c.ghAllQueued = true
 	c.mu.Unlock()
 	go func() {
-		defer func() { c.mu.Lock(); c.ghAllQueued = false; c.mu.Unlock() }()
+		defer func() {
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("fetchForAddNode", p)()
+			}
+			c.mu.Lock()
+			c.ghAllQueued = false
+			c.mu.Unlock()
+		}()
 		// A check that is already running only fetches the platforms in use: wait for it, then run ours.
 		for i := 0; busy && i < 600; i++ {
 			time.Sleep(ghBusyPoll)

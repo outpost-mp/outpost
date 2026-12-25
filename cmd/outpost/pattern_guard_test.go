@@ -445,6 +445,7 @@ var droppedReads = map[string]struct {
 	"update.go":                 {1, "the pinned version; none means not pinned"},
 	"users.go":                  {1, "shows the audit log"},
 	"watchdog.go":               {1, "which freeze report was already told about"},
+	"crash.go":                  {1, "which crash report was already told about"},
 }
 
 var droppedReadRe = regexp.MustCompile(`, *_ *:?= *os\.ReadFile\(|:?= os\.ReadFile\([^;\n]*\); err == nil`)

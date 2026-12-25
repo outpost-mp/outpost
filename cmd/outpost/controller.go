@@ -348,6 +348,7 @@ func runController(args []string) error {
 	if err := lock.take(true); err != nil { // a Windows start that turned out not to be the launcher
 		return err
 	}
+	startCrashReports(c.dataDir, time.Now(), supervised()) // crash.go: whatever ends this run from here on leaves a report
 	limitControllerMemory()
 	writeStateMark(c.dataDir)
 	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age
@@ -404,7 +405,7 @@ func runController(args []string) error {
 	mux := c.controllerRoutes()
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           dropStuckReaders(logRequests(secureHeaders(c.scopeGate(mux)))),
+		Handler:           dropStuckReaders(c.crashGuard(logRequests(secureHeaders(c.scopeGate(mux))))), // crash.go: a request that panics ends the program with a report
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
@@ -413,6 +414,7 @@ func runController(args []string) error {
 	limitStuckWrites(srv)
 	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
 	go c.noteFreezeReports()
+	go c.noteCrashReports()
 	go c.offlineSweeper()
 	go c.clockLoop()
 	go c.poolKeeper()

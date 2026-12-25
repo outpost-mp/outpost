@@ -515,6 +515,18 @@ running tasks pick up where they were. You get a notification (the *A node updat
 diagnostics* includes the report. Please attach it to a bug report: it shows exactly where the controller was
 stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
+**If the controller hits an internal error.** A fault in Outpost's own code ends the controller at once instead of
+letting it run on in an unknown state, and the service starts it again within seconds. Tasks pick up where they were;
+answers that were being written are cut and can be asked again. What went wrong is saved as
+`crash-<date>-<time>.txt` in the data folder (the last 3 are kept), the owner gets a notification, and
+*Download diagnostics* includes the file: please attach it to a bug report. Work on a single item usually ends alone
+instead, marked as failed: a task's run, one subtask, and the indexing of one Artifacts file. If the controller restarts
+this way 3 times within 10 minutes, a request that fails ends alone for that run, so one page that fails every time
+cannot keep the cluster restarting; after a second crash within an hour, interrupted tasks wait for **Resume** instead
+of resuming by themselves. A controller that does not run as the Linux service (started by hand, or on Windows or
+macOS) is not started again by anything, so there a request that fails only ends that request, unless it left the
+controller unable to go on.
+
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
 browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh` versions), the controller's recent log, settings, nodes and models,
 each node's History (`node-history.txt`) and the current metrics (`metrics.txt`)

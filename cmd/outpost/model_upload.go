@@ -233,6 +233,10 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("handleUploadChunk", p)()
+		}
+
 		c.mu.Lock()
 		m.uploading = false
 		c.mu.Unlock()

@@ -704,6 +704,10 @@ func (c *Controller) askChat(ctx context.Context, chatID string, p *ChatPrompt, 
 	c.chatSw.prompts[chatID] = ans
 	c.chatSw.mu.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("askChat", p)()
+		}
+
 		c.chatSw.mu.Lock()
 		delete(c.chatSw.prompts, chatID)
 		c.chatSw.mu.Unlock()
@@ -798,6 +802,10 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	c.liveLocked(plan.Node).placing = pl
 	c.mu.Unlock()
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("runChatLoad", p)()
+		}
+
 		c.mu.Lock()
 		c.peekLiveLocked(plan.Node).placing = nil
 		c.mu.Unlock()

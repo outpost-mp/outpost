@@ -97,6 +97,10 @@ func (c *Controller) answerResearch(ctx context.Context, ch *Chat, hist []ChatMe
 		ch.mu.Unlock()
 	}}
 	defer func() {
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("answerResearch", p)()
+		}
+
 		ch.mu.Lock()
 		ch.Research = nil
 		ch.mu.Unlock()

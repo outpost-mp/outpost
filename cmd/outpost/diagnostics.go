@@ -195,8 +195,9 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 	add("summary.txt", []byte(sum.String()))
 	add("controller.log", []byte(ctlLog.String()))
 	// Reports the freeze watchdog wrote before restarting the controller (watchdog.go).
-	if freezes, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt")); len(freezes) > 0 {
-		for _, f := range freezes {
+	// And the reports of runs that ended with an internal error (crash.go).
+	if freezes, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt")); len(freezes) > 0 || len(crashReports(c.dataDir)) > 0 {
+		for _, f := range append(freezes, crashReports(c.dataDir)...) {
 			if b, err := os.ReadFile(f); err == nil {
 				add(filepath.Base(f), b)
 			}
