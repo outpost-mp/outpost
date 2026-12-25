@@ -9,9 +9,13 @@ let spendAt = 0; // when the page last fetched, so polling refreshes it every 10
 
 async function loadSpending() {
   spendAt = Date.now();
+  const month = spendMonth; // another one may be picked before the answer is there: that one has its own request
   try {
-    spendData = await api('/api/spending' + (spendMonth ? '?month=' + encodeURIComponent(spendMonth) : ''));
+    const got = await api('/api/spending' + (month ? '?month=' + encodeURIComponent(month) : ''));
+    if (month !== spendMonth) return;
+    spendData = got;
   } catch (e) {
+    if (month !== spendMonth) return;
     setHTML('sp-tiles', `<div class="error-msg">${esc(e.message)}</div>`);
     return;
   }
@@ -41,7 +45,7 @@ function renderSpending() {
   const pct = capOn ? Math.min(100, Math.round((d.total / d.cap_usd) * 100)) : 0;
   const capLine = capOn
     ? (d.current ? `of ${usd(d.cap_usd)} monthly cap` : `monthly cap is now ${usd(d.cap_usd)}`)
-    : 'no monthly cap';
+    : me.role === 'admin' ? 'no monthly cap' : ''; // a plain user is not told the cap (spendViewFor), so it may be on
   const bar = capOn && d.current ? `<progress class="sp-bar${pct >= 100 ? ' over' : pct >= 80 ? ' near' : ''}" max="100" value="${pct}" aria-label="${pct}% of the monthly cap"></progress>` : '';
   const avg = d.tasks ? d.total / d.tasks : 0;
   // Local first: most clusters never call the cloud. Money tiles, the chart, the task table and the cap show only
@@ -101,14 +105,16 @@ function renderSpending() {
 $('sp-month').addEventListener('change', (e) => { spendMonth = e.target.value; loadSpending(); });
 $('sp-top').addEventListener('click', (e) => {
   const row = e.target.closest('[data-act="sp-open"]');
-  // A project conversation is recorded as projchat_<project id>.
-  if (row) location.hash = row.dataset.id.startsWith('projchat_') ? '#/projects/' + row.dataset.id.slice(9) : '#/tasks/' + row.dataset.id;
+  if (!row) return;
+  // What is not a task is recorded with a word in front of the id of its chat or project.
+  const m = row.dataset.id.match(/^(chat|opinion|projchat|prreview|projdraft)_(.+)$/);
+  location.hash = !m ? '#/tasks/' + row.dataset.id : (m[1] === 'chat' || m[1] === 'opinion' ? '#/chat/' : '#/projects/') + m[2];
 });
 $('sp-cap-save').addEventListener('click', async () => {
-  const raw = $('sp-cap').value.trim();
+  const raw = $('sp-cap').value.trim(); // also empty when the box holds something that is not a number (badInput)
   const v = raw === '' ? 0 : Number(raw);
   const msg = $('sp-cap-msg');
-  if (!Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a dollar amount, or leave it empty for no cap.'; return; }
+  if ($('sp-cap').validity.badInput || !Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a dollar amount, or leave it empty for no cap.'; return; }
   try {
     spendData = await post('/api/spending/cap', { cap_usd: v });
     if (spendMonth && spendMonth !== spendData.month) await loadSpending(); else renderSpending();
@@ -168,6 +174,6 @@ $('sp-kwh-save').addEventListener('click', async () => {
   const raw = $('sp-kwh').value.trim();
   const v = raw === '' ? 0 : Number(raw);
   const msg = $('sp-kwh-msg');
-  if (!Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a price, or leave it empty.'; return; }
+  if ($('sp-kwh').validity.badInput || !Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a price, or leave it empty.'; return; }
   try { await post('/api/spending/power-price', { price_per_kwh: v }); await loadSpending(); msg.textContent = v ? 'Saved.' : 'Saved. kWh only.'; } catch (e) { msg.textContent = e.message; }
 });
