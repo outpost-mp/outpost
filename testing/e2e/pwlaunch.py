@@ -79,8 +79,8 @@ def permissions(*names):
 
 
 _NOISE = (
-    # a request cut off on purpose (a script that aborts the state stream) or by a navigation
-    "ERR_FAILED", "establish a connection", "was interrupted while the page was loading", "due to access control checks",
+    # a request cut off on purpose (a script that aborts the state stream or answers it with an error) or by a navigation
+    "ERR_FAILED", "Aborting the connection", "establish a connection", "was interrupted while the page was loading", "due to access control checks",
     # WebKit: a viewport key it does not know (Chromium uses it for the phone keyboard), and the <style> that
     # Playwright adds for a screenshot, which the page's CSP refuses
     'Viewport argument key "interactive-widget"', "Refused to apply a stylesheet because its hash",

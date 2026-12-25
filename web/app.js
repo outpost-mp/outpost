@@ -179,7 +179,15 @@ let pressedOn = null, pressedAt = 0;
 const pressWaiting = new Set();
 function pressEnd() {
   pressedOn = null;
+  const a = composeBox; composeBox = null;
+  const box = a && a.id && a.matches(FOCUS_TEXT) && a.isConnected ? [a.value, a.selectionStart, a.selectionEnd, document.activeElement === a] : null;
   for (const el of [...pressWaiting]) { pressWaiting.delete(el); const h = el._late; el._late = undefined; if (h !== undefined && el.isConnected) setHTML(el, h); }
+  const now = box && !a.isConnected && $(a.id);
+  if (!now) return;
+  now.value = box[0]; // what waited was made before the word was finished
+  if (!box[3]) return;
+  now.focus({ preventScroll: true });
+  try { now.setSelectionRange(box[1], box[2]); } catch (e) { /* a kind of box without a caret to set */ }
 }
 // An open native list closes when its select is redrawn, and the page cannot ask whether one is open. So a select
 // that was just clicked or keyed holds its panel until a choice, Esc or leaving it, or 15 seconds.
@@ -194,7 +202,16 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('change', listEnd, true);
 const typedIn = (el) => { const a = document.activeElement; return !!a && a.matches('[data-storage-limit]') && el.contains(a); }; // a box in a panel that redraws: the panel waits, the rest of the page goes on
 document.addEventListener('focusout', (e) => { if (e.target === listOn) listEnd(); else if (e.target.matches('[data-storage-limit]')) setTimeout(pressEnd, 0); }, true);
-const pressHolds = (el) => typedIn(el) || (!!pressedOn && Date.now() - pressedAt < 1000 && el.contains(pressedOn)) || (!!listOn && Date.now() - listAt < LIST_HOLD && el.contains(listOn));
+// A box drawn again while a word is being made with an input method (Japanese, Chinese, Korean) loses that word. So what
+// holds the box waits until the word is done, and the box then keeps its text, the focus and the caret.
+let composeOn = null, composeBox = null; // composeBox: the box a word was just finished in, until what waited for it is drawn
+document.addEventListener('compositionstart', (e) => { composeOn = e.target; }, true);
+document.addEventListener('compositionend', (e) => {
+  composeOn = null; composeBox = e.target;
+  // When a click elsewhere ended the word, the pressed button must still be there when it is let go: that draws it then.
+  setTimeout(() => { if (!composeOn && !(pressedOn && Date.now() - pressedAt < 1000)) pressEnd(); }, 0);
+}, true);
+const pressHolds = (el) => typedIn(el) || (!!composeOn && el.contains(composeOn)) || (!!pressedOn && Date.now() - pressedAt < 1000 && el.contains(pressedOn)) || (!!listOn && Date.now() - listAt < LIST_HOLD && el.contains(listOn));
 document.addEventListener('pointerdown', (e) => {
   if (e.button === 0 && e.target.tagName === 'SELECT') listStart(e.target); else listEnd();
   pressedOn = e.button === 0 && e.target.closest ? e.target.closest('button, a, summary, label, [data-act], [role=button]') : null;
@@ -388,7 +405,7 @@ function showApp(first) { // first: the state, when it was just read
   if (openJobId) { clearTimeout(jobTimer); pollJob(); } // a dialog left open under the sign-in page goes on
   if (!$('modal-check').classList.contains('hidden')) { pollCheck(); pollLinks(); }
   if (cmpId && !$('modal-compare').classList.contains('hidden')) { $('cmp-err').classList.add('hidden'); cmpPoll(); }
-  for (const f of document.querySelectorAll('iframe')) try { if (f.contentWindow.outerSignedIn) f.contentWindow.outerSignedIn(); } catch (e) { /* another origin */ } // a thread in the pane
+  for (const f of document.querySelectorAll('iframe:not([sandbox])')) try { if (f.contentWindow.outerSignedIn) f.contentWindow.outerSignedIn(); } catch (e) { /* another origin */ } // a thread in the pane
   if (typeof wizMaybe === 'function') wizMaybe(); // the first-run setup wizard, once (wizard.js)
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
@@ -528,7 +545,7 @@ async function showInvite(tok) {
   inviteTok = tok; $('invite-form').classList.remove('hidden'); $('invite-err').classList.add('hidden'); // a bad link opened before this one hid the form
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.remove('hidden');
   try { const r = await api('/api/invite/' + tok); if (tok !== inviteTok) return; $('invite-hello').textContent = `Hello ${r.name}. Choose a password to finish setting up your account.`; $('iv-new').focus(); }
-  catch (e) { if (tok !== inviteTok) return; $('invite-hello').textContent = e.message; $('invite-form').classList.add('hidden'); }
+  catch (e) { if (tok !== inviteTok) return; $('invite-hello').textContent = e.message.replace(/^[a-z]/, (x) => x.toUpperCase()).replace(/[^.!?]$/, '$&.'); $('invite-form').classList.add('hidden'); }
 }
 $('invite-form').onsubmit = async (e) => {
   e.preventDefault(); const err = $('invite-err'); err.classList.add('hidden');
@@ -831,7 +848,7 @@ function versionWatch() {
   const drawn = (t) => t.id === 'img-prompt' && imgGens.some((g) => (g.prompt || '').trim() === t.value.trim());
   // A message that was written but not sent, here or in a thread open in the pane (its own frame), would be lost.
   const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input, #img-prompt, #cad-prompt')].some((t) => t.value && t.value.trim() && !drawn(t)) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
-  const frames = [...document.querySelectorAll('iframe')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
+  const frames = [...document.querySelectorAll('iframe:not([sandbox])')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
   if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
   bootVersion = state.version;
   location.reload();

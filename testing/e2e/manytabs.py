@@ -219,7 +219,10 @@ async def each_chat_has_its_own_draft(a, b, ph):
     await shows(b, "the first answer", "() => chatCur.messages.length === 4 && !chatCur.busy")
     await b.click("#chat-send"); await open_chat(b, one); await asyncio.sleep(2)
     need(await b.input_value("#chat-text") == "for chat one", "sending in one chat emptied the box of the next")
-    await b.fill("#chat-text", ""); await b.unroute_all(behavior="ignoreErrors")
+    await b.fill("#chat-text", "")
+    async def arrived(): return len(users(await call(b, "GET", f"/api/chats/{two}"))) >= 3
+    await until("the second message to arrive", arrived)  # before the route goes: a request it still holds would be lost with it
+    await b.unroute_all(behavior="ignoreErrors")
     c = await idle(b, two); need(users(c)[1:] == ["for chat two", "and more"], f"{users(c)}")
     await open_chat(b, two); need(await b.input_value("#chat-text") == "", "a sent text came back")
 
@@ -284,7 +287,8 @@ async def approve_a_plan_not_seen(a, b, ph):
     t = await call(a, "GET", f"/api/tasks/{tid}")
     need(t["status"] == "awaiting_approval", f"a plan that was not on the screen was approved ({t['status']})")
     await b.unroute_all(behavior="ignoreErrors")
-    await b.evaluate("() => pollTask()"); await asyncio.sleep(1.5); await b.click("[data-act=task-approve]")
+    await b.evaluate("() => pollTask()"); await shows(b, "the new plan", "() => taskDetail.messages.filter((m) => m.kind === 'plan').length > 1")
+    await b.click("[data-act=task-approve]")
     await task_is(a, tid, "running", "testing", "done"); await call(a, "POST", f"/api/tasks/{tid}/cancel", {}, ok=False)
 
 @check

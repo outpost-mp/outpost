@@ -12,6 +12,8 @@ W, FAILED = {}, []
 NAME = lambda n: f"rs{n}{RUN}"
 SECRET = f"Private words of the first person {RUN}"
 SEEN = "(s) => document.body.innerText.includes(s)"  # what is drawn, not what is hidden
+# What the first person wrote. Not the word Private alone: Firefox counts a page whose style sheet is still on its way as drawn, with the hint in Settings that begins with it.
+THEIRS = "() => /Private (words|note|draft|answer|picture|unsent|plan|of b)/.test(document.body.innerText)"
 LEFT = "() => Object.keys(localStorage).filter((k) => k.startsWith('outpost.draft.')).concat(Object.keys(sessionStorage).filter((k) => k.startsWith('outpost.') && sessionStorage[k].includes('Private')))"
 
 def need(ok, what):
@@ -83,7 +85,7 @@ async def sign_out():
     need(not pg.asked, "signing out asks to stay on the page")
     await sign_in(pg, "b")
     for _ in range(15):  # from the first moment on
-        try: need(not await pg.evaluate(SEEN, "Private"), "the next person sees the first one's page")
+        try: need(not await pg.evaluate(THEIRS), "the next person sees the first one's page")
         except AssertionError: raise
         except Exception: pass
         await asyncio.sleep(0.03)
@@ -95,7 +97,7 @@ async def somebody_else():
     ctx = await person("a"); pg = await with_chat(ctx); await leave_things(pg); await pg.evaluate("() => pvClose()")
     await expire(ctx, pg); await sign_in(pg, "b")
     for _ in range(15):
-        try: seen = await pg.evaluate(SEEN, "Private")
+        try: seen = await pg.evaluate(THEIRS)
         except Exception: seen = False
         need(not seen, "after a session that ran out the next person sees the first one's page"); await asyncio.sleep(0.03)
     await up(pg, NAME("b")); await nothing_left(pg, "somebody else")
@@ -103,6 +105,21 @@ async def somebody_else():
     await pg.evaluate("() => Drafts.set('task:b', 'Private of b')"); await pg.close(); await ctx.clear_cookies()
     pg = await ctx.new_page(); await pg.goto(U + "/"); await sign_in(pg, "a"); await up(pg, NAME("a"))
     need(not await pg.evaluate(LEFT), "drafts wait for whoever signs in next"); await ctx.close()
+
+async def back_out_of_memory():  # Safari brings a page back just as it was left; the tab that signed in as somebody else could not tell it
+    ctx = await person("a"); pg = await with_chat(ctx)
+    back = "() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))"
+    need(not await pg.evaluate(f"() => {{ ({back})(); return ({THEIRS})(); }}"), "a page back from memory shows before the controller has said who is signed in")
+    await until(pg, "the same person's page", "(s) => window.document.body.innerText.includes(s)", 8, SECRET)
+    await ctx.route("**/api/me", lambda r: r.abort()); await pg.evaluate(back); await until(pg, "a word on why the page is empty", "() => /did not answer/.test($('toast').textContent)")
+    need(not await pg.evaluate(THEIRS), "without an answer the page shows"); await ctx.unroute("**/api/me")
+    await until(pg, "the page once there is an answer", "(s) => window.document.body.innerText.includes(s)", 12, SECRET)
+    await cookie(ctx, "b"); await pg.evaluate("() => { window.__first = 1; }"); await pg.evaluate(back)
+    for _ in range(15):
+        try: seen = await pg.evaluate(THEIRS)
+        except Exception: seen = False
+        need(not seen, "Back shows the first person's page to the next one"); await asyncio.sleep(0.03)
+    await up(pg, NAME("b")); need(await pg.evaluate("() => !window.__first"), "the first person's page goes on"); await ctx.close()
 
 async def same_person():
     ctx = await person("a"); pg = await with_chat(ctx); await leave_things(pg)
@@ -170,7 +187,7 @@ async def outage():
     px = Proxy(); await px.up(); ctx = await person("a"); pg = await tab(ctx, "/#/image", VIA)
     streams = []; pg.on("request", lambda r: streams.append(r.url) if "/api/state/events" in r.url else None)
     await until(pg, "the stream", LIVE)
-    px.down(); await until(pg, "polling after three failures", "() => !stateES && !!stateTimer", 25)
+    px.down(); await until(pg, "polling after three failures", "() => !stateES && !!stateTimer", 60)  # Playwright's WebKit does not hear that the line was cut: 30 s of silence tell it
     del streams[:]; await px.up(); await until(pg, "the stream after the outage", LIVE, 10)
     need(len(streams) == 1, f"{len(streams)} streams opened to get back"); need(not await pg.is_visible("#offline-banner"), "the banner stays")
     # soon after, gone again: no second try within a minute, polling works meanwhile
@@ -262,7 +279,7 @@ async def phone_pages():
     need(labels[0] == ["none", "none"] and "none" not in labels[1], f"labels of the people table in the activity table: {labels}")
     need(await pg.evaluate("() => $('set-cap').max") == "1000", "the cap field has no upper limit"); await ctx.close()
 
-CHECKS = [sign_out, somebody_else, same_person, add_node_dialog, sign_out_fails, invites, outage, swallowed, task_things, small_things, phone_pages]
+CHECKS = [sign_out, somebody_else, back_out_of_memory, same_person, add_node_dialog, sign_out_fails, invites, outage, swallowed, task_things, small_things, phone_pages]
 
 async def main():
     W["pw"] = open(E + "pw.txt").read().strip()
