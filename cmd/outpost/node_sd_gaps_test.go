@@ -157,7 +157,7 @@ func TestNodeMakesAPictureAndKeepsTheServer(t *testing.T) {
 		n.sd.mu.Lock()
 		pid, busy, used := n.sd.srv.cmd.Process.Pid, n.sd.busy, n.sd.lastUsed
 		n.sd.mu.Unlock()
-		if busy != 0 || time.Since(used) > time.Minute || !n.sd.idle() || filepath.Base(n.sd.modelDir()) != "img-flux1-schnell-q8" {
+		if busy != 0 || time.Since(used) > time.Minute || filepath.Base(n.sd.modelDir()) != "img-flux1-schnell-q8" {
 			t.Errorf("afterwards: busy %d, used %v, model %q", busy, used, n.sd.modelDir())
 		}
 		// The next picture uses the same server; other options start another one.

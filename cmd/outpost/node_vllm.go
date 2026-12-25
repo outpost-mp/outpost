@@ -128,7 +128,7 @@ type vllmMgr struct {
 	opMu       sync.Mutex // one load or stop at a time
 
 	mu         sync.Mutex
-	seq        int                // bumped by every request, in arrival order (begin)
+	seq        int                // the newest ticket of a request for this manager (begin; node_gpu.go)
 	loadSeq    int                // the request number of the load that started the current process
 	cancelLoad context.CancelFunc // ends the wait of the load in progress
 	srv        *child             // the running vllm serve; nil when there is none
@@ -602,13 +602,29 @@ func (v *vllmMgr) begin() int {
 	if v == nil {
 		return 0
 	}
+	t := nextTicket()
+	v.arrived(t)
+	return t
+}
+
+// arrived puts a ticket down as the newest request, unless one with a newer ticket was quicker.
+func (v *vllmMgr) arrived(ticket int) {
+	if v == nil {
+		return
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.seq++
+	v.arrivedLocked(ticket)
+}
+
+func (v *vllmMgr) arrivedLocked(ticket int) {
+	if ticket <= v.seq {
+		return
+	}
+	v.seq = ticket
 	if v.cancelLoad != nil {
 		v.cancelLoad()
 	}
-	return v.seq
 }
 
 func (v *vllmMgr) newest(ticket int) bool {
@@ -650,9 +666,63 @@ func (v *vllmMgr) stopIf(ticket int) bool {
 // driver call) must not hold every other load on this node, so the wait for a killed one ends.
 var vllmStop = childStop{ask: 20 * time.Second, group: true, giveUp: 15 * time.Second}
 
+// makeWay is stop for another model that takes this one's place (takeGPU): it does nothing while a request is being
+// answered (errAnswering), or when a request for vLLM came in after the one that holds ticket (errLoadReplaced). A load
+// that came in before it gives way. It reports whether there was a model.
+func (v *vllmMgr) makeWay(ticket int) (bool, error) {
+	if v == nil {
+		return false, nil
+	}
+	v.mu.Lock()
+	err := v.wayFreeLocked(ticket)
+	if err == nil {
+		v.arrivedLocked(ticket)
+	}
+	v.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	v.opMu.Lock()
+	defer v.opMu.Unlock()
+	return v.stopUnless(ticket)
+}
+
+// wayFreeLocked says why the model has to stay for the request that holds ticket. mu must be held.
+func (v *vllmMgr) wayFreeLocked(ticket int) error {
+	switch {
+	case v.seq > ticket:
+		return errLoadReplaced
+	case v.busy > 0:
+		return errAnswering
+	}
+	return nil
+}
+
+// stopUnless is the end of makeWay, for a caller that holds opMu. The look and the taking away are one locked step, and
+// a request counts itself under the same lock (chat), so that none is cut off.
+func (v *vllmMgr) stopUnless(ticket int) (had bool, err error) {
+	cold := false
+	had = v.stopWhen(func() bool {
+		if err = v.wayFreeLocked(ticket); err == nil {
+			cold, v.cold = v.cold != nil, nil
+		}
+		return err == nil
+	}, true)
+	return had || cold, err
+}
+
 // stopLocked needs opMu. clearErr forgets the last failure too (an unload, or another model's load).
 func (v *vllmMgr) stopLocked(clearErr bool) bool {
+	return v.stopWhen(func() bool { return true }, clearErr)
+}
+
+// stopWhen is stopLocked when allowed, asked in the same locked step, says so.
+func (v *vllmMgr) stopWhen(allowed func() bool, clearErr bool) bool {
 	v.mu.Lock()
+	if !allowed() {
+		v.mu.Unlock()
+		return false
+	}
 	srv, had := v.srv, v.model != ""
 	v.srv, v.model, v.ready, v.loadSeq = nil, "", false, 0
 	v.gen++
@@ -670,10 +740,9 @@ func (v *vllmMgr) stopLocked(clearErr bool) bool {
 	return had
 }
 
-// load starts vllm serve for a Hugging Face folder model and waits until it answers. ticket is
-// this request's number (begin) and llamaTicket its place among llama-server's requests
-// (llamaMgr.begin), both taken when the request arrived.
-func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
+// load starts vllm serve for a Hugging Face folder model and waits until it answers. ticket was taken when the
+// request arrived (Node.beginBoth).
+func (v *vllmMgr) load(ml ModelLoad, ticket int) {
 	const op = "model.load"
 	n := v.n
 	v.opMu.Lock()
@@ -721,11 +790,11 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 		return
 	}
 	if n.tuning() {
-		fail("this node is being tuned; try again in a few minutes")
+		fail("%v", errTuning)
 		return
 	}
 	if _, _, busy, _ := n.llama.status(); busy > 0 || v.busyNow() > 0 {
-		fail("the model is answering a request: try again when the node is idle")
+		fail("%v", errAnswering)
 		return
 	}
 	done := n.markModelBusy(ml.Name) // the clean-up leaves the folder alone while vLLM starts from it
@@ -737,28 +806,16 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	if replaced() { // the check of a large folder takes a while
 		return
 	}
-	// One engine holds the GPU: llama-server's model goes, unless a llama.cpp request that
-	// arrived after this one already acted, in which case this load is the stale one.
-	// A request that began while the folder was checked is not cut off: the look at the top is minutes old by now.
-	if v.busyNow() > 0 {
-		fail("the model is answering a request: try again when the node is idle")
-		return
-	}
-	_, ok, busyNow := n.llama.stopForLoad(llamaTicket)
-	if busyNow {
-		fail("the model is answering a request: try again when the node is idle")
-		return
-	}
-	if !ok {
-		log.Printf("load %s (vLLM): a newer llama.cpp request came first", ml.Name)
+	err = n.takeGPUForVLLM(ticket)
+	if errors.Is(err, errLoadReplaced) {
+		log.Printf("load %s (vLLM): a newer request came first", ml.Name)
 		n.opStatus(op, ml.Name, "failed", 0, 0, opReplaced)
 		return
 	}
-	v.stopLocked(true)
-	v.mu.Lock()
-	v.cold = nil
-	v.mu.Unlock()
-	n.stopSideServers() // vLLM takes nearly the whole card: the picture, embedding and speech servers give theirs back
+	if err != nil {
+		fail("%v", err)
+		return
+	}
 	n.touchModel(ml.Name)
 	hw := detectHardware()
 	var total uint64
@@ -948,6 +1005,8 @@ func (v *vllmMgr) setIdle(d time.Duration) {
 // idleCheck stops vllm serve when the model has been unused long enough. The model stays this
 // node's model (cold) and starts again on the next request for it.
 func (v *vllmMgr) idleCheck(now time.Time) bool {
+	var name string
+	var idle time.Duration
 	due := func() bool {
 		return v.idleAfter > 0 && v.srv != nil && v.ready && v.busy == 0 && now.Sub(v.lastUsed) >= v.idleAfter
 	}
@@ -958,17 +1017,17 @@ func (v *vllmMgr) idleCheck(now time.Time) bool {
 		return false
 	}
 	defer v.opMu.Unlock()
-	v.mu.Lock()
-	if !due() {
-		v.mu.Unlock()
+	if !v.stopWhen(func() bool {
+		if !due() {
+			return false
+		}
+		ml := v.opts
+		v.cold, name, idle = &ml, v.model, v.idleAfter
+		return true
+	}, true) {
 		return false
 	}
-	ml := v.opts
-	v.cold = &ml
-	name, idle := v.model, v.idleAfter
-	v.mu.Unlock()
-	log.Printf("vLLM model %s was idle for %s; unloading it (it starts again on the next request, which takes a few minutes)", name, formatIdleDuration(idle))
-	v.stopLocked(true)
+	log.Printf("vLLM model %s was idle for %s and was unloaded (it starts again on the next request, which takes a few minutes)", name, formatIdleDuration(idle))
 	v.n.resendHello()
 	return true
 }
@@ -1025,11 +1084,11 @@ func (v *vllmMgr) wake(model string) *ErrInfo {
 	v.mu.Lock()
 	v.forgot = false
 	v.mu.Unlock()
-	vt, lt := v.begin(), v.n.llama.begin()
-	v.load(*ml, vt, lt)
+	ticket := v.n.beginBoth()
+	v.load(*ml, ticket)
 	v.mu.Lock()
 	ok, why := v.model == ml.Name && v.ready, v.lastErr
-	if !ok && v.srv == nil && v.cold == nil && v.seq == vt && !v.forgot {
+	if !ok && v.srv == nil && v.cold == nil && v.seq == ticket && !v.forgot {
 		v.cold = ml // the start failed (say the GPU was taken meanwhile): still this node's model, tried again on the next request
 	}
 	v.forgot = false
@@ -1041,19 +1100,6 @@ func (v *vllmMgr) wake(model string) *ErrInfo {
 		return errf("inference_unavailable", true, "starting %s again did not work: %s", ml.Name, why)
 	}
 	return nil
-}
-
-// stopSideServers stops the picture server and the embedding, speech and reranking servers; each
-// starts again when it is next needed.
-func (n *Node) stopSideServers() {
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
-		if e != nil {
-			e.stop()
-		}
-	}
-	if n.sd != nil {
-		n.sd.stop()
-	}
 }
 
 var errVLLMExited = errors.New("vllm exited")
@@ -1143,9 +1189,8 @@ func (v *vllmMgr) observe(hb *Heartbeat) {
 
 // chat answers one request on vllm serve, with the standard OpenAI fields only.
 func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
-	// The model may be unloaded for idleness between the wake and the look below: the request then wakes it instead
-	// of being turned away with "not ready" (or sent to a server that is just being stopped). cold is set before the
-	// server is stopped and cleared when a model is loaded, so it is only seen here in that gap.
+	// The model may be unloaded for idleness between the wake and the look below, which counts the request: it then
+	// wakes the model instead of being turned away with "not ready".
 	for try := 0; ; try++ {
 		if e := v.wake(spec.Model); e != nil {
 			return nil, e
@@ -1154,11 +1199,10 @@ func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reason
 			v.pause("chat:woke")
 		}
 		v.mu.Lock()
-		if v.cold == nil || (spec.Model != "" && spec.Model != v.cold.Name) || try == 200 {
+		if v.cold == nil || (spec.Model != "" && spec.Model != v.cold.Name) || try == 3 {
 			break
 		}
 		v.mu.Unlock()
-		time.Sleep(10 * time.Millisecond) // the stop that follows cold takes the model's name away in a moment; wake waits for that
 	}
 	model, ready, port, key := v.model, v.ready, v.port, v.key
 	if model == "" || !ready {

@@ -138,9 +138,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 		return
 	}
 	// Lending memory replaces this node's own model.
-	n.llama.stop()
-	n.vllm.stop()
-	n.saveAutoload(nil)
+	_, _ = n.takeGPU(gpuLend, 0) // whatever runs goes: the controller chose this helper
 	r.stopInner(false)
 	n.rpcCacheFor(rt.Build + "-" + rt.Variant) // no RPC server gets pieces now: stopInner ended the one in use, and one that is just starting again is not reachable yet
 	r.mu.Lock()

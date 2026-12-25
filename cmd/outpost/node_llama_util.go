@@ -68,8 +68,7 @@ func (n *Node) autoload() {
 			return
 		}
 		log.Printf("reloading %s on vLLM (it was loaded before this restart)", ml.Name)
-		vt, lt := n.vllm.begin(), n.llama.begin()
-		n.vllm.load(ml, vt, lt)
+		n.vllm.load(ml, n.beginBoth())
 		return
 	}
 	if ml.Engine != "" || n.currentRuntime() == nil {
