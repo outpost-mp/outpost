@@ -93,7 +93,7 @@ func TestARiskyCommandWaitsForAYes(t *testing.T) {
 		done := make(chan string, 1)
 		go func() { done <- a.do("run", map[string]any{"command": "sudo ls build"}) }()
 		var id string
-		for deadline := time.Now().Add(testPatience); id == "" && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+		for deadline := time.Now().Add(5 * time.Second); id == "" && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 			r.task.mu.Lock()
 			for _, m := range r.task.Messages {
 				if m.Pending {
@@ -365,14 +365,18 @@ func TestTheActivityLineOfAnAgent(t *testing.T) {
 func TestSpareCopiesThatDoNotFinish(t *testing.T) {
 	rig := func(answer func(node string) (*InferenceOutput, error)) (*bonRig, *bonGroup) {
 		r := newBonRig(t, map[string]string{"n1": "a-30b", "n2": "b-30b"})
-		t.Cleanup(r.task.flush)
+		g := &bonGroup{}
+		t.Cleanup(func() { // a stopped task does not wait for its copies, which still write to its log
+			for _, e := range g.seal() {
+				<-e.done
+			}
+			r.task.flush()
+		})
 		r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
 			return answer(node)
 		}
 		r.c.tryReserve("n1")
 		r.c.tryReserve("n2")
-		g := &bonGroup{}
-		endCopiesAtCleanup(t, g)
 		return r, g
 	}
 	good := func(node string) (*InferenceOutput, error) {

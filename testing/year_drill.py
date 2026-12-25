@@ -378,7 +378,8 @@ def rises(xs, least):
 # What may grow, and why that is all right.
 FINE = {"log": "log on the screen; the system's journal or the service trims it", "disk audit.log": "starts a new file at its limit",
         "root.local.Days": "one line a day, kept on purpose", "disk local-usage.json": "one line a day, kept on purpose", "root.llama.cmd.Stdout.buf": "the end of the model server's output, new with each load",
-        "root.kvGone": "a few bytes for each deleted chat, starts again at 50,000"}
+        "root.kvGone": "a few bytes for each deleted chat, starts again at 50,000",
+        "root.forgotten": "ids of deleted items, cleared at its limit (forget.go)", "var.repoCounts.m": "at most about 200 folders (repocount.go)"}
 
 
 def judge(rows):
