@@ -273,8 +273,7 @@ func accessFixture(t *testing.T) *Controller {
 		c.users = append(c.users, &User{ID: id, Name: "Name " + id, Role: roleUser, Created: c.users[0].Created, Pw: pw, Disabled: id == "uOff"})
 	}
 	for s, u := range map[string]string{"s-admin": adminID, "s-owner": "uOwner", "s-str": "uStr", "s-use": "uUse", "s-edit": "uEdit", "s-lost": "uLost", "s-off": "uOff"} {
-		c.sessions[sessionKey(s)] = farFuture()
-		c.sessMeta[sessionKey(s)] = sessionMeta{User: u}
+		c.sessions[sessionKey(s)] = savedSession{farFuture(), sessionMeta{User: u}}
 	}
 	tok := func(secret, owner, scope string) {
 		c.apiTokens = append(c.apiTokens, apiToken{ID: "id-" + secret, Name: secret, Hash: hashAPIToken(secret), Scope: scope, Owner: owner, Created: time.Now(), ApproveHeld: secret == "k-admin-held"})

@@ -342,7 +342,7 @@ func TestOpenAIAPI(t *testing.T) {
 }
 
 func TestChatOnlyToken(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]time.Time{}}
+	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]savedSession{}}
 	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full"), Scope: ""}, {ID: "b", Hash: hashAPIToken("chatonly"), Scope: "chat"}}
 	hit := func(wrap func(http.HandlerFunc) http.HandlerFunc, tok string) int {
 		rec := httptest.NewRecorder()

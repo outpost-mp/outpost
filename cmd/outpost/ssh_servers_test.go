@@ -169,8 +169,7 @@ func sshFixture(t *testing.T) (*Controller, *sshTestServer, func(method, path, b
 	t.Helper()
 	c, _, _ := clusterFixture(t)
 	srv := newSSHTestServer(t)
-	c.sessions = map[sessKey]time.Time{sessionKey("adm"): farFuture(), sessionKey("usr"): farFuture()}
-	c.sessMeta = map[sessKey]sessionMeta{sessionKey("adm"): {User: adminID}, sessionKey("usr"): {User: "u1"}}
+	c.sessions = map[sessKey]savedSession{sessionKey("adm"): {farFuture(), sessionMeta{User: adminID}}, sessionKey("usr"): {farFuture(), sessionMeta{User: "u1"}}}
 	m := http.NewServeMux()
 	c.sshRoutes(m)
 	do := func(method, path, body string) (int, map[string]any) {

@@ -116,8 +116,7 @@ func TestNothingIsDeletedByAgeAfterAJump(t *testing.T) {
 	c.liveLocked("n1").hist = h
 	c.mu.Lock()
 	c.recordHistLocked("n1", &Heartbeat{}, k.now)
-	c.sessions = map[sessKey]time.Time{"a": real.Add(time.Hour)}
-	c.sessMeta = map[sessKey]sessionMeta{}
+	c.sessions = map[sessKey]savedSession{"a": {Expires: real.Add(time.Hour)}}
 	c.sweepAuthLocked(k.now)
 	c.mu.Unlock()
 	if len(h.daily) != 2 || len(h.coarse) != 2 {
@@ -423,12 +422,11 @@ func TestSettledBuildWaitsWithAWrongClock(t *testing.T) {
 func TestSessionsAndInvitesFromTheFuture(t *testing.T) {
 	c := testController(t)
 	now := time.Now()
-	c.sessions = map[sessKey]time.Time{"future": now.AddDate(3, 0, 0), "ok": now.Add(time.Hour), "over": now.Add(-time.Hour)}
-	c.sessMeta = map[sessKey]sessionMeta{}
+	c.sessions = map[sessKey]savedSession{"future": {Expires: now.AddDate(3, 0, 0)}, "ok": {Expires: now.Add(time.Hour)}, "over": {Expires: now.Add(-time.Hour)}}
 	c.mu.Lock()
 	c.sweepAuthLocked(now)
 	c.mu.Unlock()
-	if len(c.sessions) != 2 || c.sessions["future"].Sub(now) > sessionTTL {
+	if len(c.sessions) != 2 || c.sessions["future"].Expires.Sub(now) > sessionTTL {
 		t.Errorf("sessions %v", c.sessions)
 	}
 	if inviteOpen(now.AddDate(3, 0, 0), now) || !inviteOpen(now.Add(inviteLife), now) || inviteOpen(now.Add(-time.Second), now) {
@@ -450,7 +448,7 @@ func TestSessionsAndInvitesFromTheFuture(t *testing.T) {
 	}
 	k.set(-40 * 24 * time.Hour)
 	c.clk.settled(k.now)
-	c.sessions = map[sessKey]time.Time{}
+	c.sessions = map[sessKey]savedSession{}
 	c.loadSessions()
 	if len(c.sessions) != 1 {
 		t.Error("the sign-in is gone")

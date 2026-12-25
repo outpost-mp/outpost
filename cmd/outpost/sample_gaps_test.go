@@ -105,7 +105,7 @@ func TestOthersStayOut(t *testing.T) {
 		t.Errorf("still signed in: %s", live)
 	}
 	g.c.flushState()
-	c2 := &Controller{dataDir: g.c.dataDir, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}}
+	c2 := &Controller{dataDir: g.c.dataDir, sessions: map[sessKey]savedSession{}}
 	c2.users = g.c.users
 	c2.loadSessions()
 	if _, back := c2.sessions[sessionKey("sB")]; back || len(c2.sessions) != 2 {

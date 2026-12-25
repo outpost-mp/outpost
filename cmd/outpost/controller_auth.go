@@ -97,13 +97,13 @@ func clientIP(r *http.Request) string {
 // removed when touched, which is harmless but never frees an address that never came back.
 func (c *Controller) sweepAuthLocked(now time.Time) {
 	changed, settled := false, c.clk.settled(now)
-	for tok, exp := range c.sessions {
-		if settled && exp.Sub(now) > sessionTTL+clockFuture { // made while the clock was ahead: it must not last for years
-			c.sessions[tok] = now.Add(sessionTTL)
+	for k, s := range c.sessions {
+		if settled && s.Expires.Sub(now) > sessionTTL+clockFuture { // made while the clock was ahead: it must not last for years
+			s.Expires = now.Add(sessionTTL)
+			c.sessions[k] = s
 			changed = true
-		} else if settled && now.After(exp) {
-			delete(c.sessions, tok)
-			delete(c.sessMeta, tok)
+		} else if settled && now.After(s.Expires) {
+			delete(c.sessions, k)
 			changed = true
 		}
 	}
@@ -231,13 +231,9 @@ func (c *Controller) newSessionLocked(r *http.Request, userID string) string {
 	tok := randHex(32)
 	now := time.Now()
 	k := sessionKey(tok)
-	c.sessions[k] = now.Add(sessionTTL)
-	if c.sessMeta == nil {
-		c.sessMeta = map[sessKey]sessionMeta{}
-	}
 	ua := r.UserAgent()
 	ua = clipBytes(ua, 200)
-	c.sessMeta[k] = sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}
+	c.sessions[k] = savedSession{now.Add(sessionTTL), sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}}
 	c.saveSessionsLocked()
 	return tok
 }
@@ -473,7 +469,6 @@ func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if k := cookieSession(r); k != "" {
 		c.mu.Lock()
 		delete(c.sessions, k)
-		delete(c.sessMeta, k)
 		c.saveSessionsLocked()
 		c.mu.Unlock()
 		c.signInsSavedNow()
@@ -489,12 +484,11 @@ func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) 
 	me := c.me(r)
 	c.mu.Lock()
 	out := []map[string]any{}
-	for tok, exp := range c.sessions {
-		if time.Now().After(exp) || ownerID(c.sessMeta[tok].User) != me.ID {
+	for k, s := range c.sessions {
+		if time.Now().After(s.Expires) || s.owner() != me.ID {
 			continue // a person sees only their own sessions
 		}
-		m := c.sessMeta[tok]
-		out = append(out, map[string]any{"id": sessionID(tok), "created": m.Created, "expires": exp, "ip": m.IP, "ua": m.UA, "current": tok == cur})
+		out = append(out, map[string]any{"id": sessionID(k), "created": s.Created, "expires": s.Expires, "ip": s.IP, "ua": s.UA, "current": k == cur})
 	}
 	c.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i]["created"].(time.Time).After(out[j]["created"].(time.Time)) })
@@ -505,13 +499,7 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 	id := r.PathValue("id")
 	me := c.me(r)
 	c.mu.Lock()
-	for tok := range c.sessions {
-		if sessionID(tok) == id && ownerID(c.sessMeta[tok].User) == me.ID {
-			delete(c.sessions, tok)
-			delete(c.sessMeta, tok)
-		}
-	}
-	c.saveSessionsLocked()
+	c.endSessionsLocked(func(k sessKey, s savedSession) bool { return sessionID(k) == id && s.owner() == me.ID })
 	c.mu.Unlock()
 	c.signInsSavedNow()
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -520,13 +508,7 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 	me := c.me(r)
 	c.mu.Lock()
-	for tok := range c.sessions {
-		if ownerID(c.sessMeta[tok].User) == me.ID {
-			delete(c.sessions, tok)
-			delete(c.sessMeta, tok)
-		}
-	}
-	c.saveSessionsLocked()
+	c.endSessionsLocked(func(_ sessKey, s savedSession) bool { return s.owner() == me.ID })
 	c.mu.Unlock()
 	c.signInsSavedNow()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
