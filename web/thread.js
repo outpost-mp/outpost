@@ -453,9 +453,9 @@ function planCard(t, m, live) {
     const warn = [];
     if (p.test_command && !t.exec_nodes) warn.push('No node allows commands, so the tests will be skipped.');
     if (!t.workers_online) warn.push('No node has a model ready; work waits until one does.');
-    const est = planPaid(t) && !t.after_plan && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
+    const est = planKeepsPaid(t) && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
     const asmCh = asmChanges(m), asmN = Object.keys(asmCh).length;
-    const adj = planAdjust === t.id, cloud = planPaid(t) && !t.after_plan;
+    const adj = planAdjust === t.id, cloud = planKeepsPaid(t);
     if (p.fallback) {
       // The planner could not make a plan: one decision, no adjustments.
       actions = `${warn.length ? `<p class="card-note">${esc(warn.join(' '))}</p>` : ''}
@@ -923,7 +923,7 @@ async function taskAction(act, el) {
       case 'task-replan-with': pickOpen(el, { mode: 'replan', task: id, seen: cardShown('plan'), pick: { planner: 'auto', model: '', after: '' } }); return;
       case 'task-approve': {
         const pm = planAdjust === id && pickModels.task === id && pickModels.on;
-        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: ($('ta-after') || {}).value || '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
+        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
         break;
       }
       case 'task-pick': await post(`/api/tasks/${id}/pick`, { page: el.dataset.page }); toast('Building from that variant'); break;
@@ -967,7 +967,7 @@ async function taskAction(act, el) {
         readPlanEditor();
         if (act === 'task-pe-run' && taskDetail.status !== 'awaiting_approval' && !await askConfirm('Put the files back as they were before the last run and run this plan from the start?')) return;
         if (!planEdit) return; // saved already, by a second press
-        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
+        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
         planEdit = null;
         toast(act === 'task-pe-run' ? 'Running the edited plan' : 'Plan saved');
         break;

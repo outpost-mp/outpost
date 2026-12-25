@@ -81,6 +81,9 @@ async def main():
         await pg.click("[data-act=task-adjust]"); await pg.focus("#ta-after"); await pg.select_option("#ta-after", "auto")
         await pg.wait_for_timeout(1500)  # a redraw meanwhile keeps the choice
         assert await pg.input_value("#ta-after") == "auto"
+        assert not await pg.locator("#ta-cap").count() and "take over" in await pg.inner_text(".plan-by"), "the card follows the choice"
+        await pg.focus("#ta-after"); await pg.select_option("#ta-after", "same"); await pg.wait_for_selector("#ta-cap")
+        await pg.focus("#ta-after"); await pg.select_option("#ta-after", "auto"); await pg.click("[data-act=task-adjust]")  # hidden again: the choice stays
         await pg.click("[data-act=task-approve]")
         for _ in range(100):
             t = await task(pg, tid)

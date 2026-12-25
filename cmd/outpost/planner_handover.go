@@ -25,12 +25,22 @@ func (c *Controller) checkAfterPlan(after string) error {
 	return nil
 }
 
+// setAfterPlanLocked takes the choice that came with an approval: afterSame keeps the paid planner, "" changes nothing.
+func (t *Task) setAfterPlanLocked(after string) {
+	if after == "" || !isCloudPlanner(t.Planner) {
+		return
+	}
+	if t.AfterPlan = after; after == afterSame {
+		t.AfterPlan = ""
+	}
+}
+
 // handOver gives an approved task to the planner that takes over after the plan. It runs once the task's own models
 // are loaded and before anything is written, so no fix, review or rewrite is paid for. "Auto" waits for a node with a
 // model ready, as the subtasks do. False when the task was stopped meanwhile.
 func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 	t.mu.Lock()
-	after, planner, model, orModel := t.AfterPlan, t.Planner, t.ClaudeModel, t.ORModel
+	after, planner, model, orModel, label := t.AfterPlan, t.Planner, t.ClaudeModel, t.ORModel, t.NodeLabel
 	t.mu.Unlock()
 	if after == "" {
 		return ctx.Err() == nil
@@ -49,6 +59,7 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 			said = true
 			t.logf("info", "Waiting for a node with a model ready to take over from %s.", by)
 		}
+		c.wakeForWork(label) // a node may have gone to sleep while the plan waited for approval; each at most once in 10 minutes
 		select {
 		case <-ctx.Done():
 			return false
@@ -56,7 +67,7 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 		case <-time.After(5 * time.Second):
 		}
 	}
-	label := c.plannerLabel(next, "", "")
+	nextLabel := c.plannerLabel(next, "", "")
 	t.mu.Lock()
 	if ctx.Err() != nil {
 		t.mu.Unlock()
@@ -65,8 +76,25 @@ func (c *Controller) handOver(ctx context.Context, t *Task) bool {
 	t.Planner, t.AfterPlan, t.PlannedBy, t.EstimateUSD = next, "", by, 0
 	t.saveLocked()
 	t.mu.Unlock()
-	t.logf("info", "%s made the plan; %s takes over from here.", by, label)
+	t.logf("info", "%s made the plan; %s takes over from here.", by, nextLabel)
 	return true
+}
+
+// localAfter is the node that takes over from the paid planner of an approved plan when a follow-up comes before the
+// hand-over; false when there is nothing to hand over or no node
+// is ready. t.mu must not be held.
+func (c *Controller) localAfter(t *Task) (string, bool) {
+	t.mu.Lock()
+	after, approved := t.AfterPlan, t.Approved != nil
+	t.mu.Unlock()
+	if after == "" || !approved {
+		return "", false
+	}
+	if after == "auto" || c.checkAfterPlan(after) != nil {
+		p, err := c.autoPlanner()
+		return p, err == nil
+	}
+	return after, true
 }
 
 // ---------- a paid model in a project's conversation ----------
@@ -121,7 +149,9 @@ func (ch *Chat) pickNodeLocked(node string, once bool) {
 		return
 	}
 	if once {
-		ch.onceNode = node
+		if ch.onceNode = node; isCloudNode(ch.Node) {
+			ch.Node = chatPlanner // "this message" ends an earlier "whole chat"
+		}
 		return
 	}
 	ch.Node = node

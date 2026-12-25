@@ -240,3 +240,53 @@ func TestTaskFromAPickedModel(t *testing.T) {
 	}
 	retireTasksAtCleanup(t, c)
 }
+
+// A node that went to sleep while the plan waited for approval is woken, and a controller restarted meanwhile goes on by itself.
+func TestHandOverWakesAndResumes(t *testing.T) {
+	r := lifeRig(t, "queued")
+	r.task.Planner, r.task.AfterPlan = "claude", "auto"
+	if !autoResumeEligible(r.task) {
+		t.Error("an approved plan that a node takes over is not resumed after a restart")
+	}
+	r.task.Approved = nil
+	if autoResumeEligible(r.task) {
+		t.Error("a task that a paid model is still planning is resumed")
+	}
+	slept := time.Now()
+	r.c.mu.Lock()
+	n := r.c.nodes["n1"]
+	n.AsleepSince, n.Hello = &slept, &Hello{MACs: []string{"02:00:00:00:00:01"}}
+	r.c.liveLocked("n1").hb, r.c.liveLocked("n1").conn = nil, nil
+	r.c.mu.Unlock()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan bool, 1)
+	go func() { done <- r.c.handOver(ctx, r.task) }()
+	woken := func() bool { r.c.mu.Lock(); defer r.c.mu.Unlock(); return !r.c.peekLiveLocked("n1").woken.IsZero() }
+	for deadline := time.Now().Add(10 * time.Second); !woken(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the sleeping node was not woken")
+		}
+	}
+	stop()
+	<-done
+}
+
+// Stopped after the approval but before the hand-over: the follow-up is planned by the node.
+func TestFollowUpBeforeTheHandOver(t *testing.T) {
+	r := lifeRig(t, "cancelled")
+	r.task.Planner, r.task.AfterPlan = "claude", "auto"
+	r.c.startFollowUp(r.task, "add a CLI", nil)
+	r.task.mu.Lock()
+	defer r.task.mu.Unlock()
+	if r.task.Planner != "node:n1" || r.task.AfterPlan != "" {
+		t.Errorf("planner %s, then %q", r.task.Planner, r.task.AfterPlan)
+	}
+}
+
+func TestThisMessageEndsWholeChat(t *testing.T) {
+	ch := &Chat{ProjectID: "p", Node: "cloud:claude:x"}
+	ch.pickNodeLocked("cloud:claude:x", true)
+	if ch.Node != chatPlanner || ch.onceNode != "cloud:claude:x" {
+		t.Errorf("the chat keeps %q, this message %q", ch.Node, ch.onceNode)
+	}
+}

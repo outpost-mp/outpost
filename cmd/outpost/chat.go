@@ -597,14 +597,11 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch.mu.Lock()
-	if ch.Busy == "" {
-		ch.pickNodeLocked(req.Node, req.Once)
-	}
 	if validNeed(req.Need) && ch.Busy == "" {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if !c.startChatReplySkill(ch, req.Text, imgs, docs, req.ReplyTo, sk) {
+	if !c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once) {
 		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	}
@@ -673,11 +670,19 @@ func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, d
 
 // startChatReplySkill is startChatReplyAll with a skill the person picked for this message (nil for none).
 func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill) bool {
+	return c.startChatReplyPicked(ch, text, imgs, docs, replyTo, sk, "", false)
+}
+
+// startChatReplyPicked also takes the picker's choice, under the same lock: an automatic answer that starts just before
+// must not be given a paid model picked for this message. node "" leaves the choice as it is.
+func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool) bool {
 	ch.mu.Lock()
 	if ch.Busy != "" {
-		ch.onceNode = "" // the running answer has taken its own
 		ch.mu.Unlock()
 		return false
+	}
+	if node != "" {
+		ch.pickNodeLocked(node, once)
 	}
 	if replyTo != "" && ch.msgIndex(replyTo) < 0 {
 		replyTo = "" // not a message of this chat

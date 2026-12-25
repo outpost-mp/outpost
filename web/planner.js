@@ -176,7 +176,7 @@ $('pick-menu').addEventListener('click', async (e) => {
   else if ('pickKey' in b.dataset) { pickClose(false); location.hash = '#/settings'; setTimeout(() => { const a = document.querySelector('#set-nav a[data-sec=keys]'); if (a) a.click(); }, 300); }
   else if ('pickGo' in b.dataset) {
     const { task, pick, seen } = pickMenu, body = { ...pickBody(pick), planner: pickBody(pick).planner || pick.planner, seen };
-    pickClose();
+    pickClose(); planAfter = { task: '', v: '' };
     try { await post(`/api/tasks/${task}/replan`, body); toast('Planning again'); await refresh(); } catch (err) { toast(err.message); }
   }
 });
@@ -186,19 +186,23 @@ window.addEventListener('hashchange', () => pickClose(false));
 window.addEventListener('resize', pickPlace);
 
 // ---------- the plan card ----------
+let planAfter = { task: '', v: '' }; // the choice under "Adjust…" of the plan on the page; a redraw or closing that part keeps it
+const planAfterNow = (t) => (!planPaid(t) ? '' : planAfter.task === t.id && planAfter.v ? planAfter.v : t.after_plan || 'same');
+const planKeepsPaid = (t) => planAfterNow(t) === 'same';
+document.addEventListener('change', (e) => { if (e.target.id === 'ta-after' && taskDetail) { planAfter = { task: taskDetail.id, v: e.target.value }; renderTask(taskDetail); } });
 const planPaid = (t) => t.planner === 'claude' || t.planner === 'openrouter';
 // Who made this plan, what it cost and who goes on from here.
 function planByLine(t, live) {
   const by = t.planned_by || t.planner_label;
   if (!live) return t.planned_by ? `<p class="plan-by">Planned by ${esc(by)}</p>` : '';
   const cost = t.cost_usd > 0 ? ' · ' + usd(t.cost_usd) : '';
-  const next = !planPaid(t) ? '' : t.after_plan ? ' Your nodes take over when you approve.' : ' It stays on for the whole task.';
+  const next = !planPaid(t) ? '' : !planKeepsPaid(t) ? ' Your nodes take over when you approve.' : ' It stays on for the whole task.';
   return `<p class="plan-by">Planned by ${esc(by)}${cost}.${next} <button type="button" class="link-btn" data-act="task-replan-with" aria-haspopup="menu">Plan again with…</button></p>`;
 }
 // In the plan's adjustments: who does the rest.
 function planAfterSelect(t) {
   if (!planPaid(t)) return '';
-  const cur = t.after_plan || 'same';
+  const cur = planAfterNow(t);
   const opt = (v, l) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
   const nodes = state.nodes.filter((n) => 'node:' + n.id === cur || (n.online && n.heartbeat && n.heartbeat.loaded_model));
   return `<label class="chip-input">after the plan <select id="ta-after" aria-label="Who takes over after the plan">${opt('auto', 'Auto (local)')}${nodes.map((n) => opt('node:' + n.id, `${nodeName(n)}${n.heartbeat && n.heartbeat.loaded_model ? ` (${n.heartbeat.loaded_model})` : ''}`)).join('')}${opt('same', `keep ${t.planner_label}`)}</select></label>`;

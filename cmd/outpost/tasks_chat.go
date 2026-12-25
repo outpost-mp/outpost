@@ -398,14 +398,18 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 
 // startFollowUp begins a new round on a finished task's files.
 func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
+	next, local := c.localAfter(t) // stopped before its node took over: the follow-up is not paid for either
 	t.mu.Lock()
+	if local {
+		t.Planner, t.AfterPlan, t.EstimateUSD = next, "", 0
+	}
 	t.Round++
 	t.Asked, t.Steering, t.Touched = false, nil, nil
 	t.Plan, t.Approved, t.Ended = nil, nil, nil
 	t.Subtasks = []*SubtaskState{}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
-	t.Declined, t.PlannedBy = false, ""
+	t.Declined = false
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
@@ -414,7 +418,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
 // replan (re)starts planning for the current round.
 func (c *Controller) replan(t *Task, note string) {
 	t.mu.Lock()
-	t.Status, t.Error = "planning", ""
+	t.Status, t.Error, t.PlannedBy = "planning", "", ""
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "%s", note)

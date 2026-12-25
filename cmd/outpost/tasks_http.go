@@ -772,11 +772,7 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	if o.CapUSD > 0 {
 		t.CapUSD = o.CapUSD
 	}
-	if o.AfterPlan != "" && isCloudPlanner(t.Planner) {
-		if t.AfterPlan = o.AfterPlan; o.AfterPlan == afterSame {
-			t.AfterPlan = ""
-		}
-	}
+	t.setAfterPlanLocked(o.AfterPlan)
 	now := time.Now()
 	t.Approved = &now
 	t.Status = "running"
@@ -848,6 +844,12 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
+		if t.hasRoundImages() {
+			if err := c.checkPlannerVision(req.Planner, orModel); err != nil {
+				writeJSON(w, 409, map[string]string{"error": err.Error()})
+				return
+			}
+		}
 		if !isCloudPlanner(req.Planner) {
 			req.AfterPlan = ""
 		}
@@ -869,7 +871,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	t.Feedback = strings.TrimSpace(req.Feedback)
 	note := "Revising the plan: " + firstLine(req.Feedback, 200)
 	if req.Planner != "" {
-		t.Planner, t.AfterPlan, t.ORModel, t.PlannedBy = req.Planner, req.AfterPlan, orModel, ""
+		t.Planner, t.AfterPlan, t.ORModel = req.Planner, req.AfterPlan, orModel
 		if req.ClaudeModel != "" {
 			t.ClaudeModel = req.ClaudeModel
 		}
