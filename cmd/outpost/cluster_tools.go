@@ -993,16 +993,20 @@ func sameRemovals(a, b []evictCand) bool {
 // loadBody is the Load button's request for a node, with that node's saved load settings when they are this model's.
 // Those of another model (its context, its draft model) do not fit this one: it then loads with its own defaults.
 func (ct *clusterTools) loadBody(id, name string) map[string]any {
-	body := map[string]any{"name": name}
+	body := map[string]any{"name": name, "pool": []string{}}
+	pooling := ct.c.poolingOn()
 	ct.c.mu.Lock()
 	if n := ct.c.nodes[id]; n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
 		p := n.LoadPrefs
 		body["ctx"], body["gpu_layers"], body["threads"], body["extra_args"] = p.Ctx, p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
 		body["cpu_moe"], body["cache_type"], body["flash_attn"], body["draft"], body["parallel"] = p.CPUMoe, p.CacheType, p.FlashAttn, p.Draft, p.Parallel
 		body["split_mode"] = p.SplitMode
+		// Its pool too, while every helper is there: a load without it takes the pool apart.
+		if pooling && !slices.ContainsFunc(n.Pool, func(h string) bool { return ct.c.peekLiveLocked(h).conn == nil }) {
+			body["pool"] = append([]string{}, n.Pool...)
+		}
 	}
 	ct.c.mu.Unlock()
-	body["pool"] = []string{}
 	return body
 }
 

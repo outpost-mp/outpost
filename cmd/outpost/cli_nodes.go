@@ -87,6 +87,9 @@ type cliNode struct {
 		Engine        string `json:"engine"`
 	} `json:"heartbeat"`
 	LoadPrefs *ModelLoad `json:"load_prefs"`
+	Pool      []string   `json:"pool"`      // the nodes that lend it memory for LoadPrefs
+	UpdateTo  string     `json:"update_to"` // a newer version that can be sent to it
+	ImageTo   string     `json:"image_to"`  // a newer version that comes with its container image
 }
 
 func (n *cliNode) label() string {
@@ -324,7 +327,7 @@ func cliNodeLogs(args []string, out, errOut io.Writer) int {
 	raw, err := c.getJSON("/api/nodes/"+url.PathEscape(n.ID)+"/logs?"+q.Encode(), &lt)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliFailed
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))

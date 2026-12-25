@@ -120,6 +120,9 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 	if c == nil {
 		return code
 	}
+	if (*approve || *follow) && !*wait { // not refused: a headless saved task approves its own plan
+		fmt.Fprintln(errOut, "note: --approve and --follow do nothing without --wait")
+	}
 	id := pos[0]
 	var list []cliSaved
 	if _, err := c.getJSON("/api/templates", &list); err == nil {
@@ -175,6 +178,8 @@ func (c *cliClient) waitSaved(tplID, taskID string, timeout, poll time.Duration,
 			Task       string `json:"task"`
 			Status     string `json:"status"`
 			TestStatus string `json:"test_status"`
+			AutoResume *bool  `json:"auto_resume"` // an older controller does not say
+			CapKind    string `json:"cap_kind"`
 		}
 		raw, code, err := c.do("GET", "/api/templates/"+url.PathEscape(tplID)+"/status", nil, "")
 		if err == nil && code/100 != 2 {
@@ -214,6 +219,14 @@ func (c *cliClient) waitSaved(tplID, taskID string, timeout, poll time.Duration,
 		case "awaiting_approval", "awaiting_answers":
 			fmt.Fprintf(errOut, "task %s needs a person (%s); open it in the web UI\n", taskID, st.Status)
 			return cliNeedsYou
+		case "paused_cap":
+			fmt.Fprintf(errOut, "task %s is paused at %s\n", taskID, capAdvice(st.CapKind))
+			return cliNeedsYou
+		case "interrupted":
+			if st.AutoResume != nil && !*st.AutoResume {
+				fmt.Fprintf(errOut, "task %s was interrupted; resume it in the web UI\n", taskID)
+				return cliNeedsYou
+			}
 		}
 		if time.Now().Add(poll).After(deadline) {
 			fmt.Fprintf(errOut, "timeout: task %s is still %s\n", taskID, st.Status)
@@ -256,6 +269,7 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 		var t struct {
 			Status     string      `json:"status"`
 			AutoResume bool        `json:"auto_resume"`
+			CapKind    string      `json:"cap_kind"`
 			Events     []TaskEvent `json:"events"`
 		}
 		_, err := c.getJSON("/api/tasks/"+url.PathEscape(pos[0]), &t)
@@ -284,6 +298,9 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 		switch t.Status {
 		case "done", "failed", "cancelled", "awaiting_approval", "awaiting_answers":
 			fmt.Fprintf(errOut, "task is %s\n", t.Status)
+			return cliOK
+		case "paused_cap":
+			fmt.Fprintf(errOut, "task is paused at %s\n", capAdvice(t.CapKind))
 			return cliOK
 		case "interrupted":
 			if !t.AutoResume {
