@@ -56,6 +56,14 @@ def sha(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def end_servers(folder):
+    """Ends the model servers a node in this folder started: without a service manager they outlive it."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if any(a.startswith(os.fsencode(folder) + b"/llama/") for a in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")): os.kill(int(pid), signal.SIGKILL)
+        except OSError: pass
+
+
 class Client:
     def __init__(self, port, cookie="", token=""):
         self.port, self.cookie, self.token = port, cookie, token
@@ -186,6 +194,7 @@ def build(data):
         return {"cookie": c.cookie, "tokens": tokens, "shared": t2, "gguf": sha(open(data + "/models/tiny-test/tiny.gguf", "rb").read())}
     finally:
         if node and node.poll() is None: node.kill()
+        end_servers(WORK + "/node")
         if ctl.p.poll() is None: ctl.p.kill()
 
 
@@ -420,6 +429,7 @@ def node_trial(no, rel, kind, port, keep, before):
             node.terminate()
             try: node.wait(15)
             except subprocess.TimeoutExpired: node.kill(); node.wait()
+        end_servers(nd)
         ctl.stop(signal.SIGKILL)
         r["log"] = [l for l in open(nd + ".log", errors="replace").read().splitlines() if "damaged" in l or os.path.basename(rel) in l][:4] if node else []
         if not (A.keep and r["problems"]):
