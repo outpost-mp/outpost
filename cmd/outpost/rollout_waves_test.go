@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -319,13 +320,14 @@ func TestRolloutGoesOnPastANodeThatDidNotTry(t *testing.T) {
 // Someone rolls a node back from the version while the others are updated: no further wave starts.
 func TestRolloutStopsWhenTheVersionIsHeld(t *testing.T) {
 	c := waveRig(t, make([]string, 6)...)
+	c.settings.GitHubHoldVersion = "9.9.9" // an earlier try failed, and somebody pressed Try again
 	if _, err := c.startRollout(nodeIDs(c)); err != nil {
 		t.Fatal(err)
 	}
 	n := 0
 	got, r := waves(t, c, func(string) bool {
 		if n++; n == 2 {
-			c.settings.GitHubHoldVersion = "9.9.9"
+			c.holdAfterRollbackLocked("9.9.9")
 		}
 		return true
 	})
@@ -377,5 +379,49 @@ func TestBusyNodeCheckTimeoutIsNoVerdict(t *testing.T) {
 	c.liveLocked("n00").hb = &Heartbeat{GPUYielding: true, LoadedModel: "m", recv: time.Now()}
 	if err := c.checkCanary("n00", true, false, since); err != nil {
 		t.Errorf("a game has the GPU: %v", err)
+	}
+}
+
+// A pool restarted together: its main node may report an error while its helpers are away. That is not the build's fault.
+func TestPooledMainNodeIsOnlyStillLoading(t *testing.T) {
+	c := waveRig(t, "big", "")
+	on := true
+	c.settings.PoolingEnabled = &on
+	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	c.peekLiveLocked("n00").hb.LlamaError = "a helper is away"
+	if err := c.checkCanaryModel("n00", time.Now()); err == nil || errors.Is(err, errStillLoading) {
+		t.Errorf("alone: %v", err)
+	}
+	c.nodes["n00"].Pool = []string{"n01"}
+	if err := c.checkCanaryModel("n00", time.Now()); !errors.Is(err, errStillLoading) {
+		t.Errorf("pooled: %v", err)
+	}
+}
+
+// Update everything names the nodes it left, and keeps the controller on its version when no node of its own system
+// could try the build.
+func TestUpdateEverythingSaysWhatWasLeft(t *testing.T) {
+	c, restarts := everythingRig(t)
+	now := time.Now()
+	p := thisPlatform()
+	for _, n := range c.nodes {
+		n.Hello.OS, n.Hello.Arch, _ = strings.Cut(p, "-")
+	}
+	c.rollout = &rolloutState{State: "done", Started: now, Ended: &now, tested: map[string]string{"other-system": "x"}, Left: []string{p + " (busy)"}}
+	c.everything = &everythingState{State: "nodes", Started: now}
+	c.runEverything([]string{"a", "b"}, true)
+	if e := waitEverything(t, c); e.State != "failed" || !strings.Contains(e.Text, "could try v9.9.9 first") || *restarts != 0 {
+		t.Errorf("untried build: %+v, %d restarts", e, *restarts)
+	}
+	c.everything = &everythingState{State: "nodes", Started: now}
+	c.runEverything([]string{"a", "b"}, false)
+	if e := waitEverything(t, c); e.State != "done" || !strings.Contains(e.Text, "1 node could not be updated: "+p+" (busy)") {
+		t.Errorf("left: %+v", e)
+	}
+	c.nodes["a"].Hello.AgentVersion = "9.9.9" // from an earlier update
+	c.everything = &everythingState{State: "nodes", Started: now}
+	c.runEverything([]string{"b"}, true)
+	if e := waitEverything(t, c); e.State != "done" || *restarts != 1 {
+		t.Errorf("tried earlier: %+v, %d restarts", e, *restarts)
 	}
 }

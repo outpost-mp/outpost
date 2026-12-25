@@ -139,6 +139,8 @@ After the first nodes, the others follow in waves, so that the cluster keeps wor
 - **A newer release waits.** The check for updates does not replace the stored release while nodes are being updated. If you upload one by hand meanwhile, the update stops after the current wave, because nothing has tried the new build.
 - **A rollback stops it.** When you roll a node back from the version, or a node cannot connect on it and goes back by itself, no further wave starts.
 
+The controller itself is updated last, and only when a node with its system runs the new version, unless no node with its system was due.
+
 A controller that restarts in the middle forgets the update: the nodes that are left show as able to update, and you press Update again. **Choose individually…** still updates what you pick at once, without waves.
 
 ### Suggested models between releases

@@ -35,7 +35,6 @@ type rolloutRun struct {
 	tested  map[string]string // system -> SHA-256 of the build its first node passed with
 	version map[string]string // system -> version of that build
 	passed  int
-	hold    string   // the held version when the rollout began
 	left    []string // nodes that were not updated, with the reason
 }
 
@@ -167,13 +166,17 @@ func (c *Controller) startWave(run *rolloutRun, wave []string) (infos []canaryIn
 			}
 		}
 		n, version := c.nodes[id], run.version[info.platform]
-		already := n != nil && n.Hello != nil && compareVersions(n.Hello.AgentVersion, version) >= 0
+		already := version != "" && n != nil && n.Hello != nil && compareVersions(n.Hello.AgentVersion, version) >= 0
 		c.mu.Unlock()
 		if already { // somebody updated it by hand meanwhile
 			run.passed++
 			continue
 		}
 		info.sum, info.version = run.tested[info.platform], version
+		if version == "" { // it came back as another system: nothing tried a build for that one
+			run.left = append(run.left, info.name+" (no node of its system tried the version)")
+			continue
+		}
 		switch err := c.startNodeUpdateTo(id, info.sum); {
 		case err == nil:
 			run.touched[main] = true
@@ -188,17 +191,14 @@ func (c *Controller) startWave(run *rolloutRun, wave []string) (infos []canaryIn
 	return infos, busy, replaced
 }
 
-// putOnHold says whether the version being rolled out was put on hold since the rollout began: a person rolled a node
-// back from it, or a node could not connect on it and went back by itself.
+// putOnHold says whether a node left the version being rolled out since the rollout began: a person rolled it back, or it
+// could not connect on that version and went back by itself.
 func (c *Controller) putOnHold(run *rolloutRun) (string, bool) {
 	c.mu.Lock()
-	hold := c.settings.GitHubHoldVersion
+	back := c.rollout.wentBack
 	c.mu.Unlock()
-	if hold == "" || hold == run.hold {
-		return "", false
-	}
 	for _, v := range run.version {
-		if compareVersions(v, hold) <= 0 {
+		if back != "" && compareVersions(v, back) <= 0 {
 			return v, true
 		}
 	}
@@ -240,7 +240,7 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 			busy = append(busy, wereBusy...)
 		}
 		if len(infos) > 0 {
-			c.setWave(infos, len(queue)+len(busy), fmt.Sprintf("Updated %d of %d; updating %s", run.passed, run.total, someNames(infos)))
+			c.setWave("rolling", infos, len(queue)+len(busy), fmt.Sprintf("Updated %d of %d; updating %s", run.passed, run.total, someNames(infos)))
 			if stopped = c.judge(run, infos, c.followNodes(infos), false); stopped != "" {
 				return stopped, len(queue) + len(busy)
 			}
@@ -252,7 +252,7 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 }
 
 // setWave shows which nodes are being updated now and how many still wait.
-func (c *Controller) setWave(infos []canaryInfo, rest int, text string) {
+func (c *Controller) setWave(state string, infos []canaryInfo, rest int, text string) {
 	ids := make([]string, len(infos))
 	for i, in := range infos {
 		ids[i] = in.id
@@ -260,7 +260,7 @@ func (c *Controller) setWave(infos []canaryInfo, rest int, text string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.rollout != nil {
-		c.rollout.State, c.rollout.Text, c.rollout.Wave, c.rollout.Rest = "rolling", text, ids, rest
+		c.rollout.State, c.rollout.Text, c.rollout.Wave, c.rollout.Rest = state, text, ids, rest
 	}
 }
 

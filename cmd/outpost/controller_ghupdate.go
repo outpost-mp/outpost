@@ -727,6 +727,9 @@ func (c *Controller) waitRolloutEnd() (state, text string) {
 
 // holdAfterRollbackLocked stops auto-install from re-applying the version that was just left.
 func (c *Controller) holdAfterRollbackLocked(from string) {
+	if from != "" && c.rollout.running() {
+		c.rollout.wentBack = from // no further wave starts (putOnHold): the hold itself may be on this version already
+	}
 	if from != "" && compareVersions(from, c.settings.GitHubHoldVersion) > 0 {
 		c.settings.GitHubHoldVersion = from
 		c.saveSettingsKeptLocked()

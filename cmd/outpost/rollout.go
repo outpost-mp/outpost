@@ -37,7 +37,9 @@ type rolloutState struct {
 	Started    time.Time       `json:"started"`
 	Ended      *time.Time      `json:"ended,omitempty"`
 
-	tested map[string]string // system -> SHA-256 of the build its first node runs
+	Left     []string          `json:"left,omitempty"` // nodes that an ended rollout did not update, with the reason
+	wentBack string            // the last version that a node left while this rollout ran
+	tested   map[string]string // system -> SHA-256 of the build its first node runs
 }
 
 // skippedLocked says whether a rollout ran without a first node for this system, so nothing vouches for that system's build.
@@ -172,7 +174,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		return "", errors.New("no node needs an update")
 	}
 	run := &rolloutRun{groups: groups, serves: map[string]string{}, touched: map[string]bool{},
-		tested: map[string]string{}, version: map[string]string{}, hold: c.settings.GitHubHoldVersion}
+		tested: map[string]string{}, version: map[string]string{}}
 	for _, g := range groups {
 		run.total += len(g)
 	}
@@ -380,7 +382,9 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		if run.passed > 0 {
 			msg += fmt.Sprintf(" Updated: %s.", countOf(run.passed, "node"))
 		}
-		msg += fmt.Sprintf(" Not updated: the other %s.", countOf(rest, "node"))
+		if rest > 0 || run.passed == 0 {
+			msg += fmt.Sprintf(" Not updated: the other %s.", countOf(rest, "node"))
+		}
 		if len(run.left) > 0 {
 			msg += " Left out: " + run.leftText() + "."
 		}
@@ -411,6 +415,7 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		// Systems whose first node had to wait until another copy of its model is back.
 		var failures []string
 		systems := run.waiting
+		c.setRollout("canary", "Waiting for a model to be loaded again before "+strings.Join(systems, ", ")+" gets its first update")
 		for start := time.Now(); ; time.Sleep(rolloutPoll) {
 			infos, failures = c.startFirstNodes(run, systems)
 			if len(infos) > 0 || len(run.waiting) == 0 || time.Since(start) > rolloutModelWait {
@@ -428,7 +433,7 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		for _, k := range run.waiting {
 			rest += len(run.groups[k])
 		}
-		c.setWave(infos, rest, "Updating "+strings.Join(namesOf(infos), ", ")+" first")
+		c.setWave("canary", infos, rest, "Updating "+strings.Join(namesOf(infos), ", ")+" first")
 		c.mu.Lock()
 		c.addCanariesLocked(infos)
 		c.mu.Unlock()
@@ -441,6 +446,9 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 	if len(run.left) > 0 {
 		msg += " Not updated: " + run.leftText() + "."
 	}
+	c.mu.Lock()
+	c.rollout.Left = run.left
+	c.mu.Unlock()
 	c.endRollout("done", msg)
 }
 
@@ -541,7 +549,11 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 			return nil // paused meanwhile, or a game has the GPU: that says nothing about the build either
 		}
 		if time.Now().After(deadline) {
-			if hb != nil && hb.LlamaError != "" {
+			c.mu.Lock()
+			n := c.nodes[id]
+			pooled := n != nil && len(n.Pool) > 0 && c.poolingOnLocked() // its helpers may have been away as well
+			c.mu.Unlock()
+			if hb != nil && hb.LlamaError != "" && !pooled {
 				return errors.New(modelNotBack)
 			}
 			return errStillLoading
