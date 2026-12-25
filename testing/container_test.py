@@ -85,6 +85,7 @@ def clean():
 def main():
     version = docker("run", "--rm", IMAGE, "version").split()[1]
     print(f"image {IMAGE}, Outpost {version}")
+    apparmor = "name=apparmor" in docker("info", "-f", "{{.SecurityOptions}}")
     out = docker("run", "--rm", IMAGE, "controller", ok=False)
     check("a controller that was not told its address says so", "--advertise" in out, out[-300:])
     docker("network", "create", NET)
@@ -103,7 +104,9 @@ def main():
     check("the node says that it is a container", h.get("container") is True)
     api("POST", f"/api/nodes/{first}/settings", {"exec_enabled": True, "sandbox": "strict"})
     layers = until(lambda: next((n["hello"].get("sandbox_layers") for n in online() if n["hello"].get("sandbox") == "strict"), None)) or []
-    check("the sandbox has its network layers with the shipped seccomp profile", {"netns", "sockets"} <= set(layers), layers)
+    # Docker's AppArmor profile (Ubuntu, Debian) forbids mount, and with it the file tree that hides local sockets.
+    want = {"netns"} if apparmor else {"netns", "sockets"}
+    check(f"the sandbox has {' and '.join(sorted(want))} with the shipped seccomp profile", want <= set(layers), layers)
     st, job = api("POST", f"/api/nodes/{first}/jobs", {"command": "echo it-ran; git --version"})
     jid = job.get("id") or job.get("job_id")
     done = until(lambda: (lambda j: j if j.get("status") not in ("queued", "dispatched", "running") else None)(api("GET", f"/api/jobs/{jid}")[1])) or {}
@@ -144,9 +147,11 @@ def main():
 
     docker("rm", "-f", NODE)
     docker("volume", "rm", VN)
-    node("--join", api("POST", "/api/tokens", {})[1]["token"], limits=("--user", "1000:1000"))
+    node("--join", api("POST", "/api/tokens", {})[1]["token"], limits=("--user", "1000:1000", *(("--security-opt", "apparmor=unconfined") if apparmor else ())))
     got = until(online)
     check("a node that does not run as root", len(got) == 1, docker("logs", "--tail", "10", NODE, ok=False))
+    if apparmor and got:
+        print("      its sandbox without Docker's AppArmor profile:", ", ".join(got[0]["hello"].get("sandbox_layers") or []))
 
 
 if __name__ == "__main__":
