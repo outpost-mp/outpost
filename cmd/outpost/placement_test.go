@@ -187,6 +187,16 @@ func TestFillLineupOnlyUsesEmptyNodes(t *testing.T) {
 	if len(started) == 0 || len(loads) == 0 {
 		t.Fatalf("an empty idle node was not used: %v", started)
 	}
+	// A node whose GPU a game has taken is not empty for long: a load would take the GPU back.
+	busy := switchCtl(bigCPU(), "")
+	busy.settings.Placement, busy.settings.PlacementAutoGB, busy.dataDir = "", 1000, t.TempDir()
+	for id := range busy.nodes {
+		busy.peekLiveLocked(id).hb.GPUYielding = true
+	}
+	busy.loadStub = func(ctx context.Context, p *chatLoadPlan) error { t.Error("loaded during a game"); return nil }
+	if s := busy.fillLineup(context.Background()); len(s) != 0 {
+		t.Errorf("started %v during a game", s)
+	}
 	// With something loaded on the only node, nothing is replaced.
 	c2 := switchCtl(bigCPU(), "some-other-model")
 	c2.settings.Placement = ""

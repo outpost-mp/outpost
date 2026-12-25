@@ -530,7 +530,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
 		hb := c.peekLiveLocked(id).hb
 		gn.Paused = hb != nil && hb.Paused
-		gn.Busy = c.gens.busy[id] || (hb != nil && hb.InferenceBusy != 0) || c.pipelines[id] != nil || lenders[id] != ""
+		gn.Busy = c.gens.busy[id] || (hb != nil && (hb.InferenceBusy != 0 || hb.GPUGame)) || c.pipelines[id] != nil || lenders[id] != ""
 		switch {
 		case !gn.Online:
 			gn.Why = "offline"
@@ -546,6 +546,9 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.CanRun = true
 			if gn.Busy {
 				gn.Why = "busy"
+				if hb != nil && hb.GPUGame { // not GPUYielding: the pictures made here count as another program
+					gn.Why = "a game is running"
+				}
 			}
 		}
 		out = append(out, gn)

@@ -53,6 +53,13 @@ func TestBestAllPreviewSkipsAndComplements(t *testing.T) {
 	if rows["tiny"].State != "change" || rows["tiny"].Model != "qwen2.5-coder-3b-q4km" {
 		t.Errorf("tiny: %+v", rows["tiny"])
 	}
+	c.peekLiveLocked("tiny").hb.GPUYielding = true
+	c.mu.Lock()
+	if r := rowsByNode(c.bestAllPlanLocked())["tiny"]; r.State != "skip" || !strings.Contains(r.Why, "a game") {
+		t.Errorf("a game on tiny: %+v", r)
+	}
+	c.mu.Unlock()
+	c.peekLiveLocked("tiny").hb.GPUYielding = false
 	// Two identical big nodes: the first takes the best pick; the second must not get a clearly worse model, and
 	// both must have something.
 	if rows["a"].Model == "" || rows["b"].Model == "" {

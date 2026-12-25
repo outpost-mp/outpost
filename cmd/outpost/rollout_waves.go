@@ -137,14 +137,14 @@ func (c *Controller) nextWaveLocked(run *rolloutRun, queue []string, size int) (
 	return wave, rest, why
 }
 
-// waitWave is nextWaveLocked that waits for restarted nodes to have their models loaded again. After rolloutModelWait it
-// gives up and returns no wave.
+// waitWave is nextWaveLocked that waits for restarted nodes to have their models loaded again. After copiesBackWait
+// it gives up and returns no wave.
 func (c *Controller) waitWave(run *rolloutRun, queue []string, size int) (wave, rest []string, why map[string]string) {
 	for start, said := time.Now(), false; ; time.Sleep(rolloutPoll) {
 		c.mu.Lock()
 		wave, rest, why = c.nextWaveLocked(run, queue, size)
 		c.mu.Unlock()
-		if len(wave) > 0 || time.Since(start) > rolloutModelWait {
+		if len(wave) > 0 || time.Since(start) > c.copiesBackWait(run) {
 			return wave, rest, why
 		}
 		if !said {
@@ -152,6 +152,20 @@ func (c *Controller) waitWave(run *rolloutRun, queue []string, size int) (wave, 
 			c.setRollout("rolling", fmt.Sprintf("Updated %d of %d; waiting for %s to be loaded again before its last copy restarts", run.passed, run.total, why[queue[0]]))
 		}
 	}
+}
+
+// copiesBackWait is how long the slowest of the models that this rollout stopped, and that are not back, may take to be loaded again.
+func (c *Controller) copiesBackWait(run *rolloutRun) time.Duration {
+	most := rolloutModelWait
+	for id := range run.touched {
+		c.mu.Lock()
+		away := run.serves[id] != "" && c.servesNowLocked(id) == ""
+		c.mu.Unlock()
+		if away {
+			most = max(most, c.reloadWait(id))
+		}
+	}
+	return most
 }
 
 // startWave sends the update to the nodes of a wave and returns those that took it, and those that were busy.
