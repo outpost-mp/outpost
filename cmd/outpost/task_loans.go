@@ -29,12 +29,18 @@ import (
 
 // TaskLoan says a node runs a model for a task, and what goes back when the task no longer needs it.
 type TaskLoan struct {
-	Task  string     `json:"task"`
-	Model string     `json:"model"`          // what the task loaded
-	Prev  *ModelLoad `json:"prev,omitempty"` // what the node ran before any task changed it; nil: no model
-	At    time.Time  `json:"at"`             // when the task's load started
+	Task  string `json:"task"`
+	Model string `json:"model"` // what the task loaded
+	// Was are models earlier loans put on this node, newest first: a later load that never got as far as the node
+	// (a failed download) leaves one of them running, and it is a task's model all the same.
+	Was  []string   `json:"was,omitempty"`
+	Prev *ModelLoad `json:"prev,omitempty"` // what the node ran before any task changed it; nil: no model
+	At   time.Time  `json:"at"`             // when the task's load started
 	// Due is when the task was first found to need the model no longer; zero while it still does.
 	Due time.Time `json:"due"`
+	// Failed: the controller knows the task's load ended without the model being loaded. Without it, a node that
+	// still reports its previous model may only not have got to the load yet: it checks the file first, for minutes.
+	Failed bool `json:"failed,omitempty"`
 	// Back: the load settings this note is in are already Prev's, and its load is under way or was cut off.
 	// Tries counts those loads, Tried is when the last one started.
 	Back  bool      `json:"back,omitempty"`
@@ -74,14 +80,76 @@ func (c *Controller) newLoanLocked(id, task, model string) *TaskLoan {
 			p := *old.Loan.Prev
 			ln.Prev = &p
 		}
-	case cur == "":
-	case old != nil && old.Name == cur:
+		for _, m := range append([]string{old.Loan.Model}, old.Loan.Was...) {
+			if m != model && len(ln.Was) < 8 {
+				ln.Was = append(ln.Was, m)
+			}
+		}
+	case old != nil && (cur == "" || old.Name == cur):
+		// With no model reported, the node's load settings say what it is meant to run: one that has just started
+		// is still loading it again and reports none until then.
 		p := *old
 		ln.Prev = &p
-	default:
+	case cur != "":
 		ln.Prev = &ModelLoad{Name: cur}
 	}
 	return ln
+}
+
+// runs reports whether model is one a task put on the node under this loan.
+func (ln *TaskLoan) runs(model string) bool {
+	if model == ln.Model {
+		return true
+	}
+	for _, m := range ln.Was {
+		if m == model {
+			return true
+		}
+	}
+	return false
+}
+
+// loanLoadFailed notes that a task's load ended without the model being loaded, if the node still carries that
+// loan. Not for a load that was stopped: the node may yet finish it.
+func (c *Controller) loanLoadFailed(id, task, model string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.nodes[id]; n != nil && n.LoadPrefs != nil && n.LoadPrefs.Loan != nil {
+		if ln := n.LoadPrefs.Loan; ln.Task == task && ln.Model == model && !ln.Back {
+			ln.Failed = true
+			c.saveNodesLocked()
+		}
+	}
+}
+
+// endLoan takes the loan off a node whose model somebody asked for by name and was told is already loaded: it is
+// theirs from then on.
+func (c *Controller) endLoan(id string) {
+	c.mu.Lock()
+	n := c.nodes[id]
+	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || n.LoadPrefs.Loan.Back {
+		c.mu.Unlock()
+		return
+	}
+	ln := *n.LoadPrefs.Loan
+	n.LoadPrefs.Loan = nil
+	c.saveNodesLocked()
+	c.mu.Unlock()
+	c.noteSwap(&ln, id, "kept", "", "", "")
+}
+
+// loansBusy reports whether a model is being put back right now on a node on loan to the task, and whether a
+// put-back for it was started and has not worked (yet).
+func (c *Controller) loansBusy(task string) (busy, back bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, n := range c.nodes {
+		if n.LoadPrefs != nil && n.LoadPrefs.Loan != nil && n.LoadPrefs.Loan.Task == task {
+			busy = busy || c.peekLiveLocked(id).loanBusy
+			back = back || n.LoadPrefs.Loan.Back
+		}
+	}
+	return busy, back
 }
 
 func (ln *TaskLoan) prevName() string {
@@ -204,9 +272,9 @@ func (c *Controller) noteSwap(ln *TaskLoan, node, state, why, logLevel, logText 
 			}
 		}
 	}
-	if taskEnded(t.Status) {
-		t.SwapsOver = swapsOver(t.ModelSwaps)
-	}
+	// Also for a task that was started again in this very moment: its models are gone, so its run picks anew
+	// (prepareTaskModels waits for a put-back under way before it looks).
+	t.SwapsOver = swapsOver(t.ModelSwaps)
 	t.saveLocked()
 	t.mu.Unlock()
 	if logText != "" {
@@ -341,7 +409,11 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	stays := func(why string) (loanVerdict, string, string) {
 		return loanEnd, why, fmt.Sprintf("%s keeps %s: %s.", name, ln.Model, why)
 	}
-	if now.Sub(ln.Due) > loanExpiry {
+	owed := ln.Due
+	if owed.Before(c.loanStart) {
+		owed = c.loanStart // time the controller was off does not count
+	}
+	if now.Sub(owed) > loanExpiry {
 		return stays(fmt.Sprintf("%s could not be put back for %s", back, daysText(loanExpiry)))
 	}
 	if ln.Prev != nil && c.models[ln.Prev.Name] == nil {
@@ -369,11 +441,19 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if !last.Before(ln.Due) && now.Sub(last) < loanQuiet {
 		return loanWait, "", "" // a chat, another task or an API client used it since the task ended
 	}
-	switch cur := hb.LoadedModel; {
-	case ln.Prev != nil && cur == ln.Prev.Name:
-		// It runs what it ran before: the task's load never happened, or the put-back was cut off after the node had it.
+	cur := hb.LoadedModel
+	if cur != "" && now.Sub(c.chatSw.lastUsed(id, cur)) < loanQuiet {
+		return loanWait, "", "" // a chat answered with it a moment ago, perhaps before the task ended: its person may be typing
+	}
+	switch {
+	case ln.Prev != nil && cur == ln.Prev.Name && (ln.Back || ln.Failed):
+		// It runs what it ran before, and no load of the task's model can still be on its way: that load failed, or
+		// the put-back was sent after it.
 		return loanIsBack, "", ""
-	case cur == ln.Model || cur == "":
+	case ln.runs(cur) || cur == "" || ln.Prev != nil && cur == ln.Prev.Name:
+		// The last case: a task's load was stopped, and the node still reports its previous model. It may only not
+		// have got to the load yet (it checks the file first), so the previous model is loaded again: a newer load
+		// replaces one that waits.
 		if ln.Tries >= loanTries {
 			return loanEnd, fmt.Sprintf("%s did not load after %d tries", back, ln.Tries), fmt.Sprintf("Could not put %s back on %s.", back, name)
 		}
@@ -459,7 +539,8 @@ func (c *Controller) loanBack(id string, ln TaskLoan) {
 	if ln.Prev == nil {
 		c.mu.Lock()
 		nc := c.peekLiveLocked(id).conn
-		if ours() == nil || nc == nil {
+		// Looked at again: a chat may have taken the node, or a load begun, since the pass decided.
+		if ours() == nil || nc == nil || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.peekLiveLocked(id).placing != nil {
 			c.mu.Unlock()
 			return
 		}

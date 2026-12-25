@@ -122,8 +122,10 @@ Each task is a conversation:
    10 minutes for other tasks' calls on that node to end. If a load fails, that node keeps its model
    and the task carries on. With *Put each node's previous model back* on (the default), each node gets
    its old model back (or none, if it had none) once the task is done, failed, cancelled or deleted. A node
-   where anybody loaded or unloaded a model meanwhile (you, a chat that needed one, another automatic load)
-   is left alone, even when the model has the same name. A task paused for an answer or stopped by a
+   where anybody loaded or unloaded a model through Outpost meanwhile (you, a chat that needed one, another automatic load)
+   is left alone, even when the model has the same name; so is one whose model you asked a chat to load by name and
+   were told is already loaded. (A model unloaded from the node's own tray menu looks like one that crashed: the
+   previous model is still put back.) Deleting a task puts its nodes' models back whatever it was set to. A task paused for an answer or stopped by a
    controller restart keeps its models until it ends or you stop it. Trying again, redoing a subtask or running the plan
    again after that picks and loads models anew. The progress card lists what was loaded and put
    back, or "left loaded" with the reason. The controller notes on each node's saved record which task
@@ -131,7 +133,8 @@ Each task is a conversation:
    middle of putting a model back: it carries on afterwards. A node that is offline gets its model back
    when it returns (within 7 days; after that it stays as it is). A node that something else used after
    the task ended (a chat, another task, an API client) keeps the task's model until it has been left
-   alone for 10 minutes, and after a controller restart every put-back waits those 10 minutes. If the
+   alone for 10 minutes, a chat that answered with that model in the last 10 minutes keeps it too, and after a
+   controller restart every put-back waits those 10 minutes. If the
    previous model fails to load it is tried three times, 5 minutes apart. When two tasks changed the same
    node, it goes back to what it ran before either once the later one ends. Models that an Outpost from
    before this was built had loaded for a task stay loaded. Not yet tried on a real cluster.

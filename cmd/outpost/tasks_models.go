@@ -209,8 +209,17 @@ func (c *Controller) handleTaskModelPlan(w http.ResponseWriter, r *http.Request)
 // (the swaps are saved with the task). A run after the previous models were put
 // back (Try again, Redo, Re-run) loads them again.
 func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
+	// A put-back that began just before this run was started is waited for: the node's model is on its way out,
+	// and what the run finds after it decides whether it picks again.
+	for busy, _ := c.loansBusy(t.ID); busy && ctx.Err() == nil; busy, _ = c.loansBusy(t.ID) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	_, back := c.loansBusy(t.ID) // a put-back that did not work: the node may run nothing, so this run picks again
 	t.mu.Lock()
-	want := t.AutoModels && (t.ModelSwaps == nil || t.SwapsOver)
+	want := t.AutoModels && (t.ModelSwaps == nil || t.SwapsOver || back)
 	t.mu.Unlock()
 	if !want {
 		return
@@ -247,6 +256,7 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 				}
 				t.logf("warn", "Could not load %s on %s (%v); it keeps its current model.", s.Model, c.nodeLabel(s.Node), err)
 				c.setSwapState(t, i, "failed", err.Error())
+				c.loanLoadFailed(s.Node, t.ID, s.Model)
 				return
 			}
 			c.setSwapState(t, i, "loaded", "")
@@ -382,6 +392,9 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	c.mu.Unlock()
 	c.leaveLine(spot)
 	defer c.endPipeline(id, p)
+	if ml.Loan != nil {
+		c.nodesSavedNow() // on disk before the node hears of the load: a loan that a crash loses leaves the model there for good
+	}
 	run := c.loadPipeline
 	if c.pipelineStub != nil {
 		run = c.pipelineStub

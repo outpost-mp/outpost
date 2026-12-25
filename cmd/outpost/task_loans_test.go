@@ -402,8 +402,12 @@ func TestLoansAfterARestart(t *testing.T) {
 		}
 		setStatus(tk, "cancelled")
 		r.pass(t, start.Add(time.Hour))
-		// n1 had finished the load by itself and gets its model back; n2 never left its own, only its settings go back.
-		if got := r.ran(); !slices.Equal(got, []string{"n1 own 8192"}) || r.loan("n2") != nil || r.prefs("n2") != "own 8192" {
+		// n1 had finished the load by itself and gets its model back. n2 still reports its own, but may only not have
+		// got to the task's load yet (a node checks the file first, for minutes): its own model is loaded again, which
+		// replaces a load that waits. Dropping the loan there would leave the task's model on it for good.
+		got := r.ran()
+		slices.Sort(got)
+		if !slices.Equal(got, []string{"n1 own 8192", "n2 own 8192"}) || r.loan("n2") != nil || r.prefs("n2") != "own 8192" {
 			t.Errorf("loads %v, n2 %q %+v", got, r.prefs("n2"), r.loan("n2"))
 		}
 		if swapStates(tk) != "restored failed" {
@@ -533,7 +537,15 @@ func TestLoanVerdicts(t *testing.T) {
 		{"the task still needs it", nil, false, false, loanWait, ""},
 		{"the task asked to keep it", nil, true, true, loanEnd, ""},
 		{"nothing loaded any more", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "" }, true, false, loanGo, ""},
-		{"already what it ran before", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own" }, true, false, loanIsBack, ""},
+		{"still its own model, the task's load may be on its way", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own" }, true, false, loanGo, ""},
+		{"still its own model, the task's load failed", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own"; ln.Failed = true }, true, false, loanIsBack, ""},
+		{"its own model again after a put-back that was cut off", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own"; ln.Back = true }, true, false, loanIsBack, ""},
+		{"an earlier task's model, the later load never arrived", func(c *Controller, ln *TaskLoan) { ln.Model, ln.Was = "bigger", []string{"task-model"} }, true, false, loanGo, ""},
+		{"a chat answered with it a minute ago", func(c *Controller, ln *TaskLoan) { c.chatSw.touch("n", "task-model") }, true, false, loanWait, ""},
+		{"a week has passed, but the controller was off for it", func(c *Controller, ln *TaskLoan) {
+			ln.Due = now.Add(-loanExpiry - time.Hour)
+			c.loanStart = now.Add(-time.Hour)
+		}, true, false, loanGo, ""},
 		{"something else, not through the controller", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "other" }, true, false, loanEnd, ""},
 		{"offline", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").conn = nil }, true, false, loanWait, ""},
 		{"no report yet", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb = nil }, true, false, loanWait, ""},
@@ -613,5 +625,137 @@ func TestStoppingAnInterruptedTaskPutsItsModelsBack(t *testing.T) {
 	r.pass(t, time.Now())
 	if got := r.ran(); !slices.Equal(got, []string{"n1 own 8192"}) || swapStates(tk) != "restored" {
 		t.Errorf("loads %v, card %q", got, swapStates(tk))
+	}
+}
+
+// A task's load that failed, as the controller knows: the node never left its model, and only its settings go back.
+func TestAFailedTaskLoadNeedsNoPutBack(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "running")
+	tk.Plan = &Plan{Subtasks: []PlanSubtask{{ID: "s1"}}}
+	r.fail = errors.New("no room")
+	r.c.mu.Lock()
+	r.c.nodes["n1"].LoadPrefs.Loan = nil
+	r.c.mu.Unlock()
+	// The load as prepareTaskModels runs it, failing.
+	if err := r.c.loadForTask(shortCtx(t), "n1", "task-model", "t1"); err == nil {
+		t.Fatal("the load worked")
+	}
+	r.c.loanLoadFailed("n1", "t1", "task-model")
+	r.fail = nil
+	setStatus(tk, "done")
+	r.pass(t, time.Now())
+	if len(r.ran()) != 1 || r.loan("n1") != nil || r.prefs("n1") != "own 8192" {
+		t.Errorf("loads %v, loan %+v, settings %q", r.ran(), r.loan("n1"), r.prefs("n1"))
+	}
+}
+
+// A second load on a node on loan that never reaches the node (a failed download) leaves the first task's model
+// there: it is still a task's model, and the node still goes back to its own.
+func TestASecondLoadThatFailsKeepsTheFirstModelOnLoan(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	a := r.task(t, "a", "running")
+	b := r.task(t, "b", "running")
+	r.borrow(t, "n1", "task-model", "a")
+	r.fail = errors.New("the download failed")
+	if err := r.c.loadForTask(shortCtx(t), "n1", "bigger", "b"); err == nil {
+		t.Fatal("the load worked")
+	}
+	r.c.loanLoadFailed("n1", "b", "bigger")
+	r.fail = nil
+	if ln := r.loan("n1"); ln == nil || !ln.runs("task-model") || !ln.runs("bigger") || ln.Prev.Name != "own" {
+		t.Fatalf("the note: %+v", ln)
+	}
+	setStatus(a, "done")
+	setStatus(b, "done")
+	r.pass(t, time.Now())
+	if got := r.ran(); len(got) != 3 || got[2] != "n1 own 8192" || r.loan("n1") != nil {
+		t.Errorf("loads %v, loan %+v", got, r.loan("n1"))
+	}
+}
+
+// A node that has just started reports no model while it loads its own again. A task's load there must note that
+// model as what goes back, not "none": the person's model would be unloaded when the task ends.
+func TestANodeThatHasNotReportedKeepsItsOwnModelAsBefore(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "t1", "running")
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").hb = &Heartbeat{recv: time.Now()}
+	r.c.mu.Unlock()
+	r.borrow(t, "n1", "task-model", "t1")
+	if ln := r.loan("n1"); ln == nil || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 {
+		t.Fatalf("what goes back: %+v", ln)
+	}
+}
+
+// Try again in the moment a put-back runs: the run waits for it and then loads its models anew, instead of
+// working without them while the card says "loaded".
+func TestTryAgainDuringAPutBackPicksAgain(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "done", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	tk.Plan = &Plan{Subtasks: []PlanSubtask{{ID: "s1"}}}
+	r.borrow(t, "n1", "task-model", "t1")
+	inLoad, goOn := make(chan struct{}), make(chan struct{})
+	r.in = func(id string, ml ModelLoad) {
+		if ml.Name == "own" {
+			close(inLoad)
+			<-goOn
+		}
+	}
+	r.c.loanPass(time.Now())
+	<-inLoad
+	setStatus(tk, "running") // Try again
+	prepared := make(chan struct{})
+	go func() { r.c.prepareTaskModels(shortCtx(t), tk); close(prepared) }()
+	select {
+	case <-prepared:
+		t.Fatal("the run went on while its model was being taken away")
+	case <-time.After(300 * time.Millisecond):
+	}
+	r.in = nil
+	close(goOn)
+	<-prepared
+	tk.mu.Lock()
+	over, n := tk.SwapsOver, len(tk.ModelSwaps)
+	tk.mu.Unlock()
+	if over || n != 0 { // picked again: this rig has no node that allows a change, so the new list is empty, not the old one
+		t.Errorf("the run kept the old list: over %v, %d changes", over, n)
+	}
+	// And a put-back that has not begun does not begin once the task runs.
+	r.borrow(t, "n1", "task-model", "t1")
+	before := len(r.ran())
+	r.pass(t, time.Now())
+	if len(r.ran()) != before {
+		t.Error("a running task's model was put back")
+	}
+}
+
+// A chat that answered with the task's model a moment ago keeps it, also when that was before the task ended.
+func TestAChatThatJustUsedTheModelKeepsIt(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "t1", "done")
+	r.borrow(t, "n1", "task-model", "t1")
+	r.c.chatSw.touch("n1", "task-model")
+	now := time.Now()
+	r.pass(t, now.Add(time.Minute))
+	if len(r.ran()) != 1 {
+		t.Fatal("replaced under a chat")
+	}
+	r.pass(t, now.Add(loanQuiet+time.Minute))
+	if len(r.ran()) != 2 {
+		t.Error("never put back")
+	}
+}
+
+// Asked for by name in a chat and told "already loaded": the model is that person's now.
+func TestAskingForTheLoadedModelByNameEndsTheLoan(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "t1")
+	r.c.endLoan("n1")
+	setStatus(tk, "done")
+	r.pass(t, time.Now())
+	if len(r.ran()) != 1 || r.prefs("n1") != "task-model 2048" || swapStates(tk) != "kept" {
+		t.Errorf("loads %v, settings %q, card %q", r.ran(), r.prefs("n1"), swapStates(tk))
 	}
 }

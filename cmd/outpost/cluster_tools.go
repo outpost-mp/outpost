@@ -894,6 +894,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	}
 	nodeName := ct.c.nodeLabel(id)
 	if cur := ct.loadedOn(id); cur == pk.name {
+		ct.c.endLoan(id) // asked for by name: no longer only a task's model (task_loans.go)
 		return pk.label + " is already loaded on " + nodeName + ".", true
 	}
 	plan, why := ct.c.planNamedLoad(id, pk)

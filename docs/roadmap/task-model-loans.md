@@ -27,13 +27,14 @@ not reported yet as "changed by hand", and a model a person had loaded again und
 | The task ended, or is deleted, with "put the previous models back" off | Takes the loan off; the model stays |
 | The node is offline, has not reported since it connected, connected less than 2 minutes ago, or is restarting | Looks again later (a node that restarts loads its last model again by itself, and reports none until then) |
 | A call is running on the node, it is paused, a model is being set up, or its GPU is lent to another program | Looks again later |
-| Something used the node after the task ended and less than 10 minutes ago | Looks again later |
+| Something used the node after the task ended and less than 10 minutes ago, or a chat answered with the loaded model less than 10 minutes ago | Looks again later |
 | The loan is from before this run of the controller, which started less than 10 minutes ago | Looks again later (who used the node before the restart is not known) |
-| The node runs the task's model, or none | Puts the previous model back with its old settings, or unloads when it had none |
-| The node already runs its previous model (the task's load never happened, or the put-back was cut off after the node had it) | Sets the load settings back; nothing is sent |
+| The node runs the task's model (or that of an earlier task whose loan this one took over), or none | Puts the previous model back with its old settings, or unloads when it had none |
+| The node still reports its previous model, and the task's load is known to have failed, or the put-back was already sent | Sets the load settings back; nothing is sent |
+| The node still reports its previous model after a load that was stopped or cut off | Loads the previous model again: the node checks a file for minutes before it switches, and a newer load replaces one that waits |
 | The node runs something else, or a server of its own | Takes the loan off; the model stays |
 | The previous model fails to load | Tries again after 5 minutes, three times in all, then leaves the node as it is |
-| The previous model is no longer in the library, or 7 days have passed since the task ended | Takes the loan off; the model stays, and the card says why |
+| The previous model is no longer in the library, or 7 days have passed since the task ended (time the controller was off not counted) | Takes the loan off; the model stays, and the card says why |
 
 - During the put-back the loan stays on the node, inside the previous model's load settings, until the load has worked. A controller
   that ends in between finds it again and carries on. For a node that had no model the unload is sent first and the settings are cleared
@@ -41,6 +42,9 @@ not reported yet as "changed by hand", and a model a person had loaded again und
 - The task's list (`ModelSwaps`) is now only what the card shows. A follow-up round lists the nodes that still run a model from an earlier
   round. A change whose node no longer carries the task's loan is marked "left loaded" when the task's run ends and at start-up; a load that
   was under way at a restart is marked loaded if the node reports the model, failed if not.
+- A run that starts while a put-back for its task is under way (Try again in that moment) waits for it and then picks and loads its
+  models anew. A node that had reported no model when the task's load began (it had just started) goes back to the model its load
+  settings named. The loan is written to disk before the node is told to load. The **Clean up** preview keeps the model a node goes back to.
 - **Older nodes** need nothing new: the check reads the loaded model from heartbeats and sends the same load and unload messages as before.
   The loan is taken off the load settings before they are sent (`loadPipeline`), because a node saves what it is sent and keeps nothing of a task.
 - **Older saved data.** Models an earlier Outpost had loaded for a task have no loan. They are left loaded and their cards say so: nothing
@@ -50,6 +54,12 @@ not reported yet as "changed by hand", and a model a person had loaded again und
 Changed on purpose: a put-back that failed (node offline, node busy) is now tried again instead of never; a node in use by others after
 the task ended keeps the task's model until it was left alone for 10 minutes; a deleted task's nodes get their models back.
 
-Left: a node whose model is changed from its own menu to the same model as the task's cannot be told apart (the controller sees no load);
+Found by the review of the first cut and fixed, each with a test: a Stop while the node was still checking the file dropped the loan before
+the model arrived; a second load that failed made the loan forget the model that was really there; Try again during a put-back ran without
+its models; a node that had not reported yet was noted as having had no model.
+
+Left: a model unloaded from the node's own tray menu looks like one that crashed, so the previous model is still put back; three
+controller restarts during one slow put-back count as its three tries; an ordinary user's node list shows the id of the task a node is
+on loan to; a load that the controller gave up waiting for after 20 minutes while the node still checked the file counts as failed;
 a task whose run never ends after Stop keeps its models; the wording on the card is not on the Nodes page (a node does not show that it is
 on loan). Untested: the real cluster, a real restart in the middle of a put-back, Windows and macOS controllers.
