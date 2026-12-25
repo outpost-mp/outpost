@@ -32,8 +32,8 @@ type localUsage struct {
 	clk  *clockWatch          // nil (tests) trusts the clock
 	Days map[string]*localDay `json:"days"` // "2026-11-24"
 	last time.Time
-	// Per API token (token_usage.go): month -> token id. TokensSince is the day this began, when the days had counts already.
-	Tokens      map[string]map[string]*tokenUse `json:"tokens,omitempty"`
+	// Per API token (token_usage.go): month -> token id; nil only in a file from before them. TokensSince is the day this began, when the days had counts already.
+	Tokens      map[string]map[string]*tokenUse `json:"tokens"`
 	TokensSince string                          `json:"tokens_since,omitempty"`
 }
 
@@ -47,9 +47,12 @@ func (c *Controller) localUsage() *localUsage {
 					l.Days = map[string]*localDay{}
 				}
 			}
-			if len(l.Days) > 0 && l.Tokens == nil && l.TokensSince == "" { // written by a version from before the counts per token
+			if len(l.Days) > 0 && l.Tokens == nil {
 				l.TokensSince = time.Now().Format(time.DateOnly)
 			}
+		}
+		if l.Tokens == nil {
+			l.Tokens = map[string]map[string]*tokenUse{}
 		}
 		c.local = l
 	})
@@ -98,7 +101,7 @@ func (l *localUsage) saveLocked(now time.Time) {
 		}
 	}
 	for k := range l.Tokens {
-		if settled && k < cut[:7] {
+		if settled && k <= cut[:7] { // with its first days gone, the month's tokens would add up to more than the month
 			delete(l.Tokens, k)
 		}
 	}

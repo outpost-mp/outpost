@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -12,7 +13,7 @@ import (
 // big chat apps do. Any failure keeps the cut-down title.
 
 // autoTitleOff switches the title call off; the tests that count a chat's model calls turn it off.
-var autoTitleOff bool
+var autoTitleOff atomic.Bool
 
 const chatTitleAsk = "Give this conversation a title of 3 to 6 words that says what it is about. " +
 	"Reply with the title only: no quotes, no full stop, no explanation."
@@ -41,7 +42,7 @@ func cleanChatTitle(s string) string {
 // asks once per chat, and again after the next answer when that call failed.
 func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string) {
 	ch.mu.Lock()
-	if autoTitleOff || !ch.AutoTitle || strings.TrimSpace(answer) == "" {
+	if autoTitleOff.Load() || !ch.AutoTitle || strings.TrimSpace(answer) == "" {
 		ch.mu.Unlock()
 		return
 	}

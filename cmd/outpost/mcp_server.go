@@ -50,7 +50,7 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if i := c.bearerAPIToken(r); !ok && i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "mcp") {
 			ok = true
-			withToken(r, c.apiTokens[i].ID)
+			withToken(r, c.apiTokens[i])
 			if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 				c.apiTokens[i].LastUsed = time.Now()
 				c.saveAPITokensLocked()

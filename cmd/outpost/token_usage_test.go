@@ -52,11 +52,11 @@ func TestUsagePerToken(t *testing.T) {
 	}
 }
 
-// What a revoked token's last request used is counted, without bringing a name back.
-func TestTokenUseAfterRevoke(t *testing.T) {
+// The last request of a token whose account was deleted meanwhile is counted, without bringing its name back.
+func TestTokenUseAfterAccountDeleted(t *testing.T) {
 	c := &Controller{}
 	r, _ := http.NewRequest("GET", "/", nil)
-	withToken(r, "gone")
+	withToken(r, apiToken{ID: "gone", Name: "secret name", Owner: "deleted"})
 	c.recordTokenUse(r.Context(), tokenUse{Embeds: 1, EmbedIn: 9})
 	c.recordTokenUse(r.Context(), tokenUse{Pictures: 2})
 	r, _ = http.NewRequest("GET", "/", nil)
@@ -93,11 +93,32 @@ func TestTokenUseMonths(t *testing.T) {
 	l.mu.Unlock()
 	l.tidyFuture(now)
 	l.flush()
-	c2 := &Controller{dataDir: c.dataDir}
+	c2 := &Controller{dataDir: c.dataDir, users: []*User{{ID: adminID}}}
 	if rows, since := c2.tokenUseFor(month, ""); len(rows) != 1 || rows[0].Calls != 6 || rows[0].Name != "x" || since == "" {
 		t.Errorf("%+v, since %q", rows, since)
 	}
 	if n := len(c2.localUsage().Tokens); n != 1 {
 		t.Errorf("%d months kept", n)
+	}
+	// A new install that saw no token yet is not an old ledger after a restart.
+	c3 := &Controller{dataDir: t.TempDir()}
+	c3.recordLocal(&InferenceOutput{OutputTokens: 5})
+	c3.localUsage().flush()
+	if _, since := (&Controller{dataDir: c3.dataDir}).tokenUseFor(month, ""); since != "" {
+		t.Errorf("a new install: since %q", since)
+	}
+}
+
+// One call after a quiet time is saved for its token as well, not only in the total: a crash right after loses neither.
+func TestTokenUseSavedWithTheTotal(t *testing.T) {
+	c, m, _, _ := compatMux(t)
+	c.dataDir = t.TempDir()
+	if rec := send(m, "POST", "/v1/messages", `{"model":"auto","max_tokens":20,"messages":[{"role":"user","content":"hi"}]}`, tokHdr); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	c2 := &Controller{dataDir: c.dataDir}
+	month := monthKey(time.Now())
+	if rows, _ := c2.tokenUseFor(month, ""); len(rows) != 1 || rows[0].Calls != 1 || c2.localUsage().month(month, 31).Calls != 1 {
+		t.Errorf("on disk: %+v, total %+v", rows, c2.localUsage().month(month, 31))
 	}
 }

@@ -455,17 +455,21 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 }
 
 func (c *Controller) handleSpending(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, c.spendPage(c.me(r), r.URL.Query().Get("month")))
+}
+
+// spendPage is everything the Usage page shows a person.
+func (c *Controller) spendPage(me *User, month string) spendView {
 	uid := ""
-	me := c.me(r)
 	if !me.isAdmin() {
 		uid = me.ID
 	}
-	v := c.spendViewFor(r.URL.Query().Get("month"), time.Now(), uid)
+	v := c.spendViewFor(month, time.Now(), uid)
 	if me.isAdmin() {
 		v.Energy = c.energyViewFor(v.Month)
 	}
 	v.Tokens, v.TokenSince = c.tokenUseFor(v.Month, uid)
-	writeJSON(w, 200, v)
+	return v
 }
 
 // handleSpendingCap sets the monthly cap; 0 turns it off.
@@ -487,5 +491,5 @@ func (c *Controller) handleSpendingCap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.wakeMonthlyPaused()
-	writeJSON(w, 200, c.spendViewFor("", time.Now()))
+	writeJSON(w, 200, c.spendPage(c.me(r), ""))
 }

@@ -136,10 +136,10 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 			return nil, err
 		}
 		tidyOutput(&out)
-		c.recordLocal(&out)
-		if out.PromptTokens+out.OutputTokens > 0 {
+		if out.PromptTokens+out.OutputTokens > 0 { // before recordLocal, which saves both
 			c.recordTokenUse(ctx, tokenUse{Calls: 1, In: out.PromptTokens, Cached: out.CachedTokens, Out: out.OutputTokens})
 		}
+		c.recordLocal(&out)
 		c.recordCallSpeed(nodeID, &out, time.Time{})
 		return &out, nil
 	case <-ctx.Done():

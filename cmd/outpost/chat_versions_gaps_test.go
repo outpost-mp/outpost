@@ -328,8 +328,8 @@ func TestChatTitles(t *testing.T) {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
-	autoTitleOff = false
-	t.Cleanup(func() { autoTitleOff = true })
+	autoTitleOff.Store(false)
+	t.Cleanup(func() { autoTitleOff.Store(true) })
 	g := newChatRig(t)
 	c := g.c
 	ch := g.start(t, `{"text":"hello there"}`, "sB")

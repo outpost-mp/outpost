@@ -36,30 +36,30 @@ func (u *tokenUse) add(o *tokenUse) {
 
 type viaTokenKey struct{}
 
-// withToken notes on a request which API token let it in. Every wrapper that accepts a token calls it.
-func withToken(r *http.Request, id string) {
-	*r = *r.WithContext(context.WithValue(r.Context(), viaTokenKey{}, id))
+// withToken notes on a request which API token let it in. Every wrapper whose routes can use a model calls it.
+func withToken(r *http.Request, t apiToken) {
+	*r = *r.WithContext(context.WithValue(r.Context(), viaTokenKey{}, t))
 }
 
 // recordTokenUse adds use to the token that ctx's request came with, if any.
 func (c *Controller) recordTokenUse(ctx context.Context, use tokenUse) {
-	id, _ := ctx.Value(viaTokenKey{}).(string)
-	if id == "" {
+	t, _ := ctx.Value(viaTokenKey{}).(apiToken)
+	if t.ID == "" {
 		return
 	}
 	c.mu.Lock()
-	for _, t := range c.apiTokens {
-		if t.ID == id {
-			use.Name, use.Owner = t.Name, ownerID(t.Owner)
-		}
+	if owner := ownerID(t.Owner); c.userByIDLocked(owner) != nil { // else the account was deleted while this ran: no name comes back
+		use.Name, use.Owner = t.Name, owner
 	}
 	c.mu.Unlock()
 	now := time.Now()
 	l := c.localUsage()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.tokenLocked(monthKey(now), id, &use)
-	l.saveSoonLocked(now)
+	l.tokenLocked(monthKey(now), t.ID, &use)
+	if use.Calls == 0 { // an answer is saved together with the total it is part of (recordLocal, right after this)
+		l.saveSoonLocked(now)
+	}
 }
 
 func (l *localUsage) tokenLocked(month, id string, use *tokenUse) {
@@ -75,7 +75,7 @@ func (l *localUsage) tokenLocked(month, id string, use *tokenUse) {
 		l.Tokens[month][id] = u
 	}
 	u.add(use)
-	if use.Owner != "" { // else the token was revoked while it waited for this answer
+	if use.Owner != "" {
 		u.Name, u.Owner = use.Name, use.Owner
 	}
 }
