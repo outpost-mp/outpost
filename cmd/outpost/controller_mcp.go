@@ -262,7 +262,7 @@ func (c *Controller) mcpFromNode(node string, env *Envelope) {
 		if json.Unmarshal(env.Body, &s) != nil {
 			return
 		}
-		held := s.Error != "" && c.mcpHeldBack(node)
+		held := s.Error != "" && (s.Busy || c.mcpHeldBack(node)) // no fault of the program
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if r := m.runs[s.RunID]; r != nil && r.node == node && !isClosed(r.started) {

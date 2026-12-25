@@ -905,3 +905,15 @@ func TestMCPOffersTheNewestOldEnough(t *testing.T) {
 		t.Errorf("offered: %+v", n)
 	}
 }
+
+// A start refused because the node already runs all the programs it may says nothing about this program.
+func TestAStartRefusedForLackOfRoomIsNoFailure(t *testing.T) {
+	c := mcpGapFixture(t)
+	m := &c.mcp
+	r := mcpRunOf("full", "a", "c1", "u")
+	m.runs = map[string]*ctlRun{"full": r}
+	fromNode(c, "a", "mcp.started", MCPStarted{RunID: "full", Error: "4 programs already run here", Busy: true})
+	if !isClosed(r.ended) || r.startErr == nil || m.fails["c1"] != 0 {
+		t.Errorf("run %+v, fails %v", r, m.fails)
+	}
+}

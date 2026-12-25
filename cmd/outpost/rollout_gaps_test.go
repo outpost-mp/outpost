@@ -713,3 +713,22 @@ func TestRollBackOfABusyNode(t *testing.T) {
 		}
 	})
 }
+
+// When the failed node was the only one, there are no others to speak of.
+func TestFailedOnlyNodeNamesNoOthers(t *testing.T) {
+	c := rolloutRig(t)
+	rolloutCallWait = 20 * time.Second // restored by rolloutRig
+	c.nodes["a"].ExecEnabled = true
+	answeringNode(t, c, "a", func(JobDispatch) JobResult {
+		return JobResult{Status: "failed", Error: &ErrInfo{Code: "x", Message: "broken"}}
+	})
+	if _, err := c.startRollout([]string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion = "9.9.9"
+	c.mu.Unlock()
+	if r := waitRollout(t, c); r.State != "failed" || strings.Contains(r.Text, "Not updated: the other") {
+		t.Errorf("%s: %s", r.State, r.Text)
+	}
+}
