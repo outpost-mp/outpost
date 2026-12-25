@@ -314,6 +314,8 @@ type llamaMgr struct {
 	loading  int  // loads in progress, including their speed checks (relockLoaded waits for them)
 	checking int  // speed checks in progress (moeTrial, specTrial): the GPU yield, idle unload and Unload now leave them alone
 
+	testing int // the epoch of a pooled load whose server is still being tested (node_poolcheck.go); 0 for none
+
 	pause func(point string) // nil outside tests: called at named points, so a test can let something else happen exactly there (at)
 }
 
@@ -355,7 +357,7 @@ func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string)
 	if l.cmd != nil {
 		model = l.model
 	}
-	return model, l.ready, l.busy, l.lastErr
+	return model, l.ready && !l.testingLocked(), l.busy, l.lastErr
 }
 
 // The rest of a model server's life with its port is in node_port.go.
@@ -796,6 +798,22 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 		err = terr
 	}
+	if err == nil && ml.pooled() {
+		done := l.beginCheck()
+		terr := l.testPool(ml, op, epoch)
+		done()
+		if errors.Is(terr, errSuperseded) {
+			log.Printf("load %s: replaced by a newer request", ml.Name)
+			return false
+		}
+		if terr != nil { // the server did start: neither the build's files nor the model's are in doubt
+			if _, ok := l.stopOwn(epoch); !ok {
+				return false
+			}
+			fail("%v", terr)
+			return true
+		}
+	}
 	if err != nil {
 		if _, ok := l.stopOwn(epoch); !ok {
 			return false
@@ -859,6 +877,9 @@ func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op s
 	l.mu.Lock()
 	if l.epoch == epoch {
 		l.portTries, l.telling = 0, epoch
+		if l.testing = 0; ml.pooled() {
+			l.testing = epoch // before the server runs: nobody may ask it ahead of the test
+		}
 	}
 	l.mu.Unlock()
 	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
@@ -1424,6 +1445,12 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	// saving and loading chat caches, which can take a while and happens before
 	// the request itself, so a load, an unload or the idle unload does not take
 	// the server away in the middle.
+	l.mu.Lock()
+	testing := l.testingLocked()
+	l.mu.Unlock()
+	if testing {
+		return nil, errPoolTesting()
+	}
 	if e := l.takeTurn(spec.Model); e != nil {
 		return nil, e
 	}

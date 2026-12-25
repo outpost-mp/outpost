@@ -101,6 +101,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 - **Older nodes are refused:** pooling is TLS-only. If the main node or a helper is too old to do TLS,
   the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.
+- **A pooled model is tested before it is ready.** Once it has loaded, the main node asks it a short question and one with a long text (*testing the pool* in the node's details). Only when both are answered does the model take questions, so a pooled load takes longer: seconds on fast machines, a few minutes on slow ones. When the test fails, the load fails and says why; a pool that hangs is given up after up to 20 minutes. A pool that reads fewer than about two tokens a second can fail the test because it is too slow to be told from one that hangs.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
   loads the pooled model again once everyone is online (usually within 15 seconds). A restart of the controller
   alone leaves the model loaded: the nodes of a pool are connected to each other directly.

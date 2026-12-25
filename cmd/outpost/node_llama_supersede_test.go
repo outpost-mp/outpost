@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,6 +58,53 @@ func runFakeLlamaServer(args []string) {
 	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
 		w.Header().Set("Content-Type", "text/event-stream")
+		// $OUTPOST_FAKE_POOL names a file that says what goes wrong (node_poolcheck_test.go); each question goes on record beside it.
+		if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
+			body, _ := io.ReadAll(r.Body)
+			if rec, err := os.OpenFile(f+".asked", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+				fmt.Fprintln(rec, len(body))
+				rec.Close()
+			}
+			mode, _ := os.ReadFile(f)
+			long := len(body) > 5000
+			progress := func(n int) {
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{}}],\"prompt_progress\":{\"total\":4000,\"cache\":0,\"processed\":%d,\"time_ms\":1}}\n\n", n)
+				w.(http.Flusher).Flush()
+			}
+			switch {
+			case strings.HasPrefix(string(mode), "say "): // "say short|long": that piece 24 times
+				a, b, _ := strings.Cut(string(mode)[4:], "|")
+				if long {
+					a = b
+				}
+				fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\ndata: [DONE]\n\n", strings.Repeat(a, 24))
+				return
+			case string(mode) == "fail" && long: // the first batch is read, and the second cannot be computed
+				progress(2048)
+				fmt.Fprint(w, "data: {\"error\":{\"code\":500,\"message\":\"Compute error.\",\"type\":\"server_error\"}}\n\n")
+				return
+			case string(mode) == "latehang" && long:
+				time.Sleep(300 * time.Millisecond)
+				progress(2048)
+				<-r.Context().Done()
+				return
+			case string(mode) == "hang" && long: // reads one batch, and then two helpers wait for each other
+				progress(2048)
+				<-r.Context().Done()
+				return
+			case string(mode) == "slow" && long:
+				for n := 1; r.Context().Err() == nil; n++ {
+					progress(n)
+					time.Sleep(50 * time.Millisecond)
+				}
+				return
+			case string(mode) == "die" && long:
+				os.Exit(1)
+			case string(mode) == "refuse":
+				w.WriteHeader(400)
+				return
+			}
+		}
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
 	})
 	os.Exit(func() int {
