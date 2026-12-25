@@ -13,7 +13,7 @@ All controller code was read line by line on 2026-12-25, older code included. Th
 - **"It is being rolled back" was said about a node that refused**, because it had running jobs. The controller now keeps new work off it, waits up to two minutes, tries once more, and otherwise says that it could not be rolled back and why (`rollBackCanary`).
 - **Update on the controller's own row while nodes were being updated** ended that update without a word. It is refused with the reason (`handleUpdateController`).
 - **The built-in node stayed off** when the controller's restart into another version did not happen (`restartFailed` in `shutdown.go`).
-- **`/install.ps1` could not work.** It now holds the same pinned command as the Add node dialog (`installPowerShell`).
+- **The PowerShell install script that the controller offers could not work.** It now holds the same pinned command as the Add node dialog (`installPowerShell`).
 
 ## Placement and waking
 
