@@ -51,6 +51,10 @@ func (n *Node) measureStorage() StorageUse {
 		} else if e.IsDir() {
 			b = dirBytes(p)
 		}
+		if e.Name() == "llama" && e.IsDir() { // the pooling cache lives in the llama folder and is no runtime
+			u.PoolCache = dirBytes(n.rpcCacheDir())
+			b = max(b-u.PoolCache, 0)
+		}
 		switch storageKind[e.Name()] {
 		case "models":
 			u.Models += b
@@ -64,7 +68,7 @@ func (n *Node) measureStorage() StorageUse {
 			u.Other += b
 		}
 	}
-	u.Total = u.Models + u.Packages + u.Runtimes + u.ChatCaches + u.Other
+	u.Total = u.Models + u.Packages + u.Runtimes + u.ChatCaches + u.PoolCache + u.Other
 	u.DiskFree, u.DiskTotal = diskFree(n.dataDir), diskTotal(n.dataDir)
 	u.At = time.Now().Unix()
 	return u

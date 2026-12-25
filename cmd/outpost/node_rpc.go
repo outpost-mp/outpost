@@ -143,6 +143,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 	n.vllm.stop()
 	n.saveAutoload(nil)
 	r.stopInner(false)
+	n.rpcCacheFor(rt.Build + "-" + rt.Variant) // the old RPC server has ended, so nothing writes there now
 	r.mu.Lock()
 	wantGen := r.gen
 	r.mu.Unlock()
@@ -352,6 +353,35 @@ func fileExists(p string) bool {
 }
 
 func (n *Node) rpcCacheDir() string { return filepath.Join(n.llamaDir(), "rpc-cache") }
+
+// rpcCacheBuildFile, in the pooling cache, names the llama.cpp build whose RPC server filled it.
+const rpcCacheBuildFile = ".outpost-build"
+
+// rpcCacheFor makes the pooling cache ready for an RPC server of build (build and variant). The
+// cache holds pieces of models the main node sent, kept so the next load of the same model need
+// not send them again. It is removed when a pool ends; a pool kept for months would otherwise
+// collect the pieces of every build it ran. So the cache is emptied when another build than the
+// one that filled it starts, and when nothing says which build that was. Call it only while no
+// RPC server of this node runs.
+func (n *Node) rpcCacheFor(build string) {
+	dir := n.rpcCacheDir()
+	note := filepath.Join(dir, rpcCacheBuildFile)
+	was, err := os.ReadFile(note)
+	if err == nil && strings.TrimSpace(string(was)) == build {
+		return
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) > 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("the pooling cache of an earlier llama.cpp build could not be removed: %v", explainErr(err))
+			return // no note: the next start tries again
+		}
+		log.Printf("removed the pooling cache: it was filled by another llama.cpp build (%s), and this one is %s", firstNonEmpty(strings.TrimSpace(string(was)), "not noted"), build)
+		n.storageChanged()
+	}
+	if err := os.MkdirAll(dir, 0o755); err == nil {
+		_ = writeFileAtomic(note, []byte(build+"\n"), 0o644)
+	}
+}
 
 func (r *rpcMgr) forward(in net.Conn) {
 	defer in.Close()
