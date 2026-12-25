@@ -346,22 +346,19 @@ func (l *llamaMgr) draftModel() string {
 	return ""
 }
 
+// loadedModel is the model that runs ("" when none does).
 func (l *llamaMgr) loadedModel() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv == nil {
-		return ""
-	}
-	return l.model
+	model, _, _, _ := l.status()
+	return model
 }
 
+// status is look for those who only ask about a model that runs.
 func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.srv != nil {
-		model = l.model
+	v := l.look()
+	if v.state.running() {
+		model = v.model
 	}
-	return model, l.ready && !l.testingLocked(), l.busy, l.lastErr
+	return model, v.state == llamaReady, v.busy, v.lastErr
 }
 
 // The rest of a model server's life with its port is in node_port.go.
@@ -435,9 +432,10 @@ func (l *llamaMgr) stopForLoad(ticket int) (epoch int, ok, busy bool) {
 	return epoch, ok, busy
 }
 
-// stopEpoch stops the server only if no stop has happened since epoch was read (the idle unload).
-func (l *llamaMgr) stopEpoch(epoch int) bool {
-	_, ok := l.stopCore(func() bool { return l.epoch == epoch }, false, -1)
+// stopUnlessBusy is stop, except while a request is being answered: then it does nothing and reports false. The look and
+// the stop are one locked step.
+func (l *llamaMgr) stopUnlessBusy() bool {
+	_, ok := l.stopCore(func() bool { return l.busy == 0 }, true, staleAll)
 	return ok
 }
 
@@ -549,6 +547,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s is not on this node: load it from the Models page, which copies it there", ml.Name)
 		return true
 	}
+	defer l.n.markModelBusy(ml.Name)() // between the stop of the old server and the start of this one it is no server's model
 	l.mu.Lock()
 	busy := l.busy
 	l.mu.Unlock()
@@ -627,6 +626,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			fail("draft model %s: %v", ml.Draft, err)
 			return true
 		}
+		defer l.n.markModelBusy(ml.Draft)()
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
 	}
@@ -649,6 +649,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) && ml.SplitMode == "" {
 		if d := autoDraftFor(l.n.listModels(), ml.Name); d != "" {
 			if p, err := l.n.mainModelPath(d); err == nil {
+				defer l.n.markModelBusy(d)()
 				ml.Draft, ml.DraftPath, autoDraft = d, p, true
 				l.n.touchModel(d)
 				log.Printf("load %s: speculative decoding with %s", ml.Name, d)
@@ -1517,10 +1518,9 @@ func (l *llamaMgr) takeTurn(model string) *ErrInfo {
 // turn (takeTurn), so the model is not unloaded for idleness from under it.
 func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta), st *kvState, slot int) (*InferenceOutput, *ErrInfo) {
 	l.mu.Lock()
-	if l.srv == nil || !l.ready {
-		noRoom := l.noRoom && l.model != "" // a crash keeps the name, an unload does not
+	if s := l.stateLocked(); !s.answers() {
 		l.mu.Unlock()
-		if noRoom {
+		if s == llamaNoRoom {
 			return nil, errf("inference_unavailable", true, "no model is loaded any more: %s", noRAMText)
 		}
 		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node: load one from the Nodes page")

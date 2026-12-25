@@ -26,28 +26,76 @@ func (l *llamaMgr) setIdleAfter(d time.Duration) {
 
 // coldModel is the model unloaded for idleness ("" when none).
 func (l *llamaMgr) coldModel() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.cold != nil && l.srv == nil {
-		return l.cold.Name
+	if v := l.look(); v.state == llamaCold {
+		return v.model
 	}
 	return ""
 }
 
-// idleCheck unloads the model if it has been idle long enough. A pooled model is
-// never unloaded: its helpers would have to be restarted by the controller.
+// inUseLocked says why the chat model cannot be taken away right now, or nil when nothing stands in the way: it is loaded
+// and ready, no request is being answered, no speed check runs, and it is not pooled (its helpers belong to the
+// controller). Everything that unloads the model for a while asks this, through goCold; a new count or state that stands
+// in the way goes here and nowhere else. l.mu must be held.
+func (l *llamaMgr) inUseLocked() error {
+	s := l.stateLocked()
+	switch {
+	case !s.running():
+		return errUnloadNothing
+	case l.opts.pooled():
+		return errUnloadPooled
+	case !s.answers() || l.checking > 0: // checking: a speed check may be running a placement that is only being tried
+		return errUnloadLoading
+	case l.busy > 0:
+		return errUnloadBusy
+	}
+	return nil
+}
+
+// goCold unloads the model and remembers it, so that the next request for it loads it again. first, when set, is what
+// else the caller asks, before inUseLocked. as is the load to remember, when it is another one than was asked for last.
+//
+// The look, the note of what to load again and the taking away are one locked step (stopCore), and a request counts
+// itself under the same lock (takeTurn): it either is seen here, or finds the model unloaded and loads it again.
+func (l *llamaMgr) goCold(first func() error, as *ModelLoad) (name string, err error) {
+	_, ok := l.stopCore(func() bool {
+		if first != nil {
+			err = first()
+		}
+		if err == nil {
+			err = l.inUseLocked()
+		}
+		if err != nil {
+			return false
+		}
+		ml := l.askedLocked()
+		if as != nil && as.Name == ml.Name {
+			ml = *as
+		}
+		name, l.cold = l.model, &ml
+		return true
+	}, false, -1)
+	if ok {
+		l.n.resendHello()
+	}
+	return name, err
+}
+
+// errNotIdle is idleCheck's own reason to leave the model alone.
+var errNotIdle = errors.New("the model was used a moment ago, or stays loaded")
+
+// idleCheck unloads the model if it has been idle long enough.
 func (l *llamaMgr) idleCheck(now time.Time) bool {
-	l.mu.Lock()
-	if l.idleAfter <= 0 || l.srv == nil || !l.ready || l.checking > 0 || l.busy > 0 || l.opts.pooled() ||
-		now.Sub(l.lastUsed) < l.idleAfter {
-		l.mu.Unlock()
+	var idle time.Duration
+	name, err := l.goCold(func() error {
+		if idle = l.idleAfter; idle <= 0 || now.Sub(l.lastUsed) < idle {
+			return errNotIdle
+		}
+		return nil
+	}, nil)
+	if err != nil {
 		return false
 	}
-	idle := l.idleAfter
-	name, epoch := l.goColdLocked()
-	l.mu.Unlock()
-	log.Printf("model %s was idle for %s; unloading it (it loads again on the next request)", name, formatIdleDuration(idle))
-	l.finishCold(epoch)
+	log.Printf("model %s was idle for %s and is unloaded (it loads again on the next request)", name, formatIdleDuration(idle))
 	return true
 }
 
@@ -60,22 +108,7 @@ func (l *llamaMgr) askedLocked() ModelLoad {
 	return l.opts
 }
 
-// goColdLocked remembers the loaded model for reloading and returns its name. l.mu must be held; the caller lets
-// it go and then calls finishCold, which stops the process.
-func (l *llamaMgr) goColdLocked() (string, int) {
-	ml := l.askedLocked()
-	l.cold = &ml // set before stopping, so a request arriving now waits and reloads
-	return l.model, l.epoch
-}
-
-// finishCold stops the process unless a newer request (a load, an unload) came in since goColdLocked.
-func (l *llamaMgr) finishCold(epoch int) {
-	if l.stopEpoch(epoch) {
-		l.n.resendHello()
-	}
-}
-
-// errUnloadBusy and friends are the reasons unloadNow refuses; the tray shows them.
+// errUnloadBusy and friends are the reasons inUseLocked gives; the tray shows them.
 var (
 	errUnloadNothing = errors.New("no model is loaded on this node")
 	errUnloadLoading = errors.New("the model is still loading; try again when it is ready")
@@ -88,25 +121,11 @@ var (
 // loading, answering a request or pooled (the controller owns pooled helpers).
 // Callers check for running jobs first.
 func (l *llamaMgr) unloadNow(why string) (string, error) {
-	l.mu.Lock()
-	switch {
-	case l.srv == nil:
-		l.mu.Unlock()
-		return "", errUnloadNothing
-	case l.opts.pooled():
-		l.mu.Unlock()
-		return "", errUnloadPooled
-	case !l.ready || l.checking > 0: // checking: a speed check may be running a placement that is only being tried
-		l.mu.Unlock()
-		return "", errUnloadLoading
-	case l.busy > 0:
-		l.mu.Unlock()
-		return "", errUnloadBusy
+	name, err := l.goCold(nil, nil)
+	if err != nil {
+		return "", err
 	}
-	name, epoch := l.goColdLocked()
-	l.mu.Unlock()
-	log.Printf("unloading model %s (%s); it loads again on the next request", name, why)
-	l.finishCold(epoch)
+	log.Printf("model %s is unloaded (%s); it loads again on the next request", name, why)
 	return name, nil
 }
 

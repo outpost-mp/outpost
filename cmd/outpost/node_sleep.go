@@ -132,7 +132,7 @@ func (n *Node) sleepBusyLocal() string {
 	case n.updating:
 		return "an update is being installed"
 	case len(n.busyModels) > 0:
-		return "a model is being copied"
+		return "a model is being copied or loaded"
 	}
 	return ""
 }

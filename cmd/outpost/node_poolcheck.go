@@ -110,7 +110,7 @@ func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
 	if l.epoch != epoch {
 		return errSuperseded
 	}
-	if l.srv == nil || !l.ready { // it ended after its last answer
+	if !l.stateLocked().answers() { // it ended after its last answer
 		return fmt.Errorf("%s: %s", poolTestFailed, firstNonEmpty(l.lastErr, "llama-server ended"))
 	}
 	l.testing = 0

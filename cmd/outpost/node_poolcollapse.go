@@ -98,7 +98,7 @@ func (l *llamaMgr) watchCollapse(emit func(reasoning bool, text string)) (func(r
 func (l *llamaMgr) noteCollapse(epoch int, srv *child, collapsed bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.epoch != epoch || l.srv != srv || !l.ready || l.testingLocked() { // another server by now, or it is being looked at
+	if l.epoch != epoch || l.srv != srv || l.stateLocked() != llamaReady { // another server by now, or it is being looked at
 		return
 	}
 	if !collapsed {
