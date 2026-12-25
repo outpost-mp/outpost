@@ -5,6 +5,7 @@ package main
 // goes to the node's own log only: what somebody plays is not the cluster's business.
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -91,15 +92,15 @@ type gameWatch struct {
 	mu       sync.Mutex
 	programs func() [][]string // nil: the machine's own (tests set it)
 	at       time.Time
-	game     string
+	games    []string
 }
 
-// now is the game that runs, "" for none. It looks at most every platform.ProgramsEvery.
-func (g *gameWatch) now(now time.Time) string {
+// now lists the games that run, by name. It looks at most every platform.ProgramsEvery.
+func (g *gameWatch) now(now time.Time) []string {
 	g.mu.Lock()
 	if !g.at.IsZero() && now.Sub(g.at) < platform.ProgramsEvery {
 		defer g.mu.Unlock()
-		return g.game
+		return g.games
 	}
 	g.at = now
 	list := g.programs
@@ -107,15 +108,16 @@ func (g *gameWatch) now(now time.Time) string {
 	if list == nil {
 		list = platform.Programs
 	}
-	// The same game must be named every time, whatever order the programs come in: the first by name.
-	found := ""
+	var found []string
 	for _, args := range list() {
-		if s := gameOf(args); s != "" && (found == "" || s < found) {
-			found = s
+		if s := gameOf(args); s != "" {
+			found = append(found, s)
 		}
 	}
+	slices.Sort(found)
+	found = slices.Compact(found)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.game = found
+	g.games = found
 	return found
 }

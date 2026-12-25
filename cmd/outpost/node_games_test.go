@@ -46,12 +46,12 @@ func TestYieldToAGame(t *testing.T) {
 			t.Fatalf("got %v yielding %v, want %v %v", got, y.yielding, want, yielding)
 		}
 	}
-	menu := yieldIn{pct: 3, known: true, game: "g", cold: true}
-	busy := yieldIn{pct: 95, known: true, game: "g", cold: true}
-	over := yieldIn{pct: 1, known: true, cold: true}
-	step(0, yieldIn{pct: 95, known: true, game: "g", loaded: true, ours: true}, yieldNone, false) // answering: finish first
-	step(time.Second, yieldIn{pct: 3, known: true, game: "g", loaded: true}, yieldUnload, true)   // no busy stretch needed
-	step(20*time.Minute, menu, yieldNone, true)                                                   // five quiet minutes in a menu do not bring the model back
+	menu := yieldIn{pct: 3, known: true, looked: true, games: []string{"g"}, cold: true}
+	busy := yieldIn{pct: 95, known: true, looked: true, games: []string{"g"}, cold: true}
+	over := yieldIn{pct: 1, known: true, looked: true, cold: true}
+	step(0, yieldIn{pct: 95, known: true, looked: true, games: []string{"g"}, loaded: true, ours: true}, yieldNone, false) // answering: finish first
+	step(time.Second, yieldIn{pct: 3, known: true, looked: true, games: []string{"g"}, loaded: true}, yieldUnload, true)   // no busy stretch needed
+	step(20*time.Minute, menu, yieldNone, true)                                                                            // five quiet minutes in a menu do not bring the model back
 	step(20*time.Minute, menu, yieldNone, true)
 	step(time.Second, busy, yieldNone, true)
 	step(time.Second, over, yieldNone, true)
@@ -59,11 +59,19 @@ func TestYieldToAGame(t *testing.T) {
 	step(time.Second, over, yieldReload, false)
 
 	// A tool that sits there without the GPU is ignored in the end, until it uses the GPU.
-	loaded := yieldIn{pct: 3, known: true, game: "g", loaded: true}
+	loaded := yieldIn{pct: 3, known: true, looked: true, games: []string{"g"}, loaded: true}
 	step(time.Minute, loaded, yieldUnload, true)
 	step(time.Second, menu, yieldNone, true)
 	step(yieldGameIdle, menu, yieldReload, false)
+	step(time.Second, yieldIn{pct: 3, known: true}, yieldNone, false) // its own reload: no model, so nobody looked
 	step(time.Hour, loaded, yieldNone, false)
+	two := loaded
+	two.games = []string{"g", "h"} // a real game beside the tool, then the tool alone
+	step(time.Second, two, yieldUnload, true)
+	two.loaded, two.cold = false, true
+	step(time.Second, two, yieldNone, true)
+	step(yieldGameIdle, two, yieldReload, false)
+	step(time.Second, loaded, yieldNone, false)
 	hot := loaded
 	hot.pct = 90
 	step(time.Second, hot, yieldNone, false)
@@ -78,8 +86,13 @@ func TestYieldToAGame(t *testing.T) {
 	step(time.Minute, over, yieldNone, true)
 	step(time.Minute, over, yieldNone, false)
 
+	// A pool that was formed meanwhile ends the wait and stays loaded.
+	step(time.Minute, menu, yieldNone, true)
+	step(time.Second, yieldIn{pct: 95, known: true, looked: true, games: []string{"g"}, loaded: true, pooled: true}, yieldNone, false)
+	step(yieldHotFor, yieldIn{pct: 95, known: true, looked: true, games: []string{"g"}, loaded: true, pooled: true}, yieldNone, false)
+
 	// A card that cannot be read: the game counts as busy for as long as it runs.
-	blind := yieldIn{game: "g", cold: true}
+	blind := yieldIn{looked: true, games: []string{"g"}, cold: true}
 	step(time.Minute, blind, yieldNone, true)
 	step(2*yieldGameIdle, blind, yieldNone, true)
 	step(2*yieldGameIdle, blind, yieldNone, true)
@@ -94,7 +107,7 @@ func TestYieldObserveWithAGame(t *testing.T) {
 	hb := Heartbeat{GPUUtilPct: []int{4}, VRAMUsedBytes: []uint64{1 << 30}, LoadedModel: "m"}
 	now := time.Now()
 	in := n.gpuSeen(&hb, now)
-	if in.game != "Forza" || !in.known || in.pct != 4 {
+	if len(in.games) != 1 || in.games[0] != "Forza" || !in.known || in.pct != 4 {
 		t.Fatalf("%+v", in)
 	}
 	l.mu.Lock()
@@ -116,7 +129,7 @@ func TestYieldObserveWithAGame(t *testing.T) {
 		t.Error("a pooled model was asked to make room")
 	}
 	hb.GPUUtilPct = nil
-	if in := n.gpuSeen(&hb, now); in.game != "" {
+	if in := n.gpuSeen(&hb, now); in.looked {
 		t.Error("a machine without a GPU looks for games")
 	}
 }

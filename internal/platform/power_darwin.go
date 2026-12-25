@@ -11,7 +11,11 @@ const PowerEvery = 20 * time.Second
 
 // ReadPower reads the battery and the heat of this Mac.
 func ReadPower() Power {
-	p := parsePmsetBatt(macText("/usr/bin/pmset", "-g", "batt"))
+	batt := macText("/usr/bin/pmset", "-g", "batt")
+	if batt == "" {
+		return Power{Unknown: true, Percent: -1}
+	}
+	p := parsePmsetBatt(batt)
 	if p.Laptop {
 		p.Hot = parseThermalPressure(macText("/usr/bin/notifyutil", "-g", "com.apple.system.thermalpressurelevel"))
 	}

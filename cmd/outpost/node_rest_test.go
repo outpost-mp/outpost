@@ -34,6 +34,12 @@ func TestRestSteps(t *testing.T) {
 	step(10*time.Second, bat, restBattery)
 	r.okBattery = true
 	step(time.Hour, bat, "")
+	blind := platform.Power{Unknown: true, Percent: -1}
+	step(time.Second, blind, "") // a failed reading is no plug
+	step(time.Second, bat, "")
+	if !r.okBattery {
+		t.Fatal("a failed reading ended the bypass")
+	}
 	step(time.Second, hot, "")
 	if r.okBattery {
 		t.Fatal("plugged in, and the bypass stayed")
@@ -50,6 +56,11 @@ func TestRestSteps(t *testing.T) {
 	step(time.Hour, bat, "")
 	r.off = false
 	step(0, bat, restBattery)
+	step(time.Second, blind, restBattery)
+	step(restBlindFor-time.Second, blind, restBattery)
+	step(time.Second, blind, "") // it cannot be read any more: no reason to stay paused
+	step(time.Second, bat, "")
+	step(restBatteryAfter, bat, restBattery)
 	step(0, platform.Power{Percent: -1}, "") // no laptop after all
 }
 
@@ -173,11 +184,13 @@ func TestRestInTheHistoryAndTheWords(t *testing.T) {
 	say(Heartbeat{Battery: &LaptopInfo{OnBattery: true, Bypass: true}}) // its own line comes from the button
 	say(Heartbeat{Paused: true, PausedBy: restHeat})
 	say(Heartbeat{})
+	say(on)
+	say(Heartbeat{Battery: &LaptopInfo{OnBattery: true}}) // its setting was changed
 	var got []string
 	for _, e := range c.nodeEventsStore().events["n"] {
 		got = append(got, e.Text)
 	}
-	want := "Paused: on battery|Plugged in, takes work again|Paused: on battery|Paused: very hot|Cooled down, takes work again"
+	want := "Paused: on battery|Plugged in, takes work again|Paused: on battery|Paused: very hot|Cooled down, takes work again|Paused: on battery|Takes work again"
 	if strings.Join(got, "|") != want {
 		t.Errorf("history: %q", got)
 	}

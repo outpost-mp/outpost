@@ -30,6 +30,7 @@ const (
 	restBatteryAfter = 30 * time.Second // on battery this long: a loose plug or a change of socket is no reason to stop
 	restHotAfter     = time.Minute      // hot this long
 	restCoolFor      = 3 * time.Minute  // cool this long before it works again, or it would be hot at once
+	restBlindFor     = 5 * time.Minute  // failed readings change nothing for this long
 )
 
 type restState struct {
@@ -39,7 +40,8 @@ type restState struct {
 	readAt time.Time
 	power  platform.Power
 
-	seen      bool // a reading has come in
+	seen      bool      // a reading has come in
+	blind     time.Time // since when readings fail
 	batSince  time.Time
 	hot       bool
 	hotSince  time.Time
@@ -51,6 +53,16 @@ type restState struct {
 
 // step takes a reading and says why the node rests now ("" = it does not). r.mu must be held.
 func (r *restState) step(p platform.Power, now time.Time) string {
+	if p.Unknown { // no sign that it was plugged in: a bypass must not end for it
+		if r.blind.IsZero() {
+			r.blind = now
+		}
+		if now.Sub(r.blind) < restBlindFor {
+			return r.decide(now)
+		}
+	} else {
+		r.blind = time.Time{}
+	}
 	first := !r.seen
 	r.seen, r.power = true, p
 	switch {

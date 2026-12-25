@@ -65,9 +65,11 @@ func (n *Node) powerTestBuild() {
 		return
 	}
 	n.rest.read = func() (p platform.Power) {
-		if b, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(b, &p)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return p
 		}
+		p.Unknown = json.Unmarshal(b, &p) != nil // half written
 		return p
 	}
 }

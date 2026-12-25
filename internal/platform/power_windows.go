@@ -33,10 +33,10 @@ func ReadPower() Power {
 		return none
 	}
 	var s systemPowerStatus
-	if r, _, _ := procGetSystemPowerStatus.Call(uintptr(unsafe.Pointer(&s))); r == 0 {
-		return none
+	if r, _, _ := procGetSystemPowerStatus.Call(uintptr(unsafe.Pointer(&s))); r == 0 || s.BatteryFlag == 255 || s.ACLineStatus == 255 {
+		return Power{Unknown: true, Percent: -1}
 	}
-	if s.BatteryFlag == 255 || s.BatteryFlag&128 != 0 { // unknown, or no battery
+	if s.BatteryFlag&128 != 0 { // no battery
 		return none
 	}
 	p := Power{Laptop: true, OnBattery: s.ACLineStatus == 0, Percent: -1}

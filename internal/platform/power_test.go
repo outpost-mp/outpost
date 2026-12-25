@@ -43,6 +43,7 @@ func TestLinuxPower(t *testing.T) {
 		"charged over USB-C":    {laptop(map[string]string{ps + "ucsi/type": "USB", ps + "ucsi/online": "1"}), Power{Laptop: true, Percent: 63}},
 		"held at a charge":      {laptop(map[string]string{ps + "BAT0/status": "Not charging"}), Power{Laptop: true, Percent: 63}},
 		"second battery drains": {laptop(map[string]string{ps + "BAT0/status": "Unknown", ps + "BAT1/type": "Battery", ps + "BAT1/status": "Discharging"}), Power{Laptop: true, OnBattery: true, Percent: 63}},
+		"says nothing now":      {laptop(map[string]string{ps + "BAT0/status": "Unknown"}), Power{Unknown: true, Percent: -1}},
 		"desktop with a UPS":    {laptop(map[string]string{chassis: "3"}), none},
 		"server with a UPS":     {map[string]string{chassis: "23", ps + "ups/type": "UPS", ps + "ups/status": "Discharging"}, none},
 		"board with a battery":  {map[string]string{ps + "hat/type": "Battery", ps + "hat/status": "Discharging"}, none},

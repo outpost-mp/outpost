@@ -311,7 +311,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
+		busy := hb == nil || hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
 		if busy {
 			why = "the nodes that allow switching are busy"
 			continue

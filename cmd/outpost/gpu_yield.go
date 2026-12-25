@@ -17,6 +17,7 @@ package main
 
 import (
 	"log"
+	"slices"
 	"time"
 )
 
@@ -45,18 +46,20 @@ type gpuYield struct {
 	game     bool      // yielding to a game that runs now
 	gone     bool      // yielding, and the game it was for has ended
 	wasCold  bool      // no model was loaded when it began: nothing to load again
-	ignored  string    // a "game" that left the GPU alone for yieldGameIdle
+	ignored  []string  // "games" that left the GPU alone for yieldGameIdle
 	retryAt  time.Time // no unload for a game before this
 }
 
 // yieldIn is what one look at the machine and at the node's own model found.
 type yieldIn struct {
-	pct    int    // the busiest GPU
-	known  bool   // pct is a reading; without one a game counts as busy
-	game   string // the game that runs, "" for none
-	ours   bool   // the node's own work could be using the GPU
-	loaded bool   // a model is loaded and may be unloaded
-	cold   bool   // the model is unloaded and loads on the next request
+	pct    int      // the busiest GPU
+	known  bool     // pct is a reading; without one a game counts as busy
+	looked bool     // the running programs were looked at; without it, no games means nothing
+	games  []string // the games that run
+	ours   bool     // the node's own work could be using the GPU
+	loaded bool     // a model is loaded
+	pooled bool     // and it is spread over several nodes: only the controller can take it apart
+	cold   bool     // the model is unloaded and loads on the next request
 }
 
 // step says what to do after a look at the machine.
@@ -70,15 +73,16 @@ func (y *gpuYield) step(in yieldIn, now time.Time) yieldAction {
 		}
 		return yieldNone
 	}
-	if y.ignored != "" && in.game != y.ignored {
-		y.ignored = ""
+	if in.looked { // one that has ended is a new game when it starts again
+		y.ignored = slices.DeleteFunc(y.ignored, func(g string) bool { return !slices.Contains(in.games, g) })
 	}
-	game := in.game != "" && in.game != y.ignored
-	if y.yielding && in.loaded { // somebody loaded a model meanwhile: look again from the start
+	game := y.playing(in) != ""
+	mine := in.loaded && !in.pooled // a model that may be unloaded
+	if y.yielding && in.loaded {    // somebody loaded a model meanwhile: look again from the start
 		y.end()
 	}
 	if y.yielding {
-		if game != y.game {
+		if game != y.game && (in.looked || game) {
 			y.game, y.gone, y.since = game, !game, time.Time{}
 		}
 		if in.pct >= yieldQuietPct || game && !in.known {
@@ -99,18 +103,18 @@ func (y *gpuYield) step(in yieldIn, now time.Time) yieldAction {
 			return yieldNone
 		}
 		if game {
-			y.ignored = in.game
+			y.ignored = slices.Clone(in.games)
 		}
 		return y.end()
 	}
-	if game && !in.ours && (in.loaded || in.cold) && !now.Before(y.retryAt) {
-		y.yielding, y.game, y.wasCold, y.since = true, true, !in.loaded, time.Time{}
-		if in.loaded {
+	if game && !in.ours && (mine || in.cold) && !now.Before(y.retryAt) {
+		y.yielding, y.game, y.wasCold, y.since = true, true, !mine, time.Time{}
+		if mine {
 			return yieldUnload
 		}
 		return yieldNone
 	}
-	if in.ours || !in.loaded || in.pct < yieldHotPct {
+	if in.ours || !mine || in.pct < yieldHotPct {
 		y.since = time.Time{}
 		return yieldNone
 	}
@@ -118,11 +122,21 @@ func (y *gpuYield) step(in yieldIn, now time.Time) yieldAction {
 		y.since = now
 	}
 	if now.Sub(y.since) >= yieldHotFor {
-		y.yielding, y.since, y.ignored = true, time.Time{}, "" // whatever was ignored is busy now
-		y.game = in.game != ""
+		y.yielding, y.since, y.ignored = true, time.Time{}, nil // whatever was ignored is busy now
+		y.game = len(in.games) > 0
 		return yieldUnload
 	}
 	return yieldNone
+}
+
+// playing is the first game that runs and is not ignored, "" for none.
+func (y *gpuYield) playing(in yieldIn) string {
+	for _, g := range in.games {
+		if !slices.Contains(y.ignored, g) {
+			return g
+		}
+	}
+	return ""
 }
 
 // end stops yielding and says whether the model loads again.
@@ -161,7 +175,7 @@ func (l *llamaMgr) yieldOn() bool {
 }
 
 // gpuSeen is what other programs do with this machine's GPU, for yieldObserve. The running programs are looked at only
-// when it matters: with the switch on, a GPU, and a model that could be in the way.
+// when it matters: with the switch on, a GPU, and a model that is in the way or was.
 func (n *Node) gpuSeen(hb *Heartbeat, now time.Time) yieldIn {
 	var in yieldIn
 	for _, u := range hb.GPUUtilPct {
@@ -170,8 +184,8 @@ func (n *Node) gpuSeen(hb *Heartbeat, now time.Time) yieldIn {
 	for _, b := range hb.VRAMUsedBytes { // a card that cannot be read shows 0 for everything
 		in.known = in.known || b > 0
 	}
-	if len(hb.GPUUtilPct) > 0 && hb.LoadedModel != "" && n.llama.yieldOn() {
-		in.game = n.games.now(now)
+	if len(hb.GPUUtilPct) > 0 && n.llama.yieldOn() && (hb.LoadedModel != "" || n.llama.isYielding()) {
+		in.looked, in.games = true, n.games.now(now)
 	}
 	return in
 }
@@ -187,17 +201,18 @@ func (l *llamaMgr) yieldObserve(in yieldIn, now time.Time) {
 	l.mu.Lock()
 	// checking: the speed checks of a load: they keep the GPU busy without a request
 	in.ours = l.busy > 0 || l.checking > 0 || now.Sub(l.lastUsed) < 20*time.Second
-	// A pooled model stays: only the controller can take it apart. cold is set before a server is stopped for idleness.
-	in.loaded = l.cmd != nil && l.ready && l.cold == nil && !l.opts.pooled()
+	in.loaded = l.cmd != nil && l.ready && l.cold == nil // cold is set before a server is stopped for idleness
+	in.pooled = in.loaded && l.opts.pooled()
 	in.cold = l.cmd == nil && l.cold != nil
 	l.mu.Unlock()
 	l.yieldMu.Lock()
 	was := l.yield.yielding
 	act := l.yield.step(in, now)
 	game := l.yield.yielding && l.yield.game
+	name := l.yield.playing(in)
 	l.yieldMu.Unlock()
 	if game && !was {
-		log.Printf("a game is running (%s): the model stays unloaded until it ends", in.game)
+		log.Printf("a game is running (%s): the model stays unloaded until it ends", name)
 	}
 	switch act {
 	case yieldUnload:

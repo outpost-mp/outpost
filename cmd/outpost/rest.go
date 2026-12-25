@@ -29,9 +29,12 @@ func (c *Controller) noteRestLocked(id string, old, hb *Heartbeat) {
 		c.recordNodeEvent(id, "pause", what, "")
 		return
 	}
-	if old.resting() && !hb.Paused && (hb.Battery == nil || !hb.Battery.Bypass) {
-		what := "Plugged in, takes work again"
-		if old.PausedBy == restHeat {
+	if b := hb.Battery; old.resting() && !hb.Paused && (b == nil || !b.Bypass) {
+		what := "Takes work again" // its setting was changed
+		switch {
+		case old.PausedBy == restBattery && (b == nil || !b.OnBattery):
+			what = "Plugged in, takes work again"
+		case old.PausedBy == restHeat && (b == nil || !b.Hot):
 			what = "Cooled down, takes work again"
 		}
 		c.recordNodeEvent(id, "resume", what, "")

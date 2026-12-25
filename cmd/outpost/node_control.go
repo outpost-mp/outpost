@@ -161,8 +161,8 @@ func (n *Node) applyPause(pr NodePause) {
 	}
 	switch pr.Mode {
 	case "resume":
+		n.restBypass() // first: the report that the pause is over must not show a rest
 		n.setPausedBy(false, "web", time.Time{})
-		n.restBypass()
 	case "now":
 		n.pauseNowBy("web", until)
 	default: // "drain": running work finishes
@@ -362,8 +362,8 @@ func (n *Node) controlMux(token string) *http.ServeMux {
 		writeJSON(w, 200, n.controlStatus())
 	}))
 	mux.HandleFunc("POST /resume", auth(func(w http.ResponseWriter, r *http.Request) {
-		n.setPaused(false)
 		n.restBypass()
+		n.setPaused(false)
 		writeJSON(w, 200, n.controlStatus())
 	}))
 	mux.HandleFunc("POST /unload", auth(func(w http.ResponseWriter, r *http.Request) {

@@ -1093,6 +1093,7 @@ func crashesBefore(restarts int, ran time.Duration) int {
 // watch restarts llama-server if it exits unexpectedly: 3 tries, counted anew after a good run (crashForget).
 func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
 	err := cmd.Wait()
+	l.n.noteGPUStop()
 	close(exited)
 	l.mu.Lock()
 	if l.gen != gen { // stopped or replaced on purpose
@@ -1330,6 +1331,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 					continue
 				}
 				l.ready, l.readyAt = true, time.Now()
+				l.lastUsed = l.readyAt // whoever asked for it gets a moment before it may make room for a game
 				l.mu.Unlock()
 				return nil
 			}

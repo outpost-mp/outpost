@@ -10,6 +10,7 @@ import (
 
 // Power is what a laptop says about its battery and its heat.
 type Power struct {
+	Unknown   bool // it could not be read this time; nothing below means anything
 	Laptop    bool // a machine that is carried around and has a battery of its own; everything below is false without it
 	OnBattery bool // it runs on that battery now
 	Percent   int  // charge, 0 to 100; -1 = unknown
@@ -25,7 +26,7 @@ func linuxPower(root string) Power {
 		return Power{Percent: -1}
 	}
 	p := Power{Percent: -1}
-	var plugged, draining bool
+	var plugged, draining, told bool
 	dirs, _ := filepath.Glob(filepath.Join(root, "sys/class/power_supply/*"))
 	for _, d := range dirs {
 		if sysText(d, "scope") == "Device" { // the battery of a mouse or a headset
@@ -37,7 +38,9 @@ func linuxPower(root string) Power {
 				continue
 			}
 			p.Laptop = true
-			draining = draining || sysText(d, "status") == "Discharging"
+			status := sysText(d, "status")
+			draining = draining || status == "Discharging"
+			told = told || status != "" && status != "Unknown"
 			if v, err := strconv.Atoi(sysText(d, "capacity")); err == nil && p.Percent < 0 {
 				p.Percent = min(max(v, 0), 100)
 			}
@@ -48,6 +51,9 @@ func linuxPower(root string) Power {
 	}
 	if !p.Laptop {
 		return Power{Percent: -1}
+	}
+	if !plugged && !told { // for a moment after waking up, or while two batteries take turns
+		return Power{Unknown: true, Percent: -1}
 	}
 	p.OnBattery = draining && !plugged // a weak charger also lets the battery drain: that is still plugged in
 	p.Hot = linuxHot(root)

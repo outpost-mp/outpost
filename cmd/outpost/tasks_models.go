@@ -144,8 +144,8 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 		}
 		hb := c.peekLiveLocked(id).hb
 		pc := pickCand{Node: id, OptIn: n.taskModelsOn(), Busy: c.pipelines[id] != nil || len(n.Pool) > 0 || helpers[id]}
-		if hb != nil && (hb.Paused || hb.Engine != "") {
-			pc.Busy = true // an attached server's model cannot be swapped, and a vLLM model is loaded by hand
+		if hb != nil && (hb.Paused || hb.GPUYielding || hb.Engine != "") {
+			pc.Busy = true // a game has its GPU, or an attached server's model cannot be swapped, and a vLLM model is loaded by hand
 		}
 		if hb != nil {
 			pc.Current = hb.LoadedModel
