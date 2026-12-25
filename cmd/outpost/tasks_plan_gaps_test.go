@@ -209,6 +209,51 @@ func TestAPlannerThatWasRemovedIsReplaced(t *testing.T) {
 	}
 }
 
+// A planner's node that dropped out is waited for. When it is back and runs no model, with none on its way (somebody
+// unloaded it), the wait ends there with the reason, not ten minutes later with "node is offline" (found by
+// testing/cluster_drill.py: an unload beside a controller restart beside a task being planned).
+func TestAPlannerThatComesBackWithoutAModelIsNotWaitedFor(t *testing.T) {
+	r := newPlanRig(t, "crash")
+	r.hook = func(int) {
+		r.c.mu.Lock()
+		r.c.liveLocked("n1").conn = nil // it dropped out
+		r.c.mu.Unlock()
+		time.AfterFunc(100*time.Millisecond, func() {
+			r.c.mu.Lock()
+			r.c.liveLocked("n1").conn = &nodeConn{since: time.Now().Add(-time.Hour)}
+			r.c.liveLocked("n1").hb = &Heartbeat{recv: time.Now()}
+			r.c.mu.Unlock()
+		})
+	}
+	start := time.Now()
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "failed: text error" || len(r.asks) != 1 || !strings.Contains(r.task.Error, "has no model loaded: load one on the Nodes page") || time.Since(start) > 8*time.Second {
+		t.Errorf("%s after %d calls in %v: %q\n%s", r.kinds(), len(r.asks), time.Since(start), r.task.Error, r.logs())
+	}
+}
+
+// The same when the node is removed in the middle of a planning call: its job is lost, and the next call goes to
+// another node at once instead of waiting for the one that is gone.
+func TestAPlannerRemovedDuringACallIsReplaced(t *testing.T) {
+	r := newPlanRig(t, "crash", goodPlan)
+	r.c.mu.Lock()
+	r.c.nodes["n2"] = &NodeRec{ID: "n2", Name: "two"}
+	r.c.mu.Unlock()
+	r.task.Planner = "node:n2"
+	r.hook = func(n int) {
+		if n == 0 {
+			r.c.mu.Lock()
+			delete(r.c.nodes, "n2")
+			r.c.mu.Unlock()
+		}
+	}
+	start := time.Now()
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 2 || r.task.Planner != "node:n1" || time.Since(start) > 3*time.Second {
+		t.Errorf("%s after %d calls in %v, planner %s\n%s", r.kinds(), len(r.asks), time.Since(start), r.task.Planner, r.logs())
+	}
+}
+
 func TestStopWhilePlanning(t *testing.T) {
 	for _, answer := range []string{goodPlan, "error", `{"questions":[{"question":"Colour?","options":["red","blue"]}]}`} {
 		r := newPlanRig(t, answer)

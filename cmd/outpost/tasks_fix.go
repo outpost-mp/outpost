@@ -403,6 +403,9 @@ func (c *Controller) waitPlannerBack(ctx context.Context, t *Task, cause error, 
 	}
 	*retries++
 	node := strings.TrimPrefix(planner, "node:")
+	if !c.nodeKnown(node) {
+		return true // removed from the cluster in the middle of the round: the next call finds another planner (plannerNode)
+	}
 	name := c.nodeLabel(node)
 	t.actEnd("warn", fmt.Sprintf("%s stopped while fixing (%s)", name, firstLine(cause.Error(), 80)))
 	t.actBegin(fmt.Sprintf("Waiting for %s to come back with its model loaded, then repeating this fix round", name), node)
@@ -428,8 +431,33 @@ func (c *Controller) waitNodeBack(ctx context.Context, node string) bool {
 		if slices.Contains(c.workerNodes(), node) {
 			return true
 		}
+		if c.nothingComing(node) {
+			return false
+		}
 	}
 	return false
+}
+
+// nothingComing reports whether waiting for the node's model is pointless: the node is connected, has reported since
+// it connected, runs no model, and none is on its way (no load settings to come back to after a restart, no load or
+// setup under way). Somebody unloaded it, and a task that waited for it stayed on "planning" for ten minutes.
+func (c *Controller) nothingComing(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nodes[id] == nil {
+		return true
+	}
+	nc, hb := c.peekLiveLocked(id).conn, c.peekLiveLocked(id).hb
+	if nc == nil || hb == nil || !hb.recv.After(nc.since) || hb.LoadedModel != "" {
+		return false
+	}
+	if c.modelComingBackLocked(id, time.Now()) != "" || c.pipelines[id] != nil || c.peekLiveLocked(id).placing != nil {
+		return false
+	}
+	if op := c.peekLiveLocked(id).op; op != nil && op.Op != "model.unload" && c.opUnderWayLocked(id, op.Target) {
+		return false
+	}
+	return true
 }
 
 func (c *Controller) finishTask(t *Task) {

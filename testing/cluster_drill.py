@@ -38,7 +38,7 @@
 # --bin FILE uses a program that is already built (with -tags e2e) instead of building one into --dir.
 # --port P (18560) is the first of two ports; runs side by side need ports ten apart and their own --dir.
 # State is in testing/drill-run/ (git-ignored). The nightly version is testing/e2e/drill.py.
-import argparse, hashlib, http.client, json, os, random, re, shutil, signal, ssl, subprocess, sys, tarfile, threading, time
+import argparse, datetime, hashlib, http.client, json, os, random, re, shutil, signal, socket, ssl, subprocess, sys, tarfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -67,11 +67,19 @@ def make_steps(seed, n):
     return [[rnd.choices(kinds, weights)[0], rnd.randrange(1000), rnd.randrange(1000), rnd.choice(PAUSES)] for _ in range(n)]
 
 
+def when(t):
+    """An RFC 3339 time from the controller, as seconds."""
+    try: return datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", (t or "").replace("Z", "+00:00"))).timestamp()
+    except ValueError: return 0
+
+
 class Broke(Exception):
     """The drill itself could not go on (not a broken rule)."""
 
 
 class Cluster:
+    built = False
+
     def __init__(self, a, log):
         self.a, self.log = a, log
         self.dir = os.path.abspath(a.dir)
@@ -83,6 +91,8 @@ class Cluster:
         self.chats, self.tasks, self.projects = [], [], []
         self.gone = {"chat": [], "task": [], "project": []}
         self.sent = {}           # chat id -> user messages sent
+        self.chat_project = {}   # chat id -> its project, if any
+        self.restarts = []       # when the controller was down: (from, to)
         self.api_threads = []
         self.ctl = self.claude = None
         self.stop_driver = threading.Event()
@@ -104,14 +114,14 @@ class Cluster:
             os.makedirs(self.dir, exist_ok=True)
             if not os.path.exists(self.bin) or os.path.getmtime(self.bin) < os.path.getmtime(self.a.bin): shutil.copy2(self.a.bin, self.bin)
             return
-        if os.path.exists(self.bin) and not self.a.rebuild:
-            return
+        if self.built: return               # once per run of the drill; go build itself is quick when nothing changed
         os.makedirs(self.dir, exist_ok=True)
         cmd = ["go", "build", "-tags", "e2e", "-o", self.bin, "./cmd/outpost"]
         env = {**os.environ, "CGO_ENABLED": "0"}
         if self.a.race:
             cmd.insert(2, "-race"); env["CGO_ENABLED"] = "1"
         subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+        Cluster.built = True
 
     def spawn(self, args, logname):
         return subprocess.Popen(args, cwd=self.dir, env=self.env, stdout=open(os.path.join(self.dir, logname), "ab"),
@@ -119,10 +129,11 @@ class Cluster:
 
     def end(self, proc, sig=signal.SIGTERM, wait=20):
         """End a process and everything it started, as a service manager does."""
-        if proc is None or proc.poll() is not None:
-            if proc is not None:
-                try: os.killpg(proc.pid, signal.SIGKILL)
-                except OSError: pass
+        if proc is None or getattr(proc, "ended", False): return
+        proc.ended = True                   # its number may belong to somebody else after this
+        if proc.poll() is not None:
+            try: os.killpg(proc.pid, signal.SIGKILL)   # what it left behind in its group
+            except OSError: pass
             return
         try: os.killpg(proc.pid, sig)
         except OSError: pass
@@ -141,8 +152,15 @@ class Cluster:
         s["proc"] = self.spawn(args, os.path.basename(s["dir"]) + ".log")
 
     def up(self):
-        for name in os.listdir(self.dir) if os.path.isdir(self.dir) else []:
-            if name != "outpost":
+        mark = os.path.join(self.dir, "cluster-drill-folder")
+        if os.path.isdir(self.dir) and os.listdir(self.dir) and not os.path.exists(mark):
+            raise SystemExit(f"{self.dir} is not empty and was not made by this drill: give --dir an empty or new folder")
+        os.makedirs(self.dir, exist_ok=True); open(mark, "w").close()
+        for port in (self.port, self.port + 1):
+            with socket.socket() as sk:
+                if sk.connect_ex(("127.0.0.1", port)) == 0: raise SystemExit(f"port {port} is in use: another run, or pick --port")
+        for name in os.listdir(self.dir):
+            if name not in ("outpost", "cluster-drill-folder"):
                 p = os.path.join(self.dir, name)
                 shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
         self.build()
@@ -173,14 +191,16 @@ class Cluster:
             self.join(s)
         self.call("POST", f"/api/nodes/{self.slots[0]['id']}/settings", {"exec_enabled": True})
         for s in self.slots[:2]:
-            self.call("POST", f"/api/nodes/{s['id']}/load", {"name": "tiny-test", "ctx": 4096}); s["intent"], s["at"] = "tiny-test", ""
+            self.call("POST", f"/api/nodes/{s['id']}/load", {"name": "tiny-test", "ctx": 4096}); s["intent"], s["at"] = "tiny-test", 0
         self.until("the first models", lambda: all(self.debug()["nodes"][s["id"]]["ready"] for s in self.slots[:2]), 120)
         threading.Thread(target=self.driver, daemon=True).start()
 
     def join(self, s):
         before = set(self.node_ids())
         os.makedirs(s["dir"], exist_ok=True)
-        self.start_node(s, self.call("POST", "/api/tokens", {})["token"])
+        tok = self.call("POST", "/api/tokens", {})
+        if not tok: raise Broke("the controller gave no join code")
+        self.start_node(s, tok["token"])
         s["id"] = self.until("a node to join", lambda: next(iter(set(i for i, n in self.nodes().items() if n["online"]) - before), None), 60)
         s["intent"] = None
 
@@ -223,7 +243,7 @@ class Cluster:
         told = isinstance(d, dict) and len(str(d.get("error") or "")) > 20 and not re.search(r"failed to write msg|closed network|EOF$|broken pipe|nil pointer", str(d.get("error")))
         if st >= 500 and not (st in (502, 503) and told):   # 502 and 503 with words a person can act on are fair
             self.bad.append(("answer", f"{method} {path}: {st} {text[:200]}"))
-        elif st >= 400 and not (isinstance(d, dict) and str(d.get("error") or (d.get("error") or {}) ).strip()):
+        elif st >= 400 and not (isinstance(d, dict) and str(d.get("error") or "").strip()):
             self.bad.append(("answer", f"{method} {path}: {st} without a reason: {text[:200]!r}"))
         if st >= 400:
             self.log(f"      {method} {path}: {st} {text[:140]}")
@@ -253,6 +273,12 @@ class Cluster:
     def nodes(self): return {n["id"]: n for n in (self.quiet_get("/api/state") or {}).get("nodes", [])}
     def node_ids(self): return list(self.nodes())
     def debug(self): return self.quiet_get("/api/debug/drill") or {"nodes": {}}
+
+    def look(self, path):
+        """A read at a rest: no answer is a finding, not an empty list."""
+        d = self.quiet_get(path)
+        if d is None: raise OSError(f"no answer from {path}")
+        return d
 
     # ---- a person who approves plans ----
     def driver(self):
@@ -288,7 +314,7 @@ class Cluster:
 
     def act(self, kind, a, b):
         s = self.pick(self.live_slots(), a)
-        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 1))
+        now = time.time() - 1
         if kind in ("load", "swap") and s:
             cur = (self.debug()["nodes"].get(s["id"]) or {}).get("loaded")
             name = MODELS[b % 2] if kind == "load" or cur not in MODELS else MODELS[1 - MODELS.index(cur)]
@@ -307,7 +333,7 @@ class Cluster:
                 if not self.projects: return "nothing to do it to"
                 body["project_id"] = self.pick(self.projects, a)
             d = self.call("POST", "/api/chats", body)
-            if d: self.chats.append(d["id"]); self.sent[d["id"]] = 1
+            if d: self.chats.append(d["id"]); self.sent[d["id"]] = 1; self.chat_project[d["id"]] = body.get("project_id")
             return m + (f" on node{s['n']}" if "node" in body else "")
         if kind == "chat_again" and self.chats:
             c = self.pick(self.chats, a)
@@ -353,6 +379,8 @@ class Cluster:
             elif kind == "project_task": self.call("POST", f"/api/projects/{p}/chat", {"text": f"Build a small word counter CLI, {self.mark()}.", "mode": "task"})
             elif self.call("DELETE", f"/api/projects/{p}") is not None:
                 self.projects.remove(p); self.gone["project"].append(p)
+                for c in [c for c in self.chats if self.chat_project.get(c) == p]:   # its chats go with it
+                    self.chats.remove(c); self.gone["chat"].append(c)
             return p[-6:]
         if kind in ("pause", "pause_now", "resume") and s:
             self.call("POST", f"/api/nodes/{s['id']}/pause", {"mode": {"pause": "drain", "pause_now": "now", "resume": "resume"}[kind]})
@@ -369,13 +397,13 @@ class Cluster:
             s = next((x for x in self.slots if not x["id"]), None)
             if s: self.join(s); return f"node{s['n']}"
         if kind in ("ctl_restart", "ctl_kill"):
-            self.down.set()
+            self.down.set(); t0 = time.time()
             try:
                 self.end(self.ctl, signal.SIGTERM if kind == "ctl_restart" else signal.SIGKILL, wait=30)
                 self.start_ctl()
                 self.until("the controller to come back", lambda: self.quiet_get("/api/state"), 60)
             finally:
-                self.down.clear()
+                self.down.clear(); self.restarts.append((t0, time.time()))
             return ""
         if kind == "rest":
             self.rest(); return ""
@@ -385,13 +413,16 @@ class Cluster:
         """One request over the outside API: it must end with an answer or an error that says why."""
         body = {"messages": [{"role": "user", "content": f"```html\n{mark}\n```"}]}
         if model: body["model"] = model
+        t0 = time.time()
         try:
             c = http.client.HTTPSConnection("127.0.0.1", self.port, context=CTX, timeout=420)
             c.request("POST", "/v1/chat/completions", json.dumps(body), {"Content-Type": "application/json", "Cookie": self.cookie})
             r = c.getresponse(); text = r.read().decode("utf-8", "replace"); c.close()
         except (OSError, http.client.HTTPException) as e:
             if isinstance(e, TimeoutError): self.bad.append(("answer", f"API request {mark} had no reply in 7 minutes"))
-            return   # cut by a controller restart
+            elif not self.down.is_set() and not any(a <= time.time() + 1 and b >= t0 - 1 for a, b in self.restarts):
+                self.bad.append(("answer", f"API request {mark} was cut off with no controller restart: {e!r}"))
+            return
         try: d = json.loads(text)
         except ValueError: d = None
         if r.status == 200:
@@ -413,8 +444,15 @@ class Cluster:
 
     def rest(self):
         t0 = time.time()
+        if self.ctl.poll() is not None:
+            self.bad.append(("crash", f"the controller ended by itself with code {self.ctl.returncode}")); self.crashes()
+            raise Broke("the controller is not running")
         for s in self.slots:                       # everything a person would put right first
-            if s["id"] and s["proc"].poll() is not None: self.start_node(s)
+            if s["id"] and s["proc"].poll() is not None:
+                # 0: it restarted itself as asked and the drill is its service manager. Anything else is a finding.
+                if s["proc"].returncode not in (0, 75) and not getattr(s["proc"], "ended", False):
+                    self.bad.append(("crash", f"node{s['n']} ended by itself with code {s['proc'].returncode}"))
+                self.start_node(s)
         for s in self.slots:
             if not s["id"]: self.join(s)
         left = self.settle("nodes", lambda: [f"node{s['n']} is not connected" for s in self.slots if not (self.nodes().get(s["id"]) or {}).get("online")], 90)
@@ -429,9 +467,9 @@ class Cluster:
 
         def busy():
             out = []
-            for c in self.quiet_get("/api/chats") or []:
+            for c in self.look("/api/chats?project=all"):
                 if c.get("busy"): out.append(f"chat {c['id']} is {c['busy']}")
-            for t in self.quiet_get("/api/tasks") or []:
+            for t in self.look("/api/tasks"):
                 mine = next((x for x in self.tasks if x["id"] == t["id"]), None)
                 if t["status"] not in REST or (t["status"] in ("awaiting_approval", "awaiting_answers", "interrupted") and mine and not mine.get("hands_off")):
                     out.append(f"task {t['id']} is {t['status']}")
@@ -442,7 +480,7 @@ class Cluster:
         for x in self.settle("work", busy, self.a.wait): self.bad.append(("stuck", f"{x} after {self.a.wait} s of rest"))
 
         def leftovers():
-            d, out = self.debug(), []
+            d, out = self.look("/api/debug/drill"), []
             if d.get("line"): out.append(f"{len(d['line'])} calls in line: {d['line'][:3]}")
             for k in ("pipelines", "api_loads", "waiters"):
                 if d.get(k): out.append(f"{k}: {d[k]}")
@@ -453,7 +491,7 @@ class Cluster:
                 if n["reserved"]: out.append(f"{who} has {n['reserved']} slots held")
                 for k in ("placing", "peer_copies", "loan_back"):
                     if n.get(k): out.append(f"{who} {k}: {n[k]}")
-                if n.get("op_state") in ("preparing", "downloading", "loading", "verifying", "installing", "queued", "starting"):
+                if n.get("op_state") in ("preparing", "downloading", "loading", "verifying", "installing", "queued", "starting", "removing"):
                     out.append(f"{who} {n['op']} of {n['op_target']} is {n['op_state']}")
                 if n["busy"] or n.get("jobs"): out.append(f"{who} reports work: busy {n['busy']}, jobs {n.get('jobs')}")
             return out
@@ -486,13 +524,13 @@ class Cluster:
                 # A load the node refused or could not do is in its History, with the reason: the person was told.
                 ev = self.quiet_get(f"/api/nodes/{s['id']}/events")
                 ev = ev if isinstance(ev, list) else (ev or {}).get("events") or []
-                told = [e for e in ev if e.get("kind") == "load_failed" and e.get("t", "") >= s["at"] and s["intent"] in json.dumps(e) and (e.get("error") or e.get("text"))]
+                told = [e for e in ev if e.get("kind") == "load_failed" and when(e.get("t")) >= s["at"] and s["intent"] in json.dumps(e) and (e.get("error") or e.get("text"))]
                 if told:
                     s["intent"] = None; continue
                 self.bad.append(("own-model", f"node{s['n']}: a person loaded {s['intent']}, it now runs {n.get('loaded') or 'no model'}"))
 
         for kind, path in (("chat", "/api/chats"), ("task", "/api/tasks"), ("project", "/api/projects")):
-            ids = {x["id"] for x in self.quiet_get(path) or []}
+            ids = {x["id"] for x in self.look(path + ("?project=all" if kind == "chat" else ""))}
             for i in self.gone[kind]:
                 if i in ids: self.bad.append(("deleted", f"deleted {kind} {i} is in the list again"))
                 if self.raw("GET", f"{path}/{i}" + ("/overview" if kind == "project" else ""))[0] != 404:
@@ -561,7 +599,11 @@ def play(a, steps, log):
             cl.rest()
     except Broke as e:
         cl.bad.append(("drill", str(e)))
+    except Exception as e:   # the drill's own slip, or a controller that stopped answering in the middle of a check
+        cl.bad.append(("drill", f"{e!r}"))
     finally:
+        try: cl.crashes()
+        except Exception: pass
         cl.close()
         if cl.bad and not a.keep_quiet:
             keep = os.path.join(os.path.dirname(cl.dir), f"logs-{os.path.basename(cl.dir)}-{int(time.time())}")
@@ -606,7 +648,7 @@ def main():
     ap.add_argument("--dir", default=os.path.join(HERE, "drill-run", "rig"))
     ap.add_argument("--wait", type=int, default=240, help="seconds work may take to end at a rest")
     ap.add_argument("--bin", help="an Outpost program built with -tags e2e (default: built into --dir)")
-    ap.add_argument("--race", action="store_true", help="build with the race detector"); ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--race", action="store_true", help="build with the race detector")
     ap.add_argument("--go-on", action="store_true", help="with --runs: play every seed, whatever breaks")
     ap.add_argument("--first", action="store_true", help="stop a play at the first broken rule")
     ap.add_argument("--replay"); ap.add_argument("--shrink"); ap.add_argument("--rule", help="with --shrink: the rule to keep broken")
@@ -614,6 +656,8 @@ def main():
     ap.add_argument("--only", help="comma-separated kinds of action to keep"); ap.add_argument("--without", help="kinds to leave out")
     a = ap.parse_args()
     a.keep_quiet = False
+    if a.race and a.bin: raise SystemExit("--race builds its own program: leave out --bin")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # so that a stopped drill still ends what it started
     out = os.path.dirname(os.path.abspath(a.dir)); os.makedirs(out, exist_ok=True)
     log = lambda s: print(s, flush=True)
     if a.only or a.without:
@@ -632,7 +676,7 @@ def main():
             log(f"{broke} of {a.times} plays broke a rule")
             sys.exit(1 if broke else 0)
         rule = a.rule or rec["rules"][0]
-        a.keep_quiet, a.rebuild = True, False
+        a.keep_quiet = True
         log(f"cutting down {len(steps)} steps that break '{rule}'")
         steps = shrink(a, steps, rule, log)
         path = os.path.splitext(a.shrink)[0] + "-short.json"
@@ -648,7 +692,6 @@ def main():
         log(f"seed {seed}: {a.steps} actions on {a.nodes} nodes")
         t = time.time()
         bad = play(a, steps, log)
-        a.rebuild = False
         if bad:
             path = os.path.join(out, f"fail-{seed}.json")
             json.dump({"seed": seed, "rules": rules(bad), "broken": [list(b) for b in bad], "steps": steps}, open(path, "w"), indent=1)

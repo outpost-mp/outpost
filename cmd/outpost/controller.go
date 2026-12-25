@@ -116,10 +116,19 @@ func (nc *nodeConn) send(typ string, body any) error {
 	if err := nc.writeHeld(b); err != nil {
 		// A node that is just leaving (a restart, a cut link) still has its connection on record for a moment. The
 		// bare reason ("failed to write msg: use of closed network connection") told a person nothing to do.
-		return fmt.Errorf("the node's connection was lost as this was sent: wait until it is connected again, then try again (%w)", err)
+		return &sendLost{err}
 	}
 	return nil
 }
+
+// sendLost is a message that could not be written to a node. Its words are for people; the cause is kept for
+// errors.Is and As, and left out of the words so that nothing built on them repeats or cuts it.
+type sendLost struct{ cause error }
+
+func (e *sendLost) Error() string {
+	return "the node's connection was lost as this was sent: wait until it is connected again, then try again"
+}
+func (e *sendLost) Unwrap() error { return e.cause }
 
 // writeHeld writes one message. The caller holds nc.mu.
 func (nc *nodeConn) writeHeld(b []byte) error {

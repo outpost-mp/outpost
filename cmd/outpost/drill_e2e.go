@@ -74,7 +74,11 @@ func (c *Controller) handleDrillState(w http.ResponseWriter, r *http.Request) {
 			d.Placing = lv.placing.model
 		}
 		if n.LoadPrefs != nil {
-			d.Prefs, d.Loan = n.LoadPrefs.Name, n.LoadPrefs.Loan
+			d.Prefs = n.LoadPrefs.Name
+			if ln := n.LoadPrefs.Loan; ln != nil { // a copy: the note is changed in place under c.mu
+				cp := *ln
+				d.Loan = &cp
+			}
 		}
 		if hb := lv.hb; hb != nil {
 			d.Loaded, d.Ready, d.Busy, d.Jobs, d.Paused = hb.LoadedModel, hb.InferenceRdy, hb.InferenceBusy, hb.RunningJobs, hb.Paused

@@ -25,6 +25,9 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			node, err := c.plannerNode(t, planner)
+			if err == errPlannerMoved {
+				continue // another call of this task chose the new planner meanwhile: use that one
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -421,15 +424,23 @@ func (c *Controller) loadedModelBytesLocked(id string) int64 {
 	return 0
 }
 
+// errPlannerMoved: the task's planner changed while plannerNode looked for a new one.
+var errPlannerMoved = errors.New("the task's planner changed meanwhile")
+
+// nodeKnown reports whether the node is still part of the cluster (connected or not).
+func (c *Controller) nodeKnown(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.nodes[id]
+	return ok
+}
+
 // plannerNode is the node that plans for the task. A task keeps its planner, and that node can be removed from the
 // cluster while the task rests: a follow-up message then waited ten minutes for a node that could not come back and
 // failed with "node is offline". Now the node Auto would pick takes over, and with none ready the task says so at once.
 func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 	id := strings.TrimPrefix(planner, "node:")
-	c.mu.Lock()
-	_, known := c.nodes[id]
-	c.mu.Unlock()
-	if known {
+	if c.nodeKnown(id) {
 		return id, nil
 	}
 	next, err := c.autoPlanner()
@@ -437,10 +448,12 @@ func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
 		return "", errors.New("the node that planned this task was removed from the cluster, and no other node has a model ready: load a model on a node, then send your message again")
 	}
 	t.mu.Lock()
-	if t.Planner == planner {
-		t.Planner = next
-		t.saveLocked()
+	if t.Planner != planner {
+		t.mu.Unlock()
+		return "", errPlannerMoved
 	}
+	t.Planner = next
+	t.saveLocked()
 	t.mu.Unlock()
 	next = strings.TrimPrefix(next, "node:")
 	t.logf("info", "The node that planned this task was removed from the cluster, so %s plans from now on.", c.nodeLabel(next))
