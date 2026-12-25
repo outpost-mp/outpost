@@ -211,6 +211,9 @@ func (c *Controller) handleTaskModelPlan(w http.ResponseWriter, r *http.Request)
 func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	// A put-back that began just before this run was started is waited for: the node's model is on its way out,
 	// and what the run finds after it decides whether it picks again.
+	if busy, _ := c.loansBusy(t.ID); busy {
+		t.logf("info", "Waiting: a node's previous model is being put back; this run picks its models after that.")
+	}
 	for busy, _ := c.loansBusy(t.ID); busy && ctx.Err() == nil; busy, _ = c.loansBusy(t.ID) {
 		select {
 		case <-ctx.Done():
@@ -256,7 +259,6 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 				}
 				t.logf("warn", "Could not load %s on %s (%v); it keeps its current model.", s.Model, c.nodeLabel(s.Node), err)
 				c.setSwapState(t, i, "failed", err.Error())
-				c.loanLoadFailed(s.Node, t.ID, s.Model)
 				return
 			}
 			c.setSwapState(t, i, "loaded", "")

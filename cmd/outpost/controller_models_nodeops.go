@@ -499,6 +499,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	}
 	ml = c.loadForNode(id, ml)
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
@@ -536,6 +537,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 		return false
 	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
 	if err := nc.send("model.load", ml); err == nil {
 		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
 			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)

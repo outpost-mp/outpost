@@ -21,6 +21,7 @@ type loanRig struct {
 	mu    sync.Mutex
 	loads []string // "node model ctx" of every load that ran
 	fail  error    // what the next loads return
+	early bool     // with fail: the load fails before anything is sent to the node (a download, a copy)
 	in    func(id string, ml ModelLoad)
 }
 
@@ -42,9 +43,12 @@ func newLoanRig(t *testing.T, nodes map[string]string) *loanRig {
 	}
 	c.pipelineStub = func(ctx context.Context, id string, ml ModelLoad) error {
 		r.mu.Lock()
-		err, in := r.fail, r.in
+		err, in, early := r.fail, r.in, r.early
 		r.loads = append(r.loads, id+" "+ml.Name+" "+itoa(ml.Ctx))
 		r.mu.Unlock()
+		if err == nil || !early {
+			c.loanSent(id) // as loadPipeline does right before it sends model.load
+		}
 		if in != nil {
 			in(id, ml)
 		}
@@ -52,9 +56,7 @@ func newLoanRig(t *testing.T, nodes map[string]string) *loanRig {
 			return err
 		}
 		c.mu.Lock()
-		hb := *c.peekLiveLocked(id).hb
-		hb.LoadedModel = ml.Name
-		c.liveLocked(id).hb = &hb
+		c.liveLocked(id).hb = &Heartbeat{InferenceRdy: true, LoadedModel: ml.Name, recv: time.Now()}
 		c.mu.Unlock()
 		return nil
 	}
@@ -119,7 +121,7 @@ func (r *loanRig) pass(t *testing.T, now time.Time) {
 		r.c.mu.Lock()
 		defer r.c.mu.Unlock()
 		for _, lv := range r.c.lives {
-			if lv.loanBusy {
+			if lv.loanBack != nil {
 				return false
 			}
 		}
@@ -152,6 +154,9 @@ func TestATaskModelGoesBackWhenTheTaskEnded(t *testing.T) {
 	ln := r.loan("n1")
 	if ln == nil || ln.Task != "t1" || ln.Model != "task-model" || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 || ln.Prev.Loan != nil {
 		t.Fatalf("the note on the node: %+v", ln)
+	}
+	if !ln.Sent {
+		t.Fatal("the note does not say that the load went to the node")
 	}
 	r.pass(t, time.Now())
 	if got := r.ran(); len(got) != 1 || r.loan("n1") == nil {
@@ -394,7 +399,7 @@ func TestLoansAfterARestart(t *testing.T) {
 		r := newLoanRig(t, map[string]string{"n1": "task-model", "n2": "own"})
 		tk := r.task(t, "t1", "interrupted", ModelSwap{Node: "n1", Model: "task-model", State: "loading"}, ModelSwap{Node: "n2", Model: "task-model", State: "loading"})
 		for _, id := range []string{"n1", "n2"} {
-			r.c.nodes[id].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: old}}
+			r.c.nodes[id].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: old, Sent: true}}
 		}
 		start := started(r)
 		if swapStates(tk) != "loaded failed" {
@@ -429,14 +434,14 @@ func TestTwoTasksOnOneNode(t *testing.T) {
 	setStatus(a, "done")
 	r.c.settleSwaps(a)
 	r.pass(t, time.Now())
-	if len(r.ran()) != 2 || swapStates(a) != "kept" {
+	if len(r.ran()) != 2 || swapStates(a) != "loaded" {
 		t.Fatalf("the first task ending touched the node the second one uses: %v, %q", r.ran(), swapStates(a))
 	}
 	setStatus(b, "failed")
 	r.c.settleSwaps(b)
 	r.pass(t, time.Now())
-	if got := r.ran(); len(got) != 3 || got[2] != "n1 own 8192" || swapStates(b) != "restored" {
-		t.Errorf("loads %v, card %q", got, swapStates(b))
+	if got := r.ran(); len(got) != 3 || got[2] != "n1 own 8192" || swapStates(b) != "restored" || swapStates(a) != "restored" || !a.SwapsOver {
+		t.Errorf("loads %v, cards %q and %q", got, swapStates(a), swapStates(b))
 	}
 }
 
@@ -469,10 +474,28 @@ func TestANodeThatHadNoModelIsUnloaded(t *testing.T) {
 	r.c.mu.Lock()
 	r.c.liveLocked("n1").conn.since = time.Now().Add(-time.Hour)
 	r.c.mu.Unlock()
+	// The message leaves, but the node never says that it ran: the loan stays, and the unload is sent again.
+	defer func(d time.Duration) { loanUnload = d }(loanUnload)
+	loanUnload = 300 * time.Millisecond
 	r.pass(t, time.Now())
 	waitUntil(t, "the unload to arrive", func() bool { return slices.Contains(sent(), "model.unload") })
+	if r.loan("n1") == nil || swapStates(tk) != "loaded" {
+		t.Fatalf("the loan ended on a message that may have been lost: %q", swapStates(tk))
+	}
+	loanUnload = 20 * time.Second
+	go func() {
+		for len(sent()) < 2 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(50 * time.Millisecond)
+		r.c.setNodeOp("n1", OpStatus{Op: "model.unload", State: "done"}) // the node's answer
+	}()
+	r.pass(t, time.Now())
 	if r.prefs("n1") != "" || swapStates(tk) != "restored" || !tk.SwapsOver {
 		t.Errorf("settings %q, card %q", r.prefs("n1"), swapStates(tk))
+	}
+	if hb := r.c.hbOf("n1"); hb == nil || hb.LoadedModel != "" {
+		t.Error("the node's last report still names the model it was just told to unload")
 	}
 }
 
@@ -537,10 +560,13 @@ func TestLoanVerdicts(t *testing.T) {
 		{"the task still needs it", nil, false, false, loanWait, ""},
 		{"the task asked to keep it", nil, true, true, loanEnd, ""},
 		{"nothing loaded any more", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "" }, true, false, loanGo, ""},
-		{"still its own model, the task's load may be on its way", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own" }, true, false, loanGo, ""},
-		{"still its own model, the task's load failed", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own"; ln.Failed = true }, true, false, loanIsBack, ""},
-		{"its own model again after a put-back that was cut off", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own"; ln.Back = true }, true, false, loanIsBack, ""},
-		{"an earlier task's model, the later load never arrived", func(c *Controller, ln *TaskLoan) { ln.Model, ln.Was = "bigger", []string{"task-model"} }, true, false, loanGo, ""},
+		{"still its own model, the task's load was sent and may be on its way", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own"; ln.Sent = true }, true, false, loanGo, ""},
+		{"still its own model, nothing was ever sent", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.LoadedModel = "own" }, true, false, loanIsBack, ""},
+		{"its own model after a put-back that may not have arrived", func(c *Controller, ln *TaskLoan) {
+			c.liveLocked("n").hb.LoadedModel = "own"
+			ln.Sent, ln.Back, ln.Tries, ln.Tried = true, true, 1, now.Add(-time.Hour)
+		}, true, false, loanGo, ""},
+		{"an earlier task's model, the later load never arrived", func(c *Controller, ln *TaskLoan) { ln.Model, ln.Was = "bigger", []LoanWas{{"t0", "task-model"}} }, true, false, loanGo, ""},
 		{"a chat answered with it a minute ago", func(c *Controller, ln *TaskLoan) { c.chatSw.touch("n", "task-model") }, true, false, loanWait, ""},
 		{"a week has passed, but the controller was off for it", func(c *Controller, ln *TaskLoan) {
 			ln.Due = now.Add(-loanExpiry - time.Hour)
@@ -628,25 +654,55 @@ func TestStoppingAnInterruptedTaskPutsItsModelsBack(t *testing.T) {
 	}
 }
 
-// A task's load that failed, as the controller knows: the node never left its model, and only its settings go back.
-func TestAFailedTaskLoadNeedsNoPutBack(t *testing.T) {
-	r := newLoanRig(t, map[string]string{"n1": "own"})
+// A task's load that failed before anything went to the node (a download): the node never left its model, nothing
+// can still arrive there, and only its settings go back. A load that was sent and then failed, or was stopped,
+// proves nothing while the node reports its own model, which it does for minutes while it checks the file: its own
+// model is loaded again, which replaces a load that waits, and only then is the loan over.
+func TestAFailedTaskLoad(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"})
 	tk := r.task(t, "t1", "running")
-	tk.Plan = &Plan{Subtasks: []PlanSubtask{{ID: "s1"}}}
-	r.fail = errors.New("no room")
-	r.c.mu.Lock()
-	r.c.nodes["n1"].LoadPrefs.Loan = nil
-	r.c.mu.Unlock()
-	// The load as prepareTaskModels runs it, failing.
+	r.fail, r.early = errors.New("the download failed"), true
 	if err := r.c.loadForTask(shortCtx(t), "n1", "task-model", "t1"); err == nil {
 		t.Fatal("the load worked")
 	}
-	r.c.loanLoadFailed("n1", "t1", "task-model")
+	r.early = false
+	if err := r.c.loadForTask(shortCtx(t), "n2", "task-model", "t1"); err == nil {
+		t.Fatal("the load worked")
+	}
 	r.fail = nil
+	if r.loan("n1").Sent || !r.loan("n2").Sent {
+		t.Fatalf("sent: n1 %v, n2 %v", r.loan("n1").Sent, r.loan("n2").Sent)
+	}
 	setStatus(tk, "done")
 	r.pass(t, time.Now())
-	if len(r.ran()) != 1 || r.loan("n1") != nil || r.prefs("n1") != "own 8192" {
-		t.Errorf("loads %v, loan %+v, settings %q", r.ran(), r.loan("n1"), r.prefs("n1"))
+	if got := r.ran(); len(got) != 3 || got[2] != "n2 own 8192" {
+		t.Errorf("loads %v", got)
+	}
+	for _, id := range []string{"n1", "n2"} {
+		if r.loan(id) != nil || r.prefs(id) != "own 8192" {
+			t.Errorf("%s: loan %+v, settings %q", id, r.loan(id), r.prefs(id))
+		}
+	}
+}
+
+// A put-back whose load failed proves nothing either: the loan stays although the node reports its own model.
+func TestAFailedPutBackDoesNotEndTheLoanOnTheNodesOldReport(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "t1", "done")
+	r.c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: time.Now().Add(-time.Hour), Sent: true}}
+	r.fail, r.early = errors.New("the connection dropped"), true // Stop while the node checks the file, then the put-back fails
+	r.pass(t, time.Now())
+	if ln := r.loan("n1"); ln == nil || !ln.Back {
+		t.Fatalf("the loan: %+v", ln)
+	}
+	r.pass(t, time.Now().Add(time.Second))
+	if r.loan("n1") == nil {
+		t.Fatal("the loan was dropped on the node's old report: the task's model would arrive and stay")
+	}
+	r.fail = nil
+	r.pass(t, time.Now().Add(loanRetry+time.Minute))
+	if r.loan("n1") != nil || r.prefs("n1") != "own 8192" || len(r.ran()) != 2 {
+		t.Errorf("loan %+v, settings %q, loads %v", r.loan("n1"), r.prefs("n1"), r.ran())
 	}
 }
 
@@ -657,17 +713,21 @@ func TestASecondLoadThatFailsKeepsTheFirstModelOnLoan(t *testing.T) {
 	a := r.task(t, "a", "running")
 	b := r.task(t, "b", "running")
 	r.borrow(t, "n1", "task-model", "a")
-	r.fail = errors.New("the download failed")
+	r.fail, r.early = errors.New("the download failed"), true
 	if err := r.c.loadForTask(shortCtx(t), "n1", "bigger", "b"); err == nil {
 		t.Fatal("the load worked")
 	}
-	r.c.loanLoadFailed("n1", "b", "bigger")
 	r.fail = nil
-	if ln := r.loan("n1"); ln == nil || !ln.runs("task-model") || !ln.runs("bigger") || ln.Prev.Name != "own" {
+	if ln := r.loan("n1"); ln == nil || !ln.runs("task-model") || !ln.runs("bigger") || !ln.names("a") || ln.Prev.Name != "own" {
 		t.Fatalf("the note: %+v", ln)
 	}
-	setStatus(a, "done")
+	// The second task ends while the first, whose model the node really runs, goes on: nothing is put back.
 	setStatus(b, "done")
+	r.pass(t, time.Now())
+	if len(r.ran()) != 2 || r.loan("n1") == nil {
+		t.Fatalf("the model of a task that goes on was replaced: %v", r.ran())
+	}
+	setStatus(a, "done")
 	r.pass(t, time.Now())
 	if got := r.ran(); len(got) != 3 || got[2] != "n1 own 8192" || r.loan("n1") != nil {
 		t.Errorf("loads %v, loan %+v", got, r.loan("n1"))
@@ -675,16 +735,27 @@ func TestASecondLoadThatFailsKeepsTheFirstModelOnLoan(t *testing.T) {
 }
 
 // A node that has just started reports no model while it loads its own again. A task's load there must note that
-// model as what goes back, not "none": the person's model would be unloaded when the task ends.
-func TestANodeThatHasNotReportedKeepsItsOwnModelAsBefore(t *testing.T) {
-	r := newLoanRig(t, map[string]string{"n1": "own"})
+// model as what goes back, not "none": the person's model would be unloaded when the task ends. A node that has
+// been up for a while and runs nothing had none, whatever its settings still say after a load that failed.
+func TestWhatGoesBackOnANodeThatReportsNoModel(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own", "n3": "own"})
 	r.task(t, "t1", "running")
 	r.c.mu.Lock()
+	r.c.liveLocked("n1").conn = &nodeConn{since: time.Now().Add(-10 * time.Second)}
 	r.c.liveLocked("n1").hb = &Heartbeat{recv: time.Now()}
+	r.c.liveLocked("n2").hb = nil
+	r.c.liveLocked("n3").hb = &Heartbeat{recv: time.Now()} // connected an hour ago
 	r.c.mu.Unlock()
-	r.borrow(t, "n1", "task-model", "t1")
-	if ln := r.loan("n1"); ln == nil || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 {
-		t.Fatalf("what goes back: %+v", ln)
+	for _, id := range []string{"n1", "n2", "n3"} {
+		r.borrow(t, id, "task-model", "t1")
+	}
+	for _, id := range []string{"n1", "n2"} {
+		if ln := r.loan(id); ln == nil || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 {
+			t.Errorf("%s: what goes back: %+v", id, ln)
+		}
+	}
+	if ln := r.loan("n3"); ln == nil || ln.Prev != nil {
+		t.Errorf("n3 ran nothing, but would get a model that never loaded: %+v", ln.Prev)
 	}
 }
 
@@ -747,15 +818,74 @@ func TestAChatThatJustUsedTheModelKeepsIt(t *testing.T) {
 	}
 }
 
-// Asked for by name in a chat and told "already loaded": the model is that person's now.
+// Asked for by name in a chat and told "already loaded": the model is that person's now. Not while the task's load
+// is still on its way and the node reports its previous model: the loan must stay, or the task's model arrives and
+// nothing ever puts the node's own back.
 func TestAskingForTheLoadedModelByNameEndsTheLoan(t *testing.T) {
-	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own", "n3": "own"})
 	tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
 	r.borrow(t, "n1", "task-model", "t1")
 	r.c.endLoan("n1")
+	if r.loan("n1") != nil || swapStates(tk) != "kept" || tk.SwapsOver {
+		t.Fatalf("loan %+v, card %q, picks again %v", r.loan("n1"), swapStates(tk), tk.SwapsOver)
+	}
+	// n2: the task's load is under way, the node still reports "own", and somebody asks for "own".
+	r.c.nodes["n2"].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: time.Now(), Sent: true}}
+	r.c.endLoan("n2")
+	r.c.mu.Lock()
+	r.c.liveLocked("n2").hb = &Heartbeat{LoadedModel: "task-model", recv: time.Now()}
+	r.c.pipelines["n2"] = newPipeline(func() {})
+	r.c.mu.Unlock()
+	r.c.endLoan("n2") // nor while a load is being set up there
+	if r.loan("n2") == nil {
+		t.Fatal("the loan was ended while the task's load was on its way")
+	}
+	r.c.mu.Lock()
+	delete(r.c.pipelines, "n2")
+	r.c.mu.Unlock()
+	// n3: a put-back failed and the task's model is still there; asked for by name it stays, with settings of its own.
+	r.c.nodes["n3"].LoadPrefs = &ModelLoad{Name: "own", Ctx: 8192, Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: time.Now(), Sent: true, Back: true, Tries: 1}}
+	r.c.mu.Lock()
+	r.c.liveLocked("n3").hb = &Heartbeat{LoadedModel: "task-model", recv: time.Now()}
+	r.c.mu.Unlock()
+	r.c.endLoan("n3")
+	if r.loan("n3") != nil || r.prefs("n3") != "task-model 2048" {
+		t.Errorf("n3: loan %+v, settings %q", r.loan("n3"), r.prefs("n3"))
+	}
 	setStatus(tk, "done")
-	r.pass(t, time.Now())
-	if len(r.ran()) != 1 || r.prefs("n1") != "task-model 2048" || swapStates(tk) != "kept" {
-		t.Errorf("loads %v, settings %q, card %q", r.ran(), r.prefs("n1"), swapStates(tk))
+	before := len(r.ran())
+	r.pass(t, time.Now().Add(time.Hour))
+	if got := r.ran(); len(got) != before+1 || got[before] != "n2 own 8192" {
+		t.Errorf("loads after the task ended: %v", got[before:])
+	}
+}
+
+// The calls that tie the loans into the rest are in place. Each was taken out once without a test noticing.
+func TestLoansAreWiredIn(t *testing.T) {
+	for file, wants := range map[string][]string{
+		"cluster_tools.go":             {"if cur := ct.loadedOn(id); cur == pk.name {\n\t\tct.c.endLoan(id)"},
+		"controller_models_nodeops.go": {"c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml); err != nil", "c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml); err == nil"},
+		"controller_vllm.go":           {"c.loanSent(id)\n\tif err := nc.send(\"model.load\", ml)"},
+		"model_use.go":                 {"loaded[ln.Prev.Name] = true", "keep[ln.Prev.Name] = true"},
+		"tasks_models.go":              {"if ml.Loan != nil {\n\t\tc.nodesSavedNow()", "c.loadForTask(wctx, s.Node, s.Model, t.ID)", "c.settleSwaps(t)"},
+		"tasks_http.go":                {"defer c.loanKick.fire()", "c.loanKick.fire()      // nodes that ran a model for it"},
+		"controller.go":                {"go c.loanLoop()"},
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range wants {
+			if !strings.Contains(string(b), w) {
+				t.Errorf("%s no longer has %q", file, w)
+			}
+		}
+	}
+	// Every model.load that goes to a node is announced on the loan first.
+	for _, file := range []string{"controller_models_nodeops.go", "controller_vllm.go"} {
+		b, _ := os.ReadFile(file)
+		if n, m := strings.Count(string(b), `nc.send("model.load"`), strings.Count(string(b), "c.loanSent(id)\n\tif err := nc.send(\"model.load\""); n != m {
+			t.Errorf("%s sends model.load %d times, %d of them after loanSent", file, n, m)
+		}
 	}
 }

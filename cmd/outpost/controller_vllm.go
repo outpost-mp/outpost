@@ -105,6 +105,7 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, m *ModelRe
 		return err
 	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}

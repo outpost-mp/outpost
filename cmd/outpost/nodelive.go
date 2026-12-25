@@ -33,7 +33,7 @@ type nodeLive struct {
 	peerCopies []string   // while it copies a model from other nodes: those nodes (sleep.go)
 	placing    *placing   // an automatic load under way on it (chat_switch.go)
 	lastCall   time.Time  // when a call last took a slot on it, or was seen holding one by the loan check (task_loans.go)
-	loanBusy   bool       // its previous model is being put back after a task right now (task_loans.go)
+	loanBack   []string   // while its previous model is being put back after a task: the tasks it was on loan to (task_loans.go)
 
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come
