@@ -563,7 +563,7 @@ step says, plus `sw_vers` and `uname -m`. Logs are in `/Library/Application Supp
    signs in.) *Send back:* the time it came back, or `node-console.log` if it did not.
 9. **Uninstall and one-paste re-install (RC, only with Mark's OK: the lab node goes offline).**
    Run uninstall with the running agent copy (from step 1), not the older `/usr/local/bin/outpost`:
-   `sudo "/Library/Application Support/outpost/node/agent/outpost-<version>" uninstall node` prints that the service was removed and the data kept; the plist is gone,
+   `sudo /usr/local/bin/outpost uninstall node` prints that the service was removed and the data kept; the plist is gone,
    `pgrep -x outpost` shows nothing, `/Library/Application Support/outpost/node` and `/usr/local/bin/outpost` remain.
    Then paste the one-paste command from step 6 (asks for the password once): "Downloading Outpost for darwin-arm64",
    the service is back, and the **same** node returns online with its models. `curl` sets no quarantine flag, so no
