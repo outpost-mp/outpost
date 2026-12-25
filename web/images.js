@@ -1,6 +1,6 @@
 // New image page and the Images card in Settings. Loaded after app.js (uses its helpers).
 // No inline styles anywhere (the CSP forbids them): sizes and progress use the w0..w100 classes.
-let imgQuery = '', imgModels = null, imgGens = [], imgTimer = null, imgBusyNow = false, imgSet = null, imgKind = 'image';
+let imgQuery = '', imgModels = null, imgGens = [], imgTimer = null, imgBusyNow = false, imgSet = null, imgKind = 'image', imgSeq = 0;
 const imgSizes = { image: [['512x512', '512 × 512'], ['768x768', '768 × 768'], ['1024x1024', '1024 × 1024'], ['1024x768', '1024 × 768 wide'], ['768x1024', '768 × 1024 tall']],
   video: [['832x480', '832 × 480 wide'], ['480x832', '480 × 832 tall'], ['640x360', '640 × 360 small']] };
 const imgCounts = { image: [[1, '1 image'], [2, '2 images'], [4, '4 images'], [8, '8 images']], video: [[1, '1 clip'], [2, '2 clips']] };
@@ -17,11 +17,13 @@ function imgRoute(p) {
 async function imgPoll() {
   clearTimeout(imgTimer);
   if (page !== 'image') return;
+  const seq = ++imgSeq;
   try {
     const [m, g] = await Promise.all([api('/api/images/models'), api('/api/images?limit=60' + (imgQuery ? '&q=' + encodeURIComponent(imgQuery) : ''))]);
+    if (seq !== imgSeq) return; // asked again meanwhile, perhaps for another search
     imgModels = m.models; imgGens = g.generations || [];
     imgRender();
-  } catch (e) { /* the login screen or a hiccup: try again below */ }
+  } catch (e) { if (seq !== imgSeq) return; /* the login screen or a hiccup: try again below */ }
   const live = imgGens.some((x) => x.status === 'queued' || x.status === 'running') || (state && Object.values(state.ops || {}).some((o) => o.target && String(o.target).startsWith('img-') && !['done', 'ready', 'failed'].includes(o.state)));
   imgTimer = pollLater(imgPoll, live ? 1500 : 6000);
 }
@@ -79,7 +81,10 @@ function imgRender() {
 
   // Finished generations: newest three big, the rest as a compact grid.
   const fin = imgGens.filter((g) => !(g.status === 'queued' || g.status === 'running'));
-  setHTML('img-results', fin.length ? `<div class="section-head"><h2>Results</h2></div>` + fin.slice(0, 3).map(imgCard).join('') : '');
+  // In pieces, and with the age filled in afterwards: a card drawn again would stop the video playing in it.
+  const res = fin.length ? ['<div class="section-head"><h2>Results</h2></div>', ...fin.slice(0, 3).map(imgCard)] : [];
+  setHTML('img-results', res.join(''), res);
+  document.querySelectorAll('#img-results [data-ago]').forEach((e) => { const t = ago(e.dataset.ago); if (e.textContent !== t) e.textContent = t; });
   setHTML('img-earlier', fin.length > 3 ? `<div class="section-head"><h2>Earlier images</h2></div><div class="gen-grid small">` + fin.slice(3).map((g) =>
     (g.items || []).filter((i) => i.status === 'done').map((i) => imgIsVideo(g)
       ? `<a class="gen-shot" href="/api/images/${esc(g.id)}/files/${i.index}" target="_blank" rel="noopener" title="${esc(g.prompt)}"><video src="/api/images/${esc(g.id)}/files/${i.index}#t=0.1" muted preload="metadata"></video></a>`
@@ -101,7 +106,7 @@ function imgCard(g) {
   }).join('');
   const failed = its.some((i) => i.status === 'failed' || i.status === 'cancelled');
   return `<div class="card gen-card"><div class="rowline"><b class="gen-prompt" dir="auto">${esc(g.prompt)}</b></div>
-    <div class="sub">${esc(g.label)} · ${g.width}×${g.height}${imgIsVideo(g) ? ' · ' + g.frames + ' frames at ' + g.fps + ' fps' : ''} · ${g.steps} steps · ${ago(g.created)}${g.source && g.source !== 'web' ? ' · ' + esc(g.source) : ''}</div>
+    <div class="sub">${esc(g.label)} · ${g.width}×${g.height}${imgIsVideo(g) ? ' · ' + g.frames + ' frames at ' + g.fps + ' fps' : ''} · ${g.steps} steps · <span data-ago="${esc(g.created)}"></span>${g.source && g.source !== 'web' ? ' · ' + esc(g.source) : ''}</div>
     <div class="gen-grid${imgIsVideo(g) ? ' clips' : ''}">${shots}</div>
     <div class="card-actions">
       <button type="button" class="small" data-act="again" data-id="${esc(g.id)}" title="Same settings, new random seeds">Variations</button>
@@ -119,7 +124,7 @@ function imgModelsCard() {
   setHTML('img-models', (imgModels || []).map((m) => {
     const online = m.nodes.filter((n) => n.online);
     const have = online.filter((n) => n.has_model);
-    const best = m.nodes.filter((n) => n.can_run)[0] || m.nodes.filter((n) => n.fit && n.fit !== 'no')[0];
+    const best = online.find((n) => n.can_run) || online.find((n) => n.fit && n.fit !== 'no');
     const fitTxt = best ? `fits ${esc(best.name)}${best.offload ? ' (with CPU offload, slower)' : ''}` : 'fits no online node';
     const targets = online.filter((n) => !n.has_model);
     const progress = online.map((n) => {
@@ -155,7 +160,12 @@ document.addEventListener('click', async (e) => {
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
         imgSetKind(g.kind === 'video' ? 'video' : 'image');
         if (imgModels.some((m) => m.id === g.model)) $('img-model').value = g.model;
-        $('img-size').value = g.width + 'x' + g.height; if (g.frames) $('img-len').value = String(g.frames); $('img-prompt').focus();
+        $('img-size').value = g.width + 'x' + g.height; if (g.frames) $('img-len').value = String(g.frames);
+        // A number that is only the model's own default stays out of the box, or it would follow to the next model chosen.
+        const m = imgSel() || {};
+        $('img-steps').value = g.steps && g.steps !== m.steps ? g.steps : ''; $('img-cfg').value = g.cfg && g.cfg !== m.cfg ? g.cfg : '';
+        if ([...$('img-count').options].some((o) => +o.value === g.count)) $('img-count').value = String(g.count);
+        $('img-prompt').focus();
       } break;
       case 'install': {
         const node = document.querySelector(`[data-nodesel="${id}"]`).value;
@@ -224,8 +234,9 @@ function imgSetKind(k) {
   $('img-model').value = '';
   imgRender();
 }
-$('img-k-image').onclick = () => imgSetKind('image');
-$('img-k-video').onclick = () => imgSetKind('video');
+// Pressing the one that is on already keeps the model, size and count chosen.
+$('img-k-image').onclick = () => { if (imgKind !== 'image') imgSetKind('image'); };
+$('img-k-video').onclick = () => { if (imgKind !== 'video') imgSetKind('video'); };
 imgSetKind('image');
 
 let imgSearchTimer = null;

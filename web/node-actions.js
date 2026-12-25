@@ -50,14 +50,14 @@ function renderNodeBulk(shown) {
 // Runs fn(node) for each node, NK_PARALLEL at a time, and reports who failed and why.
 async function nkRun(what, ns, fn, after) {
   nkBusy = true; nkResult = `${esc(what)}: working on ${ns.length}…`; renderNodes();
-  const fails = [];
+  const fails = [], was = [...nkPicked]; // nodes ticked while this runs are for the next action
   let next = 0;
   const worker = async () => { while (next < ns.length) { const n = ns[next++]; try { await fn(n); } catch (e) { fails.push(`${esc(nodeName(n))}: ${esc(e.message)}`); } } };
   await Promise.all(Array.from({ length: Math.min(NK_PARALLEL, ns.length) }, worker));
   nkBusy = false;
   const ok = ns.length - fails.length;
   nkResult = `${esc(what)}: ${ok} of ${ns.length} done${fails.length ? ` · <span class="bad">failed: ${fails.join(' · ')}</span>` : ''}${after ? ' · ' + after : ''}`;
-  if (!fails.length) nkPicked.clear();
+  if (!fails.length) was.forEach((id) => nkPicked.delete(id));
   renderNodes(); refresh();
 }
 
@@ -84,11 +84,12 @@ async function nkAction(kind, value) {
   if (kind === 'update') {
     if (!await askConfirm(`Update ${names}? One node per platform goes first and is checked, then the rest in small groups. A node that fails is rolled back and the rest are left as they are.`)) return;
     nkBusy = true; nkResult = 'Update: starting…'; renderNodes();
+    const was = [...nkPicked];
     try {
       const r = await post('/api/nodes/update', { ids: ns.map((n) => n.id) });
       const sk = (r.skipped || []).map((s) => { const n = nodeById(s.id); return `${esc(n ? nodeName(n) : s.id)} (${esc(s.reason)})`; });
       nkResult = `Update: started on ${esc(r.canary)} first${r.waiting ? `, ${r.waiting} more follow if it passes` : ''}${sk.length ? ` · skipped: ${sk.join(', ')}` : ''}`;
-      nkPicked.clear();
+      was.forEach((id) => nkPicked.delete(id));
     } catch (e) { nkResult = `<span class="bad">Update: ${esc(e.message)}</span>`; }
     nkBusy = false; renderNodes(); refresh();
   }
@@ -126,7 +127,7 @@ const nkEv = {}; // node id -> { at, list, err }
 const nkEvAll = {};
 const NK_EV_BAD = ['load_failed', 'update_failed', 'disconnected', 'wake_failed', 'crash', 'out_of_memory'];
 function nodeHistoryBox(n) {
-  if (me.role !== 'admin') return ''; // the controller tells it to admins only
+  if (me.role !== 'admin' || !me.name) return ''; // the controller tells it to admins only; without a name, who is signed in is not known yet
   const c = nkEv[n.id];
   if (!c || Date.now() - c.at > 15000) {
     if (!c || !c.busy) {

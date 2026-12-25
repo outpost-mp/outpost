@@ -867,9 +867,8 @@ function execCount() { return state.nodes.filter((n) => n.online && n.exec_enabl
 // What an update would touch right now: online nodes that are not already updating, the controller, and offline nodes
 // (which wait until they are back). The sidebar badge and the Updates button both use this.
 function updateCounts() {
-  const busy = (n) => n.update && UPD_BUSY.includes(n.update.state);
   const out = state.nodes.filter((n) => n.update_to);
-  const nodes = out.filter((n) => n.online && !busy(n)).length;
+  const nodes = out.filter((n) => n.online && !updBusy(n)).length;
   return { nodes, ctl: !!state.controller_update_to, offline: out.filter((n) => !n.online).length };
 }
 function updatesAvailable() { const u = updateCounts(); return u.nodes + (u.ctl ? 1 : 0); }
