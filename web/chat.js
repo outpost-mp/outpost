@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; taskPick = null; } // a paid model picked for a task here stays here
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -157,6 +157,7 @@ function chatPickRender() {
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}${chatLoadMore()}</div>` : ''}</div>` : '';
   // A project page picks who answers in the box under the text (Ask | Task | Research and the model list), so it shows no cards.
   const pickHTML = chatProject ? `<p class="hint chat-ready">${ready} ${ready === 1 ? 'model' : 'models'} ready</p>`
+    : pjMode === 'task' ? '<h1 class="chat-hello">Describe the work, or start from an example</h1>' // who plans is picked in the message box
     : `<h1 class="chat-hello">Ask a question, or switch to Task for bigger work</h1><div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`;
   setHTML('chat-msgs', pjEmptyHead() + pickHTML
     + (pjMode === 'task' ? startersHTML() : '')
@@ -479,8 +480,8 @@ function chatBubble(m, i, last) {
 }
 // Second opinions (chat_opinion.go): the button shows when an advisor is chosen that did not write the answer itself.
 function opinionBtn(m) {
-  const adv = state && state.advisor, by = m.model || (m.node || '').replace(/^OpenRouter · /, ''); // a paid model's answer in a project names it in node
-  if (!adv || m.opinion || m.cmd || m.status || !(m.text || m.partial) || by.toLowerCase() === adv.toLowerCase() || (state.advisor_paid && !mayPay())) return '';
+  const adv = state && state.advisor, by = m.model || (m.node || '').replace(/^OpenRouter · /, ''); // a paid model's answer in a project names it in node; Outpost's own lines ("Started a thread") name nobody
+  if (!adv || m.opinion || m.cmd || m.status || !(m.partial || (m.text && by)) || by.toLowerCase() === adv.toLowerCase() || (state.advisor_paid && paidOff())) return '';
   const why = !state.advisor_paid ? '' : opinionHeld(m) ? '. Not possible here: this chat used your Artifacts, which are never sent to paid models' : ' (a paid model, it reads this chat)';
   return `<button data-opinion="${esc(m.id)}" title="Ask ${esc(adv)} whether this answer is right${why}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-bulb"/></svg> Second opinion</button>`;
 }

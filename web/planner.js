@@ -114,10 +114,12 @@ function pickMenuRender() {
   const seg = (v, t) => `<button type="button" data-pick-for="${v}" class="${(v === 'less') === once ? 'on' : ''}" aria-pressed="${(v === 'less') === once}">${t}</button>`;
   const foot = !selPaid ? '' : `<div class="pick-foot"><div class="seg2" role="group" aria-label="Use ${esc(who)} for">${ask ? seg('less', 'This message') + seg('more', 'Whole chat') : seg('less', 'Just the plan') + seg('more', 'Whole task')}</div>
     <p>${ask ? 'A task it starts is planned by this model and built by your nodes.' : once ? 'Your nodes build, review and fix once you approve.' : 'It also rewrites what fails and fixes the tests, up to the cap.'}</p></div>`;
+  const q = $('pick-q'), caret = q && document.activeElement === q ? [q.selectionStart, q.selectionEnd] : null; // the list is drawn again at each letter: typing goes on
   setHTML(m, `${o.all && rows.total > 8 ? `<input type="search" id="pick-q" placeholder="Search models" aria-label="Search models" value="${esc(o.q)}">` : ''}
     <div class="pick-list">${rows.local.length ? `<div class="pick-h">Your nodes</div>${rows.local.map(row).join('')}` : ''}${paid ? `<div class="pick-h">Paid</div>${paid}` : ''}${o.q && !rows.local.length && !rows.paid.length ? '<p class="pick-hint">No model matches.</p>' : ''}
     ${rows.hidden ? '<button type="button" class="pick-r link" data-pick-all><span class="ck"></span>Show all…</button>' : ''}</div>${foot}
     ${o.mode === 'replan' ? '<div class="pick-foot"><button type="button" class="primary" data-pick-go>Plan again</button></div>' : ''}`);
+  if (caret && $('pick-q')) { $('pick-q').focus({ preventScroll: true }); $('pick-q').setSelectionRange(...caret); }
   pickPlace();
 }
 // Above the button, or below it where there is more room; on a phone the menu comes from the bottom of the screen (style.css).
@@ -161,7 +163,8 @@ function pickSet(k) {
 }
 $('pick-btn').onclick = () => { if (pickMenu) pickClose(); else pickOpen($('pick-btn'), { mode: pjMode === 'task' ? 'task' : 'ask' }); };
 menuKeys($('pick-menu'), pickClose);
-$('pick-menu').addEventListener('keydown', (e) => { if (e.key === 'Escape' && pickMenu) { e.preventDefault(); e.stopPropagation(); pickClose(); } });
+// Esc closes it wherever the focus is: Safari gives a clicked button no focus.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pickMenu) { e.preventDefault(); e.stopPropagation(); pickClose(); } }, true);
 $('pick-menu').addEventListener('input', (e) => { if (e.target.id === 'pick-q') { pickMenu.q = e.target.value; pickMenuRender(); } });
 $('pick-menu').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b || !pickMenu) return;

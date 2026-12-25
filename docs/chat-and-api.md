@@ -821,7 +821,7 @@ A small model can sound sure and be wrong. Pick a bigger model as the **Advisor*
 
 - **Answer again with this** lets the chat's own model answer once more with the opinion in view. It is told that the opinion can be wrong too. The new answer says whose opinion it used, and the first one stays as an earlier version.
 - The advisor is asked only when somebody clicks. You can keep chatting while it reads, and **Stop** ends it.
-- **Which models:** a model that is loaded on one of your nodes, a Claude model, or the OpenRouter model saved in Settings. With a model on your nodes the chat stays on your cluster. A paid advisor gets the text of that chat (with its documents, without pictures), counts toward the monthly cap, and is only offered to accounts that may use paid models.
+- **Which models:** a model that is loaded on one of your nodes, a Claude model, or the OpenRouter model saved in Settings. With a model on your nodes the chat stays on your cluster. A paid advisor gets the text of that chat (with its documents, without pictures), counts toward the monthly cap, and is only offered to accounts that may use paid models. In Local-only mode it is not offered.
 - **Artifacts stay home:** when an answer up to that point used your Artifacts (searched passages, or a file opened from a project's Artifacts), a paid advisor is not asked, and the click says why. An advisor on your nodes still answers.
 - An answer the advisor wrote itself has no button. If the advisor is not loaded, over the cap, or busy for more than about 2 minutes, the note says so and the answer stays as it was.
 
