@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -348,10 +349,30 @@ func usualTestCommand(repo string) string {
 		return "go vet ./... && go test ./..."
 	case has["Cargo.toml"]:
 		return "cargo test"
+	case has["package.json"] && py == "":
+		return npmTestCommand(filepath.Join(repo, "package.json"))
 	case py == "" && looseGo:
 		return "go vet ./..." // without go.mod it fails and says so, and the fix round adds the file
 	}
 	return py
+}
+
+// npmTestCommand is "npm test" when package.json has a test script of its own. With dependencies the tests need
+// an install step, which only a plan can name: it is "" then.
+func npmTestCommand(file string) string {
+	var pkg struct {
+		Scripts         map[string]string `json:"scripts"`
+		Dependencies    map[string]any    `json:"dependencies"`
+		DevDependencies map[string]any    `json:"devDependencies"`
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(b, &pkg) != nil || len(pkg.Dependencies)+len(pkg.DevDependencies) > 0 {
+		return ""
+	}
+	if s := strings.TrimSpace(pkg.Scripts["test"]); s == "" || strings.Contains(s, "no test specified") { // what npm init writes
+		return ""
+	}
+	return "npm test"
 }
 
 // withFormatNote adds a line to the test command shown to the fix prompts that says what the check is.

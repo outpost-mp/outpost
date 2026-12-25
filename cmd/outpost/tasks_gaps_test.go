@@ -352,6 +352,11 @@ func TestUsualTestCommand(t *testing.T) {
 		{map[string]string{"main.go": "package main"}, "go vet ./..."},
 		{map[string]string{"sub/main.go": "package main"}, ""},
 		{map[string]string{"Cargo.toml": "[package]"}, "cargo test"},
+		{map[string]string{"package.json": `{"scripts": {"test": "node --test"}}`}, "npm test"},
+		{map[string]string{"package.json": `{"scripts": {"test": "jest"}, "devDependencies": {"jest": "^30"}}`}, ""},
+		{map[string]string{"package.json": `{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}`}, ""},
+		{map[string]string{"package.json": `{"name": "x"}`}, ""},
+		{map[string]string{"package.json": "{"}, ""},
 	} {
 		dir := t.TempDir()
 		for f, s := range x.files {
