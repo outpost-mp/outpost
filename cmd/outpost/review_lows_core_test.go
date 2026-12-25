@@ -36,7 +36,7 @@ func takePayload(t *testing.T, ch chan []byte) string {
 	select {
 	case b := <-ch:
 		return string(b)
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("nothing was sent")
 		return ""
 	}
@@ -70,7 +70,7 @@ func TestStateStreamFirstPayloadIsFresh(t *testing.T) {
 		if open {
 			t.Fatal("the stream was not ended")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the stream was not ended")
 	}
 }

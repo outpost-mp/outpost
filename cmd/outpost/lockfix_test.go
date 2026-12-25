@@ -25,7 +25,7 @@ func TestHeartbeatFromLendingNodeDoesNotFreeze(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the heartbeat of a lending node, with pooling off, froze the controller")
 	}
 }

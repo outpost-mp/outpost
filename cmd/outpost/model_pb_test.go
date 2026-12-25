@@ -344,7 +344,7 @@ func TestNodeStopFetchKeepsPartial(t *testing.T) {
 	n.stopFetch("s")
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("fetchModel did not stop")
 	}
 	if st, err := os.Stat(filepath.Join(n.modelsDir(), "s", "s.gguf.part")); err != nil || st.Size() == 0 {

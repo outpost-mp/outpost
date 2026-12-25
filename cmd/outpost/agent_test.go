@@ -655,7 +655,7 @@ func TestAgentAskUserUnattended(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("an unattended agent must not wait for an answer")
 	}
 	if tk.hasPendingAsk() || tk.Subtasks[0].Waiting {

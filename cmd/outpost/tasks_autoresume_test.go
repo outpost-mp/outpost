@@ -219,7 +219,7 @@ func TestAutoResumeLockOrder(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("deadlock between auto-resume and task dispatch")
 	}
 }

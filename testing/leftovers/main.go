@@ -1,5 +1,6 @@
 // Command leftovers writes the test file that testing/leftovers.sh adds to cmd/outpost: after every test it reads and
-// writes back each package variable that some test changes.
+// writes back each package variable that some test assigns as a whole (name = value). One element or field of a variable
+// that a test changes is not covered.
 package main
 
 import (

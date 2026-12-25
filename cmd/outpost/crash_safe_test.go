@@ -71,7 +71,7 @@ func TestSettleWaitsForReplacedWrites(t *testing.T) {
 		}
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testPatience):
 			t.Fatal("a write that was replaced by a newer one is waited for without end")
 		}
 	}

@@ -18,7 +18,7 @@ func TestChatListDoesNotHoldUpOtherChats(t *testing.T) {
 	go func() { got <- c.getChat("b") != nil }()
 	select {
 	case <-got:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Error("another chat cannot be opened while one is being saved")
 	}
 	a.mu.Unlock()

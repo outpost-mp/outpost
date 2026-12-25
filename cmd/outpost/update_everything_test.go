@@ -184,7 +184,7 @@ func TestAutoInstallUpdatesControllerAfterItsNodes(t *testing.T) {
 	c.mu.Unlock()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("automatic install did not return")
 	}
 	if *restarts != 1 {
@@ -237,7 +237,7 @@ func TestAutoInstallHonoursAHoldSetWhileNodesUpdated(t *testing.T) {
 	c.mu.Unlock()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("automatic install did not return")
 	}
 	if *restarts != 0 {

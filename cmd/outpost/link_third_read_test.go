@@ -83,7 +83,7 @@ func TestHeardCountsFromWhenTheReaderIsFree(t *testing.T) {
 	m.reading()
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("a silent link was not closed once its reader was free")
 	}
 	(*movingConn)(nil).handling() // a connection that is not watched
@@ -212,7 +212,7 @@ func TestWelcomeOpensMailWithoutWaiting(t *testing.T) {
 	go func() { n.mail.welcomed(true); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("taking the welcome waits for a writer")
 	}
 	n.connMu.Unlock()
@@ -312,7 +312,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("helper start: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the helper start did not end")
 	}
 }
@@ -364,7 +364,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("install: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the install did not end")
 	}
 }

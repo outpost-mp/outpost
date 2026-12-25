@@ -685,7 +685,7 @@ func TestHeardWhileWriting(t *testing.T) {
 	go func() { n.mailConfirmed(1); n.dropJobMail("j"); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the reader waits for the writer")
 	}
 }

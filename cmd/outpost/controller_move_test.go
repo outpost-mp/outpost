@@ -278,7 +278,7 @@ func TestFollowAddress(t *testing.T) {
 	os.Chtimes(p, time.Now().Add(2*time.Hour), time.Now().Add(2*time.Hour)) // a date that differs for sure, whatever the disk's clock counts in
 	select {
 	case <-hung:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("did not hang up for a new address")
 	}
 	close(done)
@@ -289,7 +289,7 @@ func TestFollowAddress(t *testing.T) {
 	go n.watchAddress(done, func() { close(hung) })
 	select {
 	case <-hung:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("an address that was already in the file when the watcher started was not seen")
 	}
 

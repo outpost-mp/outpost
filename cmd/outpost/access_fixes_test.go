@@ -418,7 +418,7 @@ func TestLiveStreamsEndWithTheRight(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("serveLive did not end when the check said no")
 	}
 }

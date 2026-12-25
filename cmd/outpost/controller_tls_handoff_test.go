@@ -312,7 +312,7 @@ func TestReconnectedNodeIsToldTheNewPin(t *testing.T) {
 		if fp != next.fp {
 			t.Fatalf("told %s, want %s", fp, next.fp)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the node was never told the new pin")
 	}
 	waitUntil(t, "the node to leave the list", func() bool { return len(c.tlsView()["needs_repin"].([]string)) == 0 })

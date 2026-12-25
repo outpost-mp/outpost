@@ -213,7 +213,7 @@ func TestNewChatRefusals(t *testing.T) {
 	go func() { c.getChat("main"); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("after a refused chat no chat can be opened")
 	}
 }

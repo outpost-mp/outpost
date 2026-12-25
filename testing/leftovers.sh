@@ -1,7 +1,8 @@
 #!/bin/sh
 # Finds work that a test of cmd/outpost leaves running and that reads a package variable which another test changes.
 # The race detector reports such a pair only when the two tests happen to run one right after the other, so it fails
-# once in many runs, and names the wrong test. Here every such variable is written after every test.
+# once in many runs, and names the wrong test. Here every variable that some test assigns as a
+# whole (name = value, not one element or field of it) is written after every test.
 #
 #   sh testing/leftovers.sh                 every test (about 5 minutes on 4 processors)
 #   sh testing/leftovers.sh TestA TestB     these tests, one after another

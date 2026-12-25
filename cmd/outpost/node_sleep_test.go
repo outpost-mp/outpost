@@ -279,7 +279,7 @@ func TestSleepCancelledByLateMessage(t *testing.T) {
 		n.goToSleep()
 		select {
 		case <-r.closed:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testPatience):
 			t.Fatalf("%s: connection left open, so the controller would keep the node as asleep", name)
 		}
 		if _, note := n.sleepHello(); note != "" {
@@ -310,7 +310,7 @@ func TestGoToSleep(t *testing.T) {
 	suspend := func() error {
 		select {
 		case <-r.closed:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testPatience):
 			t.Error("suspended with the controller connection still open")
 		}
 		close(suspended)
@@ -332,7 +332,7 @@ func TestGoToSleep(t *testing.T) {
 	close(release)
 	select {
 	case <-waited:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("sleepWait never returned")
 	}
 	n.sleep.mu.Lock()
@@ -360,7 +360,7 @@ func TestGoToSleepFails(t *testing.T) {
 		n.goToSleep()
 		select {
 		case <-r.closed:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testPatience):
 			t.Fatalf("%s: connection left open, so the controller would keep the node as asleep", name)
 		}
 		ok, note := n.sleepHello()
@@ -390,7 +390,7 @@ func TestGoToSleepChangedMind(t *testing.T) {
 	n.goToSleep()
 	select {
 	case <-r.closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("connection left open")
 	}
 	if _, note := n.sleepHello(); note != "" {
