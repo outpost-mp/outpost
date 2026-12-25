@@ -40,11 +40,13 @@ func TestLaptopThatHeatsUpAgain(t *testing.T) {
 
 // Told to work although it is on battery and hot, a laptop does both; each word ends with its own reason.
 func TestToldToWorkOnBatteryAndHot(t *testing.T) {
-	n, p := laptopNode(t)
+	n, _ := laptopNode(t)
 	now := time.Now().Add(-time.Hour)
-	p.OnBattery, p.Hot = true, true
-	n.look(now)
-	n.look(now.Add(restHotAfter))
+	n.rest.readAt = now.Add(48 * time.Hour) // the heartbeats that a change sends do not read the battery as well
+	p := platform.Power{Laptop: true, Percent: 40, OnBattery: true, Hot: true}
+	look := func(at time.Time) { n.restChange(func() { n.rest.step(p, at) }, "") }
+	look(now)
+	look(now.Add(restHotAfter))
 	if n.restWhy() != restBattery {
 		t.Fatalf("it rests because of %q", n.restWhy())
 	}
@@ -52,21 +54,23 @@ func TestToldToWorkOnBatteryAndHot(t *testing.T) {
 		t.Fatalf("told to work: %q, battery %v, heat %v", n.restWhy(), n.rest.okBattery, n.rest.okHeat)
 	}
 	p.OnBattery = false
-	if n.look(now.Add(2 * restHotAfter)); n.restWhy() != "" || n.rest.okBattery || !n.rest.okHeat || !n.restReport().Bypass {
+	if look(now.Add(2 * restHotAfter)); n.restWhy() != "" || n.rest.okBattery || !n.rest.okHeat || !n.restReport().Bypass {
 		t.Errorf("plugged in and still hot: %q, battery %v, heat %v", n.restWhy(), n.rest.okBattery, n.rest.okHeat)
 	}
 	p.Hot = false
-	n.look(now.Add(3 * restHotAfter))
-	if n.look(now.Add(3*restHotAfter + restCoolFor)); n.rest.okHeat || n.restReport().Bypass || n.restReport().Hot {
+	look(now.Add(3 * restHotAfter))
+	if look(now.Add(3*restHotAfter + restCoolFor)); n.rest.okHeat || n.restReport().Bypass || n.restReport().Hot {
 		t.Error("it has cooled, and the word to work although it is hot still holds")
 	}
 	p.Hot = true
-	n.look(now.Add(20 * time.Minute))
-	if n.look(now.Add(20*time.Minute + restHotAfter)); n.restWhy() != restHeat || !n.restReport().Hot {
+	look(now.Add(20 * time.Minute))
+	if look(now.Add(20*time.Minute + restHotAfter)); n.restWhy() != restHeat || !n.restReport().Hot {
 		t.Errorf("hot the next time: %q", n.restWhy())
 	}
 	// With the setting on it works, and nothing is said to be bypassed.
+	n.rest.mu.Lock()
 	n.rest.okHeat = true
+	n.rest.mu.Unlock()
 	n.restSet(true)
 	if n.restWhy() != "" || n.restReport().Bypass {
 		t.Errorf("set to work on battery: %q, bypass %v", n.restWhy(), n.restReport().Bypass)
