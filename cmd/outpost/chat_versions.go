@@ -171,7 +171,7 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 			writeJSON(w, 409, map[string]string{"error": "there is no second opinion on this answer yet"})
 			return
 		}
-		use = &opinionUse{model: m.Opinion.Model, text: m.Opinion.Text, answer: firstNonEmpty(m.Text, m.Partial), outside: m.Outside}
+		use = &opinionUse{model: m.Opinion.Model, text: m.Opinion.Text, answer: firstNonEmpty(m.Text, m.Partial), outside: m.Outside || m.Opinion.Outside}
 	}
 	all := ch.cutTail(i)
 	ch.useOpinion = use
@@ -245,6 +245,9 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	nc.ProjectID, nc.Agent, nc.Connectors = ch.ProjectID, ch.Agent, append([]string(nil), ch.Connectors...)
 	for _, m := range ch.Messages[:i+1] {
 		m.Alts, m.Ver = nil, 0
+		if m.Opinion.working() { // it is on its way to the other chat
+			m.Opinion = nil
+		}
 		nc.Messages = append(nc.Messages, m)
 		for _, n := range m.Images {
 			copyChatImage(filepath.Join(ch.dir, ch.ID+"-images", n), filepath.Join(nc.dir, nc.ID+"-images", n))

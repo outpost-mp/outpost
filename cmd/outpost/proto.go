@@ -752,14 +752,19 @@ type ChatMessage struct {
 	// excerptRoom is what the history was cut for: the most the excerpt could have taken, so that the cut does not move with it.
 	excerpt     string
 	excerptRoom int
+	// advice is the part of Content with a second opinion and the answer it is about (chat_opinion.go): not the person's words either.
+	advice string
 }
 
-// withoutExcerpt is the message without what Outpost brought back from older ones.
+// withoutExcerpt is the message without what Outpost brought back from older ones, or a second opinion it put with it.
 func (m ChatMessage) withoutExcerpt() string {
-	if m.excerpt == "" {
-		return m.Content
+	t := m.Content
+	for _, added := range []string{m.excerpt, m.advice} {
+		if added != "" {
+			t = strings.Replace(t, added, "", 1)
+		}
 	}
-	return strings.Replace(m.Content, m.excerpt, "", 1)
+	return t
 }
 
 // addFront puts text Outpost adds for one request in front of a message.

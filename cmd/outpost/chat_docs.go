@@ -123,6 +123,9 @@ func chatOutside(ch *Chat) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	if ch.opinionOutside {
+		return true
+	}
 	// Outside text read in one answer is still in the history on the next turns: the mark of any message
 	// within the last outsideTurns user turns counts (AT-2), not only the newest user message's.
 	turns := 0

@@ -178,9 +178,12 @@ type Chat struct {
 	cancelAsk    context.CancelFunc            // ends the memory question asked after a saved answer (askLater, chat_slow.go)
 	opinions     map[string]context.CancelFunc // second opinions being asked for, by message (chat_opinion.go)
 	useOpinion   *opinionUse                   // the next answer is written with this opinion
-	deleted      bool                          // set when the chat is removed: saveLocked then does nothing
-	sender       string                        // who last posted to this chat's routes (recall.go); memory only
-	mu           sync.Mutex
+	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
+	// left the conversation, so chatOutside asks this as well.
+	opinionOutside bool
+	deleted        bool   // set when the chat is removed: saveLocked then does nothing
+	sender         string // who last posted to this chat's routes (recall.go); memory only
+	mu             sync.Mutex
 }
 
 // Timings, shortened by tests.
@@ -703,6 +706,8 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 // and unlocks ch.mu. A deleted chat is not answered. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	opinion := ch.useOpinion
+	ch.useOpinion, ch.opinionOutside = nil, opinion != nil && opinion.outside
 	if ch.deleted { // a message still on its way to a chat that is gone (queueToThread): it must not keep a node busy
 		ch.mu.Unlock()
 		return
@@ -737,8 +742,6 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		pref = "auto" // the project's planner is for project conversations only
 	}
 	hist[0].Content = c.chatSystemFor(ch, proj)
-	opinion := ch.useOpinion
-	ch.useOpinion = nil
 	stashIDs := append([]string(nil), ch.Stashes...)
 	askMem := ch.MemTries < maxMemoryTries && c.memorySuggestOn()
 	if askMem {
@@ -784,7 +787,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 	}
 	if last := len(hist) - 1; opinion != nil && last > 0 && hist[last].Role == "user" {
-		hist[last].Content += opinion.prompt()
+		hist[last].advice, hist[last].carried = opinion.prompt(), true
+		hist[last].addFront(hist[last].advice) // in front: a long document at the end may be cut
 	}
 	taskLive.changed("chat_" + ch.ID)
 	run := c.newCodeRunner(ch, func(node string) {

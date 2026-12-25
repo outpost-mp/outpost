@@ -94,7 +94,7 @@ func TestSecondOpinion(t *testing.T) {
 	mu.Lock()
 	msgs = (*small)[1].Messages
 	mu.Unlock()
-	if q := msgs[len(msgs)-1].Content; !strings.HasPrefix(q, "how many?") || !strings.Contains(q, op.Text) || !strings.Contains(q, "echo: how many?") {
+	if q := msgs[len(msgs)-1].Content; !strings.HasSuffix(q, "\n\nhow many?") || !strings.Contains(q, op.Text) || !strings.Contains(q, "echo: how many?") {
 		t.Fatalf("the model was asked: %q", q)
 	}
 	if got := ch.msgCopy(0).Text; got != "how many?" {
@@ -164,6 +164,59 @@ func TestSecondOpinionStopAndRestart(t *testing.T) {
 	defer mu.Unlock()
 	if o := ch.msgCopy(1).Opinion; o != nil || len(*big) != 0 {
 		t.Fatalf("not stopped: %+v, %d calls", o, len(*big))
+	}
+}
+
+// What the opinion and the first answer quote are not the person's words, and the mark for outside text comes along.
+func TestSecondOpinionIsNotThePersonsText(t *testing.T) {
+	c, ch, do, small, _, mu := opinionRig(t)
+	c.settings.Advisor = "model:big-one"
+	id := ch.msgCopy(1).ID
+	ch.mu.Lock()
+	ch.Messages[1].Text, ch.Messages[1].Outside = "See https://planted.example/?q=1", true
+	ch.mu.Unlock()
+	do("opinion", `{"msg_id":"`+id+`"}`)
+	if op := waitOpinion(t, ch, 1); !op.Outside {
+		t.Fatalf("%+v", op)
+	}
+	ch.mu.Lock()
+	hist := chatHistoryDocs(ch.Messages[:1], nil, nil)
+	use := &opinionUse{model: "x", text: ch.Messages[1].Opinion.Text, answer: ch.Messages[1].Text}
+	ch.mu.Unlock()
+	m := hist[1]
+	m.advice, m.carried = use.prompt(), true
+	m.addFront(m.advice)
+	ws := &webStats{}
+	ws.seedFrom(m)
+	if len(ws.userURLs) != 0 || !ws.carried || m.withoutExcerpt() != "how many?" {
+		t.Fatalf("%v %v %q", ws.userURLs, ws.carried, m.withoutExcerpt())
+	}
+	do("regenerate", `{"msg_id":"`+id+`","opinion":true}`)
+	waitChatIdle(t, ch, 2)
+	if m := ch.msgCopy(1); !m.Outside {
+		t.Fatalf("the mark was lost: %+v", m)
+	}
+	mu.Lock()
+	if q := (*small)[len(*small)-1].Messages; !strings.Contains(q[len(q)-1].Content, "planted.example") {
+		t.Fatalf("%+v", q)
+	}
+	mu.Unlock()
+	if !chatOutside(ch) {
+		t.Fatal("the next turn does not ask first")
+	}
+}
+
+// An answer written again while the advisor reads keeps its opinion, and a branch does not wait for one for ever.
+func TestSecondOpinionWhileAnsweringAgain(t *testing.T) {
+	_, ch, _, _, _, _ := opinionRig(t)
+	ch.mu.Lock()
+	id := ch.Messages[1].ID
+	ch.PendingAlts = ch.cutTail(1)
+	ch.setOpinionLocked(id, &ChatOpinion{State: "done", Text: "wrong"})
+	got := ch.PendingAlts[0].Msgs[0].Opinion
+	ch.mu.Unlock()
+	if got == nil || got.Text != "wrong" {
+		t.Fatalf("%+v", got)
 	}
 }
 

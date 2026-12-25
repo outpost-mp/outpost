@@ -14,13 +14,15 @@ import (
 // ChatOpinion is what the advisor said about one answer. It is replaced as a whole, never changed in place:
 // the page reads a copy of the message without the chat's lock.
 type ChatOpinion struct {
-	State string    `json:"state"` // waiting | reading | done | failed
-	Text  string    `json:"text,omitempty"`
-	Error string    `json:"error,omitempty"`
-	Model string    `json:"model,omitempty"`
-	Node  string    `json:"node,omitempty"`
-	Cost  float64   `json:"cost_usd,omitempty"`
-	At    time.Time `json:"at"`
+	State string  `json:"state"` // waiting | reading | done | failed
+	Text  string  `json:"text,omitempty"`
+	Error string  `json:"error,omitempty"`
+	Model string  `json:"model,omitempty"`
+	Node  string  `json:"node,omitempty"`
+	Cost  float64 `json:"cost_usd,omitempty"`
+	// Outside: the advisor read text from outside the cluster in this chat, and may quote it.
+	Outside bool      `json:"outside,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 func (o *ChatOpinion) working() bool {
@@ -90,7 +92,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.mu.Lock()
 	i := ch.msgIndex(req.MsgID)
-	if i < 1 || ch.Messages[i].Role != "assistant" {
+	if ch.deleted || i < 1 || ch.Messages[i].Role != "assistant" {
 		fail(404, gone("answer"))
 		return
 	}
@@ -128,7 +130,10 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	ch.opinions[m.ID] = cancel
 	ask := adviceAsk{uid: ch.Owner, id: "opinion_" + ch.ID, title: "Second opinion in a chat", job: "second opinion", system: opinionSystem,
 		skip: m.Model, wait: opinionWait}
-	instructions := ch.Instructions
+	instructions, outside := ch.Instructions, false
+	for _, x := range ch.Messages[:i+1] {
+		outside = outside || x.Outside
+	}
 	ch.setOpinionLocked(m.ID, &ChatOpinion{State: "waiting", Model: advisorName(choice), At: time.Now()})
 	ch.mu.Unlock()
 	taskLive.changed("chat_" + ch.ID)
@@ -142,7 +147,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer cancel()
 		got, err := c.advise(ctx, ask)
-		op := &ChatOpinion{State: "done", Model: advisorName(choice), At: time.Now()}
+		op := &ChatOpinion{State: "done", Model: advisorName(choice), Outside: outside, At: time.Now()}
 		switch {
 		case context.Cause(ctx) == context.Canceled:
 			op = nil // stopped by the person, or the chat was deleted
@@ -162,11 +167,15 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 
 // setOpinionLocked puts an opinion on a message, also when the message has become an older version since.
 func (ch *Chat) setOpinionLocked(id string, op *ChatOpinion) {
-	eachChatMsg(ch.Messages, func(m *ChatMsg) {
+	set := func(m *ChatMsg) {
 		if m.ID == id {
 			m.Opinion = op
 		}
-	})
+	}
+	eachChatMsg(ch.Messages, set)
+	for _, a := range ch.PendingAlts { // the answer is being written again just now
+		eachChatMsg(a.Msgs, set)
+	}
 	ch.saveLocked()
 }
 
@@ -203,9 +212,9 @@ type opinionUse struct {
 
 type opinionKey struct{}
 
-// prompt goes behind the question; the saved message does not change.
+// prompt goes with the question; the saved message does not change.
 func (o *opinionUse) prompt() string {
-	return "\n\n(You answered this before. Your answer was:\n<earlier_answer>\n" + cutMiddle(o.answer, opinionAnswerKept) +
+	return "[You answered the user's newest message before. Your answer was:\n<earlier_answer>\n" + cutMiddle(o.answer, opinionAnswerKept) +
 		"\n</earlier_answer>\nAnother model read it and gave this second opinion:\n<second_opinion>\n" + o.text +
-		"\n</second_opinion>\nCheck the opinion: it can be wrong too. Then answer the question again from the start, in full, without mentioning the opinion or the earlier answer.)"
+		"\n</second_opinion>\nCheck the opinion: it can be wrong too. Then answer the question again from the start, in full, without mentioning the opinion or the earlier answer.]\n\n"
 }

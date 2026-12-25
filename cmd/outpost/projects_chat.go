@@ -69,6 +69,7 @@ type projectChat struct {
 	conv      *Chat
 	chatID    string
 	onReading func([]string)
+	opinion   *opinionUse // answer again with this second opinion (chat_opinion.go)
 }
 
 type projectChatView struct {
@@ -383,6 +384,7 @@ func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 409, map[string]string{"error": "still answering; press Stop first"})
 		return
 	}
+	ch.stopOpinionsLocked()
 	ch.Messages, ch.MemTries = []ChatMsg{}, 0
 	ch.Updated = time.Now()
 	ch.saveLocked()
@@ -537,13 +539,16 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			return c.runInferenceJob(ctx, node, spec, "Project chat: memory", 2*time.Minute)
 		}
 	}
+	if pc.opinion != nil { // kept apart from what the owner typed, which may go to a search engine
+		user += "\n\n" + pc.opinion.prompt()
+	}
 	pr := newProjectReads(repo)
 	pr.fromGit = p.GitURL != ""
 	pr.withArtifacts(p.artifactsDir())
 	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
-	ws := &webStats{}
+	ws := &webStats{carried: pc.opinion != nil}
 	for _, m := range hist {
 		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
