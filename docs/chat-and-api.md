@@ -597,7 +597,7 @@ vector per input, scaled to length 1, with `usage`. `encoding_format` may be `fl
 (what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
 trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
 numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
-embedding models with `"capabilities": ["embedding"]`.
+embedding models with `"capabilities": ["embedding"]`. While no node is online the answer is 503 and says so.
 
 Embedding models are small models that turn text into vectors for search. Add one on the **Models** page
 (*Add to library* on Nomic Embed Text, the default, Qwen3 Embedding 0.6B for other languages, or Qwen3
