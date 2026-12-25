@@ -939,3 +939,76 @@ func TestANodeStillCheckingItsOwnModelKeepsItAsBefore(t *testing.T) {
 		t.Fatalf("what goes back: %+v", ln)
 	}
 }
+
+// A second task with "Pick models for each node" that starts while the first one's model is still waiting to go
+// back finds the node already on its pick and loads nothing. It works with that model all the same: the node must
+// not go back under it while it waits for an answer, and goes back when both have ended.
+func TestALaterTaskThatKeepsABorrowedModelHoldsItToo(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		r := newLoanRig(t, map[string]string{"n1": "own"})
+		a := r.task(t, "a", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
+		r.borrow(t, "n1", "task-model", "a")
+		setStatus(a, "done")
+		r.c.settleSwaps(a)
+		if between { // a put-back that failed: the load settings are the previous model's until the next try
+			r.mu.Lock()
+			r.fail = errors.New("no room")
+			r.mu.Unlock()
+			r.pass(t, time.Now())
+			r.mu.Lock()
+			r.fail = nil
+			r.mu.Unlock()
+			if ln := r.loan("n1"); ln == nil || !ln.Back {
+				t.Fatalf("between two tries the note is %+v", ln)
+			}
+		}
+		before := len(r.ran())
+		b := r.task(t, "b", "running") // approved in that moment: the node already runs the model it would pick
+		r.c.prepareTaskModels(shortCtx(t), b)
+		if len(r.ran()) != before {
+			t.Fatalf("between %v: the second task loaded something: %v", between, r.ran())
+		}
+		r.pass(t, time.Now().Add(time.Hour)) // it waits for an answer; nobody has used the node for an hour
+		if len(r.ran()) != before {
+			t.Fatalf("between %v: the model was taken from under the second task: %v", between, r.ran())
+		}
+		if ln := r.loan("n1"); ln == nil || ln.Task != "b" || !ln.names("a") || ln.Prev == nil || ln.Prev.Name != "own" || ln.Prev.Ctx != 8192 || ln.Back {
+			t.Fatalf("between %v: the note on the node: %+v", between, ln)
+		}
+		if r.prefs("n1") != "task-model 2048" {
+			t.Errorf("between %v: the node's load settings are %q", between, r.prefs("n1"))
+		}
+		if swapStates(b) != "loaded" || swapStates(a) != "loaded" {
+			t.Errorf("between %v: the cards say %q and %q", between, swapStates(a), swapStates(b))
+		}
+		setStatus(b, "done")
+		r.c.settleSwaps(b)
+		r.pass(t, time.Now().Add(2*time.Hour))
+		if got := r.ran(); len(got) != before+1 || got[before] != "n1 own 8192" || r.loan("n1") != nil {
+			t.Fatalf("between %v: after both ended: loads %v, note %+v", between, got, r.loan("n1"))
+		}
+		if swapStates(b) != "restored" || swapStates(a) != "restored" {
+			t.Errorf("between %v: the cards say %q and %q", between, swapStates(a), swapStates(b))
+		}
+	}
+}
+
+// A task without "Pick models for each node", and a node that runs something else than a task's model, join no loan.
+func TestOnlyATaskThatPicksModelsJoinsALoan(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"})
+	a := r.task(t, "a", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "a")
+	setStatus(a, "done")
+	plain := r.task(t, "p", "running")
+	plain.AutoModels = false
+	r.c.prepareTaskModels(shortCtx(t), plain)
+	if ln := r.loan("n1"); ln == nil || ln.Task != "a" || r.loan("n2") != nil {
+		t.Fatalf("notes: %+v and %+v", ln, r.loan("n2"))
+	}
+	again := r.task(t, "a2", "running")
+	r.c.prepareTaskModels(shortCtx(t), again)
+	r.c.prepareTaskModels(shortCtx(t), again) // a Resume does not join twice
+	if ln := r.loan("n1"); ln == nil || ln.Task != "a2" || len(ln.Was) != 1 || r.loan("n2") != nil {
+		t.Fatalf("notes after a task that picks: %+v and %+v", ln, r.loan("n2"))
+	}
+}

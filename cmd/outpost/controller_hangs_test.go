@@ -472,3 +472,32 @@ func TestTaskStaysPausedWhileACallWaitsAtTheCap(t *testing.T) {
 		}
 	}
 }
+
+// A call that pauses again after a Resume listens on the same channel as a call that still waits for that Resume
+// to be passed on. When it got there first it went on without any Resume for it (and the test above timed out once
+// under the race check, waiting for it to wait again). The wake-up goes back for the call it was for.
+func TestAWakeUpAtTheCapIsNotTakenByALaterCall(t *testing.T) {
+	tk := &Task{ID: "t1"}
+	ch := make(chan struct{}, 1)
+	// Calls 1 and 2 waited when the Resume came. Call 1 was woken, passed the wake-up on for call 2, found the cap
+	// still too low and waits again as call 3.
+	tk.capWaiting, tk.capSeq, tk.capWokenTo = map[int]string{2: "", 3: ""}, 3, 2
+	if tk.passResume(3, ch) {
+		t.Fatal("call 3 took the wake-up that was passed on for call 2")
+	}
+	if len(ch) != 1 || len(tk.capWaiting) != 2 || tk.capWokenTo != 2 {
+		t.Fatalf("after call 3 looked: %d wake-up(s) in the channel, waiting %v, woken to %d", len(ch), tk.capWaiting, tk.capWokenTo)
+	}
+	<-ch
+	if !tk.passResume(2, ch) {
+		t.Fatal("call 2 did not take the wake-up that was passed on for it")
+	}
+	if len(ch) != 0 || len(tk.capWaiting) != 1 {
+		t.Fatalf("after call 2 went on: %d wake-up(s) in the channel, waiting %v; call 3 waits for the next Resume", len(ch), tk.capWaiting)
+	}
+	ch <- struct{}{} // the next Resume
+	<-ch
+	if !tk.passResume(3, ch) || tk.capWokenTo != 3 || len(tk.capWaiting) != 0 {
+		t.Fatalf("the next Resume did not wake call 3: woken to %d, waiting %v", tk.capWokenTo, tk.capWaiting)
+	}
+}

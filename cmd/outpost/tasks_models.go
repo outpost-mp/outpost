@@ -227,7 +227,8 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	if !want {
 		return
 	}
-	swaps, _ := c.taskModelPlan(t)
+	swaps, kept := c.taskModelPlan(t)
+	c.joinLoans(t.ID, kept)            // a node left as it is may run an earlier task's model: this task works with it too
 	held := c.loanSwapsOf(t.ID, swaps) // nodes that still run a model of an earlier round of this task: they stay on the card
 	t.mu.Lock()
 	t.ModelSwaps, t.SwapsOver = append(append([]ModelSwap{}, swaps...), held...), false

@@ -144,6 +144,52 @@ func (ln *TaskLoan) all() []LoanWas {
 	return append([]LoanWas{{ln.Task, ln.Model}}, ln.Was...)
 }
 
+// joinLoans puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
+// and that run a model an earlier task loaded. Such a task loads nothing and so got no note of its own: once the
+// earlier task had ended and the node was left alone for a while (the task waits for an answer, or for Resume), the
+// node went back to its previous model, or to none, under a task that had planned with the one it found. The loan
+// becomes this task's, as when it loads a model itself: the node goes back when every task named has ended.
+func (c *Controller) joinLoans(task string, kept []ModelSwap) {
+	c.mu.Lock()
+	changed := false
+	for _, k := range kept {
+		n, hb := c.nodes[k.Node], c.peekLiveLocked(k.Node).hb
+		if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil {
+			continue
+		}
+		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
+		// Not while its previous model is on its way back (the mark, or any load): then this task finds what comes.
+		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
+			continue
+		}
+		ln := &TaskLoan{Task: task, Model: cur, At: time.Now(), Sent: true}
+		if old.Prev != nil {
+			p := *old.Prev
+			ln.Prev = &p
+		}
+		for _, w := range old.all() {
+			if len(ln.Was) < 8 {
+				ln.Was = append(ln.Was, w)
+			}
+		}
+		if old.Back {
+			// Between two tries to put the previous model back: the load settings are that model's, and the node
+			// still runs the task's. They become the running model's again, as in endLoan.
+			prefs := ModelLoad{Name: cur}
+			if m := c.models[cur]; m != nil {
+				prefs.Ctx = m.Ctx
+			}
+			n.LoadPrefs = &prefs
+		}
+		n.LoadPrefs.Loan = ln
+		changed = true
+	}
+	if changed {
+		c.saveNodesLocked()
+	}
+	c.mu.Unlock()
+}
+
 // loanSent notes, on disk, that a task's load is about to be sent to the node (loadPipeline calls it right before
 // each send). From then on a node that still reports its previous model proves nothing. A put-back's own load
 // does not count: it is the previous model that it sends.
