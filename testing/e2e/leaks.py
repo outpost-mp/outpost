@@ -104,17 +104,27 @@ admin = opener()
 nobody = opener()
 
 
+def first_of_stream(f):
+    """What a live stream sends at once. It never ends by itself: its pings would keep a plain read going for good."""
+    out = b""
+    for line in f:
+        out += line
+        if b'"t":"changed"' in line or line.startswith(b"event: ping"):
+            break
+    return out
+
+
 def call(path, body=None, method=None, raw=None, ctype="application/json", op=None, ok=(200, 201, 202, 204), timeout=120, headers=None, full=False):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     r = urllib.request.Request(U + path, data, {"Content-Type": ctype, **(headers or {})}, method=method)
     try:
         with (op or admin).open(r, timeout=timeout) as f:
-            b, code, hdrs = f.read(), f.status, str(f.headers)
+            b, code, hdrs = first_of_stream(f) if "event-stream" in f.headers.get("Content-Type", "") else f.read(), f.status, str(f.headers)
     except urllib.error.HTTPError as e:
         b, code, hdrs = e.read(), e.code, str(e.headers)
     except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
         if ok is None:
-            return None  # the controller is restarting, or the answer never ends (a stream)
+            return None  # the controller is restarting
         raise
     if ok is not None and code not in ok:
         raise AssertionError(f"{method or ('POST' if data is not None else 'GET')} {path}: {code} {b[:300]!r}")
@@ -339,7 +349,7 @@ def pids(kind):
             a = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
         except OSError:
             continue
-        if len(a) > 1 and a[0].endswith(b"outpost") and a[1] == kind.encode() and E.rstrip("/").encode() in b" ".join(a):
+        if len(a) > 1 and a[0].endswith(b"outpost") and a[1] == kind.encode() and E.encode() in b" ".join(a):
             out.append(int(p))
     return out
 
