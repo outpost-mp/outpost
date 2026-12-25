@@ -350,6 +350,7 @@ func (c *Controller) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 			log.Printf("delete account %s: something saved late could not be removed: %v", id, err)
 		}
 	}
+	c.localUsage().forgetTokenOwner(id)
 	c.signInsSavedNow() // "deleted" is only answered once the sign-ins, tokens and share links are gone from the disk too
 	c.sharesSavedNow()
 	c.audit(r, "user.delete", name)

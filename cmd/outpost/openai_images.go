@@ -44,6 +44,7 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 			}
 			if tok >= 0 {
 				scope = c.apiTokens[tok].Scope
+				withToken(r, c.apiTokens[tok].ID)
 				if isDue(c.apiTokens[tok].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[tok].LastUsed = time.Now()
 					c.saveAPITokensLocked()
@@ -178,14 +179,21 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 	}
 	var data []pic
 	var firstErr string
+	made := 0
 	c.gens.mu.Lock()
 	items := append([]*GenItem(nil), rec.Items...)
 	statuses := make([]string, len(items))
 	errs := make([]string, len(items))
 	for i, it := range items {
 		statuses[i], errs[i] = it.Status, it.Error
+		if it.Status == "done" {
+			made++
+		}
 	}
 	c.gens.mu.Unlock()
+	if made > 0 {
+		c.recordTokenUse(r.Context(), tokenUse{Pictures: made})
+	}
 	scheme := "https"
 	if r.TLS == nil {
 		scheme = "http"

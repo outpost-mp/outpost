@@ -32,6 +32,9 @@ type localUsage struct {
 	clk  *clockWatch          // nil (tests) trusts the clock
 	Days map[string]*localDay `json:"days"` // "2026-11-24"
 	last time.Time
+	// Per API token (token_usage.go): month -> token id. TokensSince is the day this began, when the days had counts already.
+	Tokens      map[string]map[string]*tokenUse `json:"tokens,omitempty"`
+	TokensSince string                          `json:"tokens_since,omitempty"`
 }
 
 func (c *Controller) localUsage() *localUsage {
@@ -43,6 +46,9 @@ func (c *Controller) localUsage() *localUsage {
 				if json.Unmarshal(b, l) != nil || l.Days == nil {
 					l.Days = map[string]*localDay{}
 				}
+			}
+			if len(l.Days) > 0 && l.Tokens == nil && l.TokensSince == "" { // written by a version from before the counts per token
+				l.TokensSince = time.Now().Format(time.DateOnly)
 			}
 		}
 		c.local = l
@@ -72,7 +78,11 @@ func (c *Controller) recordLocal(out *InferenceOutput) {
 	if out.TokensPerSec > 0 {
 		d.Secs += float64(out.OutputTokens) / out.TokensPerSec
 	}
-	// Saving on every call would rewrite the file hundreds of times during a task; once every 20 seconds is enough.
+	l.saveSoonLocked(now)
+}
+
+// saveSoonLocked: saving on every call would rewrite the file hundreds of times during a task; once every 20 seconds is enough.
+func (l *localUsage) saveSoonLocked(now time.Time) {
 	if l.path != "" && now.Sub(l.last) > 20*time.Second {
 		l.last = now
 		l.saveLocked(now)
@@ -85,6 +95,11 @@ func (l *localUsage) saveLocked(now time.Time) {
 	for k := range l.Days {
 		if settled && k < cut {
 			delete(l.Days, k)
+		}
+	}
+	for k := range l.Tokens {
+		if settled && k < cut[:7] {
+			delete(l.Tokens, k)
 		}
 	}
 	b, _ := json.Marshal(l)

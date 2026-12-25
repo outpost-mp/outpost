@@ -341,6 +341,7 @@ func (c *Controller) authCheck(h http.HandlerFunc, allowToken, adminOnly bool) h
 			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope == "" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
 				who = c.tokenUserLocked(&c.apiTokens[i])
+				withToken(r, c.apiTokens[i].ID)
 				if isDue(c.apiTokens[i].LastUsed, time.Now(), time.Minute) {
 					c.apiTokens[i].LastUsed = time.Now()
 					c.saveAPITokensLocked()

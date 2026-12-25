@@ -335,8 +335,10 @@ type spendView struct {
 	CapUSD     float64         `json:"cap_usd"`
 	Paused     int             `json:"paused"` // tasks waiting at the monthly cap
 	Current    bool            `json:"current"`
-	Local      LocalMonth      `json:"local"`            // the cluster's own models this month (localusage.go)
-	Energy     *energyView     `json:"energy,omitempty"` // admins only: the whole cluster's estimated electricity (energy.go)
+	Local      LocalMonth      `json:"local"`                  // the cluster's own models this month (localusage.go)
+	Tokens     []tokenUseView  `json:"tokens,omitempty"`       // use per API token, a person's own or everybody's (token_usage.go)
+	TokenSince string          `json:"tokens_since,omitempty"` // the day that count began, when it was during this month
+	Energy     *energyView     `json:"energy,omitempty"`       // admins only: the whole cluster's estimated electricity (energy.go)
 }
 
 // spendViewFor is the spending page for a month. With a user id (a plain user) it shows only that person's tasks and
@@ -462,6 +464,7 @@ func (c *Controller) handleSpending(w http.ResponseWriter, r *http.Request) {
 	if me.isAdmin() {
 		v.Energy = c.energyViewFor(v.Month)
 	}
+	v.Tokens, v.TokenSince = c.tokenUseFor(v.Month, uid)
 	writeJSON(w, 200, v)
 }
 

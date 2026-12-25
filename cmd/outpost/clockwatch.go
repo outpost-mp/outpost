@@ -398,6 +398,20 @@ func (l *localUsage) tidyFuture(now time.Time) {
 		}
 		t.Calls, t.In, t.Cached, t.Out, t.Secs = t.Calls+d.Calls, t.In+d.In, t.Cached+d.Cached, t.Out+d.Out, t.Secs+d.Secs
 	}
+	for k, m := range l.Tokens {
+		if k <= last[:7] {
+			continue
+		}
+		delete(l.Tokens, k)
+		for id, u := range m {
+			if u != nil {
+				l.tokenLocked(today[:7], id, u)
+			}
+		}
+	}
+	if l.TokensSince > last {
+		l.TokensSince = today
+	}
 }
 
 // tidyFuture counts what was spent in a month that has not come yet as spent today, so the monthly cap holds.

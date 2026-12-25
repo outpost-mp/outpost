@@ -240,6 +240,7 @@ func (c *Controller) Embed(ctx context.Context, want, role string, texts []strin
 	for _, v := range res.Vectors {
 		normalize(v)
 	}
+	c.recordTokenUse(ctx, tokenUse{Embeds: 1, EmbedIn: res.Tokens})
 	c.useStore().note(id, m.Name, time.Now()) // "Last used" on the Models page (model_use.go)
 	return res, nil
 }

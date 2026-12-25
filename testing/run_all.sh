@@ -130,7 +130,7 @@ e2e() {
 	sh testing/e2e/run.sh up
 	python3 testing/e2e/rigreset.py save
 	# groups.py goes first: it expects no groups yet and drags rows in a short sidebar.
-	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py staleui.py keepsel.py idletab.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py connoauth.py mcpprogram.py updinterval.py pickbestall.py taskrewind.py attack.py inject.py"
+	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py staleui.py keepsel.py idletab.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py tokenusage.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py connoauth.py mcpprogram.py updinterval.py pickbestall.py taskrewind.py attack.py inject.py"
 	# E2E_FULL (the nightly run) also runs every other browser script, about 25 more minutes; until 2026-12-11 these
 	# only ran by hand, so they had gone stale unseen
 	# (TestE2EScriptsAreRun fails for a script in no list). shots.py is a screenshot helper, not a test, and stays out.

@@ -184,7 +184,8 @@ func cliSpending(args []string, out, errOut io.Writer) int {
 			Title string  `json:"title"`
 			USD   float64 `json:"usd"`
 		} `json:"top"`
-		Local LocalMonth `json:"local"`
+		Local  LocalMonth     `json:"local"`
+		Tokens []tokenUseView `json:"tokens"`
 	}
 	raw, err := c.getJSON(path, &v)
 	if err != nil {
@@ -208,6 +209,13 @@ func cliSpending(args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(out, ", %.1f tok/s on average", v.Local.AvgTPS)
 	}
 	fmt.Fprintln(out)
+	for i, t := range v.Tokens {
+		if i == 10 {
+			fmt.Fprintf(out, "  and %d more tokens (--json lists them all)\n", len(v.Tokens)-i)
+			break
+		}
+		fmt.Fprintf(out, "  %s\n", t.line())
+	}
 	for i, t := range v.Top {
 		if i == 5 {
 			break
