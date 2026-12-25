@@ -357,6 +357,7 @@ document.addEventListener('click', async (e) => {
       case 'keep-free': setKeepFree(id); break;
       case 'health-reset': resetHealth(id); break;
       case 'yield': toggleYield(id); break;
+      case 'battery': toggleBattery(id); break;
       case 'gpu-recheck': gpuRecheck(id); break;
       case 'model-control': toggleModelControl(id); break;
       case 'task-models': toggleTaskModels(id); break;

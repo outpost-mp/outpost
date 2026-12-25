@@ -506,7 +506,7 @@ func (c *Controller) benchBlockedLocked(id string) string {
 	case c.peekLiveLocked(id).conn == nil || hb == nil:
 		return "the node is offline"
 	case hb.Paused:
-		return "the node is paused"
+		return pausedText(hb)
 	case hb.LoadedModel == "" || !hb.InferenceRdy:
 		return "no model is ready on the node"
 	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil:

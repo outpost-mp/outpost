@@ -53,8 +53,9 @@ func pausedPath(dataDir string) string  { return filepath.Join(dataDir, "paused"
 
 func (n *Node) isPaused() bool {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.paused
+	p := n.paused
+	n.mu.Unlock()
+	return p || n.restWhy() != ""
 }
 
 // setPaused stops or allows new work from the tray icon. It is remembered across restarts.
@@ -118,12 +119,13 @@ func (n *Node) loadPaused() {
 	n.paused, n.pausedBy, n.pausedUntil = true, pf.By, pf.Until
 }
 
-// pauseInfo is the pause state for the heartbeat.
+// pauseInfo is the pause state for the heartbeat. A pause somebody asked for is named before a rest (node_rest.go).
 func (n *Node) pauseInfo() (bool, string, *time.Time) {
+	rest := n.restWhy()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.paused {
-		return false, "", nil
+		return rest != "", rest, nil
 	}
 	if n.pausedUntil.IsZero() {
 		return true, n.pausedBy, nil
@@ -159,6 +161,7 @@ func (n *Node) applyPause(pr NodePause) {
 	}
 	switch pr.Mode {
 	case "resume":
+		n.restBypass() // first: the report that the pause is over must not show a rest
 		n.setPausedBy(false, "web", time.Time{})
 	case "now":
 		n.pauseNowBy("web", until)
@@ -224,6 +227,7 @@ type controlStatus struct {
 	Controller  string `json:"controller"`
 	Online      bool   `json:"online"`
 	Paused      bool   `json:"paused"`
+	PausedBy    string `json:"paused_by,omitempty"`
 	Model       string `json:"model"`
 	ModelReady  bool   `json:"model_ready"`
 	ModelCold   string `json:"model_cold,omitempty"` // unloaded (idle or from the tray); loads on the next request
@@ -358,6 +362,7 @@ func (n *Node) controlMux(token string) *http.ServeMux {
 		writeJSON(w, 200, n.controlStatus())
 	}))
 	mux.HandleFunc("POST /resume", auth(func(w http.ResponseWriter, r *http.Request) {
+		n.restBypass()
 		n.setPaused(false)
 		writeJSON(w, 200, n.controlStatus())
 	}))
@@ -407,6 +412,7 @@ func (n *Node) controlStatus() controlStatus {
 	n.mu.Lock()
 	st.Problem = n.problem
 	n.mu.Unlock()
+	_, st.PausedBy, _ = n.pauseInfo()
 	st.ModelCold = n.llama.coldModel()
 	n.llama.mu.Lock()
 	st.Pooled = n.llama.cmd != nil && n.llama.opts.pooled()

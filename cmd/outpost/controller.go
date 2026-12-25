@@ -68,8 +68,10 @@ type NodeRec struct {
 	// loads treat the node as that much smaller. 0 = none (keepfree.go).
 	KeepFreeVRAMGB float64 `json:"keep_free_vram_gb,omitempty"`
 	KeepFreeRAMGB  float64 `json:"keep_free_ram_gb,omitempty"`
-	Local          bool    `json:"local,omitempty"`        // the built-in node run by this controller (controller_localnode.go)
-	StorageFull    string  `json:"storage_full,omitempty"` // "" = remove old models at the limit, "refuse" = refuse the copy
+	// WorkOnBattery lets a laptop take new work on battery and when very hot too (node_rest.go).
+	WorkOnBattery bool   `json:"work_on_battery,omitempty"`
+	Local         bool   `json:"local,omitempty"`        // the built-in node run by this controller (controller_localnode.go)
+	StorageFull   string `json:"storage_full,omitempty"` // "" = remove old models at the limit, "refuse" = refuse the copy
 	// TaskModels lets a task load its best-fit model here before work starts (tasks_models.go).
 	// nil = on (taskModelsOn); an explicit false is kept.
 	TaskModels *bool `json:"task_models,omitempty"`

@@ -299,6 +299,7 @@ type llamaMgr struct {
 	wakeMu    sync.Mutex // one reload at a time
 	yieldMu   sync.Mutex // guards yield (gpu_yield.go)
 	yield     gpuYield
+	yieldTurn sync.Mutex // one look at the other programs, with the unload it may lead to, at a time
 
 	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
@@ -485,6 +486,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 			_ = cmd.Process.Kill()
 			<-exited
 		}
+		l.n.noteGPUStop()
 	}
 	l.n.kvAfterStop(kv)
 	return epoch, true
@@ -1121,6 +1123,7 @@ func crashesBefore(restarts int, ran time.Duration) int {
 // watch restarts llama-server if it exits unexpectedly: 3 tries, counted anew after a good run (crashForget).
 func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
 	err := cmd.Wait()
+	l.n.noteGPUStop()
 	close(exited)
 	l.mu.Lock()
 	if l.gen != gen { // stopped or replaced on purpose
@@ -1373,6 +1376,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 					continue
 				}
 				l.ready, l.readyAt = true, time.Now()
+				l.lastUsed = l.readyAt // whoever asked for it gets a moment before it may make room for a game
 				l.mu.Unlock()
 				return nil
 			}

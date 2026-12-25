@@ -78,7 +78,7 @@ func TestSpeedCheckIsNotAnotherProgram(t *testing.T) {
 	l := &llamaMgr{cmd: &exec.Cmd{}, ready: true, checking: 1, idleAfter: time.Second}
 	l.yield.on = true
 	now := time.Now()
-	l.yieldObserve([]int{90}, now)
+	l.yieldObserve(yieldIn{pct: 90, known: true}, now)
 	if !l.yield.since.IsZero() {
 		t.Error("the speed check counted as another program")
 	}
@@ -89,7 +89,7 @@ func TestSpeedCheckIsNotAnotherProgram(t *testing.T) {
 		t.Errorf("unloadNow during a speed check: %v", err)
 	}
 	l.checking = 0
-	l.yieldObserve([]int{90}, now)
+	l.yieldObserve(yieldIn{pct: 90, known: true}, now)
 	if l.yield.since.IsZero() {
 		t.Error("a busy GPU without work of ours must count")
 	}

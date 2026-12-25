@@ -574,7 +574,7 @@ func TestVLLMAndLlamaTakeTurns(t *testing.T) {
 	}
 	// GPU yield is llama-server's: it must not mark the vLLM model as not ready.
 	for i := 0; i < 20; i++ {
-		n.llama.yieldObserve([]int{99}, time.Now().Add(time.Duration(i)*time.Minute))
+		n.llama.yieldObserve(yieldIn{pct: 99, known: true}, time.Now().Add(time.Duration(i)*time.Minute))
 	}
 	if hb := n.buildHeartbeat(); !hb.InferenceRdy || hb.GPUYielding {
 		t.Errorf("GPU yield reached a vLLM model: %+v", hb)

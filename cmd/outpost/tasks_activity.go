@@ -149,8 +149,13 @@ func (c *Controller) activityFor(t *Task) *actDetail {
 			d.Stall = name + " is offline. Anything it was running is marked lost after 60 seconds and retried, so this should pick up when it reconnects."
 		case hb != nil && hb.Paused:
 			by := "from its tray menu"
-			if hb.PausedBy == "web" {
+			switch hb.PausedBy {
+			case "web":
 				by = "from the web UI"
+			case restBattery:
+				by = "because it runs on battery"
+			case restHeat:
+				by = "because it is very hot"
 			}
 			d.Stall = name + " is paused " + by + "; this step waits until it accepts work again."
 		}

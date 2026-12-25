@@ -658,6 +658,7 @@ func (v *vllmMgr) stopLocked(clearErr bool) bool {
 	}
 	v.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
+		defer v.n.noteGPUStop()
 		v.n.pushHeartbeat()
 		termProcGroup(cmd)
 		select {
