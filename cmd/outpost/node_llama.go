@@ -626,6 +626,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			fail("draft model %s: %v", ml.Draft, err)
 			return true
 		}
+		defer l.n.markModelBusy(ml.Draft)()
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
 	}
@@ -648,6 +649,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) && ml.SplitMode == "" {
 		if d := autoDraftFor(l.n.listModels(), ml.Name); d != "" {
 			if p, err := l.n.mainModelPath(d); err == nil {
+				defer l.n.markModelBusy(d)()
 				ml.Draft, ml.DraftPath, autoDraft = d, p, true
 				l.n.touchModel(d)
 				log.Printf("load %s: speculative decoding with %s", ml.Name, d)
