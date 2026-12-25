@@ -45,6 +45,7 @@ type NodeRec struct {
 	LoadPrefs   *ModelLoad    `json:"load_prefs,omitempty"`    // last model loaded from the UI
 	EngineIdle  bool          `json:"engine_idle,omitempty"`   // the idle unload also stops a vLLM model on this node (off: vLLM takes minutes to start again)
 	YieldGPU    *bool         `json:"yield_gpu,omitempty"`     // unload the model while another program uses the GPU (gpu_yield.go); nil = on (yieldOn)
+	LoadDue     string        `json:"load_due,omitempty"`      // the model of a person's load that the node was not told of yet; still there after a restart, that load was cut off (load_due.go)
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
 	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
@@ -464,6 +465,7 @@ func runController(args []string) error {
 	go c.recallIndexLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
+	c.lostLoads()          // before a node can connect (load_due.go)
 	c.holdOwnTrialFailed() // before anything can install that version again
 	c.mu.Lock()
 	c.ghRunning = true

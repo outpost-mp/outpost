@@ -342,6 +342,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), byHandKey{}, true))
 	p := newPipeline(cancel)
+	p.byHand = true
 	// The checks above ran in separate locked sections; claim the node in one section that
 	// checks again, so two requests (or a request and the pool keeper) cannot both pass.
 	if loadClaimHook != nil {
@@ -380,7 +381,10 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.poolFreshLocked(id)
 	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
 	oldPool := n.Pool
-	n.LoadPrefs, n.PoolGave = &ml, nil
+	n.LoadPrefs, n.PoolGave, n.LoadDue = &ml, nil, ""
+	if len(req.Pool) == 0 {
+		n.LoadDue = ml.Name
+	}
 	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
 	was := c.poolGaveLocked(id, settled, false)
 	for _, h := range req.Pool {
@@ -771,7 +775,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		p.cancel() // stop a setup still in progress
 	}
 	if n := c.nodes[id]; n != nil {
-		n.LoadPrefs = nil
+		n.LoadPrefs, n.LoadDue = nil, ""
 		pool, n.Pool = n.Pool, nil
 		c.saveNodesLocked()
 	}

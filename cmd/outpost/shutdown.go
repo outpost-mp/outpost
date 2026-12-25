@@ -55,6 +55,7 @@ func (c *Controller) prepareRestart(why string) {
 func (c *Controller) restartFailed() {
 	controllerClosing.Store(false)
 	c.clearResumeMarks()
+	c.dropEndedLoads()
 	if c.localNodeOn() {
 		c.startLocalNode()
 	}
