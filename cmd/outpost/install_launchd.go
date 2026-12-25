@@ -158,7 +158,10 @@ func installNodeDarwin(args []string) error {
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
 	_ = fsf.Parse(args)
 	if *data == "" {
-		plist, _ := os.ReadFile(launchDaemonPath)
+		plist, err := os.ReadFile(launchDaemonPath)
+		if err != nil && !os.IsNotExist(err) {
+			return err // joining as a new node would leave the installed one's models behind
+		}
 		kept, err := keptNodeData(plistNodeData(string(plist)), defaultDataDir("node"))
 		if err != nil {
 			return err
