@@ -48,10 +48,15 @@ func TestHandOverWaitsForANode(t *testing.T) {
 	hb := r.c.peekLiveLocked("n1").hb
 	r.c.liveLocked("n1").hb = nil
 	r.c.mu.Unlock()
+	waiting := func() bool {
+		r.task.mu.Lock()
+		defer r.task.mu.Unlock()
+		return strings.Contains(r.logs(), "Waiting for a node")
+	}
 	run := func(ctx context.Context) chan bool {
 		done := make(chan bool, 1)
 		go func() { done <- r.c.handOver(ctx, r.task) }()
-		for deadline := time.Now().Add(10 * time.Second); !strings.Contains(r.logs(), "Waiting for a node"); time.Sleep(time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); !waiting(); time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("it did not wait")
 			}
