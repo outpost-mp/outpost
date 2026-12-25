@@ -43,12 +43,18 @@ async def main():
         assert await pg.locator("[data-opinion]").count() == 0, "no advisor, no button"
         # The model that wrote the answer has no second opinion to give.
         await advisor(pg, "model:")
+        assert await pg.inner_text("#set-advisor-cost") == "", "a model on a node costs nothing"
         await pg.screenshot(path=S + "settings-light.png")
         await pg.goto(chat); await pg.wait_for_selector(".chat-answer [data-regen]:enabled", state="attached")
         await pg.wait_for_timeout(2500)
         assert await pg.locator("[data-opinion]").count() == 0, "the same model gives no second opinion"
         # Another model does.
         await advisor(pg, "claude:")
+        # Settings shows the same kind of cost as the model picker, and the price per million tokens under the list.
+        name = await pg.eval_on_selector("#set-advisor", "s => s.selectedOptions[0].textContent"); line = await pg.inner_text("#set-advisor-cost")
+        assert "$0." in name and "per M" not in name, name
+        assert "A second opinion costs" in line and "Price per million tokens: $" in line, line
+        await pg.screenshot(path=S + "settings-paid.png")
         # A paid advisor has no button in Local-only mode, nor under a line Outpost wrote itself.
         await pg.goto(chat); await pg.wait_for_selector("[data-opinion]", state="attached", timeout=15000)
         assert await pg.evaluate("() => opinionBtn({ id: 'x', text: 'Started a thread for this:' })") == "", "Outpost's own lines need no second opinion"

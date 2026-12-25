@@ -119,7 +119,7 @@ async function loadSettings() {
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
   $('set-idle').value = settings.idle_unload || '';
   if (saveRefused || document.activeElement !== $('set-advisor')) $('set-advisor').innerHTML = advisorOptions(settings.advisor || '');
-  saveRefused = false;
+  saveRefused = false; advisorCost();
   if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
   if (document.activeElement !== $('set-health-red')) $('set-health-red').value = settings.health_red || 15;
@@ -418,12 +418,18 @@ function advisorOptions(cur) {
   const seen = new Set();
   const add = (v, label, off) => { if (seen.has(v)) return ''; seen.add(v); return opt(v, label, off); };
   const local = [...new Set(((state && state.nodes) || []).filter((n) => n.online && n.heartbeat && n.heartbeat.loaded_model).map((n) => n.heartbeat.loaded_model))].sort().map((m) => add('model:' + m, m)).join('');
-  const claude = (settings.claude_models || []).filter((m) => !m.gone).map((m) => add('claude:' + m.id, m.label + (m.in ? ` ($${m.in} / $${m.out} per M tokens)` : ''), !settings.has_anthropic_key)).join('');
+  const claude = (settings.claude_models || []).filter((m) => !m.gone).map((m) => add('claude:' + m.id, m.label + (pickCost(m, true) ? ` · ${pickCost(m, true)}` : ''), !settings.has_anthropic_key)).join('');
   const or = settings.openrouter_model ? add('openrouter:' + settings.openrouter_model, settings.openrouter_label || settings.openrouter_model, !settings.has_openrouter_key) : '';
   const gone = cur && !seen.has(cur) ? opt(cur, cur.replace(/^[a-z]+:/, '') + (cur.startsWith('model:') ? ' (not loaded now)' : '')) : '';
   const group = (label, o) => (o ? `<optgroup label="${label}">${o}</optgroup>` : '');
   return opt('', 'Off') + gone + group('Loaded on your nodes', local) + group(settings.has_anthropic_key ? 'Claude (paid)' : 'Claude (add an API key first)', claude) + group('OpenRouter (paid)', or);
 }
+// The list gives the same rough cost as the model picker (pickCost, planner.js); the line under it has the exact price of the one picked.
+function advisorCost() {
+  const v = $('set-advisor').value, m = v.startsWith('claude:') && (settings.claude_models || []).find((x) => x.id === v.slice(7)), c = m && pickCost(m, true);
+  $('set-advisor-cost').textContent = c ? `A second opinion costs ${c}, more in a long chat. Price per million tokens: $${m.in} in, $${m.out} out.` : '';
+}
+$('set-advisor').addEventListener('change', advisorCost);
 $('set-advisor-save').onclick = () => saveSettings({ advisor: $('set-advisor').value }, 'Advisor saved');
 $('set-kvcache-save').onclick = () => saveSettings({ kv_cache: $('set-kvcache').value }, 'Chat caches saved');
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
