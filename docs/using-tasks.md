@@ -712,7 +712,8 @@ pasted before switching from **Ask** to **Task** go along too; only a page added
 text from outside, so remove it to start the task. A `.zip` becomes the
 task's starting files (one top-level folder is stripped; scripts stay executable). In a project they go over the project's files,
 once the task is accepted and no other task works in the project; the conversation says how many files were put there and how many
-others they replaced, and an Undo of a request does not take them back. A PDF, Word (`.docx`), Excel (`.xlsx`),
+others they replaced, and an Undo of a request does not take them back. While the task waits for another one, it holds up neither
+updates nor pictures. If it is stopped or deleted while the files go in, the project gets back what it had. A PDF, Word (`.docx`), Excel (`.xlsx`),
 PowerPoint (`.pptx`), OpenDocument (`.odt`, `.odp`), RTF or EPUB file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
 planner as context, not to the writing nodes. Images are attached the same way (see above); other binary files

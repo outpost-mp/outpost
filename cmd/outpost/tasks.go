@@ -212,6 +212,9 @@ type Task struct {
 	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
 	stallNote time.Time      // time of the stall warning event, so it is not counted as life
 
+	projectWaits int        // runs of it that wait for the project before the attached files go in (placeStart); mu
+	placeMu      sync.Mutex // held while the attached files go into the project; taken with no other lock held
+
 	saveTimer *time.Timer // pending delayed save (saveSoonLocked)
 	mu        sync.Mutex
 	dir       string
@@ -267,7 +270,8 @@ func (t *Task) saveLocked() {
 
 // retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so
 // that nothing saves into the folder after the caller removes it. A stuck goroutine does not
-// block the delete: its saves are already no-ops.
+// block the delete: its saves are already no-ops. Only attached files on their way into the project are waited for to
+// the end: the folder has the originals to put back (placeFiles looks at deleted after every file).
 func (t *Task) retire() {
 	t.mu.Lock()
 	t.deleted = true
@@ -283,6 +287,8 @@ func (t *Task) retire() {
 		forgetUnsaved(t.dir)
 	}
 	t.waitStopped()
+	t.placeMu.Lock()
+	defer t.placeMu.Unlock()
 }
 
 // waitStopped waits, up to retireWait, for the task's goroutine to end.

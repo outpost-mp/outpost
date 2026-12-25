@@ -5,6 +5,7 @@ package main
 // web UI can show what the round changed and put the files back (Undo a round).
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,21 +72,38 @@ func (t *Task) snapshot(rel string) error {
 	t.mu.Lock()
 	n := t.Round
 	t.mu.Unlock()
-	return t.snapshotIn(max(n, 1), []string{rel})
-}
-
-// snapshotIn is snapshot for several files at once, in round n (0: the files of an attached zip, see placeStart).
-func (t *Task) snapshotIn(n int, rels []string) error {
 	if t.isDeleted() { // a late worker must not make the removed folder again
 		return errTaskDeleted
 	}
-	dir := t.roundDir(n)
+	dir := t.roundDir(max(n, 1))
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	m := readManifest(dir)
-	now := time.Now()
+	if err := t.keepLocked(dir, &m, shortRel(rel), time.Now()); err != nil {
+		return err
+	}
+	return saveManifest(dir, m)
+}
+
+// keepStart keeps what the files of an attached zip are about to replace, as round 0. After a restart on the way the
+// round may list a file already: one that has the zip's content was put there by us, so its original stays; anything
+// else there now, perhaps the work of another task since, is what this run replaces, and is kept instead.
+func (t *Task) keepStart(ctx context.Context, rels []string) error {
+	dir := t.roundDir(0)
+	m := readManifest(dir) // nothing else writes round 0 while placeMu is held, so other tasks' writes need not wait for all of it
 	for _, rel := range rels {
-		if err := t.keepLocked(dir, &m, shortRel(rel), now); err != nil {
+		if err := t.placeStopped(ctx); err != nil {
+			return err
+		}
+		rel = shortRel(rel)
+		if _, listed := m.Files[rel]; listed && !t.startPlaced(rel) {
+			delete(m.Files, rel)
+			delete(m.Modes, rel)
+		}
+		snapMu.Lock()
+		err := t.keepLocked(dir, &m, rel, time.Now())
+		snapMu.Unlock()
+		if err != nil {
 			return err
 		}
 	}

@@ -27,6 +27,12 @@ func activeStatus(s string) bool {
 	return false
 }
 
+// workingLocked is activeStatus without the time a task waits for its project before its attached files go in
+// (placeStart): nothing of it runs then, and the task ahead may wait for a person for days. t.mu must be held.
+func (t *Task) workingLocked() bool {
+	return activeStatus(t.Status) && t.projectWaits == 0
+}
+
 // lastSign is the newest sign of life: the last log event, or output from a
 // live model call.
 func lastSign(t *Task, now time.Time) time.Time {
@@ -70,7 +76,7 @@ func (c *Controller) checkStalled(now time.Time) int {
 	marked := 0
 	for _, t := range list {
 		t.mu.Lock()
-		if !activeStatus(t.Status) || len(t.asks) > 0 || t.loadingModelsLocked() { // an agent that asked something waits for the person
+		if !t.workingLocked() || len(t.asks) > 0 || t.loadingModelsLocked() { // an agent that asked something waits for the person
 			t.Stalled = false
 			t.mu.Unlock()
 			continue
