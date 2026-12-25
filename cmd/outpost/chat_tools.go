@@ -506,6 +506,8 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	}
 	// One result may take about a third of the budget, so a few of them and the conversation fit.
 	capChars := max(min(chatToolPageCap, ctxTok, budget/3), chatToolKeepMin)
+	script := &scriptRun{}
+	ctx = context.WithValue(ctx, scriptRunKey{}, script) // a card a script's call shows finds its place by it
 	// dispatch runs one tool call and returns the text for the model. A direct call and a call from a
 	// script (chat_script.go) both come through here, so every check a tool makes (the person's approval,
 	// outside text, who may use it) holds for both.
@@ -547,7 +549,6 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		return c.runChatTool(ctx, call, capChars, st)
 	}
 	// scriptTools: what a script may call right now (tools shown later by all_tools or a loaded skill included).
-	script := &scriptRun{}
 	scriptTools := func() []agentTool {
 		out := make([]agentTool, 0, len(callable))
 		for _, t := range callable {
