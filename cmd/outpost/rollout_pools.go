@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// poolMateWait is how long the end of a rollout waits for a pool with a node that is offline: without it nothing loads.
+// poolMateWait is how long a rollout waits for a pool with a node that stays offline (without it nothing loads), and for a
+// job on a node whose pool is stopped already.
 var poolMateWait = 2 * time.Minute
 
 // poolMainsLocked gives the main node of each node that is in a pool, a main node included.
@@ -44,74 +45,139 @@ func (c *Controller) poolAwayLocked(main string) bool {
 	return off(main) || slices.ContainsFunc(c.nodes[main].Pool, off)
 }
 
-// modelLater takes the model check off the first nodes that are the main node of a pool with more nodes to update: loading
-// the pooled model before those restart would be for nothing. It returns them; restOfPools does that check.
-func (c *Controller) modelLater(run *rolloutRun, infos []canaryInfo, queue []string) (later []canaryInfo) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	mains, due := c.poolMainsLocked(), map[string]bool{}
-	for _, id := range queue {
-		due[mains[id]] = true
+// poolCurrentLocked says whether every node of this pool is online, on the version this rollout brings to its system.
+func (c *Controller) poolCurrentLocked(run *rolloutRun, main string) bool {
+	if c.nodes[main] == nil || c.poolAwayLocked(main) {
+		return false
 	}
-	for i, in := range infos {
-		if in.hadModel && mains[in.id] == in.id && due[in.id] {
-			infos[i].hadModel = false
-			in.exec = false
-			later = append(later, in)
+	for _, id := range append([]string{main}, c.nodes[main].Pool...) {
+		n := c.nodes[id]
+		if n == nil || n.Hello == nil {
+			return false
+		}
+		if v := run.version[platformKey(n.Hello.OS, n.Hello.Arch)]; v != "" && compareVersions(n.Hello.AgentVersion, v) < 0 {
+			return false
 		}
 	}
-	return later
+	return true
 }
 
-// restOfPools updates the nodes of queue whose pool lost a first node, before anything else goes on. later are first nodes
-// whose model is checked now. It returns the nodes that still wait, and why the rollout must stop, or "".
-func (c *Controller) restOfPools(run *rolloutRun, queue []string, later []canaryInfo, waiting int) (rest []string, stopped string) {
-	var mates []string
+// firstStep follows first nodes until they passed. When one of them stopped a pool, the nodes of that pool in queue follow
+// as soon as it and the first nodes of their systems passed. They do not wait for the first nodes of other systems: one
+// that loads a big model would leave the pool time to load, only to be stopped again. The pooled model is checked after
+// that. firstStep returns the nodes that still wait, and what went wrong, or "".
+func (c *Controller) firstStep(run *rolloutRun, first []canaryInfo, queue []string, waiting int) (rest []string, stopped string) {
 	c.mu.Lock()
 	mains := c.poolMainsLocked()
 	c.mu.Unlock()
+	var mates []string
+	due, needed := map[string]bool{}, map[string]bool{} // pools with nodes to update, and the systems of those nodes
 	for _, id := range queue {
 		if m := mains[id]; m != "" && run.touched[m] {
 			mates = append(mates, id)
+			due[m] = true
+			needed[run.systemOf(id)] = true
 		} else {
 			rest = append(rest, id)
 		}
 	}
 	if len(mates) == 0 {
-		return queue, ""
+		return queue, c.judge(run, first, c.followNodes(first), true)
+	}
+
+	var now, later, others []canaryInfo // later: main nodes whose model is checked once the rest of the pool is back
+	for _, in := range first {
+		m := mains[in.id]
+		switch {
+		case !due[m] && !needed[in.platform]:
+			others = append(others, in)
+			continue
+		case due[m] && m == in.id && in.hadModel:
+			again := in
+			again.passed, again.exec = true, false
+			later = append(later, again)
+			in.hadModel = false
+		}
+		now = append(now, in)
+	}
+	othersDone := make(chan []followed, 1)
+	go func() { othersDone <- c.followNodes(others) }()
+	end := func(rest []string, problem string) ([]string, string) {
+		if more := c.judge(run, others, <-othersDone, true); more != "" {
+			problem = strings.TrimSpace(problem + " " + more)
+		}
+		return rest, problem
+	}
+
+	if problem := c.judge(run, now, c.followNodes(now), true); problem != "" {
+		return end(queue, problem)
 	}
 	if v, held := c.putOnHold(run); held {
-		return queue, fmt.Sprintf(wentBack, v)
+		return end(queue, fmt.Sprintf(wentBack, v))
 	}
-	infos, busy, replaced := c.startWave(run, mates)
+	step, busy, replaced := c.startWave(run, mates)
+	for start := time.Now(); len(busy) > 0 && !replaced && time.Since(start) < poolMateWait; { // a short job: the pool is stopped already, so wait for it
+		time.Sleep(rolloutPoll)
+		var more []canaryInfo
+		more, busy, replaced = c.startWave(run, busy)
+		step = append(step, more...)
+	}
 	rest = append(rest, busy...) // they get another chance in the waves
 	sort.Strings(rest)
-	for i, in := range infos {
-		infos[i].hadModel = in.hadModel || run.pools[in.id] // without its helper it may report no model any more
+	for i, in := range step {
+		step[i].hadModel = in.hadModel || run.pools[in.id] // without its helper it may report no model any more
 	}
-	run.passed -= len(later) // counted again after this check
-	infos = append(infos, later...)
-	if len(infos) > 0 {
-		c.setWave("rolling", infos, len(rest)+waiting, fmt.Sprintf("Updated %d of %d; updating the rest of a pool: %s", run.passed, run.total, someNames(infos)))
-		stopped = c.judge(run, infos, c.followNodes(infos), false)
+	step = append(step, later...)
+	problem := ""
+	if len(step) > 0 {
+		c.setWave("rolling", append(step[:len(step):len(step)], others...), len(rest)+waiting,
+			fmt.Sprintf("Updated %d of %d; updating the rest of a pool: %s", run.passed, run.total, someNames(step)))
+		results := c.followNodes(step)
+		c.mu.Lock()
+		for i, in := range step {
+			// The first try of the new version with this pool: a model that does not load then counts as with a first node.
+			step[i].strict = run.pools[in.id] && c.poolCurrentLocked(run, in.id)
+		}
+		c.mu.Unlock()
+		problem = c.judge(run, step, results, false)
 	}
-	if stopped == "" && replaced {
-		stopped = stoppedReplaced
+	if problem == "" && replaced {
+		problem = stoppedReplaced
 	}
-	return rest, stopped
+	if len(others) > 0 {
+		c.setWave("canary", others, len(rest)+waiting, "Updating "+strings.Join(namesOf(others), ", ")+" first")
+	}
+	return end(rest, problem)
 }
 
-// holdBusyPools takes the pools with a busy node out of a wave: their other nodes would stop the model now, and the busy one
+// systemOf is the system that a node was sorted under when the rollout began.
+func (run *rolloutRun) systemOf(id string) string {
+	for k, g := range run.groups {
+		if slices.Contains(g, id) {
+			return k
+		}
+	}
+	return ""
+}
+
+// busyPoolsLocked gives the main nodes of the pools in which a node has running jobs.
+func (c *Controller) busyPoolsLocked(mains map[string]string) map[string]bool {
+	running, busy := c.runningByNodeLocked(), map[string]bool{}
+	for id, m := range mains {
+		if running[id] > 0 {
+			busy[m] = true
+		}
+	}
+	return busy
+}
+
+// holdBusyPools takes the pools with a busy node out of a wave: their other nodes would stop the model, and the busy one
 // once more later.
 func (c *Controller) holdBusyPools(wave []string) (ready, held []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	mains, busy := c.poolMainsLocked(), map[string]bool{}
-	for _, id := range wave {
-		if m := mains[id]; m != "" && c.runningLocked(id) > 0 {
-			busy[m] = true
-		}
-	}
+	mains := c.poolMainsLocked()
+	busy := c.busyPoolsLocked(mains)
 	for _, id := range wave {
 		if busy[mains[id]] {
 			held = append(held, id)
@@ -127,9 +193,11 @@ func (c *Controller) holdBusyPools(wave []string) (ready, held []string) {
 // in the time a load may take.
 func (c *Controller) waitPools(run *rolloutRun) (notLoaded []string) {
 	start, said := time.Now(), ""
-	waits := map[string]time.Duration{}
+	waits, away := map[string]time.Duration{}, map[string]time.Time{}
 	for id := range run.pools {
-		waits[id] = c.reloadWait(id)
+		if !run.gaveUp[id] { // else its check waited that long already
+			waits[id] = c.reloadWait(id)
+		}
 	}
 	for ; ; time.Sleep(rolloutPoll) {
 		var names []string
@@ -139,13 +207,15 @@ func (c *Controller) waitPools(run *rolloutRun) (notLoaded []string) {
 			if !run.touched[id] || !c.poolComingBackLocked(id) {
 				continue
 			}
-			wait := waits[id]
-			if c.poolAwayLocked(id) {
-				wait = poolMateWait
+			if !c.poolAwayLocked(id) {
+				delete(away, id)
+			} else if away[id].IsZero() {
+				away[id] = time.Now()
 			}
+			gone := !away[id].IsZero() && time.Since(away[id]) >= poolMateWait
 			name := displayName(c.nodes[id])
 			notLoaded = append(notLoaded, name)
-			if time.Since(start) < wait {
+			if !gone && time.Since(start) < waits[id] {
 				names = append(names, name)
 			}
 		}

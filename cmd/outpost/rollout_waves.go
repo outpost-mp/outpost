@@ -35,6 +35,7 @@ type rolloutRun struct {
 	serves  map[string]string // node -> the model it served when the rollout began (a pool counts as its main node)
 	touched map[string]bool   // nodes (a pool: its main node) that this rollout restarted
 	pools   map[string]bool   // main nodes of the pools that had their model loaded, or loading, when it began
+	gaveUp  map[string]bool   // main nodes of pools whose model did not load in the time it may take
 	tested  map[string]string // system -> SHA-256 of the build its first node passed with
 	version map[string]string // system -> version of that build
 	passed  int
@@ -209,6 +210,7 @@ func (c *Controller) startWave(run *rolloutRun, wave []string) (infos []canaryIn
 		switch err := c.startNodeUpdateTo(id, info.sum); {
 		case err == nil:
 			run.touched[main] = true
+			delete(run.gaveUp, main)
 			infos = append(infos, info)
 		case errors.Is(err, errNodeBusy):
 			busy = append(busy, id)
@@ -263,12 +265,9 @@ func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stoppe
 			continue
 		}
 		queue = rest
-		if !again {
-			var held []string
-			wave, held = c.holdBusyPools(wave)
-			busy = append(busy, held...)
-		}
+		wave, held := c.holdBusyPools(wave)
 		infos, wereBusy, replaced := c.startWave(run, wave)
+		wereBusy = append(wereBusy, held...)
 		if again {
 			for _, id := range wereBusy {
 				run.left = append(run.left, c.nodeLabel(id)+" ("+errNodeBusy.Error()+")")
