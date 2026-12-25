@@ -184,7 +184,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.logf("warn", "Tests failed; fix round %d of %d.", round+1, t.fixLimit())
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
-		if gone := t.deletedFiles(); len(gone) > 0 {
+		if gone := agentSees(t.repoDir(), t.deletedFiles()); len(gone) > 0 {
 			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
 		}
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
@@ -299,6 +299,10 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	}
 	for _, b := range resp.FileBlocks() {
 		p := strings.TrimPrefix(b.Path, "./")
+		if why := agentMayWrite(t.repoDir(), p); why != "" {
+			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
+			continue
+		}
 		if err := t.writeFile(p, b.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue

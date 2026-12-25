@@ -363,7 +363,10 @@ It can ask once for the files it wants by name. Workers get the full content of 
 change and only the declarations of files they depend on. Put a `.outpostignore` in the project
 (like `.gitignore`: `#` comments, `!` to re-include, `dir/`, `*.log`, `**/` for any number of folders, as in `**/secrets/*.env`; one difference: `docs/**` hides every folder named `docs`, not only the top one) to keep folders such as
 `vendor/` or `dist/` out of prompts; they stay in the project for builds and tests. `.git/` and
-`node_modules/` are always left out. The one-line summary is the file's first comment, not yet written by a node.
+`node_modules/` are always left out. The agent that fixes failing tests or investigates is
+kept from these files too: it cannot list, search, read or change them, is told that they are hidden, and cannot
+change `.outpostignore` itself. Commands still run on a full copy of the project, so what a test or a program prints
+from a hidden file does reach the model, also a paid one: keep real passwords and keys out of the project. The one-line summary is the file's first comment, not yet written by a node.
 
 **Stop** halts a task and keeps its files; a later message continues from there. **Activity** shows
 the controller's full log for the task. **Files** opens a file tree with line numbers and light
