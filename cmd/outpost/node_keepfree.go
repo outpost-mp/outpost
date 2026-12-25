@@ -50,7 +50,10 @@ func applyKeepFree(ml *ModelLoad, keep int64, total uint64, nGPU int, hasFlag bo
 func (n *Node) keepFreeFile() string { return filepath.Join(n.dataDir, "keep-gpu-free") }
 
 func (n *Node) loadKeepFree() {
-	b, _ := os.ReadFile(n.keepFreeFile())
+	b, err := os.ReadFile(n.keepFreeFile())
+	if err != nil && !os.IsNotExist(err) {
+		log.Printf("could not read how much GPU memory to keep free; the controller will say it again: %v", explainErr(err))
+	}
 	v, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 	n.keepVRAM.Store(max(v, 0))
 }
