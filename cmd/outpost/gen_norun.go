@@ -7,6 +7,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -103,6 +104,17 @@ func (c *Controller) noteSDCrash(id string, rec *GenRec) bool {
 	}
 	c.gens.noRun[key] = is
 	return !is.until.IsZero()
+}
+
+// forgetNoRunLocked gives a node another try with every picture model: its graphics card is back, and a crash or a failed
+// install from while it was missing says nothing about the program with it. c.mu must be held.
+func (c *Controller) forgetNoRunLocked(id string) {
+	if c.gens == nil {
+		return
+	}
+	c.gens.mu.Lock()
+	defer c.gens.mu.Unlock()
+	maps.DeleteFunc(c.gens.noRun, func(k string, _ sdNoRun) bool { return strings.HasPrefix(k, id+"|") })
 }
 
 // madeOnLocked says whether one of the kept pictures of a model was made on that node. gens.mu must be held.

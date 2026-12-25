@@ -42,6 +42,7 @@ The page was checked in a headless browser against stand-in data only.
 
 **Which node makes a picture.** A free node that has the model, with a graphics card first. While that node is busy, the
 picture waits for it, for up to 5 minutes, before it goes to a node that has to download the model or use its processor.
+A node that has just gone offline, for an update say, is waited for in the same way, for about 2 minutes.
 It does not wait while a game runs there. A node on which the picture program does not start or crashes is left out
 ([troubleshooting](troubleshooting.md)).
 

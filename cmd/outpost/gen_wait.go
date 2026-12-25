@@ -10,14 +10,17 @@ import "time"
 // picture the node begins, so a long queue that moves on stays together. A getting-ready elsewhere takes about as long.
 var genWaitFor = 5 * time.Minute
 
+// genRestartFor is how long a node that went offline counts as one that is only restarting.
+const genRestartFor = 2 * time.Minute
+
 // waitLocked says whether a picture should wait although node free (nil: there is none) could take it: a node that has
-// the model and is better placed is busy, and not for longer than genWaitFor yet. It notes the nodes waited for in
+// the model and is better placed is busy or restarting, and not for longer than genWaitFor yet. It notes the nodes waited for in
 // held. gens.mu must be held.
 func (g *genStore) waitLocked(nodes []GenNode, free *GenNode, held map[string]bool, now time.Time) bool {
 	wait := false
 	for i := range nodes {
 		n := &nodes[i]
-		if !n.CanRun || !n.brief || !n.HasModel || free != nil && free.HasModel && fitRank(free.Fit) <= fitRank(n.Fit) {
+		if !(n.CanRun && n.brief || n.restarts) || !n.HasModel || free != nil && free.HasModel && fitRank(free.Fit) <= fitRank(n.Fit) {
 			continue
 		}
 		held[n.ID] = true

@@ -187,7 +187,7 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 		return "", errors.New("no node needs an update")
 	}
 	run := &rolloutRun{groups: groups, serves: map[string]string{}, touched: map[string]bool{},
-		tested: map[string]string{}, version: map[string]string{}, pools: map[string]bool{}, gaveUp: map[string]bool{}}
+		tested: map[string]string{}, version: map[string]string{}, pools: map[string]bool{}, failing: map[string]bool{}, gaveUp: map[string]bool{}}
 	for _, g := range groups {
 		run.total += len(g)
 	}
@@ -196,7 +196,9 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 			run.serves[id] = m
 		}
 		hb := c.peekLiveLocked(id).hb
-		if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && (c.settingUpLocked(id) || hb != nil && hb.LoadedModel != "") {
+		if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && c.peekLiveLocked(id).poolFails > 0 && c.servesNowLocked(id) == "" {
+			run.failing[id] = true // a retry that runs right now looks like a pool that is being loaded
+		} else if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && (c.settingUpLocked(id) || hb != nil && hb.LoadedModel != "") {
 			run.pools[id] = true
 		}
 	}
@@ -245,6 +247,7 @@ func (c *Controller) startFirstNodes(run *rolloutRun, keys []string) (infos []ca
 	c.mu.Lock()
 	mains := c.poolMainsLocked()
 	busy := c.busyPoolsLocked(mains)
+	c.poolsThatWorkAgainLocked(run)
 	c.mu.Unlock()
 	for _, k := range keys {
 		started, waits := false, false
@@ -257,7 +260,7 @@ func (c *Controller) startFirstNodes(run *rolloutRun, keys []string) (infos []ca
 				rel = c.updateCandidateLocked(n)
 			}
 			info := c.canaryInfoLocked(id)
-			info.platform = k
+			info.platform, info.hadModel = k, info.hadModel && !run.failing[id]
 			mc := c.modelCopiesLocked(run)
 			main, last := mc.main(id), mc.lastCopy(id)
 			c.mu.Unlock()
