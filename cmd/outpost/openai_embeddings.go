@@ -115,6 +115,7 @@ func (c *Controller) handleV1Embeddings(w http.ResponseWriter, r *http.Request) 
 		if r.Context().Err() != nil {
 			return
 		}
+		sayWhen(w, err)
 		switch code := embedErrCode(err); code {
 		case 404:
 			writeJSON(w, code, map[string]any{"error": oaiModelErr(code, err)})

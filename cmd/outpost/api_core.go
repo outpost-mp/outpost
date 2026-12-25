@@ -39,7 +39,7 @@ func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove boo
 	node, err := c.acquireAPINode(ctx, want)
 	if err != nil {
 		code := 503
-		if strings.Contains(err.Error(), "no ready node has") {
+		if retryIn(err) == 0 && strings.Contains(err.Error(), "no ready node has") {
 			code = 404
 		}
 		return nil, code, err
@@ -229,6 +229,7 @@ func (c *Controller) apiCORS(h http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Access-Control-Allow-Headers", apiCORSHeaders(r))
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
+			w.Header().Set("Access-Control-Expose-Headers", "Retry-After") // else a page's library cannot read it (api_retry.go)
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(204)

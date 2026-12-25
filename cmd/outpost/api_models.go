@@ -136,6 +136,8 @@ type loadErr struct {
 	code int // 404 will not work as things are, 503 worth another try later, 502 the load failed
 	msg  string
 	err  error // the cause, when a load was tried
+	// How long until another try may go better (api_retry.go); 0 when that is not known.
+	again time.Duration
 }
 
 func (e *loadErr) Error() string { return e.msg }
@@ -246,7 +248,7 @@ func (c *Controller) startAPILoadLocked(plan *chatLoadPlan, ended func(error)) *
 	go func() {
 		// Not the request's context: a client that gives up on a long load usually asks again.
 		if err := c.runChatLoad(context.Background(), plan); err != nil {
-			l.err = &loadErr{http.StatusBadGateway, fmt.Sprintf("could not load %s on %s: %v", plan.Model, plan.NodeName, err), err}
+			l.err = &loadErr{code: http.StatusBadGateway, msg: fmt.Sprintf("could not load %s on %s: %v", plan.Model, plan.NodeName, err), err: err}
 		}
 		c.mu.Lock()
 		ended(l.err)
@@ -289,8 +291,14 @@ func (c *Controller) loadingLocked(model string) <-chan struct{} {
 // planNamedModelLocked finds an idle, allowed node that can load a specific
 // library model, or says why there is none. c.mu must be held.
 func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLoadPlan, error) {
+	var again time.Duration // with a 503: when it may be worth asking again; the soonest of all nodes
 	refuse := func(code int, why string) (*chatLoadPlan, error) {
-		return nil, &loadErr{code: code, msg: fmt.Sprintf("no ready node has %s loaded, and it could not be loaded now: %s", model, why)}
+		return nil, &loadErr{code: code, msg: fmt.Sprintf("no ready node has %s loaded, and it could not be loaded now: %s", model, why), again: again}
+	}
+	soonest := func(d time.Duration) {
+		if again == 0 || d < again {
+			again = d
+		}
 	}
 	m := c.models[model]
 	switch {
@@ -301,6 +309,7 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 	case m.Status == "failed":
 		return refuse(404, "adding it to the library failed")
 	case m.Status != "ready":
+		soonest(retryMost) // a download, mostly
 		return refuse(503, "it is still being added to the library")
 	case m.Format != "":
 		return refuse(404, "a vLLM model is only loaded by hand, on the Models page")
@@ -336,7 +345,13 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			}
 		case hb.Paused || c.pipelines[id] != nil || c.peekLiveLocked(id).reserved > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.nodeMakingPicture(id):
 			why, code = "every node that can run it is busy, paused or outside its working hours; try again later", 503
+			if hb.Paused || !n.Hours.open(now) {
+				soonest(retryMost)
+			} else {
+				soonest(retryBusy)
+			}
 		case hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool:
+			soonest(max(chatSwitchCool-now.Sub(c.chatSw.switchedAt(id)), time.Second))
 			if code == 404 {
 				why, code = fmt.Sprintf("the node that can run it changed models less than %d minutes ago; try again later", int(chatSwitchCool/time.Minute)), 503
 			}

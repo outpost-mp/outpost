@@ -1,0 +1,17 @@
+---
+title: Update nodes in waves
+status: Built (this PR); tried on the test rig with 500 simulated nodes and one real one, untested on the real cluster, Windows and macOS
+size: M
+release: 1.5
+manual: Unit tests play the nodes (rollout_waves_test.go); a run with many nodes needs TestSimulatedCluster (tag perf) and a newer build to upload, which no nightly script does
+---
+Idea 6 of the look at similar projects (owner's go-ahead 2026-12-25). A rollout updated one node per system first and then all the others at once, so every copy of a model could be away together, and a build that fails only on some machines reached all of them. Now the others follow in waves (`cmd/outpost/rollout_waves.go`; the first nodes are still `rollout.go`). It applies to **Update everything**, **Update** on ticked nodes and automatic install. There is no setting. How it behaves for the user is in [operations.md](../operations.md#updating-in-waves).
+
+- **Size** doubles from wave to wave, up to a third of the nodes and at least two: 3 nodes take 2 steps, 10 take 4, 500 take 10.
+- **Each node gets the check of a first node.** A failed one is rolled back, the version is held, and the rest and the controller are left alone. Failures that say nothing about the build (busy, offline, a broken download, a model that is still loading) do not stop the others.
+- **A model keeps a copy.** The last node that serves a model waits while the only other copies are on nodes this rollout restarted (`modelCopies`). After 10 minutes it is left on its version instead. This holds for first nodes of two systems too.
+- **A pool updates together**, since any of its nodes stops the pooled model.
+- **The update check leaves the stored release alone** while a rollout runs, because a rollout now takes longer and a new dev build would have ended it halfway.
+- The wait for a node counts from its last word, so a slow download is not taken for a dead node.
+
+Left: a rollout is still only in memory, so a controller restart in the middle ends it (the nodes that are left show as able to update). Nodes that serve one and the same purpose in another way, such as the only two that run commands, are not kept apart. The first node of a system still fails when its model needs more than 10 minutes to load.

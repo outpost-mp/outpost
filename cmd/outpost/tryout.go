@@ -190,8 +190,12 @@ func (c *Controller) tryoutOne(ctx context.Context, t *Tryout, i int, node strin
 	st.mu.Lock()
 	prompt := t.Items[i].Prompt
 	st.mu.Unlock()
-	if err := ctx.Err(); err != nil { // stopped: a free node would still be given, and asked
-		c.tryoutUpdate(t, i, func(s *TryoutSide) { s.Status, s.Error = compareStatus(ctx, err), explainErr(err) })
+	if err := ctx.Err(); err != nil { // stopped at an earlier question: a node that is free right now would still be given one
+		c.tryoutUpdate(t, i, func(s *TryoutSide) {
+			if s.Status, s.Error = compareStatus(ctx, err), explainErr(err); s.Status == "stopped" {
+				s.Error = "stopped"
+			}
+		})
 		return
 	}
 	got, err := c.acquireNodeWhere(ctx, node, nil, nil, chatWait)

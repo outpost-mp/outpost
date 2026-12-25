@@ -39,7 +39,7 @@ the newer files in the same areas that had only been looked at as part of their 
 
 - A folder with `%` or `$` in its name given to `outpost install` (`--data`, `--allow-write` is handled) is written into the
   unit's `ExecStart=` as it is, and systemd reads both characters as its own. The unit is also read back by the installer and
-  the migration, so escaping them means changing both directions; such folder names are very rare on Linux.
+  the migration, so escaping them means changing both directions; such folder names are very rare on Linux. **Fixed since** by refusing such a folder at install: [leftovers-nodes](leftovers-nodes.md).
 - When a node reconnects in the instant a program is being started for a person, the run can be recorded with the old
   connection and is then ended with it although it runs on the new one. The person's next call starts it again.
 - Removing a model whose folder cannot be moved aside (Windows, a file still open) deletes it by name a moment later after

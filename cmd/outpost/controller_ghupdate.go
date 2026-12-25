@@ -467,6 +467,9 @@ func (c *Controller) fetchReleaseAsset(ctx context.Context, run int, src updSour
 		if c.ghState.run != run {
 			return errSourceChanged
 		}
+		if c.rollout.running() { // the nodes still waiting would be left with a build that no first node tried
+			return errors.New("the nodes are being updated to the release that is stored now: check again when that is done")
+		}
 		return nil
 	})
 	return err
@@ -522,7 +525,11 @@ func (c *Controller) ghLoop() {
 	var last time.Time
 	unreached := false
 	for {
-		if ghCheckDue(time.Since(last), c.ghInterval(), unreached) {
+		c.mu.Lock()
+		rolling := c.rollout.running()
+		c.mu.Unlock()
+		// A rollout is not disturbed by a newer release (fetchReleaseAsset): the check comes right after it.
+		if !rolling && ghCheckDue(time.Since(last), c.ghInterval(), unreached) {
 			unreached = false
 			if check, auto := c.ghEnabled(); check {
 				_, err := c.checkGitHub(context.Background())
@@ -700,8 +707,8 @@ func (c *Controller) autoInstall() {
 }
 
 // waitRolloutEnd blocks until the node rollout that is running has ended and returns its last state
-// and text ("done" when every first node passed). The rollout bounds itself (rolloutBackWait and the
-// check waits), so this does too.
+// and text ("done" when no node failed). The rollout bounds itself (rolloutBackWait and the
+// check waits, for each wave), so this does too.
 func (c *Controller) waitRolloutEnd() (state, text string) {
 	for {
 		c.mu.Lock()
@@ -720,6 +727,9 @@ func (c *Controller) waitRolloutEnd() (state, text string) {
 
 // holdAfterRollbackLocked stops auto-install from re-applying the version that was just left.
 func (c *Controller) holdAfterRollbackLocked(from string) {
+	if from != "" && c.rollout.running() {
+		c.rollout.wentBack = from // no further wave starts (putOnHold): the hold itself may be on this version already
+	}
 	if from != "" && compareVersions(from, c.settings.GitHubHoldVersion) > 0 {
 		c.settings.GitHubHoldVersion = from
 		c.saveSettingsKeptLocked()

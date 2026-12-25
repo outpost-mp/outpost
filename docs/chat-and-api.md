@@ -471,12 +471,30 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 - **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
   are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
   download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
-  tried again for 2 minutes.
+  tried again for 2 minutes. A 503 or 529 also says [when to ask again](#when-the-cluster-is-busy).
 - **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
   node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
+
+### When the cluster is busy
+
+A "not now" answer says when to ask again, in a `Retry-After` header with a number of seconds. The official OpenAI and
+Anthropic libraries wait that long and then repeat the request by themselves; without it they ask again within a second.
+
+| Why there is no answer | `Retry-After` |
+| --- | --- |
+| The request waited in line and no node became free | 5 |
+| Every node that can load the named model is busy with something else | 15 |
+| A node is restarting or loading its model back, and was not ready in time | 30 |
+| The model is still being added to the library, or its nodes are paused or outside their working hours | 60 |
+| The node changed models in the last 10 minutes | what is left of the 10 minutes, at most 60 |
+| Embeddings: the nodes are resting after a failed job | until the first is back, at most 60 |
+
+It is never more than 60, because the Anthropic library waits as long as it is told without showing anything. Errors that
+waiting does not fix have no such header, so the app shows them at once: an unknown model, no node online, a load that
+failed. Neither has a streamed answer that had already started when the wait ended (after 4 minutes, see below).
 
 ### Long waits
 
@@ -567,7 +585,7 @@ again. `"store": false` keeps a request out. Every answer, with or without this,
 Agents that call tools work when the model's own chat template supports tools (nodes start llama-server
 with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 `stream_options.include_usage` are passed through). Requests share free model slots with chat, so a busy
-cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503; agents should retry. Not offered yet:
+cluster makes an agent wait until the line has not moved for 2 minutes (8 at most) and then answers 503 with a [time to ask again](#when-the-cluster-is-busy). Not offered yet:
 per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
 before exposing it. Not tested against Hermes or the real cluster.
@@ -656,7 +674,7 @@ inference call as the OpenAI API. Message threads are refused in the way the lib
 conversation instead. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
-2 minutes the answer is `529 overloaded_error`, which clients retry. Node.js tools such as Claude Code
+2 minutes the answer is `529 overloaded_error`, which clients retry after the time in its [`Retry-After` header](#when-the-cluster-is-busy). Node.js tools such as Claude Code
 need to trust the controller's certificate (`NODE_EXTRA_CA_CERTS`) unless you installed your own.
 Claude Code sends a long system prompt and many tools, so only large local models do well with it.
 

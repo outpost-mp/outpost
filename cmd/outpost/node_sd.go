@@ -347,8 +347,18 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		m.n.resendHello()
 	}()
 	// Loading a large model from disk can take minutes.
-	return m.waitReady(ctx, 15*time.Minute)
+	err = m.waitReady(ctx, sdReadyLimit)
+	if errors.Is(err, errSDNotReady) {
+		m.stop() // it had its time: left running it keeps the GPU memory, and the next picture would wait for it again
+	}
+	return err
 }
+
+// sdReadyLimit is how long sd-server may take to answer after it was started.
+var sdReadyLimit = 15 * time.Minute
+
+// errSDNotReady: sd-server runs but did not answer within the time it was given.
+var errSDNotReady = errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
 
 func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
@@ -382,7 +392,7 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 		case <-time.After(time.Second):
 		}
 	}
-	return errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
+	return errSDNotReady
 }
 
 // idleLoop stops the server after sdIdleAfter without work, freeing GPU memory.

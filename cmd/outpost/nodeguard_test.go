@@ -363,7 +363,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gOwn:      "rechecking",
 			"yieldMu": "yield",
 			gMu: "newest cmd exited port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
-				"key fwds idleAfter lastUsed cold kv locked loading checking again againErr portTries",
+				"key fwds idleAfter lastUsed cold kv locked loading checking again againErr portTries telling",
 		}),
 	},
 	{
