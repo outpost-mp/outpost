@@ -113,8 +113,8 @@ func (c *Controller) hbOf(id string) *Heartbeat {
 
 // setChatLoading marks the chat as waiting for a node to load its model back ("" clears it).
 func (c *Controller) setChatLoading(chatID, node string) {
-	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-		crashNow("setChatLoading", p)
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("setChatLoading", p)()
 	}
 
 	if ch := c.getChat(chatID); ch != nil {

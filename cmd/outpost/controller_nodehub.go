@@ -279,8 +279,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 
 	var readErr error
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("handleNodeWS", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("handleNodeWS", p)()
 		}
 
 		go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")

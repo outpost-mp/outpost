@@ -8,23 +8,30 @@ import (
 	"testing"
 )
 
-// A clean-up step that takes a lock must not run after a panic (crash.go): the lock may be the one
-// the failed code still holds, and then the program neither goes on nor ends. This test reads the
-// source for deferred calls that take one of the package's locks, directly or through a method, and
-// fails on one that does not begin with
+// A clean-up step that takes a lock must not wait for ever after a panic (crash.go): the lock may be
+// the one the failed code still holds, and then the program neither goes on nor ends. This test
+// reads the source for deferred calls that take one of the package's locks, directly or through a
+// method, and fails on one that does not begin with
 //
-//	if p := recover(); p != nil { crashNow("what", p) }
+//	if p := recover(); p != nil {
+//		defer crashAfterCleanup("what", p)()
+//	}
 //
-// (or c.crashSurvived, for work that ends alone). For `defer c.x()` the line belongs at the top of x.
+// (or c.crashSurvived, for work that ends alone). For `defer c.x()` the lines belong at the top of x.
 //
 // It follows methods the way TestLockOrder does, so a clean-up that locks through a plain function,
-// an interface or a callback is not seen.
+// an interface, a callback or a function kept in a variable or field (defer run.release()) is not
+// seen; api_core.go's release has the lines by hand.
 
-// crashCheckSkip are the files of the node side, which another rule set covers (the node ends and
-// its launcher starts it again; node_design review). Their clean-up steps are not checked here.
-func crashCheckSkip(file string) bool {
+// crashCheckSkip is the node side, which is not checked here: a node that fails ends, and its
+// launcher or service starts it again. The Controller's own methods are checked wherever they are
+// (node_ask.go and others hold some).
+func crashCheckSkip(lf *lockFunc) bool {
+	if lf.recv == "Controller" {
+		return false
+	}
 	for _, p := range []string{"node", "tray", "install", "service_", "relaunch", "hw", "update.go", "main.go"} {
-		if strings.HasPrefix(file, p) {
+		if strings.HasPrefix(lf.file, p) {
 			return true
 		}
 	}
@@ -56,19 +63,19 @@ func startsWithCrashCheck(body *ast.BlockStmt) bool {
 	if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "recover" {
 		return false
 	}
-	es, ok := is.Body.List[0].(*ast.ExprStmt)
-	if !ok {
-		return false
-	}
-	c, ok := es.X.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	switch f := c.Fun.(type) {
-	case *ast.Ident:
-		return f.Name == "crashNow"
-	case *ast.SelectorExpr:
-		return f.Sel.Name == "crashSurvived"
+	switch st := is.Body.List[0].(type) {
+	case *ast.DeferStmt: // defer crashAfterCleanup("what", p)()
+		if inner, ok := st.Call.Fun.(*ast.CallExpr); ok {
+			if id, ok := inner.Fun.(*ast.Ident); ok {
+				return id.Name == "crashAfterCleanup"
+			}
+		}
+	case *ast.ExprStmt: // c.crashSurvived(...): work that ends alone
+		if c, ok := st.X.(*ast.CallExpr); ok {
+			if f, ok := c.Fun.(*ast.SelectorExpr); ok {
+				return f.Sel.Name == "crashSurvived"
+			}
+		}
 	}
 	return false
 }
@@ -100,7 +107,7 @@ func (s *lockScan) crashCheck() (bad []string, seen int) {
 	}
 	s.spread()
 	for _, lf := range s.sorted() {
-		if crashCheckSkip(lf.file) {
+		if crashCheckSkip(lf) {
 			continue
 		}
 		vt := varTypes(lf.decl)
@@ -120,7 +127,7 @@ func (s *lockScan) crashCheck() (bad []string, seen int) {
 					}
 					seen++
 					if !startsWithCrashCheck(f.Body) && crashCheckAllow[key] == "" {
-						bad = append(bad, where+": the deferred function takes a lock; begin it with the recover line (crash.go)")
+						bad = append(bad, where+": the deferred function takes a lock; begin it with the recover lines (crash.go)")
 					}
 				default:
 					c := s.callee(vt, x.Call)
@@ -129,7 +136,7 @@ func (s *lockScan) crashCheck() (bad []string, seen int) {
 					}
 					seen++
 					if !startsWithCrashCheck(c.decl.Body) && crashCheckAllow[key] == "" {
-						bad = append(bad, fmt.Sprintf("%s: defer %s.%s takes a lock; begin %s (%s) with the recover line (crash.go)", where, c.recv, c.name, c.name, c.file))
+						bad = append(bad, fmt.Sprintf("%s: defer %s.%s takes a lock; begin %s (%s) with the recover lines (crash.go)", where, c.recv, c.name, c.name, c.file))
 					}
 				}
 			}
@@ -158,10 +165,10 @@ func TestCleanupCheckSeesEachShape(t *testing.T) {
 	const head = `package main
 import "sync"
 type Controller struct{ mu sync.Mutex }
-func crashNow(string, any) {}
+func crashAfterCleanup(string, any) func() { return func() {} }
 func (c *Controller) end() { c.mu.Lock(); c.mu.Unlock() }
 func (c *Controller) endChecked() {
-	if p := recover(); p != nil { crashNow("x", p) }
+	if p := recover(); p != nil { defer crashAfterCleanup("x", p)() }
 	c.mu.Lock(); c.mu.Unlock()
 }
 `
@@ -173,9 +180,10 @@ func (c *Controller) endChecked() {
 		{"literal through a method", `func (c *Controller) f() { defer func() { c.end() }() }`, true},
 		{"deferred method", `func (c *Controller) f() { defer c.end() }`, true},
 		{"inside a goroutine", `func (c *Controller) f() { go func() { defer c.end() }() }`, true},
-		{"checked literal", `func (c *Controller) f() { defer func() { if p := recover(); p != nil { crashNow("f", p) }; c.end() }() }`, false},
+		{"checked literal", `func (c *Controller) f() { defer func() { if p := recover(); p != nil { defer crashAfterCleanup("f", p)() }; c.end() }() }`, false},
 		{"checked method", `func (c *Controller) f() { defer c.endChecked() }`, false},
 		{"only gives a lock back", `func (c *Controller) f() { c.mu.Lock(); defer c.mu.Unlock() }`, false},
+		{"asks without deferring", `func (c *Controller) f() { defer func() { if p := recover(); p != nil { crashAfterCleanup("f", p) }; c.end() }() }`, true},
 		{"recover that goes on", `func (c *Controller) f() { defer func() { if p := recover(); p != nil { println(p) }; c.end() }() }`, true},
 	} {
 		s := newLockScan()

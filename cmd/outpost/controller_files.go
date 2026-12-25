@@ -136,8 +136,8 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 		c.jobBlobs[job.JobID] = srcs
 		c.mu.Unlock()
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-				crashNow("runExecSpecFiles", p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("runExecSpecFiles", p)()
 			}
 
 			c.mu.Lock()

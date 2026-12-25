@@ -200,8 +200,8 @@ func (c *Controller) fetchForAddNode() {
 	c.mu.Unlock()
 	go func() {
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-				crashNow("fetchForAddNode", p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("fetchForAddNode", p)()
 			}
 			c.mu.Lock()
 			c.ghAllQueued = false

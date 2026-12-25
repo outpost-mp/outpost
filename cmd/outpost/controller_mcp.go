@@ -814,8 +814,8 @@ func (c *Controller) mcpAskNode(ctx context.Context, node string, q MCPInstall) 
 	m.waits[q.ID] = w
 	m.mu.Unlock()
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("mcpAskNode", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("mcpAskNode", p)()
 		}
 
 		m.mu.Lock()

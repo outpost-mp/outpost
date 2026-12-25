@@ -97,8 +97,8 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	token := hex.EncodeToString(tok)
 	var granted []string
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("copyFromPeers", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("copyFromPeers", p)()
 		}
 		// the token is good for this transfer only
 		for _, pid := range granted {
@@ -135,8 +135,8 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	c.liveLocked(id).peerCopies = names
 	c.mu.Unlock()
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("copyFromPeers", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("copyFromPeers", p)()
 		}
 		c.mu.Lock()
 		c.peekLiveLocked(id).peerCopies = nil

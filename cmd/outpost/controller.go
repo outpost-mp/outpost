@@ -348,7 +348,7 @@ func runController(args []string) error {
 	if err := lock.take(true); err != nil { // a Windows start that turned out not to be the launcher
 		return err
 	}
-	startCrashReports(c.dataDir, time.Now()) // crash.go: whatever ends this run from here on leaves a report
+	startCrashReports(c.dataDir, time.Now(), supervised()) // crash.go: whatever ends this run from here on leaves a report
 	limitControllerMemory()
 	writeStateMark(c.dataDir)
 	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age

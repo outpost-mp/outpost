@@ -13,20 +13,25 @@ an Artifacts file, the `/load` command), two of them by taking a lock that the f
 
 The rule now (`cmd/outpost/crash.go`):
 
-- A fault anywhere ends the program at once and the service starts it again. What ended it is kept as `crash-<date>-<time>.txt` in the data
+- A fault ends the program at once and the service starts it again. What ended it is kept as `crash-<date>-<time>.txt` in the data
   folder (the newest 3; in Download diagnostics), with every goroutine, and the owner gets a notification after the restart. This also covers
   faults nothing can catch, such as two goroutines writing one map (`debug.SetCrashOutput`).
 - A request that fails ends the program too (`crashGuard`), instead of only that request.
-- Work that would start again by itself after a restart ends alone, so that one bad item cannot restart the controller for ever: a task's run
-  (the task is marked failed) and the indexing of one Artifacts file (the file is marked failed). Both still end the program if the fault left
-  the item's lock or one of the two big locks held (`crashSurvived`).
-- The brake: after 3 such restarts within 10 minutes, a request that fails ends alone for that run, so a page that fails every time it is asked
-  for cannot keep the cluster restarting. The freeze watchdog still restarts a controller whose lock stays held.
-- A clean-up step that takes a lock (about 50 deferred calls: 9 shared functions such as `releaseNode` and `endPipeline`, and two dozen function literals) begins by asking whether it runs
-  because of a fault, and ends the program if so. `TestCleanupThatLocksChecksForACrash` (`crashcheck_test.go`, built on the lock scan) fails on a
-  new one without that line. It follows methods only: a clean-up that locks through a plain function or a callback is not seen.
+- Work on one item that somebody gave Outpost ends alone, marked as failed: a task's run, a subtask's run (new: it used to end the program) and
+  the indexing of one Artifacts file. All three still end the program if the fault left the item's lock or one of the two big locks held
+  (`crashSurvived`).
+- A request that fails ends alone where ending the program would do more harm: on a controller that nothing starts again (started by hand, as
+  on Windows and macOS; known by systemd's or launchd's mark in the environment), and after 3 crashes within 10 minutes (the brake), so a page
+  that fails every time it is asked for cannot keep the cluster restarting. The freeze watchdog still restarts a controller whose lock stays held.
+- After a second crash within an hour, interrupted tasks wait for Resume instead of resuming by themselves, in case one of them is the cause.
+- A clean-up step that takes a lock (about 50 deferred calls: 9 shared functions such as `releaseNode` and `endPipeline`, and two dozen function
+  literals) first asks whether it runs because of a fault. It then does its work as before and passes the fault on, but if it has not finished
+  within a minute it is waiting for something the failed code still holds, and the program ends with a report (`crashAfterCleanup`).
+  `TestCleanupThatLocksChecksForACrash` (`crashcheck_test.go`, built on the lock scan) fails on a new one without those lines. It follows
+  methods only: a clean-up that locks through a plain function, a callback or a function kept in a field is not seen.
 
 Reading an uploaded document keeps its own recover (`docextract*.go`): those libraries report a damaged file by panicking, with no lock held.
 
-Not covered: the node side (its launcher or service starts a node again after a crash; its clean-up steps are not checked by the new test); a
-clean-up step that waits for something other than a lock (a channel, a wait group) owned by the code that failed.
+Not covered: the node side (its launcher or service starts a node again after a crash; its clean-up steps are not checked by the new test);
+a lock other than the item's own and the two big ones that a task or an indexing run left held (a project's, a chat's) is not noticed;
+background work on a controller started by hand still ends it, as before.

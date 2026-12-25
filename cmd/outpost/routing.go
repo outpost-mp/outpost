@@ -552,8 +552,8 @@ func (c *Controller) startBenchmark(id string) error {
 // returns early when the model was unloaded meanwhile; without this the node
 // stayed "a benchmark is already running" until the controller restarted.
 func (c *Controller) benchDone(id string) {
-	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-		crashNow("benchDone", p)
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("benchDone", p)()
 	}
 
 	c.mu.Lock()

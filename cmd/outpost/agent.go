@@ -579,8 +579,8 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	t.mu.Unlock()
 	t.logf("info", "%s asks: %s", a.label, firstLine(question, 200))
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("ask", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("ask", p)()
 		}
 
 		t.mu.Lock()

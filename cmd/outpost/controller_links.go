@@ -178,8 +178,8 @@ func (c *Controller) handleLinkTest(w http.ResponseWriter, r *http.Request) {
 	c.links.mu.Unlock()
 	go func() {
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-				crashNow("handleLinkTest", p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("handleLinkTest", p)()
 			}
 
 			c.links.mu.Lock()

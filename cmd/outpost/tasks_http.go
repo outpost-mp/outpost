@@ -1091,12 +1091,12 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 	go func() {
 		defer close(done)
 		defer func() {
-			// A task's run ends alone after a fault (crash.go): a restart would start it again, and it would fail
+			// A task's run ends alone after a fault (crash.go): a restart could start it again, and it would fail
 			// again. crashSurvived ends the program after all if the fault left the task's lock or a big one held.
 			if p := recover(); p != nil {
 				c.crashSurvived("task "+t.ID, p, &t.mu)
 				t.mu.Lock()
-				t.Error = fmt.Sprint(p)
+				t.Error = crashMsg(p)
 				t.mu.Unlock()
 				t.setStatus("failed")
 			}

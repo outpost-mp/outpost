@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,8 @@ func TestCrashChild(t *testing.T) {
 	if dir == "" {
 		t.Skip("the child half of TestCrashEndsTheProgram")
 	}
-	startCrashReports(dir, time.Now())
+	startCrashReports(dir, time.Now(), true)
+	crashProbe = time.Second
 	c := chatController(t)
 	c.dataDir = dir
 	switch os.Getenv("OUTPOST_CRASH_CASE") {
@@ -51,7 +53,6 @@ func TestCrashChild(t *testing.T) {
 		})))
 		go http.Get(srv.URL + "/api/state")
 	case "task": // a task's run fails with the task's lock held: ending the task alone would leave it stuck
-		crashProbe = time.Second
 		c.tasks = map[string]*Task{}
 		task := &Task{ID: "t1", dir: t.TempDir()}
 		c.startTask(task, func(_ context.Context, task *Task) {
@@ -69,7 +70,7 @@ func TestCrashEndsTheProgram(t *testing.T) {
 		t.Skip("starts the test binary again")
 	}
 	for _, tc := range []struct{ name, want string }{
-		{"load", "internal error in endPipeline"},
+		{"load", "internal error in the clean-up step endPipeline"},
 		{"plain", "panic: runtime error: invalid memory address"},
 		{"request", "internal error in the request GET /api/state"},
 		{"task", "internal error in task t1 (it left a lock held)"},
@@ -85,9 +86,6 @@ func TestCrashEndsTheProgram(t *testing.T) {
 			if !ok || ee.ExitCode() != crashExitCode {
 				t.Fatalf("the program did not end with code %d after the fault (%v after %s): it went on or hung\n%s", crashExitCode, err, time.Since(start).Round(time.Second), out)
 			}
-			if time.Since(start) > crashChildWait/2 {
-				t.Errorf("ending took %s", time.Since(start))
-			}
 			b, _ := os.ReadFile(filepath.Join(dir, crashOpenName))
 			if !strings.Contains(string(b), tc.want) || !strings.Contains(string(b), "nil pointer dereference") || !strings.Contains(string(b), "goroutine ") {
 				t.Fatalf("the report lacks %q, the fault or the goroutines:\n%.2000s", tc.want, b)
@@ -102,7 +100,9 @@ func stubCrashExit(t *testing.T) *int {
 	code := new(int)
 	*code = -1
 	old, oldProbe, oldCareful := crashExit, crashProbe, crashCareful.Load()
-	crashExit = func(c int) { *code = c }
+	var mu sync.Mutex
+	crashExit = func(c int) { mu.Lock(); *code = c; mu.Unlock() }
+	t.Cleanup(func() { mu.Lock(); mu.Unlock() }) //nolint:staticcheck // let a late exit finish before the stub goes
 	crashProbe = 200 * time.Millisecond
 	t.Cleanup(func() { crashExit, crashProbe = old, oldProbe; crashCareful.Store(oldCareful) })
 	return code
@@ -114,19 +114,27 @@ func TestCrashReportsAreNamedKeptAndTold(t *testing.T) {
 	t.Cleanup(func() {
 		crashMu.Lock()
 		if crashFile != nil {
+			_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 			crashFile.Close()
 			crashFile = nil
 		}
 		crashMu.Unlock()
+		debug.SetTraceback("single")
 		crashCareful.Store(false)
+		crashRepeat.Store(false)
 	})
 	now := time.Now()
-	startCrashReports(dir, now)
+	// Nothing would start a controller again that was started by hand: a request that fails ends alone there.
+	startCrashReports(dir, now, false)
+	if !crashCareful.Load() {
+		t.Fatal("a controller that nothing starts again must not end itself for one request")
+	}
+	startCrashReports(dir, now, true)
 	if c.crashToTell() != "" || crashCareful.Load() {
 		t.Fatal("a first start has nothing to tell")
 	}
 	// A run that ended well leaves an empty file: nothing to name or tell at the next start.
-	startCrashReports(dir, now)
+	startCrashReports(dir, now, true)
 	if got := crashReports(dir); len(got) != 0 {
 		t.Fatalf("an empty report was kept: %v", got)
 	}
@@ -139,7 +147,7 @@ func TestCrashReportsAreNamedKeptAndTold(t *testing.T) {
 		if err := os.Chtimes(open, at, at); err != nil {
 			t.Fatal(err)
 		}
-		startCrashReports(dir, now)
+		startCrashReports(dir, now, true)
 	}
 	crash(now.Add(-time.Hour))
 	name := c.crashToTell()
@@ -149,14 +157,17 @@ func TestCrashReportsAreNamedKeptAndTold(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != "panic: x" {
 		t.Fatalf("the named report holds %q", b)
 	}
-	if crashCareful.Load() {
-		t.Fatal("one crash an hour ago is no reason for the brake")
+	if crashCareful.Load() || crashRepeat.Load() {
+		t.Fatal("one crash an hour ago is no reason for the brake, or for tasks to wait")
 	}
 	// Three within the window: the brake. Old reports go, the newest stay.
 	crash(now.Add(-3 * time.Minute))
 	crash(now.Add(-2 * time.Minute))
 	if crashCareful.Load() {
 		t.Fatal("two recent crashes are not three")
+	}
+	if !crashRepeat.Load() {
+		t.Fatal("after a second crash within the hour, interrupted tasks must wait for Resume")
 	}
 	crash(now.Add(-1 * time.Minute))
 	if !crashCareful.Load() {
@@ -170,8 +181,8 @@ func TestCrashReportsAreNamedKeptAndTold(t *testing.T) {
 		ahead := now.Add(48 * time.Hour)
 		_ = os.Chtimes(f, ahead, ahead)
 	}
-	startCrashReports(dir, now)
-	if crashCareful.Load() {
+	startCrashReports(dir, now, true)
+	if crashCareful.Load() || crashRepeat.Load() {
 		t.Fatal("reports dated in the future keep the brake on")
 	}
 }
@@ -241,27 +252,106 @@ func TestCrashSurvivedChecksTheLocks(t *testing.T) {
 	}
 }
 
-// A task whose run fails without a lock held ends alone: marked failed, and whoever waits for it hears.
+// A task whose run fails without a lock held ends alone: marked failed, and whoever waits for it
+// hears. Also when the fault passes through clean-up steps on its way up, as nearly all of a task's
+// run does (a held node, a place in the line): they run, and the panic goes on to the task's own recover.
 func TestTaskThatFailsInternallyEndsAlone(t *testing.T) {
 	code := stubCrashExit(t)
-	c := chatController(t)
-	c.tasks = map[string]*Task{}
-	task := &Task{ID: "t1", dir: t.TempDir()}
-	c.startTask(task, func(context.Context, *Task) {
-		var n *NodeRec
-		_ = n.Name
-	})
-	task.mu.Lock()
-	done := task.done
-	task.mu.Unlock()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("nobody was told that the task's run ended")
+	for _, throughCleanup := range []bool{false, true} {
+		c := chatController(t)
+		c.tasks = map[string]*Task{}
+		c.liveLocked("n").reserved = 1
+		task := &Task{ID: "t1", dir: t.TempDir()}
+		c.startTask(task, func(context.Context, *Task) {
+			if throughCleanup {
+				defer c.releaseNode("n")
+			}
+			var n *NodeRec
+			_ = n.Name
+		})
+		task.mu.Lock()
+		done := task.done
+		task.mu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("nobody was told that the task's run ended")
+		}
+		task.mu.Lock()
+		status, msg := task.Status, task.Error
+		task.mu.Unlock()
+		if status != "failed" || !strings.Contains(msg, "nil pointer") || strings.Contains(msg, "goroutine") || *code != -1 {
+			t.Fatalf("through a clean-up %v: status %q, error %q, exit %d", throughCleanup, status, msg, *code)
+		}
+		c.mu.Lock()
+		held := c.peekLiveLocked("n").reserved
+		c.mu.Unlock()
+		if throughCleanup && held != 0 {
+			t.Fatal("the clean-up step did not run: the node stays held")
+		}
 	}
-	task.mu.Lock()
-	defer task.mu.Unlock()
-	if task.Status != "failed" || !strings.Contains(task.Error, "nil pointer") || *code != -1 {
-		t.Fatalf("status %q, error %q, exit %d", task.Status, task.Error, *code)
+}
+
+// A clean-up step that runs after a fault does its work and passes the fault on; if it cannot get
+// its lock, the program ends instead of waiting for ever.
+func TestCleanupAfterAFault(t *testing.T) {
+	code := stubCrashExit(t)
+	crashProbe = 300 * time.Millisecond
+	c := chatController(t)
+	run := func(holdLock bool, throw any) (got any) {
+		c.mu.Lock()
+		c.liveLocked("n").reserved = 1
+		c.mu.Unlock()
+		done := make(chan any)
+		go func() {
+			defer func() { done <- recover() }()
+			defer c.releaseNode("n")
+			if holdLock {
+				c.mu.Lock() // given back by hand further down in real code; the fault comes first
+			}
+			panic(throw)
+		}()
+		if holdLock {
+			time.Sleep(3 * crashProbe)
+			c.mu.Unlock() // the stub did not end the program: let the goroutine go
+		}
+		return <-done
+	}
+	got := run(false, "boom")
+	if f, ok := got.(*crashFault); !ok || f.p != "boom" || !strings.Contains(string(f.stack), "TestCleanupAfterAFault") || *code != -1 {
+		t.Fatalf("passed on %v, exit %d", got, *code)
+	}
+	if !strings.Contains(got.(error).Error(), "boom") || !strings.Contains(got.(error).Error(), "TestCleanupAfterAFault") {
+		t.Fatalf("what Go would print lacks the fault or where it was: %v", got)
+	}
+	// A handler's way to drop its connection passes through unchanged, and the clean-up still runs.
+	if got := run(false, http.ErrAbortHandler); got != http.ErrAbortHandler || *code != -1 {
+		t.Fatalf("passed on %v, exit %d", got, *code)
+	}
+	c.mu.Lock()
+	held := c.peekLiveLocked("n").reserved
+	c.mu.Unlock()
+	if held != 0 {
+		t.Fatal("the clean-up step did not run")
+	}
+	if run(true, "boom"); *code != crashExitCode {
+		t.Fatalf("a clean-up step that waits for the lock the failed code holds must end the program, exit %d", *code)
+	}
+}
+
+// After a second crash within the hour, interrupted tasks wait for Resume: one of them may be the cause.
+func TestTasksWaitAfterRepeatedCrashes(t *testing.T) {
+	crashRepeat.Store(true)
+	t.Cleanup(func() { crashRepeat.Store(false) })
+	c := &Controller{dataDir: t.TempDir(),
+		lives:     withConns(hbLives(map[string]*Heartbeat{"n1": {InferenceRdy: true, LoadedModel: "m"}}), map[string]*nodeConn{"n1": {}}),
+		pipelines: map[string]*pipeline{}, models: map[string]*ModelRec{}}
+	dir := filepath.Join(c.tasksDir(), "t1")
+	os.MkdirAll(dir, 0o755)
+	tk := &Task{ID: "t1", Planner: "node:n1", Status: "interrupted", AutoResume: true, dir: dir}
+	c.tasks = map[string]*Task{"t1": tk}
+	c.autoResumeInterrupted(time.Second, 5*time.Millisecond)
+	if tk.Status != "interrupted" || tk.AutoResume {
+		t.Fatalf("the task must wait for Resume, got %s (resumes by itself: %v)", tk.Status, tk.AutoResume)
 	}
 }

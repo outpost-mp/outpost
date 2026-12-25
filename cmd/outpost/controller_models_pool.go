@@ -809,8 +809,8 @@ type pipeline struct {
 }
 
 func (c *Controller) endPipeline(id string, p *pipeline) {
-	if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-		crashNow("endPipeline", p)
+	if p := recover(); p != nil { // running after a fault (crash.go)
+		defer crashAfterCleanup("endPipeline", p)()
 	}
 
 	p.cancel()

@@ -253,6 +253,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 				var once sync.Once
 				primary := node
 				release := func() { once.Do(func() { c.releaseNode(primary) }) }
+				// A subtask's run ends alone after a fault, like its task's (crash.go).
+				defer func() {
+					if p := recover(); p != nil {
+						c.crashSurvived("subtask "+id+" of task "+t.ID, p, &t.mu)
+						release()
+						done <- doneMsg{id, fmt.Errorf("internal error in Outpost (%s); the controller log has the details", crashMsg(p))}
+					}
+				}()
 				var err error
 				if grp != nil {
 					node, err = c.runBestOf(ctx, t, specs[id], node, grp, release)

@@ -71,8 +71,8 @@ func (c *Controller) unsavedLoop() {
 // logUnsaved names what is lost when the controller stops now.
 func (c *Controller) logUnsaved() {
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("logUnsaved", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("logUnsaved", p)()
 		}
 
 		c.auditMu.Lock()

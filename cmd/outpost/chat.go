@@ -209,8 +209,8 @@ func (c *Controller) loadChats() {
 	ents, _ := os.ReadDir(c.chatsDir())
 	var lost []string
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("loadChats", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("loadChats", p)()
 		}
 		c.noteItemsLost("chat", lost)
 	}()
@@ -1002,8 +1002,8 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
 func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) (res ChatMsg) {
 	defer func() {
-		if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-			crashNow("answerChatNode", p)
+		if p := recover(); p != nil { // running after a fault (crash.go)
+			defer crashAfterCleanup("answerChatNode", p)()
 		}
 		run.endTries(&res)
 	}()

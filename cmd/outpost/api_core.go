@@ -44,7 +44,12 @@ func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove boo
 		}
 		return nil, code, err
 	}
-	run := &apiRun{node: node, model: firstNonEmpty(want, "auto"), ctxTok: c.nodeCtx(node), release: func() { c.releaseNode(node) }}
+	run := &apiRun{node: node, model: firstNonEmpty(want, "auto"), ctxTok: c.nodeCtx(node), release: func() {
+		if p := recover(); p != nil { // deferred by its callers; running after a fault (crash.go)
+			defer crashAfterCleanup("an API call's release", p)()
+		}
+		c.releaseNode(node)
+	}}
 	c.mu.Lock()
 	if hb := c.peekLiveLocked(node).hb; hb != nil && hb.LoadedModel != "" {
 		run.model = hb.LoadedModel

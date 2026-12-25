@@ -502,8 +502,8 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	}
 	go func() {
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the lock may still be held (crash.go)
-				crashNow("handleReleaseModel", p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("handleReleaseModel", p)()
 			}
 
 			c.mu.Lock()

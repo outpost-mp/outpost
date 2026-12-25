@@ -81,9 +81,9 @@ standing preferences. It is checked into the repository and worth a read.
   `TestLockOrder` (`lockcheck_test.go`) reads the source and fails on a violation.
 - A panic in the controller ends the program with a report (`crash.go`); do not `recover` and carry on, because
   the code that failed may still hold a lock. A deferred clean-up that takes a lock begins with
-  `if p := recover(); p != nil { crashNow("what", p) }` (for `defer c.x()`, at the top of `x`):
-  `TestCleanupThatLocksChecksForACrash` fails otherwise. Work that would start again after a restart ends alone
-  through `c.crashSurvived`, passing its own lock.
+  `if p := recover(); p != nil { defer crashAfterCleanup("what", p)() }` (for `defer c.x()`, at the top of `x`):
+  it still runs and passes the panic on, but ends the program if it is stuck. `TestCleanupThatLocksChecksForACrash`
+  fails otherwise. Work on one item that must end alone goes through `c.crashSurvived`, passing the item's lock.
 - `exec.Cmd.Wait` may only be called once. Supervisors own an `exited` channel that `watch()` closes
   after `Wait`; `stop()` waits on it.
 - Code on a node that starts a server program asks `n.leavingErr()` before it starts it and again in the

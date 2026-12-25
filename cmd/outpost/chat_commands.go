@@ -200,8 +200,8 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		// Deferred, so a command that ends early still leaves the chat free. What /ssh printed came from another
 		// machine: it stays in the history, so the mark stays with it.
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the chat's lock may still be held (crash.go)
-				crashNow("the command /"+name, p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("the command /"+name, p)()
 			}
 			add(true, user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: name == "ssh"})
 		}()
@@ -217,8 +217,8 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool 
 		defer cancel()
 		res := "The command failed; see the controller log."
 		defer func() {
-			if p := recover(); p != nil { // running after a fault: the chat's lock may still be held (crash.go)
-				crashNow("the command /load", p)
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("the command /load", p)()
 			}
 			add(true, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
 		}()
