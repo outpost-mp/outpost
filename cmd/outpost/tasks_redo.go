@@ -50,8 +50,8 @@ func (c *Controller) redoByPlanner(ctx context.Context, t *Task, spec PlanSubtas
 	t.mu.Unlock()
 	go func() {
 		err := c.plannerWritesSubtask(ctx, t, spec)
-		if errors.Is(err, errCancelled) {
-			report(err)
+		if errors.Is(err, errCancelled) || ctx.Err() != nil { // after a Stop the row may already be the next run's
+			report(errCancelled)
 			return
 		}
 		t.mu.Lock()

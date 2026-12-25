@@ -226,6 +226,7 @@ type Task struct {
 	capSeq     int
 	capWokenTo int
 	done       chan struct{} // closed when the goroutine started by startTask has ended
+	work       chan struct{} // closed when the last executeTask of this task and the subtasks it started have ended
 	deleted    bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
 	asks map[string]chan string // agent questions waiting for an answer, by message id

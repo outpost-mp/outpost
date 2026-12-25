@@ -129,14 +129,15 @@ Each task is a conversation:
    previous model is still put back.) Deleting a task puts its nodes' models back whatever it was set to. A task paused for an answer or stopped by a
    controller restart keeps its models until it ends or you stop it. Trying again, redoing a subtask or running the plan
    again after that picks and loads models anew. The progress card lists what was loaded and put
-   back, or "left loaded" with the reason. The controller notes on each node's saved record which task
+   back, or "left loaded" with the reason. When somebody else changes a node's model after the task's run
+   has ended or while the task waits, the card says "left loaded" within half a minute. A load that was under way when the controller restarted shows as loading until its node has reported back. The controller notes on each node's saved record which task
    borrowed it and what it ran before, so nothing is lost when the controller restarts, even in the
    middle of putting a model back: it carries on afterwards. A node that is offline gets its model back
    when it returns (within 7 days; after that it stays as it is). A node that something else used after
    the task ended (a chat, another task, an API client) keeps the task's model until it has been left
    alone for 10 minutes, a chat that answered with that model in the last 10 minutes keeps it too, and after a
    controller restart every put-back waits those 10 minutes. If the
-   previous model fails to load it is tried three times, 5 minutes apart. When two tasks changed the same
+   previous model fails to load it is tried three times, 5 minutes apart. If its download in the library has failed or is not finished, the node waits for it (up to the same 7 days). When two tasks changed the same
    node, it goes back to what it ran before either once both have ended. The same holds for a later task with *Pick models for each node* that finds a node already on the model an earlier task loaded and so loads nothing: the node keeps that model until both have ended. (Whether it then stays loaded is the choice of the task that loaded it.) A node that was told to load a task's model and did not (the load failed there, or you stopped the task meanwhile) gets its own model loaded once more when the task ends, so that a load still waiting on the node cannot arrive later. Models that an Outpost from
    before this was built had loaded for a task stay loaded. Not yet tried on a real cluster.
 4. **Progress is live.** A strip fills in as subtasks finish, with which node wrote and checked each. Each running subtask has a "live output" pane showing what the model is writing; it starts collapsed, click to expand. An expanded pane stays open and keeps its scroll position, and keeps showing the last call's output (marked "finished") until the next call starts, so it no longer goes blank between the fixer's calls. The pane names the node (and "checking" during a review) and says "waiting for output" until the first token; a thinking model's reasoning is shown there too. As in chats, a thinking model on a node may spend about 55% of the length limit on thinking; if it has not started its answer by then, it is stopped and asked again to answer directly. While a node is still reading a long prompt, its pane header says how far it has got, for example "reading the prompt: 7,420 of 18,950 tokens, about 2 min left", so a slow CPU node does not look stuck (needs a llama.cpp build that reports prompt progress; older builds just show "waiting for output").
