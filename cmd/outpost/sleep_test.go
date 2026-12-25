@@ -405,11 +405,15 @@ func TestDidNotWakeIsReportedOnce(t *testing.T) {
 		t.Errorf("%d packets, want 8", sent())
 	}
 	waitFor(t, func() bool { return reports() > 0 })
-	// A person's Wake is answered anew.
+	// A person's Wake is answered anew, also while a try for the waiting task is still open.
+	c.wakeForWork("", since)
 	if err := c.wakeNode("a"); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
+	if c.nodes["a"].WakeFailed {
+		t.Error("a person pressed Wake and the node is still marked as not waking")
+	}
 	c.sweepSleepLocked(time.Now().Add(wakeGrace + time.Second))
 	c.mu.Unlock()
 	waitFor(t, func() bool { return reports() >= 2 })

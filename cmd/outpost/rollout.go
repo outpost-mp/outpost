@@ -384,8 +384,9 @@ func (c *Controller) followNodes(infos []canaryInfo) []followed {
 // judge counts the nodes that passed and returns what went wrong with the build, or "". A node that failed its check is
 // rolled back. For first nodes every failure counts. A later node that never got as far as the new version (its download
 // broke off, it was switched off or removed), or whose model is only still loading, is named and does not stop the
-// others: that says nothing about a build other nodes run. A node that was removed, or that went offline and stayed away,
-// during its check says nothing either: a first one stops the rollout, because nothing vouches for the build, but no hold.
+// others: that says nothing about a build other nodes run. A node that was removed during its check says nothing either: a
+// first one stops the rollout, because nothing vouches for the build, but no hold. One that went offline during its check
+// and stayed away may have been switched off, or killed by the build: that stops the rollout and holds the version.
 func (c *Controller) judge(run *rolloutRun, infos []canaryInfo, results []followed, first bool) string {
 	var problems []string
 	for i, r := range results {
@@ -395,6 +396,13 @@ func (c *Controller) judge(run *rolloutRun, infos []canaryInfo, results []follow
 			run.count(in)
 		case r.failed == "check" && leftCheck(r.err) && in.passed:
 			run.count(in) // it passed by itself; only its pooled model was still to be checked
+		case r.failed == "check" && errors.Is(r.err, errNodeOff):
+			// Its trial ended when it connected, so nothing on the node takes it back. Without the hold every automatic
+			// check would send the same version to one more node.
+			problems = append(problems, fmt.Sprintf("%s (%s) went offline while v%s was being checked on it and has not come back.", in.name, in.platform, in.version))
+			c.mu.Lock()
+			c.holdAfterRollbackLocked(in.version)
+			c.mu.Unlock()
 		case r.failed == "check" && leftCheck(r.err) && first:
 			problems = append(problems, fmt.Sprintf("%s (%s) did not finish its check on v%s: %v.", in.name, in.platform, in.version, r.err))
 		case r.failed == "check" && leftCheck(r.err):

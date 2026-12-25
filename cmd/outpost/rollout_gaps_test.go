@@ -556,9 +556,10 @@ func TestCheckDoesNotWaitForAFailedLoad(t *testing.T) {
 	}
 }
 
-// A node that is switched off or removed while it is being checked says nothing about the version: no hold. As a first
-// node it still stops the rollout, because nothing vouches for the build.
-func TestNodeThatLeavesDuringItsCheckIsNoVerdict(t *testing.T) {
+// A node that is removed while it is being checked says nothing about the version: no hold. As a first node it still stops
+// the rollout, because nothing vouches for the build. One that goes offline and stays away may have been killed by the
+// build: that stops the rollout and holds the version, or every automatic check would take one more node down.
+func TestNodeThatLeavesDuringItsCheck(t *testing.T) {
 	leave := func(c *Controller, id, how string) { // c.mu held
 		c.liveLocked(id).conn = nil
 		if how == "removed" {
@@ -571,7 +572,11 @@ func TestNodeThatLeavesDuringItsCheckIsNoVerdict(t *testing.T) {
 		poolMateWait = 200 * time.Millisecond
 		t.Cleanup(func() { poolMateWait = old })
 	}
-	for how, why := range map[string]string{"offline": "it went offline", "removed": "it was removed"} {
+	for how, why := range map[string]string{"offline": "went offline while v9.9.9 was being checked", "removed": "it was removed"} {
+		hold, later, laterWhy := "", "done", why+" during its check"
+		if how == "offline" {
+			hold, later, laterWhy = "9.9.9", "failed", why
+		}
 		t.Run("first node "+how, func(t *testing.T) {
 			c := rolloutRig(t)
 			shortWait(t)
@@ -590,7 +595,7 @@ func TestNodeThatLeavesDuringItsCheckIsNoVerdict(t *testing.T) {
 			r := waitRollout(t, c)
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if r.State != "failed" || !strings.Contains(r.Text, why) || c.settings.GitHubHoldVersion != "" {
+			if r.State != "failed" || !strings.Contains(r.Text, why) || c.settings.GitHubHoldVersion != hold {
 				t.Errorf("held %q; %s: %s", c.settings.GitHubHoldVersion, r.State, r.Text)
 			}
 			if c.peekLiveLocked("b").update != nil {
@@ -628,7 +633,7 @@ func TestNodeThatLeavesDuringItsCheckIsNoVerdict(t *testing.T) {
 			r := waitRollout(t, c)
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if r.State != "done" || !strings.Contains(r.Text, why+" during its check") || c.settings.GitHubHoldVersion != "" {
+			if r.State != later || !strings.Contains(r.Text, laterWhy) || c.settings.GitHubHoldVersion != hold {
 				t.Errorf("held %q; %s: %s", c.settings.GitHubHoldVersion, r.State, r.Text)
 			}
 		})

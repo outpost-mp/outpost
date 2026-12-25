@@ -246,12 +246,13 @@ func (c *Controller) wakeTryLocked(id string, now time.Time, fresh bool) {
 	if n == nil || n.AsleepSince == nil || c.peekLiveLocked(id).conn != nil {
 		return
 	}
-	if c.peekLiveLocked(id).wakeTry.IsZero() {
+	again := fresh && n.WakeFailed // also while a waiting task's own try is open
+	if again || c.peekLiveLocked(id).wakeTry.IsZero() {
 		c.liveLocked(id).wakeTry = now
-		if fresh && n.WakeFailed {
-			n.WakeFailed = false
-			c.saveNodesLocked()
-		}
+	}
+	if again {
+		n.WakeFailed = false
+		c.saveNodesLocked()
 	}
 }
 
