@@ -749,6 +749,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		ml  ModelLoad
 		ctx context.Context
 		p   *pipeline
+		was *poolGave
 	}
 	var todo []job
 	settled := c.settledBuilds()
@@ -810,8 +811,10 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id+"/copy")
-		if c.poolRestsLocked(id) {
-			n.PoolGave = c.poolGaveLocked(id, settled, true) // before the try: this reason is used up, whatever becomes of it
+		over := c.poolRestsLocked(id)
+		was := c.poolGaveLocked(id, settled, over)
+		if over {
+			n.PoolGave = was // before the try: this reason is used up, whatever becomes of it
 			c.saveNodesSoonLocked()
 		}
 		if stale {
@@ -823,7 +826,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		p := newPipeline(cancel)
 		p.auto = true
 		c.pipelines[id] = p
-		todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
+		todo = append(todo, job{id, *n.LoadPrefs, ctx, p, was})
 	}
 	c.mu.Unlock()
 	for _, w := range warn {
@@ -838,7 +841,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			if j.ctx.Err() != nil {
 				return
 			}
-			again := c.poolTried(j.id, err)
+			again := c.poolTried(j.id, j.was, err)
 			if err != nil {
 				log.Printf("the pooled model on %s did not start again: %v%s", c.nodeLabel(j.id), explainErr(err), again)
 				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: explainErr(err) + again})

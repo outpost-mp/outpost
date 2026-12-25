@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,6 +239,22 @@ func TestFixRoundsUntilTheTestsPass(t *testing.T) {
 	}
 	if there(filepath.Join(r.task.dir, "away.py")) {
 		t.Error("a fix was written outside the project")
+	}
+}
+
+// A change that deleted hundreds of files does not push the failure out of what the fixer reads.
+func TestManyDeletedFilesDoNotHideTheFailure(t *testing.T) {
+	r := newFixRig(t, []ExecOutput{{ExitCode: 1, StdoutTail: "what went wrong is here"}, {StdoutTail: "OK"}}, []string{"<<<FILE dice.py>>>\nroll = 2\n<<<END>>>"})
+	for i := range 400 {
+		f := fmt.Sprintf("old/%s_%03d.py", strings.Repeat("long_name_", 8), i)
+		writeAt(t, filepath.Join(r.task.repoDir(), f), "x = 1\n")
+		if err := r.task.removeFile(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.c.testAndFix(shortCtx(t), r.task)
+	if len(r.asked) != 1 || !strings.Contains(r.asked[0], "what went wrong is here") || !strings.Contains(r.asked[0], "and 380 more") {
+		t.Errorf("asked %d times; the request: %s", len(r.asked), clipText(strings.Join(r.asked, ""), 1500))
 	}
 }
 

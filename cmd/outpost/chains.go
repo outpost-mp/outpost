@@ -181,9 +181,9 @@ func (c *Controller) chainFrom(t *Task, afterFix bool) {
 		stop("the account that owns it is disabled")
 		return
 	}
-	// After an unattended run nobody is watching either: the next step may not plan on a paid model or wait for a person,
-	// whether or not it is marked Headless itself.
-	tk, _, err := c.createTask(req, nil, createOpts{Template: then, Unattended: headless || unattended, Chain: append(chain, then)})
+	// After an unattended run nobody is watching either, so the next step may not plan on a paid model. Only its own
+	// Headless mark lets it approve its plan: otherwise the plan waits, and notifyTask tells the owner.
+	tk, _, err := c.createTask(req, nil, createOpts{Template: then, Unattended: headless, NoPaid: unattended, Chain: append(chain, then)})
 	now := time.Now()
 	c.mu.Lock()
 	if n := c.templateLocked(then); n != nil {

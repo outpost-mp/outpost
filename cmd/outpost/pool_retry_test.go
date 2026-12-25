@@ -116,10 +116,10 @@ func TestPoolRetriesGetRarer(t *testing.T) {
 			t.Errorf("failures from before the node came back still count: %d", lv.poolFails)
 		}
 	})
-	if c.poolTried("a", nil); c.peekLiveLocked("a").poolFails != 0 {
+	if c.poolTried("a", nil, nil); c.peekLiveLocked("a").poolFails != 0 {
 		t.Error("a pool that loaded keeps its failures")
 	}
-	if s := c.poolTried("d", errors.New("no")); s != "" || c.peekLiveLocked("d").poolFails != 0 {
+	if s := c.poolTried("d", nil, errors.New("no")); s != "" || c.peekLiveLocked("d").poolFails != 0 {
 		t.Errorf("a node without a pool: %q", s)
 	}
 }
@@ -265,7 +265,7 @@ func TestAFailedPoolLeavesAnAnsweringModelAlone(t *testing.T) {
 		c = gapPool(t)
 		c.nodes["a"].Hello.RunID, c.nodes["b"].Hello.RunID = "a1", "b1"
 		c.liveLocked("a").hb = hb
-		if s := c.poolTried("a", errors.New("no")); !strings.Contains(s, "unless another model runs") {
+		if s := c.poolTried("a", c.poolGaveLocked("a", c.settledBuilds(), false), errors.New("no")); !strings.Contains(s, "unless another model runs") {
 			t.Errorf("the error says %q", s)
 		}
 	}
@@ -319,7 +319,61 @@ func TestAFailedPoolLeavesAnAnsweringModelAlone(t *testing.T) {
 	if json.Unmarshal(b, &n); n.PoolGave == nil || *n.PoolGave != *c.nodes["a"].PoolGave {
 		t.Errorf("not saved: %+v", n.PoolGave)
 	}
-	if c.poolTried("a", nil); c.nodes["a"].PoolGave != nil {
+	if c.poolTried("a", nil, nil); c.nodes["a"].PoolGave != nil {
 		t.Error("still counted as failed after it loaded")
+	}
+}
+
+// What changes while a pool is being tried was not tried yet, so it is a reason for one more try. That goes for the pool
+// keeper's tries and for a person's load.
+func TestAChangeDuringATryIsNotCountedAsTried(t *testing.T) {
+	for _, byHand := range []bool{false, true} {
+		for what, tc := range map[string]struct {
+			during, after func(c *Controller)
+			again         bool
+		}{
+			"nothing":          {func(c *Controller) {}, func(c *Controller) {}, false},
+			"a node restarted": {func(c *Controller) { c.nodes["b"].Hello.RunID = "b2" }, func(c *Controller) {}, true},
+			"a setting":        {func(c *Controller) { c.nodes["b"].KeepFreeRAMGB = 4 }, func(c *Controller) {}, true},
+			"a node dropped out and is back": {func(c *Controller) { c.liveLocked("d").conn = c.liveLocked("b").conn; c.liveLocked("b").conn = nil },
+				func(c *Controller) { c.liveLocked("b").conn = c.liveLocked("d").conn }, true},
+		} {
+			c, a := loadFixture(t)
+			playNode(t, c, "b")
+			c.mu.Lock()
+			c.nodes["a"].Pool, c.nodes["a"].LoadPrefs = []string{"b"}, &ModelLoad{Name: "m"}
+			c.nodes["a"].Hello.Models = []ModelInfo{{Name: "m"}}
+			c.nodes["a"].Hello.RunID, c.nodes["b"].Hello.RunID = "a1", "b1"
+			c.mu.Unlock()
+			if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil { // the very first load also settles on a llama.cpp build
+				t.Fatal(err)
+			}
+			a.mu.Lock()
+			a.answer["model.load"] = func(json.RawMessage) {
+				c.mu.Lock()
+				tc.during(c)
+				c.mu.Unlock()
+				a.report("model.load", "m", "failed", "no")
+			}
+			a.mu.Unlock()
+			if byHand {
+				if code, b := postTo(c.handleLoadModel, "id", "a", `{"name":"m","pool":["b"]}`); code != 200 {
+					t.Fatal(code, b)
+				}
+			} else {
+				c.poolKeeperPass(map[string]time.Time{}, map[string]bool{})
+			}
+			waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+			settled := c.settledBuilds()
+			c.mu.Lock()
+			tc.after(c)
+			if c.nodes["a"].PoolGave == nil {
+				t.Fatalf("%s, by hand %v: the failure is not noted; the node was told %v", what, byHand, a.told())
+			}
+			if got := c.poolMayWorkLocked("a", settled); got != tc.again {
+				t.Errorf("%s, by hand %v: a reason to try again = %v", what, byHand, got)
+			}
+			c.mu.Unlock()
+		}
 	}
 }

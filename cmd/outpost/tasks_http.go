@@ -164,6 +164,7 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 type createOpts struct {
 	Owner      string   // the user who starts it; empty: the project's or the saved task's owner (a schedule), else the admin
 	Unattended bool     // a schedule started it: no questions, the plan is approved on its own
+	NoPaid     bool     // it follows an unattended run: a paid planner is refused, as for Unattended
 	Template   string   // the saved task it came from
 	FromChat   bool     // the project conversation started it: its first plan starts on its own (autoApproveHold)
 	HoldReason string   // when set, the first plan waits for the owner anyway (Task.HoldReason)
@@ -212,7 +213,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		// node first, then any API key that exists) instead of failing on the first task.
 		if (req.Planner == "claude" || req.Planner == "") && c.anthropicKey() == "" {
 			req.Planner = "auto_api"
-			if opt.Unattended {
+			if opt.Unattended || opt.NoPaid {
 				req.Planner = "auto" // a schedule never spends money on its own
 			}
 		}
@@ -252,7 +253,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if err := c.checkAfterPlan(req.AfterPlan); err != nil {
 		return nil, 400, err
 	}
-	if opt.Unattended && isCloudPlanner(req.Planner) {
+	if (opt.Unattended || opt.NoPaid) && isCloudPlanner(req.Planner) {
 		return nil, 409, errors.New("a scheduled task must use a planner on your nodes, not a paid cloud planner")
 	}
 	var imgNames []string

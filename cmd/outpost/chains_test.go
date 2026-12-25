@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -216,8 +218,9 @@ func TestChainGoesOnWhenACIFixMakesTheTestsPass(t *testing.T) {
 	}
 }
 
-// What follows a scheduled run is unattended too: it never reaches a paid planner and never waits for a person.
-func TestChainAfterAScheduledRunStaysUnattended(t *testing.T) {
+// What follows a scheduled run never reaches a paid planner. When it is not Headless itself, its plan waits for its owner,
+// who is told.
+func TestChainAfterAScheduledRunSpendsNothingAndAsks(t *testing.T) {
 	for _, tc := range []struct {
 		planner    string
 		unattended bool // the first run
@@ -229,6 +232,13 @@ func TestChainAfterAScheduledRunStaysUnattended(t *testing.T) {
 		c, m := headlessMux(t)
 		c.settings.AnthropicKeyEnc, _ = c.encrypt("k")
 		c.settings.DefaultCapUSD = 5
+		wait := c.inferStub
+		c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+			if b, _ := json.Marshal(spec); !strings.Contains(string(b), "review-it") {
+				return wait(ctx, node, spec)
+			}
+			return &InferenceOutput{Text: `{"title":"R","summary":"s","subtasks":[{"id":"t1","title":"a","instructions":"write it","files":["a.txt"]}]}`}, nil
+		}
 		mk := func(body string) (tpl Template) {
 			rec := send(m, "POST", "/api/templates", body, bearer("full"))
 			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tpl) != nil {
@@ -236,7 +246,7 @@ func TestChainAfterAScheduledRunStaysUnattended(t *testing.T) {
 			}
 			return tpl
 		}
-		b := mk(`{"request":{"prompt":"review","planner":"` + tc.planner + `"}}`)
+		b := mk(`{"request":{"prompt":"review-it","planner":"` + tc.planner + `"}}`)
 		a := mk(`{"request":{"prompt":"build","planner":"node:n"},"schedule":{"every":"daily","at":"02:30"},"then":"` + b.ID + `"}`)
 		if tc.unattended {
 			c.mu.Lock()
@@ -252,12 +262,29 @@ func TestChainAfterAScheduledRunStaysUnattended(t *testing.T) {
 			t.Fatalf("setup: %d", len(first))
 		}
 		first[0].mu.Lock()
+		cancel, done := first[0].cancel, first[0].done
+		first[0].mu.Unlock()
+		cancel() // it holds the node's only slot
+		<-done
+		first[0].mu.Lock()
 		first[0].Status, first[0].TestStatus = "done", "passed"
 		first[0].mu.Unlock()
 		c.chainNext(first[0])
 		next := chainTasks(c, b.ID)
-		if (len(next) == 1) != tc.starts || len(next) == 1 && next[0].Unattended != tc.unattended {
+		if (len(next) == 1) != tc.starts || len(next) == 1 && next[0].Unattended {
 			t.Errorf("%+v: %d started", tc, len(next))
+		}
+		if tc.starts && tc.planner != "claude" {
+			waitFor(t, func() bool {
+				c.nt.mu.Lock()
+				defer c.nt.mu.Unlock()
+				return slices.ContainsFunc(c.nt.recent, func(n Notification) bool { return n.Event == "plan" && n.TaskID == next[0].ID })
+			})
+			next[0].mu.Lock()
+			if next[0].Status != "awaiting_approval" || next[0].Approved != nil {
+				t.Errorf("%+v: the plan did not wait: %s", tc, next[0].Status)
+			}
+			next[0].mu.Unlock()
 		}
 		if !tc.starts {
 			c.mu.Lock()

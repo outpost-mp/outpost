@@ -185,7 +185,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := t.deletedFiles(); len(gone) > 0 {
-			output += "\n(This change deleted " + strings.Join(gone, ", ") + ". What replaces them must behave the same; read_file still shows what they had.)"
+			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
 		}
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 		if err != nil {
@@ -290,6 +290,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
+		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {
+			t.logf("warn", "The single request failed too (%v); testing what was changed before.", err)
+			t.touch(changed...)
+			return changed, nil
+		}
 		return nil, err
 	}
 	for _, b := range resp.FileBlocks() {

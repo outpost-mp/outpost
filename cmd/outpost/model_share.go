@@ -586,17 +586,36 @@ func underAny(dir string, dirs []string) bool {
 }
 
 // skipShareModelLocked remembers that a person removed m from the library, when its folder adds models by itself: the
-// next scan would bring it back. c.mu must be held.
+// next scan would bring it back, or add another copy of it in the folder under the same name. c.mu must be held.
 func (c *Controller) skipShareModelLocked(m *ModelRec) {
 	if m.Source != "share" || len(m.Files) == 0 {
 		return
 	}
 	for i := range c.settings.ModelShares {
 		if sh := &c.settings.ModelShares[i]; sh.ID == m.Share && sh.AutoAdd {
-			c.setSkipLocked(sh, append(slices.Clone(sh.Skip), path.Join(m.ShareDir, m.Files[0].Path)))
+			skip := appendUnique(slices.Clone(sh.Skip), path.Join(m.ShareDir, m.Files[0].Path))
+			for _, f := range c.shareCopies(sh.ID, m.Name) {
+				skip = appendUnique(skip, f)
+			}
+			c.setSkipLocked(sh, skip)
 			return
 		}
 	}
+}
+
+// shareCopies are the models of that name in a network folder, as ModelShare.Skip names them.
+func (c *Controller) shareCopies(share, name string) (out []string) {
+	s := &c.modelShares
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.status[share]; st != nil {
+		for _, f := range st.finds {
+			if f.Name == name {
+				out = append(out, path.Join(f.Dir, f.Files[0].Path))
+			}
+		}
+	}
+	return out
 }
 
 // unskipShareModelLocked forgets that: a person added the model again. c.mu must be held.

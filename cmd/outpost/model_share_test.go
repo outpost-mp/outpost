@@ -716,6 +716,15 @@ func TestShareAutoAddLeavesRemovedModelsOut(t *testing.T) {
 			t.Fatal("the removed model is back after the next scan")
 		}
 	}
+	second := filepath.Join(root, "copy", "Qwen3-8B-Q4_K_M.gguf")
+	os.MkdirAll(filepath.Dir(second), 0o755)
+	os.WriteFile(second, ggufBytes(800, 'q'), 0o644)
+	autoAdd(true)
+	comes("two copies of it")
+	remove() // the other copy does not take its place
+	os.Remove(second)
+	c.scanAllShares()
+	autoAdd(false)
 	autoAdd(true)
 	comes("new")
 	remove()

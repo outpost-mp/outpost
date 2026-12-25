@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,23 +27,29 @@ const maxFileOps = 50
 const maxFolderOps = 500
 
 // expandFileOps is the plan's renames and deletes with every folder replaced by the files in it, as they are now. A file
-// that a subtask writes, or that a rename puts there, is not deleted with its folder. Links in a folder stay.
+// that a subtask writes, or that a rename puts there (also in an earlier try that was cut off), is not deleted with its
+// folder. Links in a folder stay. What .outpostignore hides must stay hidden: the errors go to the planner, so they do
+// not name such a file.
 func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err error) {
+	ig := loadIgnore(repo)
 	filesIn := func(rel string) (files []string, folder bool, err error) {
 		p, err := safeJoinLexical(repo, rel)
 		if err != nil {
 			return nil, false, err
 		}
+		if err := fileOpAllowed(rel); err != nil {
+			return nil, false, err
+		}
 		if st, err := os.Lstat(p); err != nil || !st.IsDir() {
 			return nil, false, nil
-		}
-		if shortRel(rel) == "." {
-			return nil, true, fmt.Errorf("the plan cannot delete or rename the whole project: name the files or folders in it")
 		}
 		if _, err := safeJoin(repo, rel); err != nil {
 			return nil, true, err
 		}
 		for _, f := range listRepo(p) {
+			if ig.ignored(shortRel(rel) + "/" + f.Path) {
+				return nil, true, fmt.Errorf("the plan cannot delete or rename the whole folder %s: it holds files that are hidden from models (.outpostignore, or node_modules). Name the files in it that should go", shortRel(rel))
+			}
 			files = append(files, f.Path)
 		}
 		return files, true, nil
@@ -53,13 +60,26 @@ func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err
 			keep[shortRel(f)] = true
 		}
 	}
+	var moved []string // where renames put things: on a second try the source may be gone, and with it the list of its files
+	for _, r := range plan.Rename {
+		moved = append(moved, shortRel(r.To))
+	}
+	movedHere := func(f string) bool {
+		return slices.ContainsFunc(moved, func(to string) bool { return strings.HasPrefix(f, to+"/") })
+	}
 	n := 0
 	for _, r := range plan.Rename {
+		if err := fileOpAllowed(r.To); err != nil {
+			return nil, nil, err
+		}
 		files, folder, err := filesIn(r.From)
 		if err != nil {
 			return nil, nil, err
 		}
 		if !folder {
+			if ig.ignored(shortRel(r.From)) && !ig.ignored(shortRel(r.To)) {
+				return nil, nil, fmt.Errorf("the plan cannot rename %s to %s: .outpostignore hides the first path and not the second", r.From, r.To)
+			}
 			ren = append(ren, r)
 			keep[shortRel(r.To)] = true
 			continue
@@ -88,7 +108,7 @@ func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err
 		}
 		n += len(files)
 		for _, f := range files {
-			if f = shortRel(d) + "/" + f; !keep[f] {
+			if f = shortRel(d) + "/" + f; !keep[f] && !movedHere(f) {
 				del = append(del, f)
 			}
 		}
@@ -105,6 +125,20 @@ func someOf(list []string) string {
 		return strings.Join(list[:20], ", ") + fmt.Sprintf(" and %d more", len(list)-20)
 	}
 	return strings.Join(list, ", ")
+}
+
+// fileOpAllowed says why a plan may not delete or rename something at rel, or to it: Git's own data, the whole project
+// (which has it), and the list of what is hidden from models.
+func fileOpAllowed(rel string) error {
+	switch {
+	case inGitDir(rel):
+		return fmt.Errorf("the plan cannot delete or rename anything in .git (%s)", rel)
+	case shortRel(rel) == ".":
+		return fmt.Errorf("the plan cannot delete or rename the whole project: name the files or folders in it")
+	case strings.EqualFold(shortRel(rel), ignoreFileName):
+		return fmt.Errorf("the plan cannot delete or rename %s: it says which files are hidden from models", ignoreFileName)
+	}
+	return nil
 }
 
 func cleanRel(p string) string { return strings.TrimPrefix(strings.TrimSpace(p), "./") }
@@ -125,11 +159,14 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 		if _, err := safeJoin("/repo", f); err != nil {
 			return fmt.Errorf("delete has a bad file path %q", f)
 		}
+		if err := fileOpAllowed(f); err != nil {
+			return err
+		}
 		if o, ok := owner[f]; ok {
 			return fmt.Errorf("file %s is both deleted and written by %s", f, o)
 		}
-		if !seen[f] {
-			seen[f] = true
+		if !seen[shortRel(f)] {
+			seen[shortRel(f)] = true
 			del = append(del, f)
 		}
 	}
@@ -145,13 +182,16 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 		if _, err := safeJoin("/repo", r.To); err != nil || r.To == "" {
 			return fmt.Errorf("rename has a bad file path %q", r.To)
 		}
+		if err := cmp.Or(fileOpAllowed(r.From), fileOpAllowed(r.To)); err != nil {
+			return err
+		}
 		if r.From == r.To {
 			continue
 		}
-		if seen[r.From] {
+		if seen[shortRel(r.From)] {
 			return fmt.Errorf("file %s appears in more than one delete or rename", r.From)
 		}
-		if seen[r.To] {
+		if seen[shortRel(r.To)] {
 			return fmt.Errorf("file %s appears in more than one delete or rename", r.To)
 		}
 		if o, ok := owner[r.From]; ok {
@@ -162,7 +202,7 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 				return fmt.Errorf("folder %s is renamed away but %s writes %s in it; give the file its new path under %s", r.From, o, f, r.To)
 			}
 		}
-		seen[r.From], seen[r.To] = true, true
+		seen[shortRel(r.From)], seen[shortRel(r.To)] = true, true
 		ren = append(ren, r)
 	}
 	p.Delete, p.Rename = del, ren

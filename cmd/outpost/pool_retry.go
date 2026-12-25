@@ -94,8 +94,9 @@ func (c *Controller) poolRestsLocked(main string) bool {
 }
 
 // poolTried notes how a try to load a node's pool ended. After a failure it returns what to add to the error: when
-// the pool is tried again. For a node without a pool it does nothing.
-func (c *Controller) poolTried(main string, err error) string {
+// the pool is tried again. For a node without a pool it does nothing. with is poolGaveLocked from when the try began, so
+// that what changed while it ran still counts as a change.
+func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	settled := c.settledBuilds()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -111,7 +112,11 @@ func (c *Controller) poolTried(main string, err error) string {
 		}
 		return ""
 	}
-	n.PoolGave = c.poolGaveLocked(main, settled, false)
+	gave := *with
+	if now := c.poolGaveLocked(main, settled, false); strings.Contains(now.Runs, " away") {
+		gave.Runs = now.Runs // a node dropped out during the try: that it is back, in the same run too, is a change
+	}
+	n.PoolGave = &gave
 	c.saveNodesSoonLocked()
 	lv := c.liveLocked(main)
 	lv.poolFails++
