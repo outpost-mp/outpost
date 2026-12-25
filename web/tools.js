@@ -17,7 +17,9 @@ function readImage(file) {
       img.onload = () => {
         const k = Math.min(1, 2048 / Math.max(img.width, img.height)), c = document.createElement('canvas');
         c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // JPEG has no transparency: without this it turns black
+        g.drawImage(img, 0, 0, c.width, c.height);
         resolve({ name: (file.name || 'image').replace(/\.\w+$/, '') + '.jpg', data: c.toDataURL('image/jpeg', 0.85) });
       };
       img.src = fr.result;
@@ -76,27 +78,41 @@ function textDataURL(t) {
   return 'data:text/plain;base64,' + btoa(bin);
 }
 function imageAttach(pre, getPlanner, warnEl, withDocs) {
-  let items = [], docs = [];
+  let items = [], docs = [], gen = 0; // gen: clear() raises it, so files still waiting to be read are dropped with the rest
   const strip = $(pre + '-imgs'), file = $(pre + '-file'), box = $(pre + '-text');
   function refresh() {
-    setHTML(strip, items.map((it, i) => `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
-      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}${d.busy ? ' busy' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${d.busy ? esc(d.busy) : (d.text != null ? d.text.split('\n').length + ' lines · ' : '') + bytes(d.size)}</span>${d.busy ? `<progress max="100" value="${Math.round((d.progress || 0) * 100)}" aria-label="Transcribing"></progress>` : ''}<button type="button" data-d="${i}" aria-label="${d.busy ? 'Stop and remove' : 'Remove'} ${esc(d.name)}">×</button></span>`).join(''));
+    setHTML(strip, items.map((it, i) => it.busy ? `<span class="doc-chip busy"><span class="doc-n" dir="auto">${esc(it.name)}</span> <span class="muted">${esc(it.busy)}</span><button type="button" data-i="${i}" aria-label="Stop and remove ${esc(it.name)}">×</button></span>` : `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
+      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}${d.busy ? ' busy' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${d.busy ? esc(d.busy) : (d.text != null ? d.text.split('\n').length + ' lines · ' : '') + bytes(d.size)}</span>${d.busy && d.progress != null ? `<progress max="100" value="${Math.round((d.progress || 0) * 100)}" aria-label="Transcribing"></progress>` : ''}<button type="button" data-d="${i}" aria-label="${d.busy ? 'Stop and remove' : 'Remove'} ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
   }
+  // hold keeps the place of something being read or fetched, so busy() knows of it and a message does not leave without it.
+  // Its chip shows only when it takes a while. When it was removed or cleared meanwhile, what was read is dropped.
+  async function hold(list, d, read) {
+    list().push(d);
+    const slow = setTimeout(refresh, 250);
+    let got = null;
+    try { got = await read(); } catch (e) { if (list().includes(d)) toast(e.message, 5000); }
+    clearTimeout(slow);
+    const i = list().indexOf(d);
+    if (i >= 0) list().splice(i, 1, ...(got ? [got] : []));
+  }
+  const allItems = () => items, allDocs = () => docs;
   async function add(files) {
+    const at = gen;
     for (const f of files) {
+      if (at !== gen) return;
       if (withDocs && typeof speechIsAudio === 'function' && speechIsAudio(f)) { speechAttach(f, { docs: () => docs, refresh }); continue; } // transcript document (speech.js)
       if (withDocs && DOC_EXT.test(f.name || '')) {
         if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); continue; }
         if (f.size > 25 * 1024 * 1024) { toast(`${f.name} is over 25 MB`, 4000); continue; }
-        try { docs.push(await readDoc(f)); } catch (e) { toast(e.message, 4000); }
+        await hold(allDocs, { name: f.name, size: f.size, busy: 'Reading…' }, () => readDoc(f));
         continue;
       }
       if (/^image\/hei[cf]/.test(f.type) || /\.hei[cf]$/i.test(f.name || '')) { toast(`${f.name || 'That photo'} is a HEIC photo (the iPhone camera format), which is not read. Save or share it as JPEG and send that`, 5000); continue; }
       if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP, GIF, BMP or TIFF image'}`, 4000); continue; }
       if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); continue; } // documents after it still go
-      try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }
+      await hold(allItems, { name: f.name || 'Image', busy: 'Reading…' }, () => readImage(f));
     }
     refresh();
   }
@@ -156,14 +172,15 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   const comp = (withDocs && box.closest('.chat-main')) || box.closest('.composer, .chat-compose');
   comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; comp.classList.add('drop-on'); } });
   comp.addEventListener('dragleave', (e) => { if (!comp.contains(e.relatedTarget)) comp.classList.remove('drop-on'); });
-  comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
+  comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files]; if (fs.length) { e.preventDefault(); add(fs); } }); // add() says why a file is not taken
   async function addLink(url) {
     if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
-    try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
+    await hold(allDocs, { name: url, size: 0, busy: 'Fetching…' }, () => post('/api/chats/doc-url', { url }));
+    refresh();
   }
-  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), busy: () => docs.some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh,
+  return { addLink, payload: () => items.filter((i) => !i.busy).map((i) => ({ name: i.name, data: i.data })), busy: () => docs.concat(items).some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { gen++; items = []; docs = []; refresh(); }, refresh,
     // mark: what a message takes along; drop removes just that once it was accepted. swap puts other images in the box and gives back those it held.
-    mark: () => items.concat(docs.filter((d) => !d.busy)), drop: (m) => { items = items.filter((x) => !m.includes(x)); docs = docs.filter((x) => !m.includes(x)); refresh(); }, swap: (l) => { const was = items; items = l || []; refresh(); return was; } };
+    mark: () => items.concat(docs).filter((d) => !d.busy), drop: (m) => { items = items.filter((x) => !m.includes(x)); docs = docs.filter((x) => !m.includes(x)); refresh(); }, swap: (l) => { const was = items.filter((x) => !x.busy); gen++; items = l || []; refresh(); return was; } };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : v.startsWith('cloud:') ? 'chat:cloud' : 'node:' + v; }, $('chat-img-warn'), true);
@@ -190,10 +207,14 @@ function renderCheck(ck) {
   $('check-when').textContent = ck.running ? 'Checking…' : ck.ended ? `Checked ${ago(ck.ended)}` : '';
   $('check-again').disabled = !!ck.running;
 }
-async function pollCheck() {
+async function pollCheck(again) {
   clearTimeout(checkTimer);
   if ($('modal-check').classList.contains('hidden')) return;
-  try { const ck = await api('/api/cluster/check'); renderCheck(ck); if (ck.running) checkTimer = setTimeout(pollCheck, 1000); } catch (e) { toast(e.message); }
+  try { const ck = await api('/api/cluster/check'); renderCheck(ck); if (ck.running) checkTimer = setTimeout(pollCheck, 1000); }
+  catch (e) {
+    if (again !== true) toast(e.message);
+    if ($('check-again').disabled && e.message !== SIGNED_OUT) checkTimer = setTimeout(() => pollCheck(true), 3000); // a check is running: ask again, or the button stays dead
+  }
 }
 async function startCheck() {
   try { renderCheck(await post('/api/cluster/check')); } catch (e) { toast(e.message); }
@@ -227,7 +248,9 @@ function renderLinks(r) {
 async function pollLinks() {
   clearTimeout(linkTimer);
   if ($('modal-check').classList.contains('hidden')) return;
-  try { const r = await api('/api/links'); renderLinks(r); if (r.running) linkTimer = setTimeout(pollLinks, 1500); } catch (e) { /* the table stays as it was */ }
+  try { const r = await api('/api/links'); renderLinks(r); if (r.running) linkTimer = setTimeout(pollLinks, 1500); } catch (e) { // the table stays as it was
+    if ($('check-links-test').disabled && e.message !== SIGNED_OUT) linkTimer = setTimeout(pollLinks, 3000); // a test is running
+  }
 }
 $('check-links-test').onclick = async () => {
   try { await post('/api/links/test', {}); toast('Testing links…'); } catch (e) { toast(e.message); }
@@ -236,7 +259,7 @@ $('check-links-test').onclick = async () => {
 $('btn-check').addEventListener('click', pollLinks);
 
 // ---- Node logs (node_ask.go) ----
-let logsTimer = null, logsNodeId = null;
+let logsTimer = null, logsNodeId = null, logsSeq = 0; // logsSeq: the newest request; the answer of an older one is of another source or length
 function openLogs(id) {
   logsNodeId = id;
   $('logs-node').textContent = nodeName(nodeById(id));
@@ -245,16 +268,16 @@ function openLogs(id) {
 }
 async function fetchLogs(scrollEnd) {
   clearTimeout(logsTimer);
-  const id = logsNodeId;
+  const id = logsNodeId, seq = ++logsSeq;
   if (!id) return;
   const out = $('logs-out'), atBottom = scrollEnd || out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
   try {
     const r = await api(`/api/nodes/${id}/logs?source=${$('logs-src').value}&lines=${$('logs-lines').value}`);
-    if (id !== logsNodeId) return;
+    if (id !== logsNodeId || seq !== logsSeq) return;
     $('logs-note').textContent = r.note || ''; $('logs-note').classList.toggle('hidden', !r.note);
     if (out.textContent !== (r.text || '')) { out.textContent = r.text || ''; if (atBottom) out.scrollTop = out.scrollHeight; }
   } catch (e) {
-    if (id !== logsNodeId) return;
+    if (id !== logsNodeId || seq !== logsSeq) return;
     $('logs-note').textContent = e.message; $('logs-note').classList.remove('hidden');
   }
   if ($('logs-follow').checked && logsNodeId === id) logsTimer = pollLater(() => fetchLogs(false), 2000);
@@ -315,6 +338,7 @@ async function loadStorage() { try { const s = await api('/api/storage'), unsave
 async function saveStorage(run) {
   const days = $('st-on').checked ? parseInt($('st-days').value, 10) || 0 : 0;
   if (run && days < 1) { toast('Turn clean-up on and choose the days first'); return; } // this also saves the form, and nothing would be cleaned
+  if (days < 1 && $('st-on').checked) { toast('Choose the number of days first, or turn clean-up off.', 4000); return; } // 0 would switch it off
   if (run && !await askConfirm(`Remove old round copies${$('st-builds').checked ? ', build outputs' : ''} and screenshots of tasks finished more than ${days} days ago?`)) return;
   try { const s = await post('/api/storage', { cleanup_days: days, cleanup_builds: $('st-builds').checked, run }); renderStorage(s); toast(run ? `Freed ${bytes(s.last_freed)}` : 'Saved'); return true; }
   catch (e) { toast(e.message); }

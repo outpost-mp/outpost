@@ -149,6 +149,7 @@ async function fvShow() {
     const [h, ...body] = rows.slice(0, 1000);
     const capped = rows.length > 1000 ? '<p class="hint">Showing the first 1000 rows. Download the file for all of them.</p>' : '';
     setHTML(stage, `<div class="fv-page"><div class="fb-table fv-table"><table><thead><tr>${(h || []).map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td title="${esc(c)}">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${capped}${more}</div>`);
+    fvReadable(stage.querySelector('.fv-table'), e.name);
     return;
   }
   let shown = text, path = e.file;
@@ -157,6 +158,15 @@ async function fvShow() {
     if (!/\.json$/i.test(path)) path += '.json';
   }
   setHTML(stage, `<div class="fv-page">${more}<pre class="out code fv-code">${numbered(shown, path)}</pre></div>`);
+  fvReadable(stage.querySelector('.fv-code'), e.name);
+}
+
+// The part that scrolls takes the focus, so Page Down, End and the arrows move the text. Not when a button the person chose
+// has it: ✕ has it from the start.
+function fvReadable(el, name) {
+  el.tabIndex = 0; el.setAttribute('role', 'region'); el.setAttribute('aria-label', name);
+  const a = document.activeElement;
+  if (!a || a === document.body || a.closest('.fv-x')) el.focus({ preventScroll: true });
 }
 
 // fvJSON lays JSON out over lines. It works on the text, not on the parsed values, so long numbers, 1.0 and repeated
@@ -207,7 +217,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);
   else if (e.key === 'Tab') { // keep focus inside the viewer
-    const f = [...fv.el.querySelectorAll('a, button:not([hidden]), video, audio')];
+    const f = [...fv.el.querySelectorAll('a, button:not([hidden]), video, audio, [tabindex="0"]')];
     const k = f.indexOf(document.activeElement);
     const n = f[(k + (e.shiftKey ? -1 : 1) + f.length) % f.length];
     if (n) n.focus();

@@ -770,6 +770,7 @@ async function sendTaskMessage() {
   const box = $('tm-text'), text = box.value.trim();
   const id = curTask();
   if (!text || !id || tmSending) return;
+  if (tmImg.busy()) { toast('An image is still being read. Wait for it, or remove it.', 4000); return; }
   tmSending = true; $('tm-send').disabled = true;
   const typed = box.value, imgs = tmImg.mark(); // what is typed or added while this one is on its way stays
   try {

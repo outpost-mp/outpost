@@ -16,13 +16,32 @@ function pvSlug(s, fallback) {
   return v || fallback;
 }
 
+// pvBlocks returns the closed code blocks in a text as { lang, code }, by the rule that draws the answer (markdown.js): a
+// block ends at a line with only its own marks, at least as many as it began with. So the card has all that the answer shows.
+function pvBlocks(text) {
+  if (!/```|~~~/.test(text || '')) return [];
+  const out = [], lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const at = /^(?:\s|>|[-*+]\s|\d{1,9}[.)]\s)*/.exec(lines[i])[0], f = mdFence(lines[i].slice(at.length)); // in a list or a quote too
+    if (!f) continue;
+    const quoted = at.includes('>'), pad = at.replace(/\t/g, '    ').replace(/^.*> ?/, '').length, body = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const l = quoted ? lines[j].replace(/^\s*> ?/, '') : lines[j], n = mdIndent(l.replace(/\t/g, '    ')), c = /^\s*(`{3,}|~{3,})\s*$/.exec(l);
+      if (c && c[1][0] === f[1][0] && c[1].length >= f[1].length && n <= pad + 3) break;
+      body.push(mdCut(l, Math.min(pad, n)));
+    }
+    if (j === lines.length) break; // still being written
+    out.push({ lang: /^[\w+-]*/.exec(f[2])[0].toLowerCase(), code: body.join('\n') + '\n' });
+    i = j;
+  }
+  return out;
+}
 // pvFind returns the previewable code blocks in one answer.
 function pvFind(text) {
   const out = [];
-  const re = /```([\w+-]*)[^\n]*\n([\s\S]*?)```/g;
-  let m;
-  while ((m = re.exec(text || ''))) {
-    const lang = m[1].toLowerCase(), code = m[2], t = code.trim();
+  for (const { lang, code } of pvBlocks(text)) {
+    const t = code.trim();
     let kind = '';
     if (lang === 'mermaid') kind = 'mermaid';
     else if (lang === 'svg' || (['', 'xml', 'html'].includes(lang) && /^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(t))) kind = 'svg';
@@ -71,15 +90,19 @@ function pvFile(path, text) {
   pvShow([{ kind, name: path.split('/').pop(), text, ver: 1 }], 0);
 }
 
+// pvPlaces names what is open on the page: its item, and the conversation or task in it.
+const pvPlaces = () => [page + '/' + (pageArg || ''), ...[paneTask && 'task/' + paneTask, paneChat && 'chat/' + paneChat].filter(Boolean)];
 function pvShow(list, i) {
-  pvCur = { list, i };
+  pvCur = { list, i, at: pvPlaces() };
   pvTab = 'preview';
   $('pv-panel').classList.remove('hidden');
   document.body.classList.add('pv-open');
   pvDraw();
 }
-function pvClose() {
+function pvClose() { // does nothing when the panel is not open
+  if (!pvCur) return;
   pvCur = null;
+  closeModal('modal-pv-save');
   $('pv-panel').classList.add('hidden');
   document.body.classList.remove('pv-open');
   $('pv-frame').src = 'about:blank';
@@ -141,6 +164,7 @@ function pvDownload() {
 function pvSaveOpen() {
   const it = pvCur.list[pvCur.i];
   setHTML('pv-save-proj', (projects || []).map((p) => `<option value="${esc(p.id)}" ${page === 'project' && pageArg === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join(''));
+  if (page === 'project' && projectById(pageArg)) $('pv-save-proj').value = pageArg; // the same list is not drawn again, and would keep the last choice
   $('pv-save-path').value = it.name;
   openModal('modal-pv-save');
   $('pv-save-path').focus();
@@ -165,6 +189,9 @@ document.addEventListener('click', (e) => {
   pvShow(list, list.indexOf(it));
 });
 $('pv-x').onclick = pvClose;
+// Another page: what the panel shows belongs to the one before. It stays while the same chat, task or project is open. A
+// moment later, so that the page has changed (route in app.js, after the question about unsaved changes).
+window.addEventListener('hashchange', () => setTimeout(() => { if (pvCur && !pvPlaces().some((x) => pvCur.at.includes(x))) pvClose(); }, 0));
 $('pv-tab-preview').onclick = () => { pvTab = 'preview'; pvDraw(); };
 $('pv-tab-code').onclick = () => { pvTab = 'code'; pvDraw(); };
 $('pv-ver').onchange = () => { pvCur.i = +$('pv-ver').value; pvDraw(); };

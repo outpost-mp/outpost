@@ -14,14 +14,23 @@
 const MD_MAX = 400000; // longer than this is shown as plain text, to keep typing smooth
 const MD_DEPTH = 8; // lists and quotes nested deeper than this are shown as plain text
 
-const mdFence = (l) => /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/.exec(l);
-// The closing #s are cut in a second step: one pattern for both ran for seconds on a long run of spaces.
+// The language after a fence, and the #s that close a heading, are cut in a second step: one pattern for both ran for
+// seconds on a long run of spaces.
+const mdFence = (l) => { const m = /^ {0,3}(`{3,}|~{3,})([^`]*)$/.exec(l); if (m) m[2] = /^\S*/.exec(m[2].trimStart())[0]; return m; };
 const mdHeading = (l) => { const m = /^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(l); if (m) m[2] = m[2].trimEnd().replace(/(^|[ \t])#+$/, '').trimEnd(); return m; };
 const mdRule = (l) => /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(l);
 const mdQuote = (l) => /^ {0,3}>/.test(l);
 const mdItem = (l) => /^( *)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*)|[ \t]*)$/.exec(l);
-const mdTableRule = (l) => l.includes('|') && /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(l);
+// Cell by cell: one pattern for the whole line ran for seconds on a long run of spaces.
+const mdTableRule = (l) => l.includes('|') && l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').every((c) => /^:?-+:?$/.test(c.trim()));
 const mdIndent = (l) => l.length - l.replace(/^ +/, '').length;
+// mdCut takes n columns off the start of a line as it was written, where a tab is four columns.
+function mdCut(raw, n) {
+  if (!raw.includes('\t')) return raw.slice(n);
+  let k = 0;
+  for (; k < raw.length && n > 0; k++) n -= raw[k] === '\t' ? 4 : 1;
+  return ' '.repeat(Math.max(0, -n)) + raw.slice(k);
+}
 
 function mdSafeUrl(u) {
   u = String(u).trim();
@@ -35,13 +44,17 @@ function mdLink(url, labelHtml) {
 function mdEmphasis(s) {
   if (s.length > 20000) return s; // these patterns are quadratic on one long line of unclosed markers
   return s
-    .replace(/\*\*\*(?=\S)(.+?\S|\S)\*\*\*/g, '<strong><em>$1</em></strong>')
-    .replace(/\*\*(?=\S)(.+?\S|\S)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*\*\*(?=\S)(\S|[^]+?\S)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(?=\S)(\S|[^]+?\S)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^\p{L}\p{M}\p{N}_])__(?=\S)(.+?\S|\S)__(?![\p{L}\p{M}\p{N}_])/gu, '$1<strong>$2</strong>')
     .replace(/\*(?=[^\s*])([^*]*?[^\s*]|[^\s*])\*/g, '<em>$1</em>')
     .replace(/(^|[^\p{L}\p{M}\p{N}_])_(?=[^\s_])([^_]*?[^\s_]|[^\s_])_(?![\p{L}\p{M}\p{N}_])/gu, '$1<em>$2</em>')
     .replace(/~~(?=\S)(.+?\S|\S)~~/g, '<del>$1</del>');
 }
+
+// A link or an image: [label](address "title"). The label may hold an image (a badge) or one more pair of brackets, as in
+// [[1]](address), but not another link. The runs of spaces have a limit because each was tried at every length.
+const MD_LINK = /^!?\[((?:[^\[\]\n\\!]|!(?!\[)|\\.|!\[(?:[^\[\]\n\\]|\\.)*\]|\[(?:[^\[\]\n\\]|\\.)*\](?!\())*)\]\(\s{0,20}<?([^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s{1,20}(?:"[^"\n]*"|'[^'\n]*'))?\s{0,20}\)/;
 
 // One line (or a few joined lines) of running text.
 function mdInline(src, noLinks) {
@@ -65,18 +78,24 @@ function mdInline(src, noLinks) {
       }
       out += stash(esc(ticks)); i += n; continue;
     }
-    if (!noLinks && (c === '[' || (c === '!' && s[i + 1] === '['))) {
-      const m = /^!?\[((?:[^\[\]\n\\]|\\.)*)\]\(\s*<?([^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/.exec(s.slice(i));
-      if (m) {
-        const url = mdSafeUrl(m[2]), label = mdInline(m[1] || m[2], true);
-        out += stash(url ? mdLink(url, label) : label); i += m[0].length; continue;
+    if ((!noLinks && c === '[') || (c === '!' && s[i + 1] === '[')) {
+      const m = MD_LINK.exec(s.slice(i));
+      const url = m ? mdSafeUrl(m[2]) : '';
+      if (m && (url || !/[[\]]/.test(m[1].replace(/\\./g, '')))) { // a[b[0]](x) is code, not a link: nothing of it may go missing
+        const label = mdInline(m[1] || m[2], true);
+        out += stash(url && !noLinks ? mdLink(url, label) : label); i += m[0].length; continue; // an image in a link's label is its name
       }
     }
     if (!noLinks && (c === 'h' || c === 'H') && (i === 0 || !/[\w/]/.test(s[i - 1]))) {
-      const m = /^https?:\/\/[^\s<>"`\u0000]+/i.exec(s.slice(i));
+      // Curly quotes and Chinese or Japanese punctuation end an address too: no space stands between them and it.
+      const m = /^https?:\/\/[^\s<>"`\u0000“”«»\u3001\u3002\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/i.exec(s.slice(i));
       if (m) {
-        let u = m[0].replace(/[.,;:!?'*_~]+$/, '');
-        while (u.endsWith(')') && u.split('(').length <= u.split(')').length - 1) u = u.slice(0, -1);
+        let u = m[0], n = u.length;
+        while (".,;:!?'‘’*_~".includes(u[n - 1])) n--; // it starts with http, so this ends
+        u = u.slice(0, n);
+        let extra = u.split(')').length - u.split('(').length; // closing brackets without an opening one
+        for (; extra > 0 && u[n - 1] === ')'; extra--) n--;
+        u = u.slice(0, n);
         if (mdSafeUrl(u)) { out += stash(mdLink(u, esc(u))); i += u.length; continue; }
       }
     }
@@ -112,8 +131,9 @@ function mdStartsBlock(lines, i) {
   return l.includes('|') && i + 1 < lines.length && mdTableRule(lines[i + 1]) && mdCells(lines[i + 1]).length === mdCells(l).length;
 }
 
-// Blocks. Returns a list of {p: is a plain paragraph, html}.
-function mdBlocks(lines, depth) {
+// Blocks. Returns a list of {p: is a plain paragraph, html}. In lines each tab is four spaces; raw has the same lines as they
+// were written, for the body of a code block: a copied Makefile must keep its tabs.
+function mdBlocks(lines, depth, raw) {
   const out = [];
   if (depth > MD_DEPTH) { out.push({ p: true, html: `<p>${esc(lines.join('\n')).replace(/\n/g, '<br>')}</p>` }); return out; }
   let i = 0;
@@ -129,7 +149,7 @@ function mdBlocks(lines, depth) {
       for (; i < lines.length; i++) {
         const c = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[i]);
         if (c && c[1][0] === ch && c[1].length >= len) { i++; break; }
-        body.push(lines[i].slice(Math.min(pad, mdIndent(lines[i]))));
+        body.push(mdCut(raw[i], Math.min(pad, mdIndent(lines[i]))));
       }
       const lang = f[2].replace(/[^\w+#.-]/g, '').slice(0, 24);
       out.push({ html: `<div class="md-code"><div class="md-code-bar"><span>${esc(lang || 'code')}</span><button type="button" class="md-copy" data-md-copy>Copy</button></div><pre><code>${esc(body.join('\n'))}</code></pre></div>` });
@@ -142,13 +162,14 @@ function mdBlocks(lines, depth) {
     if (mdRule(line)) { out.push({ html: '<hr>' }); i++; continue; }
 
     if (mdQuote(line)) {
-      const body = [];
+      const body = [], rawBody = [];
       for (; i < lines.length; i++) {
         if (mdQuote(lines[i])) body.push(lines[i].replace(/^ {0,3}> ?/, ''));
         else if (lines[i].trim() && !mdStartsBlock(lines, i)) body.push(lines[i]);
         else break;
+        rawBody.push(mdCut(raw[i], lines[i].length - body[body.length - 1].length));
       }
-      out.push({ html: `<blockquote dir="auto">${mdJoin(mdBlocks(body, depth + 1))}</blockquote>` });
+      out.push({ html: `<blockquote dir="auto">${mdJoin(mdBlocks(body, depth + 1, rawBody))}</blockquote>` });
       continue;
     }
 
@@ -178,25 +199,25 @@ function mdBlocks(lines, depth) {
           let j = i + 1; while (j < lines.length && !lines[j].trim()) j++;
           if (j >= lines.length) break;
           const nm = mdItem(lines[j]);
-          if (mdIndent(lines[j]) > base || (same(nm) && !mdRule(lines[j]))) { cur.lines.push(''); if (same(nm)) loose = true; continue; }
+          if (mdIndent(lines[j]) > base || (same(nm) && !mdRule(lines[j]))) { for (; i < j; i++) { cur.lines.push(''); cur.raw.push(''); } i--; if (same(nm)) loose = true; continue; } // the whole run at once: looking ahead from each line took seconds
           break;
         }
         if (same(m) && !mdRule(l)) {
           const width = m[1].length + m[2].length + 1;
-          cur = { lines: [m[3] || ''], width, num: m[2] };
+          cur = { lines: [m[3] || ''], raw: [mdCut(raw[i], l.length - (m[3] || '').length)], width, num: m[2] };
           items.push(cur);
           continue;
         }
-        if (mdIndent(l) > base) { cur.lines.push(l.slice(Math.min(mdIndent(l), cur.width))); continue; }
+        if (mdIndent(l) > base) { const n = Math.min(mdIndent(l), cur.width); cur.lines.push(l.slice(n)); cur.raw.push(mdCut(raw[i], n)); continue; }
         // Not indented and not an item: it belongs to the item only as the next line of its text.
-        if (cur.lines[cur.lines.length - 1] !== '' && !mdStartsBlock(lines, i) && !m) { cur.lines.push(l.trim()); continue; }
+        if (cur.lines[cur.lines.length - 1] !== '' && !mdStartsBlock(lines, i) && !m) { cur.lines.push(l.trim()); cur.raw.push(raw[i].trim()); continue; }
         break;
       }
       const lis = items.map((it) => {
         let box = '';
         const t = /^\[([ xX])\][ \t]+/.exec(it.lines[0]);
-        if (t) { box = `<span class="md-box" aria-hidden="true">${t[1] === ' ' ? '☐' : '☑'}</span> `; it.lines[0] = it.lines[0].slice(t[0].length); }
-        const blocks = mdBlocks(it.lines, depth + 1);
+        if (t) { box = `<span class="md-box" aria-hidden="true">${t[1] === ' ' ? '☐' : '☑'}</span> `; it.lines[0] = it.lines[0].slice(t[0].length); it.raw[0] = mdCut(it.raw[0], t[0].length); }
+        const blocks = mdBlocks(it.lines, depth + 1, it.raw);
         // A short item is shown without paragraph spacing.
         if (blocks.length && blocks[0].p && !(loose && blocks.filter((b) => b.p).length > 1)) blocks[0] = { html: box + blocks[0].html.slice(3, -4) };
         else if (box && blocks.length) blocks[0] = { html: box + blocks[0].html };
@@ -219,10 +240,11 @@ const mdJoin = (blocks) => blocks.map((b) => b.html).join('');
 const md = (text) => mdParts(text).join('');
 // mdParts is md in pieces: the HTML of each block, and each block is one element.
 function mdParts(text) {
-  text = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').replace(/\t/g, '    ');
+  const raw = String(text ?? '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
+  text = raw.replace(/\t/g, '    ');
   if (!text.trim()) return [];
   if (text.length > MD_MAX) return [`<p class="md-plain">${esc(text)}</p>`];
-  try { return mdBlocks(text.split('\n'), 0).map((b) => b.html); } catch (e) { return [`<p class="md-plain">${esc(text)}</p>`]; }
+  try { return mdBlocks(text.split('\n'), 0, raw.split('\n')).map((b) => b.html); } catch (e) { return [`<p class="md-plain">${esc(text)}</p>`]; }
 }
 // mdGrow shows a text that is still being written in el: only the blocks that are different from the last time are
 // drawn, which are the last one or two. Drawing all of a long answer ten times a second is too much for a slow device.

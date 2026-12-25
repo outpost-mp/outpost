@@ -2,7 +2,7 @@
 // Stash page (#/artifacts and #/artifacts/<id>): collections of resources (documents) that chats and tasks can search.
 // The controller keeps the files; nodes only embed text in memory. Plain script, shares globals with app.js.
 
-let shList = null, shDetail = null, shAt = 0, shBusyLoad = false, shBuilt = null, shHits = null, shNote = '', shAll = false, shUploading = '';
+let shList = null, shDetail = null, shAt = 0, shBusyLoad = false, shBuilt = null, shHits = null, shFindSeq = 0, shAll = false, shUploading = '';
 
 const SH_STATUS = { empty: ['cancelled', 'Empty'], indexing: ['running', 'Indexing'], needs_reindex: ['skipped', 'Needs re-index'], ready: ['ready', 'Ready'] };
 function shPill(v) {
@@ -13,16 +13,19 @@ const shModelLabel = (m) => String(m || '').replace(/-q\d.*$/, '').replace(/-/g,
 
 let shSeq = 0; // the newest load; the answer of an older one is dropped (the address may have changed since)
 async function shLoad(force) {
+  if (page !== 'stash') return; // an upload or a change ended after the person left: pageArg is another page's now
   if (shBusyLoad && !force) return;
   shBusyLoad = true;
   const seq = ++shSeq, arg = pageArg;
   try {
     const d = await api(arg ? '/api/stash/' + encodeURIComponent(arg) : '/api/stash');
     if (seq !== shSeq) return;
+    if (page !== 'stash') { shBusyLoad = false; return; }
     if (arg) shDetail = d; else shList = d;
     shAt = Date.now();
   } catch (e) {
     if (seq !== shSeq) return;
+    if (page !== 'stash') { shBusyLoad = false; return; }
     if (pageArg && /no such Artifacts folder/.test(e.message)) { location.hash = '#/artifacts'; }
     else if (!shList && !shDetail) setHTML('sh-root', `<div class="error-msg">${esc(e.message)}</div>`);
     shBusyLoad = false;
@@ -33,7 +36,7 @@ async function shLoad(force) {
 }
 
 function stashRoute() {
-  shDetail = null; shBuilt = null; shHits = null; shNote = ''; shAll = false;
+  shDetail = null; shBuilt = null; shHits = null; shFindSeq++; shAll = false;
   $('sh-root')._h = null;
   shAt = 0;
   shLoad(true);
@@ -46,6 +49,7 @@ function stashTick() {
 }
 
 function shRender() {
+  if (page !== 'stash') return;
   if (pageArg) { if (shDetail) shRenderDetail(); return; }
   shBuilt = null;
   if (shList) shRenderList();
@@ -152,11 +156,14 @@ function shTerms(q) {
   return [...out].slice(0, 40);
 }
 const shMark = (text, q) => markWords(text, shTerms(q));
+// shHits is the newest search: { q } while it runs, then { q, hits, note } or { q, error }.
 function shRenderHits() {
   if (!shHits) { setHTML('sh-d-hits', '<p class="sub">Results show up here.</p>'); return; }
+  if (shHits.error) { setHTML('sh-d-hits', `<div class="error-msg">${esc(shHits.error)}</div>`); return; }
+  if (!shHits.hits) { setHTML('sh-d-hits', '<p class="sub" role="status">Searching…</p>'); return; }
   const list = shHits.hits.length ? shHits.hits.map((h) => `<button class="sh-hit" data-sh="passage" data-stash="${esc(h.stash)}" data-index="${h.index}"><div class="h"><b>${esc(h.resource)}</b> · ${h.p ? 'page ' + h.p : 'passage ' + h.n}<span class="sh-score" title="Relevance"><i class="${'w' + Math.round(100 * Math.min(1, Math.max(0.04, h.score)))}"></i></span></div>${shMark(cut(h.t, 360), shHits.q)}</button>`).join('')
     : '<p class="sub">Nothing matched. Try other words.</p>';
-  setHTML('sh-d-hits', (shNote ? `<p class="sub wrap">${esc(shNote)}</p>` : '') + list);
+  setHTML('sh-d-hits', (shHits.note ? `<p class="sub wrap">${esc(shHits.note)}</p>` : '') + list);
 }
 
 async function shUpload(files, id = pageArg) {
@@ -184,18 +191,21 @@ function shWire() {
   const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
   drop.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); drop.classList.add('on'); } });
   drop.addEventListener('dragleave', () => drop.classList.remove('on'));
-  drop.addEventListener('drop', (e) => { drop.classList.remove('on'); if (hasFiles(e)) { e.preventDefault(); shUpload([...e.dataTransfer.files]); } });
+  drop.addEventListener('drop', () => drop.classList.remove('on')); // the window takes the files (below), here and beside the box
   input.addEventListener('change', () => { const fs = [...input.files]; input.value = ''; if (fs.length) shUpload(fs); });
   $('sh-q').addEventListener('submit', async (e) => {
     e.preventDefault();
     const q = $('sh-q-in').value.trim();
     if (!q) return;
-    setHTML('sh-d-hits', '<p class="sub" role="status">Searching…</p>');
+    const seq = ++shFindSeq; // a newer search or another folder drops this answer
+    shHits = { q }; shRenderHits();
+    let got;
     try {
       const r = await post(`/api/stash/${encodeURIComponent(pageArg)}/search`, { q, k: 8 });
-      shHits = { q, hits: r.hits || [] }; shNote = r.note || '';
-    } catch (err) { shHits = null; shNote = ''; setHTML('sh-d-hits', `<div class="error-msg">${esc(err.message)}</div>`); return; }
-    shRenderHits();
+      got = { q, hits: r.hits || [], note: r.note || '' };
+    } catch (err) { got = { q, error: err.message }; }
+    if (seq !== shFindSeq) return;
+    shHits = got; shRenderHits();
   });
   const adv = $('sh-d-adv');
   adv.addEventListener('change', async (e) => {
@@ -203,9 +213,11 @@ function shWire() {
     const size = +$('sh-size').value, over = +$('sh-over').value;
     const s = shDetail.stash;
     if (size === s.chunk_chars && over === s.overlap) return;
-    if (s.resources && !(await askConfirm(`Re-index ${s.resources} file${s.resources === 1 ? '' : 's'}? The passages are cut again at ${size} characters with ${over} overlap, then embedded again. Search works again when it finishes.`, { ok: 'Re-index' }))) { shAt = 0; $('sh-d-adv')._h = null; shRender(); return; }
-    try { await post('/api/stash/' + encodeURIComponent(s.id), { chunk_chars: size, overlap: over }); } catch (err) { toast(err.message, 5000); }
-    $('sh-d-adv')._h = null; shAt = 0; shLoad(true);
+    // The lists are not drawn again while one of them has the focus, so what was not taken is put back by hand.
+    const back = () => { const now = shDetail && shDetail.stash.id === s.id ? shDetail.stash : null; if (now && $('sh-size')) { $('sh-size').value = now.chunk_chars; $('sh-over').value = now.overlap; } };
+    if (s.resources && !(await askConfirm(`Re-index ${s.resources} file${s.resources === 1 ? '' : 's'}? The passages are cut again at ${size} characters with ${over} overlap, then embedded again. Search works again when it finishes.`, { ok: 'Re-index' }))) { back(); return; }
+    try { await post('/api/stash/' + encodeURIComponent(s.id), { chunk_chars: size, overlap: over }); } catch (err) { toast(err.message, 5000); back(); }
+    adv._h = null; shAt = 0; shLoad(true);
   });
 }
 
@@ -249,7 +261,7 @@ document.addEventListener('click', async (e) => {
       const s = shDetail.stash;
       if (!(await askConfirm(`Delete the folder "${s.name}"? Its ${s.resources} file${s.resources === 1 ? '' : 's'} and the index are removed from the controller. Chats that used it keep their answers.`, { ok: 'Delete', danger: true }))) return;
       await api('/api/stash/' + encodeURIComponent(s.id), { method: 'DELETE' });
-      location.hash = '#/artifacts';
+      if (page === 'stash' && pageArg === s.id) location.hash = '#/artifacts';
     } else if (act === 'remove') {
       if (!(await askConfirm(`Remove "${el.dataset.name}" from this folder? Its passages are deleted from the index.`, { ok: 'Remove', danger: true }))) return;
       await api(`/api/stash/${encodeURIComponent(pageArg)}/resources/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' });
@@ -268,13 +280,27 @@ document.addEventListener('click', async (e) => {
 
 // ---- Chats: choosing stashes to search, and showing what an answer drew on ----
 let shNames = {}, shPickList = null;
-const shChatIds = () => (typeof chatCur !== 'undefined' && chatCur ? chatCur.stashes : chatPendingStash) || [];
-async function shChatSet(ids) {
-  if (chatCur) {
-    try { const r = await post(`/api/chats/${chatCur.id}/stash`, { ids }); chatCur.stashes = r.stashes || []; } catch (e) { toast(e.message); const pop = $('sh-pop'); if (pop) pop._h = null; shPickRender(); return; } // drawn again (same HTML), so the box goes back to what the chat has
-  } else chatPendingStash = ids.slice();
-  chatButtons();
-  shPickRender();
+// What a chat uses (its folders here, its connectors in connectors.js) while a change is being saved: '<chat> <kind>' -> { ids }.
+// The new list counts at once, so a second tick before the answer adds to the first one; one request runs at a time.
+const chatSets = {};
+const chatSetIds = (kind) => (chatSets[chatCur.id + ' ' + kind] || {}).ids || chatCur[kind];
+async function chatSetSave(kind, path, ids, draw) {
+  const id = chatCur.id, key = id + ' ' + kind;
+  if (chatSets[key]) { chatSets[key].ids = ids; draw(); return; } // sent when the request under way is answered
+  const s = chatSets[key] = { ids };
+  draw();
+  let got = null;
+  try { for (let sent; sent !== s.ids;) { sent = s.ids; got = (await post(`/api/chats/${id}/${path}`, { ids: sent }))[kind] || []; } } catch (e) { toast(e.message); }
+  delete chatSets[key];
+  if (got && chatCur && chatCur.id === id) chatCur[kind] = got;
+  draw(); // after a refusal the boxes go back to what the chat has
+}
+const shChatIds = () => (typeof chatCur !== 'undefined' && chatCur ? chatSetIds('stashes') : chatPendingStash) || [];
+function shChatSet(ids) {
+  const draw = () => { chatButtons(); shPickRender(); };
+  if (chatCur) return chatSetSave('stashes', 'stash', ids, draw);
+  chatPendingStash = ids.slice();
+  draw();
 }
 function shChatChips() {
   const ids = shChatIds();
