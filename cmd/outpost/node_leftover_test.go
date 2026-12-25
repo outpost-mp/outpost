@@ -36,6 +36,81 @@ func loadedStartNode(t *testing.T) (s *startNode, sent func() []Envelope, noStar
 	return s, sent, noStart
 }
 
+func (s *startNode) killServer() {
+	s.llama.mu.Lock()
+	proc := s.llama.cmd.Process
+	s.llama.mu.Unlock()
+	proc.Kill()
+}
+
+// noRestart waits until the node knows that the server could not be started again.
+func (s *startNode) noRestart(t *testing.T) {
+	t.Helper()
+	waitFor(t, func() bool {
+		s.llama.mu.Lock()
+		defer s.llama.mu.Unlock()
+		return s.llama.againErr != nil
+	})
+}
+
+// llama-server ends by itself and cannot be started again: the controller must hear that, as it does for a load
+// that fails. Before, the node just showed no model.
+func TestServerThatCannotBeStartedAgainIsReported(t *testing.T) {
+	s, sent, noStart := loadedStartNode(t)
+	noStart.Store(true)
+	s.killServer()
+	waitFor(t, func() bool {
+		return slices.ContainsFunc(statusesOf(sent(), "model.load"), func(st string) bool {
+			return strings.HasPrefix(st, "failed: ") && strings.Contains(st, "could not be started again") && strings.Contains(st, "no port to be had")
+		})
+	})
+	if m, ready, _, e := s.llama.status(); m != "" || ready || !strings.Contains(e, "could not be started again") {
+		t.Errorf("the node says model %q, ready %v, error %q", m, ready, e)
+	}
+	// The next load works and is not touched by what was before it.
+	noStart.Store(false)
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
+	if m, ready, _, e := s.llama.status(); m != "m" || !ready || e != "" {
+		t.Errorf("a load after that: model %q, ready %v, error %q", m, ready, e)
+	}
+}
+
+// The server of a load ends after it was ready and cannot be started again, while the load is still on its way to its
+// last report. The controller hears one end of the load, or "ready" and then "failed", never the other way round.
+func TestLoadDoesNotSayReadyAfterFailed(t *testing.T) {
+	for point, want := range map[string][]string{
+		"load:done":      {"failed"},          // before the load has looked: it does not say ready
+		"load:reporting": {"ready", "failed"}, // after it: it corrects itself
+	} {
+		t.Run(point, func(t *testing.T) {
+			s, sent, noStart := loadedStartNode(t)
+			before := len(statusesOf(sent(), "model.load"))
+			s.llama.pause = once(point, func() {
+				noStart.Store(true)
+				s.killServer()
+				s.noRestart(t)
+			})
+			s.loadAsked(ModelLoad{Name: "m", GPULayers: "0", Ctx: 4096}, s.llama.beginLoad("m"))
+			ends := func() (out []string) {
+				for _, st := range statusesOf(sent(), "model.load")[before:] {
+					if st, _, _ := strings.Cut(st, ":"); st == "ready" || st == "failed" {
+						out = append(out, st)
+					}
+				}
+				return out
+			}
+			waitFor(t, func() bool { return len(ends()) >= len(want) })
+			time.Sleep(100 * time.Millisecond) // a report too many would come now
+			if got := ends(); !slices.Equal(got, want) {
+				t.Errorf("the controller heard %q, want %q", got, want)
+			}
+			if ml := s.savedAutoload(); ml == nil || ml.Ctx != 2048 {
+				t.Errorf("saved for the next start: %+v, want the load before", ml)
+			}
+		})
+	}
+}
+
 // A load of the running model with other settings is refused because a request is being answered. The settings that
 // run stay the ones that are loaded at the next start.
 func TestRefusedLoadIsNotSavedForTheNextStart(t *testing.T) {
