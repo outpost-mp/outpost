@@ -89,11 +89,12 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	if r.Error != "" || strings.TrimSpace(r.Text) == "" {
 		return msg
 	}
-	msg.Note = r.Note
+	msg.Note, msg.Outside = r.Note, true // written from web pages
 	name, err := c.saveResearchToStash(p, question, r.Text)
 	if err != nil {
 		log.Printf("project research: could not save the report to Artifacts: %v", explainErr(err))
-		msg.Error = "the report could not be saved to the project's Artifacts: " + explainErr(err)
+		// Not an error: the page and the next answers leave out the text of a message that failed.
+		msg.Note = joinNotes(msg.Note, "The report could not be saved to the project's Artifacts: "+explainErr(err))
 		return msg
 	}
 	msg.Saved = name

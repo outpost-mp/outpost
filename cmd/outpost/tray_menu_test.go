@@ -55,3 +55,27 @@ func TestMenuModel(t *testing.T) {
 	m.click(2) // separator and unknown ids are ignored
 	m.click(99)
 }
+
+// The pipe to the helper is read in pieces, so no letter may take more than one byte.
+func TestMenuStateIsASCII(t *testing.T) {
+	m := &menuModel{}
+	titles := []string{"Join a different controller…", "online · 2 jobs", "日本 😀 \"q\"\n"}
+	for _, s := range titles {
+		m.add(s, s, false, false)
+	}
+	b := m.state()
+	for _, c := range b {
+		if c >= 0x80 || c == '\n' {
+			t.Fatalf("byte %#x in %s", c, b)
+		}
+	}
+	var st menuStateJSON
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range titles {
+		if st.Menu[i].Title != s || st.Menu[i].Tip != s {
+			t.Errorf("%q came back as %q", s, st.Menu[i].Title)
+		}
+	}
+}

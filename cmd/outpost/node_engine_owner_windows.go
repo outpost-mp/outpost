@@ -9,3 +9,5 @@ func fileOwner(os.FileInfo) (uid, gid int, ok bool) { return 0, 0, false }
 func asNodeAccount(string) error { return nil }
 
 func ownLikeFolder(string, ...string) {}
+
+func ownedBy(os.FileInfo, int) bool { return true } // only the Linux installer asks

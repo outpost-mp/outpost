@@ -21,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"outpost/internal/store"
 )
 
 type ChatMsg struct {
@@ -183,8 +185,9 @@ type Chat struct {
 	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
 	// left the conversation, so chatOutside asks this as well.
 	opinionOutside bool
-	deleted        bool   // set when the chat is removed: saveLocked then does nothing
-	sender         string // who last posted to this chat's routes (recall.go); memory only
+	queued         []ChatMsg // messages from the project chat that wait for the answer being written (queueToThread); memory only
+	deleted        bool      // set when the chat is removed: saveLocked then does nothing
+	sender         string    // who last posted to this chat's routes (recall.go); memory only
 	mu             sync.Mutex
 }
 
@@ -202,7 +205,10 @@ const (
 
 func (c *Controller) chatsDir() string { return filepath.Join(c.dataDir, "chats") }
 
-func (ch *Chat) saveLocked() {
+func (ch *Chat) saveLocked() { ch.saveAsLocked(keepInFolder) }
+
+// saveAsLocked saves the chat; with keepNoOld the second copy does not keep what was just removed from it either.
+func (ch *Chat) saveAsLocked(how store.Kept) {
 	if ch.deleted {
 		return
 	}
@@ -210,7 +216,6 @@ func (ch *Chat) saveLocked() {
 		return // a chat made by a test: it has no place on disk
 	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
-	how := keepInFolder
 	if noChatCopies.Load() { // the controller is going back to a version that does not know the copies
 		how = keepPlain
 	}

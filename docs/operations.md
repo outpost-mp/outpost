@@ -326,6 +326,7 @@ compressed files) and everything the app still serves; it runs nightly and fails
 
 - **A chat**: its messages and their earlier versions, pictures, documents, files a run made, its search index, its title, the key of its
   cache on the nodes (the nodes delete the cache file itself), and in the controller's memory the kept model calls and job records of its answers.
+  **Clear project chat…** removes the same for the messages it empties; the chat itself stays, and its threads and tasks too.
 - **A task**: its folder (request, plan, files, attachments, rounds, screenshots, outputs, zip), its share links and its notifications. Its
   cost stays on the Spending page as "Deleted task", without the title.
 - **A project**: all of the above for every task and conversation in it (also other people's), its files, uploads, instructions, git

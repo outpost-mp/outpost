@@ -422,7 +422,7 @@ func TestThreadTranscriptAndState(t *testing.T) {
 	ths[0].Messages = append(ths[0].Messages, ChatMsg{Role: "assistant", Text: "not this", Error: "broke"}, ChatMsg{Role: "user", Text: "nor this"})
 	ths[0].mu.Unlock()
 	list := c.projectThreadsState(p, "")
-	a, b := strings.Index(list, "- Look at the roof ("+th.ID+") [waiting on the owner]\n  latest answer: It leaks.\n"), strings.Index(list, "- Second ("+ths[1].ID+") [answered]\n  latest answer: echo: ")
+	a, b := strings.Index(list, "- Look at the roof ("+th.ID+") [waiting on the owner]\n  latest answer: "+threadLastOutside+"\n"), strings.Index(list, "- Second ("+ths[1].ID+") [answered]\n  latest answer: echo: ")
 	if a < 0 || b < a || !strings.Contains(list, "Threads in this project (newest first):\n") {
 		t.Errorf("the list of threads reads\n%s", list)
 	}

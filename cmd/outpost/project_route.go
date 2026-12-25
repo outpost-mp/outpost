@@ -75,12 +75,18 @@ func (c *Controller) ownerAsk(chatID string) (text, auto string) {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	newest := true
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		m := ch.Messages[i]
+		if m.Role == "user" && len(m.Tasks) > 0 {
+			continue // started with the Task choice, maybe while an answer was being written: nobody answers it
+		}
+		first := newest
+		newest = false
 		if m.Role != "user" {
 			continue
 		}
-		if i == len(ch.Messages)-1 && m.Auto != "" {
+		if first && m.Auto != "" {
 			if m.Status != nil && !m.Status.hasTaskResult() {
 				return "", "Thread answered: " + m.Auto // a status post about threads only: routed like a thread's report
 			}
