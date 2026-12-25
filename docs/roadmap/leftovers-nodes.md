@@ -14,6 +14,7 @@ December's reviews and bug hunts each wrote down faults they found and did not f
 - **An embedding, speech, reranking or decision server that died while idle** no longer counts as running, nor its model as in use (`forgetWhenEnded` in `node_embed.go`).
 - **Reports kept while the controller is away** had no limit except for job output and results. The 48 MB limit now covers the rest too, oldest first (`nodeMail.add` in `link.go`).
 - **A data folder with `%` or `$` in its name** is refused by `outpost install` on Linux, with a message that says to choose another: systemd reads both characters in a service's command line as its own. A folder the installed service already uses, or that already holds a node's or controller's files, is still taken.
+- **A stopped try-out asked on.** Found by a test that failed once in CI: after Stop on "try a model on my past questions", a question that was still to come could be sent to the node all the same when the node was free at that moment. Nothing more is asked now (`tryoutOne` in `tryout.go`).
 
 Checked and found fixed already: the embedding server's health check has a time limit.
 
