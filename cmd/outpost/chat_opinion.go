@@ -30,6 +30,11 @@ func (o *ChatOpinion) working() bool {
 	return o != nil && (o.State == "waiting" || o.State == "reading")
 }
 
+// writer is the model that wrote an answer. A paid model's answer in a project has its name in Node (answerProjectChat).
+func (m *ChatMsg) writer() string {
+	return firstNonEmpty(m.Model, strings.TrimPrefix(m.Node, "OpenRouter · "))
+}
+
 const (
 	opinionWait       = 2 * time.Minute // in line for the advisor's node: somebody clicked, so longer than advice nobody asked for
 	opinionRestart    = "the controller restarted before the advisor answered"
@@ -114,7 +119,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	case !mayPay:
 		fail(403, errAdvisorPaid.Error())
 		return
-	case advisorIs(choice, m.Model):
+	case advisorIs(choice, m.writer()):
 		fail(409, errAdvisorSame.Error())
 		return
 	case fromArtifacts && advisorPaid(choice):
@@ -134,7 +139,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.opinions[m.ID] = cancel
 	ask := adviceAsk{uid: ch.Owner, id: "opinion_" + ch.ID, title: "Second opinion in a chat", job: "second opinion", system: opinionSystem,
-		skip: m.Model, wait: opinionWait, nodesOnly: fromArtifacts}
+		skip: m.writer(), wait: opinionWait, nodesOnly: fromArtifacts}
 	instructions, outside := ch.Instructions, false
 	for _, x := range ch.Messages[:i+1] {
 		outside = outside || x.Outside

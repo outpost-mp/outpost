@@ -58,6 +58,8 @@ func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string
 		return "model control is Manual"
 	case hb.Paused:
 		return "paused"
+	case hb.GPUYielding:
+		return "a game or another program is using its GPU"
 	case hb.Engine != "" && hb.EngineManaged:
 		return "serves a vLLM model, which is loaded by hand"
 	case hb.Engine != "":

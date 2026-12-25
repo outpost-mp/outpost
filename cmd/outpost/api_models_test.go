@@ -145,6 +145,7 @@ func TestLoadByNameRefusals(t *testing.T) {
 	}{
 		"busy":          {func(c *Controller) { c.liveLocked("n").reserved = 1 }, 503, "busy"},
 		"paused":        {func(c *Controller) { c.peekLiveLocked("n").hb.Paused = true }, 503, "paused"},
+		"game running":  {func(c *Controller) { c.peekLiveLocked("n").hb.GPUYielding = true }, 503, "a game"},
 		"claimed":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"other": {node: "n"}} }, 503, "busy"},
 		"chat loading":  {func(c *Controller) { setPlacing(c, map[string]*placing{"n": {model: "other"}}) }, 503, "busy"},
 		"just switched": {func(c *Controller) { c.chatSw.noteSwitch("n") }, 503, "minutes ago"},

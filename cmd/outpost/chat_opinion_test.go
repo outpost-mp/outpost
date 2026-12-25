@@ -242,3 +242,24 @@ func TestNormAdvisor(t *testing.T) {
 		t.Error("advisorPaid")
 	}
 }
+
+// A paid model's answer in a project names its model in Node only. Its own second opinion is refused all the same.
+func TestSecondOpinionOfAPaidAnswersOwnModel(t *testing.T) {
+	c, ch, do, _, _, _ := opinionRig(t)
+	id := ch.msgCopy(1).ID
+	for choice, who := range map[string]string{
+		"claude:" + defaultClaudeModel: c.spendPlannerLabel("claude", defaultClaudeModel, ""),
+		"openrouter:maker/some-model":  c.spendPlannerLabel("openrouter", "", "maker/some-model"),
+	} {
+		c.mu.Lock()
+		c.settings.Advisor = choice
+		c.mu.Unlock()
+		ch.mu.Lock()
+		m := chatFromProjectMsg(ProjectChatMsg{ID: id, Role: "assistant", Text: "an answer", Who: who})
+		ch.Messages[1] = m
+		ch.mu.Unlock()
+		if code, body := do("opinion", `{"msg_id":"`+id+`"}`); code != 409 || !strings.Contains(body, "same model") {
+			t.Errorf("%s about an answer by %q: %d %s", choice, who, code, body)
+		}
+	}
+}

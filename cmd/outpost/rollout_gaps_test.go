@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -441,5 +442,90 @@ func TestHoldNamesTasks(t *testing.T) {
 	// Update controller alone does not wait for tasks: they go on after the restart.
 	if _, err := c.holdForTransfers("update", "9.9.9", false, nil); err != nil {
 		t.Errorf("%v", err)
+	}
+}
+
+// A laptop that was unplugged while it updated, or a node that a game took over, refuses the check. The controller may
+// still hold the report from before the restart, so it asks; the refusal says nothing about the build.
+func TestCheckRefusedByARestingNodeIsNoVerdict(t *testing.T) {
+	c := rolloutRig(t)
+	rolloutCallWait = 20 * time.Second // restored by rolloutRig
+	code, onCall := "busy", func() {}
+	var mu sync.Mutex
+	answeringNode(t, c, "a", func(JobDispatch) JobResult {
+		mu.Lock()
+		defer mu.Unlock()
+		onCall()
+		return JobResult{Status: "failed", Error: &ErrInfo{Code: code, Message: "refused"}}
+	})
+	since := time.Now().Add(-time.Second)
+	set := func(hb Heartbeat) {
+		hb.LoadedModel, hb.recv = "m", time.Now()
+		c.mu.Lock()
+		c.liveLocked("a").hb = &hb
+		c.mu.Unlock()
+	}
+	try := func(refusal string, then *Heartbeat, model, exec bool) error {
+		set(Heartbeat{InferenceRdy: true})
+		mu.Lock()
+		code, onCall = refusal, func() {
+			if then != nil {
+				set(*then)
+			}
+		}
+		mu.Unlock()
+		return c.checkCanary("a", model, exec, since)
+	}
+	if err := try("busy", nil, true, true); err != nil {
+		t.Errorf("the node said it takes no work: %v", err)
+	}
+	if err := try("x", &Heartbeat{Paused: true}, true, true); err != nil {
+		t.Errorf("paused during the check: %v", err)
+	}
+	if err := try("x", &Heartbeat{GPUYielding: true}, true, false); err != nil {
+		t.Errorf("a game began during the model call: %v", err)
+	}
+	if err := try("x", &Heartbeat{GPUYielding: true}, false, true); err == nil {
+		t.Error("a game is no excuse for a command that fails")
+	}
+	if err := try("x", nil, true, false); err == nil {
+		t.Error("a model call that fails on a working node must count")
+	}
+}
+
+// A node may take far longer than a quarter of an hour to load a big model again (loadLimit). The check waits as long,
+// or a slow disk looks like a bad build: rolled back and held.
+func TestCheckWaitsForABigModel(t *testing.T) {
+	c := rolloutRig(t)
+	const gib = int64(1) << 30
+	on := true
+	c.settings.PoolingEnabled = &on
+	c.models = map[string]*ModelRec{"big": {Name: "big", Files: []ModelFile{{Bytes: 90 * gib}}}, "draft": {Name: "draft", Files: []ModelFile{{Bytes: 3 * gib}}}}
+	c.liveLocked("a").hb = &Heartbeat{}
+	c.liveLocked("b").hb = &Heartbeat{LoadedModel: "big"}
+	c.liveLocked("c").hb = &Heartbeat{LoadedModel: "small"}
+	for name, want := range map[string]struct {
+		prefs *ModelLoad
+		pool  []string
+		extra time.Duration
+	}{
+		"saved settings": {&ModelLoad{Name: "big"}, nil, 30 * time.Minute},
+		"with a draft":   {&ModelLoad{Name: "big", Draft: "draft"}, nil, 31 * time.Minute},
+		"pooled":         {&ModelLoad{Name: "big"}, []string{"b"}, time.Hour},
+		"nothing":        {nil, nil, 0},
+	} {
+		c.nodes["a"].LoadPrefs, c.nodes["a"].Pool = want.prefs, want.pool
+		if got := c.modelBackWait("a") - rolloutModelWait; got != want.extra {
+			t.Errorf("%s: %s more, want %s", name, got, want.extra)
+		}
+	}
+	if got := c.modelBackWait("b") - rolloutModelWait; got != 30*time.Minute {
+		t.Errorf("loaded by hand on the node: %s more", got)
+	}
+	if got := c.copiesBackWait(&rolloutRun{touched: map[string]bool{"b": true, "c": true}}) - rolloutModelWait; got != 30*time.Minute {
+		t.Errorf("a wave waits %s more, want what the slowest model needs", got)
+	}
+	if rolloutModelWait < readyLimit {
+		t.Errorf("the check gives up after %s, before the node does (%s)", rolloutModelWait, readyLimit)
 	}
 }

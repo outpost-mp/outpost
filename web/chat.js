@@ -479,8 +479,8 @@ function chatBubble(m, i, last) {
 }
 // Second opinions (chat_opinion.go): the button shows when an advisor is chosen that did not write the answer itself.
 function opinionBtn(m) {
-  const adv = state && state.advisor;
-  if (!adv || m.opinion || m.cmd || m.status || !(m.text || m.partial) || (m.model || '').toLowerCase() === adv.toLowerCase() || (state.advisor_paid && !mayPay())) return '';
+  const adv = state && state.advisor, by = m.model || (m.node || '').replace(/^OpenRouter · /, ''); // a paid model's answer in a project names it in node
+  if (!adv || m.opinion || m.cmd || m.status || !(m.text || m.partial) || by.toLowerCase() === adv.toLowerCase() || (state.advisor_paid && !mayPay())) return '';
   const why = !state.advisor_paid ? '' : opinionHeld(m) ? '. Not possible here: this chat used your Artifacts, which are never sent to paid models' : ' (a paid model, it reads this chat)';
   return `<button data-opinion="${esc(m.id)}" title="Ask ${esc(adv)} whether this answer is right${why}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-bulb"/></svg> Second opinion</button>`;
 }

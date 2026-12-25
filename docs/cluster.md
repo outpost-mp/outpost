@@ -385,7 +385,7 @@ for games, the model makes room for them, and the controller sends the node no w
 - **The GPU is busy.** When it stays more than 35% busy for 30 seconds, whatever the program, the model is unloaded, and loaded again after five
   minutes below 10%. The node says *GPU in use by another program*. Image generation on the same node counts as another program.
 
-A pooled model stays loaded in both cases. The GPU reading comes
+A pooled model stays loaded in both cases. Outpost loads no other model on such a node by itself (one you load by hand still loads), and pictures wait until a game ends or go to another node. The GPU reading comes
 from the hardware sample (amdgpu sysfs on Linux, performance counters on Windows, `ioreg` on Apple Silicon Macs, which needs no sudo). On Linux, NVIDIA cards are read with `nvidia-smi`, so the second rule works there only when that tool is installed. Neither rule has been tried with a real game.
 
 ## Using a model server you run yourself (vLLM, Strata and others)

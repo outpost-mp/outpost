@@ -558,6 +558,14 @@ func TestPictureNodesSayWhyNot(t *testing.T) {
 	if n := look(0); !n.Busy {
 		t.Errorf("busy with an answer: %+v", n)
 	}
+	c.liveLocked("n").hb = &Heartbeat{GPUYielding: true, GPUGame: true}
+	if n := look(0); !n.Busy || n.Why != "a game is running" {
+		t.Errorf("during a game: %+v", n)
+	}
+	c.liveLocked("n").hb = &Heartbeat{GPUYielding: true} // the picture before this one may be what keeps the GPU busy
+	if n := look(0); n.Busy {
+		t.Errorf("the GPU is busy without a game: %+v", n)
+	}
 	c.liveLocked("n").hb = &Heartbeat{Paused: true}
 	if n := look(0); n.CanRun || n.Why != "paused" {
 		t.Errorf("paused: %+v", n)

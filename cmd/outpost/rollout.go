@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ func (r *rolloutState) untestedLocked(rel *Release) bool {
 // Timings, shortened by tests.
 var (
 	rolloutBackWait  = 15 * time.Minute       // for a node to reconnect on the new version, from its last word on
-	rolloutModelWait = 10 * time.Minute       // for its model to be loaded again
+	rolloutModelWait = 15 * time.Minute       // for its model to be loaded again; a big one gets longer (modelBackWait)
 	rolloutPoll      = 250 * time.Millisecond // in-memory reads only, so a short poll costs nothing
 	rolloutCallWait  = 3 * time.Minute        // for each check call
 )
@@ -88,7 +89,7 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 		if c.runningLocked(id) == 0 {
 			s += 4
 		}
-		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" {
+		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" && !hb.GPUYielding { // its model cannot be asked during a game
 			s += 2
 		}
 		if n.ExecEnabled {
@@ -418,7 +419,7 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 		c.setRollout("canary", "Waiting for a model to be loaded again before "+strings.Join(systems, ", ")+" gets its first update")
 		for start := time.Now(); ; time.Sleep(rolloutPoll) {
 			infos, failures = c.startFirstNodes(run, systems)
-			if len(infos) > 0 || len(run.waiting) == 0 || time.Since(start) > rolloutModelWait {
+			if len(infos) > 0 || len(run.waiting) == 0 || time.Since(start) > c.copiesBackWait(run) {
 				break
 			}
 		}
@@ -538,7 +539,6 @@ func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time
 // is ready while the node is in fact reloading it, so a call sent on it fails with inference_unavailable.
 func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	start := time.Now()
-	deadline := start.Add(rolloutModelWait)
 	for {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
@@ -548,7 +548,7 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 		} else if fresh && (hb.Paused || hb.GPUYielding) {
 			return nil // paused meanwhile, or a game has the GPU: that says nothing about the build either
 		}
-		if time.Now().After(deadline) {
+		if time.Since(start) > c.modelBackWait(id) {
 			c.mu.Lock()
 			n := c.nodes[id]
 			pooled := n != nil && len(n.Pool) > 0 && c.poolingOnLocked() // its helpers may have been away as well
@@ -567,6 +567,9 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	cancel()
 	if err != nil && c.busyWithOthers(id) && timedOut(err) {
 		log.Printf("rollout: %s is answering other calls, so the test call got no turn in %s", id, rolloutCallWait)
+		return nil
+	}
+	if err != nil && (c.refusesWork(id, err) || c.isYielding(id)) {
 		return nil
 	}
 	if err != nil {
@@ -594,6 +597,48 @@ func (c *Controller) busyWithOthers(id string) bool {
 	return false
 }
 
+// refusesWork says whether a check failed because the node takes no work now: it was paused or unplugged after
+// its last report, which may be from before its restart. That says nothing about the build.
+func (c *Controller) refusesWork(id string, err error) bool {
+	var e *ErrInfo
+	c.mu.Lock()
+	hb := c.peekLiveLocked(id).hb
+	c.mu.Unlock()
+	if errors.As(err, &e) && e.Code == "busy" || hb != nil && hb.Paused {
+		log.Printf("rollout: %s takes no work now, so the check says nothing about the build: %v", id, err)
+		return true
+	}
+	return false
+}
+
+// isYielding says whether the node's model made room for a game or another program.
+func (c *Controller) isYielding(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hb := c.peekLiveLocked(id).hb
+	return hb != nil && hb.GPUYielding
+}
+
+// modelBackWait is how long this node's model may take to be loaded again: rolloutModelWait and the extra time that the
+// node itself gives the start of a big or pooled model (loadLimit). With less, a slow load looks like a bad build.
+func (c *Controller) modelBackWait(id string) time.Duration {
+	var names []string
+	pooled := false
+	c.mu.Lock()
+	hb := c.peekLiveLocked(id).hb
+	if n := c.nodes[id]; n != nil {
+		pooled = len(n.Pool) > 0 && c.poolingOnLocked()
+		if n.LoadPrefs != nil {
+			names = append(names, n.LoadPrefs.Name, n.LoadPrefs.Draft)
+		}
+	}
+	if hb != nil && !slices.Contains(names, hb.LoadedModel) {
+		names = append(names, hb.LoadedModel)
+	}
+	c.mu.Unlock()
+	return rolloutModelWait + loadLimit(c.loadBytes(names...), pooled) - loadLimit(0, pooled)
+}
+
 func timedOut(err error) bool {
 	var e *ErrInfo
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && e.Code == "timeout" || strings.Contains(err.Error(), "timed_out") || strings.Contains(err.Error(), "timed out")
@@ -607,6 +652,9 @@ func (c *Controller) checkCanaryExec(id string) error {
 	cancel()
 	if err != nil && c.busyWithOthers(id) && timedOut(err) {
 		return nil // its turn did not come
+	}
+	if err != nil && c.refusesWork(id, err) {
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("running a command failed: %w", err)
