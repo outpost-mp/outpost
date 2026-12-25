@@ -16,3 +16,4 @@ __pycache__/
 testing/e2e/run-drill/
 uipass-out/
 bench-results.jsonl
+testing/drill-run/
