@@ -239,11 +239,7 @@ func (c *Controller) withUser(r *http.Request, u *User) {
 
 // sessionUserLocked is the active user a session belongs to (sessions saved before 1.0.0 belong to the admin).
 func (c *Controller) sessionUserLocked(k sessKey) *User {
-	id := c.sessMeta[k].User
-	if id == "" {
-		id = adminID
-	}
-	return c.activeUserLocked(id)
+	return c.activeUserLocked(c.sessions[k].owner())
 }
 
 // activeUserLocked is a copy of an enabled user. With no users loaded at all (a bare Controller in a test) the admin is assumed.
@@ -274,17 +270,7 @@ func (c *Controller) authAdmin(h http.HandlerFunc) http.HandlerFunc {
 
 // revokeUserLocked signs a user out everywhere and removes their API tokens.
 func (c *Controller) revokeUserLocked(id string) {
-	for tok := range c.sessions {
-		m := c.sessMeta[tok].User
-		if m == "" {
-			m = adminID
-		}
-		if m == id {
-			delete(c.sessions, tok)
-			delete(c.sessMeta, tok)
-		}
-	}
-	c.saveSessionsLocked()
+	c.endSessionsLocked(func(_ sessKey, s savedSession) bool { return s.owner() == id })
 	keep := c.apiTokens[:0]
 	for _, t := range c.apiTokens {
 		o := t.Owner

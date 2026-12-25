@@ -114,8 +114,7 @@ func newDrillRig(t *testing.T) *drillRig {
 	c, a, _ := clusterFixture(t)
 	r := &drillRig{c: c, chat: a, stop: make(chan struct{})}
 	c.settings.ChatSkillsOff = false
-	c.sessions = map[sessKey]time.Time{sessionKey("adm"): farFuture()}
-	c.sessMeta = map[sessKey]sessionMeta{sessionKey("adm"): {User: adminID}}
+	c.sessions = map[sessKey]savedSession{sessionKey("adm"): {farFuture(), sessionMeta{User: adminID}}}
 	m := http.NewServeMux()
 	c.sshRoutes(m)
 	c.apiRoutes(m)

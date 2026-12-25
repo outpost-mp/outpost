@@ -30,7 +30,7 @@ func quickPw(pw string) adminRecord {
 
 func newAccountsRig(t *testing.T) *accountsRig {
 	t.Helper()
-	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}}
+	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]savedSession{}}
 	at := time.Now().Add(-time.Hour)
 	c.users = []*User{
 		{ID: adminID, Name: "admin", Role: roleAdmin, Created: at, Pw: quickPw("admin password")},
@@ -45,8 +45,7 @@ func newAccountsRig(t *testing.T) *accountsRig {
 }
 
 func (g *accountsRig) signIn(cookie, user string) {
-	g.c.sessions[sessionKey(cookie)] = time.Now().Add(time.Hour)
-	g.c.sessMeta[sessionKey(cookie)] = sessionMeta{User: user, Created: time.Now()}
+	g.c.sessions[sessionKey(cookie)] = savedSession{time.Now().Add(time.Hour), sessionMeta{User: user, Created: time.Now()}}
 }
 
 func (g *accountsRig) call(method, path, body, cookie string) *httptest.ResponseRecorder {
@@ -91,13 +90,11 @@ func TestSessionsListShowsOnlyOwnLiveNewestFirst(t *testing.T) {
 	now := time.Now()
 	for i, name := range []string{"old", "new", "mid"} {
 		k := sessionKey("b" + name)
-		g.c.sessions[k] = now.Add(time.Hour)
-		g.c.sessMeta[k] = sessionMeta{User: "uB", UA: name, Created: now.Add([]time.Duration{-3, 1, -1}[i] * time.Hour)}
+		g.c.sessions[k] = savedSession{now.Add(time.Hour), sessionMeta{User: "uB", UA: name, Created: now.Add([]time.Duration{-3, 1, -1}[i] * time.Hour)}}
 	}
 	gone := sessionKey("bgone")
-	g.c.sessions[gone], g.c.sessMeta[gone] = now.Add(-time.Second), sessionMeta{User: "uB", UA: "gone"}
+	g.c.sessions[gone] = savedSession{now.Add(-time.Second), sessionMeta{User: "uB", UA: "gone"}}
 	delete(g.c.sessions, sessionKey("sB"))
-	delete(g.c.sessMeta, sessionKey("sB"))
 	var list []struct {
 		ID      string
 		UA      string
@@ -130,8 +127,8 @@ func TestRevokeSessionOnlyThatOneAndOnlyOwn(t *testing.T) {
 	if got := g.live(); got != "sA sB sC" {
 		t.Fatalf("after ending one of her two sessions: %s", got)
 	}
-	if n := g.savedSessions(t); n != 3 || len(g.c.sessMeta) != 3 {
-		t.Fatalf("%d sessions on disk and %d records in memory, want 3: an ended session would come back after a restart", n, len(g.c.sessMeta))
+	if n := g.savedSessions(t); n != 3 || len(g.c.sessions) != 3 {
+		t.Fatalf("%d sessions on disk and %d records in memory, want 3: an ended session would come back after a restart", n, len(g.c.sessions))
 	}
 }
 
@@ -145,8 +142,8 @@ func TestLogoutEverywhereLeavesOthersSignedIn(t *testing.T) {
 	if got := g.live(); got != "sA sC" {
 		t.Fatalf("still signed in: %s, want everyone but Bea", got)
 	}
-	if n := g.savedSessions(t); n != 2 || len(g.c.sessMeta) != 2 {
-		t.Fatalf("%d sessions on disk, %d records in memory, want 2", n, len(g.c.sessMeta))
+	if n := g.savedSessions(t); n != 2 || len(g.c.sessions) != 2 {
+		t.Fatalf("%d sessions on disk, %d records in memory, want 2", n, len(g.c.sessions))
 	}
 }
 
@@ -156,8 +153,8 @@ func TestLogoutEndsThisSession(t *testing.T) {
 	if ck := w.Result().Cookies(); w.Code != 200 || len(ck) != 1 || ck[0].MaxAge >= 0 || !strings.Contains(w.Body.String(), "true") {
 		t.Fatalf("%d %v %s", w.Code, ck, w.Body)
 	}
-	if got := g.live(); got != "sA sC" || len(g.c.sessMeta) != 2 {
-		t.Fatalf("still signed in: %s (%d records)", got, len(g.c.sessMeta))
+	if got := g.live(); got != "sA sC" || len(g.c.sessions) != 2 {
+		t.Fatalf("still signed in: %s (%d records)", got, len(g.c.sessions))
 	}
 	if n := g.savedSessions(t); n != 2 {
 		t.Fatalf("%d sessions on disk, want 2", n)
@@ -189,20 +186,20 @@ func TestSweepSavesOnlyWhenASessionEnded(t *testing.T) {
 	if len(c.loginFails) != 1 || c.loginFails["fresh"] == nil {
 		t.Errorf("failures kept: %v, want only the fresh one", c.loginFails)
 	}
-	c.sessions[sessionKey("sB")] = now.Add(-time.Second)
+	c.sessions[sessionKey("sB")] = savedSession{now.Add(-time.Second), sessionMeta{User: "uB"}}
 	c.sweepAuthLocked(now)
-	if n := g.savedSessions(t); n != 2 || len(c.sessions) != 2 || len(c.sessMeta) != 2 {
-		t.Errorf("%d sessions on disk, %d in memory, %d records, want 2", n, len(c.sessions), len(c.sessMeta))
+	if n := g.savedSessions(t); n != 2 || len(c.sessions) != 2 {
+		t.Errorf("%d sessions on disk, %d in memory, want 2", n, len(c.sessions))
 	}
 }
 
 func TestSignInRecordKeepsWhoAndClipsTheBrowser(t *testing.T) {
-	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]time.Time{}} // no records yet: must not panic
+	c := &Controller{dataDir: t.TempDir(), sessions: map[sessKey]savedSession{}}
 	for n, want := range map[int]int{199: 199, 200: 200, 5000: 200} {
 		r := httptest.NewRequest("POST", "/", nil)
 		r.RemoteAddr = "192.0.2.7:99"
 		r.Header.Set("User-Agent", strings.Repeat("x", n))
-		m := c.sessMeta[sessionKey(c.newSessionLocked(r, "uB"))]
+		m := c.sessions[sessionKey(c.newSessionLocked(r, "uB"))]
 		if len(m.UA) != want || m.IP != "192.0.2.7" || m.User != "uB" {
 			t.Errorf("browser text of %d kept as %d (want %d), ip %q, user %q", n, len(m.UA), want, m.IP, m.User)
 		}
@@ -339,8 +336,8 @@ func TestChangePasswordSignsOutOnlyOwnOtherSessions(t *testing.T) {
 	if got := g.live(); got != "sA sB sC" {
 		t.Fatalf("signed in after Bea's change: %s, want this session of hers and everyone else's", got)
 	}
-	if n := g.savedSessions(t); n != 3 || len(g.c.sessMeta) != 3 {
-		t.Errorf("%d sessions on disk, %d records", n, len(g.c.sessMeta))
+	if n := g.savedSessions(t); n != 3 || len(g.c.sessions) != 3 {
+		t.Errorf("%d sessions on disk, %d records", n, len(g.c.sessions))
 	}
 	if !strings.Contains(auditText(g.c), `"detail":"changed"`) {
 		t.Error("not in the activity list")
@@ -736,8 +733,8 @@ func TestUpdateUserRules(t *testing.T) {
 	if got := g.live(); got != "sA sC" {
 		t.Fatalf("signed in after disabling Bea: %s", got)
 	}
-	if n := g.savedSessions(t); n != 2 || len(g.c.sessMeta) != 2 {
-		t.Errorf("%d sessions on disk, %d records", n, len(g.c.sessMeta))
+	if n := g.savedSessions(t); n != 2 || len(g.c.sessions) != 2 {
+		t.Errorf("%d sessions on disk, %d records", n, len(g.c.sessions))
 	}
 	c.loadAPITokens()
 	if len(c.apiTokens) != 2 || c.apiTokens[0].ID != "old" || c.apiTokens[1].ID != "c" {
@@ -816,8 +813,8 @@ func TestInviteLinkRules(t *testing.T) {
 	if got := g.live(); got != "sA sC" {
 		t.Errorf("after a reset through a link: %s still signed in, want everyone but Bea's old sessions", got)
 	}
-	if g.savedSessions(t) != 3 || len(g.c.sessMeta) != 3 {
-		t.Errorf("%d sessions on disk, %d records, want 3 (Bea's new one)", g.savedSessions(t), len(g.c.sessMeta))
+	if g.savedSessions(t) != 3 || len(g.c.sessions) != 3 {
+		t.Errorf("%d sessions on disk, %d records, want 3 (Bea's new one)", g.savedSessions(t), len(g.c.sessions))
 	}
 	c = &Controller{dataDir: g.c.dataDir}
 	c.loadUsers()
@@ -878,8 +875,8 @@ func TestResetPasswordRefusesWithOtherUsersAndClearsEverything(t *testing.T) {
 	if err := one.c.loadAdmin(true); err != nil {
 		t.Fatal(err)
 	}
-	if !one.c.needsSetup() || one.c.admin.Hash != "" || len(one.c.sessions)+len(one.c.sessMeta) != 0 {
-		t.Errorf("left after a reset: users %d, sessions %d, records %d", len(one.c.users), len(one.c.sessions), len(one.c.sessMeta))
+	if !one.c.needsSetup() || one.c.admin.Hash != "" || len(one.c.sessions) != 0 {
+		t.Errorf("left after a reset: users %d, sessions %d", len(one.c.users), len(one.c.sessions))
 	}
 	for _, p := range []string{one.c.sessionsPath(), one.c.adminPath(), one.c.usersPath()} {
 		if _, err := os.Stat(p); err == nil {

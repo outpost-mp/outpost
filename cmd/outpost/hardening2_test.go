@@ -43,14 +43,13 @@ func TestTrustedProxyClientIP(t *testing.T) {
 func TestSweepAuthDropsExpired(t *testing.T) {
 	c := chatController(t)
 	now := time.Now()
-	c.sessions = map[sessKey]time.Time{sessionKey("old"): now.Add(-time.Hour), sessionKey("new"): now.Add(time.Hour)}
-	c.sessMeta = map[sessKey]sessionMeta{sessionKey("old"): {}, sessionKey("new"): {}}
+	c.sessions = map[sessKey]savedSession{sessionKey("old"): {Expires: now.Add(-time.Hour)}, sessionKey("new"): {Expires: now.Add(time.Hour)}}
 	c.loginFails = map[string][]time.Time{"1.1.1.1": {now.Add(-time.Hour)}, "2.2.2.2": {now.Add(-time.Minute)}}
 	c.mu.Lock()
 	c.sweepAuthLocked(now)
 	c.mu.Unlock()
-	if _, ok := c.sessions[sessionKey("old")]; ok || len(c.sessions) != 1 || len(c.sessMeta) != 1 {
-		t.Fatalf("sessions %v %v", c.sessions, c.sessMeta)
+	if _, ok := c.sessions[sessionKey("old")]; ok || len(c.sessions) != 1 {
+		t.Fatalf("sessions %v", c.sessions)
 	}
 	if _, ok := c.loginFails["1.1.1.1"]; ok || len(c.loginFails["2.2.2.2"]) != 1 {
 		t.Fatalf("fails %v", c.loginFails)

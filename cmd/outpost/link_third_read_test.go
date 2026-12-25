@@ -170,9 +170,8 @@ func TestLateResultLeavesAnEndedJobAlone(t *testing.T) {
 	c := newNodeLink(t).c
 	ch := make(chan *JobResult, 1)
 	c.mu.Lock()
-	j := &JobRec{ID: "j", NodeID: "n1", Kind: "exec", Status: "running"}
+	j := &JobRec{ID: "j", NodeID: "n1", Kind: "exec", Status: "running", wait: ch}
 	c.jobs["j"] = j
-	c.waiters["j"] = ch
 	c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 	ended := *j.Ended
 	c.mu.Unlock()

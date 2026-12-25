@@ -245,7 +245,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		running[id] = true
 	}
 	for _, j := range c.jobs {
-		if j.NodeID == n.ID && (j.Status == "dispatched" || j.Status == "running") && !running[j.ID] {
+		if j.NodeID == n.ID && j.active() && !running[j.ID] {
 			why := "%s restarted and no longer had this job"
 			if sameRun {
 				why = "the connection to %s was lost, and with it this job"
@@ -586,7 +586,8 @@ func (c *Controller) finishJobLocked(j *JobRec, status string, e *ErrInfo) {
 	if e != nil && j.Result == nil {
 		j.Result = &JobResult{JobID: j.ID, Status: status, Error: e, EndedAt: now}
 	}
-	c.notifyWaiterLocked(j)
+	j.notifyWaiter()
+	j.srcs = nil
 	if j.dropped { // what it worked for was deleted meanwhile (forget.go)
 		c.dropJobLocked(j.ID)
 	}
@@ -666,7 +667,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 		}
 	}
 	for _, j := range c.jobs {
-		if j.Status != "dispatched" && j.Status != "running" {
+		if !j.active() {
 			continue
 		}
 		if online := c.peekLiveLocked(j.NodeID).conn != nil; !online && now.Sub(c.peekLiveLocked(j.NodeID).lastSeen) > 60*time.Second {

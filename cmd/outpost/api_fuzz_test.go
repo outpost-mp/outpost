@@ -40,9 +40,9 @@ func fuzzAPIMux() (*http.ServeMux, error) {
 		apiWait = 200 * time.Millisecond // never put back, like the folder, server and socket below: they live as long as the test process, and the fuzz tests run after the ordinary ones
 		c := &Controller{dataDir: dir,
 			lives: hbLives(map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}),
-			jobs:  map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, pipelines: map[string]*pipeline{},
+			jobs:  map[string]*JobRec{}, pipelines: map[string]*pipeline{},
 			nodes: map[string]*NodeRec{"n": {ID: "n", Name: "gpu-box", LoadPrefs: &ModelLoad{Name: "m", Ctx: 4096}}},
-			chats: map[string]*Chat{}, models: map[string]*ModelRec{}, sessions: map[sessKey]time.Time{}}
+			chats: map[string]*Chat{}, models: map[string]*ModelRec{}, sessions: map[sessKey]savedSession{}}
 		c.settings.MemorySuggestOff, c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = true, true, true
 		c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("tok"), Scope: "chat"}}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

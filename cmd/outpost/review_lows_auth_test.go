@@ -83,7 +83,7 @@ func TestDeadSessionDoesNotUnlockHeldPlans(t *testing.T) {
 	c := fuzzNodeController(t)
 	c.users = []*User{{ID: adminID, Name: "root", Role: roleAdmin, Pw: quickPw("a")}}
 	k := sessionKey("cookie")
-	c.sessions[k], c.sessMeta[k] = time.Now().Add(time.Hour), sessionMeta{User: "gone"}
+	c.sessions[k] = savedSession{time.Now().Add(time.Hour), sessionMeta{User: "gone"}}
 	c.apiTokens = []apiToken{{ID: "t", Hash: hashAPIToken("tok"), Owner: adminID}}
 	r := httptest.NewRequest("POST", "/", nil)
 	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "cookie"})
@@ -91,7 +91,7 @@ func TestDeadSessionDoesNotUnlockHeldPlans(t *testing.T) {
 	if !c.heldPlanBlocked(r) {
 		t.Fatal("a token without the right may approve a held plan with a dead session's cookie")
 	}
-	c.sessMeta[k] = sessionMeta{User: adminID}
+	c.sessions[k] = savedSession{time.Now().Add(time.Hour), sessionMeta{User: adminID}}
 	if c.heldPlanBlocked(r) {
 		t.Fatal("a signed-in person was refused")
 	}

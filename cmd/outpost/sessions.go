@@ -13,13 +13,14 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// sessKey is the hash of a session token: what c.sessions and c.sessMeta are keyed by. It is its own type so
+// sessKey is the hash of a session token: what c.sessions is keyed by. It is its own type so
 // a cookie value cannot be used as a key without going through sessionKey.
 type sessKey string
 
@@ -42,8 +43,8 @@ func (c *Controller) liveSessionLocked(r *http.Request) (sessKey, bool) {
 	if k == "" {
 		return "", false
 	}
-	exp, found := c.sessions[k]
-	return k, found && time.Now().Before(exp)
+	s, found := c.sessions[k]
+	return k, found && time.Now().Before(s.Expires)
 }
 
 const sessionsFormat = 2
@@ -53,9 +54,19 @@ type sessionsFile struct {
 	Sessions map[sessKey]savedSession `json:"sessions"`
 }
 
+// savedSession is one sign-in, whole: the same record in memory and in sessions.json, so ending it is one delete.
 type savedSession struct {
 	Expires time.Time `json:"expires"`
 	sessionMeta
+}
+
+// owner is the user a session belongs to (sessions saved before 1.0.0 belong to the admin).
+func (s savedSession) owner() string { return ownerID(s.User) }
+
+// endSessionsLocked ends the sessions end picks and saves; must hold c.mu. Call signInsSavedNow after unlocking.
+func (c *Controller) endSessionsLocked(end func(sessKey, savedSession) bool) {
+	maps.DeleteFunc(c.sessions, end)
+	c.saveSessionsLocked()
 }
 
 func (c *Controller) sessionsPath() string { return filepath.Join(c.dataDir, "sessions.json") }
@@ -75,7 +86,7 @@ func (c *Controller) loadSessions() {
 	if json.Unmarshal(b, &f) == nil && f.Format == sessionsFormat {
 		for k, s := range f.Sessions {
 			if keepOld || now.Before(s.Expires) {
-				c.sessions[k], c.sessMeta[k] = s.Expires, s.sessionMeta
+				c.sessions[k] = s
 			}
 		}
 		c.dropTokenFiles() // when the start that converted the file was cut off before it got to this
@@ -100,7 +111,7 @@ func (c *Controller) loadSessions() {
 			continue
 		}
 		k := sessionKey(tok)
-		c.sessions[k], c.sessMeta[k] = exp, m
+		c.sessions[k] = savedSession{exp, m}
 	}
 	if ownerless > 0 {
 		log.Printf("sessions: signed out %d browser(s): the older version's record of whose they are is missing", ownerless)
@@ -134,11 +145,7 @@ func (c *Controller) dropTokenFiles() {
 }
 
 func (c *Controller) encodeSessionsLocked() []byte {
-	f := sessionsFile{Format: sessionsFormat, Sessions: map[sessKey]savedSession{}}
-	for k, exp := range c.sessions {
-		f.Sessions[k] = savedSession{exp, c.sessMeta[k]}
-	}
-	b, _ := json.Marshal(f)
+	b, _ := json.Marshal(sessionsFile{Format: sessionsFormat, Sessions: c.sessions})
 	return b
 }
 

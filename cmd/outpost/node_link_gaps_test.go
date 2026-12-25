@@ -466,8 +466,8 @@ func TestDispatchJobFailures(t *testing.T) {
 	_, err := c.dispatchJob("n1", job, "x")
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if j := c.jobs[job.JobID]; err == nil || j == nil || j.Status != "failed" || j.Ended == nil || j.Result == nil || j.Result.Error == nil || len(c.waiters) != 0 {
-		t.Errorf("sending failed: err %v, job %+v, %d waiting", err, j, len(c.waiters))
+	if j := c.jobs[job.JobID]; err == nil || j == nil || j.Status != "failed" || j.Ended == nil || j.Result == nil || j.Result.Error == nil || j.wait != nil {
+		t.Errorf("sending failed: err %v, job %+v", err, j)
 	}
 }
 
@@ -578,10 +578,10 @@ func TestJobMessages(t *testing.T) {
 	}
 	say("job.output", JobOutput{JobID: "nobody's", Data: "x"}) // must not panic
 	ch := make(chan *JobResult, 1)
-	c.waiters["j_exec"] = ch
+	j.wait = ch
 	say("job.result", JobResult{JobID: "j_exec", Status: "succeeded", Output: json.RawMessage(`{"exit_code":7}`)})
-	if j.Status != "succeeded" || j.ExecOutput == nil || j.ExecOutput.ExitCode != 7 || j.Inference != nil || j.Ended == nil || (<-ch).Status != "succeeded" || len(c.waiters) != 0 {
-		t.Errorf("after the result: %+v, %d still waiting", j, len(c.waiters))
+	if j.Status != "succeeded" || j.ExecOutput == nil || j.ExecOutput.ExitCode != 7 || j.Inference != nil || j.Ended == nil || (<-ch).Status != "succeeded" || j.wait != nil {
+		t.Errorf("after the result: %+v", j)
 	}
 	inf := c.jobs["j_inf"]
 	say("job.result", JobResult{JobID: "j_inf", Status: "succeeded", Output: json.RawMessage(`{"text":"x","output_tokens":-5,"tokens_per_s":1e300}`)})
@@ -618,8 +618,7 @@ func TestJobMessages(t *testing.T) {
 		t.Errorf("cleaned up: %v", cleaned)
 	}
 	// A waiter gets something to look at even when a job ends without a result.
-	c.waiters["j"] = ch
-	c.finishJobLocked(&JobRec{ID: "j"}, "lost", nil)
+	c.finishJobLocked(&JobRec{ID: "j", wait: ch}, "lost", nil)
 	if res := <-ch; res == nil || res.Status != "lost" || res.JobID != "j" {
 		t.Errorf("%+v", res)
 	}
@@ -761,7 +760,7 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	}
 	c.tokens["old"], c.tokens["new"] = now.Add(-time.Second), now.Add(time.Second)
 	c.usedTok["old"], c.usedTok["edge"] = usedToken{At: now.Add(-2*joinTokenTTL - time.Second)}, usedToken{At: now.Add(-2 * joinTokenTTL)}
-	c.sessions["gone"] = now.Add(-time.Second)
+	c.sessions["gone"] = savedSession{Expires: now.Add(-time.Second)}
 	c.mu.Unlock()
 	c.sweepOnce(now)
 	if _, code := quiet.next(); code != websocket.StatusGoingAway {

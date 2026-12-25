@@ -35,8 +35,8 @@ func newShareRig(t *testing.T) *shareRig {
 		}}
 	c.tasks = map[string]*Task{"tA": task, "tB": {ID: "tB", Owner: "uB", Title: "B", dir: t.TempDir()}}
 	c.users = append(c.users, &User{ID: "uB", Name: "Bea", Role: roleUser, Created: c.users[0].Created, Pw: adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}})
-	c.sessions[sessionKey("sessA")], c.sessMeta[sessionKey("sessA")] = farFuture(), sessionMeta{User: adminID}
-	c.sessions[sessionKey("sessB")], c.sessMeta[sessionKey("sessB")] = farFuture(), sessionMeta{User: "uB"}
+	c.sessions[sessionKey("sessA")] = savedSession{farFuture(), sessionMeta{User: adminID}}
+	c.sessions[sessionKey("sessB")] = savedSession{farFuture(), sessionMeta{User: "uB"}}
 	return &shareRig{c: c, h: c.scopeGate(c.controllerRoutes()), dir: repo}
 }
 

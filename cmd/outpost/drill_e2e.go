@@ -95,10 +95,10 @@ func (c *Controller) handleDrillState(w http.ResponseWriter, r *http.Request) {
 		out.APILoads = append(out.APILoads, m)
 	}
 	out.Copying = c.copies.loading
-	for id := range c.waiters {
-		out.Waiters = append(out.Waiters, id)
-	}
 	for id, j := range c.jobs {
+		if j.wait != nil {
+			out.Waiters = append(out.Waiters, id)
+		}
 		if j.Ended == nil {
 			out.Jobs[id] = j.NodeID + " " + j.Kind + " " + j.Status + " " + j.item
 		}

@@ -587,7 +587,7 @@ func (c *Controller) busyWithOthers(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, j := range c.jobs {
-		if j.NodeID == id && j.Command != updateCheckLabel && (j.Status == "dispatched" || j.Status == "running") {
+		if j.NodeID == id && j.Command != updateCheckLabel && j.active() {
 			return true
 		}
 	}

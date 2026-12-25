@@ -20,9 +20,8 @@ func fuzzNodeController(t *testing.T) *Controller {
 		dataDir: t.TempDir(),
 		nodes:   map[string]*NodeRec{},
 
-		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
+		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]savedSession{}, loginFails: map[string][]time.Time{},
 		jobs:       map[string]*JobRec{},
-		waiters:    map[string]chan *JobResult{},
 		pipelines:  map[string]*pipeline{},
 		resumeWake: make(chan struct{}, 1),
 		models:     map[string]*ModelRec{}, projects: map[string]*Project{}, tasks: map[string]*Task{},

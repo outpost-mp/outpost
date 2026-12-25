@@ -87,7 +87,7 @@ func (c *Controller) handleServeJobInput(w http.ResponseWriter, r *http.Request)
 	j := c.jobs[id]
 	p, ok := "", false
 	if j != nil && j.NodeID == n.ID {
-		p, ok = c.jobBlobs[id][r.URL.Query().Get("path")]
+		p, ok = j.srcs[r.URL.Query().Get("path")]
 	}
 	c.mu.Unlock()
 	if !ok {
@@ -128,24 +128,7 @@ func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es Exe
 	}
 	spec, _ := json.Marshal(es)
 	job := &JobDispatch{JobID: newID("job"), Kind: "exec", TimeoutS: int(timeout.Seconds()), Inputs: inputs, Collect: collect, Spec: spec, CacheScope: cacheScopeOf(ctx)}
-	if len(srcs) > 0 {
-		c.mu.Lock()
-		if c.jobBlobs == nil {
-			c.jobBlobs = map[string]map[string]string{}
-		}
-		c.jobBlobs[job.JobID] = srcs
-		c.mu.Unlock()
-		defer func() {
-			if p := recover(); p != nil { // running after a fault (crash.go)
-				defer crashAfterCleanup("runExecSpecFiles", p)()
-			}
-
-			c.mu.Lock()
-			delete(c.jobBlobs, job.JobID)
-			c.mu.Unlock()
-		}()
-	}
-	ch, err := c.dispatchJob(nodeID, job, label, itemOf(ctx))
+	ch, err := c.dispatchJobFiles(nodeID, job, srcs, label, itemOf(ctx))
 	if err != nil {
 		return nil, nil, err
 	}

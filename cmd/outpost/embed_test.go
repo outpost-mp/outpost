@@ -243,7 +243,7 @@ func TestParseEmbeddingsAndNames(t *testing.T) {
 // would otherwise compute no more embeddings until a restart.
 func TestEmbedPanicLetsGoOfTheNode(t *testing.T) {
 	c, _, _ := embedController(t)
-	c.waiters = nil // sending the job panics
+	c.jobs = nil // sending the job panics
 	func() {
 		defer func() {
 			if recover() == nil {

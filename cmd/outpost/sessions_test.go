@@ -12,7 +12,7 @@ import (
 )
 
 func sessionTestController(dir string) *Controller {
-	return &Controller{dataDir: dir, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{},
+	return &Controller{dataDir: dir, sessions: map[sessKey]savedSession{},
 		users: []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u1", Name: "kim", Role: roleUser}}}
 }
 
@@ -91,7 +91,7 @@ func TestOldSessionsCarryOver(t *testing.T) {
 				t.Errorf("load %d: cookie signs in %q, want %q", i+1, got, want)
 			}
 		}
-		if m := c.sessMeta[sessionKey(kim)]; m.UA != "Firefox" {
+		if m := c.sessions[sessionKey(kim)]; m.UA != "Firefox" {
 			t.Errorf("load %d: the session's record was lost: %+v", i+1, m)
 		}
 		c = sessionTestController(dir)

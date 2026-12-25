@@ -34,7 +34,7 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	setHB(c, nil)
 	clearLastSeen(c)
 	c.tokens, c.usedTok = map[string]time.Time{}, map[string]usedToken{}
-	c.jobs, c.waiters = map[string]*JobRec{}, map[string]chan *JobResult{}
+	c.jobs = map[string]*JobRec{}
 	clearUpdates(c)
 	clearOps(c)
 	c.pipelines = map[string]*pipeline{}
@@ -52,8 +52,7 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	c.loadTemplates()
 	c.loadSavedCatalog()
 	c.loadTasks()
-	c.sessions[sessionKey("adm")] = farFuture()
-	c.sessMeta[sessionKey("adm")] = sessionMeta{User: adminID}
+	c.sessions[sessionKey("adm")] = savedSession{farFuture(), sessionMeta{User: adminID}}
 	mux := c.controllerRoutes()
 	h := c.scopeGate(mux)
 	fill := regexp.MustCompile(`\{[^}]*\}`)
