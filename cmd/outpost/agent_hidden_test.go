@@ -1,0 +1,114 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// What .outpostignore hides is out of the reach of an agent's tools, and the agent is told so.
+func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
+	r, a := agentRig(t, func(string) (*ExecOutput, error) { return &ExecOutput{StdoutTail: "ran"}, nil })
+	repo := r.task.repoDir()
+	for f, text := range map[string]string{
+		".outpostignore": "# private\nsecrets/\n*.env\nkeep/*\n!keep/open.txt\n", "secrets/key.txt": "hush", "app.env": "TOKEN=hush",
+		"keep/a.txt": "hush", "keep/open.txt": "fine", "src/env.py": "x = 1 # hush is not here", "secretsfile.txt": "fine",
+		"node_modules/p/index.js": "hush",
+	} {
+		writeAt(t, filepath.Join(repo, f), text)
+	}
+	if err := os.Symlink("secrets/key.txt", filepath.Join(repo, "link.txt")); err != nil {
+		t.Skip(err)
+	}
+	const says = "hidden from you by .outpostignore"
+	refused := func(name string, args map[string]any) {
+		t.Helper()
+		if got := a.do(name, args); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, says) || strings.Contains(got, "hush") {
+			t.Errorf("%s %v: %s", name, args, got)
+		}
+	}
+	for _, p := range []string{"secrets/key.txt", "./secrets/key.txt", "src/../secrets/key.txt", "app.env", "keep/a.txt", "link.txt", "secrets", "secrets/not-there.txt"} {
+		refused("read_file", map[string]any{"path": p})
+	}
+	for _, name := range []string{"write_file", "append_file", "edit_file"} {
+		refused(name, map[string]any{"path": "app.env", "content": "x", "old_text": "TOKEN=hush", "new_text": "x", "shrink": true})
+	}
+	refused("write_file", map[string]any{"path": "secrets/new.txt", "content": "x"})
+	refused("list_files", map[string]any{"dir": "secrets"})
+	refused("search", map[string]any{"pattern": "hush", "dir": "secrets/"})
+	for _, name := range []string{"write_file", "append_file"} {
+		if got := a.do(name, map[string]any{"path": "./.outpostignore", "content": "!secrets/", "shrink": true}); !strings.Contains(got, "only a person changes it") {
+			t.Errorf("%s of the list itself: %s", name, got)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, "app.env")); string(b) != "TOKEN=hush" {
+		t.Errorf("app.env is now %q", b)
+	}
+
+	list := a.do("list_files", nil)
+	for _, hidden := range []string{"key.txt", "app.env", "a.txt", "node_modules"} {
+		if strings.Contains(list, hidden) {
+			t.Errorf("%s is listed:\n%s", hidden, list)
+		}
+	}
+	if !strings.Contains(list, "keep/open.txt") || !strings.Contains(list, "secretsfile.txt") || !strings.Contains(list, "hides them from you: 3 files.") {
+		t.Errorf("the list is\n%s", list)
+	}
+	if got := a.do("search", map[string]any{"pattern": "hush"}); strings.Count(got, "hush") != 1 || !strings.Contains(got, "src/env.py") {
+		t.Errorf("search: %s", got)
+	}
+	if got := a.do("search", map[string]any{"pattern": "nowhere"}); !strings.Contains(got, "no matches") || !strings.Contains(got, "3 files") {
+		t.Errorf("search without a match: %s", got)
+	}
+	if got := a.do("read_file", map[string]any{"path": "keep/open.txt"}); got != "fine" {
+		t.Errorf("a file shown again by a ! line: %s", got)
+	}
+	if got := a.do("list_files", map[string]any{"dir": "keep"}); !strings.HasPrefix(got, "keep/open.txt") {
+		t.Errorf("a folder with one visible file: %s", got)
+	}
+
+	// Commands use the hidden files; only the ones that would just print them are refused.
+	for _, cmd := range []string{"cat app.env", "ls && head -n 3 ./secrets/key.txt", "grep -r token secrets/", "cat 'secrets/'*", "sudo cat app.env | sort", "cat < app.env"} {
+		refused("run", map[string]any{"command": cmd})
+	}
+	for _, cmd := range []string{"python3 src/env.py --config app.env", "cat src/env.py", "make deps && cat node_modules/other/package.json", "grep -r x .", "make test"} {
+		if got := a.do("run", map[string]any{"command": cmd}); got != "exit code 0\nran" {
+			t.Errorf("%s: %s", cmd, got)
+		}
+	}
+	if got := a.browse(t.Context(), "secrets/key.txt?x=1#y", nil); !strings.Contains(got, says) {
+		t.Errorf("browse: %s", got)
+	}
+
+	// A file that this change deleted stays hidden too.
+	r.task.mu.Lock()
+	r.task.Status = "running"
+	r.task.mu.Unlock()
+	if err := os.Remove(filepath.Join(repo, "app.env")); err != nil {
+		t.Fatal(err)
+	}
+	refused("read_file", map[string]any{"path": "app.env"})
+}
+
+// Without a .outpostignore nothing changes, but for .git and node_modules.
+func TestAnAgentSeesEverythingElse(t *testing.T) {
+	repo := t.TempDir()
+	writeAt(t, filepath.Join(repo, "x"), "1")
+	writeAt(t, filepath.Join(repo, "dir", "x"), "1")
+	for _, p := range []string{"", ".", "x", "dir", "dir/x", "new.txt", "../out", "/etc/passwd"} {
+		if got := hiddenFile(repo, p); got != "" {
+			t.Errorf("%q: %s", p, got)
+		}
+	}
+	if got := listFilesText(repo, ""); strings.Contains(got, "hides") {
+		t.Error(got)
+	}
+	writeAt(t, filepath.Join(repo, ".outpostignore"), "*\n!*.go\n!.outpostignore\n!src/\nx\n")
+	writeAt(t, filepath.Join(repo, "src", "a.go"), "package a")
+	for p, want := range map[string]bool{"src/a.go": false, "src": false, "x": true, "dir": true} {
+		if got := hiddenFile(repo, p); (got != "") != want {
+			t.Errorf("%s: %q", p, got)
+		}
+	}
+}

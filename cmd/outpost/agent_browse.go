@@ -96,6 +96,11 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 	if _, err := browseTarget(target, "/w"); err != nil {
 		return "error: " + err.Error()
 	}
+	if file, _, _ := strings.Cut(strings.SplitN(target, "#", 2)[0], "?"); !strings.Contains(target, "://") {
+		if why := hiddenFile(t.repoDir(), file); why != "" {
+			return why
+		}
+	}
 	argv := []string{}
 	if strings.Contains(target, "://") {
 		plan := t.Plan

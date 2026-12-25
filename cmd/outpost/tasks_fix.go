@@ -299,6 +299,10 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	}
 	for _, b := range resp.FileBlocks() {
 		p := strings.TrimPrefix(b.Path, "./")
+		if why := agentMayWrite(t.repoDir(), p); why != "" {
+			t.logf("warn", "Ignored a fix for %s: it is hidden from models by %s, or that file itself.", p, ignoreFileName)
+			continue
+		}
 		if err := t.writeFile(p, b.Content); err != nil {
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue

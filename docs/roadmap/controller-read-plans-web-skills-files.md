@@ -106,7 +106,7 @@ The third set of fixes from reading all controller code on 2026-12-25 ([the firs
 - Models that an earlier version marked failed this way still need Check again once.
 - After the one new try fails, the other model is not put back; the node loads it again only at its next restart. Until then the pool is retried as before.
 - On the node: no fault in the reload. The node keeps the last load that took effect as the one to restore, so a failed pooled load leaves the earlier model there (`loadAsked` in `node.go`, `autoload` in `node_llama_util.go`). Going back to that model at once after a failed pooled load would close the gap above.
-- Agent mode's own tools (`read_file`, `list_files`, `search` in `agent.go`) do not check `.outpostignore`, for files that are there or deleted. A subtask may also write a new `.outpostignore`. Both are older than this work.
+- Agent mode did not check `.outpostignore`; fixed since, see [agent-respects-outpostignore](agent-respects-outpostignore.md). A subtask may still write a new `.outpostignore`.
 - `node_modules` always counts as hidden, so a folder with one in it cannot be deleted as a whole.
 - When the folder a rename goes to already has other files, they stay also on the first try, although the plan deletes the folder around it.
 - When the agent itself ends with another error (its node went away) after it changed files, the round is still tried again without a word about those changes. Counting it would use up a fix round and skip the wait for the node.
