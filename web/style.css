@@ -2868,3 +2868,10 @@ b:not(.md b), bdi { unicode-bidi: plaintext; }
 .md code, pre, .mono { direction: ltr; unicode-bidi: isolate; }
 .md pre { text-align: left; }
 .side-task-title, .side-snip, .side-pin-name, .gname, .pj-row-t, .pj-card-name, .pj-aname, .pj-cn, .pj-step-t, .st-title, .p-title, .gen-prompt, .nv-ell, .chat-ttl, .acct-name { text-align: left; }
+
+/* Second opinion from the advisor, under an answer (chat_opinion.go) */
+.opinion { border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--panel); border-radius: 10px; padding: 10px 12px; max-width: 620px; margin-top: 8px; }
+.opinion-h { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.opinion-h .muted { font-weight: 400; }
+.opinion .md { margin: 6px 0 8px; }
+.opinion .btns { margin-top: 6px; }

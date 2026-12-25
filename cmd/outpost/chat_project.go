@@ -242,6 +242,7 @@ func (c *Controller) removeChat(id string) bool {
 	ch.mu.Lock()
 	ch.deleted = true // saveLocked does nothing from now on, so an answer still streaming cannot bring the file back
 	ch.stopAskLocked()
+	ch.stopOpinionsLocked()
 	if ch.cancel != nil {
 		ch.cancel()
 	}
@@ -470,6 +471,9 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 		pc.Messages = append(pc.Messages, projectMsgFromChat(m))
 	}
 	ch.mu.Unlock()
+	if o, _ := ctx.Value(opinionKey{}).(*opinionUse); o != nil && len(pc.Messages) > 0 {
+		pc.Messages[len(pc.Messages)-1].Text += o.prompt()
+	}
 	msg := chatFromProjectMsg(c.answerProjectChat(ctx, p, pc))
 	msg.Role = "assistant"
 	return msg

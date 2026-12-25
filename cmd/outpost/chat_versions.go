@@ -144,6 +144,8 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 		MsgID string `json:"msg_id"`
 		Node  string `json:"node"`
 		Need  string `json:"need"` // coding | vision | general: answer for this need (Auto only)
+		// Opinion: answer with the advisor's opinion on this answer (chat_opinion.go).
+		Opinion bool `json:"opinion"`
 	}
 	ch := c.chatForChange(w, r, &req)
 	if ch == nil {
@@ -161,7 +163,18 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 404, map[string]string{"error": gone("answer")})
 		return
 	}
+	var use *opinionUse
+	if req.Opinion {
+		m := ch.Messages[i]
+		if m.Opinion == nil || m.Opinion.State != "done" {
+			ch.mu.Unlock()
+			writeJSON(w, 409, map[string]string{"error": "there is no second opinion on this answer yet"})
+			return
+		}
+		use = &opinionUse{model: m.Opinion.Model, text: m.Opinion.Text, answer: firstNonEmpty(m.Text, m.Partial), outside: m.Outside}
+	}
 	all := ch.cutTail(i)
+	ch.useOpinion = use
 	if req.Node != "" {
 		ch.setNodeLocked(req.Node)
 	}

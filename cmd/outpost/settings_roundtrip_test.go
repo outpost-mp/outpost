@@ -46,6 +46,7 @@ var settingsFormCases = map[string]settingsFormCase{
 	"local_only":          {body: `{"local_only":true}`, key: "local_only", want: `true`},
 	"own_net":             {body: `{"own_net":"off"}`, key: "own_net", want: `"off"`},
 	"wake_for_work":       {body: `{"wake_for_work":true}`, key: "wake_for_work", want: `true`},
+	"advisor":             {body: `{"advisor":"model:big-one"}`, key: "advisor", want: `"model:big-one"`},
 	"default_planner":     {body: `{"default_planner":"claude"}`, key: "default_planner", want: `"claude"`},
 	"auto_order":          {body: `{"auto_order":["claude","local"]}`, key: "auto_order", want: `["claude","local"]`},
 	"health_amber":        {body: `{"health_amber":4,"health_red":9}`, key: "health_amber", want: `4`},

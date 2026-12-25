@@ -794,6 +794,15 @@ Editors that send long prompts or many tools do better with a large local model.
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
 
+### Second opinions
+
+A small model can sound sure and be wrong. Pick a bigger model as the **Advisor** under Settings → Models (admins; off at first), and **Second opinion** appears under each answer. One click and the advisor reads the chat and says in a few lines whether the answer is right, and what is wrong with it if not. The note names the model that gave it and, for a paid model, what it cost.
+
+- **Answer again with this** lets the chat's own model answer once more with the opinion in view. It is told that the opinion can be wrong too. The new answer says whose opinion it used, and the first one stays as an earlier version.
+- The advisor is asked only when somebody clicks. You can keep chatting while it reads, and **Stop** ends it.
+- **Which models:** a model that is loaded on one of your nodes, a Claude model, or the OpenRouter model saved in Settings. With a model on your nodes the chat stays on your cluster. A paid advisor gets the text of that chat (with its documents, without pictures), counts toward the monthly cap, and is only offered to accounts that may use paid models.
+- An answer the advisor wrote itself has no button. If the advisor is not loaded, over the cap, or busy for more than about 2 minutes, the note says so and the answer stays as it was.
+
 ### Quoted replies and step lists
 
 **Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
