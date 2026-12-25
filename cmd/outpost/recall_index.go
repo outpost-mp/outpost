@@ -326,6 +326,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 	on := map[string]bool{}
 	keep := map[string]bool{}
 	updated := map[string]time.Time{}
+	model, noModel := c.embedModel("")
 	var todo []recallMeta
 	for _, m := range metas {
 		o := ownerID(m.owner)
@@ -339,7 +340,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 		}
 		keep[m.id] = true
 		updated[m.id] = m.updated
-		if rv := c.recallIx.get(m.id); m.ready && (rv == nil || rv.FP != m.fp) && !c.recallIx.leftAlone(m.id, now) {
+		if rv := c.recallIx.get(m.id); m.ready && (rv == nil || rv.FP != m.fp || noModel == nil && rv.Model != model.Name) && !c.recallIx.leftAlone(m.id, now) {
 			todo = append(todo, m)
 		}
 	}
@@ -357,8 +358,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 	if len(todo) == 0 {
 		return false
 	}
-	model, err := c.embedModel("")
-	if err != nil {
+	if noModel != nil {
 		return false // words only until an embedding model is added
 	}
 	sort.Slice(todo, func(i, j int) bool { return todo[i].updated.After(todo[j].updated) })

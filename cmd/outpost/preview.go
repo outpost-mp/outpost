@@ -16,7 +16,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 
 	"outpost"
@@ -132,11 +131,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_, statErr := os.Stat(fp)
-	err = os.MkdirAll(filepath.Dir(fp), 0o755)
-	if err == nil {
-		err = writeFileAtomic(fp, []byte(req.Content), 0o644)
-	}
-	if err != nil {
+	if err := writeRepoFile(repo, rel, req.Content); err != nil { // keeps a script executable
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}

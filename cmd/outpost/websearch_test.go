@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -201,4 +203,22 @@ func TestNormSearxngURL(t *testing.T) {
 func searchURLBase(t *testing.T) string {
 	t.Helper()
 	return strings.TrimSuffix(ddgURL, "/ddg")
+}
+
+// Results that speak of robot checks are results; the same words without any are a check.
+func TestSearchAboutRobotChecksIsNoRobotCheck(t *testing.T) {
+	body := `<html><input name="q" value="g-recaptcha div not showing"><a class="result__a" href="https://example.com/a">Fix the g-recaptcha div</a></html>`
+	useSearchStubs(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
+	defer func() {
+		searchState.Lock()
+		searchState.blockedUntil = time.Time{}
+		searchState.Unlock()
+	}()
+	if res, err := ddgSearch(context.Background(), "g-recaptcha div not showing"); err != nil || len(res) != 1 {
+		t.Errorf("%v %v", res, err)
+	}
+	body = `<html><form id="challenge-form"><div class="g-recaptcha"></div></form></html>`
+	if _, err := ddgSearch(context.Background(), "tea"); !errors.Is(err, errSearchBlocked) {
+		t.Errorf("a robot check: %v", err)
+	}
 }

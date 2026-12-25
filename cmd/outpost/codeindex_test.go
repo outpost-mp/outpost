@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -127,5 +129,81 @@ func TestDeclsTextFallback(t *testing.T) {
 	}
 	if got := declsText(dir, "a.go"); !strings.Contains(got, "func A()") || strings.Contains(got, "package") {
 		t.Errorf("go = %q", got)
+	}
+}
+
+// The same lines in .gitignore and in .outpostignore. git says what is right; "over" are the files hidden here and not by git,
+// which stay hidden because people count on it.
+func TestIgnoreFileHidesWhatGitDoes(t *testing.T) {
+	files := []string{"b.txt", "ax", "bx", "a/b.txt", "a/x/b.txt", "a/x/y/b.txt", "c/a/b.txt", "secrets/x.env", "secrets/deep/x.env",
+		"deploy/secrets/prod.env", "deploy/eu/secrets/prod.env", "docs/a.md", "src/docs/a.md", "src/docs/in/a.md"}
+	dir := t.TempDir()
+	for _, f := range files {
+		_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
+	}
+	git, noGit := exec.LookPath("git")
+	if noGit == nil {
+		if out, err := exec.Command(git, "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	for _, x := range []struct{ lines, want, over string }{
+		{lines: "**/secrets/*.env", want: "secrets/x.env deploy/secrets/prod.env deploy/eu/secrets/prod.env"},
+		{lines: "/**/secrets/*.env", want: "secrets/x.env deploy/secrets/prod.env deploy/eu/secrets/prod.env"},
+		{lines: "**/secrets/deep/", want: "secrets/deep/x.env"},
+		{lines: "**/docs/in/**", want: "src/docs/in/a.md"},
+		{lines: "a/**/b.txt", want: "a/b.txt a/x/b.txt a/x/y/b.txt"},
+		{lines: "**/a/**/b.txt", want: "a/b.txt a/x/b.txt a/x/y/b.txt c/a/b.txt"},
+		{lines: "a/**/", want: "a/x/b.txt a/x/y/b.txt"},
+		{lines: "a/**/**", want: "a/b.txt a/x/b.txt a/x/y/b.txt"},
+		{lines: "deploy/**/prod.env", want: "deploy/secrets/prod.env deploy/eu/secrets/prod.env"},
+		{lines: "**/secrets/*.env\n!deploy/secrets/prod.env", want: "secrets/x.env deploy/eu/secrets/prod.env"},
+		{lines: "*.txt\n!**/x/b.txt/**", want: "b.txt a/b.txt a/x/b.txt a/x/y/b.txt c/a/b.txt"},
+		{lines: "*\n![!a]", want: strings.Join(files, " ")},
+		{lines: "a/**\n!a/", want: "a/b.txt a/x/b.txt a/x/y/b.txt"},
+		{lines: "/**", want: strings.Join(files, " ")},
+		{lines: "[!b]x", want: "ax", over: "bx"},
+		{lines: "\ufeffsecrets/", want: "secrets/x.env secrets/deep/x.env deploy/secrets/prod.env deploy/eu/secrets/prod.env"},
+		{lines: "docs/**", want: "docs/a.md", over: "src/docs/a.md src/docs/in/a.md"},
+	} {
+		hidden := func(in func(string) bool) string {
+			var out []string
+			for _, f := range files {
+				if in(f) {
+					out = append(out, f)
+				}
+			}
+			return strings.Join(out, " ")
+		}
+		if err := os.WriteFile(filepath.Join(dir, ignoreFileName), []byte(x.lines+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := hidden(loadIgnore(dir).ignored), strings.TrimSpace(x.want+" "+x.over); got != want {
+			t.Errorf("%q hides %s\nwant %s", x.lines, got, want)
+		}
+		if noGit != nil {
+			continue
+		}
+		_ = os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(x.lines+"\n"), 0o644)
+		cmd := exec.Command(git, "-C", dir, "check-ignore", "--no-index", "--stdin")
+		cmd.Stdin = strings.NewReader(strings.Join(files, "\n"))
+		out, _ := cmd.Output() // exit code 1: none
+		byGit := strings.Fields(string(out))
+		if got := hidden(func(f string) bool { return slices.Contains(byGit, f) }); got != x.want {
+			t.Errorf("%q: git hides %s\nnot %s", x.lines, got, x.want)
+		}
+	}
+}
+
+// Many "**" in one line of a project's file must not take for ever.
+func TestIgnorePatternWithManyStars(t *testing.T) {
+	s := &ignoreSet{}
+	s.add(strings.Repeat("**/a/", 200) + "b")
+	if s.ignored(strings.Repeat("a/", 199) + "b") {
+		t.Error("matched with a folder too few")
+	}
+	if !s.ignored(strings.Repeat("a/", 200) + "b") {
+		t.Error("not matched")
 	}
 }

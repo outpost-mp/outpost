@@ -361,7 +361,7 @@ planner gets an index instead: each file's path, size, first comment line and to
 functions and types (read with Go's own parser for `.go`, simple patterns for JS, Python and CSS).
 It can ask once for the files it wants by name. Workers get the full content of the files they
 change and only the declarations of files they depend on. Put a `.outpostignore` in the project
-(like `.gitignore`: `#` comments, `!` to re-include, `dir/`, `*.log`) to keep folders such as
+(like `.gitignore`: `#` comments, `!` to re-include, `dir/`, `*.log`, `**/` for any number of folders, as in `**/secrets/*.env`; one difference: `docs/**` hides every folder named `docs`, not only the top one) to keep folders such as
 `vendor/` or `dist/` out of prompts; they stay in the project for builds and tests. `.git/` and
 `node_modules/` are always left out. The one-line summary is the file's first comment, not yet written by a node.
 

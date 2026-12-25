@@ -41,7 +41,8 @@ type webPage struct {
 	Date     time.Time // when it was written or, if the page says so, last changed
 	Changed  bool      // Date is the last change
 	Walled   bool      // only the start is there: the rest is for subscribers
-	Overlong bool      // the text went on after webPageMaxText
+	Overlong bool      // the page went on after what was read of it
+	Partial  bool      // and read_page may read more of it than was read here
 }
 
 // fetchWebPage downloads one address and returns its readable text and what the page says about itself.
@@ -94,9 +95,13 @@ func fetchWebPageMax(ctx context.Context, raw string, allowPrivate bool, pageMax
 	if ct != "" && !strings.HasPrefix(ct, "text/") && !strings.Contains(ct, "json") && !strings.Contains(ct, "xml") {
 		return p, fmt.Errorf("not a text page (%s)", ct)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, pageMax))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pageMax+1))
 	if err != nil {
 		return p, err
+	}
+	if int64(len(body)) > pageMax {
+		body = body[:pageMax]
+		p.Overlong, p.Partial = true, pageMax < webPageMaxBytes
 	}
 	if isZip(body) { // "xml" is in the types of many zipped formats
 		return p, fmt.Errorf("not a text page (%s)", firstNonEmpty(ct, "a zip file"))

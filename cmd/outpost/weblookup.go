@@ -25,15 +25,21 @@ const (
 	webTimeout     = 15 * time.Second
 	webMaxRedirect = 4
 	webCacheTTL    = 10 * time.Minute
+	webCacheFail   = 30 * time.Second // a link that failed: the next try may well work
 )
 
-var urlRe = regexp.MustCompile(`https?://[^\s<>"'\x60)\]]+`)
+// urlParens is a part in parentheses that belongs to an address, as in https://en.wikipedia.org/wiki/Mercury_(planet).
+// A closing one that nothing in the address opened ends it: "(https://b.example/y)".
+const urlParens = `\((?:[^\s<>"'\x60()\[\]]|\([^\s<>"'\x60()\[\]]*\))*\)`
+
+// urlRest is what may follow the start of an address in running text.
+const urlRest = `(?:` + urlParens + `|[^\s<>"'\x60)\]])`
 
 // extractURLs returns the distinct http(s) URLs in text, in order, up to webMaxURLs.
 func extractURLs(text string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, m := range urlRe.FindAllString(text, -1) {
+	for _, m := range pageURLRe.FindAllString(text, -1) {
 		m = strings.TrimRight(m, ".,;:!?")
 		if seen[m] {
 			continue
@@ -127,6 +133,8 @@ func fetchPageText(ctx context.Context, raw string, allowPrivate bool) (string, 
 	text := strings.TrimSpace(p.head() + "\n" + p.Text)
 	if len(text) > webMaxText {
 		text = clipBytes(text, webMaxText) + "\n[…cut]"
+	} else if p.Overlong {
+		text += "\n[…cut]"
 	} else if p.Walled {
 		text += paywallNote
 	}
@@ -196,8 +204,11 @@ func (c *Controller) webContext(ctx context.Context, urls []string, owner string
 		webCacheMu.Lock()
 		e, ok := webCache[key]
 		webCacheMu.Unlock()
-		if !ok || time.Since(e.at) > webCacheTTL {
+		if age := time.Since(e.at); !ok || age > webCacheTTL || e.err != "" && age > webCacheFail {
 			text, err := fetchPageText(ctx, u, allow)
+			if err != nil && ctx.Err() != nil {
+				return "" // stopped: that says nothing about the link, and nobody plans with this text
+			}
 			e = webEntry{text: text, at: time.Now()}
 			if err != nil {
 				e.err = err.Error()

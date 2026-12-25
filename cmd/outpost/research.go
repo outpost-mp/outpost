@@ -61,7 +61,9 @@ const researchReportSystem = "You write a research report in Markdown that answe
 	"Do not write a list of sources; it is added for you. " +
 	"Use only the findings. Where they disagree, give each value with its number; a newer source counts for more than an old one. Where something is missing, say so. This is a draft from local models: do not overstate certainty."
 
-var researchURLRe = regexp.MustCompile(`https?://[^\s<>()\[\]"']+[^\s<>()\[\]"'.,;:!?]`)
+// researchURLRe is pageURLRe without the punctuation after an address and without a "(" that is not closed: what is around
+// the address stays in the finding.
+var researchURLRe = regexp.MustCompile(`https?://(?:` + urlParens + `|[^\s<>()\[\]"'\x60])*(?:` + urlParens + `|[^\s<>()\[\]"'\x60.,;:!?])`)
 
 // researchState keeps the run where the page can see it while it works (a
 // chat, or a project conversation's message), so the page can show the lanes.
