@@ -68,11 +68,16 @@ func (c *Controller) endRetry(id string, p *pipeline, needed ...string) {
 	c.mu.Lock()
 	op, nc := c.peekLiveLocked(id).op, c.peekLiveLocked(id).conn
 	target := ""
+	var had, total int64
 	if op != nil && op.Op == "model.fetch" && op.State == "downloading" && !slices.Contains(needed, op.Target) {
-		target = op.Target
+		target, had, total = op.Target, op.BytesDone, op.BytesTotal
 	}
 	c.mu.Unlock()
-	if target == "" || nc == nil || c.tooOld(id, sinceFetchStop) || nc.send("model.fetch.stop", ModelFetchStop{Name: target}) != nil {
+	if target == "" || nc == nil || c.tooOld(id, sinceFetchStop) {
+		return
+	}
+	c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: target, State: "downloading", BytesDone: had, BytesTotal: total}) // an older result is not taken for this one's
+	if nc.send("model.fetch.stop", ModelFetchStop{Name: target}) != nil {
 		return
 	}
 	_ = c.waitNodeOpState(context.Background(), id, "model.fetch", target, 5*time.Second, "done") // until then its files count as in use
