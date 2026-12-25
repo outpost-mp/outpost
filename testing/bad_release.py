@@ -179,7 +179,7 @@ def drill(kind, bins):
     finally:
         for s in (ctl, node):
             if s: s.stopped = True
-        for pid in ud.pids(D):
+        for pid in [p for folder in ("/ctl", "/node") for p in ud.pids(D + folder)]:
             try: os.kill(pid, signal.SIGKILL)
             except ProcessLookupError: pass
         subprocess.run(["pkill", "-KILL", "-f", D + "/node/"])  # its stand-in model server
