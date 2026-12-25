@@ -215,7 +215,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			if ok && !answersAnyone(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port)+"/props") {
+			if ok && refusesNoKey(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port)+"/props") {
 				return port, nil, false
 			}
 		}
