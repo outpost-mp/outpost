@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,6 +149,7 @@ func TestRunBestOfJudgePicks(t *testing.T) {
 	}
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	win, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") })
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +203,7 @@ func TestRunBestOfDropsFailedSyntax(t *testing.T) {
 	c.tryReserve("n3")
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	win, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") })
 	if err != nil {
 		t.Fatal(err)
@@ -229,6 +232,7 @@ func TestRunBestOfJudgeGarbage(t *testing.T) {
 	c.tryReserve("n3")
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	win, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") })
 	if err != nil || win != "n1" || r.written(t) != "code from n1\n" {
 		t.Fatalf("win %s err %v file %q", win, err, r.written(t))
@@ -269,6 +273,7 @@ func TestCancelExtrasFreesNodes(t *testing.T) {
 	c.tryReserve("n3")
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	<-started
 	<-started
 	if n := c.cancelExtras(r.task, g, "s1", 1, nil); n != 1 {
@@ -318,6 +323,7 @@ func TestRunBestOfRequeue(t *testing.T) {
 	c.tryReserve("n3")
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	_, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") })
 	if err != errRequeue {
 		t.Fatalf("err = %v, want errRequeue", err)
@@ -360,6 +366,7 @@ func TestBestOfKeptAndPicked(t *testing.T) {
 	c.tryReserve("n3")
 	g := &bonGroup{}
 	c.launchExtras(context.Background(), r.task, g, r.spec, []string{"n2", "n3"})
+	endCopiesAtCleanup(t, g)
 	if _, err := c.runBestOf(context.Background(), r.task, r.spec, "n1", g, func() { c.releaseNode("n1") }); err != nil {
 		t.Fatal(err)
 	}
@@ -455,4 +462,18 @@ func TestJudgePickIsMatchedByLabel(t *testing.T) {
 	if _, _, ok := judgedCandidate("<<<PICK A>>>", pool); ok {
 		t.Fatal("A was dropped and must not be picked")
 	}
+}
+
+// endCopiesAtCleanup stops the spare copies and waits for them: a round that is stopped does not, and a copy still
+// writes to its task's log.
+func endCopiesAtCleanup(t *testing.T, g *bonGroup) {
+	t.Cleanup(func() {
+		g.mu.Lock()
+		copies := slices.Clone(g.extras)
+		g.mu.Unlock()
+		for _, e := range copies {
+			e.cancel()
+			waitChan(t, e.done, "a spare copy to end")
+		}
+	})
 }

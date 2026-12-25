@@ -371,7 +371,9 @@ func TestSpareCopiesThatDoNotFinish(t *testing.T) {
 		}
 		r.c.tryReserve("n1")
 		r.c.tryReserve("n2")
-		return r, &bonGroup{}
+		g := &bonGroup{}
+		endCopiesAtCleanup(t, g)
+		return r, g
 	}
 	good := func(node string) (*InferenceOutput, error) {
 		return &InferenceOutput{Text: "<<<FILE dice.py>>>\nfrom " + node + "\n<<<END>>>", FinishReason: "stop"}, nil
