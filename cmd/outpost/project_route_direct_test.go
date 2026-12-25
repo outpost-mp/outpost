@@ -19,6 +19,34 @@ func TestClearThreadAsk(t *testing.T) {
 		"I'd like you to analyse our error messages":             true,
 		"Review this project and say what is missing":            true,
 		"OK, now audit the login code":                           true,
+		"Can you review the parser?":                             true,
+		"Review the API":                                         true,
+		"Do a review of the login page":                          true,
+		"Investigate the error in parser.py":                     true,
+		"Investigate why it failed":                              false,
+		"Look into why that happens":                             false,
+		"Review the changes it made":                             false,
+		"Review what we discussed":                               false,
+		"Review the code I pasted":                               false,
+		"Please review the PR":                                   false,
+		"Investigate the error":                                  false,
+		"Look into the failure":                                  false,
+		"Review the test results":                                false,
+		"Review the output of the last run":                      false,
+		"Review all of them":                                     false,
+		"Do a review of it":                                      false,
+		"Give me an audit of the options":                        false,
+		"Can you review PRs?":                                    false,
+		"Can you review code?":                                   false,
+		"Could you analyze images?":                              false,
+		"Will you review every commit from now on?":              false,
+		"Would you review the parser if I asked?":                false,
+		"Review for parser.py is done":                           false,
+		"Review the parser later":                                false,
+		"Review the parser only if the tests pass":               false,
+		"I want you to audit nothing":                            false,
+		"Evaluate the expression (3*4)/2":                        false,
+		"Run the audit on the staging data":                      false,
 		"Ok thanks":                                              false,
 		"What did the review find?":                              false,
 		"How did the audit go?":                                  false,
@@ -73,7 +101,7 @@ func lastWhenIdle(t *testing.T, c *Controller, id string, n int) ChatMsg {
 func TestClearReviewStartsThreadWithoutTheModel(t *testing.T) {
 	c := chatController(t)
 	dropThreadReportsAtCleanup(t, c)
-	p := testProjectIn(t, c, "proj_t", "dice")
+	testProjectIn(t, c, "proj_t", "dice")
 	var specs []InferenceSpec
 	var mu sync.Mutex
 	fakeInferNode(t, c, "n", &specs, &mu)
@@ -81,19 +109,28 @@ func TestClearReviewStartsThreadWithoutTheModel(t *testing.T) {
 		t.Fatal("the node is not free")
 	}
 	m := chatMux(c)
+	m.HandleFunc("POST /api/chats/{id}/regenerate", c.handleChatRegenerate)
 	id := newChatID(t, chatDo(m, "POST", "/api/chats", `{"project_id":"proj_t","text":"Please review the parser module."}`))
 	ans := lastWhenIdle(t, c, id, 2)
 	if len(ans.Threads) != 1 || len(ans.SentTo) != 0 || ans.Error != "" || !strings.Contains(ans.Note, `"here"`) {
 		t.Fatalf("answer %+v", ans)
 	}
-	mu.Lock()
-	if len(specs) != 0 {
-		t.Errorf("%d model calls while the node was taken", len(specs))
-	}
-	mu.Unlock()
 	c.releaseNode("n")
 	th := c.getChat(ans.Threads[0])
 	waitChatIdle(t, th, 2)
+	mu.Lock()
+	asked := func(text string) bool { // whether the project chat's model was asked (a thread has another system prompt)
+		for _, s := range specs {
+			if strings.Contains(s.Messages[0].Content, "This is the project chat") && strings.Contains(s.Messages[len(s.Messages)-1].Content, "User question:\n"+text) {
+				return true
+			}
+		}
+		return false
+	}
+	if asked("Please review") {
+		t.Error("the project chat's model was asked too")
+	}
+	mu.Unlock()
 	th.mu.Lock()
 	first, title := th.Messages[0], th.Title
 	th.mu.Unlock()
@@ -106,25 +143,31 @@ func TestClearReviewStartsThreadWithoutTheModel(t *testing.T) {
 		t.Fatalf("second request: %+v", ans)
 	}
 	chatDo(m, "POST", "/api/chats/"+id+"/messages", `{"text":"Review the parser for empty lines."}`)
-	if ans = lastWhenIdle(t, c, id, 6); len(ans.Threads) != 0 || ans.Text == "" {
-		t.Fatalf("a possible follow-up did not go to the model: %+v", ans)
+	lastWhenIdle(t, c, id, 6)
+	mu.Lock()
+	if !asked("Review the parser for empty lines.") {
+		t.Error("a possible follow-up did not go to the model")
 	}
-	if n := len(c.projectThreads(p, p.Owner)); n != 2 {
-		t.Fatalf("%d threads, want 2", n)
-	}
+	mu.Unlock()
 	// Regenerate asks the model.
 	chatDo(m, "POST", "/api/chats/"+id+"/messages", `{"text":"Assess the packaging scripts."}`)
 	ans = lastWhenIdle(t, c, id, 8)
 	if len(ans.Threads) != 1 {
 		t.Fatalf("third request: %+v", ans)
 	}
-	ch := c.getChat(id)
-	ch.mu.Lock()
-	alts := []ChatAlt{{}}
-	ch.Messages = ch.Messages[:7]
-	c.beginAnswerLocked(ch, alts, 1)
-	if ans = lastWhenIdle(t, c, id, 8); len(ans.Threads) != 0 {
-		t.Fatalf("Regenerate started another thread: %+v", ans)
+	if rec := chatDo(m, "POST", "/api/chats/"+id+"/regenerate", `{"msg_id":"`+ans.ID+`"}`); rec.Code != 200 {
+		t.Fatalf("regenerate: %d %s", rec.Code, rec.Body)
+	}
+	again := lastWhenIdle(t, c, id, 8)
+	if again.ID == ans.ID || len(again.Threads) != 0 || again.Text == "" {
+		t.Fatalf("Regenerate: %+v", again)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, s := range specs {
+		if last := s.Messages[len(s.Messages)-1].Content; strings.Contains(last, "packaging scripts") && strings.Contains(last, "copied as it is") {
+			t.Error("Regenerate was told to start the thread again")
+		}
 	}
 }
 
@@ -154,14 +197,13 @@ func TestClearReviewFollowsThePick(t *testing.T) {
 	for name, tc := range map[string]struct {
 		pick        *routePick
 		owner       string
-		ok, sent    bool
 		wantThreads int
 	}{
-		"not sure":          {&routePick{choice: routeNewThread, conf: 0.6}, ask, false, false, 1},
-		"answer here":       {&routePick{choice: routeAnswerHere, conf: 0.99}, ask, false, false, 1},
-		"another message":   {&routePick{choice: routeNewThread, conf: 0.99}, "hello", false, false, 1},
-		"a thread, unsure":  {&routePick{choice: "thread", threadID: th, conf: 0.85}, ask, false, false, 1},
-		"a thread now gone": {&routePick{choice: "thread", threadID: "chat_gone", conf: 0.99}, ask, false, false, 1},
+		"not sure":          {&routePick{choice: routeNewThread, conf: 0.6}, ask, 1},
+		"answer here":       {&routePick{choice: routeAnswerHere, conf: 0.99}, ask, 1},
+		"another message":   {&routePick{choice: routeNewThread, conf: 0.99}, "hello", 1},
+		"a thread, unsure":  {&routePick{choice: "thread", threadID: th, conf: 0.85}, ask, 1},
+		"a thread now gone": {&routePick{choice: "thread", threadID: "chat_gone", conf: 0.99}, ask, 1},
 	} {
 		pick(tc.pick, tc.owner)
 		if got, ok := c.routeAtOnce(t.Context(), p, ch); ok || len(c.projectThreads(p, p.Owner)) != tc.wantThreads {

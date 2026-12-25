@@ -353,7 +353,10 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 		// only named here (live lab runs 9 to 14), so the rules themselves are repeated.
 		pj.state += "\nThe owner's project instructions, again, because they apply to this answer:\n" + clip(rules, 3000) + "\n"
 	}
-	if ch.ParentID == "" {
+	ch.mu.Lock()
+	again := len(ch.PendingAlts) > 0 // Regenerate: the person wants something else than the thread this was sent to
+	ch.mu.Unlock()
+	if ch.ParentID == "" && !again {
 		if ask, auto := c.ownerAsk(ch.ID); auto == "" {
 			pj.state += threadReminder(ask)
 		}

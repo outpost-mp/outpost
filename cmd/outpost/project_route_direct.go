@@ -25,46 +25,71 @@ const routeVerbs = `(?:review|investigate|look into|analy[sz]e|audit|assess|eval
 var (
 	// politeRe is what may stand before the request itself.
 	politeRe = regexp.MustCompile(`(?i)^(?:(?:hi|hello|hey|ok|okay|now|then|next|so)\b[\s,!.:-]*)*(?:(?:(?:can|could|would|will) you|i(?:'d| would) like you to|i (?:want|need) you to|please)\b[\s,]*)*`)
-	// askVerbRe is a request that starts with the work: "review ...", "do a full review of ...".
-	askVerbRe = regexp.MustCompile(`(?i)^(?:(?:carefully|thoroughly|fully|properly)\s+)?` + routeVerbs + `\s+(\S+(?:\s+\S+)?)`)
-	askNounRe = regexp.MustCompile(`(?i)^(?:do|write|give me|run|carry out|perform)\s+(?:an?|the)\s+(?:[\w-]+\s+){0,3}?(?:review|audit|analysis|investigation|assessment|evaluation|write[- ]?up)\s+(?:of|on|for|about)\b`)
-	// plainObjectRe is how the thing to look at starts when nothing polite came before. Without it "Audit log is empty"
-	// and "Review comments are missing" would read as requests.
-	plainObjectRe = regexp.MustCompile(`(?i)^(?:the|a|an|all|both|every|each|any|our|my|this|how|why|what|whether|which|if|for)\b|^[\w-]*[./][\w./-]*\w`)
-	// earlierRe is a message that leans on something said before, on an existing thread, or that wants the answer here.
-	earlierRe  = regexp.MustCompile(`(?i)\b(also|too|as well|again|still|continue|instead|above|earlier|previous|before you|you (?:said|wrote|suggested|found|made)|your|threads?|tasks?|wait|first|until|when you)\b`)
-	pointingRe = regexp.MustCompile(`(?i)^(?:it|its|that|these|those|them|this(?:\s+(?:(?:project|repo|repository|codebase|app|program)\b)?)?|the\s+(?:plan|answer|proposal|idea|options?|suggestions?|list|draft|reply|response|message|text|results?|findings?|report|same|last|latest))(?:\W|$)`)
-	wholeRe    = regexp.MustCompile(`(?i)^this\s+(?:project|repo|repository|codebase|app|program)\b`)
-	routeStops = map[string]bool{}
+	// surelyRe: these words make what follows a request. "Can you" does not: "Can you analyze images?" is a question.
+	surelyRe  = regexp.MustCompile(`(?i)\b(?:please|you to)\b`)
+	askVerbRe = regexp.MustCompile(`(?i)^(?:(?:carefully|thoroughly|fully|properly)\s+)?` + routeVerbs + `\s+(\S)`)
+	askNounRe = regexp.MustCompile(`(?i)^(?:do|write|give me|carry out|perform)\s+(?:an?|the)\s+(?:[\w-]+\s+){0,3}?(?:review|audit|write[- ]?up)\s+(?:of|on|about)\s+(\S)`)
+	// plainObjectRe is how the thing to look at starts when nothing before it made it a request. Without it "Audit log
+	// is empty" and "Review comments are missing" would read as requests.
+	plainObjectRe = regexp.MustCompile(`(?i)^(?:the|a|an|all|both|every|each|any|our|my|this|how|why|what|whether|which)\b|^[\w-]*[./][\w./-]*\w`)
+	// notNowRe is a message that leans on something said before or on an existing thread, or that is about another time.
+	notNowRe = regexp.MustCompile(`(?i)\b(also|too|as well|again|still|continue|instead|above|earlier|previous|your|threads?|tasks?|` +
+		`wait|first|until|when you|later|tomorrow|tonight|after|before|once|if|unless|whenever|every time|from now on|always)\b`)
+	wholeRe = regexp.MustCompile(`(?i)^(?:this|the|our|my)\s+(?:whole\s+|entire\s+)?(?:project|repo|repository|codebase|app|program)\b`)
+	wordRe  = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+	// pointingWords stand for something the thread would not know: its brief is only the message.
+	pointingWords = routeWordSet("it its he she they them their that those these this we us i me you nothing")
+	// vagueWords say nothing about which thing is meant.
+	vagueWords = routeWordSet("a an the of on in at to for from with by and or not is are was were be been do does did has have had can could should would will may there here all both each every any some no " +
+		"how why what when where which whether who so very much many more most new old last latest current same other whole full entire long " +
+		"review reviews reviewed investigate look into analyze analyse audit assess evaluate write writeup up please carefully " +
+		"change changes changed diff diffs pr prs pull request requests commit commits error errors failure failures failed fail bug bugs issue issues problem problems warning crash " +
+		"output outputs result results log logs report reports finding findings test tests run runs " +
+		"code file files function functions module modules class classes script scripts package page folder line lines example examples part parts thing things stuff work works " +
+		"plan answer proposal idea ideas option options suggestion suggestions list draft reply response message text document data expression number numbers value values image images picture " +
+		"project projects repo repository codebase app program")
 )
 
-func init() {
-	for _, w := range strings.Fields("review reviews investigate look into analyze analyse analysis audit assess evaluate write writeup please could would whole full entire " +
-		"module modules project code file files function functions package page report examples example with from that this what when where which whether their there they about does have handles handle works work treats takes find found issues problems") {
-		routeStops[w] = true
+func routeWordSet(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		out[w] = true
 	}
+	return out
+}
+
+// namesSomething reports whether s says which thing it is about before it points at anything said elsewhere:
+// "the parser module and how it ..." does, "the changes it made" does not.
+func namesSomething(s string) bool {
+	for _, w := range wordRe.FindAllString(strings.ToLower(s), -1) {
+		switch {
+		case pointingWords[w]:
+			return false
+		case len(w) > 1 && !vagueWords[w]:
+			return true
+		}
+	}
+	return false
 }
 
 // clearThreadAsk reports whether msg asks, on its own and in so many words, for work that belongs in a thread.
 func clearThreadAsk(msg string) bool {
 	msg = strings.TrimSpace(msg)
-	if threadReminder(msg) == "" || earlierRe.MatchString(msg) {
+	if threadReminder(msg) == "" || notNowRe.MatchString(msg) {
 		return false
 	}
-	rest := msg[len(politeRe.FindString(msg)):]
-	if askNounRe.MatchString(rest) {
-		return true
+	lead := politeRe.FindString(msg)
+	rest := msg[len(lead):]
+	if m := askNounRe.FindStringSubmatchIndex(rest); m != nil {
+		return wholeRe.MatchString(rest[m[2]:]) || namesSomething(rest[m[2]:])
 	}
 	m := askVerbRe.FindStringSubmatchIndex(rest)
 	if m == nil {
 		return false
 	}
 	object := rest[m[2]:]
-	if pointingRe.MatchString(object) && !wholeRe.MatchString(object) {
-		return false
-	}
-	polite := len(rest) < len(msg) && regexp.MustCompile(`(?i)\b(you|please)\b`).MatchString(msg[:len(msg)-len(rest)])
-	return polite || plainObjectRe.MatchString(object)
+	return (surelyRe.MatchString(lead) || plainObjectRe.MatchString(object)) && (wholeRe.MatchString(object) || namesSomething(object))
 }
 
 // threadAskTitle is the thread's title: the request without the polite words before it.
@@ -77,25 +102,28 @@ func threadAskTitle(msg string) string {
 	return strings.TrimRight(chatTitle(t), ".?! ")
 }
 
-func routeWords(s string) map[string]bool {
+func tellingWords(s string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len(w) >= 4 && !routeStops[w] {
+	for _, w := range wordRe.FindAllString(strings.ToLower(s), -1) {
+		if len(w) > 1 && !vagueWords[w] && !pointingWords[w] {
 			out[w] = true
 		}
 	}
 	return out
 }
 
-// mayContinueThread says whether msg shares a telling word with the title of one of the person's threads: it may then
-// belong there.
+// mayContinueThread says whether msg may belong to one of the person's threads: it shares a telling word with a
+// thread's title, or would get the same title (the message sent again, or edited).
 func (c *Controller) mayContinueThread(p *Project, uid, msg string) bool {
-	words := routeWords(msg)
+	words, own := tellingWords(msg), threadAskTitle(msg)
 	for _, th := range c.projectThreads(p, uid) {
 		th.mu.Lock()
 		title := th.Title
 		th.mu.Unlock()
-		for w := range routeWords(title) {
+		if strings.EqualFold(title, own) {
+			return true
+		}
+		for w := range tellingWords(title) {
 			if words[w] {
 				return true
 			}
@@ -104,20 +132,29 @@ func (c *Controller) mayContinueThread(p *Project, uid, msg string) bool {
 	return false
 }
 
+// directAsk returns the newest message of the project chat ch when it is a clear request (clearThreadAsk) with nothing
+// attached that would not travel to a thread: no picture, document, quoted answer or skill.
+func directAsk(ch *Chat) (string, bool) {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if len(ch.Messages) == 0 || ch.ParentID != "" {
+		return "", false
+	}
+	m := ch.Messages[len(ch.Messages)-1]
+	if m.Role != "user" || m.Auto != "" || m.From != "" || m.ReplyTo != "" || m.Skill != "" || len(m.Images)+len(m.Docs) > 0 {
+		return "", false
+	}
+	return strings.TrimSpace(m.Text), clearThreadAsk(m.Text)
+}
+
 // routeAtOnce starts the thread, or passes the message to the thread it continues, for a clear request in the project
 // chat, and returns the answer that says so. ok is false when the chat model has to decide. The caller holds no lock.
 func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg ChatMsg, ok bool) {
-	ch.mu.Lock()
-	uid, last := ch.Owner, ChatMsg{}
-	if n := len(ch.Messages); n > 0 {
-		last = ch.Messages[n-1]
+	text, clear := directAsk(ch)
+	if !clear {
+		return msg, false
 	}
-	main := ch.ParentID == ""
-	ch.mu.Unlock()
-	if !main || last.Role != "user" || last.Auto != "" || last.From != "" || last.ReplyTo != "" || last.Skill != "" || len(last.Images)+len(last.Docs) > 0 || !clearThreadAsk(last.Text) {
-		return msg, false // a picture, a document or a quoted answer does not travel to the thread
-	}
-	text := strings.TrimSpace(last.Text)
+	uid := c.chatOwnerOf(ch.ID)
 	msg = ChatMsg{Role: "assistant"}
 	if c.mayContinueThread(p, uid, text) {
 		// Only the routing model can tell a follow-up from new work here, and its pick is worth the short wait.

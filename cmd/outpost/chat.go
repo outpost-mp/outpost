@@ -762,7 +762,14 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			outFlag.set() // its text is in the system message, also where the answer has no chat tools to mark it
 		}
 	}
-	if proj != nil && pref != chatResearch && len(alts) == 0 {
+	direct := proj != nil && !cloud && pref != chatResearch && len(alts) == 0 // may skip the chat model (project_route_direct.go)
+	alone := false                                                            // and needs no pick for it
+	if direct {
+		if ask, clear := directAsk(ch); clear {
+			alone = !c.mayContinueThread(proj, owner, ask)
+		}
+	}
+	if proj != nil && pref != chatResearch && len(alts) == 0 && !alone {
 		// decide.go: runs beside the answer; projectBlocks takes the pick. Not for Regenerate: the message
 		// was already routed once, and a second pass would send it to the thread again.
 		c.startRouteDecision(proj, ch)
@@ -781,8 +788,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var found *stashFound
 		var pj *projectCtx
 		capCtx, kept := withCaptureIDs(ctx, ch.ID) // the calls an admin's call captures keep for this answer (callcapture.go)
-		routed := false                            // the message went to a thread without the chat model (project_route_direct.go)
-		if proj != nil && !cloud && pref != chatResearch && len(alts) == 0 {
+		routed := false                            // the message went to a thread without the chat model
+		if direct {
 			msg, routed = c.routeAtOnce(ctx, proj, ch)
 		}
 		switch {

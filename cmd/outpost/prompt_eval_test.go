@@ -388,7 +388,7 @@ func TestPromptEvalThreadReminder(t *testing.T) {
 		c.chatMu.Lock()
 		c.chats[tc.ch.ID] = tc.ch
 		c.chatMu.Unlock()
-		if got := strings.Contains(c.newProjectCtx(tc.ch, p).state, "asks for a review or an investigation"); got != tc.want {
+		if got := strings.Contains(c.newProjectCtx(tc.ch, p).state, "asks for a review or an investigation: work for a thread"); got != tc.want {
 			t.Errorf("%s: reminder %v, want %v", name, got, tc.want)
 		}
 	}
