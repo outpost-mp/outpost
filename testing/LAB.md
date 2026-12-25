@@ -162,6 +162,14 @@ Defender does to a fresh update. Windows 10 or 11 is the closer match when one i
      `node\agent` and to open `node.json`, which must all fail, while `control.json` must stay readable; then it removes
      the account. A control check first proves that account can create a folder in `C:\ProgramData` itself. An account
      left behind by a run that was cut off is named `op-probe-...` and is removed by the next run.
+   - `datadir` (`testing/lab_datadir.py`): a node whose data folder is not in a folder called `outpost`, and the first update
+     after an install. It takes this PC's node away as `install` does and works in `C:\outpost-lab-data`, which every account
+     may change. It installs a release from before the fix there (`OUTPOST_LAB_OLD_RELEASE`, default `v1.6.0`, from GitHub),
+     shows that a throwaway standard account can replace its program, updates it, looks for the note in `node.log`, runs the
+     install again and checks that such an account can change nothing any more; then runs the install with the folder missing,
+     which must stop; then installs fresh and gives it an update that ends right after each start, which must go back by
+     itself, a real update and a rollback. The node must run the controller's newest release: run `update` first. The original
+     node always comes back; if it says **RESTORE** failed, do as for `install`, and delete `C:\outpost-lab-data`.
    - `reboot`: notes this node and restarts Windows 60 s after the job ends (it runs after every other stage). When Windows
      is back, run the workflow again with `afterreboot`: Windows restarted, the service came back before anyone signed in,
      and the same node is online on the same version with its model files, settings and loaded model. Two runs, because the

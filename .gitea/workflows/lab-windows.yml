@@ -24,6 +24,10 @@ name: Lab (Windows)
 #           standard account with a random password that is never printed, tries as that account to create files in
 #           C:\ProgramData\outpost, node\ and node\agent and to open node.json (all must fail; control.json must stay
 #           readable), and removes the account. It adds and removes a local account: snapshot first. Never on the schedule.
+#   datadir a node with its data folder outside a folder called "outpost" (testing/lab_datadir.py): an ordinary account
+#           cannot replace the program that runs as SYSTEM, a missing folder stops the install, and the first update
+#           after an install can go back. Takes this machine's node away for a while and always puts it back.
+#           Snapshot the VM first. Never runs on the schedule.
 #   afterreboot  run after a reboot run, once Windows is back: Windows restarted after the note, the service came
 #           back by itself before anyone signed in, and the same node is online on the same version with its
 #           model files, settings and loaded model (testing/lab_reboot.py check). Read-only; runs first.
@@ -35,7 +39,7 @@ on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: node, gotest (read-only, default); update, install, reboot, account change this machine (snapshot first); afterreboot after a reboot run"
+        description: "Stages: node, gotest (read-only, default); update, install, datadir, reboot, account change this machine (snapshot first); afterreboot after a reboot run"
         default: "node,gotest"
       update_node:
         description: "For the update stage: node name to update (default: this machine's computer name)"
@@ -140,6 +144,17 @@ jobs:
           OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
         run: |
           py -3 testing\lab_install.py
+          exit $LASTEXITCODE
+
+      - name: Custom data folder, missing folder and the first update, then put the original node back
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'datadir') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          py -3 testing\lab_datadir.py
           exit $LASTEXITCODE
 
       - name: Reboot - note this node and restart Windows in 60 s (run afterreboot once it is back)

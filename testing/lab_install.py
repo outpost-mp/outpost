@@ -40,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import time
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -225,40 +226,50 @@ def uninstall(lab, exe, what):
     return st == "missing"
 
 
-def run_stage(lab):
+def original(lab):
+    """The node installed on this PC, checked and ready to be taken away for a while; None after a FAIL line."""
     import lab_update
     if os.name != "nt":
-        lab.fail("the install stage is written for the Windows lab runner only")
-        return
+        lab.fail("this stage is written for the Windows lab runner only")
+        return None
     pd = os.environ.get("ProgramData") or r"C:\ProgramData"
     root = os.path.join(pd, "outpost")
     keep = root + ".lab-keep"
     exe = os.path.join(root, "outpost.exe")
     if os.path.exists(keep):
         lab.fail(f"{keep} is left from an earlier run; put it back by hand first (see testing/LAB.md, Windows lab runner)")
-        return
+        return None
     if not os.path.exists(os.path.join(root, "node", "node.json")) or not os.path.exists(exe):
         lab.fail(f"no installed node in {root}; install one first (Add node > Windows)")
-        return
+        return None
     timeout = int(os.environ.get("OUTPOST_LAB_INSTALL_TIMEOUT", "600") or 600)
     name = os.environ.get("OUTPOST_LAB_UPDATE_NODE", "").strip() or os.environ.get("COMPUTERNAME", "")
     old, st = lab_update._node(lab, name)
     if not old:
         lab.fail(f"node '{name}' not found; set OUTPOST_LAB_UPDATE_NODE to this PC's node name")
-        return
+        return None
     if not old.get("online"):
         lab.fail(f"{name}: offline, so there is nothing to put back afterwards; start it first")
-        return
+        return None
     if old.get("running_jobs"):
         lab.fail(f"{name}: busy with jobs; try when it is idle")
-        return
+        return None
     plat, rel = lab_update._release(st, old)
     if plat != PLATFORM or not rel:
-        lab.fail(f"{name}: the controller holds no {PLATFORM} release (it has {plat}: {rel}); the one-paste install needs one")
+        lab.fail(f"{name}: the controller holds no {PLATFORM} release (it has {plat}: {rel}); the install needs one")
+        return None
+    return types.SimpleNamespace(root=root, keep=keep, exe=exe, timeout=timeout, name=name, old=old, st=st, rel=rel,
+                                 before=lab_update._snapshot(old))
+
+
+def run_stage(lab):
+    import lab_update
+    o = original(lab)
+    if not o:
         return
+    root, keep, exe, timeout, name, old, before = o.root, o.keep, o.exe, o.timeout, o.name, o.old, o.before
     # Add node installs the controller's own version, which can be behind the newest release it holds.
-    rel = (st or {}).get("version") or rel
-    before = lab_update._snapshot(old)
+    rel = (o.st or {}).get("version") or o.rel
     lab.say("info", f"{name}: {old['id']} on {before['version']}, {len(before['models'])} model file(s); "
                     f"the one-paste install will get {rel}")
     if not lab_update._wait_transfers(lab, lab_update.TRANSFER_WAIT):
