@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -115,7 +116,6 @@ func defaultSettings() Settings {
 func (c *Controller) settingsPath() string { return filepath.Join(c.dataDir, "settings.json") }
 
 func (c *Controller) loadSettings() {
-	defer func() { c.healthLog().setThresholds(healthAmberOf(c.settings), healthRedOf(c.settings)) }()
 	c.settings = defaultSettings()
 	local := false
 	if err := c.loadList("settings", c.settingsPath(), "The defaults are in use: look through Settings, and turn Nightly backup on again if you had it.", func(b []byte) error {
@@ -126,8 +126,7 @@ func (c *Controller) loadSettings() {
 		c.settings = defaultSettings()
 		c.settings.LocalOnly = local // what is left of the file says so: do not go out to the internet behind the owner's back
 	}
-	netguard.SetOn(c.settings.LocalOnly)
-	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
+	c.settingsInEffectLocked()
 	if !c.settings.knowsClaude(c.settings.ClaudeModel) {
 		c.settings.ClaudeModel = defaultClaudeModel
 	}
@@ -162,26 +161,49 @@ func (c *Controller) migrateModelCopies() {
 	c.saveSettingsKeptLocked()
 }
 
+// settingsInEffectLocked tells the parts that keep a setting of their own what c.settings says now. c.mu must be held.
+func (c *Controller) settingsInEffectLocked() {
+	netguard.SetOn(c.settings.LocalOnly)
+	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
+	c.healthLog().setThresholds(healthAmberOf(c.settings), healthRedOf(c.settings))
+}
+
+// putSettingsLocked saves s and puts it in the place of the settings; when it cannot be saved, nothing has changed.
+// c.mu must be held.
+func (c *Controller) putSettingsLocked(s Settings) error {
+	if err := c.writeSettingsLocked(s); err != nil {
+		return err
+	}
+	c.settings = s
+	c.settingsInEffectLocked()
+	return nil
+}
+
+func (c *Controller) writeSettingsLocked(s Settings) error {
+	b, _ := json.MarshalIndent(s, "", "  ")
+	if err := writeFileAtomicBackup(c.settingsPath(), b, 0o600); err != nil {
+		return errors.New(explainErr(err))
+	}
+	c.settingsSaved = b
+	refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
+	return nil
+}
+
 // saveSettingsLocked saves the settings, or puts back the ones that were saved last and returns the error, so that a
 // change that was reported as failed is not in effect until the next restart. c.mu must be held.
 func (c *Controller) saveSettingsLocked() error {
-	b, _ := json.MarshalIndent(c.settings, "", "  ")
-	err := writeFileAtomicBackup(c.settingsPath(), b, 0o600)
+	err := c.writeSettingsLocked(c.settings)
 	if err == nil {
-		c.settingsSaved = b
-		refreshCopy(c.settingsPath()) // a key, token or address that was just cleared must not stay readable in the previous copy
 		return nil
 	}
 	if c.settingsSaved != nil {
 		old := defaultSettings()
 		if json.Unmarshal(c.settingsSaved, &old) == nil {
-			old.TrustedProxies = setTrustedProxies(old.TrustedProxies)
 			c.settings = old
-			netguard.SetOn(old.LocalOnly)
-			c.healthLog().setThresholds(healthAmberOf(old), healthRedOf(old))
+			c.settingsInEffectLocked()
 		}
 	}
-	return errors.New(explainErr(err))
+	return err
 }
 
 // saveSettingsKeptLocked is for changes the controller makes itself, with nobody to tell that they failed: the change
@@ -590,8 +612,14 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	c.mu.Lock()
+	// The change is made to a copy, which takes the place of the settings only once it is saved: until then nothing
+	// here may touch c, and what else has to happen goes into placed or then. A save that fails has changed nothing.
+	set := c.settings
+	set.Notify.Events = maps.Clone(set.Notify.Events) // the only part that is changed in place
+	var placed []func()                               // run once it is saved, before the lock is let go
+	var then []func()                                 // run after that, without the lock
 	if nr := req.Notify; nr != nil {
-		ns := &c.settings.Notify
+		ns := &set.Notify
 		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
@@ -628,244 +656,247 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
-			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
+			placed = append(placed, c.nt.dropActs) // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {
-		c.settings.AnthropicKeyEnc = *akEnc
+		set.AnthropicKeyEnc = *akEnc
 	}
 	if hfEnc != nil {
-		c.settings.HFTokenEnc = *hfEnc
+		set.HFTokenEnc = *hfEnc
 	}
 	if orEnc != nil {
-		c.settings.OpenRouterKeyEnc = *orEnc
+		set.OpenRouterKeyEnc = *orEnc
 	}
 	if brEnc != nil {
-		c.settings.BraveKeyEnc = *brEnc
+		set.BraveKeyEnc = *brEnc
 	}
 	if sxURL != nil {
-		c.settings.SearxngURL = *sxURL
+		set.SearxngURL = *sxURL
 	}
 	if req.AutoResume != nil {
-		c.settings.AutoResumeOff = !*req.AutoResume
+		set.AutoResumeOff = !*req.AutoResume
 	}
 	if req.BestOfN != nil {
-		c.settings.BestOfN = normBestOf(*req.BestOfN)
+		set.BestOfN = normBestOf(*req.BestOfN)
 	}
 	if req.OpenRouterModel != nil {
-		c.settings.OpenRouterModel = strings.TrimSpace(*req.OpenRouterModel)
+		set.OpenRouterModel = strings.TrimSpace(*req.OpenRouterModel)
 	}
 	if req.ClaudeModel != nil {
-		if c.settings.knowsClaude(*req.ClaudeModel) {
-			c.settings.ClaudeModel = *req.ClaudeModel
+		if set.knowsClaude(*req.ClaudeModel) {
+			set.ClaudeModel = *req.ClaudeModel
 		}
 	}
-	var then []func() // what follows from the change, once it is saved and the lock is let go
 	localOnlyChanged := false
-	if req.LocalOnly != nil && *req.LocalOnly != c.settings.LocalOnly {
-		c.settings.LocalOnly = *req.LocalOnly
-		netguard.SetOn(c.settings.LocalOnly)
+	if req.LocalOnly != nil && *req.LocalOnly != set.LocalOnly {
+		set.LocalOnly = *req.LocalOnly
 		localOnlyChanged = true
 	}
-	if req.OwnNet != nil && normOwnNet(*req.OwnNet) != normOwnNet(c.settings.OwnNet) {
-		c.settings.OwnNet = normOwnNet(*req.OwnNet)
+	if req.OwnNet != nil && normOwnNet(*req.OwnNet) != normOwnNet(set.OwnNet) {
+		set.OwnNet = normOwnNet(*req.OwnNet)
 		localOnlyChanged = true // pushed to the nodes the same way
 	}
 	if req.WakeForWork != nil {
-		c.settings.WakeForWork = *req.WakeForWork
+		set.WakeForWork = *req.WakeForWork
 	}
-	localChange := req.LocalNode != nil && *req.LocalNode != c.settings.LocalNode
+	localChange := req.LocalNode != nil && *req.LocalNode != set.LocalNode
 	if localChange {
-		c.settings.LocalNode = *req.LocalNode
+		set.LocalNode = *req.LocalNode
 	}
 	if req.DefaultCapUSD != nil && *req.DefaultCapUSD > 0 && *req.DefaultCapUSD <= 1000 {
-		c.settings.DefaultCapUSD = *req.DefaultCapUSD
+		set.DefaultCapUSD = *req.DefaultCapUSD
 	}
 	if req.Advisor != nil {
-		c.settings.Advisor = normAdvisor(*req.Advisor)
+		set.Advisor = normAdvisor(*req.Advisor)
 	}
 	if req.DefaultPlanner != nil {
-		c.settings.DefaultPlanner = *req.DefaultPlanner
+		set.DefaultPlanner = *req.DefaultPlanner
 	}
 	if req.AutoOrder != nil {
-		c.settings.AutoOrder = normAutoOrder(*req.AutoOrder)
+		set.AutoOrder = normAutoOrder(*req.AutoOrder)
 	}
 	if req.Instructions != nil {
-		c.settings.Instructions = clipInstructions(*req.Instructions)
+		set.Instructions = clipInstructions(*req.Instructions)
 	}
 	if req.MCPAllowPaid != nil {
-		c.settings.MCPAllowPaid = *req.MCPAllowPaid
+		set.MCPAllowPaid = *req.MCPAllowPaid
 	}
 	if req.MCPAllowApprove != nil {
-		c.settings.MCPAllowApprove = *req.MCPAllowApprove
+		set.MCPAllowApprove = *req.MCPAllowApprove
 	}
 	if req.MemoryOn != nil {
-		c.settings.MemoryOff = !*req.MemoryOn
+		set.MemoryOff = !*req.MemoryOn
 	}
 	if req.KeepModelCopies != nil {
-		c.settings.KeepModelCopies = *req.KeepModelCopies
+		set.KeepModelCopies = *req.KeepModelCopies
 	}
 	if req.SetupWizardDone != nil && *req.SetupWizardDone {
-		c.settings.SetupWizard = wizardDone // finished or closed with Finish later; never set back to due
+		set.SetupWizard = wizardDone // finished or closed with Finish later; never set back to due
 	}
 	if req.ModelSource != nil {
-		c.settings.ModelSource, _ = cleanModelSource(*req.ModelSource) // validated above
+		set.ModelSource, _ = cleanModelSource(*req.ModelSource) // validated above
 	}
 	if req.MemorySuggest != nil {
-		c.settings.MemorySuggestOff = !*req.MemorySuggest
+		set.MemorySuggestOff = !*req.MemorySuggest
 	}
 	if req.TrustedProxies != nil {
-		c.settings.TrustedProxies = setTrustedProxies(*req.TrustedProxies)
+		_, kept := parseProxyList(*req.TrustedProxies)
+		set.TrustedProxies = strings.Join(kept, "\n")
 	}
 	if req.InstanceName != nil {
-		c.settings.InstanceName = cleanInstanceName(*req.InstanceName)
+		set.InstanceName = cleanInstanceName(*req.InstanceName)
 	}
 	if req.InstanceAccent != nil {
-		c.settings.InstanceAccent = cleanInstanceAccent(*req.InstanceAccent)
+		set.InstanceAccent = cleanInstanceAccent(*req.InstanceAccent)
 	}
 	if req.CORSOrigins != nil {
-		c.settings.APICORSOrigins = normCORSOrigins(*req.CORSOrigins)
+		set.APICORSOrigins = normCORSOrigins(*req.CORSOrigins)
 	}
 	if req.ChatInstr != nil {
-		c.settings.ChatInstructions = clipChatInstructions(*req.ChatInstr)
+		set.ChatInstructions = clipChatInstructions(*req.ChatInstr)
 	}
 	if req.ChatPersonas != nil {
-		c.settings.ChatPersonas = cleanPersonas(*req.ChatPersonas)
+		set.ChatPersonas = cleanPersonas(*req.ChatPersonas)
 	}
 	if req.WebSearch != nil {
-		c.settings.WebSearch = *req.WebSearch
+		set.WebSearch = *req.WebSearch
 	}
 	if req.ChatSkills != nil {
-		c.settings.ChatSkillsOff = !*req.ChatSkills
+		set.ChatSkillsOff = !*req.ChatSkills
 	}
 	if req.ChatClusterTools != nil {
-		c.settings.ChatClusterToolsOff = !*req.ChatClusterTools
+		set.ChatClusterToolsOff = !*req.ChatClusterTools
 	}
 	if req.ChatWebSearch != nil {
-		c.settings.ChatWebSearch = *req.ChatWebSearch
+		set.ChatWebSearch = *req.ChatWebSearch
 	}
 	if req.ChatSearchWith != nil {
 		if v := strings.TrimSpace(*req.ChatSearchWith); v == "openrouter" || v == "local" {
-			c.settings.ChatSearchWith = v
+			set.ChatSearchWith = v
 		} else {
-			c.settings.ChatSearchWith = "" // Claude
+			set.ChatSearchWith = "" // Claude
 		}
 	}
 	if req.AgentMode != nil {
-		c.settings.AgentOff = !*req.AgentMode
+		set.AgentOff = !*req.AgentMode
 	}
 	if req.WebAllowPrivate != nil {
-		c.settings.WebAllowPrivate = *req.WebAllowPrivate
+		set.WebAllowPrivate = *req.WebAllowPrivate
 	}
 	if req.ConnectorOAuth != nil {
-		c.settings.ConnectorOAuth = *req.ConnectorOAuth
+		set.ConnectorOAuth = *req.ConnectorOAuth
 	}
-	if req.MCPPrograms != nil && *req.MCPPrograms != c.settings.MCPPrograms {
-		c.settings.MCPPrograms = *req.MCPPrograms
+	if req.MCPPrograms != nil && *req.MCPPrograms != set.MCPPrograms {
+		set.MCPPrograms = *req.MCPPrograms
 		localOnlyChanged = true // pushed to the nodes the same way
 		then = append(then, func() { go c.mcpSwitched(*req.MCPPrograms) })
 	}
 	if req.GitHubRepo != nil || req.UpdateHostKind != nil {
 		old := c.updSourceLocked()
-		oldKind := c.settings.UpdateHostKind
-		c.settings.GitHubRepo = srcNew.stored()
+		oldKind := set.UpdateHostKind
+		set.GitHubRepo = srcNew.stored()
 		if req.UpdateHostKind != nil {
-			c.settings.UpdateHostKind = srcNew.Kind
+			set.UpdateHostKind = srcNew.Kind
 		}
-		if srcNew.URL() != old.URL() || c.settings.UpdateHostKind != oldKind { // another repository: its versions and rollback hold are unrelated
-			c.settings.GitHubHoldVersion = ""
-			c.ghState = ghUpdateState{}
+		if srcNew.URL() != old.URL() || set.UpdateHostKind != oldKind { // another repository: its versions and rollback hold are unrelated
+			set.GitHubHoldVersion = ""
+			placed = append(placed, func() { c.ghState = ghUpdateState{} })
 		}
 		// A saved token belongs to the old server; never send it to a different one.
-		if srcNew.origin() != old.origin() && ghTokEnc == nil && c.settings.GitHubTokenEnc != "" {
-			c.settings.GitHubTokenEnc = ""
-			log.Printf("update repository moved to %s: the saved access token was removed", srcNew.origin())
+		if srcNew.origin() != old.origin() && ghTokEnc == nil && set.GitHubTokenEnc != "" {
+			set.GitHubTokenEnc = ""
+			then = append(then, func() {
+				log.Printf("update repository moved to %s: the saved access token was removed", srcNew.origin())
+			})
 		}
 	}
 	if ghTokEnc != nil {
-		c.settings.GitHubTokenEnc = *ghTokEnc
+		set.GitHubTokenEnc = *ghTokEnc
 	}
 	if req.AutoFree != nil {
-		c.settings.AutoFreeOff = !*req.AutoFree
+		set.AutoFreeOff = !*req.AutoFree
 	}
 	if req.GitHubUpdates != nil {
-		c.settings.GitHubUpdatesOff = !*req.GitHubUpdates
+		set.GitHubUpdatesOff = !*req.GitHubUpdates
 	}
 	if req.GitHubAuto != nil {
-		c.settings.GitHubAutoInstall = *req.GitHubAuto
+		set.GitHubAutoInstall = *req.GitHubAuto
 	}
 	if req.GitHubCheckHours != nil {
-		c.settings.GitHubCheckHours = *req.GitHubCheckHours
+		set.GitHubCheckHours = *req.GitHubCheckHours
 	}
 	if req.HealthAmber != nil || req.HealthRed != nil {
-		c.settings.HealthAmber, c.settings.HealthRed = amber, red
-		c.healthLog().setThresholds(amber, red)
+		set.HealthAmber, set.HealthRed = amber, red
 	}
 	if req.LlamaBuild != nil {
-		c.settings.LlamaBuild = strings.TrimSpace(*req.LlamaBuild)
+		set.LlamaBuild = strings.TrimSpace(*req.LlamaBuild)
 	}
 	if req.LlamaRepo != nil {
 		r := strings.TrimSpace(*req.LlamaRepo)
 		if r == llamaDefaultRepo {
 			r = ""
 		}
-		c.settings.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
+		set.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
 	}
 	idleChanged := localOnlyChanged
-	if req.KVCache != nil && normKVMode(*req.KVCache) != normKVMode(c.settings.KVCache) {
-		c.settings.KVCache = normKVMode(*req.KVCache)
+	if req.KVCache != nil && normKVMode(*req.KVCache) != normKVMode(set.KVCache) {
+		set.KVCache = normKVMode(*req.KVCache)
 		// Every chat starts again with a new key, and the nodes delete what they hold:
 		// a cache made under one rule is not kept under another.
 		then = append(then, func() { go c.kvForgetAll() })
 	}
-	if req.KeepCalls != nil && *req.KeepCalls != c.settings.KeepCalls {
-		was := c.settings.KeepCalls
-		c.settings.KeepCalls = *req.KeepCalls
+	if req.KeepCalls != nil && *req.KeepCalls != set.KeepCalls {
+		was := set.KeepCalls
+		set.KeepCalls = *req.KeepCalls
 		if *req.KeepCalls == 0 {
 			then = append(then, c.clearCaptures)
 		}
 		then = append(then, func() { c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, *req.KeepCalls)) })
 	}
 	if req.IdleUnload != nil {
-		c.settings.IdleUnload = strings.TrimSpace(*req.IdleUnload)
+		set.IdleUnload = strings.TrimSpace(*req.IdleUnload)
 		idleChanged = true
 	}
 	if req.Sandbox != nil {
-		c.settings.Sandbox = normSandbox(*req.Sandbox)
+		set.Sandbox = normSandbox(*req.Sandbox)
 		idleChanged = true // pushes node settings
 	}
 	poolingOff := false
 	if req.PoolingEnabled != nil {
 		poolingOff = c.poolingOnLocked() && !*req.PoolingEnabled
-		c.settings.PoolingEnabled = req.PoolingEnabled
-		c.settings.PoolingNotice = false
+		set.PoolingEnabled = req.PoolingEnabled
+		set.PoolingNotice = false
 	}
-	err := c.saveSettingsLocked()
-	c.mu.Unlock()
+	err := c.putSettingsLocked(set)
 	if err == nil {
-		for _, f := range then {
+		for _, f := range placed {
 			f()
 		}
+	}
+	c.mu.Unlock()
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	for _, f := range then {
+		f()
 	}
 	if req.Notify != nil && req.Notify.Heartbeat != nil {
 		c.wakeHeartbeat()
 	}
-	if poolingOff && err == nil {
+	if poolingOff {
 		c.disablePooling()
 	}
-	if localChange && err == nil {
+	if localChange {
 		if *req.LocalNode {
 			c.startLocalNode()
 		} else {
 			c.stopLocalNode()
 		}
 	}
-	if idleChanged && err == nil {
+	if idleChanged {
 		c.pushNodeSettings()
-	}
-	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
 	}
 	writeJSON(w, 200, c.settingsView())
 }
