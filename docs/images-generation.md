@@ -72,7 +72,8 @@ at 16 frames a second) and one or two clips. A clip takes minutes, not seconds, 
 time; the page shows how long it has been working (sd-server reports no step progress for video). Clips play in
 the page, with Download, Keep and the rest as for pictures, and follow the same retention rules. The node asks
 sd-server for WebM and falls back to AVI if that build has no WebM support. A longer clip needs more memory, so
-the fit check on the Models list and the "no node can run it" message take the length into account.
+the fit check on the Models list and the "no node can run it" message take the length into account. That message (for
+pictures too) names every node with its reason: paused, offline, not enough memory, or no picture program for it.
 
 Video is not part of the OpenAI-style API (`/v1/images/generations` refuses video models). It needs nodes on this
 version or newer (`node.video`). **Untested:** all of it on real hardware. Two guesses to check first with

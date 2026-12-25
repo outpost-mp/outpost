@@ -723,9 +723,9 @@ func (c *Controller) houseStylePrompt(owner, project string) string {
 		var own []string
 		n := 0
 		for _, f := range c.mem().forScope(owner, project) {
-			if s, ok := styleNote(f); ok && s != "" && n+len(s) <= maxStyleNotesChars {
+			if s, ok := styleNote(f); ok && s != "" && n+utf8.RuneCountInString(s) <= maxStyleNotesChars {
 				own = append(own, s)
-				n += len(s)
+				n += utf8.RuneCountInString(s)
 			}
 		}
 		if len(own) > 0 {

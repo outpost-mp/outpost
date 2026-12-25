@@ -57,7 +57,7 @@ type skillTools struct {
 	list     []*Skill // the person's enabled skills
 	listed   []*Skill // the ones named in the system message
 	mu       sync.Mutex
-	loaded   []string        // names loaded in this answer
+	loaded   []*Skill        // loaded in this answer
 	unlocked map[string]bool // make_image / make_3d_model after a skill that allows them was loaded
 	pending  []agentTool     // unlocked tools not yet offered
 	held     bool            // chat_slow.go: held back behind more_tools
@@ -203,9 +203,14 @@ func (st *skillTools) takeExpanded() []agentTool {
 	return p
 }
 
+// find returns the skill of that name: the one loaded in this answer, else the first in the list. A shared skill may have
+// the name of one of the person's own, and the one they picked is meant then.
 func (st *skillTools) find(name string) *Skill {
 	name = strings.TrimSpace(strings.ToLower(name))
-	for _, s := range st.list {
+	st.mu.Lock()
+	loaded := slices.Clone(st.loaded)
+	st.mu.Unlock()
+	for _, s := range append(loaded, st.list...) {
 		if s.Name == name {
 			return s
 		}
@@ -287,14 +292,12 @@ func (st *skillTools) runFiles() (in []FileEntry, outside bool) {
 		return nil, false
 	}
 	st.mu.Lock()
-	names := slices.Clone(st.loaded)
+	loaded := slices.Clone(st.loaded)
 	st.mu.Unlock()
 	total := 0
-	for _, name := range names {
-		if s := st.find(name); s != nil {
-			f, o := st.c.skillRunFiles(st.uid, s, &total)
-			in, outside = append(in, f...), outside || o
-		}
+	for _, s := range loaded {
+		f, o := st.c.skillRunFiles(st.uid, s, &total)
+		in, outside = append(in, f...), outside || o
 	}
 	return in, outside
 }
@@ -371,8 +374,8 @@ func (st *skillTools) unlock(s *Skill) {
 			st.pending = append(st.pending, skillToolDefs[t])
 		}
 	}
-	if !slices.Contains(st.loaded, s.Name) {
-		st.loaded = append(st.loaded, s.Name)
+	if !slices.ContainsFunc(st.loaded, func(x *Skill) bool { return x.ID == s.ID }) {
+		st.loaded = append(st.loaded, s)
 	}
 	st.mu.Unlock()
 }
@@ -477,12 +480,13 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 
 func outsideFromCT(ct *clusterTools) bool { return ct.flag.get() }
 
-// readyImageModel is the first picture model a node can draw with now, or "".
-func (c *Controller) readyImageModel() string {
+// readyImageModel is the first picture model a node can draw with now, or "". why then says what keeps the nodes that have
+// one from it ("" when no node has a picture model).
+func (c *Controller) readyImageModel() (model, why string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gens == nil {
-		return ""
+		return "", ""
 	}
 	c.gens.mu.Lock()
 	defer c.gens.mu.Unlock()
@@ -491,13 +495,17 @@ func (c *Controller) readyImageModel() string {
 		if d.Kind != genImage || d.Restricted && c.gens.settings.Accepted[d.ID].IsZero() {
 			continue
 		}
-		for _, n := range c.genNodesFramesLocked(d, d.Size, d.DefaultHeight(), d.Frames) {
+		nodes := c.genNodesFramesLocked(d, d.Size, d.DefaultHeight(), d.Frames)
+		for _, n := range nodes {
 			if n.Online && n.CanRun {
-				return d.ID
+				return d.ID, ""
 			}
 		}
+		if why == "" && slices.ContainsFunc(nodes, func(n GenNode) bool { return n.HasModel }) {
+			why = "No node can run " + d.Label + " right now. " + whyNoNode(nodes)
+		}
 	}
-	return ""
+	return "", why
 }
 
 func (st *skillTools) makeImage(ctx context.Context, ct *clusterTools, a map[string]any) string {
@@ -505,7 +513,10 @@ func (st *skillTools) makeImage(ctx context.Context, ct *clusterTools, a map[str
 	if prompt == "" {
 		return "Error: prompt is required."
 	}
-	model := st.c.readyImageModel()
+	model, why := st.c.readyImageModel()
+	if why != "" {
+		return why
+	}
 	if model == "" {
 		return "No node can draw pictures yet. Tell the person an admin can download an image model on the Images page."
 	}
@@ -559,7 +570,11 @@ func (ct *clusterTools) askNoAlways(ctx context.Context, kind, title, what, quot
 		markActed(ctx)
 		return true
 	}
-	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(title, "?")) + " (not saved)")
+	skipped := "Skipped: " + strings.ToLower(strings.TrimSuffix(title, "?"))
+	if kind == toolSaveSkill { // an SSH command or an API request saves nothing anyway
+		skipped += " (not saved)"
+	}
+	ct.note(skipped)
 	return false
 }
 

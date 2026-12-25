@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Kinds of generation.
@@ -312,7 +313,7 @@ func (s *GenSpec) validate() error {
 	if strings.TrimSpace(s.Prompt) == "" {
 		return fmt.Errorf("the prompt is empty")
 	}
-	if len(s.Prompt) > 4000 || len(s.Negative) > 4000 {
+	if utf8.RuneCountInString(s.Prompt) > 4000 || utf8.RuneCountInString(s.Negative) > 4000 {
 		return fmt.Errorf("the prompt is too long")
 	}
 	maxSide := maxGenSide

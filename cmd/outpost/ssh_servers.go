@@ -669,11 +669,22 @@ func (c *Controller) handleAddSSH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.audit(r, "ssh.add", s.Name+" "+s.login())
-	c.sshScanInto(r.Context(), s.ID) // read the host key for the admin to compare; it is not trusted yet
-	writeJSON(w, 200, sshViewOf(c.sshByID(s.ID)))
+	c.sshScanInto(context.WithoutCancel(r.Context()), s.ID) // read the host key for the admin to compare; it is not trusted yet
+	c.writeSSH(w, s.ID)
 }
 
-// sshScanInto reads the server's host key and records it as waiting to be trusted (or the error).
+// writeSSH answers with a server as it is now; it may have been removed while its key was read.
+func (c *Controller) writeSSH(w http.ResponseWriter, id string) {
+	s := c.sshByID(id)
+	if s == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
+		return
+	}
+	writeJSON(w, 200, sshViewOf(s))
+}
+
+// sshScanInto reads the server's host key and records it as waiting to be trusted (or the error). ctx must not end with the
+// page that asked: what came of that would be saved as the server's error. Each step has its own time limit.
 func (c *Controller) sshScanInto(ctx context.Context, id string) {
 	s := c.sshByID(id)
 	if s == nil {
@@ -736,7 +747,7 @@ func (c *Controller) handleEditSSH(w http.ResponseWriter, r *http.Request) {
 			x.NoChat = !*req.Chat
 		}
 		if enc != "" {
-			x.PasswordEnc = enc
+			x.PasswordEnc, x.Tested, x.Error = enc, time.Time{}, "" // what a test said was about the old one
 		}
 	})
 	switch {
@@ -758,8 +769,8 @@ func (c *Controller) handleScanSSH(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
-	c.sshScanInto(r.Context(), id)
-	writeJSON(w, 200, sshViewOf(c.sshByID(id)))
+	c.sshScanInto(context.WithoutCancel(r.Context()), id)
+	c.writeSSH(w, id)
 }
 
 // handleTrustSSH pins the key that is waiting, but only if it is the one whose fingerprint the admin was shown.
@@ -798,7 +809,7 @@ func (c *Controller) handleTestSSH(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
-	client, err := c.sshConnect(r.Context(), s)
+	client, err := c.sshConnect(context.WithoutCancel(r.Context()), s) // as in sshScanInto
 	if err == nil {
 		client.Close()
 	}

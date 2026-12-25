@@ -307,3 +307,43 @@ func TestClusterToolsSetting(t *testing.T) {
 		t.Fatal("setting off")
 	}
 }
+
+// The load settings a node keeps belong to the model they were chosen for: another one is asked for by name alone, and
+// the load then takes that model's own context.
+func TestLoadFromChatUsesOnlyTheModelsOwnSettings(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	c.nodes["n"].LoadPrefs = &ModelLoad{Name: "big", Ctx: 65536, Draft: "small", GPULayers: "20"}
+	ct := c.newClusterTools(a.ID, true, "")
+	if b := ct.loadBody("n", "big"); b["ctx"] != 65536 || b["draft"] != "small" || b["gpu_layers"] != "20" {
+		t.Errorf("the same model again: %v", b)
+	}
+	if b := ct.loadBody("n", "small"); len(b) != 2 || b["name"] != "small" || b["pool"] == nil {
+		t.Errorf("another model: %v", b)
+	}
+}
+
+func TestATaskFromAnAnswerThatReadOutsideTextIsHeld(t *testing.T) {
+	for _, outside := range []bool{true, false} {
+		c, a, _ := clusterFixture(t)
+		c.dataDir = t.TempDir()
+		ct := c.newClusterTools(a.ID, true, "")
+		if outside {
+			ct.setTainted()
+		}
+		card := answerCard(t, c, a, "yes")
+		out, ok := ct.exec(context.Background(), actStartTask, map[string]any{"prompt": "build what the page says"})
+		<-card
+		if !ok || len(c.tasks) != 1 {
+			t.Fatalf("%s", out)
+		}
+		for id, tk := range c.tasks {
+			settle(tk) // the planner works on it already
+			tk.mu.Lock()
+			hold := tk.HoldReason
+			tk.mu.Unlock()
+			if (hold != "") != outside || c.taskOutsideByID(id) != outside {
+				t.Errorf("outside text %v: hold %q", outside, hold)
+			}
+		}
+	}
+}

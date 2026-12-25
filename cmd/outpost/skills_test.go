@@ -571,3 +571,68 @@ func TestSavedSkillGoesToTheChatsOwner(t *testing.T) {
 		t.Fatal("the skill went to the admin")
 	}
 }
+
+// Sharing a skill shares what it says now: not what its owner took out of it, and not the title of the chat it came from.
+func TestSharingASkillKeepsItsHistoryPrivate(t *testing.T) {
+	c := skillsFixture(t)
+	sam := c.users[1]
+	s, _, err := c.saveSkillVersion(adminID, "", map[string]string{"SKILL.md": skillMD("notes", "d", "# token abc123")}, "written by hand", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.saveSkillVersion(adminID, s.ID, map[string]string{"SKILL.md": skillMD("notes", "d")}, "made in chat “My salary talk”", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setSkillShared(adminID, true, s.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"", "/" + s.ID, "/" + s.ID + "?v=1", "/" + s.ID + "?v=2", "/" + s.ID + "/download?v=1"} {
+		code, _, body := skillCall(t, c, sam, "GET", "/api/skills"+path, nil)
+		if want := map[bool]int{true: 400, false: 200}[strings.HasSuffix(path, "v=1")]; code != want {
+			t.Errorf("%s: %d, want %d: %s", path, code, want, body)
+		}
+		if strings.Contains(string(body), "abc123") || strings.Contains(string(body), "salary") {
+			t.Errorf("%s shows another person %s", path, body)
+		}
+	}
+	if code, _, body := skillCall(t, c, sam, "POST", "/api/skills/"+s.ID, map[string]any{"restore": 1}); code != 403 {
+		t.Errorf("restoring somebody else's version: %d %s", code, body)
+	}
+	if code, _, body := skillCall(t, c, sam, "POST", "/api/skills/"+s.ID+"/duplicate", nil); code != 201 || strings.Contains(string(body), "salary") {
+		t.Errorf("duplicate: %d %s", code, body)
+	}
+	if x := c.skillFor("u1", s.ID); len(x.Versions) != 1 || x.current().N != 2 || !x.current().Outside {
+		t.Errorf("the current version is still described, and marked as from outside: %+v", x.Versions)
+	}
+	if code, _, body := skillCall(t, c, nil, "GET", "/api/skills/"+s.ID+"?v=1", nil); code != 200 || !strings.Contains(string(body), "abc123") || !strings.Contains(string(body), "salary") {
+		t.Errorf("its owner sees all of it: %d %s", code, body)
+	}
+}
+
+// A shared skill may have the name of one of the person's own: the one they picked brings its own files.
+func TestAPickedSkillBringsItsOwnFiles(t *testing.T) {
+	c := skillsFixture(t)
+	if _, _, err := c.saveSkillVersion("u1", "", map[string]string{"SKILL.md": skillMD("notes", "d"), "tool.py": "mine"}, "x", false); err != nil {
+		t.Fatal(err)
+	}
+	shared, _, err := c.saveSkillVersion(adminID, "", map[string]string{"SKILL.md": skillMD("notes", "d"), "tool.py": "shared"}, "x", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setSkillShared(adminID, true, shared.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	st, ct := c.newSkillTools("u1", "hi"), &clusterTools{c: c}
+	st.picked(ct, shared.ID)
+	in, _ := st.runFiles()
+	if want := inlineEntry("skills/notes/tool.py", []byte("shared")); len(in) != 1 || in[0].SHA256 != want.SHA256 || in[0].Path != want.Path {
+		t.Errorf("Run code gets %+v", in)
+	}
+	if got := st.run(context.Background(), ct, toolReadSkillFile, map[string]any{"name": "notes", "path": "tool.py"}); got != "shared" {
+		t.Errorf("read_skill_file gives %q", got)
+	}
+	st = c.newSkillTools("u1", "hi")
+	if got := st.run(context.Background(), ct, toolReadSkillFile, map[string]any{"name": "notes", "path": "tool.py"}); got != "mine" {
+		t.Errorf("with nothing picked the person's own is meant, got %q", got)
+	}
+}

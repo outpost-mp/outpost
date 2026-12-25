@@ -252,6 +252,7 @@ func changedTests(changed []string) []string {
 // on and the model supports it, else with a single request that answers in file blocks. It returns
 // the files it changed. shownCmd is the command text for the prompts.
 func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) ([]string, error) {
+	var changed []string
 	if c.agentEnabled() {
 		ch, err := c.agentFix(ctx, t, plan, shownCmd, output, history, round)
 		switch {
@@ -263,11 +264,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "The planner cannot use tools here; fixing with a single request instead.")
 		case errors.Is(err, errAgentToolParse):
 			t.logf("warn", "The model's tool calls kept getting cut off; fixing with a single request instead.")
+			changed = ch // what it wrote before that is part of this round
 		default:
 			return nil, err
 		}
 	}
-	var changed []string
 	budget := c.plannerBudget(t)
 	// A local planner has a small window: keep the test output to a third
 	// of it so the code under test still fits.
@@ -297,7 +298,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue
 		}
-		changed = append(changed, p)
+		if !slices.Contains(changed, p) {
+			changed = append(changed, p)
+		}
 	}
 	t.touch(changed...)
 	return changed, nil

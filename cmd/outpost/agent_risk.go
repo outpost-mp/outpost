@@ -97,15 +97,22 @@ func commandLine(command string, max int) string {
 
 // mayRun applies the project's Agent commands policy: it asks in the task thread
 // when the policy says so and reports whether the command may run. A scheduled
-// run nobody watches gets the unattended answer, which counts as no.
-func (a *agentRun) mayRun(ctx context.Context, command string, risks []string) bool {
+// run nobody watches gets the unattended answer, which counts as no. said is what
+// the person typed instead of picking an option: it skips the command too.
+func (a *agentRun) mayRun(ctx context.Context, command string, risks []string) (ok bool, said string) {
 	if !needsApproval(a.c.agentCommandPolicy(a.t), risks) {
-		return true
+		return true, ""
 	}
 	q := "Run this command on a build node?\n\n" + commandToApprove(command)
 	if len(risks) > 0 {
 		q = "Risky command (" + strings.Join(risks, "; ") + "). Run it on a build node?\n\n" + commandToApprove(command)
 	}
 	ans, err := a.ask(ctx, q, []string{runOptionYes, runOptionNo})
-	return err == nil && ans == runOptionYes
+	if err != nil || ans == runOptionNo || ans == unattendedAnswer {
+		return false, ""
+	}
+	if ans == runOptionYes {
+		return true, ""
+	}
+	return false, clipText(strings.TrimSpace(ans), a.resCap)
 }

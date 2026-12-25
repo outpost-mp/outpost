@@ -565,6 +565,9 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.Why = "update this node's Outpost to make video"
 		case gn.Paused:
 			gn.Why = "paused"
+			if hb.resting() {
+				gn.Why = map[bool]string{true: "paused while on battery", false: "paused while very hot"}[hb.PausedBy == restBattery]
+			}
 		default:
 			gn.CanRun = true
 			if gn.Busy {
@@ -1060,7 +1063,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 		}
 	}
 	if !any {
-		return nil, fmt.Errorf("no online node can run %s at %dx%d; check Nodes (%s)", def.Label, req.Width, req.Height, whyNoNode(nodes))
+		return nil, fmt.Errorf("no node can run %s at %dx%d right now. %s", def.Label, req.Width, req.Height, whyNoNode(nodes))
 	}
 	base := rand.Int63n(1 << 40)
 	if req.Seed != nil && *req.Seed >= 0 {

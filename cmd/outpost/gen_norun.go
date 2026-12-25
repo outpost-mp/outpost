@@ -7,6 +7,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -212,18 +213,60 @@ func (c *Controller) retrySD(rec *GenRec) {
 	}
 }
 
-// whyNoNode says in a few words why none of nodes can make a picture. A node that only has to be resumed or to come
-// back goes before one that cannot run the program at all.
+// whyNoNode says for every node why it cannot make a picture, by reason: "Paused: a, b. Offline: c." The ones that only
+// have to be resumed or to come back go first.
 func whyNoNode(nodes []GenNode) string {
-	why := "needs an up-to-date node with enough memory"
-	for _, n := range nodes {
-		switch {
-		case n.Fit == fitNo:
-		case n.noRun && n.Online:
-			why = n.Name + ": " + n.Why
-		case !n.noRun && (n.Paused || !n.Online):
-			return n.Name + ": " + n.Why
-		}
+	if len(nodes) == 0 {
+		return "There are no nodes yet."
 	}
-	return why
+	names := map[string][]string{}
+	var order []string
+	for _, n := range nodes {
+		why := n.Why
+		switch {
+		case n.Fit == fitNo && why == "offline": // coming back would not help
+			why = "Not enough memory for it"
+		case strings.HasPrefix(why, "the model does not fit"):
+			why = "Not enough memory for it"
+		case strings.HasPrefix(why, "stable-diffusion.cpp crashed"):
+			why = "The picture program crashed there with this model"
+		case strings.HasPrefix(why, "stable-diffusion.cpp does not run"):
+			why = "The picture program does not run there"
+		case strings.HasPrefix(why, "stable-diffusion.cpp has no") || why == "unsupported OS":
+			why = "There is no picture program for this kind of machine"
+		case strings.HasPrefix(why, "update this node"):
+			why = "Outpost has to be updated there first"
+		case why == "":
+			why = "Not available"
+		default:
+			why = strings.ToUpper(why[:1]) + why[1:]
+		}
+		if names[why] == nil {
+			order = append(order, why)
+		}
+		names[why] = append(names[why], n.Name)
+	}
+	rank := func(why string) int {
+		switch {
+		case strings.HasPrefix(why, "Paused"):
+			return 0
+		case why == "Offline":
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(order, func(a, b string) int { return rank(a) - rank(b) })
+	var out []string
+	for _, why := range order {
+		l := names[why]
+		s := strings.Join(l[:min(len(l), maxWhyNames)], ", ")
+		if more := len(l) - maxWhyNames; more > 0 {
+			s += fmt.Sprintf(" and %d more", more)
+		}
+		out = append(out, why+": "+s+".")
+	}
+	return strings.Join(out, " ")
 }
+
+// maxWhyNames is how many nodes whyNoNode names for one reason.
+const maxWhyNames = 6

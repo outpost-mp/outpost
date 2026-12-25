@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -359,5 +360,22 @@ func TestBgSkipsTinyModels(t *testing.T) {
 	r.model = "qwen2.5-3b-instruct"
 	if c.bgForMessage(r, 32768*3) == "" {
 		t.Fatal("a 3B model should still get its one note")
+	}
+}
+
+func TestStyleNotesAreCountedInCharacters(t *testing.T) {
+	c := chatController(t)
+	c.settings.MemoryOff = false
+	m := c.mem()
+	m.mu.Lock()
+	for i := range 3 {
+		m.list = append(m.list, Memory{ID: newID("mem"), Text: cleanMemory(fmt.Sprintf("Style: %d", i) + strings.Repeat("中", 280))})
+	}
+	m.mu.Unlock()
+	p := c.houseStylePrompt("", "")
+	for i := range 3 {
+		if !strings.Contains(p, fmt.Sprintf("%d中", i)) {
+			t.Errorf("note %d of 280 characters is left out", i)
+		}
 	}
 }

@@ -376,3 +376,79 @@ func TestCadLookupParts(t *testing.T) {
 		t.Error("the text without measurements")
 	}
 }
+
+func newCadID(t *testing.T, ct *cadTest, body string) string {
+	t.Helper()
+	return ct.call(t, ct.c.handleNewCad, "POST", "/api/cad", "", body)["model"].(map[string]any)["id"].(string)
+}
+
+func TestCadAskAfterARunWithoutAFile(t *testing.T) {
+	ct := newCadTest(t) // the first model call fails
+	id := newCadID(t, ct, `{"prompt":"a 10 mm block","rounds":2}`)
+	if rec := ct.wait(t, id); rec.Status != "failed" {
+		t.Fatalf("%+v", rec)
+	}
+	ct.mu.Lock()
+	ct.seen, ct.replies = nil, []string{"```openscad\ncube([10, 5, 2]);\n```", "OK"}
+	ct.mu.Unlock()
+	ct.call(t, ct.c.handleCadAsk, "POST", "/x", id, `{"text":"only a plain plate, no screw holes"}`)
+	if rec := ct.wait(t, id); rec.Status != "done" {
+		t.Fatalf("%+v", rec)
+	}
+	if got := ct.seen[0][1].Content; !strings.Contains(got, "a 10 mm block") || !strings.Contains(got, "no screw holes") {
+		t.Errorf("the model was asked only: %q", got)
+	}
+}
+
+func TestCadKeepsAGoodModelWhenItsCorrectionIsLost(t *testing.T) {
+	for name, second := range map[string]struct {
+		stl []byte
+		err error
+	}{"the renderer is away": {nil, errors.New("render on n: it ran past its time limit")}, "nothing solid in it": {[]byte("solid x\nendsolid x\n"), nil}} {
+		ct := newCadTest(t, "```openscad\ncube([10, 5, 2]);\n```", "```openscad\ncube([11, 5, 2]);\n```")
+		in, n := ct.c.cad.renderStub, 0
+		ct.c.cad.renderStub = func(ctx context.Context, code string, defs map[string]string) ([]byte, string, error) {
+			if n++; n == 2 {
+				return second.stl, "", second.err
+			}
+			return in(ctx, code, defs)
+		}
+		id := newCadID(t, ct, `{"prompt":"a block","rounds":4}`)
+		if rec := ct.wait(t, id); rec.Status != "done" || rec.Version != 1 || !strings.Contains(ct.c.cadCode(id), "[10, 5, 2]") {
+			t.Errorf("%s: status %s, version %d, error %q", name, rec.Status, rec.Version, rec.Error)
+		}
+	}
+}
+
+func TestCadAnOKWithWordsIsNoFile(t *testing.T) {
+	ct := newCadTest(t, "```openscad\ncube([10, 5, 2]);\n```", "OK. The part is 70 x 50 mm (as asked); nothing to change.")
+	id := newCadID(t, ct, `{"prompt":"a block","rounds":4}`)
+	if rec := ct.wait(t, id); rec.Status != "done" || rec.Version != 1 || len(ct.renders) != 1 {
+		t.Errorf("status %s, version %d, %d renders", rec.Status, rec.Version, len(ct.renders))
+	}
+	for in, want := range map[string]bool{
+		"The part is 70 x 50 mm (as asked); nothing to change.":          false,
+		"w = 30;\nmodule m() {\n  cube(w);\n}\nm();\n// the end of it\n": true,
+		"w = 30;\ndifference() {\n  cube(w);\n}\n/* a last\n   word */":  true,
+	} {
+		if code, ok := cadExtract(in); ok != want {
+			t.Errorf("cadExtract(%q) = %q, %v", in, code, ok)
+		}
+	}
+}
+
+func TestCadCountsCharacters(t *testing.T) {
+	ct := newCadTest(t, "```openscad\ncube([10, 5, 2]);\n```", "OK", "```openscad\ncube([12, 5, 2]);\n```", "OK")
+	long := strings.Repeat("ж", cadMaxPrompt)
+	id := newCadID(t, ct, `{"prompt":"`+long+`"}`)
+	ct.wait(t, id)
+	ct.call(t, ct.c.handleCadAsk, "POST", "/x", id, `{"text":"`+long+`"}`)
+	ct.wait(t, id)
+	r := httptest.NewRequest("POST", "/x", strings.NewReader(`{"text":"`+long+`ж"}`))
+	r.SetPathValue("id", id)
+	w := httptest.NewRecorder()
+	ct.c.handleCadAsk(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "too long") {
+		t.Errorf("one more: %d %s", w.Code, w.Body.String())
+	}
+}
