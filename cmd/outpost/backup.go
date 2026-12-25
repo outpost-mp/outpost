@@ -174,7 +174,7 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	enc := ""
+	enc, anew := "", false
 	if req.Passphrase != "" {
 		if len(req.Passphrase) < 8 {
 			writeJSON(w, 400, map[string]string{"error": "the passphrase needs 8 or more characters"})
@@ -185,6 +185,11 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
+		c.mu.Lock()
+		was := c.settings.BackupPassEnc
+		c.mu.Unlock()
+		old, err := c.decrypt(was)
+		anew = was != "" && (err != nil || old != req.Passphrase)
 	}
 	c.mu.Lock()
 	if enc != "" {
@@ -197,13 +202,16 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 	}
 	c.settings.BackupEnabled, c.settings.BackupDir = req.Enabled, req.Dir
 	err := c.saveSettingsLocked()
+	if err == nil && anew {
+		c.backupAnew = true // the copies there are open only with the passphrase before
+	}
 	c.mu.Unlock()
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	if req.Enabled {
-		go c.scheduledBackup() // the first copy now (if none is recent), not up to an hour later
+		go c.scheduledBackup() // the first copy now (if none is recent, or the passphrase is another one), not up to an hour later
 	}
 	writeJSON(w, 200, c.settingsView())
 }
@@ -265,7 +273,7 @@ func dropOldParts(dir string, fresh *os.File) {
 // newest copy is over a day old; it keeps the last backupKeep copies.
 func (c *Controller) runScheduledBackup() error {
 	c.mu.Lock()
-	on, dir, enc := c.settings.BackupEnabled, c.settings.BackupDir, c.settings.BackupPassEnc
+	on, dir, enc, anew := c.settings.BackupEnabled, c.settings.BackupDir, c.settings.BackupPassEnc, c.backupAnew
 	c.mu.Unlock()
 	if !on || dir == "" {
 		return nil
@@ -275,7 +283,7 @@ func (c *Controller) runScheduledBackup() error {
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*.opb"))
 	sort.Strings(files)
-	if len(files) > 0 {
+	if len(files) > 0 && !anew {
 		if newest := newestBackup(files, time.Now()); newest != "" {
 			c.mu.Lock()
 			known := c.lastBackup != nil && c.lastBackup.Verified
@@ -331,6 +339,11 @@ func (c *Controller) runScheduledBackup() error {
 		files = files[1:]
 	}
 	log.Printf("backup: wrote %s", path)
+	c.mu.Lock()
+	if c.settings.BackupPassEnc == enc { // else it was changed again meanwhile
+		c.backupAnew = false
+	}
+	c.mu.Unlock()
 	c.checkBackup(path, pass)
 	if part != nil {
 		c.mu.Lock()

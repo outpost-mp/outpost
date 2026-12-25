@@ -258,6 +258,7 @@ type Controller struct {
 	asks          askWaiters           // node.ask requests waiting for their answer (node_ask.go)
 	check         clusterCheck         // the last Check cluster run (clustercheck.go)
 	lastBackup    *backupCheck         // the newest scheduled backup, read back after writing
+	backupAnew    bool                 // the passphrase was changed: the next scheduled backup is made whatever the age of the newest
 	storage       storageState         // disk use and clean-up (storage.go)
 	stash         stashStore           // the Stash: resources chats and tasks can search (stash.go)
 	rollout       *rolloutState        // the last one-node-first update (rollout.go)

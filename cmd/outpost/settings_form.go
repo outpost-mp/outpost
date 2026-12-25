@@ -245,8 +245,11 @@ func (s *settingsChange) planningLocked() error {
 	if req.ClaudeModel != nil && set.knowsClaude(*req.ClaudeModel) {
 		set.ClaudeModel = *req.ClaudeModel
 	}
-	if req.DefaultCapUSD != nil && *req.DefaultCapUSD > 0 && *req.DefaultCapUSD <= 1000 {
-		set.DefaultCapUSD = *req.DefaultCapUSD
+	if v := req.DefaultCapUSD; v != nil && *v != set.DefaultCapUSD {
+		if *v <= 0 || *v > 1000 {
+			return errors.New("the default spending cap per task must be more than 0 and at most 1000 dollars")
+		}
+		set.DefaultCapUSD = *v
 	}
 	if req.Advisor != nil {
 		set.Advisor = normAdvisor(*req.Advisor)

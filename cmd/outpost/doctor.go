@@ -137,10 +137,15 @@ func doctorController(ctx context.Context, o doctorOpts) []doctorResult {
 	conn.Close()
 	res := []doctorResult{{"controller reachable", "ok", host + " accepts connections", ""}}
 	var seen string
+	var chain [][]byte
 	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
 		if len(cs.PeerCertificates) > 0 {
 			sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
 			seen = hex.EncodeToString(sum[:])
+			chain = nil
+			for _, pc := range cs.PeerCertificates {
+				chain = append(chain, pc.Raw)
+			}
 		}
 		return nil
 	}}, DisableKeepAlives: true}
@@ -151,11 +156,14 @@ func doctorController(ctx context.Context, o doctorOpts) []doctorResult {
 		return append(res, doctorResult{"controller TLS", "bad", "connected, but the HTTPS request failed: " + err.Error(), "make sure the address starts with https:// and the port is the controller's"})
 	}
 	resp.Body.Close()
+	want := strings.ToLower(strings.ReplaceAll(o.Fingerprint, ":", ""))
 	switch {
 	case o.Fingerprint == "":
 		res = append(res, doctorResult{"certificate", "ok", "fingerprint " + seen + " (nothing to compare it with)", ""})
-	case strings.EqualFold(strings.ReplaceAll(o.Fingerprint, ":", ""), seen):
+	case want == seen:
 		res = append(res, doctorResult{"certificate", "ok", "matches the expected fingerprint", ""})
+	case handoffLeadsTo(want, chain): // as a node decides (pinnedTLS)
+		res = append(res, doctorResult{"certificate", "ok", "it was replaced, and the certificate expected here vouches for the new one: a node here is let in and saves the new fingerprint by itself", ""})
 	default:
 		res = append(res, doctorResult{"certificate", "bad", "the controller's certificate is " + seen + ", not the expected " + o.Fingerprint, "if you replaced the controller's certificate, run: outpost repin --fingerprint " + seen})
 	}

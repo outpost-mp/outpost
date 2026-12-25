@@ -213,14 +213,43 @@ func (e *DamagedBackup) Error() string {
 func (e *DamagedBackup) Is(target error) bool { return target == ErrBadBackup }
 
 // IncompleteBackup is returned with a backup that was written to its end without some files, because they could not be read.
-type IncompleteBackup struct{ Files []string }
+// or are behind a link that leads out of the data folder.
+type IncompleteBackup struct{ Files, Links []string }
 
 func (e *IncompleteBackup) Error() string {
-	show := strings.Join(e.Files[:min(len(e.Files), 5)], ", ")
-	if n := len(e.Files) - 5; n > 0 {
-		show += fmt.Sprintf(" and %d more", n)
+	some := func(names []string) string {
+		show := strings.Join(names[:min(len(names), 5)], ", ")
+		if n := len(names) - 5; n > 0 {
+			show += fmt.Sprintf(" and %d more", n)
+		}
+		return show
 	}
-	return "it was made without what could not be read: " + show + ". Check the disk and the permissions in the controller's data folder"
+	var out []string
+	if len(e.Files) > 0 {
+		out = append(out, "it was made without what could not be read: "+some(e.Files)+". Check the disk and the permissions in the controller's data folder")
+	}
+	if len(e.Links) > 0 {
+		out = append(out, "it was made without what is behind these links in the controller's data folder: "+some(e.Links)+". A backup does not follow links: move what they point to back into the data folder, or back it up yourself")
+	}
+	return strings.Join(out, ". Also, ")
+}
+
+// linkedAway reports a link (on Windows also a junction or a mounted drive) that leads out of dir. What a link inside
+// dir points to is in the backup under its own name.
+func linkedAway(dir, p string, d fs.DirEntry) bool {
+	if d.Type()&fs.ModeSymlink == 0 {
+		return d.Type()&fs.ModeIrregular != 0
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return true
+	}
+	to, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return true // its disk may be missing right now
+	}
+	rel, err := filepath.Rel(root, to)
+	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (c *chunkReader) Read(p []byte) (int, error) {
@@ -367,7 +396,7 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	}
 	gz := gzip.NewWriter(ew)
 	tw := tar.NewWriter(gz)
-	var unread []string
+	var unread, links []string
 	add := func(rel string) error {
 		return filepath.WalkDir(filepath.Join(dir, rel), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -375,6 +404,11 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 					r, _ := filepath.Rel(dir, p)
 					unread = append(unread, filepath.ToSlash(r))
 				}
+				return nil
+			}
+			if linkedAway(dir, p, d) {
+				r, _ := filepath.Rel(dir, p)
+				links = append(links, filepath.ToSlash(r))
 				return nil
 			}
 			if !d.Type().IsRegular() || isBackupFile(d.Name()) || spareCopy(rel, p) {
@@ -419,8 +453,8 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	if err := ew.Close(); err != nil {
 		return err
 	}
-	if len(unread) > 0 {
-		return &IncompleteBackup{Files: unread}
+	if len(unread)+len(links) > 0 {
+		return &IncompleteBackup{Files: unread, Links: links}
 	}
 	return nil
 }

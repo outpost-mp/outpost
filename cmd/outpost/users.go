@@ -446,6 +446,11 @@ func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("user")})
 		return
 	}
+	if u.Disabled { // the link would not open, and would come alive when the account is enabled
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this account is disabled: enable it first, then make a link"})
+		return
+	}
 	u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
 	c.saveUsersLocked()
 	name := u.Name

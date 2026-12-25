@@ -531,3 +531,69 @@ func TestConnectorTextCallInMarkedAnswerAsks(t *testing.T) {
 		t.Fatalf("unmarked answer asked: %q", out)
 	}
 }
+
+func stubConnector(t *testing.T) (*Controller, *stubMCP, string) {
+	t.Helper()
+	s := newStubMCP(t)
+	c := authTestController(t)
+	w := httptest.NewRecorder()
+	c.handleAddConnector(w, httptest.NewRequest("POST", "/api/connectors", strings.NewReader(`{"name":"S","url":"`+s.srv.URL+`","header_name":"Authorization","header_value":"Bearer secret"}`)))
+	if w.Code != 200 {
+		t.Fatalf("add: %d %s", w.Code, w.Body)
+	}
+	return c, s, c.conn.items[0].ID
+}
+
+func TestRefreshGoesOnWhenThePageIsClosed(t *testing.T) {
+	c, _, id := stubConnector(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := httptest.NewRequest("POST", "/api/connectors/"+id+"/refresh", nil).WithContext(ctx)
+	r.SetPathValue("id", id)
+	c.handleRefreshConnector(httptest.NewRecorder(), r)
+	if x := c.connByID(id); x.Error != "" || len(x.Tools) != 2 {
+		t.Errorf("a working connector is marked as failing: %q, %d tools", x.Error, len(x.Tools))
+	}
+}
+
+func TestAnOlderRefreshDoesNotReplaceANewerOne(t *testing.T) {
+	c, _, id := stubConnector(t)
+	older, newer := c.connLook(id), c.connLook(id)
+	c.applyRefresh(newer, []mcpToolInfo{{Name: "now"}}, "")
+	c.applyRefresh(older, nil, "no answer")
+	if x := c.connByID(id); x.Error != "" || len(x.Tools) != 1 {
+		t.Errorf("after the older refresh ended: %q, %d tools", x.Error, len(x.Tools))
+	}
+	moved := c.connLook(id)
+	c.conn.mu.Lock()
+	c.conn.items[0].URL = "https://mcp.example.com"
+	c.conn.mu.Unlock()
+	c.applyRefresh(moved, []mcpToolInfo{{Name: "of the address before"}}, "")
+	if x := c.connByID(id); x.Tools[0].Name != "now" {
+		t.Errorf("the tools of the previous address are shown: %v", x.Tools)
+	}
+	c.applyRefresh(c.connLook(id), nil, "down")
+	if x := c.connByID(id); x.Error != "down" {
+		t.Errorf("a later refresh is not shown: %q", x.Error)
+	}
+}
+
+func TestRefreshLeavesHandedOutPoliciesAlone(t *testing.T) {
+	c := authTestController(t)
+	c.conn.loaded = true
+	c.conn.items = []*Connector{{ID: "x", Name: "X", Policies: map[string]string{"a": connAlways}, Tools: []mcpToolInfo{{Name: "a"}}}}
+	cp := c.connByID("x") // read without a lock by a chat answer
+	c.applyRefresh(cp, []mcpToolInfo{{Name: "a", Description: "new"}}, "")
+	if cp.policy("a") != connAlways || c.connByID("x").policy("a") != connAsk {
+		t.Error("the refresh wrote to the policies that were handed out, or did not drop the standing yes")
+	}
+}
+
+func TestAConnectorIsAddedOnce(t *testing.T) {
+	c, s, _ := stubConnector(t)
+	w := httptest.NewRecorder()
+	c.handleAddConnector(w, httptest.NewRequest("POST", "/api/connectors", strings.NewReader(`{"name":" s ","url":"`+s.srv.URL+`"}`)))
+	if w.Code != 409 || len(c.conn.items) != 1 {
+		t.Errorf("the same name again: %d %s, %d connectors", w.Code, w.Body, len(c.conn.items))
+	}
+}

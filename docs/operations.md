@@ -316,7 +316,12 @@ sign-ins were stored hashed signs browsers out; see *Sign-in security*.) It then
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
 "read back and verified (N files)" or why it failed. A failed or unreadable copy also sends a *Backup failed*
 notification (once per distinct failure). A file that cannot be read does not stop the backup: the card and the
-notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away.
+notification name what is missing from it, and up to 14 copies are kept while that lasts. Saving the schedule makes the first copy straight away, and saving another passphrase makes a new copy with it;
+the older copies still open only with the passphrase they were made with.
+
+**Links in the data folder are not followed.** If you moved a folder such as `chats` or `projects` to another disk and left a symbolic link
+in its place, Outpost works with it, but what is behind the link is not in any backup. The Backup card (after a download, the
+notice at the top of the page) names such links. Move the folder back, or back up the other disk yourself.
 
 ## What deleting removes
 

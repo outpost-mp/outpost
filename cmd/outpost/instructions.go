@@ -6,16 +6,12 @@ import (
 	"strings"
 )
 
-// maxInstructions caps the standing rules so they cannot crowd a small
+// maxInstructions (in characters) caps the standing rules so they cannot crowd a small
 // local model's context window.
 const maxInstructions = 8000
 
 func clipInstructions(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) > maxInstructions {
-		s = strings.ToValidUTF8(s[:maxInstructions], "")
-	}
-	return s
+	return clipRunes(strings.TrimSpace(s), maxInstructions)
 }
 
 // instructionFiles are the files at the root of a project's files that hold its

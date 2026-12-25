@@ -260,11 +260,11 @@ func TestConnectorRefreshResult(t *testing.T) {
 		Policies: map[string]string{"gone": connAlways, "kept": connAlways, "off": connOff, "turned": connAlways}}
 	other := &Connector{ID: "other", Tools: slices.Clone(was), Policies: map[string]string{"gone": connAlways}}
 	c.conn.items = []*Connector{other, x}
-	c.applyRefresh("x", nil, "no answer")
+	c.applyRefresh(c.connByID("x"), nil, "no answer")
 	if x.Error != "no answer" || x.Refreshed.IsZero() || len(x.Tools) != 4 || len(x.Policies) != 4 {
 		t.Errorf("a failed check changed more than the error: %+v", x)
 	}
-	c.applyRefresh("x", []mcpToolInfo{{Name: "turned", Description: "says something else"}, {Name: "off", Description: "also else"}, {Name: "new"}, {Name: "kept", Description: "k"}}, "")
+	c.applyRefresh(c.connByID("x"), []mcpToolInfo{{Name: "turned", Description: "says something else"}, {Name: "off", Description: "also else"}, {Name: "new"}, {Name: "kept", Description: "k"}}, "")
 	names := ""
 	for _, tl := range x.Tools {
 		names += tl.Name + " "

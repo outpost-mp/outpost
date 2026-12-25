@@ -155,6 +155,12 @@ func certFingerprint(der []byte) string {
 // loadOrCreateCert keeps a self-signed ECDSA cert in dir. Nodes pin its SHA-256
 // fingerprint, so no CA is needed.
 func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
+	host, _ := os.Hostname()
+	return loadOrCreateCertFor(dir, host)
+}
+
+// loadOrCreateCertFor is loadOrCreateCert on a machine with this name.
+func loadOrCreateCertFor(dir, host string) (tls.Certificate, string, error) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	newKey := keyPath + ".new"
 	c, loadErr := tls.LoadX509KeyPair(certPath, keyPath)
@@ -184,16 +190,18 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}
-	host, _ := os.Hostname()
 	from, to := transfer.CertDates(time.Now())
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		Subject:      pkix.Name{CommonName: "Outpost controller " + host},
+		Subject:      pkix.Name{CommonName: "Outpost controller " + strings.ToValidUTF8(host, "?")},
 		NotBefore:    from,
 		NotAfter:     to,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost", host},
+		DNSNames:     []string{"localhost"},
+	}
+	if strings.IndexFunc(host, func(r rune) bool { return r > 127 }) < 0 {
+		tmpl.DNSNames = append(tmpl.DNSNames, host) // a certificate cannot name "Büro-PC", and nodes go by the fingerprint
 	}
 	tmpl.IPAddresses = append(tmpl.IPAddresses, localIPs()...)
 	tmpl.IPAddresses = append(tmpl.IPAddresses, net.ParseIP("127.0.0.1"))

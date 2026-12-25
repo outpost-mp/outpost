@@ -60,7 +60,8 @@ type projectArtifact struct {
 
 type projectOverview struct {
 	Feed       []feedTask        `json:"feed"`
-	Artifacts  []projectArtifact `json:"artifacts"`
+	Artifacts  []projectArtifact `json:"artifacts"`       // the newest overviewMaxArtifacts
+	ArtsTotal  int               `json:"artifacts_total"` // how many there are
 	Files      []repoFile        `json:"files"`
 	FilesTotal int               `json:"files_total"`
 	Chat       projectChatView   `json:"chat"`
@@ -125,7 +126,8 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 		s.mu.RUnlock()
 	}
 	sort.SliceStable(out.Artifacts, func(i, j int) bool { return out.Artifacts[i].Time.After(out.Artifacts[j].Time) })
-	if len(out.Artifacts) > overviewMaxArtifacts {
+	out.ArtsTotal = len(out.Artifacts)
+	if out.ArtsTotal > overviewMaxArtifacts {
 		out.Artifacts = out.Artifacts[:overviewMaxArtifacts]
 	}
 

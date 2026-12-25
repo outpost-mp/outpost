@@ -193,6 +193,25 @@ type jobSummary struct {
 	Ended    *time.Time `json:"ended,omitempty"`
 }
 
+// jobsViewLocked is the cluster's newest 50 jobs, newest first, and apart from them the older jobs that a quiet node
+// needs for its newest 6 to be known (at most maxJobsKept are kept in all).
+func (c *Controller) jobsViewLocked() (newest, older []jobSummary) {
+	newest, older = []jobSummary{}, []jobSummary{}
+	has := map[string]int{}
+	for i := len(c.jobOrder) - 1; i >= 0; i-- {
+		j := c.jobs[c.jobOrder[i]]
+		s := jobSummary{j.ID, j.NodeID, j.NodeName, j.Command, j.Status, j.Created, j.Ended}
+		switch {
+		case len(newest) < 50:
+			newest = append(newest, s)
+		case has[j.NodeID] < 6 && c.nodes[j.NodeID] != nil:
+			older = append(older, s)
+		}
+		has[j.NodeID]++
+	}
+	return newest, older
+}
+
 func (c *Controller) effectiveMaxLocked(n *NodeRec) int {
 	if n.MaxJobs > 0 {
 		return n.MaxJobs
@@ -308,11 +327,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		nodes = append(nodes, v)
 	}
 	slices.SortFunc(nodes, func(a, b nodeView) int { return cmp.Or(a.Added.Compare(b.Added), cmp.Compare(a.ID, b.ID)) })
-	jobs := []jobSummary{}
-	for i := len(c.jobOrder) - 1; i >= 0 && len(jobs) < 50; i-- {
-		j := c.jobs[c.jobOrder[i]]
-		jobs = append(jobs, jobSummary{j.ID, j.NodeID, j.NodeName, j.Command, j.Status, j.Created, j.Ended})
-	}
+	jobs, older := c.jobsViewLocked()
 	releases := []*Release{}
 	for _, r := range c.releases {
 		releases = append(releases, r)
@@ -330,7 +345,7 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"controller_rollback_to": disk.rollbackTo,
 		"controller_container":   inContainer(), "controller_image_to": ctlImage, // container.go
 		"fingerprint": c.fingerprint, "advertise": c.advertise,
-		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.opsViewLocked(), "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
+		"nodes": nodes, "jobs": jobs, "node_jobs": older, "releases": releases, "ops": c.opsViewLocked(), "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
 		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner, "local_only": c.settings.LocalOnly,
 		"default_cap_usd": c.settings.DefaultCapUSD, "claude_model": c.settings.ClaudeModel,

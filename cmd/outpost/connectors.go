@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -48,6 +49,9 @@ type Connector struct {
 	Changed    []string          `json:"changed,omitempty"` // tools whose description or schema changed on a refresh: back to Ask until reviewed
 	OAuth      connOAuth         `json:"oauth,omitzero"`    // OAuth sign-in (connectors_oauth.go)
 	Local      *LocalProgram     `json:"local,omitempty"`   // a program on a node instead of an address (controller_mcp.go)
+
+	looks int // how often its tools were asked for since the start; in a copy from connLook, the number of that look
+	shown int // the look whose result is shown
 }
 
 type connStore struct {
@@ -367,8 +371,9 @@ func (c *Controller) refreshConnector(ctx context.Context, id string) {
 }
 
 // refreshConnectorAs is refreshConnector for a person: of a program, it asks their own copy.
+// It goes on when the browser that asked goes away: a closed page says nothing about the server.
 func (c *Controller) refreshConnectorAs(ctx context.Context, id, uid string) {
-	x := c.connByID(id)
+	x := c.connLook(id)
 	if x == nil {
 		return
 	}
@@ -376,23 +381,49 @@ func (c *Controller) refreshConnectorAs(ctx context.Context, id, uid string) {
 	var errMsg string
 	cl, err := c.connClient(x, uid)
 	if err == nil {
-		ctx, cancel := context.WithTimeout(ctx, mcpClientTimeout)
+		until := time.Now().Add(mcpClientTimeout)
+		if dl, ok := ctx.Deadline(); ok && dl.Before(until) {
+			until = dl
+		}
+		lctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), until)
 		defer cancel()
-		tools, err = cl.listTools(ctx)
+		tools, err = cl.listTools(lctx)
 	}
 	if err != nil {
 		errMsg = err.Error()
 	}
-	c.applyRefresh(id, tools, errMsg)
+	c.applyRefresh(x, tools, errMsg)
 	c.pruneConnAllowed()
 }
 
-func (c *Controller) applyRefresh(id string, tools []mcpToolInfo, errMsg string) {
+// connLook is connByID for a look at the connector's tools that starts now: it gets the next number.
+func (c *Controller) connLook(id string) *Connector {
+	c.conn.mu.Lock()
+	defer c.conn.mu.Unlock()
+	c.connLoadLocked()
+	for _, x := range c.conn.items {
+		if x.ID == id {
+			x.looks++
+			cp := *x
+			return &cp
+		}
+	}
+	return nil
+}
+
+// applyRefresh records what a look found; asked is the connector as it was when the look began. A look that ends
+// after a later one, or that asked an address the connector no longer has, changes nothing.
+func (c *Controller) applyRefresh(asked *Connector, tools []mcpToolInfo, errMsg string) {
 	c.conn.mu.Lock()
 	defer c.conn.mu.Unlock()
 	for _, y := range c.conn.items {
-		if y.ID == id {
+		if y.ID == asked.ID {
+			if asked.looks < y.shown || asked.URL != y.URL {
+				return
+			}
+			y.shown = asked.looks
 			if errMsg == "" {
+				y.Policies = maps.Clone(y.Policies) // copies that were handed out read the old one without a lock
 				sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 				changed := slices.Clone(y.Changed)
 				for _, nt := range tools {
@@ -470,6 +501,13 @@ func (c *Controller) handleAddConnector(w http.ResponseWriter, r *http.Request) 
 		c.conn.mu.Unlock()
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("at most %d connectors", maxConnectors)})
 		return
+	}
+	for _, y := range c.conn.items { // also a second click while the first is still waiting for the server
+		if strings.EqualFold(y.Name, x.Name) {
+			c.conn.mu.Unlock()
+			writeJSON(w, 409, map[string]string{"error": "there is already a connector with that name"})
+			return
+		}
 	}
 	c.conn.items = append(c.conn.items, x)
 	err := c.connSaveLocked()
