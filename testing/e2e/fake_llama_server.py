@@ -25,6 +25,7 @@ CONTENT = {
  "tests/test_core.py": "import unittest\nfrom wordcount.core import count_words\n\nclass T(unittest.TestCase):\n    def test_counts(self):\n        self.assertEqual(count_words('a b A'), {'a': 2, 'b': 1})\n\nif __name__ == '__main__':\n    unittest.main()\n",
  "README.md": "# Word Counter\n\nRun `python3 -m wordcount.cli FILE`.\n",
 }
+FIXED_CORE = "def count_words(text):\n    counts = {}\n    for w in text.lower().split():\n        counts[w] = counts.get(w, 0) + 1\n    return counts\n"  # core.py as the reviewer and the fixer write it
 # What the chat page's markdown test asks for: headings, emphasis, lists, a rule, a table, code and HTML that must stay text.
 MARKDOWN_SAMPLE = """Don't toss them! Here are practical ways to use up onions that are about to go bad:
 
@@ -184,9 +185,11 @@ class H(BaseHTTPRequestHandler):
         elif "reviewing a teammate" in system:
             # Review: fix the counting bug in core.py, approve everything else.
             if "wordcount/core.py" in user:
-                text = "<<<FILE wordcount/core.py>>>\ndef count_words(text):\n    counts = {}\n    for w in text.lower().split():\n        counts[w] = counts.get(w, 0) + 1\n    return counts\n<<<END>>>\n"
+                text = f"<<<FILE wordcount/core.py>>>\n{FIXED_CORE}<<<END>>>\n"
             else:
                 text = "<<<OK>>>"
+        elif "The project's tests fail" in system:
+            text = f"<<<FILE wordcount/core.py>>>\n{FIXED_CORE}<<<END>>>\n"  # a fix round without tools (agent mode off)
         elif user.startswith("This is a request for a 3D-printable part") and "web search queries" in user:
             text = "GL-AR750 dimensions mm"  # measurement look-up before a 3D model (chat3d.py)
         elif user.startswith("This is a request for a 3D-printable part"):
@@ -481,6 +484,13 @@ def agent_turn(self, body):
         if done == 0: stream_tool_calls(self, [("list_files", {}), ("search", {"pattern": "count_words"})], "")
         elif done == 2: stream_tool_calls(self, [("read_file", {"path": "wordcount/core.py", "start_line": 1, "end_line": 5})], "")
         else: stream_tool_calls(self, [], "count_words is defined in wordcount/core.py:1 and lowercases the text first; the CLI in `cli.py` calls it.")
+        return
+    if "The project's tests fail" in system and "write_file" in names:
+        # A fix round on a node, as when it took over from a paid planner after the plan: the same steps as the Claude stub's.
+        if done == 0: stream_tool_calls(self, [("list_files", {}), ("read_file", {"path": "wordcount/core.py"})], "")
+        elif done == 2: stream_tool_calls(self, [("write_file", {"path": "wordcount/core.py", "content": FIXED_CORE})], "")
+        elif done == 3: stream_tool_calls(self, [("run", {"command": "python3 -m unittest discover -s tests"})], "")
+        else: stream_tool_calls(self, [], "count_words gave every word a count of 1; it now adds up repeats.")
         return
     if not {"search", "list_files", "ask_user"} <= set(names):
         return False  # an ordinary chat that also offers tools (cluster tools, skills): answered below like one without

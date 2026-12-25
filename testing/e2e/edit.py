@@ -2,6 +2,7 @@
 import asyncio, os
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
+from whofixed import check_fixer
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -47,6 +48,7 @@ async def main():
         assert await pg.locator("[data-act=task-msg-edit]").count() == 0, "no edit while running"
         await wait_status(pg, ["Done"], 180)
         await pg.wait_for_timeout(1000)
+        await check_fixer(pg, pg.url.rsplit("/", 1)[-1], whole_task=False)
         # 2. edit the opening request after the round finished: files go back, new round starts
         await edit_first(pg, "Build a word counter CLI that prints counts as JSON.")
         await wait_status(pg, ["Plan ready", "Has questions"])
