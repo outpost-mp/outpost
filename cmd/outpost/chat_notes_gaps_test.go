@@ -8,6 +8,15 @@ import (
 	"time"
 )
 
+// How much room notes and passages get, to the character where they begin.
+func TestRoomForNotes(t *testing.T) {
+	for _, c := range [][3]int{{1000, 1800, 0}, {5999, 1800, 0}, {6000, 1800, 1000}, {9000, 1800, 1500}, {20000, 4000, 3333}, {100000, 6000, 4000}} {
+		if n, e := notesRoom(c[0]); n != c[1] || e != c[2] {
+			t.Errorf("budget %d: %d and %d, want %d and %d", c[0], n, e, c[1], c[2])
+		}
+	}
+}
+
 func TestCutMiddleKeepsBothEnds(t *testing.T) {
 	text := strings.Repeat("a", 60) + strings.Repeat("b", 60)
 	const gap = "\n[…]\n"
