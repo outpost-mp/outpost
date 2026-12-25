@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -446,6 +447,61 @@ func TestOfficeFilesByContentType(t *testing.T) {
 			if text, _, err := extractDocument(name, data); err != nil || !strings.Contains(text, f.want) {
 				t.Errorf("%s as a document: %q %v", p, text, err)
 			}
+		}
+	}
+}
+
+// A search reads only the start of a long page. read_page then reads the rest, and what was cut says so.
+func TestReadPageGoesPastWhatASearchRead(t *testing.T) {
+	c := chatController(t)
+	oldBlocked, oldFetch := webBlocked, resultPageFetch
+	webBlocked = func(net.IP, string) bool { return false }
+	resultPageFetch = realResultPageFetch
+	defer func() { webBlocked, resultPageFetch = oldBlocked, oldFetch }()
+	filler := strings.Repeat(`<p class="`+strings.Repeat("c", 600)+`">w x</p>`, 2000) // few tags: reading them is slow under the race detector
+	var hits atomic.Int32
+	var down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if down.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, "<html><body><p>Start of the article.</p>"+filler+"<p>The zebra bridge opened in 1931.</p>")
+		if r.URL.Path == "/huge" {
+			io.WriteString(w, filler+filler+filler)
+		}
+	}))
+	defer srv.Close()
+	const goesOn = "as far as it was read"
+	ask := "when did the zebra bridge open"
+	for _, x := range []struct {
+		path string
+		down bool
+		says string
+		cut  bool
+		hits int32 // for the search and two calls of read_page
+	}{
+		{path: "/x", says: "1931", hits: 2},
+		{path: "/huge", says: "1931", cut: true, hits: 2}, // cut at the larger limit: not read a third time
+		{path: "/x", down: true, says: "Start of the article", cut: true, hits: 3},
+	} {
+		hits.Store(0)
+		down.Store(false)
+		st := &webStats{ask: ask}
+		found := []searchResult{{Title: "T", URL: srv.URL + x.path}}
+		st.addFound(found)
+		c.readResults(context.Background(), st, found, ask, 700)
+		down.Store(x.down)
+		for range 2 {
+			got := c.runChatTool(context.Background(), toolCallOf("1", "read_page", `{"url":"`+found[0].URL+`"}`), 12000, st)
+			if !strings.Contains(got, x.says) || strings.Contains(got, goesOn) != x.cut {
+				t.Errorf("%+v: %s", x, clip(got, 400))
+			}
+		}
+		if hits.Load() != x.hits || st.pages != 1 {
+			t.Errorf("%+v: %d requests, %d pages counted", x, hits.Load(), st.pages)
 		}
 	}
 }

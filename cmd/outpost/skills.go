@@ -440,6 +440,25 @@ func visibleSkill(uid string, x *Skill) bool {
 	return x.Builtin || x.Shared || owns(uid, x.Owner)
 }
 
+// skillAs is a copy of x as uid may see it. Of somebody else's skill that is the current version only: its owner may have
+// taken something out before sharing it, and where a version came from can name one of their private chats.
+func skillAs(uid string, x *Skill) *Skill {
+	s := x.clone()
+	if x.Builtin || owns(uid, x.Owner) || len(s.Versions) == 0 {
+		return s
+	}
+	v := s.current()
+	src := ""
+	for _, how := range []string{"made in chat", "written by hand", "edited by hand", "uploaded", "duplicated", "renamed", "restored"} {
+		if strings.HasPrefix(v.Source, how) {
+			src = how
+		}
+	}
+	v.Source = src
+	s.Versions = []SkillVersion{v}
+	return s
+}
+
 // skillsFor lists every skill uid can see: built in first, then their own, then shared, each by name.
 func (c *Controller) skillsFor(uid string) []*Skill {
 	var out []*Skill
@@ -454,7 +473,7 @@ func (c *Controller) skillsFor(uid string) []*Skill {
 		case owns(uid, x.Owner):
 			own = append(own, x.clone())
 		case x.Shared:
-			shared = append(shared, x.clone())
+			shared = append(shared, skillAs(uid, x))
 		}
 	}
 	s.mu.Unlock()
@@ -473,12 +492,12 @@ func (c *Controller) skillFor(uid, id string) *Skill {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if x := s.findLocked(id); x != nil && visibleSkill(uid, x) {
-		return x.clone()
+		return skillAs(uid, x)
 	}
 	return nil
 }
 
-// skillFiles returns the files of version n (0 = current) of a skill uid may see.
+// skillFiles returns the files of version n (0 = current) of a skill uid may see. Older versions are for its owner only.
 func (c *Controller) skillFiles(uid, id string, n int) (map[string]string, SkillVersion, error) {
 	if b := builtinSkillByID(id); b != nil {
 		if n > 1 {
@@ -493,6 +512,9 @@ func (c *Controller) skillFiles(uid, id string, n int) (map[string]string, Skill
 	v := x.current()
 	if n > 0 {
 		i := slices.IndexFunc(x.Versions, func(v SkillVersion) bool { return v.N == n })
+		if i < 0 && !owns(uid, x.Owner) {
+			return nil, SkillVersion{}, fmt.Errorf("only the current version of a shared skill can be read")
+		}
 		if i < 0 {
 			return nil, SkillVersion{}, fmt.Errorf("no such version (the last %d are kept)", maxSkillVersions)
 		}

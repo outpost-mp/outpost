@@ -15,6 +15,17 @@ import (
 // errCancelled marks work stopped by the user.
 var errCancelled = errors.New("cancelled")
 
+// errPlannerSwitched: a planning call waited at a cap and the person picked another planner, so the plan's prompt has to
+// be made again for that one.
+var errPlannerSwitched = errors.New("another planner was picked while the task was paused")
+
+// switchedWhilePlanning reports whether a task that is being planned has another planner than was.
+func (t *Task) switchedWhilePlanning(was string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.Status == "planning" && t.Planner != was
+}
+
 // plannerCall runs one request on the task's planner. For Claude and
 // OpenRouter it enforces the soft cap: the task pauses before a call that would exceed it and waits
 // for the user to raise the cap or switch to a local planner.
@@ -58,11 +69,17 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 			if err := c.pauseForCap(ctx, t, est, "monthly"); err != nil {
 				return nil, err
 			}
+			if t.switchedWhilePlanning(planner) {
+				return nil, errPlannerSwitched
+			}
 			continue
 		}
 		if cost+est > cap || (est == 0 && cost >= cap) {
 			if err := c.pauseForCap(ctx, t, est, ""); err != nil {
 				return nil, err
+			}
+			if t.switchedWhilePlanning(planner) {
+				return nil, errPlannerSwitched
 			}
 			continue
 		}

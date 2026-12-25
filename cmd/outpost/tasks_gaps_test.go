@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,6 +239,22 @@ func TestFixRoundsUntilTheTestsPass(t *testing.T) {
 	}
 	if there(filepath.Join(r.task.dir, "away.py")) {
 		t.Error("a fix was written outside the project")
+	}
+}
+
+// A change that deleted hundreds of files does not push the failure out of what the fixer reads.
+func TestManyDeletedFilesDoNotHideTheFailure(t *testing.T) {
+	r := newFixRig(t, []ExecOutput{{ExitCode: 1, StdoutTail: "what went wrong is here"}, {StdoutTail: "OK"}}, []string{"<<<FILE dice.py>>>\nroll = 2\n<<<END>>>"})
+	for i := range 400 {
+		f := fmt.Sprintf("old/%s_%03d.py", strings.Repeat("long_name_", 8), i)
+		writeAt(t, filepath.Join(r.task.repoDir(), f), "x = 1\n")
+		if err := r.task.removeFile(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.c.testAndFix(shortCtx(t), r.task)
+	if len(r.asked) != 1 || !strings.Contains(r.asked[0], "what went wrong is here") || !strings.Contains(r.asked[0], "and 380 more") {
+		t.Errorf("asked %d times; the request: %s", len(r.asked), clipText(strings.Join(r.asked, ""), 1500))
 	}
 }
 
@@ -851,5 +868,19 @@ func TestModelsAreChosenOncePerRun(t *testing.T) {
 	r.c.prepareTaskModels(shortCtx(t), tk)
 	if len(tk.ModelSwaps) != 0 || tk.SwapsOver {
 		t.Error("not chosen again for a new run")
+	}
+}
+
+// Rust keeps its unit tests in the source files, so cargo test runs without a file that is named like a test.
+func TestCargoTestRunsWithTestsInTheSource(t *testing.T) {
+	r := newFixRig(t, []ExecOutput{{ExitCode: 0, StdoutTail: "test tests::adds ... ok"}}, []string{""})
+	os.Remove(filepath.Join(r.task.repoDir(), "test_dice.py"))
+	r.c.nodes["n1"].Hello.Tools = append(r.c.nodes["n1"].Hello.Tools, ToolInfo{Name: "cargo", Path: "/usr/bin/cargo"})
+	writeAt(t, filepath.Join(r.task.repoDir(), "Cargo.toml"), "[package]\nname=\"dice\"\n")
+	writeAt(t, filepath.Join(r.task.repoDir(), "src/lib.rs"), "#[cfg(test)]\nmod tests{\n #[test]\n fn adds(){}\n}\n")
+	r.task.Plan.TestCommand = "cargo test"
+	r.c.testAndFix(shortCtx(t), r.task)
+	if status, tests, _ := r.state(); len(r.cmds) != 1 || status != "done" || tests != "passed" {
+		t.Errorf("%d commands, %s, tests %s", len(r.cmds), status, tests)
 	}
 }

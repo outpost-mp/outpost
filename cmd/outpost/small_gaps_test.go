@@ -221,7 +221,7 @@ func TestTestFilesAndOutsidePaths(t *testing.T) {
 	for p, want := range map[string]bool{
 		"test_a.py": true, "test_a.txt": false, "A_TEST.PY": true, "a_test.go": true, "a_spec.rb": true, "a_test.rb": true, "ATest.java": true, "ATests.java": true, "ATests.cs": true, "ATest.cs": true, "ATest.php": true, "a_test.cpp": true, "a_test.c": true,
 		"x/a.test.js": true, "a.spec.tsx": true, "a.test.mjs": true, "a.spec.cjs": true, "a.test.css": false, "a.js": false, "test.js": true, "test-csv.mjs": true, "csv-test.js": true, "csv_test.cjs": true, "test/csv.mjs": true, "latest.js": false, "contest.js": false,
-		`tests\a.py`: true, "x/test/a.rs": true, "__tests__/a.js": true, "spec/a.ts": true, "spec/a.rb": true, "test/A.java": true, "tests/a.go": true, "tests/data.json": false, "testing/a.py": false, "src/main.go": false, "tests.py": false,
+		`tests\a.py`: true, "x/test/a.rs": true, "__tests__/a.js": true, "spec/a.ts": true, "spec/a.rb": true, "test/A.java": true, "tests/a.go": true, "tests/data.json": false, "tests/test_x.cpp": true, "tests/x.cc": true, "test/x.c": true, "test_x.c": true, "x_test.cc": true, "test_x.h": false, "app/FooTest.kt": true, "FooTests.kt": true, "Latest.kt": false, "test/kotlin/Foo.kt": true, "testing/a.py": false, "src/main.go": false, "tests.py": false,
 	} {
 		if isTestFilePath(p) != want {
 			t.Errorf("%s: want %v", p, want)

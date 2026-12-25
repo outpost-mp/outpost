@@ -230,3 +230,35 @@ func TestRecallChunksAndDamagedFile(t *testing.T) {
 		t.Fatal("a damaged file was read")
 	}
 }
+
+// With another embedding model in the library, chats nobody writes in any more are indexed with it; with none, what is
+// there stays for the day one is added.
+func TestRecallIndexesOldChatsForANewModel(t *testing.T) {
+	c, u, f := recallEmbedFixture(t)
+	ctx := context.Background()
+	c.recallIndexPass(ctx)
+	n := f.count()
+	delete(c.models, "nomic-embed-text-v1.5-q8")
+	if c.recallIndexPass(ctx); f.count() != n || c.recallIx.get("chat_s1") == nil {
+		t.Fatal("without a model the vectors are to stay as they are")
+	}
+	c.models["my-embedding-b"] = &ModelRec{Name: "my-embedding-b", Status: "ready", Embedding: true}
+	recallEmbedFn = func(c *Controller, ctx context.Context, role string, texts []string) (*EmbedResult, error) {
+		r, err := f.embed(c, ctx, role, texts)
+		if r != nil {
+			r.Model = "my-embedding-b"
+		}
+		return r, err
+	}
+	c.recallIndexPass(ctx)
+	if got := c.recallIx.get("chat_s1").Model; got != "my-embedding-b" {
+		t.Fatalf("indexed with %q", got)
+	}
+	if out := recallCT(c, u.ID).run(ctx, toolCall{Name: toolSearchChats, Args: `{"query":"ci worker"}`}, 20000); !strings.Contains(out, "chat_s1") {
+		t.Errorf("not found by meaning: %s", out)
+	}
+	n = f.count()
+	if c.recallIndexPass(ctx); f.count() != n {
+		t.Error("indexed again though nothing changed")
+	}
+}

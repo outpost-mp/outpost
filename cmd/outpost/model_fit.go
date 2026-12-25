@@ -174,7 +174,7 @@ func (c *Controller) nodeFitsLocked(need memNeed) []NodeFit {
 		}
 		out = append(out, NodeFit{
 			NodeID: id, Name: displayName(n), Fit: fit, Online: online, Need: need.Total,
-			CanLoad: online && n.Hello != nil && !c.setupHoldsLocked(id) && lenders[id] == "",
+			CanLoad: online && n.Hello != nil && !c.setupHoldsLocked(id) && lenders[id] == "" && !c.attachedLocked(id),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

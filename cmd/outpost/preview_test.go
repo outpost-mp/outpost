@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -89,5 +91,31 @@ func TestProjectSaveFile(t *testing.T) {
 	p.slot <- struct{}{} // a task is working
 	if w := save(`{"path":"a.txt","content":"x"}`); w.Code != 409 {
 		t.Fatalf("busy project: %d", w.Code)
+	}
+}
+
+func TestSaveToProjectKeepsAScriptExecutable(t *testing.T) {
+	c := chatController(t)
+	p := &Project{ID: "proj_x", Name: "p", dir: t.TempDir(), slot: make(chan struct{}, 1)}
+	c.projects = map[string]*Project{"proj_x": p}
+	if err := os.MkdirAll(p.repoDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.repoDir(), "run.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"run.sh": 0o755, "sub/new.txt": 0o644} {
+		b, _ := json.Marshal(map[string]string{"path": name, "content": "echo hi\n"})
+		r := httptest.NewRequest("POST", "/x", bytes.NewReader(b))
+		r.SetPathValue("id", "proj_x")
+		w := httptest.NewRecorder()
+		c.handleProjectSaveFile(w, r)
+		st, err := os.Stat(filepath.Join(p.repoDir(), name))
+		if w.Code != 200 || err != nil {
+			t.Fatalf("%s: %d %s %v", name, w.Code, w.Body, err)
+		}
+		if runtime.GOOS != "windows" && st.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, want %v", name, st.Mode(), want)
+		}
 	}
 }

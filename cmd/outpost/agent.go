@@ -150,6 +150,7 @@ type agentRun struct {
 	Summary    string
 	Stopped    string // "" when the model finished by itself, else why it was stopped
 	active     time.Duration
+	waited     time.Duration // spent in ask, waiting for the person: free, whichever tool asked
 }
 
 // execute dispatches one tool call and returns the text the model sees.
@@ -490,10 +491,13 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	if len(risks) > 0 {
 		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), commandLine(command, 160))
 	}
-	if !a.mayRun(ctx, command, risks) {
+	if ok, said := a.mayRun(ctx, command, risks); !ok {
 		t.mu.Lock()
 		t.Declined = true
 		t.mu.Unlock()
+		if said != "" {
+			return commandDeclined + " The person said: " + said
+		}
 		return commandDeclined
 	}
 	execs := c.execNodesFor(t)
@@ -534,7 +538,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	text := strings.TrimSpace(out.StdoutTail + "\n" + out.StderrTail)
 	if len(text) > a.resCap {
-		text = "…" + text[len(text)-a.resCap:]
+		text = "…" + strings.ToValidUTF8(text[len(text)-a.resCap:], "")
 	}
 	text = withSandboxNote(text, out)
 	return fmt.Sprintf("exit code %d\n%s", out.ExitCode, text)
@@ -596,6 +600,8 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 		t.saveLocked()
 		t.mu.Unlock()
 	}()
+	since := time.Now()
+	defer func() { a.waited += time.Since(since) }()
 	select {
 	case <-ctx.Done():
 		return "", errCancelled
@@ -743,12 +749,10 @@ func (a *agentRun) loop(ctx context.Context) error {
 			a.Calls++
 			a.t.logf("info", "%s: %s %s", a.label, call.Name, firstLine(call.Args, 140))
 			a.noteCall(call, "")
-			t0 := time.Now()
+			t0, waited := time.Now(), a.waited
 			out := a.execute(ctx, call)
 			a.noteCall(call, out)
-			if call.Name != "ask_user" { // waiting for the user is free
-				a.active += time.Since(t0)
-			}
+			a.active += max(0, time.Since(t0)-(a.waited-waited)) // waiting for the user is free, also for a yes to a command
 			if ctx.Err() != nil {
 				return errCancelled
 			}
@@ -771,7 +775,12 @@ func (a *agentRun) loop(ctx context.Context) error {
 				}
 				repeated = repeated || same[k] >= maxSameCalls
 			}
-			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: clipText(out, a.resCap) + note})
+			if call.Name != "read_file" && call.Name != "run" {
+				// Those two cut their own text and say how to get the rest. A second cut took that line away, and the
+				// end of a command's output, where its verdict is.
+				out = clipText(out, a.resCap)
+			}
+			a.msgs = append(a.msgs, agentMsg{Role: "tool", CallID: call.ID, Text: out + note})
 			a.t.mu.Lock()
 			if st := a.t.subtaskIfAny(a.subtask); st != nil {
 				st.AgentCalls = a.Calls
@@ -848,7 +857,7 @@ Method: read the failing test and the file its error points at, make the smalles
 
 When you are done, answer in two or three sentences saying what was wrong and what you changed. Do not paste files into your answer.`
 
-// agentFix runs one fix round as an agent. It returns the files changed.
+// agentFix runs one fix round as an agent. It returns the files changed, with an error the ones changed before it.
 func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, output string, history []string, round int) ([]string, error) {
 	var b strings.Builder
 	b.WriteString(t.instructionsBlock())
@@ -871,7 +880,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	a.mustWrite = true
 	if err := a.loop(ctx); err != nil {
-		return nil, err
+		return a.Written, err
 	}
 	changed := append([]string(nil), a.Written...)
 	// A model that ignored the tools may still have answered with file blocks.
@@ -1040,7 +1049,7 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 	if strings.HasPrefix(out, "skipped") {
 		st = "warn"
 		did = "skipped " + firstLine(s("command"), 80)
-		if out == commandDeclined {
+		if strings.HasPrefix(out, commandDeclined) {
 			did += " (not approved)"
 		} else {
 			did += " (outside the project)"

@@ -608,3 +608,15 @@ func TestPickAVariantStartsTheBuild(t *testing.T) {
 		t.Error("a second pick was taken")
 	}
 }
+
+// The count on a project's card is that of its file list, which leaves links out.
+func TestFileCountLeavesOutLinks(t *testing.T) {
+	dir := t.TempDir()
+	writeAt(t, filepath.Join(dir, "a.txt"), "a")
+	if err := os.Symlink("a.txt", filepath.Join(dir, "b.txt")); err != nil {
+		t.Skip(err)
+	}
+	if n := countRepoFiles(dir); n != 1 || n != len(listRepo(dir)) {
+		t.Errorf("%d", n)
+	}
+}

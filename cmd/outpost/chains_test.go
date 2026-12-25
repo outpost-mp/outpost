@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -212,4 +216,154 @@ func TestChainGoesOnWhenACIFixMakesTheTestsPass(t *testing.T) {
 	if n := len(chainTasks(c, b.ID)); n != 1 {
 		t.Errorf("another round's mark started the next saved task: %d", n)
 	}
+}
+
+// What follows a scheduled run never reaches a paid planner. When it is not Headless itself, its plan waits for its owner,
+// who is told.
+func TestChainAfterAScheduledRunSpendsNothingAndAsks(t *testing.T) {
+	for _, tc := range []struct {
+		planner    string
+		unattended bool // the first run
+		starts     bool
+	}{{"claude", true, false}, {"claude", false, true}, {"node:n", true, true}, {"node:n", false, true}} {
+		cl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(400) }))
+		t.Cleanup(cl.Close)
+		t.Setenv("OUTPOST_ANTHROPIC_URL", cl.URL)
+		c, m := headlessMux(t)
+		c.settings.AnthropicKeyEnc, _ = c.encrypt("k")
+		c.settings.DefaultCapUSD = 5
+		wait := c.inferStub
+		c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+			if b, _ := json.Marshal(spec); !strings.Contains(string(b), "review-it") {
+				return wait(ctx, node, spec)
+			}
+			return &InferenceOutput{Text: `{"title":"R","summary":"s","subtasks":[{"id":"t1","title":"a","instructions":"write it","files":["a.txt"]}]}`}, nil
+		}
+		mk := func(body string) (tpl Template) {
+			rec := send(m, "POST", "/api/templates", body, bearer("full"))
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tpl) != nil {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+			return tpl
+		}
+		b := mk(`{"request":{"prompt":"review-it","planner":"` + tc.planner + `"}}`)
+		a := mk(`{"request":{"prompt":"build","planner":"node:n"},"schedule":{"every":"daily","at":"02:30"},"then":"` + b.ID + `"}`)
+		if tc.unattended {
+			c.mu.Lock()
+			at := time.Now().Add(-time.Minute)
+			c.templateLocked(a.ID).NextRun = &at
+			c.mu.Unlock()
+			c.runDue(time.Now())
+		} else {
+			send(m, "POST", "/api/templates/"+a.ID+"/run", "", bearer("full"))
+		}
+		first := chainTasks(c, a.ID)
+		if len(first) != 1 || first[0].Unattended != tc.unattended {
+			t.Fatalf("setup: %d", len(first))
+		}
+		first[0].mu.Lock()
+		cancel, done := first[0].cancel, first[0].done
+		first[0].mu.Unlock()
+		cancel() // it holds the node's only slot
+		<-done
+		first[0].mu.Lock()
+		first[0].Status, first[0].TestStatus = "done", "passed"
+		first[0].mu.Unlock()
+		c.chainNext(first[0])
+		next := chainTasks(c, b.ID)
+		if (len(next) == 1) != tc.starts || len(next) == 1 && next[0].Unattended {
+			t.Errorf("%+v: %d started", tc, len(next))
+		}
+		if tc.starts && tc.planner != "claude" {
+			waitFor(t, func() bool {
+				c.nt.mu.Lock()
+				defer c.nt.mu.Unlock()
+				return slices.ContainsFunc(c.nt.recent, func(n Notification) bool { return n.Event == "plan" && n.TaskID == next[0].ID })
+			})
+			next[0].mu.Lock()
+			if next[0].Status != "awaiting_approval" || next[0].Approved != nil {
+				t.Errorf("%+v: the plan did not wait: %s", tc, next[0].Status)
+			}
+			next[0].mu.Unlock()
+		}
+		if !tc.starts {
+			c.mu.Lock()
+			runs := c.templateLocked(b.ID).Runs
+			if len(runs) != 1 || runs[0].Kind != "not_started" || !strings.Contains(runs[0].Note, "planner on your nodes") {
+				t.Errorf("the history does not say why: %+v", runs)
+			}
+			c.mu.Unlock()
+		}
+	}
+}
+
+// Headless cannot be ticked or unticked so that a headless saved task is followed by one that is not.
+func TestHeadlessRuleHoldsWhenTheMarkChanges(t *testing.T) {
+	_, m := headlessMux(t)
+	mk := func(rest string) (tpl Template) {
+		rec := send(m, "POST", "/api/templates", `{"request":{"prompt":"x","planner":"node:n"}`+rest+`}`, bearer("full"))
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tpl) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return tpl
+	}
+	edit := func(id, body string, want int) {
+		t.Helper()
+		if rec := send(m, "POST", "/api/templates/"+id, body, bearer("full")); rec.Code != want {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	b := mk("")
+	a := mk(`,"then":"` + b.ID + `"`)
+	edit(a.ID, `{"headless":true}`, 400)
+	edit(b.ID, `{"headless":true}`, 200)
+	edit(a.ID, `{"headless":true}`, 200)
+	edit(b.ID, `{"headless":false}`, 400)
+	edit(b.ID, `{"headless":true,"name":"still"}`, 200)
+	edit(a.ID, `{"headless":false}`, 200)
+	edit(b.ID, `{"headless":false}`, 200)
+	edit(a.ID, `{"headless":true,"then":""}`, 200)
+}
+
+// A saved task with a long request can be edited as it could be saved.
+func TestLongSavedTaskCanBeEdited(t *testing.T) {
+	_, m := headlessMux(t)
+	body := `{"request":{"prompt":"` + strings.Repeat("x", 70000) + `","planner":"node:n"}}`
+	rec := send(m, "POST", "/api/templates", body, bearer("full"))
+	var a Template
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &a) != nil {
+		t.Fatal(rec.Code)
+	}
+	if rec := send(m, "POST", "/api/templates/"+a.ID, body, bearer("full")); rec.Code != 200 {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+// A run stopped at the time limit is a failed one: it says why, tells its owner, and "always" goes on.
+func TestRunStoppedAtTheLimitEndsAsAFailure(t *testing.T) {
+	c, m := headlessMux(t)
+	mk := func(rest string) (tpl Template) {
+		rec := send(m, "POST", "/api/templates", `{"request":{"prompt":"x","planner":"node:n"},"headless":true`+rest+`}`, bearer("full"))
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tpl) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		return tpl
+	}
+	b := mk("")
+	a := mk(`,"then":"` + b.ID + `","then_when":"always"`)
+	send(m, "POST", "/api/templates/"+a.ID+"/run", "", bearer("full"))
+	tk := chainTasks(c, a.ID)[0]
+	c.stopOverlongUnattended(time.Now().Add(unattendedMaxRun + time.Minute))
+	tk.mu.Lock()
+	last := tk.Messages[len(tk.Messages)-1]
+	if tk.Status != "failed" || !strings.Contains(tk.Error, "4 hours") || last.Kind != "error" {
+		t.Errorf("%s, error %q, last message %+v", tk.Status, tk.Error, last)
+	}
+	tk.mu.Unlock()
+	waitFor(t, func() bool { return len(chainTasks(c, b.ID)) == 1 })
+	waitFor(t, func() bool {
+		c.nt.mu.Lock()
+		defer c.nt.mu.Unlock()
+		return len(c.nt.recent) > 0
+	})
 }

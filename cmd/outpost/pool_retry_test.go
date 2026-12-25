@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"slices"
@@ -49,6 +50,7 @@ func TestALoadWinsOverAPoolRetry(t *testing.T) {
 	}
 	lv := c.liveLocked("a")
 	lv.poolFails, lv.poolNext, lv.poolStale = 5, time.Now().Add(time.Hour), time.Now()
+	c.nodes["a"].PoolGave = &poolGave{}
 	c.mu.Unlock()
 	if w := loadReq(c, "a", `{"name":"x"}`); w.Code != 200 {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
@@ -58,7 +60,7 @@ func TestALoadWinsOverAPoolRetry(t *testing.T) {
 	}
 	c.mu.Lock()
 	n := c.nodes["a"]
-	if n.LoadPrefs.Name != "x" || len(n.Pool) != 0 || lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
+	if n.LoadPrefs.Name != "x" || len(n.Pool) != 0 || lv.poolFails != 0 || n.PoolGave != nil || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
 		t.Errorf("prefs %v, pool %v, fails %d", n.LoadPrefs, n.Pool, lv.poolFails)
 	}
 	c.mu.Unlock()
@@ -114,10 +116,10 @@ func TestPoolRetriesGetRarer(t *testing.T) {
 			t.Errorf("failures from before the node came back still count: %d", lv.poolFails)
 		}
 	})
-	if c.poolTried("a", nil); c.peekLiveLocked("a").poolFails != 0 {
+	if c.poolTried("a", nil, nil); c.peekLiveLocked("a").poolFails != 0 {
 		t.Error("a pool that loaded keeps its failures")
 	}
-	if s := c.poolTried("d", errors.New("no")); s != "" || c.peekLiveLocked("d").poolFails != 0 {
+	if s := c.poolTried("d", nil, errors.New("no")); s != "" || c.peekLiveLocked("d").poolFails != 0 {
 		t.Errorf("a node without a pool: %q", s)
 	}
 }
@@ -231,6 +233,148 @@ func TestARetrysDownloadStopsWithIt(t *testing.T) {
 		<-back
 		if !ended() || !tc.stops && len(main()) != 0 {
 			t.Errorf("needs %s: retry ended %v, sent %v", tc.needed, ended(), main())
+		}
+	}
+}
+
+// A pool that failed does not take down another model that answers on its main node, unless something changed, and then once.
+func TestAFailedPoolLeavesAnAnsweringModelAlone(t *testing.T) {
+	last := map[string]time.Time{}
+	var c *Controller
+	try := func() bool { // the model is not in the library, so each try fails at once
+		was := time.Now().Add(-2 * time.Hour)
+		last["a"] = was
+		c.mu.Lock()
+		c.peekLiveLocked("a").poolNext = time.Time{}
+		c.mu.Unlock()
+		c.poolKeeperPass(last, map[string]bool{})
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+		return !last["a"].Equal(was)
+	}
+	once := func(what string, first bool) {
+		t.Helper()
+		if got := try(); got != first {
+			t.Errorf("%s: tried = %v, want %v", what, got, first)
+		}
+		if try() {
+			t.Errorf("%s: tried a second time", what)
+		}
+	}
+	set := func(f func()) { c.mu.Lock(); f(); c.mu.Unlock() }
+	fresh := func(hb *Heartbeat) {
+		c = gapPool(t)
+		c.nodes["a"].Hello.RunID, c.nodes["b"].Hello.RunID = "a1", "b1"
+		c.liveLocked("a").hb = hb
+		if s := c.poolTried("a", c.poolGaveLocked("a", c.settledBuilds(), false), errors.New("no")); !strings.Contains(s, "unless another model runs") {
+			t.Errorf("the error says %q", s)
+		}
+	}
+
+	fresh(&Heartbeat{LoadedModel: "x", InferenceRdy: true})
+	once("nothing changed", false)
+	set(func() { c.liveLocked("a").poolStale = time.Now() }) // the link of a node was lost for a moment
+	once("the same run of a node connected again", false)
+	set(func() {
+		if lv := c.liveLocked("a"); !lv.poolStale.IsZero() || c.servesNowLocked("a") != "x" {
+			t.Error("the model that answers is counted as about to be replaced")
+		}
+	})
+	set(func() { c.nodes["b"].Hello.RunID = "b2" })
+	once("a node was restarted", true)
+	set(func() { c.nodes["b"].Hello.RunID = "b3" })
+	once("a node was restarted again", false)
+	set(func() { c.nodes["b"].Hello.AgentVersion = "9.9.9"; c.rollout = &rolloutState{} })
+	once("a new version, while the others are being updated", false)
+	now := time.Now()
+	set(func() { c.rollout.Ended = &now })
+	once("a new version", true)
+	set(func() { c.settings.LlamaBuild = "b300" })
+	once("another llama.cpp build", true)
+	set(func() { c.nodes["a"].KeepFreeRAMGB = 4 })
+	once("a node's settings", true)
+	fresh(&Heartbeat{LoadedModel: "x"})
+	once("the other model is still starting", false)
+
+	// With nothing else running the pool is the wanted state, and it is tried on and on.
+	for name, hb := range map[string]*Heartbeat{"nothing": {}, "the pool's own": {LoadedModel: "m", LlamaError: "no"}, "a model that stopped": {LoadedModel: "x", LlamaError: "no"}} {
+		fresh(hb)
+		if first, second := try(), try(); !first || !second {
+			t.Errorf("%s runs: the pool is given up", name)
+		}
+	}
+
+	// A node that is just back has not said yet what it loads by itself.
+	fresh(&Heartbeat{recv: now.Add(-time.Hour)})
+	set(func() { c.peekLiveLocked("a").conn.since = now })
+	if try() {
+		t.Error("tried before the first report")
+	}
+	set(func() { c.liveLocked("a").hb = &Heartbeat{recv: now.Add(time.Second)} })
+	if !try() {
+		t.Error("not tried after a report that names no model")
+	}
+
+	// It is known after a restart of the controller, and forgotten when the pool loads or a person loads something.
+	b, _ := json.Marshal(c.nodes["a"])
+	var n NodeRec
+	if json.Unmarshal(b, &n); n.PoolGave == nil || *n.PoolGave != *c.nodes["a"].PoolGave {
+		t.Errorf("not saved: %+v", n.PoolGave)
+	}
+	if c.poolTried("a", nil, nil); c.nodes["a"].PoolGave != nil {
+		t.Error("still counted as failed after it loaded")
+	}
+}
+
+// What changes while a pool is being tried was not tried yet, so it is a reason for one more try. That goes for the pool
+// keeper's tries and for a person's load.
+func TestAChangeDuringATryIsNotCountedAsTried(t *testing.T) {
+	for _, byHand := range []bool{false, true} {
+		for what, tc := range map[string]struct {
+			during, after func(c *Controller)
+			again         bool
+		}{
+			"nothing":          {func(c *Controller) {}, func(c *Controller) {}, false},
+			"a node restarted": {func(c *Controller) { c.nodes["b"].Hello.RunID = "b2" }, func(c *Controller) {}, true},
+			"a setting":        {func(c *Controller) { c.nodes["b"].KeepFreeRAMGB = 4 }, func(c *Controller) {}, true},
+			"a node dropped out and is back": {func(c *Controller) { c.liveLocked("d").conn = c.liveLocked("b").conn; c.liveLocked("b").conn = nil },
+				func(c *Controller) { c.liveLocked("b").conn = c.liveLocked("d").conn }, true},
+		} {
+			c, a := loadFixture(t)
+			playNode(t, c, "b")
+			c.mu.Lock()
+			c.nodes["a"].Pool, c.nodes["a"].LoadPrefs = []string{"b"}, &ModelLoad{Name: "m"}
+			c.nodes["a"].Hello.Models = []ModelInfo{{Name: "m"}}
+			c.nodes["a"].Hello.RunID, c.nodes["b"].Hello.RunID = "a1", "b1"
+			c.mu.Unlock()
+			if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil { // the very first load also settles on a llama.cpp build
+				t.Fatal(err)
+			}
+			a.mu.Lock()
+			a.answer["model.load"] = func(json.RawMessage) {
+				c.mu.Lock()
+				tc.during(c)
+				c.mu.Unlock()
+				a.report("model.load", "m", "failed", "no")
+			}
+			a.mu.Unlock()
+			if byHand {
+				if code, b := postTo(c.handleLoadModel, "id", "a", `{"name":"m","pool":["b"]}`); code != 200 {
+					t.Fatal(code, b)
+				}
+			} else {
+				c.poolKeeperPass(map[string]time.Time{}, map[string]bool{})
+			}
+			waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+			settled := c.settledBuilds()
+			c.mu.Lock()
+			tc.after(c)
+			if c.nodes["a"].PoolGave == nil {
+				t.Fatalf("%s, by hand %v: the failure is not noted; the node was told %v", what, byHand, a.told())
+			}
+			if got := c.poolMayWorkLocked("a", settled); got != tc.again {
+				t.Errorf("%s, by hand %v: a reason to try again = %v", what, byHand, got)
+			}
+			c.mu.Unlock()
 		}
 	}
 }

@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"errors"
 	"golang.org/x/crypto/ssh"
+	"net"
+	"net/http"
 )
 
 // Tests for SSH servers that mutation testing (testing/mutate) showed were missing: what is saved survives, and
@@ -277,5 +280,58 @@ func TestSSHHostKeyKinds(t *testing.T) {
 		if got, err := sshCleanHost(in); err == nil {
 			t.Errorf("%q was accepted as %q", in, got)
 		}
+	}
+}
+
+// Closing the page while a server is tested says nothing about the server.
+func TestSSHTestGoesOnWithoutThePage(t *testing.T) {
+	c, srv, do := sshFixture(t)
+	id := sshAddTrusted(t, srv, do, "nas")
+	m := http.NewServeMux()
+	c.sshRoutes(m)
+	for _, what := range []string{"test", "scan"} {
+		ctx, leave := context.WithCancel(context.Background())
+		leave()
+		r := httptest.NewRequest("POST", "/api/ssh-servers/"+id+"/"+what, strings.NewReader("{}")).WithContext(ctx)
+		r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "adm"})
+		m.ServeHTTP(httptest.NewRecorder(), r)
+		if e := c.sshByID(id).Error; e != "" {
+			t.Errorf("%s: a working server now says %q", what, e)
+		}
+	}
+}
+
+func TestSSHServerRemovedWhileItsKeyIsRead(t *testing.T) {
+	c, srv, do := sshFixture(t)
+	id := sshAddTrusted(t, srv, do, "nas")
+	c.sshs.dial = func(ctx context.Context, addr string) (net.Conn, error) {
+		c.sshs.mu.Lock()
+		c.sshs.items = nil
+		c.sshs.mu.Unlock()
+		return nil, errors.New("refused")
+	}
+	if code, v := do("POST", "/api/ssh-servers/"+id+"/scan", "{}"); code != 404 {
+		t.Errorf("scan: %d %v", code, v)
+	}
+	if code, v := do("POST", "/api/ssh-servers", `{"name":"other","host":"192.0.2.7","user":"admin"}`); code != 404 {
+		t.Errorf("add: %d %v", code, v)
+	}
+}
+
+func TestSSHNewPasswordForgetsWhatTheOldOneDid(t *testing.T) {
+	c, _, do := sshFixture(t)
+	enc, err := c.encrypt("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.sshs.mu.Lock()
+	c.sshLoadLocked()
+	c.sshs.items = append(c.sshs.items, &SSHServer{ID: "s1", Name: "web01", Host: "192.0.2.7", Port: 22, User: "admin", Auth: sshAuthPassword, PasswordEnc: enc, Tested: time.Now(), Error: "the server refused the password"})
+	c.sshs.mu.Unlock()
+	if code, v := do("POST", "/api/ssh-servers/s1", `{"chat":true}`); code != 200 || c.sshByID("s1").Error == "" {
+		t.Errorf("another setting: %d %v", code, v)
+	}
+	if code, v := do("POST", "/api/ssh-servers/s1", `{"password":"new"}`); code != 200 || c.sshByID("s1").Error != "" || !c.sshByID("s1").Tested.IsZero() {
+		t.Errorf("a new password: %d %v", code, v)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -216,6 +217,13 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "stop the task or wait for it to finish first"})
 		return
 	}
+	release, err := c.holdForPick(t, rec.Round, rec.Files) // no other task of the project may find its files changed
+	if err != nil {
+		writeFilesErr(w, err)
+		return
+	}
+	release = sync.OnceFunc(release)
+	defer release()
 	for _, f := range rec.Files {
 		if err := t.writeFile(f, pick.Files[f]); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -257,6 +265,7 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: text})
 	t.mu.Unlock()
 	t.logf("info", "%s", text)
+	release() // the run takes the project itself
 	if test {
 		c.startTask(t, c.execTask)
 	}

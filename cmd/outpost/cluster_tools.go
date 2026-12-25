@@ -515,7 +515,11 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		if !ct.confirm(ctx, actStartTask, "Start a task?", "", prompt, "Planner: a local model (Auto). The plan still waits for your approval before nodes write anything.") {
 			return actionDeclined, false
 		}
-		t, _, err := c.createTask(createReq{Prompt: prompt, Planner: "auto"}, nil, createOpts{Owner: ct.uid})
+		opt := createOpts{Owner: ct.uid}
+		if !ct.asked && ct.isTainted() { // a typed /start is the person's own text
+			opt.HoldReason = taintedHold
+		}
+		t, _, err := c.createTask(createReq{Prompt: prompt, Planner: "auto"}, nil, opt)
 		if err != nil {
 			return "could not start the task: " + err.Error(), false
 		}
@@ -986,11 +990,12 @@ func sameRemovals(a, b []evictCand) bool {
 	return true
 }
 
-// loadBody is the Load button's request for a node, with that node's saved load settings.
+// loadBody is the Load button's request for a node, with that node's saved load settings when they are this model's.
+// Those of another model (its context, its draft model) do not fit this one: it then loads with its own defaults.
 func (ct *clusterTools) loadBody(id, name string) map[string]any {
 	body := map[string]any{"name": name}
 	ct.c.mu.Lock()
-	if n := ct.c.nodes[id]; n != nil && n.LoadPrefs != nil {
+	if n := ct.c.nodes[id]; n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == name {
 		p := n.LoadPrefs
 		body["ctx"], body["gpu_layers"], body["threads"], body["extra_args"] = p.Ctx, p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
 		body["cpu_moe"], body["cache_type"], body["flash_attn"], body["draft"], body["parallel"] = p.CPUMoe, p.CacheType, p.FlashAttn, p.Draft, p.Parallel

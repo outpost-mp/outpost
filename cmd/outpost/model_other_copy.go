@@ -38,10 +38,11 @@ func filesDiffer(lib, node []ModelFile) bool {
 }
 
 // filesChange is called before m gets files. When a model that is in the library already changes (its publisher put up a
-// new version), copies of the version before stay good: no node is made to download it again.
+// new version), copies of the version before stay good: no node is made to download it again. What was read from the old
+// file's header goes; fillModelShape, which every caller starts, reads the new one.
 func (m *ModelRec) filesChange(files []ModelFile) {
 	if filesDiffer(files, m.Files) {
-		m.CheckCopies = false
+		m.CheckCopies, m.Shape = false, nil
 	}
 }
 
@@ -93,15 +94,17 @@ func otherCopyErr(node, model string) error {
 // nothing. Free space that is not known is left to the node to judge. c.mu must be held.
 func (c *Controller) roomForOtherLocked(id string, m *ModelRec) string {
 	n := c.nodes[id]
-	if n.Hello.ModelsFreeBytes == 0 {
-		return ""
-	}
-	loaded, keep := "", int64(0)
+	free, loaded, keep, caches := n.Hello.ModelsFreeBytes, "", int64(0), int64(0)
 	if hb := c.peekLiveLocked(id).hb; hb != nil {
 		loaded = hb.LoadedModel
 		if hb.Storage != nil {
 			keep = int64(min(hb.Storage.DiskTotal/50, 512<<20)) // diskKeep, which the node goes by
+			free = max(free, hb.Storage.DiskFree)               // the hello may be from before something was deleted
+			caches = hb.Storage.ChatCaches                      // these go for a model whatever the settings (makeRoom, makeRoomUnderLimit)
 		}
+	}
+	if free == 0 {
+		return ""
 	}
 	frees := func(on bool) (total int64) { // what the node may remove by itself to make room
 		if on {
@@ -115,9 +118,10 @@ func (c *Controller) roomForOtherLocked(id string, m *ModelRec) string {
 		return total
 	}
 	old, need := storedOn(n, m.Name).Bytes, totalBytes(m.Files)
-	have := int64(n.Hello.ModelsFreeBytes) - keep + old + frees(!c.settings.AutoFreeOff)
-	if room, _, limited := c.storageRoom(id, n); limited {
-		have = min(have, room+old+frees(n.StorageFull != "refuse"))
+	have := int64(free) - keep + old + caches + frees(!c.settings.AutoFreeOff)
+	if _, _, limited := c.storageRoom(id, n); limited {
+		room := int64(n.StorageLimitGB*(1<<30)) - c.peekLiveLocked(id).hb.Storage.Total // below 0 when over the limit: that much must go first
+		have = min(have, room+old+caches+frees(n.StorageFull != "refuse"))
 	}
 	if need <= have {
 		return ""

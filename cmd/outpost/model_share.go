@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,10 @@ type ModelShare struct {
 	Path      string `json:"path"`
 	AutoAdd   bool   `json:"auto_add,omitempty"`  // add every model found here to the library without asking
 	Downloads bool   `json:"downloads,omitempty"` // models stored on the controller are downloaded here instead (one folder at most)
+
+	// Skip holds the files (first file of a model, relative to Path) of models that a person removed from the library
+	// while AutoAdd was on: they are not added by themselves again. Lists are replaced, never changed in place.
+	Skip []string `json:"skip,omitempty"`
 }
 
 const (
@@ -77,6 +82,7 @@ type shareStatus struct {
 	Downloads bool        `json:"downloads"`
 	finds     []shareFind // models in the folder
 	sizes     map[string]int64
+	unread    []string // folders in it that could not be read
 	busy      bool
 	started   time.Time // when the running scan began
 	scanned   time.Time // when the scan that filled finds and sizes began
@@ -277,27 +283,30 @@ func groupGGUF(dir string, files []ModelFile) []shareFind {
 	return out
 }
 
-// scanShareTree walks a share and returns its models, the size of every GGUF file by relative path, and
-// whether the walk was cut short. Hidden folders, symbolic links and anything that is not a .gguf file are
+// shareReadDir lists a folder of a share (changed by tests).
+var shareReadDir = os.ReadDir
+
+// scanShareTree walks a share and returns its models, the size of every GGUF file by relative path, the folders below
+// the root that could not be read (nothing is known about what is in them), and whether the walk was cut short. Hidden folders, symbolic links and anything that is not a .gguf file are
 // skipped; a folder with a .part file is still being written and is skipped too.
-func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, truncated bool, err error) {
+func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, unread []string, truncated bool, err error) {
 	st, err := os.Stat(root)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	if !st.IsDir() {
-		return nil, nil, false, errors.New("that is not a folder: give the path of a folder")
+		return nil, nil, nil, false, errors.New("that is not a folder: give the path of a folder")
 	}
 	sizes = map[string]int64{}
 	seen := 0
-	var walk func(rel string, depth int)
-	walk = func(rel string, depth int) {
+	var walk func(rel string, depth int) error
+	walk = func(rel string, depth int) error {
 		if truncated {
-			return
+			return nil
 		}
-		entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+		entries, err := shareReadDir(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
-			return
+			return err
 		}
 		var files []ModelFile
 		var subs []string
@@ -305,7 +314,7 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 		for _, e := range entries {
 			if seen++; seen > shareScanMaxEnt {
 				truncated = true
-				return
+				return nil
 			}
 			name := e.Name()
 			if name == shareDownloadMark {
@@ -326,7 +335,10 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 			if !e.Type().IsRegular() || !strings.HasSuffix(strings.ToLower(name), ".gguf") || !validName(name) {
 				continue
 			}
-			if info, err := e.Info(); err == nil && info.Size() > 0 {
+			if info, err := e.Info(); err != nil { // not known to be gone: a server that goes away gives this too
+				partial = true
+				unread = append(unread, rel)
+			} else if info.Size() > 0 {
 				files = append(files, ModelFile{Path: name, Bytes: info.Size()})
 				sizes[path.Join(rel, name)] = info.Size()
 			}
@@ -336,11 +348,16 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 		}
 		sort.Strings(subs)
 		for _, s := range subs {
-			walk(s, depth+1)
+			if walk(s, depth+1) != nil {
+				unread = append(unread, s)
+			}
 		}
+		return nil
 	}
-	walk("", 0)
-	return finds, sizes, truncated, nil
+	if err := walk("", 0); err != nil {
+		return nil, nil, nil, false, err
+	}
+	return finds, sizes, unread, truncated, nil
 }
 
 // errShareAwaitsMount: only the empty mount point is there. Counting it as reachable would offer the
@@ -350,7 +367,7 @@ var errShareAwaitsMount = errors.New("the share is set up on the controller but 
 // scanShare reads one folder and stores the result. It may block for as long as the share does.
 func (c *Controller) scanShare(sh ModelShare) {
 	began := time.Now()
-	finds, sizes, truncated, err := scanShareTree(sh.Path) // reading the folder also sets off its automount
+	finds, sizes, unread, truncated, err := scanShareTree(sh.Path) // reading the folder also sets off its automount
 	if err == nil && shareAwaitsMount(sh.Path) {
 		err = errShareAwaitsMount
 	}
@@ -366,7 +383,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 		st.busy, st.Checked, st.Error, st.Truncated = false, time.Now(), "", truncated
 		switch {
 		case err == nil:
-			st.State, st.finds, st.sizes, st.Free, st.Models, st.scanned = "ok", finds, sizes, free, len(finds), began
+			st.State, st.finds, st.sizes, st.unread, st.Free, st.Models, st.scanned = "ok", finds, sizes, unread, free, len(finds), began
 		case errors.Is(err, errShareAwaitsMount):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, err.Error()
 		case errors.Is(err, fs.ErrNotExist):
@@ -480,12 +497,14 @@ func (c *Controller) missingShareAppeared() bool {
 }
 
 // applyShareState marks the library's network folder models offline or back, from the latest scans, and
-// fails a ready model whose file changed or went away while its folder answers.
+// fails a ready model whose file changed or went away while its folder answers. A folder below the root that could not be
+// read says nothing about its models.
 func (c *Controller) applyShareState() {
 	s := &c.modelShares
 	type view struct {
 		ok      bool
 		sizes   map[string]int64
+		unread  []string
 		cut     bool
 		scanned time.Time
 	}
@@ -493,7 +512,7 @@ func (c *Controller) applyShareState() {
 	s.mu.Lock()
 	for id := range s.roots {
 		if st := s.status[id]; st != nil {
-			views[id] = view{ok: st.State == "ok", sizes: st.sizes, cut: st.Truncated, scanned: st.scanned}
+			views[id] = view{ok: st.State == "ok", sizes: st.sizes, unread: st.unread, cut: st.Truncated, scanned: st.scanned}
 		}
 	}
 	s.mu.Unlock()
@@ -514,7 +533,7 @@ func (c *Controller) applyShareState() {
 		if modelCheckBackground && shareCheckDue(m, now) {
 			recheck = append(recheck, m) // its file check found the folder away (at start, before the mount): try again
 		}
-		if m.Status != "ready" || v.cut || m.readyAt.After(v.scanned) {
+		if m.Status != "ready" || v.cut || underAny(m.ShareDir, v.unread) || m.readyAt.After(v.scanned) {
 			continue // readyAt: its files were finished after this scan began reading, so the scan may not have seen them
 		}
 		for _, f := range m.Files {
@@ -523,6 +542,26 @@ func (c *Controller) applyShareState() {
 				c.saveModelLocked(m)
 				break
 			}
+		}
+	}
+	forgot := false
+	for i := range c.settings.ModelShares { // a removed model whose file left the folder: one that appears there later is new
+		sh := &c.settings.ModelShares[i]
+		v := views[sh.ID]
+		if len(sh.Skip) == 0 || !v.ok || v.cut || v.sizes == nil {
+			continue
+		}
+		keep := slices.DeleteFunc(slices.Clone(sh.Skip), func(f string) bool {
+			_, there := v.sizes[f]
+			return !there && !underAny(path.Dir(f), v.unread)
+		})
+		if len(keep) != len(sh.Skip) {
+			sh.Skip, forgot = keep, true
+		}
+	}
+	if forgot {
+		if err := c.saveSettingsLocked(); err != nil {
+			log.Printf("network folders: removed models not saved: %v", explainErr(err))
 		}
 	}
 	c.mu.Unlock()
@@ -535,6 +574,66 @@ func (c *Controller) applyShareState() {
 	}
 	s.mu.Unlock()
 	c.autoAddShares()
+}
+
+// underAny says whether dir (relative, with "/"; "" or "." is the root) is one of dirs or below one.
+func underAny(dir string, dirs []string) bool {
+	dir = path.Clean(dir)
+	return slices.ContainsFunc(dirs, func(d string) bool {
+		d = path.Clean(d)
+		return d == "." || dir == d || strings.HasPrefix(dir, d+"/")
+	})
+}
+
+// skipShareModelLocked remembers that a person removed m from the library, when its folder adds models by itself: the
+// next scan would bring it back, or add another copy of it in the folder under the same name. c.mu must be held.
+func (c *Controller) skipShareModelLocked(m *ModelRec) {
+	if m.Source != "share" || len(m.Files) == 0 {
+		return
+	}
+	for i := range c.settings.ModelShares {
+		if sh := &c.settings.ModelShares[i]; sh.ID == m.Share && sh.AutoAdd {
+			skip := appendUnique(slices.Clone(sh.Skip), path.Join(m.ShareDir, m.Files[0].Path))
+			for _, f := range c.shareCopies(sh.ID, m.Name) {
+				skip = appendUnique(skip, f)
+			}
+			c.setSkipLocked(sh, skip)
+			return
+		}
+	}
+}
+
+// shareCopies are the models of that name in a network folder, as ModelShare.Skip names them.
+func (c *Controller) shareCopies(share, name string) (out []string) {
+	s := &c.modelShares
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.status[share]; st != nil {
+		for _, f := range st.finds {
+			if f.Name == name {
+				out = append(out, path.Join(f.Dir, f.Files[0].Path))
+			}
+		}
+	}
+	return out
+}
+
+// unskipShareModelLocked forgets that: a person added the model again. c.mu must be held.
+func (c *Controller) unskipShareModelLocked(m *ModelRec) {
+	for i := range c.settings.ModelShares {
+		sh := &c.settings.ModelShares[i]
+		if f := path.Join(m.ShareDir, m.Files[0].Path); sh.ID == m.Share && slices.Contains(sh.Skip, f) {
+			c.setSkipLocked(sh, slices.DeleteFunc(slices.Clone(sh.Skip), func(s string) bool { return s == f }))
+			return
+		}
+	}
+}
+
+func (c *Controller) setSkipLocked(sh *ModelShare, skip []string) {
+	sh.Skip = skip
+	if err := c.saveSettingsLocked(); err != nil {
+		log.Printf("network folders: removed models not saved: %v", explainErr(err))
+	}
 }
 
 // sharePlace is the key of one model file in a network folder, for knownModelPlacesLocked.
@@ -624,6 +723,7 @@ func (c *Controller) adoptFromShare(fm *foundModel) string {
 	m.Hashing = true
 	c.models[m.Name] = m
 	c.saveModelLocked(m)
+	c.unskipShareModelLocked(m)
 	c.mu.Unlock()
 	go c.checkShareModel(m)
 	return ""
@@ -811,13 +911,17 @@ func (c *Controller) checkShareModel(m *ModelRec) {
 	go c.fillModelShape(m)
 }
 
-// autoAddShares adds what the folders marked "Add new models automatically" hold and the library does not.
+// autoAddShares adds what the folders marked "Add new models automatically" hold and the library does not, but for models
+// that a person removed from it (ModelShare.Skip).
 func (c *Controller) autoAddShares() {
 	c.mu.Lock()
 	known := c.knownModelPlacesLocked()
 	auto := map[string]bool{}
 	for _, sh := range c.settings.ModelShares {
 		auto[sh.ID] = sh.AutoAdd
+		for _, f := range sh.Skip {
+			known[sharePlace(sh.ID, "", f)] = true
+		}
 	}
 	c.mu.Unlock()
 	seen := map[string]bool{}
@@ -1016,6 +1120,9 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if req.AutoAdd != nil {
+			if *req.AutoAdd && !sh.AutoAdd {
+				sh.Skip = nil // switched on anew: every model in the folder is wanted
+			}
 			sh.AutoAdd = *req.AutoAdd
 		}
 		if req.Downloads != nil {
@@ -1070,6 +1177,10 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
+		if i := slices.IndexFunc(c.settings.ModelSharesGone, func(g ModelShare) bool { return g.Path == sh.Path }); i >= 0 {
+			sh.ID = c.settings.ModelSharesGone[i].ID // its models in the library name the folder by its ID
+			c.settings.ModelSharesGone = slices.Delete(slices.Clone(c.settings.ModelSharesGone), i, i+1)
+		}
 		c.settings.ModelShares = append(c.settings.ModelShares, sh)
 		err = c.saveSettingsLocked()
 		list := append([]ModelShare{}, c.settings.ModelShares...)
@@ -1085,10 +1196,23 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
 		c.mu.Lock()
 		var keep []ModelShare
+		used := map[string]bool{}
+		for _, m := range c.models {
+			used[m.Share] = true
+		}
+		var kept []ModelShare // only those that a model still needs
+		for _, g := range c.settings.ModelSharesGone {
+			if used[g.ID] {
+				kept = append(kept, g)
+			}
+		}
 		found := false
 		for _, sh := range c.settings.ModelShares {
 			if sh.ID == id {
 				found = true
+				if used[id] {
+					kept = append(kept, ModelShare{ID: sh.ID, Name: sh.Name, Path: sh.Path})
+				}
 				continue
 			}
 			keep = append(keep, sh)
@@ -1098,7 +1222,7 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"error": gone("folder")})
 			return
 		}
-		c.settings.ModelShares = keep
+		c.settings.ModelShares, c.settings.ModelSharesGone = keep, kept
 		err := c.saveSettingsLocked()
 		c.mu.Unlock()
 		if err != nil {

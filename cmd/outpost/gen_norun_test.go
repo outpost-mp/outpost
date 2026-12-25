@@ -106,7 +106,7 @@ func TestPicturesFailWhenOnlyThatNodeIsLeft(t *testing.T) {
 	if n := installs(); n != 1 {
 		t.Errorf("tried %d times", n)
 	}
-	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), "old: stable-diffusion.cpp does not run") {
+	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), "The picture program does not run there: old") {
 		t.Errorf("a new picture: %v", err)
 	}
 	if code, body := genAsk(t, c, "POST", "/api/images/"+id+"/retry", ""); code != 200 {
@@ -203,7 +203,7 @@ func TestRetryAndRefusalWithAPausedNode(t *testing.T) {
 	id := askPicture(t, c, 1)
 	waitUntil(t, "the other node to be tried", func() bool { return installs() == 1 })
 	waitGen(t, c, id, "queued")
-	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), ": paused") {
+	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), "right now. Paused: ") {
 		t.Errorf("a new picture: %v", err)
 	}
 	if code, body := genAsk(t, c, "POST", "/api/images/"+id+"/retry", ""); code != 200 {
@@ -219,4 +219,44 @@ func TestRetryAndRefusalWithAPausedNode(t *testing.T) {
 	c.mu.Unlock()
 	c.genKick()
 	waitGen(t, c, id, "failed")
+}
+
+// A refused picture names every node and what keeps it from making one.
+func TestARefusedPictureNamesEveryNode(t *testing.T) {
+	c := genController(t)
+	c.mu.Lock()
+	base := *c.nodes["n"].Hello
+	node := func(id, name string, online bool, hb *Heartbeat, h Hello) {
+		c.nodes[id] = &NodeRec{ID: id, Name: name, Hello: &h}
+		lv := c.liveLocked(id)
+		if lv.conn, lv.hb = nil, hb; online {
+			lv.conn = &nodeConn{}
+		}
+	}
+	h := base
+	h.Models = []ModelInfo{{Name: imageModel("z-image-turbo-q4").Dir()}}
+	node("n", "gaming", false, &Heartbeat{}, h)
+	node("n2", "server", true, &Heartbeat{Paused: true, PausedBy: "web"}, base)
+	node("n3", "desk", true, &Heartbeat{Paused: true, PausedBy: "tray"}, base)
+	node("n4", "laptop", true, &Heartbeat{Paused: true, PausedBy: restBattery}, base)
+	h = base
+	h.Arch = "arm64"
+	node("n5", "pi", true, &Heartbeat{}, h)
+	h = base
+	h.GPUs = []GPUInfo{base.GPUs[0]}
+	h.GPUs[0].VRAMBytes = 1 << 30
+	node("n6", "old", true, &Heartbeat{}, h)
+	c.mu.Unlock()
+	_, err := c.newGen(GenRequest{Model: "z-image-turbo-q4", Prompt: "a cat", Width: 512, Height: 512}, "web")
+	want := "no node can run Z-Image Turbo (Q4) at 512x512 right now. Paused: desk, server. Paused while on battery: laptop. Offline: gaming. Not enough memory for it: old. There is no picture program for this kind of machine: pi."
+	if err == nil || err.Error() != want {
+		t.Errorf("got  %v\nwant %s", err, want)
+	}
+	// The chat tool does not send the person to download a model that is there.
+	if model, why := c.readyImageModel(); model != "" || !strings.Contains(why, "Paused: desk, server.") {
+		t.Errorf("chat: %q %q", model, why)
+	}
+	if got := whyNoNode(nil); got != "There are no nodes yet." {
+		t.Error(got)
+	}
 }

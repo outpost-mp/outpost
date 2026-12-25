@@ -26,6 +26,7 @@ const (
 
 type ignoreRule struct {
 	pat      string
+	parts    []string // of a pattern with "**": the whole pattern, cut at its slashes
 	neg      bool
 	dirOnly  bool
 	anchored bool
@@ -36,13 +37,16 @@ type ignoreSet struct{ rules []ignoreRule }
 // loadIgnore reads <repo>/.outpostignore on top of the built-in defaults. The
 // syntax is a subset of .gitignore: comments, "!" negation, trailing "/" for
 // directories, a "/" inside or at the start anchors the pattern, "*" "?" "[]"
-// globs, and a leading "**/" or trailing "/**".
+// globs, "**/" in front or between for any number of folders, and a trailing "/**".
+// A trailing "/**" hides the folder itself: "docs/**" is "docs", in any folder, where git would hide only what is in
+// the top one. It stays so, because people's files count on what it hides.
 func loadIgnore(repo string) *ignoreSet {
 	s := &ignoreSet{}
 	s.add(".git/")
 	s.add("node_modules/")
 	if data, err := os.ReadFile(filepath.Join(repo, ignoreFileName)); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
+		// Some Windows editors put a byte order mark in front, which would spoil the first line.
+		for _, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 			s.add(line)
 		}
 	}
@@ -59,11 +63,15 @@ func (s *ignoreSet) add(line string) {
 		r.neg = true
 		line = line[1:]
 	}
-	line = strings.TrimSuffix(line, "/**")
+	if line == "/**" {
+		line = "**" // everything
+	}
+	line, inside := strings.CutSuffix(line, "/**")
 	if strings.HasSuffix(line, "/") {
 		r.dirOnly = true
 		line = strings.TrimSuffix(line, "/")
 	}
+	whole := strings.TrimPrefix(line, "/")
 	line = strings.TrimPrefix(line, "**/")
 	if strings.HasPrefix(line, "/") {
 		r.anchored = true
@@ -75,6 +83,19 @@ func (s *ignoreSet) add(line string) {
 		return
 	}
 	r.pat = line
+	if r.neg {
+		whole = strings.ReplaceAll(whole, "[!", "[^") // see globMatch
+	}
+	stars := r.anchored && strings.Contains(whole, "**")
+	switch {
+	case inside && (stars || !r.neg): // what is in the folder; "a/**" goes on hiding it after "!a/", as in git
+		r.parts = strings.Split(whole+"/**", "/")
+	case stars:
+		r.parts = strings.Split(whole, "/")
+		if r.neg {
+			r.pat = whole // nothing beyond parts
+		}
+	}
 	s.rules = append(s.rules, r)
 }
 
@@ -94,7 +115,8 @@ func (s *ignoreSet) ignored(rel string) bool {
 			if r.anchored {
 				target = prefix
 			}
-			if ok, _ := path.Match(r.pat, target); ok {
+			ok, _ := path.Match(r.pat, target)
+			if ok || !r.neg && globMatch(r.pat, target) || matchParts(r.parts, comps[:i+1]) {
 				hit = !r.neg
 			}
 		}
@@ -103,6 +125,43 @@ func (s *ignoreSet) ignored(rel string) bool {
 		}
 	}
 	return false
+}
+
+// globMatch is path.Match that also knows git's way to write "none of these": "[!a]" for "[^a]". It goes on
+// matching what path.Match takes that for ("!" or "a"), which is right for hiding, but would show too much for a "!" line.
+func globMatch(pat, name string) bool {
+	ok, _ := path.Match(pat, name)
+	if !ok && strings.Contains(pat, "[!") {
+		ok, _ = path.Match(strings.ReplaceAll(pat, "[!", "[^"), name)
+	}
+	return ok
+}
+
+// matchParts matches a path with a pattern, both cut at their slashes. "**" stands for any number of folders, none too,
+// but at the end for at least one name: "a/**" is what is in a, not a itself.
+func matchParts(pat, comps []string) bool {
+	if len(pat) == 0 {
+		return false
+	}
+	at := make([]bool, len(comps)+1) // at[j]: the pattern so far matches the first j names
+	at[0] = true
+	for i, p := range pat {
+		next := make([]bool, len(comps)+1)
+		if p == "**" {
+			next[0] = at[0] && i < len(pat)-1
+			for j := range comps {
+				next[j+1] = next[j] || at[j] || at[j+1] && i < len(pat)-1
+			}
+		} else {
+			for j, name := range comps {
+				if at[j] {
+					next[j+1] = globMatch(p, name)
+				}
+			}
+		}
+		at = next
+	}
+	return at[len(comps)]
 }
 
 // ---- index ----

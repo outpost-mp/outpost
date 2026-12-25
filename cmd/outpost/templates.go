@@ -466,7 +466,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		ThenWhen *string    `json:"then_when"` // passed or always
 		Triggers *[]Trigger `json:"triggers"`  // replaces the triggers; [] clears them
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
@@ -557,6 +557,13 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 	}
 	c.mu.Lock()
 	if t := c.templateLocked(cp.ID); t != nil {
+		if cp.Headless != t.Headless {
+			if err := c.headlessChainLocked(&cp); err != nil {
+				c.mu.Unlock()
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+		}
 		// Runs started while this edit was checked (a schedule, a chain or an event trigger) stay recorded.
 		cp.Runs, cp.LastRun, cp.LastTask, cp.LastNote = t.Runs, t.LastRun, t.LastTask, t.LastNote
 		if req.Schedule == nil && req.Paused == nil { // and a run that came due meanwhile is not started again

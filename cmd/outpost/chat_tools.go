@@ -107,7 +107,8 @@ type webStats struct {
 	carried bool
 }
 
-var pageURLRe = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `)\]]+`)
+// pageURLRe finds the addresses in a text.
+var pageURLRe = regexp.MustCompile(`https?://` + urlRest + `+`)
 
 // pageKey normalises an address for comparison: no fragment, no trailing slash or punctuation, lower-case host.
 func pageKey(raw string) string {
@@ -122,7 +123,7 @@ func pageKey(raw string) string {
 }
 
 // bareHostRe finds an address typed without http:// in front (docs.example.com/guide).
-var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'])((?:[a-z0-9-]+\.)+[a-z]{2,}/[^\s<>"'` + "`" + `)\]]*)`)
+var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
 
 // seedUserURLs records the addresses in the person's own messages and what they attached to them.
 func (s *webStats) seedUserURLs(texts ...string) {
@@ -369,13 +370,16 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		// Always refuses internal addresses, whatever the pasted-links setting says: a search result
 		// is untrusted and could tell the model to fetch something on the home network.
 		p, seen := st.read[pageKey(args.URL)]
-		if !seen {
-			var err error
-			if p, err = chatPageFetch(ctx, args.URL, false); err != nil {
+		if !seen || p.Partial {
+			whole, err := chatPageFetch(ctx, args.URL, false)
+			switch {
+			case err == nil:
+				p = whole
+				st.keep(args.URL, p)
+			case !seen: // else the part that was read will do; it says that the page goes on
 				st.fail(err.Error())
 				return "Error: the page could not be read (" + err.Error() + "), so what it says is not known. Try another result, or say that it could not be read."
 			}
-			st.keep(args.URL, p)
 		}
 		st.taint()
 		return p.forModel(st.ask, args.Start, capChars-len(citeAsk)) + citeAsk

@@ -1,6 +1,7 @@
 import asyncio, sys, json
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
+from whofixed import check_fixer
 import os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
@@ -24,7 +25,10 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/1-new-{scheme}.png")
-        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
+        await pg.click("#pj-mode [data-mode=task]")
+        # Claude for the whole task: it also fixes the tests (edit.py and taskrewind.py keep the default, just the plan)
+        await pg.click("#pick-btn"); await pg.click('[data-pick-for="more"]'); await pg.keyboard.press("Escape")
+        await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
         await pg.click("#chat-send")
         await wait_status(pg, ["Has questions"])
         await pg.wait_for_timeout(800)
@@ -48,6 +52,7 @@ async def main():
         await wait_status(pg, ["Done"], 180)
         await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/5-done-{scheme}.png")
+        await check_fixer(pg, tid, whole_task=True)
         await pg.fill("#tm-text", "Add a --top N option that prints only the N most common words.")
         await pg.click("#tm-send")
         await wait_status(pg, ["Plan ready"])

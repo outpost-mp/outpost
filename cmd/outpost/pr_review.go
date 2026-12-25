@@ -135,8 +135,9 @@ func fetchPR(ctx context.Context, repo string, n int, token string) (info prInfo
 	return info, string(d), truncated, nil
 }
 
-// prReviewPrompt builds the user message within budget characters; the diff is cut to fit.
-func prReviewPrompt(p *Project, info prInfo, diff string, truncated bool, budget int) string {
+// prReviewPrompt builds the user message within budget characters; the diff is cut to fit, and cut says whether the model
+// sees only part of it.
+func prReviewPrompt(p *Project, info prInfo, diff string, truncated bool, budget int) (prompt string, cut bool) {
 	p.mu.Lock()
 	rules := strings.TrimSpace(p.Instructions)
 	p.mu.Unlock()
@@ -155,7 +156,7 @@ func prReviewPrompt(p *Project, info prInfo, diff string, truncated bool, budget
 		b.WriteString("\n…(the diff was cut here: the rest could not be read)\n")
 	}
 	b.WriteString("=== END OF PULL REQUEST ===\n")
-	return b.String()
+	return b.String(), truncated
 }
 
 // cutRune steps back from n to the start of a character so a cut never splits one.
@@ -231,10 +232,14 @@ func (c *Controller) handlePRReview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "that pull request has no changes to review"})
 		return
 	}
+	partly := cut
 	resp, err := c.projectComplete(ctx, p, c.me(r).ID, projectCall{
 		Spend: "prreview_" + p.ID, SpendLabel: pname + " · pull request review", Job: "Pull request review", Label: "Reviewing a pull request",
 		System: prReviewSystem, Budget: 60000, MaxOut: 2500, Temperature: 0.2,
-		User: func(budget int) string { return prReviewPrompt(p, info, diff, cut, budget) },
+		User: func(budget int) (prompt string) {
+			prompt, partly = prReviewPrompt(p, info, diff, cut, budget)
+			return prompt
+		},
 	})
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
@@ -245,7 +250,7 @@ func (c *Controller) handlePRReview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the model gave no text; try again or pick a different planner for the project"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"draft": clipText(draft, prCommentMax-400), "title": info.Title, "url": info.HTMLURL, "files": info.ChangedFiles, "cut": cut})
+	writeJSON(w, 200, map[string]any{"draft": clipText(draft, prCommentMax-400), "title": info.Title, "url": info.HTMLURL, "files": info.ChangedFiles, "cut": partly})
 }
 
 // cleanFence strips a code fence a model may wrap the whole answer in.

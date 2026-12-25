@@ -6,6 +6,7 @@
 import asyncio, json, os, re
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
+from whofixed import check_fixer
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
@@ -52,6 +53,7 @@ async def main():
         m = re.search(r"/tasks/(task_[0-9a-z]+)", pg.url)
         assert m, pg.url
         tid = m.group(1)
+        await check_fixer(pg, tid, whole_task=False)
         code, body = await pg.evaluate(GET, f"/api/tasks/{tid}")
         t = json.loads(body)
         files = [f for f in (t.get("touched") or []) if not f.endswith(".zip")]

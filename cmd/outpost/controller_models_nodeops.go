@@ -347,6 +347,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	if loadClaimHook != nil {
 		loadClaimHook() // tests: something else claims the node or a helper right here
 	}
+	settled := c.settledBuilds()
 	c.mu.Lock()
 	var refused string
 	switch {
@@ -379,8 +380,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.poolFreshLocked(id)
 	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
 	oldPool := n.Pool
-	n.LoadPrefs = &ml
+	n.LoadPrefs, n.PoolGave = &ml, nil
 	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
+	was := c.poolGaveLocked(id, settled, false)
 	for _, h := range req.Pool {
 		if hn := c.nodes[h]; hn != nil {
 			hn.LoadPrefs = nil // a helper lends memory instead of running its own model
@@ -396,7 +398,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		if ctx.Err() != nil {
 			return // cancelled by an unload
 		}
-		again := c.poolTried(id, err)
+		again := c.poolTried(id, was, err)
 		if err != nil {
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err) + again})

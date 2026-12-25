@@ -6,6 +6,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -513,5 +515,160 @@ func TestJoiningSubtasks(t *testing.T) {
 	}
 	if !slices.Equal(c.DependsOn, []string{"a"}) {
 		t.Errorf("%+v", c)
+	}
+}
+
+// taskCall sends body to a handler of the rig's task.
+func (r *planRig) taskCall(t *testing.T, h http.HandlerFunc, body string, vals ...string) {
+	t.Helper()
+	if code, msg := askTask(h, "t1", "", body, vals...); code != 200 {
+		t.Fatal(code, msg)
+	}
+	r.task.mu.Lock()
+	done := r.task.done
+	r.task.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (r *planRig) bigProject(t *testing.T) {
+	t.Helper()
+	r.task.Seeded = true
+	for i := range 30 {
+		writeAt(t, filepath.Join(r.task.repoDir(), fmt.Sprintf("m%d.py", i)), "def f():\n"+strings.Repeat("    x = 1\n", 400))
+	}
+}
+
+// The answer to the planner's request for files still has the linked page and the project's memory.
+func TestPlannerKeepsLinksAndMemoryWhenItAsksForFiles(t *testing.T) {
+	r := newPlanRig(t, `{"need_files":["m1.py"]}`, goodPlan)
+	r.bigProject(t)
+	if _, code, err := r.c.addMemory("", "Uses Go 1.26.", "", "test"); err != nil {
+		t.Fatal(code, err)
+	}
+	r.task.Messages[0].Text = "follow the spec at https://docs.example.com/need-files"
+	webCacheMu.Lock()
+	storeWebCacheLocked("false|https://docs.example.com/need-files", webEntry{text: "THE-SPEC-TEXT", at: time.Now()})
+	webCacheMu.Unlock()
+	r.c.planTask(shortCtx(t), r.task)
+	if len(r.asks) != 2 || !strings.Contains(r.asks[1], "Files you asked for") {
+		t.Fatal(len(r.asks), r.logs())
+	}
+	for i, a := range r.asks {
+		if strings.Count(a, "THE-SPEC-TEXT") != 1 || strings.Count(a, "Uses Go 1.26.") != 1 {
+			t.Errorf("prompt %d lost the linked page or the memory, or has it twice", i)
+		}
+	}
+}
+
+// A change to a waiting plan fails: Try again asks the planner again instead of offering the old plan.
+func TestTryAgainAfterAFailedChangeToThePlan(t *testing.T) {
+	r := newPlanRig(t, goodPlan, "error", goodPlan)
+	r.c.planTask(shortCtx(t), r.task)
+	r.taskCall(t, r.c.handleTaskMessage, `{"text":"write it in Go instead"}`)
+	if r.task.Status != "failed" {
+		t.Fatal(r.kinds())
+	}
+	r.taskCall(t, r.c.handleResumeTask, `{}`)
+	if len(r.asks) != 3 || !strings.Contains(r.asks[2], "write it in Go instead") || r.task.Status != "awaiting_approval" {
+		t.Errorf("%d calls, %s", len(r.asks), r.kinds())
+	}
+	// Answered now: a later failure with nothing new asked offers the plan that is there.
+	r.task.mu.Lock()
+	defer r.task.mu.Unlock()
+	if got := r.task.resumeFromLocked("failed", ""); got != "awaiting_approval" {
+		t.Error(got)
+	}
+}
+
+// Files edited by hand after a failed request: Try again plans the request, with its pictures, not the edits.
+func TestTryAgainAfterEditsByHandPlansTheRequest(t *testing.T) {
+	r := newPlanRig(t, "error", goodPlan)
+	<-r.c.projects["p1"].slot // nobody else works in the project
+	writeAt(t, filepath.Join(r.task.repoDir(), "old.py"), "x = 1\n")
+	r.task.Status = "done"
+	r.taskCall(t, r.c.handleTaskMessage, `{"text":"add a leaderboard"}`)
+	if r.task.Status != "failed" {
+		t.Fatal(r.kinds())
+	}
+	for i := range r.task.Messages {
+		if r.task.Messages[i].Text == "add a leaderboard" {
+			r.task.Messages[i].Images = []string{"board.png"}
+		}
+	}
+	r.taskCall(t, r.c.handleSaveTaskFile, `{"path":"old.py","content":"x = 2\n"}`)
+	r.taskCall(t, r.c.handleResumeTask, `{}`)
+	_, conv, _ := strings.Cut(r.asks[len(r.asks)-1], "Conversation about this request:")
+	if !strings.Contains(conv, "User: add a leaderboard") || !strings.Contains(conv, "attached 1 image") || roundRequestText(r.task) != "add a leaderboard" {
+		t.Errorf("the request being planned is: %.200q", conv)
+	}
+	if r.task.Round != 4 || !slices.Contains(r.task.roundNumbers(), 3) {
+		t.Errorf("round %d, kept %v: the edits keep a round of their own", r.task.Round, r.task.roundNumbers())
+	}
+}
+
+// An edited opening request is a first request again: tests first, and the project's own test command.
+func TestEditedOpeningRequestIsPlannedAsTheFirst(t *testing.T) {
+	for _, seeded := range []bool{false, true} {
+		r := newPlanRig(t, goodPlan)
+		<-r.c.projects["p1"].slot
+		tk := r.task
+		r.c.projects["p1"].TestCommand = "make check-all"
+		tk.Messages[0].ID = "m1"
+		tk.TestFirst, tk.Seeded, tk.Status = !seeded, seeded, "cancelled"
+		want := testFirstRules
+		if seeded {
+			want = "make check-all"
+			writeAt(t, filepath.Join(tk.repoDir(), "old.py"), "x = 1\n")
+		}
+		if !strings.Contains(r.c.plannerPrompt(tk, 100000, nil), want) {
+			t.Fatal("setup")
+		}
+		r.taskCall(t, r.c.handleEditMessage, `{"text":"a dice game with cards"}`, "msg", "m1")
+		if tk.Round != 2 || !strings.Contains(r.asks[0], want) {
+			t.Errorf("seeded %v, round %d: the planner is not told %.40q", seeded, tk.Round, want)
+		}
+		if !seeded && len(r.asks) < 2 {
+			t.Error("a plan without tests first was accepted")
+		}
+		// A real follow-up is not one.
+		tk.mu.Lock()
+		tk.Round = 3
+		first := tk.firstRequestLocked()
+		tk.mu.Unlock()
+		if first {
+			t.Error("a follow-up counts as the first request")
+		}
+	}
+}
+
+// Paused at the cap while planning, then given to a node: the prompt is made again, at the node's size.
+func TestPlanningGivenToANodeAtTheCapFitsTheNode(t *testing.T) {
+	r := newPlanRig(t, goodPlan)
+	r.bigProject(t)
+	r.c.nodes["n1"].LoadPrefs = nil
+	want := r.c.plannerBudget(r.task)
+	r.task.Planner = "claude"
+	if big := len(r.c.plannerPrompt(r.task, r.c.plannerBudget(r.task), nil)); big <= want {
+		t.Fatalf("setup: %d bytes for Claude, %d fit the node", big, want)
+	}
+	r.task.CapUSD, r.task.ClaudeModel, r.task.resume = 0.0001, defaultClaudeModel, make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() { r.c.planTask(shortCtx(t), r.task); close(done) }()
+	waitFor(t, func() bool {
+		r.task.mu.Lock()
+		defer r.task.mu.Unlock()
+		return r.task.Status == "paused_cap"
+	})
+	if code, msg := askTask(r.c.handleResumeTask, "t1", "", `{"planner":"node:n1"}`); code != 200 {
+		t.Fatal(code, msg)
+	}
+	<-done
+	if len(r.asks) == 0 || len(r.asks[0]) > want || r.task.Status != "awaiting_approval" {
+		t.Errorf("%d calls, %s, the node can take %d bytes", len(r.asks), r.kinds(), want)
+	}
+	if len(r.asks) > 0 {
+		t.Logf("sent %d bytes", len(r.asks[0]))
 	}
 }

@@ -441,7 +441,7 @@ func TestPictureSpecLimits(t *testing.T) {
 	for name, f := range map[string]func() GenSpec{
 		"longest prompt": func() GenSpec {
 			s := good()
-			s.Prompt, s.Negative = strings.Repeat("a", 4000), strings.Repeat("b", 4000)
+			s.Prompt, s.Negative = strings.Repeat("ж", 4000), strings.Repeat("中", 4000)
 			return s
 		},
 		"smallest":       func() GenSpec { s := good(); s.Width, s.Height, s.Steps, s.CFG = 256, 256, 1, 0; return s },

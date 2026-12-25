@@ -872,11 +872,16 @@ func restOfProject(repo string, plan *Plan, spec PlanSubtask, room int) string {
 }
 
 // deletedText shows a worker what the files deleted this round had in them, as far as room goes: a plan that splits a file
-// deletes it before the first subtask starts, and the parts were then written from the plan's description alone.
+// deletes it before the first subtask starts, and the parts were then written from the plan's description alone. A file
+// that .outpostignore hides stays hidden.
 func deletedText(t *Task, room int) string {
 	room = min(room, restOfProjectMax)
 	var b strings.Builder
+	ig := loadIgnore(t.repoDir())
 	for _, f := range t.deletedFiles() {
+		if ig.ignored(f) {
+			continue
+		}
 		data, err := t.deletedFile(f)
 		if err != nil || !textFile(data) || b.Len()+len(data)+len(f)+40 > room {
 			continue

@@ -185,7 +185,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
 		if gone := t.deletedFiles(); len(gone) > 0 {
-			output += "\n(This change deleted " + strings.Join(gone, ", ") + ". What replaces them must behave the same; read_file still shows what they had.)"
+			output += "\n(This change deleted " + someOf(gone) + ". What replaces them must behave the same; read_file still shows what they had.)"
 		}
 		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 		if err != nil {
@@ -252,6 +252,7 @@ func changedTests(changed []string) []string {
 // on and the model supports it, else with a single request that answers in file blocks. It returns
 // the files it changed. shownCmd is the command text for the prompts.
 func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) ([]string, error) {
+	var changed []string
 	if c.agentEnabled() {
 		ch, err := c.agentFix(ctx, t, plan, shownCmd, output, history, round)
 		switch {
@@ -263,11 +264,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "The planner cannot use tools here; fixing with a single request instead.")
 		case errors.Is(err, errAgentToolParse):
 			t.logf("warn", "The model's tool calls kept getting cut off; fixing with a single request instead.")
+			changed = ch // what it wrote before that is part of this round
 		default:
 			return nil, err
 		}
 	}
-	var changed []string
 	budget := c.plannerBudget(t)
 	// A local planner has a small window: keep the test output to a third
 	// of it so the code under test still fits.
@@ -289,6 +290,11 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 		repoSnapshotFirst(t.repoDir(), budget-len(asked)-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 	if err != nil {
+		if len(changed) > 0 && ctx.Err() == nil && !errors.Is(err, errCancelled) {
+			t.logf("warn", "The single request failed too (%v); testing what was changed before.", err)
+			t.touch(changed...)
+			return changed, nil
+		}
 		return nil, err
 	}
 	for _, b := range resp.FileBlocks() {
@@ -297,7 +303,9 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 			t.logf("warn", "Ignored a fix for %s: %v", p, err)
 			continue
 		}
-		changed = append(changed, p)
+		if !slices.Contains(changed, p) {
+			changed = append(changed, p)
+		}
 	}
 	t.touch(changed...)
 	return changed, nil

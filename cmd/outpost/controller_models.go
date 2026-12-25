@@ -1050,6 +1050,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	m, ok := c.models[name]
 	if ok {
 		delete(c.models, name)
+		c.skipShareModelLocked(m)
 		if m.cancel != nil {
 			m.cancel()
 		}

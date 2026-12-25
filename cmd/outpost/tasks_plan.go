@@ -75,17 +75,18 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.flushQueuedLocked() // notes still waiting (Send now, a re-plan) join the round's messages, so they are in this prompt
 	t.mu.Unlock()
 	budget := c.plannerBudget(t)
-	user := c.plannerPrompt(t, budget, nil)
+	extra := "" // belongs to every prompt of this pass, also the one with the files the planner asks for
 	if web := c.webContext(ctx, c.roundURLs(t), t.Owner); strings.TrimSpace(web) != "" {
-		user += web
+		extra += web
 		t.mu.Lock() // pages an outsider wrote went into the planner's prompt: the owner approves the plan first
 		if t.HoldReason == "" {
 			t.HoldReason = plannerWebHold
 		}
 		t.mu.Unlock()
 	}
-	user += c.stashContext(ctx, t)
-	user += c.taskMemory(t)
+	extra += c.stashContext(ctx, t)
+	extra += c.taskMemory(t)
+	user := c.plannerPrompt(t, budget, nil) + extra
 	c.mu.Lock()
 	webSearch := c.settings.WebSearch
 	c.mu.Unlock()
@@ -95,7 +96,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	indexed := t.roundHasFiles() && repoNeedsIndex(t.repoDir(), budget)
 	t.mu.Lock()
 	mockup := t.Mockup
-	testFirst := t.TestFirst && t.Round == 1 && !t.Seeded
+	testFirst := t.TestFirst && t.firstRequestLocked() && !t.Seeded
 	t.mu.Unlock()
 	fetched, temp := false, 0.2
 	crashes := 0
@@ -129,6 +130,10 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			}
 		}
 		resp, err := c.plannerCall(ctx, t, req)
+		if errors.Is(err, errPlannerSwitched) && ctx.Err() == nil {
+			c.planTask(ctx, t) // from the start: the prompt was made for the other planner's size and tools
+			return
+		}
 		if err != nil && ctx.Err() == nil && !t.cloudPlanner() && isNodeProblem(err) {
 			// The task is pinned to this planner, so it has no other node to go to, as a chat has.
 			if crash == nil {
@@ -178,7 +183,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		if indexed && !fetched && json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 {
 			fetched = true
-			user = c.plannerPrompt(t, budget, need.NeedFiles)
+			user = c.plannerPrompt(t, budget, need.NeedFiles) + extra
 			t.logf("info", "The planner asked for %s from the project index.", countOf(len(need.NeedFiles), "file"))
 			attempt-- // the file exchange is not a failed attempt
 			continue
@@ -256,6 +261,10 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.logf("info", "Took impossible waits out of the plan: %s.", strings.Join(gone, ", "))
 		}
 		if err := validatePlan(p); err != nil {
+			lastErr = err
+			continue
+		}
+		if _, _, err := expandFileOps(t.repoDir(), p); err != nil {
 			lastErr = err
 			continue
 		}

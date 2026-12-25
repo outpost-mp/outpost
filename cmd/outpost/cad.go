@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -258,12 +259,33 @@ func cadExtract(reply string) (code string, ok bool) {
 	}
 	if code == "" {
 		t := strings.TrimSpace(reply)
-		if strings.Contains(t, ";") && strings.ContainsAny(t, "()") && !strings.Contains(t, "```") && len(t) > 20 {
+		if strings.Contains(t, ";") && strings.ContainsAny(t, "()") && !strings.Contains(t, "```") && len(t) > 20 && cadEndsLikeCode(t) {
 			code = t
 		}
 	}
 	code = strings.TrimSpace(code)
 	return code, code != ""
+}
+
+var cadBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+// cadEndsLikeCode tells a file without a fence from a sentence with a semicolon and brackets: its last line of code
+// ends a statement or a block.
+func cadEndsLikeCode(s string) bool {
+	last := ""
+	for _, line := range strings.Split(cadBlockComment.ReplaceAllString(s, ""), "\n") {
+		if line = strings.TrimSpace(stripLineComment(line)); line != "" {
+			last = line
+		}
+	}
+	return strings.HasSuffix(last, ";") || strings.HasSuffix(last, "}")
+}
+
+var cadOKRe = regexp.MustCompile(`(?i)^\W*OK\b`)
+
+// cadSaysOK reports whether the answer to the size check is an OK with some words after it, and no file.
+func cadSaysOK(reply string) bool {
+	return cadOKRe.MatchString(reply) && !strings.Contains(reply, "```")
 }
 
 // ---------- STL ----------
@@ -513,6 +535,7 @@ func (c *Controller) startCad(rec *CadRec, job cadJob) {
 func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error {
 	c.cad.mu.Lock()
 	prompt, maxRounds, check := rec.Prompt, rec.MaxRounds, rec.Check
+	asked := prompt + cadAsksSuffix(rec) // with what was asked for later, also when no file came of the first request
 	defs := rec.Overrides
 	c.cad.mu.Unlock()
 	code := c.cadCode(rec.ID)
@@ -543,7 +566,7 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 		extra := ""
 		if readLinks || lookup {
 			stage("looking up measurements")
-			refs := c.cadLookup(ctx, rec, prompt, readLinks, lookup)
+			refs := c.cadLookup(ctx, rec, asked, readLinks, lookup)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -555,7 +578,7 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 			}
 			extra = cadRefsText(refs, true)
 		}
-		msgs = append(msgs, ChatMessage{Role: "user", Content: prompt + extra})
+		msgs = append(msgs, ChatMessage{Role: "user", Content: asked + extra})
 	}
 	checked := !check
 	good := false // an STL from this run is stored
@@ -584,6 +607,10 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 				continue
 			}
 			if len(next) > cadMaxCode {
+				if good {
+					c.cadLog(rec, "The corrected file is too big; keeping the last good render.")
+					return nil
+				}
 				return fmt.Errorf("the file is over %s; ask for a simpler part", humanBytes(cadMaxCode))
 			}
 			code = next
@@ -594,6 +621,10 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 		stage("rendering")
 		stl, errText, err := c.cadRender(ctx, rec, code, keep)
 		if err != nil {
+			if good && ctx.Err() == nil { // only the correction is lost
+				c.cadLog(rec, "The corrected file could not be rendered (%v); keeping the last good render.", err)
+				return nil
+			}
 			return err
 		}
 		if errText != "" {
@@ -618,7 +649,11 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 			msgs = append(msgs, ChatMessage{Role: "user", Content: cadFixPrompt(code, errText)})
 			continue
 		}
-		size, tris, _ := stlStats(stl)
+		size, tris, err := stlStats(stl)
+		if err != nil && good {
+			c.cadLog(rec, "The corrected file made no usable model (%v); keeping the last good render.", err)
+			return nil
+		}
 		c.cadLog(rec, "Round %d: rendered %.1f × %.1f × %.1f mm, %d triangles.", round, size[0], size[1], size[2], tris)
 		if err := c.cadSaveResult(rec, code, stl, true); err != nil {
 			return err
@@ -629,14 +664,14 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 		}
 		checked = true
 		stage("checking the size")
-		check := ChatMessage{Role: "user", Content: cadCheckPrompt(prompt+cadAsksSuffix(rec), size, tris)}
+		check := ChatMessage{Role: "user", Content: cadCheckPrompt(asked, size, tris)}
 		reply, err := c.cadLLM(ctx, rec, append(msgs, check))
 		if err != nil {
 			c.cadLog(rec, "The size check could not run: %v", err)
 			return nil // the rendered model stands
 		}
 		fixed, ok := cadExtract(reply)
-		if !ok || fixed == code {
+		if !ok || fixed == code || cadSaysOK(reply) {
 			c.cadLog(rec, "The model checked the size: OK.")
 			return nil
 		}
@@ -650,7 +685,7 @@ func (c *Controller) runCad(ctx context.Context, rec *CadRec, job cadJob) error 
 	return fmt.Errorf("no usable OpenSCAD file after %d rounds", maxRounds)
 }
 
-// cadAsksSuffix adds the owner's later asks to the request text for the size check.
+// cadAsksSuffix adds the owner's later asks to the request text. c.cad.mu must be held.
 func cadAsksSuffix(rec *CadRec) string {
 	var b strings.Builder
 	for i, a := range rec.Asks {
@@ -878,8 +913,8 @@ func (c *Controller) newCad(owner string, req cadNewReq) (*CadRec, int, error) {
 	switch {
 	case req.Prompt == "":
 		return nil, 400, fmt.Errorf("describe the part first")
-	case len(req.Prompt) > cadMaxPrompt:
-		return nil, 400, fmt.Errorf("the description is too long")
+	case utf8.RuneCountInString(req.Prompt) > cadMaxPrompt:
+		return nil, 400, fmt.Errorf("the description is too long: at most %d characters", cadMaxPrompt)
 	}
 	if c.cad == nil {
 		return nil, 409, fmt.Errorf("3D models are not available on this controller")
@@ -914,8 +949,12 @@ func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Text) == "" || len(req.Text) > cadMaxPrompt {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Text) == "" {
 		writeJSON(w, 400, map[string]string{"error": "say what to change"})
+		return
+	}
+	if utf8.RuneCountInString(req.Text) > cadMaxPrompt {
+		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the change is too long: at most %d characters", cadMaxPrompt)})
 		return
 	}
 	c.cad.mu.Lock()

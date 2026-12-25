@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,9 +78,9 @@ func TestScanShareTree(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		os.Symlink(filepath.Join(root, "Solo-Q4_K_M.gguf"), filepath.Join(root, "Link.gguf"))
 	}
-	finds, sizes, cut, err := scanShareTree(root)
-	if err != nil || cut {
-		t.Fatal(err, cut)
+	finds, sizes, unread, cut, err := scanShareTree(root)
+	if err != nil || cut || len(unread) != 0 {
+		t.Fatal(err, cut, unread)
 	}
 	got := map[string]shareFind{}
 	for _, f := range finds {
@@ -105,7 +108,7 @@ func TestScanShareTree(t *testing.T) {
 	if sizes["gemma/gemma-3-27b-Q4_K_M.gguf"] == 0 {
 		t.Fatalf("sizes: %v", sizes)
 	}
-	if _, _, _, err := scanShareTree(filepath.Join(root, "nope")); !os.IsNotExist(err) {
+	if _, _, _, _, err := scanShareTree(filepath.Join(root, "nope")); !os.IsNotExist(err) {
 		t.Fatalf("missing root: %v", err)
 	}
 }
@@ -600,4 +603,183 @@ func TestShareConnectionTest(t *testing.T) {
 	if _, out := call("s1"); out["read"] != false || out["write"] != false || out["error"] == nil {
 		t.Fatalf("missing folder: %v", out)
 	}
+}
+
+// A folder that is removed from the list and added again has its models back, also a second time.
+func TestShareAddedAgainHasItsModelsBack(t *testing.T) {
+	c, root, sh := shareController(t)
+	m := adoptShareModel(t, c)
+	for range 2 {
+		c.handleShares(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/api/model-shares?id="+sh.ID, nil))
+		c.mu.Lock()
+		if !m.Offline || len(c.settings.ModelSharesGone) != 1 {
+			t.Errorf("removed: offline %v, kept %+v", m.Offline, c.settings.ModelSharesGone)
+		}
+		c.mu.Unlock()
+		w := httptest.NewRecorder()
+		body, _ := json.Marshal(map[string]string{"path": root, "name": "NAS again"})
+		c.handleShares(w, httptest.NewRequest("POST", "/api/model-shares", bytes.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+		c.scanAllShares()
+		c.mu.Lock()
+		if m.Offline || m.Status != "ready" || len(c.settings.ModelSharesGone) != 0 || c.settings.ModelShares[0].Name != "NAS again" {
+			t.Errorf("added again: offline %v, %s, %+v", m.Offline, m.Status, c.settings.ModelShares)
+		}
+		c.mu.Unlock()
+	}
+	// Nothing is kept of a folder that no model needs.
+	c.mu.Lock()
+	delete(c.models, m.Name)
+	c.mu.Unlock()
+	c.handleShares(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/api/model-shares?id="+sh.ID, nil))
+	if len(c.settings.ModelSharesGone) != 0 {
+		t.Errorf("kept: %+v", c.settings.ModelSharesGone)
+	}
+}
+
+// A listing that fails in the middle of a scan says nothing about the models in that folder.
+func TestShareListingThatFailsKeepsModels(t *testing.T) {
+	c, root, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	defer func() { shareReadDir = os.ReadDir }()
+	for _, dir := range []string{root, filepath.Join(root, "qwen")} {
+		shareReadDir = func(p string) ([]os.DirEntry, error) {
+			if p == dir {
+				return nil, errors.New("input/output error")
+			}
+			return os.ReadDir(p)
+		}
+		c.scanAllShares()
+		want := map[bool]string{true: "error", false: "ok"}[dir == root]
+		if st := c.shareStatuses()[0]; st.State != want {
+			t.Errorf("%s: folder is %s, want %s", dir, st.State, want)
+		}
+		shareReadDir = os.ReadDir
+		c.scanAllShares()
+		c.mu.Lock()
+		if m.Status != "ready" || m.Offline {
+			t.Errorf("%s: model is %s, offline %v: %s", dir, m.Status, m.Offline, m.Error)
+		}
+		m.Status, m.Error = "ready", ""
+		c.mu.Unlock()
+	}
+	// A folder that is really gone still counts.
+	os.RemoveAll(filepath.Join(root, "qwen"))
+	c.scanAllShares()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.Status != "failed" {
+		t.Errorf("a deleted model is %s", m.Status)
+	}
+}
+
+func TestUnderAny(t *testing.T) {
+	for _, tc := range []struct {
+		dir  string
+		dirs []string
+		want bool
+	}{{"a", nil, false}, {"a", []string{"a"}, true}, {"a/b", []string{"a"}, true}, {"ab", []string{"a"}, false}, {"", []string{"a"}, false},
+		{"", []string{""}, true}, {"a", []string{""}, true}, {".", []string{"."}, true}} {
+		if got := underAny(tc.dir, tc.dirs); got != tc.want {
+			t.Errorf("%q in %q: %v", tc.dir, tc.dirs, got)
+		}
+	}
+}
+
+// A model that a person removed is not added by itself again, until they want it back or its file is a new one.
+func TestShareAutoAddLeavesRemovedModelsOut(t *testing.T) {
+	c, root, sh := shareController(t)
+	const name = "qwen3-8b-q4_k_m"
+	autoAdd := func(on bool) {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(fmt.Sprintf(`{"auto_add":%v}`, on)))
+		r.SetPathValue("id", sh.ID)
+		c.handleShareUpdate(httptest.NewRecorder(), r)
+	}
+	have := func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models[name] != nil }
+	comes := func(what string) {
+		t.Helper()
+		c.scanAllShares()
+		if !have() {
+			t.Fatalf("%s: the model was not added", what)
+		}
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models[name].Status == "ready" })
+	}
+	remove := func() {
+		t.Helper()
+		r := httptest.NewRequest("DELETE", "/", nil)
+		r.SetPathValue("name", name)
+		c.handleDeleteModel(httptest.NewRecorder(), r)
+		c.scanAllShares() // adds what it adds before it returns
+		if have() {
+			t.Fatal("the removed model is back after the next scan")
+		}
+	}
+	second := filepath.Join(root, "copy", "Qwen3-8B-Q4_K_M.gguf")
+	os.MkdirAll(filepath.Dir(second), 0o755)
+	os.WriteFile(second, ggufBytes(800, 'q'), 0o644)
+	autoAdd(true)
+	comes("two copies of it")
+	remove() // the other copy does not take its place
+	os.Remove(second)
+	c.scanAllShares()
+	autoAdd(false)
+	autoAdd(true)
+	comes("new")
+	remove()
+	if f := c.foundModels(); len(f) != 1 {
+		t.Fatalf("not offered under Found: %+v", f)
+	}
+	adoptShareModel(t, c)
+	c.mu.Lock()
+	if s := c.settings.ModelShares[0].Skip; len(s) != 0 {
+		t.Errorf("added by hand, but still left out: %v", s)
+	}
+	c.mu.Unlock()
+	remove()
+	autoAdd(false)
+	autoAdd(true)
+	comes("switched on anew")
+	remove()
+	file := filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf")
+	os.Rename(file, file+".away")
+	c.scanAllShares()
+	os.Rename(file+".away", file)
+	comes("its file came back")
+}
+
+// Check again on a file that was replaced reads the new file's header.
+func TestReplacedFileHasItsOwnShape(t *testing.T) {
+	c, root, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	c.mu.Lock()
+	m.Shape = &ModelShape{Arch: "old", ActiveFrac: 1, SamplerRead: true, Rules: 99}
+	c.mu.Unlock()
+	var b bytes.Buffer
+	le := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
+	str := func(s string) { le(uint64(len(s))); b.WriteString(s) }
+	b.WriteString("GGUF")
+	le(uint32(3))
+	le(uint64(0))
+	le(uint64(4))
+	str("general.architecture")
+	le(uint32(8))
+	str("llama")
+	for _, k := range []string{"block_count", "embedding_length", "attention.head_count"} {
+		str("llama." + k)
+		le(uint32(4))
+		le(uint32(4))
+	}
+	b.Write(make([]byte, 2000))
+	os.WriteFile(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf"), b.Bytes(), 0o644)
+	c.scanAllShares()
+	r := httptest.NewRequest("POST", "/", nil)
+	r.SetPathValue("name", m.Name)
+	c.handleRetryModel(httptest.NewRecorder(), r)
+	waitFor(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return m.Status == "ready" && m.Shape != nil && m.Shape.Arch == "llama"
+	})
 }

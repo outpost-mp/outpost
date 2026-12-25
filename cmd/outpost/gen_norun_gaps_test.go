@@ -185,7 +185,7 @@ func TestHopelessPicturesFail(t *testing.T) {
 	}
 }
 
-// Why no node can make a picture: what somebody can do something about comes first.
+// Why no node can make a picture: every node is named, and what somebody can do something about comes first.
 func TestWhyNoNodeCanDraw(t *testing.T) {
 	small := GenNode{Name: "small", Online: true, Fit: fitNo, Why: "too small"}
 	broken := GenNode{Name: "broken", Online: true, Why: "it crashed", noRun: true}
@@ -193,17 +193,16 @@ func TestWhyNoNodeCanDraw(t *testing.T) {
 	paused := GenNode{Name: "resting", Online: true, Paused: true, Why: "paused"}
 	away := GenNode{Name: "away", Why: "offline"}
 	busy := GenNode{Name: "busy", Online: true, Why: "busy"}
-	const none = "needs an up-to-date node with enough memory"
 	for _, tc := range []struct {
 		nodes []GenNode
 		want  string
 	}{
-		{nil, none}, {[]GenNode{small}, none}, {[]GenNode{brokenAway}, none}, {[]GenNode{busy}, none},
-		{[]GenNode{small, broken}, "broken: it crashed"},
-		{[]GenNode{broken, brokenAway}, "broken: it crashed"},
-		{[]GenNode{broken, paused}, "resting: paused"},
-		{[]GenNode{broken, away}, "away: offline"},
-		{[]GenNode{{Name: "tiny", Fit: fitNo, Paused: true, Why: "paused"}, broken}, "broken: it crashed"},
+		{nil, "There are no nodes yet."}, {[]GenNode{small}, "Too small: small."}, {[]GenNode{brokenAway}, "Offline: gone."}, {[]GenNode{busy}, "Busy: busy."},
+		{[]GenNode{small, broken}, "Too small: small. It crashed: broken."},
+		{[]GenNode{broken, brokenAway}, "Offline: gone. It crashed: broken."},
+		{[]GenNode{broken, paused}, "Paused: resting. It crashed: broken."},
+		{[]GenNode{broken, away}, "Offline: away. It crashed: broken."},
+		{[]GenNode{{Name: "tiny", Fit: fitNo, Paused: true, Why: "paused"}, broken}, "Paused: tiny. It crashed: broken."},
 	} {
 		if got := whyNoNode(tc.nodes); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.nodes, got, tc.want)

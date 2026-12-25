@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -21,6 +22,124 @@ type PlanRename struct {
 }
 
 const maxFileOps = 50
+
+// maxFolderOps is how many files the folders in a plan's delete and rename lists may come to.
+const maxFolderOps = 500
+
+// expandFileOps is the plan's renames and deletes with every folder replaced by the files in it, as they are now. A file
+// that a subtask writes, or that a rename puts there (also in an earlier try that was cut off), is not deleted with its
+// folder. Links in a folder stay. What .outpostignore hides must stay hidden: the errors go to the planner, so they do
+// not name such a file.
+func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err error) {
+	ig := loadIgnore(repo)
+	filesIn := func(rel string) (files []string, folder bool, err error) {
+		p, err := safeJoinLexical(repo, rel)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := fileOpAllowed(rel); err != nil {
+			return nil, false, err
+		}
+		if st, err := os.Lstat(p); err != nil || !st.IsDir() {
+			return nil, false, nil
+		}
+		if _, err := safeJoin(repo, rel); err != nil {
+			return nil, true, err
+		}
+		for _, f := range listRepo(p) {
+			if ig.ignored(shortRel(rel) + "/" + f.Path) {
+				return nil, true, fmt.Errorf("the plan cannot delete or rename the whole folder %s: it holds files that are hidden from models (.outpostignore, or node_modules). Name the files in it that should go", shortRel(rel))
+			}
+			files = append(files, f.Path)
+		}
+		return files, true, nil
+	}
+	keep := map[string]bool{}
+	for _, s := range plan.Subtasks {
+		for _, f := range s.Files {
+			keep[shortRel(f)] = true
+		}
+	}
+	var moved []string // where renames put things: on a second try the source may be gone, and with it the list of its files
+	for _, r := range plan.Rename {
+		moved = append(moved, shortRel(r.To))
+	}
+	movedHere := func(f string) bool {
+		return slices.ContainsFunc(moved, func(to string) bool { return strings.HasPrefix(f, to+"/") })
+	}
+	n := 0
+	for _, r := range plan.Rename {
+		if err := fileOpAllowed(r.To); err != nil {
+			return nil, nil, err
+		}
+		files, folder, err := filesIn(r.From)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !folder {
+			if ig.ignored(shortRel(r.From)) && !ig.ignored(shortRel(r.To)) {
+				return nil, nil, fmt.Errorf("the plan cannot rename %s to %s: .outpostignore hides the first path and not the second", r.From, r.To)
+			}
+			ren = append(ren, r)
+			keep[shortRel(r.To)] = true
+			continue
+		}
+		from, to := shortRel(r.From), shortRel(r.To)
+		if from == to {
+			continue
+		}
+		if strings.HasPrefix(to+"/", from+"/") {
+			return nil, nil, fmt.Errorf("the folder %s cannot be moved into itself (%s): list its files in rename instead", from, to)
+		}
+		n += len(files)
+		for _, f := range files {
+			ren = append(ren, PlanRename{From: from + "/" + f, To: to + "/" + f})
+			keep[to+"/"+f] = true
+		}
+	}
+	for _, d := range plan.Delete {
+		files, folder, err := filesIn(d)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !folder {
+			del = append(del, d)
+			continue
+		}
+		n += len(files)
+		for _, f := range files {
+			if f = shortRel(d) + "/" + f; !keep[f] && !movedHere(f) {
+				del = append(del, f)
+			}
+		}
+	}
+	if n > maxFolderOps {
+		return nil, nil, fmt.Errorf("the folders the plan deletes or renames hold %d files; at most %d can go at once", n, maxFolderOps)
+	}
+	return ren, del, nil
+}
+
+// someOf joins a list for a log line, the first 20 of it.
+func someOf(list []string) string {
+	if len(list) > 20 {
+		return strings.Join(list[:20], ", ") + fmt.Sprintf(" and %d more", len(list)-20)
+	}
+	return strings.Join(list, ", ")
+}
+
+// fileOpAllowed says why a plan may not delete or rename something at rel, or to it: Git's own data, the whole project
+// (which has it), and the list of what is hidden from models.
+func fileOpAllowed(rel string) error {
+	switch {
+	case inGitDir(rel):
+		return fmt.Errorf("the plan cannot delete or rename anything in .git (%s)", rel)
+	case shortRel(rel) == ".":
+		return fmt.Errorf("the plan cannot delete or rename the whole project: name the files or folders in it")
+	case strings.EqualFold(shortRel(rel), ignoreFileName):
+		return fmt.Errorf("the plan cannot delete or rename %s: it says which files are hidden from models", ignoreFileName)
+	}
+	return nil
+}
 
 func cleanRel(p string) string { return strings.TrimPrefix(strings.TrimSpace(p), "./") }
 
@@ -40,11 +159,14 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 		if _, err := safeJoin("/repo", f); err != nil {
 			return fmt.Errorf("delete has a bad file path %q", f)
 		}
+		if err := fileOpAllowed(f); err != nil {
+			return err
+		}
 		if o, ok := owner[f]; ok {
 			return fmt.Errorf("file %s is both deleted and written by %s", f, o)
 		}
-		if !seen[f] {
-			seen[f] = true
+		if !seen[shortRel(f)] {
+			seen[shortRel(f)] = true
 			del = append(del, f)
 		}
 	}
@@ -60,19 +182,27 @@ func validateFileOps(p *Plan, owner map[string]string) error {
 		if _, err := safeJoin("/repo", r.To); err != nil || r.To == "" {
 			return fmt.Errorf("rename has a bad file path %q", r.To)
 		}
+		if err := cmp.Or(fileOpAllowed(r.From), fileOpAllowed(r.To)); err != nil {
+			return err
+		}
 		if r.From == r.To {
 			continue
 		}
-		if seen[r.From] {
+		if seen[shortRel(r.From)] {
 			return fmt.Errorf("file %s appears in more than one delete or rename", r.From)
 		}
-		if seen[r.To] {
+		if seen[shortRel(r.To)] {
 			return fmt.Errorf("file %s appears in more than one delete or rename", r.To)
 		}
 		if o, ok := owner[r.From]; ok {
 			return fmt.Errorf("file %s is renamed away but written by %s; have %s write %s instead", r.From, o, o, r.To)
 		}
-		seen[r.From], seen[r.To] = true, true
+		for f, o := range owner {
+			if strings.HasPrefix(f, strings.TrimSuffix(r.From, "/")+"/") {
+				return fmt.Errorf("folder %s is renamed away but %s writes %s in it; give the file its new path under %s", r.From, o, f, r.To)
+			}
+		}
+		seen[shortRel(r.From)], seen[shortRel(r.To)] = true, true
 		ren = append(ren, r)
 	}
 	p.Delete, p.Rename = del, ren
@@ -95,8 +225,12 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 		return nil
 	}
 	repo := t.repoDir()
+	renames, deletes, err := expandFileOps(repo, plan)
+	if err != nil {
+		return err
+	}
 	var did []string
-	for _, r := range plan.Rename {
+	for _, r := range renames {
 		from, err := safeJoin(repo, r.From)
 		if err != nil {
 			return err
@@ -127,7 +261,7 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 		did = append(did, r.From+" → "+r.To)
 	}
 	var gone []string
-	for _, f := range plan.Delete {
+	for _, f := range deletes {
 		if p, err := safeJoinLexical(repo, f); err == nil {
 			if _, err := os.Stat(p); os.IsNotExist(err) { // a link to nothing too: safeJoin would refuse that one
 				continue
@@ -142,13 +276,13 @@ func (c *Controller) applyFileOps(t *Task, plan *Plan) error {
 		gone = append(gone, f)
 	}
 	if len(did) > 0 {
-		t.logf("info", "Renamed %s.", strings.Join(did, ", "))
+		t.logf("info", "Renamed %s.", someOf(did))
 	}
 	if len(gone) > 0 {
-		t.logf("info", "Deleted %s.", strings.Join(gone, ", "))
+		t.logf("info", "Deleted %s.", someOf(gone))
 	}
 	t.mu.Lock()
-	for _, r := range plan.Rename {
+	for _, r := range renames {
 		t.Touched = appendUnique(t.Touched, r.To)
 	}
 	t.FileOpsFor, t.FileOpsRound = approved, max(t.Round, 1)
@@ -199,20 +333,26 @@ func (t *Task) deletedFiles() []string {
 		renames = slices.Clone(t.Plan.Rename)
 	}
 	t.mu.Unlock()
-	moved := map[string]bool{}
-	for _, r := range renames {
-		if p, err := safeJoinLexical(t.repoDir(), r.To); err == nil {
-			if _, err := os.Lstat(p); err == nil {
-				moved[shortRel(r.From)] = true
+	moved := func(f string) bool {
+		for _, r := range renames {
+			rest, ok := strings.CutPrefix(f, shortRel(r.From)) // the file itself, or one in a renamed folder
+			if !ok || rest != "" && rest[0] != '/' {
+				continue
+			}
+			if p, err := safeJoinLexical(t.repoDir(), shortRel(r.To)+rest); err == nil {
+				if _, err := os.Lstat(p); err == nil {
+					return true
+				}
 			}
 		}
+		return false
 	}
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	var out []string
 	for f, what := range readManifest(t.roundDir(n)).Files {
 		p, err := safeJoinLexical(t.repoDir(), f)
-		if err != nil || what != "deleted" || moved[f] {
+		if err != nil || what != "deleted" || moved(f) {
 			continue
 		}
 		if _, err := os.Lstat(p); os.IsNotExist(err) {

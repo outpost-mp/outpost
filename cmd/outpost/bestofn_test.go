@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -476,4 +477,46 @@ func endCopiesAtCleanup(t *testing.T, g *bonGroup) {
 			waitChan(t, e.done, "a spare copy to end")
 		}
 	})
+}
+
+// An older Node.js takes a .js file for CommonJS unless a package.json says otherwise, and refused right ES modules.
+func TestSyntaxCheckOfESModules(t *testing.T) {
+	for code, module := range map[string]bool{
+		"import { a } from 'x';": true, "import fs from 'fs'": true, "import 'x'": true, "import * as a from 'x'": true, "x()\n  export const a = 1": true, "export{a}": true, "export default 1": true,
+		"const a = require('x')": false, "import('x').then(f)": false, "important = 1": false, "exports.a = 1": false, "// TODO": false,
+	} {
+		if got := checkFiles(map[string]string{"web/a.js": code})["web/package.json"]; (got != "") != module {
+			t.Errorf("%q: package.json %q", code, got)
+		}
+	}
+	if got := checkFiles(map[string]string{"a.mjs": "import 'x'", "b.py": "import x"}); len(got) != 2 {
+		t.Error(got)
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("no Node.js here")
+	}
+	const strictNode = "--no-experimental-detect-module"
+	r := newBonRig(t, map[string]string{"n1": "big-32b"})
+	r.c.nodes["n1"].ExecEnabled = true
+	r.c.nodes["n1"].Hello = &Hello{OS: "linux", Tools: []ToolInfo{{Name: "node"}}}
+	r.c.execStub = func(ctx context.Context, _ string, argv []string, in []FileEntry) (*ExecOutput, error) {
+		dir := t.TempDir()
+		for _, f := range in {
+			s, _ := decodeInline(f)
+			writeAt(t, filepath.Join(dir, f.Path), s)
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir, cmd.WaitDelay = dir, time.Second
+		if exec.Command("node", strictNode, "--version").Run() == nil { // newer versions look at the code: as strict as v18
+			cmd.Env = append(os.Environ(), "NODE_OPTIONS="+strictNode)
+		}
+		b, _ := cmd.CombinedOutput()
+		return &ExecOutput{ExitCode: cmd.ProcessState.ExitCode(), StderrTail: string(b)}, nil
+	}
+	for code, want := range map[string]bool{"import a from 'x';\nexport const b = a;\n": true, "const a = require('x');\nmodule.exports = a;\n": true, "import a from 'x';\nexport const b = (;\n": false, "function (\n": false} {
+		cd := &bonCand{res: &subtaskResult{files: map[string]string{"src/dice.js": code}}}
+		if ok, why := r.c.syntaxCheck(context.Background(), r.task, r.spec, cd); ok != want {
+			t.Errorf("%q: %v %s", code, ok, why)
+		}
+	}
 }

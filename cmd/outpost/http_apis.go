@@ -401,6 +401,13 @@ func apiTLS(a *HTTPAPI, host string) *tls.Config {
 type apiHops struct {
 	mu      sync.Mutex
 	offHost string // the first other host a redirect went to
+	reached bool   // a connection was made, certificate and all: before that nothing can have been sent
+}
+
+func (h *apiHops) connected() {
+	h.mu.Lock()
+	h.reached = true
+	h.mu.Unlock()
 }
 
 // apiInternalHost: the saved host is (or resolves to) an internal address. Then a redirect may go to other internal
@@ -452,7 +459,13 @@ func (c *Controller) apiClient(a *HTTPAPI, base *url.URL, header string, follow,
 		return c.apiDial(ctx, network, net.JoinHostPort(ips[0].String(), port)) // the address that was checked
 	}
 	tr := &http.Transport{
-		DialContext:           dial,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			if err == nil {
+				hops.connected()
+			}
+			return conn, err
+		},
 		TLSHandshakeTimeout:   apiDialTimeout,
 		ResponseHeaderTimeout: apiMaxTimeout,
 		MaxIdleConns:          2,
@@ -474,6 +487,7 @@ func (c *Controller) apiClient(a *HTTPAPI, base *url.URL, header string, follow,
 			raw.Close()
 			return nil, err
 		}
+		hops.connected()
 		return tc, nil
 	}
 	basePath := strings.TrimRight(base.EscapedPath(), "/")
@@ -838,9 +852,11 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		var op *net.OpError
-		if errors.As(err, &op) && op.Op == "dial" {
-			return nil, errors.New(apiScrub(err.Error(), scrub)) // never connected: nothing was sent
+		hops.mu.Lock()
+		reached := hops.reached
+		hops.mu.Unlock()
+		if !reached {
+			return nil, errors.New(apiScrub(err.Error(), scrub)) // no connection, or a refused certificate: nothing was sent
 		}
 		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
@@ -1032,8 +1048,8 @@ func (c *Controller) handleAddAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.audit(r, "api.add", a.Name+" "+a.BaseURL)
-	c.apiCheckCert(r.Context(), a.ID)
-	writeJSON(w, 200, apiViewOf(c.apiByID(a.ID)))
+	c.apiCheckCert(context.WithoutCancel(r.Context()), a.ID)
+	c.writeAPI(w, a.ID)
 }
 
 func (c *Controller) handleEditAPI(w http.ResponseWriter, r *http.Request) {
@@ -1074,7 +1090,7 @@ func (c *Controller) handleEditAPI(w http.ResponseWriter, r *http.Request) {
 			x.AskReads = *req.AskReads
 		}
 		if hEnc != "" {
-			x.HeaderEnc, x.TokenEnc, x.Tested = hEnc, tEnc, time.Time{}
+			x.HeaderEnc, x.TokenEnc, x.Tested, x.Error = hEnc, tEnc, time.Time{}, "" // what a test said was about the old one
 		}
 	})
 	switch {
@@ -1098,8 +1114,18 @@ func (c *Controller) handleCheckAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("API")})
 		return
 	}
-	c.apiCheckCert(r.Context(), id)
-	writeJSON(w, 200, apiViewOf(c.apiByID(id)))
+	c.apiCheckCert(context.WithoutCancel(r.Context()), id) // a closed page is not the server's error
+	c.writeAPI(w, id)
+}
+
+// writeAPI answers with an API as it is now; it may have been removed while its certificate was read.
+func (c *Controller) writeAPI(w http.ResponseWriter, id string) {
+	a := c.apiByID(id)
+	if a == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
+		return
+	}
+	writeJSON(w, 200, apiViewOf(a))
 }
 
 // handleTrustAPI pins the waiting certificate, but only if it is the one whose fingerprint the admin was shown.
@@ -1152,10 +1178,11 @@ func (c *Controller) handleTestAPI(w http.ResponseWriter, r *http.Request) {
 	p := apiTestPath(a.Kind)
 	var res *apiResult
 	var err error
+	ctx := context.WithoutCancel(r.Context()) // a closed page is not the server's error; the request has its own time limit
 	if p != "" {
-		res, err = c.apiDo(r.Context(), a, &apiRequest{Method: http.MethodGet, Path: p, Timeout: 20 * time.Second})
+		res, err = c.apiDo(ctx, a, &apiRequest{Method: http.MethodGet, Path: p, Timeout: 20 * time.Second})
 	} else {
-		res, err = c.apiDo(r.Context(), a, &apiRequest{Method: http.MethodGet, Path: "/", Timeout: 20 * time.Second})
+		res, err = c.apiDo(ctx, a, &apiRequest{Method: http.MethodGet, Path: "/", Timeout: 20 * time.Second})
 	}
 	msg := ""
 	switch {

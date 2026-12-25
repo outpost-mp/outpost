@@ -52,8 +52,8 @@ func (r *researchSources) findings(lanes []ResearchLane, room int) string {
 			none = append(none, "- "+l.Q)
 			continue
 		}
-		// The lane's own [1] is not Outpost's source 1.
-		text := researchURLRe.ReplaceAllStringFunc(reLaneNumbers.ReplaceAllString(l.Findings, "($1)"), func(u string) string {
+		// The lane's own [1] is not Outpost's source 1, and as "(1)" right after an address it would read as a part of it.
+		text := researchURLRe.ReplaceAllStringFunc(reLaneNumbers.ReplaceAllString(reNumberGlued.ReplaceAllString(l.Findings, "$1 $2"), "($1)"), func(u string) string {
 			if n := r.number(l.web, u); n > 0 {
 				return fmt.Sprintf("[%d]", n)
 			}
@@ -90,6 +90,7 @@ func (r *researchSources) findings(lanes []ResearchLane, room int) string {
 var (
 	reNumberInParens = regexp.MustCompile(`\(((?:\[\d+\][,; ]*)+)\)`)
 	reLaneNumbers    = regexp.MustCompile(`\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\]`)
+	reNumberGlued    = regexp.MustCompile(`(\S)(\[\d)`)
 	reSourceNumbers  = regexp.MustCompile(` ?\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\](\(|:)?`)
 	reNumberRange    = regexp.MustCompile(`(\d+)\s*[–-]\s*(\d+)`)
 	reSourcesHead    = regexp.MustCompile(`(?im)^[ \t]*(#{1,6}[ \t]*)?[*_]*(sources|references|numbered sources)[*_]*:?[*_]*[ \t]*$`)

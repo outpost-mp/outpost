@@ -375,6 +375,29 @@ func TestOldCopyStaysWhenTheNewFileDoesNotFit(t *testing.T) {
 			n.Hello.ModelsFreeBytes = 1000
 			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{DiskTotal: 5000}}
 		}, false},
+		{"chat caches may go", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 900
+			c.settings.AutoFreeOff = true
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{ChatCaches: 93}}
+		}, true},
+		{"chat caches are not enough", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 900
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{ChatCaches: 92}}
+		}, false},
+		{"more is free than the node said at first", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 10
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{DiskFree: 993}}
+		}, true},
+		{"chat caches under the storage limit", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 1 << 40
+			n.StorageLimitGB, n.StorageFull = 1, "refuse"
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{Total: 1 << 30, ChatCaches: 993}}
+		}, true},
+		{"far over the storage limit", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 1 << 40
+			n.StorageLimitGB, n.StorageFull = 1, "refuse"
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{Total: 1<<30 + 500, ChatCaches: 993}}
+		}, false},
 		{"the storage limit", func(c *Controller, n *NodeRec) {
 			n.Hello.ModelsFreeBytes = 1 << 40
 			n.StorageLimitGB, n.StorageFull = 1, "refuse"

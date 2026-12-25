@@ -347,7 +347,9 @@ func ddgSearch(ctx context.Context, query string) ([]searchResult, error) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody))
 	page := string(body)
-	if resp.StatusCode == 202 || resp.StatusCode == 403 || resp.StatusCode == 429 || ddgChallenge(page) {
+	res := parseDDG(page)
+	// The page repeats the question and quotes others, so with results on it the words of a robot check are only quoted.
+	if resp.StatusCode == 202 || resp.StatusCode == 403 || resp.StatusCode == 429 || len(res) == 0 && ddgChallenge(page) {
 		searchState.Lock()
 		searchState.blockedUntil = time.Now().Add(ddgBlockedFor)
 		searchState.Unlock()
@@ -356,7 +358,6 @@ func ddgSearch(ctx context.Context, query string) ([]searchResult, error) {
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
-	res := parseDDG(page)
 	if len(res) == 0 && !strings.Contains(page, "no-results") && !strings.Contains(page, "No results") {
 		return nil, errors.New("the results page could not be read (its layout may have changed)")
 	}

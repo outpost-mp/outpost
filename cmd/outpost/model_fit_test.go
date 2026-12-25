@@ -122,3 +122,14 @@ func TestNeedOfLookupTables(t *testing.T) {
 		t.Errorf("size %d", o.size())
 	}
 }
+
+// A node whose owner attached a model server refuses every load, so it is not offered for one.
+func TestAttachedNodeCannotLoad(t *testing.T) {
+	c := gapPool(t)
+	c.liveLocked("d").hb = &Heartbeat{Engine: "vllm"}
+	for _, f := range c.nodeFitsLocked(memNeed{}) {
+		if want := f.NodeID == "a"; f.CanLoad != want { // b lends its memory
+			t.Errorf("%s: can load = %v", f.NodeID, f.CanLoad)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -536,5 +537,54 @@ func TestAPIAuditTextIsShortAndTellsBodiesApart(t *testing.T) {
 	}
 	if got := apiAuditText("g", "GET", "/user", "HTTP 200", ""); got != "g GET /user (HTTP 200)" {
 		t.Errorf("%q", got)
+	}
+}
+
+// A refused certificate or a connection that never came about means that nothing was sent, and is told so.
+func TestAPIAWriteThatNeverLeftIsNotMaybeSent(t *testing.T) {
+	c, srv, do := apiFixture(t)
+	a := *c.apiByID(apiAddTrusted(t, srv, do, "gitea"))
+	a.CertPin = "" // the system's authorities decide, and do not know this certificate (as after it ran out)
+	before := len(srv.requests())
+	write := &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}}
+	_, err := c.apiDo(context.Background(), &a, write)
+	var nr *apiNoReply
+	if err == nil || errors.As(err, &nr) || len(srv.requests()) != before {
+		t.Errorf("refused certificate: %v; the server saw %d requests", err, len(srv.requests())-before)
+	}
+	c.apis.dial = func(ctx context.Context, network, addr string) (net.Conn, error) { <-ctx.Done(); return nil, ctx.Err() }
+	write.Timeout = 50 * time.Millisecond
+	if _, err = c.apiDo(context.Background(), &a, write); err == nil || errors.As(err, &nr) {
+		t.Errorf("no connection in time: %v", err)
+	}
+}
+
+func TestAPIErrorsThatAreNotTheServers(t *testing.T) {
+	c, srv, do := apiFixture(t)
+	id := apiAddTrusted(t, srv, do, "gitea")
+	m := http.NewServeMux()
+	c.apiRoutes(m)
+	for _, what := range []string{"check", "test"} { // the page was closed meanwhile
+		ctx, leave := context.WithCancel(context.Background())
+		leave()
+		r := httptest.NewRequest("POST", "/api/http-apis/"+id+"/"+what, strings.NewReader("{}")).WithContext(ctx)
+		r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "adm"})
+		m.ServeHTTP(httptest.NewRecorder(), r)
+		if e := c.apiByID(id).Error; e != "" {
+			t.Errorf("%s: a working API now says %q", what, e)
+		}
+	}
+	_, _ = c.apiUpdate(id, func(x *HTTPAPI) { x.Error = "the API refused the token (HTTP 401)" })
+	if code, v := do("POST", "/api/http-apis/"+id, `{"token":"a-new-token-1234"}`); code != 200 || c.apiByID(id).Error != "" {
+		t.Errorf("a new token keeps the old one's error: %d %v", code, v)
+	}
+	c.apis.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c.apis.mu.Lock()
+		c.apis.items = nil
+		c.apis.mu.Unlock()
+		return nil, errors.New("refused")
+	}
+	if code, v := do("POST", "/api/http-apis/"+id+"/check", ""); code != 404 {
+		t.Errorf("removed while its certificate was read: %d %v", code, v)
 	}
 }

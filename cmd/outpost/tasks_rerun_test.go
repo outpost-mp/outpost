@@ -206,3 +206,57 @@ func TestRerunWholeAfterRewindKeepsEarlierRequests(t *testing.T) {
 		t.Errorf("app.py is %q: request 1's work was undone by Re-run plan", b)
 	}
 }
+
+// After a rewind the plan that runs again is the one the thread still shows, not the one taken back.
+func TestRewindBringsBackTheEarlierPlan(t *testing.T) {
+	make2 := func(t *testing.T) (*Controller, *Task) {
+		one, two := samplePlan(), samplePlan()
+		one.Title, two.Title = "ONE", "TWO"
+		now := time.Now()
+		tk := &Task{ID: "t1", Status: "failed", Round: 1, Planner: "node:n1", Approved: &now, Plan: one}
+		tk.Messages = []TaskMessage{{ID: "m1", Role: "assistant", Kind: "plan", Plan: one, Round: 1}}
+		c := rerunController(t, tk)
+		os.MkdirAll(tk.repoDir(), 0o755)
+		wrote(t, tk, one.Subtasks[0].Files[0], "one")
+		tk.Round, tk.Plan = 2, two
+		tk.Subtasks = []*SubtaskState{{ID: "s1", Status: "failed"}, {ID: "s2", Status: "failed"}}
+		tk.Messages = append(tk.Messages, TaskMessage{ID: "m2", Role: "assistant", Kind: "plan", Plan: two, Round: 2})
+		wrote(t, tk, one.Subtasks[0].Files[0], "two")
+		return c, tk
+	}
+	c, tk := make2(t)
+	if w := post(c, c.handleRewind, "t1", `{"round":1}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	if tk.Plan.Title != "ONE" || tk.Approved == nil || len(tk.Subtasks) != 2 || tk.Subtasks[0].Status != "done" || tk.Subtasks[1].Status != "pending" {
+		t.Errorf("plan %q approved %v, subtasks %+v %+v: s1 wrote its file, s2 did not", tk.Plan.Title, tk.Approved, *tk.Subtasks[0], *tk.Subtasks[1])
+	}
+	if w := post(c, c.handleRerunPlan, "t1", `{}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	tk.mu.Lock()
+	tk.cancel()
+	ran, done := tk.Plan.Title, tk.done
+	tk.mu.Unlock()
+	<-done
+	if ran != "ONE" {
+		t.Errorf("%q runs", ran)
+	}
+
+	c, tk = make2(t) // the thread keeps request 2, and so does the task
+	if w := post(c, c.handleRewind, "t1", `{"round":1,"files_only":true}`); w.Code != 200 || tk.Plan.Title != "TWO" {
+		t.Errorf("files only: %d, plan %q", w.Code, tk.Plan.Title)
+	}
+
+	c, tk = make2(t) // plan 1 was only proposed: it is not taken as approved
+	os.RemoveAll(tk.roundDir(1))
+	if w := post(c, c.handleRewind, "t1", `{"round":1}`); w.Code != 200 || tk.Plan.Title != "ONE" || tk.Approved != nil {
+		t.Errorf("never run: %d, plan %q, approved %v", w.Code, tk.Plan.Title, tk.Approved)
+	}
+
+	c, tk = make2(t) // no plan before request 2
+	tk.Messages = tk.Messages[1:]
+	if w := post(c, c.handleRewind, "t1", `{"round":1}`); w.Code != 200 || tk.Plan != nil || tk.Approved != nil || len(tk.Subtasks) != 0 {
+		t.Errorf("no plan left: %d, %+v", w.Code, tk.Plan)
+	}
+}

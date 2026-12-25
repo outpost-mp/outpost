@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -337,6 +338,9 @@ func humanSize(n int64) string {
 	return strconv.FormatInt(n, 10) + " B"
 }
 
+// costInResult is the part of a result (resultText) that says what the task cost.
+var costInResult = regexp.MustCompile(`( · )?Cloud model cost so far \$[0-9]+(\.[0-9]+)?`)
+
 // shareMessages is what the page shows of the conversation: what people and the assistant wrote, plans as titles,
 // results as text. Activity, agent tool traffic and anything about nodes, models or costs stays out.
 func shareMessages(t *Task) []shareMsg {
@@ -371,7 +375,7 @@ func shareMessages(t *Task) []shareMsg {
 				sm.Items = append(sm.Items, st.Title)
 			}
 		case "result":
-			sm.Text, sm.Files = m.Text, m.Files
+			sm.Text, sm.Files = costInResult.ReplaceAllString(m.Text, ""), m.Files
 		case "questions":
 			for _, q := range m.Questions {
 				sm.Items = append(sm.Items, q.Question)

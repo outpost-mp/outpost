@@ -461,3 +461,105 @@ func TestTheProjectIndex(t *testing.T) {
 		t.Errorf("%d files", n)
 	}
 }
+
+// answerPending answers the question a task shows, after a while.
+func answerPending(t *testing.T, tk *Task, answer string, after time.Duration) {
+	t.Helper()
+	id := ""
+	waitFor(t, func() bool {
+		tk.mu.Lock()
+		defer tk.mu.Unlock()
+		for _, m := range tk.Messages {
+			if m.Pending {
+				id = m.ID
+			}
+		}
+		return id != ""
+	})
+	time.Sleep(after)
+	if err := tk.deliverAnswer(id, answer); err != nil {
+		t.Error(err)
+	}
+}
+
+// askAllRig is agentRig in a project that asks before every command.
+func askAllRig(t *testing.T) (*fixRig, *agentRun) {
+	r, a := agentRig(t, nil)
+	r.task.ProjectID = "p1"
+	r.c.projects = map[string]*Project{"p1": {ID: "p1", AgentCommands: "ask_all"}}
+	return r, a
+}
+
+// oneToolCall sends one tool call through the loop and returns what the model is shown for it.
+func oneToolCall(t *testing.T, a *agentRun, name, args string) string {
+	t.Helper()
+	n, seen := 0, ""
+	a.step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
+		if n++; n == 1 {
+			return &llmResponse{Calls: []toolCall{{ID: "a", Name: name, Args: args}}}, nil
+		}
+		seen = req.Msgs[len(req.Msgs)-1].Text
+		return &llmResponse{Text: "done"}, nil
+	}
+	if err := a.loop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+func TestWaitingForAYesToACommandIsNotTheAgentsTime(t *testing.T) {
+	r, a := askAllRig(t)
+	answered := make(chan struct{})
+	go func() { defer close(answered); answerPending(t, r.task, runOptionYes, 1500*time.Millisecond) }()
+	got := oneToolCall(t, a, "run", `{"command":"ls"}`)
+	<-answered
+	if !strings.HasPrefix(got, "exit code 0") {
+		t.Fatalf("%q", got)
+	}
+	if a.waited < 1500*time.Millisecond || a.active >= a.waited {
+		t.Errorf("counted %v of work for a run that waited %v for the person", a.active, a.waited)
+	}
+}
+
+func TestATypedAnswerToACommandReachesTheAgent(t *testing.T) {
+	r, a := askAllRig(t)
+	answered := make(chan struct{})
+	go func() { defer close(answered); answerPending(t, r.task, "use make check instead", 0) }()
+	got := a.do("run", map[string]any{"command": "ls"})
+	<-answered
+	if !strings.HasPrefix(got, commandDeclined) || !strings.Contains(got, "The person said: use make check instead") || len(r.cmds) != 0 {
+		t.Errorf("the agent sees %q, ran %v", got, r.cmds)
+	}
+	r.task.actClear()
+	a.noteCall(toolCall{Name: "run", Args: `{"command":"ls"}`}, "")
+	a.noteCall(toolCall{Name: "run", Args: `{"command":"ls"}`}, got)
+	if x := r.task.act[0]; x.Text != "Skipped ls (not approved)" {
+		t.Errorf("the activity line says %q", x.Text)
+	}
+}
+
+// What a tool cut itself is not cut again on its way to the model: the line that says how to read on, and the end of
+// a command's output, came at the end and were lost.
+func TestTheModelSeesTheWholeOfACutResult(t *testing.T) {
+	out := strings.Repeat("some test output line\n", 1000) + "FAIL: TestX got 1 want 2\nFAILED (failures=1)"
+	r, a := agentRig(t, func(string) (*ExecOutput, error) { return &ExecOutput{ExitCode: 1, StdoutTail: out}, nil })
+	a.resCap = 6000
+	var b strings.Builder
+	for i := 1; i <= 1000; i++ {
+		fmt.Fprintf(&b, "line %d of the file, some code here\n", i)
+	}
+	writeAt(t, filepath.Join(r.task.repoDir(), "big.txt"), b.String())
+	if got := oneToolCall(t, a, "read_file", `{"path":"big.txt"}`); !strings.Contains(got, "of 1,001") || !strings.Contains(got, "start_line=") {
+		t.Errorf("a big file ends with %q", got[len(got)-160:])
+	}
+	if got := oneToolCall(t, a, "read_file", `{"path":"big.txt","start_line":500}`); !strings.Contains(got, "start_line=") {
+		t.Errorf("part of a big file ends with %q", got[len(got)-160:])
+	}
+	if got := oneToolCall(t, a, "run", `{"command":"ls"}`); !strings.HasPrefix(got, "exit code 1") || !strings.HasSuffix(got, "FAILED (failures=1)") {
+		t.Errorf("a long output ends with %q", got[len(got)-160:])
+	}
+	a.resCap = 300
+	if got := oneToolCall(t, a, "list_files", `{}`); len(got) > 500 {
+		t.Errorf("other results are still cut: %d characters", len(got))
+	}
+}

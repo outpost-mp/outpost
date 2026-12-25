@@ -76,19 +76,51 @@ func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) 
 	}
 	if path, by := laterWork(undo, c.matesRounds(t)); by != nil {
 		release()
-		t.mu.Lock()
-		owner := t.Owner
-		t.mu.Unlock()
-		by.mu.Lock()
-		who, title := by.Owner, by.Title
-		by.mu.Unlock()
-		name := "a later task of this project"
-		if title != "" && owns(ownerID(owner), who) { // another person's task keeps its title to itself
-			name += " (" + title + ")"
-		}
-		return nil, filesHeld{"nothing was put back, because " + name + " changed " + path + " after this one, and that work would be lost. Undo it there first, or send a new request that says what to change"}
+		return nil, laterWorkErr(t, by, path, "put back")
 	}
 	return release, nil
+}
+
+// holdForPick is holdProject for writing another version of a subtask's files, written in round n, over what is there.
+// It refuses when another task changed one of them since.
+func (c *Controller) holdForPick(t *Task, n int, files []string) (release func(), err error) {
+	if release, err = c.holdProject(t); err != nil {
+		return nil, err
+	}
+	var own []keptRound
+	for _, k := range keptRounds(t) {
+		if k.n < n {
+			continue
+		}
+		mine := map[string]string{}
+		for _, f := range files {
+			if how, ok := k.m.Files[shortRel(f)]; ok {
+				mine[shortRel(f)] = how
+			}
+		}
+		k.m.Files = mine
+		own = append(own, k)
+	}
+	if path, by := laterWork(own, c.matesRounds(t)); by != nil {
+		release()
+		return nil, laterWorkErr(t, by, path, "changed")
+	}
+	return release, nil
+}
+
+// laterWorkErr says that nothing was done, because by changed path after t did.
+func laterWorkErr(t, by *Task, path, done string) error {
+	t.mu.Lock()
+	owner := t.Owner
+	t.mu.Unlock()
+	by.mu.Lock()
+	who, title := by.Owner, by.Title
+	by.mu.Unlock()
+	name := "a later task of this project"
+	if title != "" && owns(ownerID(owner), who) { // another person's task keeps its title to itself
+		name += " (" + title + ")"
+	}
+	return filesHeld{"nothing was " + done + ", because " + name + " changed " + path + " after this one, and that work would be lost. Undo it there first, or send a new request that says what to change"}
 }
 
 // keptRound is one round of a task that has a kept copy.
