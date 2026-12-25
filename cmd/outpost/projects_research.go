@@ -85,7 +85,7 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	if r.Node != "" {
 		who = "Research · report by " + r.Node
 	}
-	msg := ChatMsg{Text: r.Text, Node: who, Error: r.Error, Research: r.Research}
+	msg := ChatMsg{Text: r.Text, Node: who, Error: r.Error, Research: r.Research, Outside: true} // written from web pages
 	if r.Error != "" || strings.TrimSpace(r.Text) == "" {
 		return msg
 	}
@@ -93,7 +93,8 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	name, err := c.saveResearchToStash(p, question, r.Text)
 	if err != nil {
 		log.Printf("project research: could not save the report to Artifacts: %v", explainErr(err))
-		msg.Error = "the report could not be saved to the project's Artifacts: " + explainErr(err)
+		// Not an error: the page and the next answers leave out the text of a message that failed.
+		msg.Note = joinNotes(msg.Note, "The report could not be saved to the project's Artifacts: "+explainErr(err))
 		return msg
 	}
 	msg.Saved = name

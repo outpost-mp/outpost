@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+const threadTaskWaits = "A task it started is waiting on you."
+
 const statusAskRecent = 24 * time.Hour // finished work older than this is not on the list
 
 const threadsOrTasks = `(?:all\s+)?(?:of\s+)?(?:the|my|our|your)?\s*(?:other\s+)?(?:threads?|tasks?|threads? and tasks?|tasks? and threads?)`
@@ -37,6 +39,7 @@ var (
 	howGoingRe = regexp.MustCompile(`(?i)^(?:how(?:'s|\s+is)\s+(?:it|everything)\s+(?:going|coming along)|how\s+are\s+things(?:\s+going)?|what's\s+(?:happening|going on))$`)
 	// oneThreadRe names one thread: "How is the parser review going?", "Is the parser thread done?"
 	oneThreadRe  = regexp.MustCompile(`(?i)^(?:(?:how\s+is|how's)\s+((?:the|my|our)\s+.{2,80}?)\s+(?:doing|going|coming along|getting on)|(?:what's|what\s+is)\s+((?:the|my|our)\s+.{2,80}?\s+thread)\s+(?:doing|working on|up to)|is\s+((?:the|my|our)\s+.{2,80}?\s+thread)\s+(?:done|finished|still\s+(?:running|working)|waiting\s+(?:on|for)\s+me)(?:\s+yet)?)$`)
+	threadNounRe = regexp.MustCompile(`(?i)\b(?:threads?|reviews?|audits?|investigations?|analysis)\b`)
 	stopThreadRe = regexp.MustCompile(`(?i)^(?:stop|cancel|end)\s+((?:the|my|our)\s+.{2,80}?\s+thread)$`)
 )
 
@@ -70,8 +73,12 @@ func (c *Controller) statusAtOnce(ctx context.Context, p *Project, ch *Chat) (ms
 	}
 	only := ""
 	if m := oneThreadRe.FindStringSubmatch(ask); m != nil && !statusAskRe.MatchString(ask) {
-		th, err := c.findThread(p, uid, firstNonEmpty(m[1], m[2], m[3]))
-		if err != nil || len(tellingWords(m[0])) == 0 {
+		name := firstNonEmpty(m[1], m[2], m[3])
+		if len(tellingWords(name)) == 0 && !threadNounRe.MatchString(name) {
+			return msg, false // "How is the project going?" is not about the only thread there is
+		}
+		th, err := c.findThread(p, uid, name)
+		if err != nil {
 			return msg, false
 		}
 		only = th.ID
@@ -150,13 +157,17 @@ func (c *Controller) statusNow(p *Project, uid, only string) *StatusPost {
 				break
 			}
 		}
-		switch threadStateLocked(th, needs[th.ID]) {
+		state := threadStateLocked(th, needs[th.ID])
+		if last.Error != "" && state != "working" && !needs[th.ID] {
+			state = "answered" // the question it goes by is older than the answer that failed
+		}
+		switch state {
 		case "working":
 			r.State, r.Line = "working", threadDoingLocked(th, now)
 		case "waiting on the owner":
 			r.State, r.Line = "needs", lastQuestion(last.Text)
 			if needs[th.ID] {
-				r.Line = "A task it started is waiting on you."
+				r.Line = threadTaskWaits
 			}
 		default:
 			r.State, r.Line = "done", statusLine(last.Text)

@@ -387,10 +387,20 @@ func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ch.stopOpinionsLocked()
+	ch.stopAskLocked()
 	ch.Messages, ch.MemTries = []ChatMsg{}, 0
+	ch.Summary, ch.SumCount, ch.SumKey = "", 0, ""
 	ch.Updated = time.Now()
 	ch.saveLocked()
+	refreshCopy(filepath.Join(c.chatsDir(), ch.ID+".json")) // the second copy still held the conversation
+	c.dropChatFiles(ch.ID)
 	ch.mu.Unlock()
+	c.mu.Lock()
+	c.dropJobsLocked(ch.ID)
+	c.mu.Unlock()
+	c.dropCaptures(ch.ID)
+	c.recallForget(ch.ID)
+	c.kvForgetChat(ch.ID)
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

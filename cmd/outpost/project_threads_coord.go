@@ -220,7 +220,7 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 }
 
 // queueToThread adds a user message to a thread and answers it. A thread that is busy answering
-// something else gets it when that is done, in the background (the same wait as continueProject).
+// something else gets it when that is done, in the background (waiting as long as continueProject does).
 func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 	try := func() bool {
 		th.mu.Lock()
@@ -241,8 +241,8 @@ func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 		return
 	}
 	go func() {
-		for i := 0; i < 120; i++ {
-			time.Sleep(3 * time.Second)
+		for start := time.Now(); time.Since(start) < continueWait; {
+			time.Sleep(continuePoll)
 			if try() {
 				return
 			}
@@ -291,6 +291,9 @@ type threadReport struct {
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
 // hears about it after threadReportWindow, together with any other thread that finishes meanwhile.
 func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
+	if msg.Error == "stopped" { // the person stopped it: nothing failed, and there is nothing to carry on with
+		return
+	}
 	th.mu.Lock()
 	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside}
 	parent := th.ParentID

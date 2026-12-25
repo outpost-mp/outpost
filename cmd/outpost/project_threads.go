@@ -202,9 +202,13 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	return ids, nil
 }
 
+const threadLastOutside = "(not shown here: it used text from the web or another outside source; read_thread shows it)"
+
 // projectThreadsState lists the project's newest threads for the project chat, after the owner's newest
 // message: id, state (working, waiting on the owner, answered) and the latest answer, longer for the
-// newest few.
+// newest few. An answer that used text from outside is not shown, only that there is one: this list is in every prompt of
+// the project chat, and one web page read by one thread would otherwise hold every plan until the owner approves it.
+// read_thread shows such an answer and marks what is written from it.
 func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	type row struct {
 		title, id, state, last, doing string
@@ -221,6 +225,9 @@ func (c *Controller) projectThreadsState(p *Project, uid string) string {
 		for i := len(ch.Messages) - 1; i >= 0; i-- {
 			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
 				r.last = m.Text
+				if m.Outside {
+					r.last = threadLastOutside
+				}
 				break
 			}
 		}

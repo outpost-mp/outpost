@@ -52,6 +52,11 @@ func (c *Controller) forgetJobs(item string) {
 	if len(c.forgotten) < forgottenMax {
 		c.forgotten[item] = time.Now()
 	}
+	c.dropJobsLocked(item)
+}
+
+// dropJobsLocked drops an item's job records but lets new jobs for it in: for a chat that was emptied, not deleted. c.mu is held.
+func (c *Controller) dropJobsLocked(item string) {
 	for id, j := range c.jobs {
 		if j.item != item {
 			continue
