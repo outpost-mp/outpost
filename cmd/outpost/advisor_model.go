@@ -30,6 +30,7 @@ var (
 	errNoAdvisor   = errors.New("no advisor is chosen: an admin can pick one under Settings → Models")
 	errAdvisorSame = errors.New("the advisor is the same model that wrote this answer, so it has no second opinion to give")
 	errAdvisorPaid = errors.New("the advisor is a paid model, and this account may not use paid models")
+	errAdvisorHeld = errors.New("this chat used your Artifacts, which are never sent to paid models, so a paid advisor cannot read it. An advisor on your own nodes can: an admin picks it under Settings → Models")
 )
 
 // normAdvisor keeps a well formed choice and turns everything else into "off".
@@ -83,6 +84,7 @@ type adviceAsk struct {
 	wait      time.Duration // how long to stand in line for a free slot
 	capUSD    float64       // most this call may cost; 0 = no limit of its own
 	onNode    func()        // called when the wait is over and the advisor starts
+	nodesOnly bool          // the text came from Artifacts: a paid model is refused, also when it was chosen after the question
 }
 
 type advice struct {
@@ -100,6 +102,8 @@ func (c *Controller) advise(ctx context.Context, a adviceAsk) (*advice, error) {
 		return nil, errNoAdvisor
 	case advisorIs(choice, a.skip):
 		return nil, errAdvisorSame
+	case a.nodesOnly && advisorPaid(choice):
+		return nil, errAdvisorHeld
 	}
 	var out *advice
 	var err error

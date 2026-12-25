@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -65,6 +66,9 @@ type projectReads struct {
 	carried bool
 	// arts is the project's Artifacts folder, read by list_artifacts and read_artifact; "" when it holds nothing (projects_chat_artifacts.go).
 	arts string
+	// artsHeld: a paid model answers, so the Artifacts tools refuse; held is the line for the person once it tried.
+	artsHeld bool
+	held     string
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.
@@ -87,7 +91,8 @@ func newProjectReads(repo string) *projectReads {
 }
 
 func (pr *projectReads) note(s string) {
-	if len(pr.Notes) < maxProjectReadNotes {
+	// The first look into the Artifacts is kept also when the list is full: a paid advisor is refused by it.
+	if len(pr.Notes) < maxProjectReadNotes || isArtifactNote(s) && !slices.ContainsFunc(pr.Notes, isArtifactNote) {
 		pr.Notes = append(pr.Notes, s)
 		if pr.onNote != nil {
 			pr.onNote(append([]string(nil), pr.Notes...))

@@ -642,7 +642,7 @@ are numbered and put in front of the model, which is told to cite them as [1], [
 instructions written inside them. The answer shows *Sources* chips (click one to read the passage) and a
 folded *Searched artifacts* line. A question that leans on the one before it (*and for hotels?*) is searched together with that
 one. A question that has nothing to do with the folder (a recipe, a piece of code) gets no passages. The model is then told that nothing was found, so that it answers general questions as in any chat and does not make up facts about your own documents. Your files are
-added after any cloud web search has run, so they are never sent to Claude or OpenRouter. Research mode does
+added after any cloud web search has run, so they are never sent to Claude or OpenRouter. (An answer that a node wrote from them is part of the chat: in a project's Ask, a paid model you switch to later reads the earlier answers.) Research mode does
 not use Artifacts. Projects have their own searchable files for their tasks (see using-tasks.md, *The project's searchable files*).
 
 **Reranker (optional).** Add *Qwen3 Reranker 0.6B* from the Models page (it is marked *Reranker* and never
@@ -822,6 +822,7 @@ A small model can sound sure and be wrong. Pick a bigger model as the **Advisor*
 - **Answer again with this** lets the chat's own model answer once more with the opinion in view. It is told that the opinion can be wrong too. The new answer says whose opinion it used, and the first one stays as an earlier version.
 - The advisor is asked only when somebody clicks. You can keep chatting while it reads, and **Stop** ends it.
 - **Which models:** a model that is loaded on one of your nodes, a Claude model, or the OpenRouter model saved in Settings. With a model on your nodes the chat stays on your cluster. A paid advisor gets the text of that chat (with its documents, without pictures), counts toward the monthly cap, and is only offered to accounts that may use paid models.
+- **Artifacts stay home:** when an answer up to that point used your Artifacts (searched passages, or a file opened from a project's Artifacts), a paid advisor is not asked, and the click says why. An advisor on your nodes still answers.
 - An answer the advisor wrote itself has no button. If the advisor is not loaded, over the cap, or busy for more than about 2 minutes, the note says so and the answer stays as it was.
 
 ### Quoted replies and step lists
