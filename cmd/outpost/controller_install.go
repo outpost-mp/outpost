@@ -125,29 +125,9 @@ func (c *Controller) handleInstallPS(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, installPowerShell(c.advertise, c.fingerprintNow(), code))
 }
 
+// installPowerShell is psCommand as a script: the same pinned download, so there is one to keep right.
 func installPowerShell(base, fp, code string) string {
-	q := url.QueryEscape(code)
-	return `# Outpost node installer, served by your own controller. Run in an Administrator PowerShell.
-$ErrorActionPreference = 'Stop'
-$base = '` + base + `'
-$fp = '` + fp + `'
-$code = '` + code + `'
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Open PowerShell as Administrator and paste the command again.' }
-$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
-$platform = "windows-$arch"
-$tmp = Join-Path $env:TEMP ('outpost-install-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $tmp | Out-Null
-try {
-  $wc = New-Object System.Net.WebClient
-  Write-Host "Downloading Outpost for $platform from $base ..."
-  $want = $wc.DownloadString("$base/install/sha256/$platform?t=` + q + `").Trim()
-  $exe = Join-Path $tmp 'outpost.exe'
-  $wc.DownloadFile("$base/install/bin/$platform?t=` + q + `", $exe)
-  $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-  if ($got -ne $want) { throw 'Checksum mismatch; not installing.' }
-  & $exe install node --join $code
-} finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
-`
+	return "# Outpost node installer, served by your own controller. Run in an Administrator PowerShell.\n" + psCommand(base, fp, code) + "\n"
 }
 
 // psQuote quotes s for a single-quoted PowerShell string.
@@ -203,8 +183,7 @@ func psCommand(base, fp, code string) string {
 
 // The old Windows one-liner (powershell -ExecutionPolicy Bypass ... iex
 // DownloadString install.ps1) matched those filters; /install.ps1 is still
-// served so a copy made before the update works for its last hour, and for
-// people who prefer to read the script first.
+// served for people who prefer to read first. It is the same command.
 
 func (c *Controller) handleInstallSum(w http.ResponseWriter, r *http.Request) {
 	if _, ok := c.installAuth(w, r); !ok {

@@ -512,3 +512,67 @@ func TestInstallKeepsThreeVersions(t *testing.T) {
 		t.Errorf("a program that is not there: %v, left %v", err, strayFiles(dir))
 	}
 }
+
+// When the older version cannot be started either, the new one goes on, and must not report itself as given up.
+func TestCrashingUpdateThatCannotGoBackLeavesNoNote(t *testing.T) {
+	s := catchStarts(t)
+	execProgram = func(string, []string, []string) error { return os.ErrPermission }
+	dir := agentFolder(t, "0.1.0", Version)
+	writeTrial(dir, updateTrial{From: "0.1.0", To: Version, Starts: trialMaxStarts})
+	if !s.run(t, func() { checkTrial(dir, []string{"node"}) }) {
+		t.Fatal("started a program")
+	}
+	if readPin(dir) != "0.1.0" {
+		t.Fatal("no rollback was tried")
+	}
+	if n := takeTrialFailed(dir); n != "" {
+		t.Errorf("left %q", n)
+	}
+}
+
+// The built-in node is stopped before the controller restarts. When the restart does not happen, it runs again.
+func TestBuiltInNodeIsBackWhenTheRestartFails(t *testing.T) {
+	supervised := func(c *Controller) bool {
+		c.mu.Lock()
+		m := c.localNode
+		c.mu.Unlock()
+		if m == nil {
+			return false
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.cancel != nil
+	}
+	rig := func() (*Controller, *Release) {
+		c, rel := updCtl(t, "99.1.0", program("99.1.0"))
+		c.settings.LocalNode = true
+		os.WriteFile(c.localNodeDir(), nil, 0o600) // in the way, so that no real node is started
+		c.startLocalNode()
+		t.Cleanup(c.stopLocalNode)
+		return c, rel
+	}
+	s := catchStarts(t)
+	execProgram = func(string, []string, []string) error { return os.ErrPermission }
+	c, rel := rig()
+	if !s.run(t, func() { _ = c.restartIntoRelease(rel, "test") }) || !supervised(c) {
+		t.Error("after an update that did not start, the built-in node stays off")
+	}
+
+	c, _ = rig()
+	os.MkdirAll(c.agentDir(), 0o755)
+	for _, v := range []string{"0.1.0", Version} {
+		os.WriteFile(filepath.Join(c.agentDir(), agentBinaryName(v)), program(v), 0o755)
+	}
+	c.mu.Lock()
+	first := c.localNode
+	c.mu.Unlock()
+	first.mu.Lock()
+	run := first.done
+	first.mu.Unlock()
+	c.handleRollbackController(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil))
+	waitFor(t, func() bool { // stopped, and supervised anew
+		first.mu.Lock()
+		defer first.mu.Unlock()
+		return first.cancel != nil && first.done != run
+	})
+}

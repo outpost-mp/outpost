@@ -84,8 +84,7 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 	}
 	c.prepareSwitch("update installed")
 	relaunch(c.agentDir(), os.Args[1:])
-	controllerClosing.Store(false) // still running: the restart did not happen
-	c.clearResumeMarks()
+	c.restartFailed()
 	log.Printf("%s: controller restart failed; still running %s", tag, Version)
 	return errors.New("the controller did not restart; it is still running v" + Version)
 }

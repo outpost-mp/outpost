@@ -462,6 +462,7 @@ func runController(args []string) error {
 	go c.recallIndexLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
+	c.holdOwnTrialFailed() // before anything can install that version again
 	c.mu.Lock()
 	c.ghRunning = true
 	c.mu.Unlock()

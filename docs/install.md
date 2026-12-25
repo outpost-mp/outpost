@@ -103,8 +103,8 @@ The Windows command runs no script from the web: no `iex`, no `-ExecutionPolicy 
 attacks (a web page that tricks you into pasting a command), and the older Windows command used them,
 so copying it showed "uBlock Origin blocked a potential ClickFix attack". If a security add-on still
 warns, open **Other ways** in the dialog, click **Download** beside Windows and run the short
-`outpost-windows-amd64.exe install node --join` command shown there instead. The old script is still
-served at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
+`outpost-windows-amd64.exe install node --join` command shown there instead. The same command is
+served as a script at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
 
 **Copying the binary yourself.** Put `outpost-linux-amd64` in the node's home folder (any way you like), then on the **Nodes** page
 click **Add node** and paste the one command it gives you. If you type the node's SSH target (for

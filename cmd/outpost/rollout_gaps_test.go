@@ -555,3 +555,156 @@ func TestCheckDoesNotWaitForAFailedLoad(t *testing.T) {
 		t.Error("still waiting for a load that has failed")
 	}
 }
+
+// A node that is switched off or removed while it is being checked says nothing about the version: no hold. As a first
+// node it still stops the rollout, because nothing vouches for the build.
+func TestNodeThatLeavesDuringItsCheckIsNoVerdict(t *testing.T) {
+	leave := func(c *Controller, id, how string) { // c.mu held
+		c.liveLocked(id).conn = nil
+		if how == "removed" {
+			delete(c.nodes, id)
+			delete(c.lives, id)
+		}
+	}
+	shortWait := func(t *testing.T) {
+		old := poolMateWait
+		poolMateWait = 200 * time.Millisecond
+		t.Cleanup(func() { poolMateWait = old })
+	}
+	for how, why := range map[string]string{"offline": "it went offline", "removed": "it was removed"} {
+		t.Run("first node "+how, func(t *testing.T) {
+			c := rolloutRig(t)
+			shortWait(t)
+			c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
+			if first, err := c.startRollout([]string{"a", "b", "c"}); err != nil || first != "a" {
+				t.Fatal(first, err)
+			}
+			c.mu.Lock()
+			c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", recv: time.Now()} // still loading
+			c.nodes["a"].Hello.AgentVersion = "9.9.9"
+			c.mu.Unlock()
+			waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.rollout.State == "checking" })
+			c.mu.Lock()
+			leave(c, "a", how)
+			c.mu.Unlock()
+			r := waitRollout(t, c)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if r.State != "failed" || !strings.Contains(r.Text, why) || c.settings.GitHubHoldVersion != "" {
+				t.Errorf("held %q; %s: %s", c.settings.GitHubHoldVersion, r.State, r.Text)
+			}
+			if c.peekLiveLocked("b").update != nil {
+				t.Error("the others were updated although nothing passed the check")
+			}
+		})
+		t.Run("later node "+how, func(t *testing.T) {
+			c := rolloutRig(t)
+			shortWait(t)
+			c.nodes["b"].ExecEnabled = false
+			c.nodes["c"].ExecEnabled = false
+			if _, err := c.startRollout([]string{"a", "b", "c"}); err != nil {
+				t.Fatal(err)
+			}
+			c.mu.Lock()
+			c.nodes["b"].ExecEnabled = true // checked with a command
+			c.nodes["a"].Hello.AgentVersion = "9.9.9"
+			c.mu.Unlock()
+			waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.peekLiveLocked("b").update != nil })
+			c.mu.Lock()
+			c.nodes["b"].Hello.AgentVersion, c.nodes["c"].Hello.AgentVersion = "9.9.9", "9.9.9"
+			c.mu.Unlock()
+			waitFor(t, func() bool {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				for _, j := range c.jobs {
+					if j.NodeID == "b" {
+						leave(c, "b", how)
+						c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
+						return true
+					}
+				}
+				return false
+			})
+			r := waitRollout(t, c)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if r.State != "done" || !strings.Contains(r.Text, why+" during its check") || c.settings.GitHubHoldVersion != "" {
+				t.Errorf("held %q; %s: %s", c.settings.GitHubHoldVersion, r.State, r.Text)
+			}
+		})
+	}
+}
+
+// A lost connection that comes back is no way out for a version that fails its check.
+func TestNodeThatIsBackAfterAFailedCheckCounts(t *testing.T) {
+	c := rolloutRig(t)
+	c.mu.Lock()
+	conn := c.peekLiveLocked("a").conn
+	c.liveLocked("a").conn = nil
+	c.mu.Unlock()
+	time.AfterFunc(50*time.Millisecond, func() { c.mu.Lock(); c.liveLocked("a").conn = conn; c.mu.Unlock() })
+	if err := c.checkCanaryExec("a"); err == nil || leftCheck(err) {
+		t.Errorf("%v", err)
+	}
+	// Nor is a model that is only slow, next to a command that failed.
+	if !noVerdict(errStillLoading) || !noVerdict(errPoolAway) || noVerdict(errors.New("running a command failed")) {
+		t.Error("what counts against a build is mixed up")
+	}
+}
+
+// A node with running jobs refuses to roll back: the controller waits for them, asks again after a refusal, and does not
+// claim a rollback that is not happening.
+func TestRollBackOfABusyNode(t *testing.T) {
+	sentTo := func(c *Controller) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		u := c.peekLiveLocked("a").update
+		return u != nil && u.State == "sent"
+	}
+	answer := func(c *Controller, state, why string) {
+		c.mu.Lock()
+		c.liveLocked("a").update = &UpdateStatus{Version: "0.7.3", State: state, Error: why, Updated: time.Now()}
+		c.mu.Unlock()
+	}
+	rig := func(t *testing.T) (*Controller, chan string) {
+		c := rolloutRig(t)
+		rollbackIdleWait, rollbackAnswerWait = testPatience, testPatience // put back by rolloutRig
+		c.jobs["j"] = &JobRec{ID: "j", NodeID: "a", Status: "running"}
+		said := make(chan string, 1)
+		go func() { said <- c.rollBackCanary("a", "9.9.9") }()
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.restartingLocked("a", time.Now()) }) // no new work meanwhile
+		time.Sleep(100 * time.Millisecond)
+		if sentTo(c) {
+			t.Error("sent to a node that will refuse it")
+		}
+		c.mu.Lock()
+		c.finishJobLocked(c.jobs["j"], "succeeded", nil)
+		c.mu.Unlock()
+		waitFor(t, func() bool { return sentTo(c) })
+		return c, said
+	}
+	const busy = "jobs are running or an update is in progress"
+	t.Run("goes back at the second try", func(t *testing.T) {
+		c, said := rig(t)
+		answer(c, "failed", busy) // a job came in between
+		waitFor(t, func() bool { return sentTo(c) })
+		answer(c, "restarting", "")
+		if s := <-said; s != "It is being rolled back to v0.7.3." {
+			t.Error(s)
+		}
+	})
+	t.Run("stays", func(t *testing.T) {
+		c, said := rig(t)
+		answer(c, "failed", busy)
+		waitFor(t, func() bool { return sentTo(c) })
+		answer(c, "failed", busy)
+		if s := <-said; !strings.Contains(s, "could not be rolled back to v0.7.3 ("+busy) {
+			t.Error(s)
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.restartingLocked("a", time.Now()) {
+			t.Error("the node stays and gets no work")
+		}
+	})
+}

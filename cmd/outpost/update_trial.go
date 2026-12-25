@@ -72,7 +72,10 @@ func trialRollbackTarget(agentDir, running string) (agentCopy, bool) {
 		log.Printf("update trial: %s failed to start %d times but cannot roll back to %s: %v", running, t.Starts-1, t.From, explainErr(err))
 		return agentCopy{}, false
 	}
-	log.Printf("update trial: %s did not stay up %d times in a row; rolling back to %s", running, t.Starts-1, t.From)
+	msg := "Outpost " + running + " started " + strconv.Itoa(t.Starts-1) + " times without staying up for " +
+		strconv.Itoa(int(trialHealthyAfter/time.Second)) + " seconds, so this machine went back to " + t.From + "."
+	log.Printf("update trial: %s", msg)
+	noteTrialFailed(agentDir, running+"\n"+msg)
 	return target, true
 }
 
@@ -84,6 +87,15 @@ func checkTrial(agentDir string, args []string) {
 	}
 	if target, ok := trialRollbackTarget(agentDir, Version); ok {
 		restartInto(target.path, args)
+		os.Remove(trialFailedPath(agentDir)) // the older version did not start: this one goes on, and must not report itself
+	}
+}
+
+// trialStopped takes back the count of this start: somebody stopped the program, so it did not fail.
+func trialStopped(agentDir string) {
+	if t, ok := readTrial(agentDir); ok && t.To == Version && t.Starts > 0 {
+		t.Starts--
+		writeTrial(agentDir, t)
 	}
 }
 
@@ -121,8 +133,10 @@ func trialConnected(agentDir string) {
 
 func trialFailedPath(agentDir string) string { return filepath.Join(agentDir, "trial_failed.json") }
 
-// noteTrialFailed leaves a line for the version the node goes back to, which
-// reports it to the controller in its next Hello (takeTrialFailed).
+// noteTrialFailed leaves a line for the version this machine goes back to. A node
+// reports it to the controller in its next Hello (trialFailedNote), a controller holds
+// the version back (holdOwnTrialFailed). A controller from before it read the note leaves it
+// there, so the reader must expect one about a version it has long passed.
 func noteTrialFailed(agentDir, msg string) {
 	_ = writeFileAtomic(trialFailedPath(agentDir), []byte(msg), 0o644)
 }
