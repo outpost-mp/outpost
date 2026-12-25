@@ -1151,7 +1151,7 @@ func TestTheCardIsNotSettledUnderARunOrAPutBack(t *testing.T) {
 		t.Errorf("under a run: %q", swapStates(tk))
 	}
 	close(run)
-	r.c.settleSwapsOf(tk, nil) // decided on for an earlier run
+	r.c.settleSwapsOf(tk, nil, false, time.Now()) // decided on for an earlier run
 	if swapStates(tk) != "loaded" {
 		t.Errorf("for an earlier run: %q", swapStates(tk))
 	}
@@ -1169,4 +1169,85 @@ func TestTheCardIsNotSettledUnderARunOrAPutBack(t *testing.T) {
 	if swapStates(tk) != "kept" {
 		t.Errorf("after it: %q", swapStates(tk))
 	}
+}
+
+// After a restart no node has reported yet. A load that was under way is not called failed before its node could say
+// what became of it.
+func TestALoadUnderWayAtARestartIsDecidedByTheNode(t *testing.T) {
+	restarted := func(t *testing.T, status string) (*loanRig, *Task, time.Time) {
+		r := newLoanRig(t, map[string]string{"n1": "own"})
+		tk := r.task(t, "t1", status, ModelSwap{Node: "n1", Model: "task-model", State: "loading"})
+		r.c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "task-model", Loan: &TaskLoan{Task: "t1", Model: "task-model", Prev: &ModelLoad{Name: "own", Ctx: 8192}, At: time.Now(), Sent: true}}
+		r.c.mu.Lock()
+		r.c.liveLocked("n1").conn, r.c.liveLocked("n1").hb = nil, nil
+		r.c.mu.Unlock()
+		r.c.loansAtStart()
+		r.pass(t, r.c.loanStart)
+		if swapStates(tk) != "loading" {
+			t.Fatalf("%s: before the node is back the card says %q", status, swapStates(tk))
+		}
+		return r, tk, r.c.loanStart
+	}
+	back := func(r *loanRig, since time.Time, model string) {
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		r.c.liveLocked("n1").conn = &nodeConn{since: since}
+		r.c.liveLocked("n1").hb = &Heartbeat{LoadedModel: model, recv: since.Add(time.Second)}
+	}
+	t.Run("it finished the load", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" {
+			t.Errorf("the card: %q", swapStates(tk))
+		}
+	})
+	t.Run("it did not", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		back(r, start, "")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loading" {
+			t.Errorf("a node that has only just connected: %q", swapStates(tk))
+		}
+		r.c.setNodeOp("n1", OpStatus{Op: "model.verify", Target: "task-model", State: "verifying"})
+		r.pass(t, start.Add(modelBackWait+time.Second))
+		if swapStates(tk) != "loading" {
+			t.Errorf("a node still at work on it: %q", swapStates(tk))
+		}
+		r.c.setNodeOp("n1", OpStatus{Op: "model.load", Target: "task-model", State: "failed"})
+		r.pass(t, start.Add(modelBackWait+time.Second))
+		if swapStates(tk) != "failed" {
+			t.Errorf("after it said so: %q", swapStates(tk))
+		}
+	})
+	t.Run("the task went on first", func(t *testing.T) {
+		r, tk, start := restarted(t, "running")
+		run := make(chan struct{})
+		tk.mu.Lock()
+		tk.done = run
+		tk.mu.Unlock()
+		r.pass(t, start.Add(time.Hour))
+		if swapStates(tk) != "loading" {
+			t.Errorf("under a run, node away: %q", swapStates(tk))
+		}
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" {
+			t.Errorf("under a run, load finished: %q", swapStates(tk))
+		}
+		close(run)
+	})
+	t.Run("stopped before it is known", func(t *testing.T) {
+		r, tk, start := restarted(t, "interrupted")
+		setStatus(tk, "cancelled")
+		r.c.settleSwaps(tk)
+		if swapStates(tk) != "loading" || !tk.SwapsOver {
+			t.Errorf("the card %q; Try again picks models: %v", swapStates(tk), tk.SwapsOver)
+		}
+		back(r, start, "task-model")
+		r.pass(t, start.Add(2*time.Second))
+		if swapStates(tk) != "loaded" || tk.SwapsOver {
+			t.Errorf("then: %q, over %v", swapStates(tk), tk.SwapsOver)
+		}
+	})
 }

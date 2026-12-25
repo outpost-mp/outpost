@@ -328,13 +328,13 @@ func (c *Controller) settleSwaps(t *Task) {
 	t.mu.Lock()
 	run := t.done
 	t.mu.Unlock()
-	c.settleSwapsOf(t, run)
+	c.settleSwapsOf(t, run, false, time.Now())
 }
 
-// settleCards does that for every task with a change that is still open and no run under way. The loan of such a task
+// settleCards does that for every task with a change that is still open. The loan of such a task
 // can go at any time, with no word to the task: whoever loads or unloads a model on the node replaces the load
 // settings the loan is in. loanPass calls it, because nothing else looks at the card again after the task's run.
-func (c *Controller) settleCards() {
+func (c *Controller) settleCards(now time.Time) {
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
@@ -345,8 +345,8 @@ func (c *Controller) settleCards() {
 		t.mu.Lock()
 		run, open := t.done, swapsOpen(t.ModelSwaps)
 		t.mu.Unlock()
-		if open && !underWay(run) {
-			c.settleSwapsOf(t, run)
+		if open {
+			c.settleSwapsOf(t, run, underWay(run), now)
 		}
 	}
 }
@@ -358,10 +358,16 @@ func swapsOpen(swaps []ModelSwap) bool {
 
 // settleSwapsOf is settleSwaps for a task whose last run was run (Task.done). It does nothing once a newer run has
 // begun: that one may be loading models, and settles the list when it ends.
-func (c *Controller) settleSwapsOf(t *Task, run chan struct{}) {
+//
+// A load that was under way when the controller ended may have gone on without it, and only the node can say what
+// became of it. So it stays "loading" until the node has reported and settled (loadUnknownLocked). live is for a run
+// that is still under way: then only a load the node has finished is written, for a task that went on after a restart
+// before that was known. The rest is the run's own, or is settled when it ends.
+func (c *Controller) settleSwapsOf(t *Task, run chan struct{}, live bool, now time.Time) {
 	type on struct {
-		model string
-		cur   string
+		model   string
+		cur     string
+		unknown bool
 	}
 	c.mu.Lock()
 	held := map[string]on{}
@@ -377,6 +383,7 @@ func (c *Controller) settleSwapsOf(t *Task, run chan struct{}) {
 			if hb := c.peekLiveLocked(id).hb; hb != nil {
 				o.cur = hb.LoadedModel
 			}
+			o.unknown = run == nil && c.loadUnknownLocked(id, w.Model, now) // no run since the controller started
 			held[id] = o
 			break
 		}
@@ -391,31 +398,45 @@ func (c *Controller) settleSwapsOf(t *Task, run chan struct{}) {
 	if t.done != run {
 		return
 	}
-	changed := false
+	changed, over := false, true
 	for i := range t.ModelSwaps {
 		s := &t.ModelSwaps[i]
-		if back[s.Node] {
-			continue
-		}
 		h, ok := held[s.Node]
 		ok = ok && h.model == s.Model
 		was := s.State
 		switch {
+		case back[s.Node]:
 		case s.State == "loading" && ok && h.cur == s.Model:
 			s.State = "loaded" // the node finished the load although nobody waited for it
+		case live:
+		case s.State == "loading" && ok && h.unknown:
+			continue // does not count below: Try again before this is known picks models anew
 		case s.State == "loading":
 			s.State, s.Error = "failed", "stopped while it was loading"
 		case s.State == "loaded" && !ok:
 			s.State, s.Error = "kept", ""
 		}
-		changed = changed || s.State != was
+		changed, over = changed || s.State != was, over && swapsOver(t.ModelSwaps[i:i+1])
 	}
-	if over := swapsOver(t.ModelSwaps); taskEnded(t.Status) && over != t.SwapsOver {
+	if !live && taskEnded(t.Status) && over != t.SwapsOver {
 		t.SwapsOver, changed = over, true
 	}
 	if changed {
 		t.saveLocked()
 	}
+}
+
+// notSettledLocked reports whether it cannot be known yet what the node runs: it is offline, has not reported since it
+// connected, may still be loading its last model again, or restarts. c.mu must be held.
+func (c *Controller) notSettledLocked(id string, now time.Time) bool {
+	hb, nc := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).conn
+	return nc == nil || hb == nil || !hb.recv.After(nc.since) || now.Sub(nc.since) < modelBackWait || c.restartingLocked(id, now)
+}
+
+// loadUnknownLocked reports whether a load of model that the node does not show as loaded may still be on its way.
+// c.mu must be held.
+func (c *Controller) loadUnknownLocked(id, model string, now time.Time) bool {
+	return c.notSettledLocked(id, now) || c.opUnderWayLocked(id, model)
 }
 
 // noteSwap writes what became of a loan on the cards of the tasks it names, and in the log of the task whose
@@ -527,7 +548,7 @@ func (c *Controller) loansAtStart() {
 		}
 		c.mu.Unlock()
 	}
-	c.settleCards()
+	c.settleCards(start)
 }
 
 // loanPass looks at every node on loan once and starts what can be done now. Then it brings the tasks' cards in line.
@@ -548,7 +569,7 @@ func (c *Controller) loanPass(now time.Time) {
 		due, keep := c.loanIsDue(&h.ln)
 		c.loanStep(h.id, h.ln, due, keep, now)
 	}
-	c.settleCards()
+	c.settleCards(now)
 }
 
 // What loanStep does with a node on loan.
@@ -592,9 +613,9 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if ln.Prev != nil && c.models[ln.Prev.Name] == nil {
 		return stays(ln.Prev.Name + " is no longer in the library")
 	}
-	hb, nc := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).conn
+	hb := c.peekLiveLocked(id).hb
 	reserved, lastCall, placing := c.peekLiveLocked(id).reserved, c.peekLiveLocked(id).lastCall, c.peekLiveLocked(id).placing != nil
-	if nc == nil || hb == nil || !hb.recv.After(nc.since) || now.Sub(nc.since) < modelBackWait || c.restartingLocked(id, now) {
+	if c.notSettledLocked(id, now) {
 		return loanWait, "", "" // offline, or just back and perhaps still loading its model again: not known yet what it runs
 	}
 	if hb.Engine != "" {

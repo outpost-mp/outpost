@@ -129,7 +129,7 @@ Each task is a conversation:
    controller restart keeps its models until it ends or you stop it. Trying again, redoing a subtask or running the plan
    again after that picks and loads models anew. The progress card lists what was loaded and put
    back, or "left loaded" with the reason. When somebody else changes a node's model after the task's run
-   has ended or while the task waits, the card says "left loaded" within half a minute. The controller notes on each node's saved record which task
+   has ended or while the task waits, the card says "left loaded" within half a minute. A load that was under way when the controller restarted shows as loading until its node has reported back. The controller notes on each node's saved record which task
    borrowed it and what it ran before, so nothing is lost when the controller restarts, even in the
    middle of putting a model back: it carries on afterwards. A node that is offline gets its model back
    when it returns (within 7 days; after that it stays as it is). A node that something else used after
