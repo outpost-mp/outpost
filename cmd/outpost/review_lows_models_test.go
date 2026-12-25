@@ -120,6 +120,7 @@ func TestFinishedComparisonsDoNotCount(t *testing.T) {
 	c.liveLocked("m").conn, c.liveLocked("n").conn = &nodeConn{}, &nodeConn{}
 	rec := httptest.NewRecorder()
 	c.handleCompareStart(rec, httptest.NewRequest("POST", "/", strings.NewReader(`{"prompt":"hi","nodes":["n","m"]}`)))
+	endComparisons(t, c)
 	if strings.Contains(rec.Body.String(), "too many") {
 		t.Error(rec.Body.String())
 	}

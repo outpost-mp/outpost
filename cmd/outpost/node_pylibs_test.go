@@ -54,8 +54,7 @@ echo "$@" > "` + filepath.Join(dir, "uv-args") + `"
 	}
 	_ = os.Symlink(py, filepath.Join(dir, "python"))
 	yes := true
-	pyLibsTestConfined = &yes
-	t.Cleanup(func() { pyLibsTestConfined = nil })
+	swap(t, pyLibsTestConfined, &yes)
 	n := &Node{dataDir: filepath.Join(dir, "data")}
 	n.tools.list = []ToolInfo{{Name: "python", Cmd: "python3", Version: "3.12.3", Path: py}, {Name: "uv", Cmd: "uv", Path: uv}}
 	n.tools.at = time.Now()
@@ -131,7 +130,7 @@ func TestPyLibsFetchAndPath(t *testing.T) {
 	}
 	// Where jobs could write to Outpost's folders, nothing is shared and nothing is fetched.
 	no := false
-	pyLibsTestConfined = &no
+	swap(t, pyLibsTestConfined, &no)
 	if got := n.pyLibsEnv([]string{py, "main.py"}, nil); got != "" {
 		t.Errorf("an unconfined node shared the packages: %q", got)
 	}
@@ -150,8 +149,7 @@ func TestPyLibsReal(t *testing.T) {
 		t.Skip("set OUTPOST_PYLIBS_REAL=1 to fetch the real packages from PyPI")
 	}
 	yes := true
-	pyLibsTestConfined = &yes
-	t.Cleanup(func() { pyLibsTestConfined = nil })
+	swap(t, pyLibsTestConfined, &yes)
 	n := &Node{dataDir: t.TempDir()}
 	tools := n.toolInventory(true)
 	py, ok := pythonTool(tools)

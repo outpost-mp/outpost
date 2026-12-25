@@ -63,13 +63,14 @@ A test that fails once in a few hundred runs stops a merge or the nightly releas
 
 Rules for new tests:
 
-- **Wait for what you check**, with `waitUntil` (it says what it waited for) or `waitFor`; both give a busy machine 20 seconds. A fixed `time.Sleep` before a check is a guess.
+- **Wait for what you check**, with `waitUntil` (it says what it waited for), `waitFor` or `waitChan`; all give a busy machine `testPatience` (20 seconds), which is also the limit for a wait written by hand. A fixed `time.Sleep` before a check is a guess.
 - **Judge nothing on less than about a second.** A machine that checks pull requests can stop a process for that long. Where a short limit is what is tested, have the stand-in decide when things happen (a channel, a named point such as `llamaMgr.at`), not the clock.
 - **What a test starts ends before the test does.** Go removes `t.TempDir()` as soon as the test ends; a goroutine that saves into it then fails the test with "directory not empty". Wait for the last thing the work does (for a node, its last message), or call the rig's own end (`retireTasksAtCleanup`, `flush`).
-- **A save that is booked for later is made at once in tests.** New code that delays a save asks `!asyncStateWrites || controllerClosing.Load()` first, as `saveSoonLocked` in `tasks.go` does.
-- **Package variables are put back only after the work that reads them has ended**, or the race detector reports the test.
+- **A save that is booked for later is made at once in tests.** New code that delays a save asks `!asyncStateWrites.get() || controllerClosing.Load()` first, as `saveSoonLocked` in `tasks.go` does.
+- **Package variables are put back only after the work that reads them has ended**, or the race detector reports a later test. A setting that work in the background reads (a node's hello, a chat, a timer) is a `swappable` (`cmd/outpost/swappable.go`), changed in a test with `swap(t, setting, value)`.
+- **No test asks a real service.** Its answer, or its silence, would decide the result.
 
-To find them: `sh testing/run_all.sh late` finds work that outlives its test, every time instead of now and then. `SPLIT_JOBS=11 sh testing/split_test.sh -race ./cmd/outpost` runs everything with the processor busy.
+To find them: `sh testing/run_all.sh late` finds work that outlives its test, every time instead of now and then. `sh testing/leftovers.sh` (by hand, about 5 minutes) finds work of one test that reads a package variable another test changes; what it finds differs a little from run to run. `SPLIT_JOBS=11 sh testing/split_test.sh -race ./cmd/outpost` runs everything with the processor busy.
 
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on

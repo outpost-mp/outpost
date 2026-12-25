@@ -280,7 +280,7 @@ func TestBrowseURLAllowed(t *testing.T) {
 
 func TestBrowseBlocksNumericLANRequests(t *testing.T) {
 	res, fb := fakeRunWith(t, &fakeBrowser{lan: true}, nil)
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for !(fb.saw("Fetch.failRequest") && fb.saw("Fetch.continueRequest")) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

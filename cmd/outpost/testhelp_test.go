@@ -37,13 +37,24 @@ func runGenLoop(t *testing.T, c *Controller) {
 	})
 }
 
+// testPatience is how long a test waits for something that must happen. It only decides how long a broken test takes to
+// fail, so every such wait uses it: a busy machine can stop a process for a second or more at any moment.
+const testPatience = 20 * time.Second
+
 // waitChan receives from ch, or fails the test by name instead of hanging until the package times out.
 func waitChan[T any](t *testing.T, ch <-chan T, what string) (v T) {
 	t.Helper()
 	select {
 	case v = <-ch:
-	case <-time.After(20 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("timed out waiting for " + what)
 	}
 	return v
+}
+
+// swap gives a swappable another value until the test ends.
+func swap[T any](t testing.TB, s *swappable[T], v T) {
+	t.Helper()
+	old := s.p.Swap(&v)
+	t.Cleanup(func() { s.p.Store(old) })
 }

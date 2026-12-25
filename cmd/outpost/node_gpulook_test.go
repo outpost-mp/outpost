@@ -14,7 +14,7 @@ import (
 func lateGPU(t *testing.T) (show, hide func()) {
 	t.Helper()
 	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
-	class := filepath.Dir(drmCards)
+	class := filepath.Dir(drmCards.get())
 	move := func(from, to string) func() {
 		return func() {
 			t.Helper()

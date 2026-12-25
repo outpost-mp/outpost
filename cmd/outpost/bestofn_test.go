@@ -274,7 +274,7 @@ func TestCancelExtrasFreesNodes(t *testing.T) {
 	if n := c.cancelExtras(r.task, g, "s1", 1, nil); n != 1 {
 		t.Fatalf("cancelled %d, want 1", n)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for len(g.running()) != 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -322,7 +322,7 @@ func TestRunBestOfRequeue(t *testing.T) {
 	if err != errRequeue {
 		t.Fatalf("err = %v, want errRequeue", err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for (c.isReserved("n2") || c.isReserved("n3")) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

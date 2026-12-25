@@ -63,7 +63,7 @@ func (n *Node) followAddress() {
 func (n *Node) watchAddress(done <-chan struct{}, hangUp func()) {
 	p := filepath.Join(n.dataDir, "node.json")
 	var seen time.Time // nothing seen yet: the first look reads the file, in case it changed while this connection was made
-	t := time.NewTicker(addressWatch)
+	t := time.NewTicker(addressWatch.get())
 	defer t.Stop()
 	for {
 		select {
@@ -86,7 +86,7 @@ func (n *Node) watchAddress(done <-chan struct{}, hangUp func()) {
 	}
 }
 
-var addressWatch = 5 * time.Second
+var addressWatch = swappableOf(5 * time.Second)
 
 // ---- the controller start last seen ----
 

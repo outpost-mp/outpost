@@ -296,7 +296,7 @@ func TestUnattendedPlanApprovesItself(t *testing.T) {
 		return &InferenceOutput{Text: planJSON}, nil
 	}
 	c.startTask(tk, c.planTask)
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for time.Now().Before(deadline) {
 		tk.mu.Lock()
 		ok := tk.Approved != nil

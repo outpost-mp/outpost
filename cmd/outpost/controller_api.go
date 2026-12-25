@@ -76,7 +76,7 @@ var nodesSaveDelay = 2 * time.Second
 // that must not be lost, such as a new node's key, calls saveNodesLocked. flushNodes writes a booked save at once.
 // c.mu must be held.
 func (c *Controller) saveNodesSoonLocked() {
-	if !asyncStateWrites || controllerClosing.Load() { // tests save in place; after the last flush on exit a timer may never fire
+	if !asyncStateWrites.get() || controllerClosing.Load() { // tests save in place; after the last flush on exit a timer may never fire
 		c.saveNodesLocked()
 		return
 	}

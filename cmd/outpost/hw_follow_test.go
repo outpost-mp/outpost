@@ -33,9 +33,7 @@ func fakeDRM(t *testing.T, cards []map[string]string) {
 			t.Fatal(err)
 		}
 	}
-	old := drmCards
-	drmCards = filepath.Join(root, "class", "card[0-9]*")
-	t.Cleanup(func() { drmCards = old })
+	swap(t, drmCards, filepath.Join(root, "class", "card[0-9]*"))
 }
 
 // A desktop with AMD graphics in its CPU (2 GB set aside for them) and an NVIDIA card, where the node starts before
@@ -46,14 +44,12 @@ func TestGPUReadingsFollowTheDetection(t *testing.T) {
 		{"vendor": "0x10de"},
 	})
 	answers := false
-	oldSMI := nvidiaSMI
-	nvidiaSMI = func() map[string]nvidiaStat {
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat {
 		if !answers {
 			return nil
 		}
 		return map[string]nvidiaStat{"0000:02:00.0": {Slot: "0000:02:00.0", TotalB: 8 << 30, UsedB: 3 << 30, UtilPct: 5, TempC: 40}}
-	}
-	t.Cleanup(func() { nvidiaSMI = oldSMI })
+	})
 
 	n := &Node{stats: newStatSampler()} // the node starts: the driver is not ready
 	answers = true
@@ -72,8 +68,7 @@ func TestGPUReadingsFollowTheDetection(t *testing.T) {
 func TestGPUReadingsKeepTheHelloOrder(t *testing.T) {
 	fakeDRM(t, []map[string]string{{"vendor": "0x10de"}, {"vendor": "0x10de"}})
 	answers := false
-	oldSMI := nvidiaSMI
-	nvidiaSMI = func() map[string]nvidiaStat {
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat {
 		if !answers {
 			return nil
 		}
@@ -81,8 +76,7 @@ func TestGPUReadingsKeepTheHelloOrder(t *testing.T) {
 			"0000:01:00.0": {TotalB: 8 << 30, UtilPct: 11},
 			"0000:02:00.0": {TotalB: 24 << 30, UtilPct: 22},
 		}
-	}
-	t.Cleanup(func() { nvidiaSMI = oldSMI })
+	})
 	n := &Node{stats: newStatSampler()}
 	answers = true
 	hw := detectHardware()
@@ -115,14 +109,12 @@ func TestGPUReadingsFollowOnlySentHellos(t *testing.T) {
 		{"vendor": "0x10de"},
 	})
 	answers := false
-	oldSMI := nvidiaSMI
-	nvidiaSMI = func() map[string]nvidiaStat {
+	swap(t, nvidiaSMIRun, func() map[string]nvidiaStat {
 		if !answers {
 			return nil
 		}
 		return map[string]nvidiaStat{"0000:02:00.0": {TotalB: 8 << 30, UtilPct: 5}}
-	}
-	t.Cleanup(func() { nvidiaSMI = oldSMI })
+	})
 	n := testNode(t)
 	n.stats = newStatSampler()
 	n.stats.follow(detectHardware().gpuDirs) // the hello the controller has: both, the driver was not ready

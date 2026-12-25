@@ -83,9 +83,10 @@ func TestChatAffinity(t *testing.T) {
 	// A short chat gains little: no waiting for a busy node.
 	c.noteChatNode("c1", "n2", "m", 100)
 	c.tryReserve("n2")
+	chatAffinityWait = time.Hour
 	start = time.Now()
 	id, err = c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second)
-	if err != nil || id != "n" || time.Since(start) > time.Second {
+	if err != nil || id != "n" || time.Since(start) > testPatience {
 		t.Fatalf("short chat waited: %q %v after %s", id, err, time.Since(start))
 	}
 	c.releaseNode(id)

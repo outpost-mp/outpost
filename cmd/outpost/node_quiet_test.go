@@ -212,7 +212,7 @@ func TestRelockLoaded(t *testing.T) {
 	}
 
 	n.applySettings(NodeSettings{EngineNetLock: false}) // the change starts a relock of its own; take it over
-	for end := time.Now().Add(3 * time.Second); count() == 0 && time.Now().Before(end); {
+	for end := time.Now().Add(testPatience); count() == 0 && time.Now().Before(end); {
 		time.Sleep(5 * time.Millisecond)
 	}
 	for n.relocking.Load() {

@@ -50,7 +50,7 @@ type pyLibsMark struct {
 var pyLibsAuto = os.Getenv("OUTPOST_NO_PYLIBS") != "1"
 
 // pyLibsTestConfined stands in for the sandbox check in tests.
-var pyLibsTestConfined *bool
+var pyLibsTestConfined = swappableOf[*bool](nil)
 
 type pyLibsState struct {
 	mu      sync.Mutex
@@ -128,8 +128,8 @@ func isPythonArgv(argv []string) bool {
 // the standard library, so where a job could write there (sandbox off, an old kernel, Windows, macOS) one
 // job could leave code that every later Python job runs.
 func (n *Node) pyLibsConfined() bool {
-	if pyLibsTestConfined != nil {
-		return *pyLibsTestConfined
+	if yes := pyLibsTestConfined.get(); yes != nil {
+		return *yes
 	}
 	return n.filesConfined()
 }

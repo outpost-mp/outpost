@@ -17,7 +17,7 @@ const (
 	repeatFinish = "repeat"
 )
 
-var repeatEvery = 5 * time.Second
+var repeatEvery = swappableOf(5 * time.Second)
 
 // repeatedFrom says whether b ends in repeatSpan characters of one repeated piece, and where the second copy starts.
 func repeatedFrom(b []byte) (int, bool) {
@@ -68,7 +68,7 @@ func repeatStop(infer inferFn, live *liveHandle, chat bool) inferFn {
 		defer cancel()
 		var stopped atomic.Pointer[InferenceOutput]
 		live.with(func(_ *liveTask, lc *liveCall) { lc.abuf, lc.rbuf = nil, nil }) // an earlier try's text must not stop this one
-		tick := time.NewTicker(repeatEvery)
+		tick := time.NewTicker(repeatEvery.get())
 		go func() {
 			defer tick.Stop()
 			for {

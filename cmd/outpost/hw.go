@@ -298,7 +298,7 @@ func linuxGPUDevices() []string {
 	var all []sysGPU
 	smi := nvidiaSMI()
 	nv := 0
-	cards, _ := filepath.Glob(drmCards)
+	cards, _ := filepath.Glob(drmCards.get())
 	for _, card := range cards {
 		if !strings.Contains(filepath.Base(card), "-") && readUint(filepath.Join(card, "device", "vendor")) == 0x10de {
 			nv++
@@ -320,7 +320,7 @@ func linuxGPUDevices() []string {
 }
 
 // drmCards is where Linux lists graphics devices (a variable for tests).
-var drmCards = "/sys/class/drm/card[0-9]*"
+var drmCards = swappableOf("/sys/class/drm/card[0-9]*")
 
 // sysGPU is one /sys/class/drm graphics device.
 type sysGPU struct {
@@ -374,7 +374,7 @@ func linuxIntegratedGPUs(discrete []string) []GPUInfo {
 	for _, d := range discrete {
 		isDiscrete[d] = true
 	}
-	cards, _ := filepath.Glob(drmCards)
+	cards, _ := filepath.Glob(drmCards.get())
 	for _, card := range cards {
 		if strings.Contains(filepath.Base(card), "-") {
 			continue // connector entries like card0-DP-1

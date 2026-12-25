@@ -260,9 +260,7 @@ func TestFollowAddress(t *testing.T) {
 	}
 
 	// A connected node hangs up when the file names another address, and not for any other change.
-	old := addressWatch
-	addressWatch = 5 * time.Millisecond
-	defer func() { addressWatch = old }()
+	swap(t, addressWatch, 5*time.Millisecond)
 	writeNodeConfig(p, moved)
 	done, hung := make(chan struct{}), make(chan struct{})
 	pinned := moved

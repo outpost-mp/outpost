@@ -17,8 +17,7 @@ import (
 // An answer that a change is done goes out after the change is on disk: a crash in between lost a new API token and
 // brought a revoked one back.
 func TestAnswersWaitForTheDisk(t *testing.T) {
-	asyncStateWrites = true
-	defer func() { asyncStateWrites = false }()
+	swap(t, asyncStateWrites, true)
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"nd_1": {ID: "nd_1"}}, sessions: map[sessKey]savedSession{}}
 	do := func(h http.HandlerFunc, method, path, body string, vals ...string) string {
 		t.Helper()

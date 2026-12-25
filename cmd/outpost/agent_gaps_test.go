@@ -93,7 +93,7 @@ func TestARiskyCommandWaitsForAYes(t *testing.T) {
 		done := make(chan string, 1)
 		go func() { done <- a.do("run", map[string]any{"command": "sudo ls build"}) }()
 		var id string
-		for deadline := time.Now().Add(5 * time.Second); id == "" && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
+		for deadline := time.Now().Add(testPatience); id == "" && time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 			r.task.mu.Lock()
 			for _, m := range r.task.Messages {
 				if m.Pending {

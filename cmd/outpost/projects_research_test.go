@@ -52,7 +52,7 @@ func TestProjectResearchSavedToStash(t *testing.T) {
 		t.Fatalf("name %q", name)
 	}
 	s, _ := c.projectStash(p, false)
-	for deadline := time.Now().Add(5 * time.Second); s != nil; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(testPatience); s != nil; time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		busy := s.working
 		s.mu.Unlock()

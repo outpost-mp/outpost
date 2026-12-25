@@ -301,7 +301,7 @@ const retireWait = 5 * time.Second
 // saveSoonLocked saves within saveDelay, merging the saves of a burst of log
 // lines into one write; t.mu must be held. State changes use saveLocked.
 func (t *Task) saveSoonLocked() {
-	if !asyncStateWrites || controllerClosing.Load() { // tests save in place: a timer would write into a folder that is being removed; after the last flush on exit it may never fire
+	if !asyncStateWrites.get() || controllerClosing.Load() { // tests save in place: a timer would write into a folder that is being removed; after the last flush on exit it may never fire
 		t.saveLocked()
 		return
 	}

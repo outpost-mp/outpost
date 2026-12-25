@@ -337,7 +337,7 @@ func TestTakeRouteDecision(t *testing.T) {
 	// Not ready and the wait is over: no pick, no waiting.
 	routeRuns.Store("c3", &routeRun{started: time.Now().Add(-time.Minute), done: make(chan struct{})})
 	t0 := time.Now()
-	if c.takeRouteDecision("c3", "x") != nil || time.Since(t0) > time.Second {
+	if c.takeRouteDecision("c3", "x") != nil || time.Since(t0) > routeDecideWait/2 {
 		t.Fatal("waited past the deadline")
 	}
 	// Too old.

@@ -305,9 +305,7 @@ func TestLinkMailWithOlderVersions(t *testing.T) {
 }
 
 func TestNodeMailLimitsAndDrops(t *testing.T) {
-	old := mailMax
-	mailMax = 100
-	defer func() { mailMax = old }()
+	swap(t, mailMax, 100)
 	n := &Node{}
 	m := &n.mail
 	add := func(seq int64, typ, job string, size int) {

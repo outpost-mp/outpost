@@ -577,17 +577,16 @@ func TestMCPServerChatAnswers(t *testing.T) {
 	ch := put("agent", &Chat{Agent: true, Busy: "answering", Messages: []ChatMsg{{Role: "user", Text: "q"}}})
 	d.refuses("send_chat", map[string]any{"chat_id": "agent", "text": "x", "model": "nope"}, "nope")
 	d.refuses("send_chat", map[string]any{"chat_id": "agent", "text": "x"}, "message refused: ")
-	begin := time.Now()
-	d.says("chat_reply", map[string]any{"chat_id": "agent"}, "Still answering")
-	if time.Since(begin) > 400*time.Millisecond {
-		t.Error("waited although not asked to")
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), userKey{}, d.users[0]))
+	cancel()
+	if s, isErr := d.mcpChatReply(ctx, map[string]any{"chat_id": "agent"}); isErr || !strings.Contains(s, "Still answering") {
+		t.Errorf("waited although not asked to: %q", s)
 	}
+	begin := time.Now()
 	d.says("chat_reply", map[string]any{"chat_id": "agent", "wait_seconds": 1}, "Still answering")
 	if time.Since(begin) < 900*time.Millisecond {
 		t.Error("did not wait")
 	}
-	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), userKey{}, d.users[0]))
-	cancel()
 	if s, isErr := d.mcpChatReply(ctx, map[string]any{"chat_id": "agent", "wait_seconds": 50.0}); !isErr || !strings.Contains(s, "stopped waiting") {
 		t.Errorf("%q", s)
 	}

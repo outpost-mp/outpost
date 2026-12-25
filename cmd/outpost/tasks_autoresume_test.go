@@ -131,7 +131,7 @@ func TestAutoResumeWaitsForPlannerNode(t *testing.T) {
 	c.nudgeResume()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(testPatience):
 		buf := make([]byte, 1<<16)
 		t.Fatalf("heartbeat did not wake the resume loop: %s\n%s", tk.Status, buf[:runtime.Stack(buf, true)])
 	}

@@ -206,7 +206,7 @@ func TestAgentAskUser(t *testing.T) {
 	go func() { done <- a.loop(context.Background()) }()
 
 	var id string
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for id == "" && time.Now().Before(deadline) {
 		tk.mu.Lock()
 		for _, m := range tk.Messages {

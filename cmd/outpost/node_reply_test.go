@@ -308,7 +308,7 @@ func TestAFrozenServerIsRestartedAfterStop(t *testing.T) {
 		_, _ = ask(l, ctx)
 		cancel()
 		time.Sleep(300 * time.Millisecond) // the look at the server has begun by now
-		for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && (l.isReady() && tc.killed || l.rechecking.Load()); {
+		for end := time.Now().Add(testPatience); time.Now().Before(end) && (l.isReady() && tc.killed || l.rechecking.Load()); {
 			time.Sleep(10 * time.Millisecond)
 		}
 		if l.isReady() == tc.killed {
