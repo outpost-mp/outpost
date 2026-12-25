@@ -351,6 +351,10 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		if n.LoadPrefs != nil {
 			loaded[n.LoadPrefs.Name] = true
 			loaded[n.LoadPrefs.Draft] = true // a draft model is loaded beside it
+			if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil {
+				loaded[ln.Prev.Name] = true // it goes back on the node when the task ends (task_loans.go)
+				loaded[ln.Prev.Draft] = true
+			}
 		}
 	}
 	now := time.Now()
@@ -402,6 +406,10 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		if n.LoadPrefs != nil {
 			keep[n.LoadPrefs.Name] = true
 			keep[n.LoadPrefs.Draft] = true
+			if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil {
+				keep[ln.Prev.Name] = true
+				keep[ln.Prev.Draft] = true
+			}
 		}
 		p := cleanupPlace{ID: id, Name: displayName(n), Online: true}
 		for _, sm := range n.Hello.Models {

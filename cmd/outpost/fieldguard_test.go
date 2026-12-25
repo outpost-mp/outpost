@@ -56,11 +56,11 @@ var controllerFieldGuard = map[string]string{
 	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gMu,
 	// Tests only.
 	"nodeGone": gStart, "inferStub": gStart, "loadStub": gStart, "execStub": gStart, "restartHook": gStart,
-	"admitHook": gStart,
+	"admitHook": gStart, "pipelineStub": gStart,
 
 	// A type with its own lock, an atomic, or a value made once behind a sync.Once.
 	"vllmUp": gOwn, "conn": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
-	"line": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
+	"line": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
 	"nt": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
 	"stash": gOwn, "serving": gOwn, "relUploads": gOwn, "clk": gOwn, "chatSw": gOwn, "place": gOwn,
@@ -68,7 +68,7 @@ var controllerFieldGuard = map[string]string{
 	"nodeEv": gOwn, "card": gOwn, "stateHub": gOwn, "files": gOwn, "hb": gOwn, "modelUse": gOwn,
 
 	// c.mu.
-	"catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
+	"loanStart": gMu, "catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
 	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "energy": gMu,
 	"tokens": gMu, "usedTok": gMu, "sessions": gMu, "sessMeta": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,

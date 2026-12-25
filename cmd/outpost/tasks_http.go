@@ -826,6 +826,11 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	t.setStatus("cancelled")
+	if !t.running() {
+		// Interrupted by a restart, or never started: no run ends that would see to its models (task_loans.go).
+		c.settleSwaps(t)
+		c.loanKick.fire()
+	}
 	t.logf("warn", "Cancelled.")
 	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "You stopped the task. Files written so far are kept; send a message to continue from here."})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -852,6 +857,7 @@ func (c *Controller) deleteTaskNow(t *Task) {
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted and without its title
 	c.forgetNotices(t.ID)  // and no notification names it any longer
 	c.forgetJobs(t.ID)     // nor a job record on the Nodes page (forget.go)
+	c.loanKick.fire()      // nodes that ran a model for it get their own back (task_loans.go)
 }
 
 const maxTaskTitle = 120
@@ -1089,6 +1095,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 		cancel()
 	}
 	go func() {
+		defer c.loanKick.fire() // after done is closed: a task that has ended gives its nodes back (task_loans.go)
 		defer close(done)
 		defer func() {
 			// A task's run ends alone after a fault (crash.go): a restart could start it again, and it would fail

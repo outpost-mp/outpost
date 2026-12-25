@@ -430,8 +430,8 @@ function pickModelsBlock(t) {
 function modelSwapsNote(t) {
   const sw = t.model_swaps || [];
   if (!sw.length) return '';
-  const word = { loading: 'loading', loaded: 'loaded', failed: 'could not load', restored: 'put back', kept: 'changed by hand since, left alone' };
-  return `<p class="card-note">Models for this task: ${sw.map((s) => `${esc(s.node_name || s.node)} ${esc(s.model)} (${esc(word[s.state] || 'planned')}${s.state === 'restored' ? ': ' + esc(s.prev || 'no model') : ''})`).join(' · ')}</p>`;
+  const word = { loading: 'loading', loaded: 'loaded', failed: 'could not load', restored: 'put back', kept: 'left loaded' };
+  return `<p class="card-note">Models for this task: ${sw.map((s) => `${esc(s.node_name || s.node)} ${esc(s.model)} (${esc(word[s.state] || 'planned')}${s.state === 'restored' ? ': ' + esc(s.prev || 'no model') : s.state === 'kept' && s.error ? ': ' + esc(s.error) : ''})`).join(' · ')}</p>`;
 }
 
 function planCard(t, m, live) {

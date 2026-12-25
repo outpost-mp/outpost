@@ -810,7 +810,7 @@ func TestLoadingForATaskThatCannot(t *testing.T) {
 	if c.nodes["n1"].LoadPrefs != nil {
 		t.Error("the node's settings changed")
 	}
-	if err := c.loadForTask(ctx, "n1", "no-such-model"); err == nil || !strings.Contains(err.Error(), "neither in the library nor in the catalog") {
+	if err := c.loadForTask(ctx, "n1", "no-such-model", ""); err == nil || !strings.Contains(err.Error(), "neither in the library nor in the catalog") {
 		t.Errorf("%v", err)
 	}
 	stopped, cancel := context.WithCancel(ctx)
@@ -820,37 +820,6 @@ func TestLoadingForATaskThatCannot(t *testing.T) {
 	}
 	if err := c.ensureInLibrary(stopped, "half"); !errors.Is(err, context.Canceled) {
 		t.Errorf("%v", err)
-	}
-}
-
-// After the task the node gets back what it had; what somebody else changed meanwhile stays.
-func TestPuttingModelsBackAfterATask(t *testing.T) {
-	r := newBonRig(t, map[string]string{"n1": "task-model", "n2": "task-model", "n3": "mine"})
-	c, tk := r.c, r.task
-	t.Cleanup(tk.flush)
-	c.peekLiveLocked("n2").conn = nil
-	tk.AutoModels = true
-	tk.ModelSwaps = []ModelSwap{{Node: "n1", Model: "task-model", State: "loading"}, {Node: "n2", Model: "task-model", State: "loaded"},
-		{Node: "n3", Model: "task-model", Prev: "old", State: "loaded"}, {Node: "n1", Model: "x", State: "failed", Error: "no room"}}
-	c.nodes["n2"].LoadPrefs = &ModelLoad{Name: "task-model"}
-	c.restoreTaskModels(tk)
-	var got []string
-	for _, s := range tk.ModelSwaps {
-		got = append(got, s.State)
-	}
-	if !slices.Equal(got, []string{"failed", "loaded", "kept", "failed"}) || tk.ModelSwaps[3].Error != "no room" {
-		t.Errorf("%v", got)
-	}
-	if tk.ModelSwaps[1].Error != msgNodeOffline || tk.SwapsOver {
-		t.Errorf("%+v, over %v", tk.ModelSwaps[1], tk.SwapsOver)
-	}
-	if c.nodes["n2"].LoadPrefs != nil {
-		t.Error("the task's model would be loaded again when the node starts")
-	}
-	tk.ModelSwaps[1].State = "restored"
-	c.restoreTaskModels(tk)
-	if !tk.SwapsOver {
-		t.Error("every node is back, but the task thinks otherwise")
 	}
 }
 

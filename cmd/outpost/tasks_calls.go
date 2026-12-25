@@ -491,6 +491,7 @@ func (c *Controller) tryReserve(id string) bool {
 		return false
 	}
 	c.liveLocked(id).reserved++
+	c.liveLocked(id).lastCall = time.Now()
 	return true
 }
 

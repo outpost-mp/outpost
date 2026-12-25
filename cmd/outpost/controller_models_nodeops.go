@@ -400,6 +400,7 @@ func (c *Controller) releaseAfterFailedLoad(ctx context.Context, pool []string, 
 }
 
 func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) (err error) {
+	ml.Loan = nil // the controller's own note (task_loans.go): a node keeps what it is sent, and nothing of a task may stay there
 	c.mu.Lock()
 	n := c.nodes[id]
 	m := c.models[ml.Name]
@@ -498,6 +499,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	}
 	ml = c.loadForNode(id, ml)
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
@@ -535,6 +537,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 		return false
 	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
 	if err := nc.send("model.load", ml); err == nil {
 		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
 			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)

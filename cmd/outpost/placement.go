@@ -611,12 +611,12 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 	switch ev.Action {
 	case "load", "download":
 		if ev.Prev != "" {
-			err = c.loadForTask(ctx, ev.Node, ev.Prev)
+			err = c.loadForTask(ctx, ev.Node, ev.Prev, "")
 		} else {
 			err = c.unloadForTask(ev.Node)
 		}
 	case "unload":
-		err = c.loadForTask(ctx, ev.Node, ev.Model)
+		err = c.loadForTask(ctx, ev.Node, ev.Model, "")
 	default:
 		err = errors.New("removed models can't be undone here; load it again from the Models page")
 	}
