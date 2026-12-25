@@ -14,4 +14,4 @@ before the request is sent, and the wait compares with those. When the new run d
 its model again after a restart), the wait goes on with that one.
 
 The test of a download that stalls no longer expects that a slow machine read all of the first half before the connection
-was dropped; it checks that the download goes on exactly where its file ends.
+was dropped: it goes silent again until the half is in the file, and then checks that the download goes on exactly there.
