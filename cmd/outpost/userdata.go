@@ -305,6 +305,9 @@ func (c *Controller) stateFor(u *User, st map[string]any) map[string]any {
 	if prefs, err := json.Marshal(u.Prefs); err == nil {
 		st["prefs_rev"] = textRev(prefs) // the person's own defaults changed, here or on another device
 	}
+	if p := u.Prefs.DefaultPlanner; p != "" {
+		st["default_planner"] = p // the person's own goes before the cluster's (prefsFor)
+	}
 	if u.isAdmin() {
 		if tv, ok := st["templates"].([]templateView); ok {
 			st["templates"] = filterTemplates(tv, u.ID)

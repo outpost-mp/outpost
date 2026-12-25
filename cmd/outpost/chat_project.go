@@ -222,14 +222,6 @@ func (c *Controller) projectChatViewFor(p *Project, uid string) projectChatView 
 	return p.chatLog().view() // not copied yet: the old log is still the conversation
 }
 
-// setNodeLocked sets the chat's node choice. "planner" is only for project conversations.
-func (ch *Chat) setNodeLocked(node string) {
-	if node == chatPlanner && ch.ProjectID == "" {
-		return
-	}
-	ch.Node = node
-}
-
 // removeChat deletes a chat and its files; false when there is no such chat.
 func (c *Controller) removeChat(id string) bool {
 	c.chatMu.Lock()
@@ -458,8 +450,8 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 
 // answerProjectCloud answers a project conversation with the project's cloud planner by the code the
 // old project conversation used (answerProjectChat), on a copy of the chat's messages.
-func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Project) ChatMsg {
-	pc := &projectChat{conv: ch, chatID: ch.ID, onReading: func(n []string) {
+func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Project, pick *cloudPick) ChatMsg {
+	pc := &projectChat{conv: ch, chatID: ch.ID, pick: pick, onReading: func(n []string) {
 		ch.mu.Lock()
 		ch.Reading = n
 		ch.mu.Unlock()

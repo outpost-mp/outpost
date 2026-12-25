@@ -499,7 +499,9 @@ func modelFromCatalog(ce *CatalogEntry, storage string) *ModelRec {
 // stopped by a controller restart, keeps its models for when it goes on.
 func (c *Controller) runWithTaskModels(ctx context.Context, t *Task) {
 	c.prepareTaskModels(ctx, t)
-	c.executeTask(ctx, t)
+	if c.handOver(ctx, t) {
+		c.executeTask(ctx, t)
+	}
 	over := func() bool {
 		t.mu.Lock()
 		defer t.mu.Unlock()

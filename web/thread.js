@@ -453,9 +453,9 @@ function planCard(t, m, live) {
     const warn = [];
     if (p.test_command && !t.exec_nodes) warn.push('No node allows commands, so the tests will be skipped.');
     if (!t.workers_online) warn.push('No node has a model ready; work waits until one does.');
-    const est = (t.planner === 'claude' || t.planner === 'openrouter') && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
+    const est = planPaid(t) && !t.after_plan && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
     const asmCh = asmChanges(m), asmN = Object.keys(asmCh).length;
-    const adj = planAdjust === t.id, cloud = t.planner === 'claude' || t.planner === 'openrouter';
+    const adj = planAdjust === t.id, cloud = planPaid(t) && !t.after_plan;
     if (p.fallback) {
       // The planner could not make a plan: one decision, no adjustments.
       actions = `${warn.length ? `<p class="card-note">${esc(warn.join(' '))}</p>` : ''}
@@ -464,7 +464,7 @@ function planCard(t, m, live) {
         <span class="hint">or reply below to change the request</span></div>`;
     } else
     // One decision by default: Approve. Difficulty per subtask, per-node models and the cap sit behind "Adjust…".
-    actions = `${adj ? pickModelsBlock(t) : ''}${warn.length || est ? `<p class="card-note">${esc([est, ...warn].filter(Boolean).join(' '))}</p>` : ''}
+    actions = `${adj ? pickModelsBlock(t) : ''}${adj && planPaid(t) ? `<div class="card-actions">${planAfterSelect(t)}</div>` : ''}${warn.length || est ? `<p class="card-note">${esc([est, ...warn].filter(Boolean).join(' '))}</p>` : ''}
       <div class="card-actions">${adj && cloud ? `<label class="chip-input">cap $<input id="ta-cap" type="number" min="0.10" step="0.10" value="${t.cap_usd}" aria-label="Spending cap in US dollars"></label>` : ''}
       ${asmN ? `<button class="primary" data-act="task-replan-asm">${esc(asmN === 1 ? 'Re-plan with ' + Object.values(asmCh)[0] : `Re-plan with ${asmN} changes`)}</button><button data-act="task-approve">Approve as it was</button>` : '<button class="primary" data-act="task-approve">Approve and start</button>'}
       <span class="hint">${!adj && cloud ? `Up to ${usd(t.cap_usd)} · ` : ''}<button type="button" class="link-btn" data-act="task-adjust" aria-expanded="${adj}">${adj ? 'Hide adjustments' : 'Adjust models, difficulty' + (cloud ? ', cap' : '') + '…'}</button> · or reply below to change the plan</span></div>`;
@@ -479,7 +479,7 @@ function planCard(t, m, live) {
   }
   const pencil = editable ? `<button class="msg-tool shown" data-act="task-pe-open" data-msg="${esc(m.id)}" title="Edit plan" aria-label="Edit plan">${PENCIL}</button>` : '';
   return `<div class="card-msg plan ${live ? 'live' : ''}"><div class="card-head">Plan · ${esc(p.title || '')}${m.edited ? ' <span class="edited-mark inline">edited</span>' : ''}${pencil}</div>
-    ${assumedBox(t, m, live)}${m.text ? `<p>${esc(m.text)}</p>` : ''}<p class="plan-summary">${esc(p.summary || '')}</p><p class="plan-facts">${facts}</p>
+    ${planByLine(t, live)}${assumedBox(t, m, live)}${m.text ? `<p>${esc(m.text)}</p>` : ''}<p class="plan-summary">${esc(p.summary || '')}</p><p class="plan-facts">${facts}</p>
     <ol class="plan-steps">${subs}</ol>${fileOpsNote(p)}${actions}</div>`;
 }
 // Files the plan removes or moves (fileops.go), shown before approval.
@@ -920,9 +920,10 @@ async function taskAction(act, el) {
         asmEdit = { msg: '', ch: {} }; toast('Planning again'); break;
       }
       case 'task-adjust': planAdjust = planAdjust === id ? '' : id; renderTask(taskDetail); return;
+      case 'task-replan-with': pickOpen(el, { mode: 'replan', task: id, seen: cardShown('plan'), pick: { planner: 'auto', model: '', after: '' } }); return;
       case 'task-approve': {
         const pm = planAdjust === id && pickModels.task === id && pickModels.on;
-        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
+        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: ($('ta-after') || {}).value || '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
         break;
       }
       case 'task-pick': await post(`/api/tasks/${id}/pick`, { page: el.dataset.page }); toast('Building from that variant'); break;

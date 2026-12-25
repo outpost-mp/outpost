@@ -246,13 +246,19 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
 		return nil, 409, err
 	}
+	if !isCloudPlanner(req.Planner) {
+		req.AfterPlan = "" // a local planner sees the task through
+	}
+	if err := c.checkAfterPlan(req.AfterPlan); err != nil {
+		return nil, 400, err
+	}
 	if opt.Unattended && isCloudPlanner(req.Planner) {
 		return nil, 409, errors.New("a scheduled task must use a planner on your nodes, not a paid cloud planner")
 	}
 	var imgNames []string
 	var t *Task
 	review := req.Review == nil || *req.Review
-	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
+	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, AfterPlan: req.AfterPlan, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
 		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
@@ -703,7 +709,8 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		AutoModels bool    `json:"auto_models"` // pick models for each node (tasks_models.go)
 		KeepModels bool    `json:"keep_models"` // do not put the previous models back
 		ModelCapGB float64 `json:"model_cap_gb"`
-		Seen       string  `json:"seen"` // the message id of the plan on the person's screen
+		AfterPlan  string  `json:"after_plan"` // who takes over from a paid planner: "auto", "node:<id>", "same" (nobody), "" as the task has it
+		Seen       string  `json:"seen"`       // the message id of the plan on the person's screen
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
@@ -718,7 +725,13 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": msgPlanChanged})
 		return
 	}
-	code, msg := c.approvePlan(t, approveOpts{CapUSD: req.CapUSD, AutoModels: req.AutoModels, KeepModels: req.KeepModels, ModelCapGB: req.ModelCapGB,
+	if req.AfterPlan != afterSame {
+		if err := c.checkAfterPlan(req.AfterPlan); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	code, msg := c.approvePlan(t, approveOpts{CapUSD: req.CapUSD, AfterPlan: req.AfterPlan, AutoModels: req.AutoModels, KeepModels: req.KeepModels, ModelCapGB: req.ModelCapGB,
 		HeldBlocked: c.heldPlanBlocked(r)}) // heldPlanBlocked is read before t.mu: it takes c.mu
 	if code != 200 {
 		writeJSON(w, code, map[string]string{"error": msg})
@@ -733,6 +746,7 @@ type approveOpts struct {
 	AutoModels  bool
 	KeepModels  bool
 	ModelCapGB  float64
+	AfterPlan   string // who takes over from a paid planner; "" leaves it as the task has it
 	SameModels  bool   // leave AutoModels, KeepModels and ModelCapGB as the task has them
 	HeldBlocked bool   // the caller may not approve a plan that is held for a click (Task.HoldReason)
 	OnlyPlan    string // when set, approve only if the waiting plan still has this fingerprint (notify_actions.go)
@@ -758,6 +772,11 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	if o.CapUSD > 0 {
 		t.CapUSD = o.CapUSD
 	}
+	if o.AfterPlan != "" && isCloudPlanner(t.Planner) {
+		if t.AfterPlan = o.AfterPlan; o.AfterPlan == afterSame {
+			t.AfterPlan = ""
+		}
+	}
 	now := time.Now()
 	t.Approved = &now
 	t.Status = "running"
@@ -769,13 +788,18 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	if o.Via != "" {
 		ev += " " + o.Via
 	}
-	if isCloudPlanner(t.Planner) {
+	paid := isCloudPlanner(t.Planner) && t.AfterPlan == ""
+	if paid {
 		ev += fmt.Sprintf(" with a %s cap", fmtUSD(t.CapUSD))
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: ev + "."})
 	capUSD := t.CapUSD
 	t.mu.Unlock()
-	t.logf("info", "Plan approved with a %s cap.", fmtUSD(capUSD))
+	if paid {
+		t.logf("info", "Plan approved with a %s cap.", fmtUSD(capUSD))
+	} else {
+		t.logf("info", "Plan approved.")
+	}
 	c.startTask(t, c.execTask)
 	return 200, ""
 }
@@ -784,11 +808,57 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	var req struct {
 		Feedback string `json:"feedback"`
+		// Another planner makes the plan again: the fields of a new task.
+		Planner     string `json:"planner"`
+		ClaudeModel string `json:"claude_model"`
+		AfterPlan   string `json:"after_plan"`
+		Seen        string `json:"seen"` // the message id of the plan on the person's screen
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
+	}
+	if req.Seen != "" && t.staleCard("plan", req.Seen) {
+		writeJSON(w, 409, map[string]string{"error": msgPlanChanged})
+		return
+	}
+	t.mu.Lock()
+	orModel, owner := t.ORModel, t.Owner
+	t.mu.Unlock()
+	if req.Planner != "" {
+		c.mu.Lock()
+		set := c.settings
+		c.mu.Unlock()
+		orModel = firstNonEmpty(orModel, set.OpenRouterModel)
+		if req.Planner == "auto" || req.Planner == "auto_api" {
+			p, err := c.resolveAutoPlanner(req.Planner)
+			if err != nil {
+				writeJSON(w, 409, map[string]string{"error": err.Error()})
+				return
+			}
+			req.Planner = p
+		}
+		// The same rules as a new task: permission first, for the person asking and for the task's owner.
+		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
+			writeJSON(w, 403, map[string]string{"error": msgNoPaid})
+			return
+		}
+		if err := c.checkPlanner(req.Planner, orModel); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		if !isCloudPlanner(req.Planner) {
+			req.AfterPlan = ""
+		}
+		if err := c.checkAfterPlan(req.AfterPlan); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if req.ClaudeModel != "" && !set.knowsClaude(req.ClaudeModel) {
+			writeJSON(w, 400, map[string]string{"error": "this Claude model is not in the list any more: pick another one"})
+			return
+		}
 	}
 	t.mu.Lock()
 	if t.Status != "awaiting_approval" && t.Status != "failed" {
@@ -797,11 +867,22 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.Feedback = strings.TrimSpace(req.Feedback)
+	note := "Revising the plan: " + firstLine(req.Feedback, 200)
+	if req.Planner != "" {
+		t.Planner, t.AfterPlan, t.ORModel, t.PlannedBy = req.Planner, req.AfterPlan, orModel, ""
+		if req.ClaudeModel != "" {
+			t.ClaudeModel = req.ClaudeModel
+		}
+		if t.Feedback == "" {
+			t.Feedback = "Make this plan again from the start."
+			note = "Making the plan again with another planner."
+		}
+	}
 	if t.Feedback != "" {
 		t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: t.Feedback})
 	}
 	t.mu.Unlock()
-	c.replan(t, "Revising the plan: "+firstLine(req.Feedback, 200))
+	c.replan(t, note)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -972,7 +1053,9 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			t.CapUSD = req.CapUSD
 		}
 		if req.Planner != "" {
-			t.Planner = req.Planner
+			if t.Planner = req.Planner; !isCloudPlanner(req.Planner) {
+				t.AfterPlan = ""
+			}
 			if req.Planner == "openrouter" && t.ORModel == "" {
 				t.ORModel = defaultOR
 			}

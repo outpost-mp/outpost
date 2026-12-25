@@ -375,7 +375,7 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 // chat message and no connected node has a model for it, so a sleeping one is
 // woken now and is back (or nearly) by the time the message is sent.
 func (c *Controller) wakeForTyping(pref string) {
-	if pref == chatPlanner || pref == chatResearch {
+	if projectOnlyNode(pref) || pref == chatResearch {
 		return
 	}
 	model, byModel := strings.CutPrefix(pref, chatModelPref)

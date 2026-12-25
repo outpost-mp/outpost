@@ -179,7 +179,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	if parent != "" {
 		return nil, errors.New("a thread cannot start threads")
 	}
-	if node == chatResearch || node == "" {
+	if node == chatResearch || node == "" || isCloudNode(node) { // a paid model stays with the chat it was picked in
 		node = chatPlanner
 	}
 	var ids []string

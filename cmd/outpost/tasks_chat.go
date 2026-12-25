@@ -405,7 +405,7 @@ func (c *Controller) startFollowUp(t *Task, text string, imgNames []string) {
 	t.Subtasks = []*SubtaskState{}
 	t.TestStatus, t.TestOutput, t.FixRounds, t.Error, t.PausedFrom = "", "", 0, "", ""
 	t.BuildStatus, t.BuildOutput = "", ""
-	t.Declined = false
+	t.Declined, t.PlannedBy = false, ""
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
 	t.mu.Unlock()
 	c.replan(t, "Planning the follow-up on the existing project.")
