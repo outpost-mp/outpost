@@ -32,7 +32,8 @@ func runFakeLlamaServer(args []string) {
 	}
 	if os.Getenv("OUTPOST_FAKE_BUSY") != "" { // computes all the time, as a server that reads a big model
 		go func() {
-			for {
+			for x := uint(0); ; x++ {
+				runtime.KeepAlive(x)
 			}
 		}()
 	}
