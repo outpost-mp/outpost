@@ -199,7 +199,11 @@ func (ch *Chat) saveLocked() {
 		return // a chat made by a test: it has no place on disk
 	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
-	_ = keepFile("chat "+ch.ID, filepath.Join(ch.dir, ch.ID+".json"), b, 0o600, keepInFolder)
+	how := keepInFolder
+	if noChatCopies.Load() { // the controller is going back to a version that does not know the copies
+		how = keepPlain
+	}
+	_ = keepFile("chat "+ch.ID, filepath.Join(ch.dir, ch.ID+".json"), b, 0o600, how)
 }
 
 func (c *Controller) loadChats() {

@@ -433,6 +433,10 @@ func TestControllerRollsBack(t *testing.T) {
 	for _, v := range []string{"0.1.0", "0.2.0", Version} {
 		os.WriteFile(filepath.Join(c.agentDir(), agentBinaryName(v)), program(v), 0o755)
 	}
+	os.MkdirAll(c.chatsDir(), 0o700)
+	chat := filepath.Join(c.chatsDir(), "a.json")
+	os.WriteFile(chat, []byte(`{"id":"a"}`), 0o600)
+	os.WriteFile(chat+".bak", []byte(`{"id":"a"}`), 0o600)
 	if w := press(c); w.Code != 200 || !strings.Contains(w.Body.String(), "0.2.0") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -444,6 +448,9 @@ func TestControllerRollsBack(t *testing.T) {
 	}
 	if got := s.all()[0][0]; got != filepath.Join(c.agentDir(), agentBinaryName("0.2.0")) {
 		t.Errorf("started %s", got)
+	}
+	if _, err := os.Stat(chat + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("0.2.0 does not know the second copy of a chat, and it is still there: %v", err)
 	}
 	c.mu.Lock()
 	hold := c.settings.GitHubHoldVersion
