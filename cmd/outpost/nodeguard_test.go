@@ -361,7 +361,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gStart:    "n pause",
 			gOwn:      "rechecking last",
 			"yieldMu": "yield",
-			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted blind " +
+			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr ended logTail gen oomAt noRoom epoch seq acted blind " +
 				"key fwds idleAfter lastUsed cold kv locked loading checking testing poolProofs collapses collapsing reloadedAt nonsense again againErr portTries telling",
 		}),
 	},
@@ -399,7 +399,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "mu runMu",
 			gStart:  "n",
-			gMu:     "srv port loaded tail taken crash started answered lastUsed busy gen testURL key keyFile",
+			gMu:     "srv port loaded tail taken crash ended started answered lastUsed busy gen testURL key keyFile",
 		}),
 	},
 }

@@ -55,7 +55,7 @@ func runFakeUV(args []string) {
 }
 
 // runFakeVLLM stands in for vllm. `serve` answers /health and one chat route, and wants the key
-// it was given in VLLM_API_KEY. FAKE_VLLM_MODE: "crash" exits at once, "hang" never becomes ready.
+// it was given in VLLM_API_KEY. FAKE_VLLM_MODE: "crash" exits at once, "silent" dies without a word, "hang" never becomes ready.
 func runFakeVLLM(args []string) {
 	if len(args) > 0 && args[0] == "--version" {
 		fmt.Println("0.35.0")
@@ -85,6 +85,8 @@ func runFakeVLLM(args []string) {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "torch.OutOfMemoryError: CUDA out of memory")
 		os.Exit(1)
+	case "silent": // as a program on a processor that lacks one of its instructions
+		_ = syscall.Exec("/bin/sh", []string{"sh", "-c", diesSilently}, os.Environ())
 	case "hang":
 		select {}
 	}

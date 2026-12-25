@@ -3,6 +3,8 @@ package main
 import (
 	"log"
 	"os/exec"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -143,4 +145,43 @@ func (c *child) kill() bool {
 	case <-time.After(c.how.giveUp):
 		return false
 	}
+}
+
+// exitText says how a server program ended, to be put right after "llama-server stopped while loading" and the like:
+// the way it ended, the last k lines it printed, and what that usually means. A program that dies at its first
+// instruction prints nothing, and the person then read only "stopped while loading: ".
+func exitText(err error, out string, k int) string {
+	how := "exit status 0"
+	if err != nil {
+		how = err.Error()
+	}
+	said := lastSaid(out, k)
+	if said == "" {
+		said = ", and it printed nothing"
+	}
+	return " (" + how + ")" + said + cpuNote(err)
+}
+
+// lastSaid is ": " and the last k lines of out, "" when there are none.
+func lastSaid(out string, k int) string {
+	if strings.TrimSpace(out) == "" {
+		return ""
+	}
+	return ": " + lastLines(out, k)
+}
+
+// cpuNote is what to tell the person when a program ended because the processor does not know one of its instructions.
+func cpuNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	how := strings.ToLower(err.Error())
+	if !strings.Contains(how, "illegal instruction") && !strings.Contains(how, "0xc000001d") { // Linux and macOS, Windows
+		return ""
+	}
+	note := ". This usually means that this node's processor lacks an instruction set the program needs, such as AVX2"
+	if runtime.GOOS == "darwin" { // the one system with a build for such processors (nodeVariant)
+		return note + ". For chat models Outpost has a build for such Macs: restart the node on the latest Outpost, and the controller installs it on the next load"
+	}
+	return note + ". In a virtual machine, set its processor type to \"host\"; otherwise use another node"
 }

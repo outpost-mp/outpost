@@ -1019,9 +1019,9 @@ func (v *vllmMgr) runOnce(ml ModelLoad, ticket int, rec vllmInstalled, engineDir
 		v.stopLocked(true)
 		return err
 	default:
-		out := lastLines(tail.String(), 4)
+		out := lastSaid(tail.String(), 4)
 		v.stopLocked(true)
-		_ = setErr("vLLM did not become ready in %d minutes: %s", int(vllmReadyLimit.Minutes()), out)
+		_ = setErr("vLLM did not become ready in %d minutes%s", int(vllmReadyLimit.Minutes()), out)
 		return err
 	}
 }
@@ -1182,10 +1182,10 @@ func (v *vllmMgr) watch(srv *child, noted chan struct{}, gen int) {
 		wasUp := v.ready
 		again = !wasUp && vllmPortTaken(v.tail.String()) // run tries another port, or load reports the end of it
 		v.srv, v.ready = nil, false
-		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
+		v.lastErr = "vLLM exited" + exitText(err, v.tail.String(), 4)
 		log.Printf("%s: %s", v.model, v.lastErr)
 		if wasUp {
-			crash = fmt.Sprintf("%s: vLLM exited (%v)", v.model, err) // not its output: some versions log prompts
+			crash = fmt.Sprintf("%s: vLLM exited (%v)%s", v.model, err, cpuNote(err)) // not its output: some versions log prompts
 		}
 		v.model = ""
 		v.gen++
