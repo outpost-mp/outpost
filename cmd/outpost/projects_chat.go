@@ -919,6 +919,9 @@ func (c *Controller) projectState(p *Project, uid string) string {
 		if s.NeedsYou {
 			state += ", waiting on the owner"
 		}
+		if s.Total > 0 && taskWorkingStatus(s.Status) {
+			state += fmt.Sprintf(", %d of %d subtasks done", s.Done, s.Total)
+		}
 		if s.TestStatus != "" {
 			state += ", tests " + s.TestStatus
 		}

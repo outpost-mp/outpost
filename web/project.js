@@ -351,7 +351,7 @@ function pjPRChip(u) {
   const label = n ? `${n[1] === 'pull' ? 'PR' : 'MR'} ${n[2]}` : 'Pull request';
   return `<a class="pj-pr" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg>${esc(label)}</a>`;
 }
-function pjStatusPost(m) {
+function pjStatusList(m) { // the summary line and the groups
   const st = m.status || {}, pid = chatProject || pageArg;
   const href = (it) => it.kind === 'task' ? '#/tasks/' + esc(it.id) : (pjWide() ? `#/projects/${esc(pid)}/pane/${esc(it.id)}` : `#/projects/${esc(pid)}/chats/${esc(it.id)}`);
   const groups = PJ_ST_GROUPS.map(([key, name, icon]) => {
@@ -360,8 +360,11 @@ function pjStatusPost(m) {
     const rows = items.map((it) => `<li>${statusIcon(icon, name)}<span><a class="pj-st-t" href="${href(it)}">${esc(it.title || (it.kind === 'task' ? 'Task' : 'Thread'))}</a>${it.line || (it.prs || []).length ? ': ' : ''}${esc(it.line || '')}${(it.prs || []).map(pjPRChip).join('')}</span></li>`).join('');
     return `<div class="pj-st-g"><div class="pj-st-h">${name}</div><ul>${rows}</ul></div>`;
   }).join('');
+  return `<div class="pj-st-sum">${esc(st.summary || '')}</div>${groups}`;
+}
+function pjStatusPost(m) {
   const ago = m.at && typeof pjAgo === 'function' ? ` · ${esc(pjAgo(m.at))}` : '';
-  return `<div class="pj-status"><div class="pj-st-top"><span class="pj-curve" aria-hidden="true"></span>${esc(m.auto)}<span class="muted">${ago}</span></div><div class="pj-st-sum">${esc(st.summary || '')}</div>${groups}</div>`;
+  return `<div class="pj-status"><div class="pj-st-top"><span class="pj-curve" aria-hidden="true"></span>${esc(m.auto)}<span class="muted">${ago}</span></div>${pjStatusList(m)}</div>`;
 }
 // A change in those cards redraws the conversation; nothing else does on a state push.
 function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
