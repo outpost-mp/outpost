@@ -30,6 +30,21 @@ STATUS = {"summary": "One thing needs you.", "items": [
 ]}
 ANSWER = "Three are done and their pull requests are open. The parser thread is asking whether to touch the tokenizer too; I would say yes, since the CRLF bug starts there."
 
+async def asked(pg, pid, cid, scheme):
+    # The same list when the owner asks for it: Outpost answers, no model (project_status_ask.go).
+    api("/api/chats/%s/messages" % cid, {"text": "Please review the parser module"})  # starts its thread at once
+    await pg.reload()
+    await pg.wait_for_function("() => chatCur && !chatCur.busy && chatCur.messages.some((m) => (m.threads || []).length)", timeout=60000)
+    th = await pg.evaluate("() => chatCur.messages.find((m) => (m.threads || []).length).threads[0]")
+    await pg.wait_for_function("() => chatCur && !chatCur.busy", timeout=60000)
+    api("/api/chats/%s/messages" % cid, {"text": "What are the threads doing?"})
+    await pg.wait_for_selector(".chat-answer .pj-status a.pj-st-t[href$='/%s']" % th, timeout=60000)
+    got = await pg.evaluate("() => { const m = chatCur.messages.find((m) => m.role === 'assistant' && m.status); return [m.model || '', m.text]; }")
+    assert got[0] == "" and "Review the parser module (thread, " in got[1], got
+    await pg.locator(".chat-answer .pj-status").scroll_into_view_if_needed()
+    await pg.wait_for_timeout(300)
+    await pg.screenshot(path=S + "asked-%s.png" % scheme)
+
 async def main():
     api("/api/login", {"password": pw})
     node = [n for n in api("/api/state")["nodes"] if n.get("online")][0]["id"]
@@ -76,6 +91,7 @@ async def main():
             await pg.locator(".pj-status").scroll_into_view_if_needed()
             await pg.wait_for_timeout(300)
             await pg.screenshot(path=S + "status-%s.png" % scheme)
+            await asked(pg, pid, cid, scheme)
             await ctx.close()
         await b.close()
         assert not errs, errs

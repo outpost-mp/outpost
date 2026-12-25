@@ -797,6 +797,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		defer cancel()
 		direct := proj != nil && !cloud && pref != chatResearch && len(alts) == 0 // may skip the chat model (project_route_direct.go)
 		alone := false                                                            // and needs no pick for it
+		var status ChatMsg                                                        // a question about the threads that Outpost answers itself, also for a cloud planner (project_status_ask.go)
+		known := false
+		if proj != nil && pref != chatResearch && len(alts) == 0 {
+			status, known = c.statusAtOnce(ctx, proj, ch)
+			direct, alone = direct && !known, known
+		}
 		if direct {
 			if ask, clear := directAsk(ch); clear {
 				alone = !c.mayContinueThread(proj, owner, ask)
@@ -822,7 +828,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var pj *projectCtx
 		capCtx, kept := withCaptureIDs(ctx, ch.ID) // the calls an admin's call captures keep for this answer (callcapture.go)
 		routed := false                            // the message went to a thread without the chat model
-		if direct {
+		if known {
+			msg, routed = status, true
+			if status.Outside { // the list quotes a thread that read text from outside
+				outFlag.set()
+			}
+		} else if direct {
 			msg, routed = c.routeAtOnce(ctx, proj, ch)
 		}
 		switch {

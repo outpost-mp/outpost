@@ -207,14 +207,17 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 // newest few.
 func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	type row struct {
-		title, id, state, last string
-		at                     time.Time
+		title, id, state, last, doing string
+		at                            time.Time
 	}
 	needs := c.threadsNeedingOwner(p, uid)
 	var rows []row
 	for _, ch := range c.projectThreads(p, uid) {
 		ch.mu.Lock()
 		r := row{title: ch.Title, id: ch.ID, state: threadStateLocked(ch, needs[ch.ID]), at: ch.Updated}
+		if ch.Busy != "" {
+			r.doing = threadDoingLocked(ch, time.Now())
+		}
 		for i := len(ch.Messages) - 1; i >= 0; i-- {
 			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
 				r.last = m.Text
@@ -235,6 +238,9 @@ func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	b.WriteString("\nThreads in this project (newest first):\n")
 	for i, r := range rows {
 		fmt.Fprintf(&b, "- %s (%s) [%s]\n", r.title, r.id, r.state)
+		if r.doing != "" {
+			fmt.Fprintf(&b, "  now: %s\n", r.doing)
+		}
 		if r.last != "" {
 			n := 400
 			if i < maxThreadFull {
