@@ -664,9 +664,12 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		sends[i].message = restore(sends[i].message)
 	}
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
-	if owner, _ := c.ownerAsk(chatID); owner != "" {
+	owner, _ := c.ownerAsk(chatID)
+	var pick *routePick
+	if owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
-		if pk := c.takeRouteDecision(chatID, owner); pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
+		pick = c.takeRouteDecision(chatID, owner)
+		if pk := pick; pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
 			var note string
 			asks, threads, sends, note = applyRoutePick(pk, owner, asks, threads, sends)
 			if note != "" {
@@ -743,6 +746,11 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
+	}
+	if ch := c.getChat(chatID); ch != nil && owner != "" && msg.Text != "" && msg.Offer == nil && msg.Error == "" && msg.research == "" && len(msg.Tasks)+len(msg.Threads) == 0 {
+		if said := c.notPassedOn(p, ch, owner, pick); said != "" {
+			msg.Text = said + "\n\n" + msg.Text
+		}
 	}
 	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {
 		// Nothing came of what the model wrote (a message to a thread that does not exist): that is why the answer
