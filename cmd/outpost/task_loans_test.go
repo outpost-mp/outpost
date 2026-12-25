@@ -1103,3 +1103,70 @@ func TestATaskThatPicksWaitsForAPutBackOnAnyNode(t *testing.T) {
 		t.Errorf("after the put-back: note %+v, settings %q, second card %q", r.loan("n1"), r.prefs("n1"), swapStates(b))
 	}
 }
+
+// Somebody loads or unloads a model on a node after the task's run has ended, or while the task waits: the loan goes
+// with the load settings, and the card must say so while the controller runs, not only after its next start.
+func TestTheCardFollowsALoanThatGoesAfterTheRun(t *testing.T) {
+	for status, over := range map[string]bool{"done": true, "awaiting_approval": false} {
+		r := newLoanRig(t, map[string]string{"n1": "own", "n2": "own"})
+		tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"}, ModelSwap{Node: "n2", Model: "task-model", State: "loaded"})
+		r.borrow(t, "n1", "task-model", "t1")
+		r.borrow(t, "n2", "task-model", "t1")
+		setStatus(tk, status)
+		r.c.settleSwaps(tk)
+		r.c.mu.Lock()
+		r.c.liveLocked("n2").conn = nil // away: its model cannot go back yet
+		r.c.mu.Unlock()
+		if err := r.c.loadForTask(shortCtx(t), "n1", "task-model", ""); err != nil { // the same model, by a chat
+			t.Fatal(err)
+		}
+		if swapStates(tk) != "loaded loaded" {
+			t.Fatalf("before the check: %q", swapStates(tk))
+		}
+		r.pass(t, time.Now())
+		if swapStates(tk) != "kept loaded" || tk.SwapsOver {
+			t.Errorf("%s: the card says %q, over %v", status, swapStates(tk), tk.SwapsOver)
+		}
+		r.c.mu.Lock()
+		r.c.nodes["n2"].LoadPrefs = nil // the Unload button
+		r.c.mu.Unlock()
+		r.pass(t, time.Now())
+		if swapStates(tk) != "kept kept" || tk.SwapsOver != over {
+			t.Errorf("%s: the card says %q, over %v", status, swapStates(tk), tk.SwapsOver)
+		}
+	}
+}
+
+// The check leaves the card alone while a run is under way, while the model is being put back (the loan may be off
+// already), and when a new run has begun since it looked.
+func TestTheCardIsNotSettledUnderARunOrAPutBack(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", State: "loaded"})
+	run := make(chan struct{})
+	tk.mu.Lock()
+	tk.done = run
+	tk.mu.Unlock()
+	r.pass(t, time.Now()) // the node carries no loan at all
+	if swapStates(tk) != "loaded" {
+		t.Errorf("under a run: %q", swapStates(tk))
+	}
+	close(run)
+	r.c.settleSwapsOf(tk, nil) // decided on for an earlier run
+	if swapStates(tk) != "loaded" {
+		t.Errorf("for an earlier run: %q", swapStates(tk))
+	}
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").loanBack = []string{"t1"}
+	r.c.mu.Unlock()
+	r.c.loanPass(time.Now())
+	if swapStates(tk) != "loaded" {
+		t.Errorf("during the put-back: %q", swapStates(tk))
+	}
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").loanBack = nil
+	r.c.mu.Unlock()
+	r.pass(t, time.Now())
+	if swapStates(tk) != "kept" {
+		t.Errorf("after it: %q", swapStates(tk))
+	}
+}

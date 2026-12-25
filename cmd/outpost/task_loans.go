@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -303,6 +304,11 @@ func (t *Task) running() bool {
 	t.mu.Lock()
 	done := t.done
 	t.mu.Unlock()
+	return underWay(done)
+}
+
+// underWay reports whether the run that closes done has not ended.
+func underWay(done chan struct{}) bool {
 	if done == nil {
 		return false
 	}
@@ -319,6 +325,40 @@ func (t *Task) running() bool {
 // longer carries the task's loan has nothing left to put back: somebody changed the node, or an older Outpost
 // loaded it and left no note. The others stay "loaded" until loanPass has put the node's model back.
 func (c *Controller) settleSwaps(t *Task) {
+	t.mu.Lock()
+	run := t.done
+	t.mu.Unlock()
+	c.settleSwapsOf(t, run)
+}
+
+// settleCards does that for every task with a change that is still open and no run under way. The loan of such a task
+// can go at any time, with no word to the task: whoever loads or unloads a model on the node replaces the load
+// settings the loan is in. loanPass calls it, because nothing else looks at the card again after the task's run.
+func (c *Controller) settleCards() {
+	c.mu.Lock()
+	tasks := make([]*Task, 0, len(c.tasks))
+	for _, t := range c.tasks {
+		tasks = append(tasks, t)
+	}
+	c.mu.Unlock()
+	for _, t := range tasks {
+		t.mu.Lock()
+		run, open := t.done, swapsOpen(t.ModelSwaps)
+		t.mu.Unlock()
+		if open && !underWay(run) {
+			c.settleSwapsOf(t, run)
+		}
+	}
+}
+
+// swapsOpen reports whether the list has a change that is not settled yet.
+func swapsOpen(swaps []ModelSwap) bool {
+	return slices.ContainsFunc(swaps, func(s ModelSwap) bool { return s.State == "loading" || s.State == "loaded" })
+}
+
+// settleSwapsOf is settleSwaps for a task whose last run was run (Task.done). It does nothing once a newer run has
+// begun: that one may be loading models, and settles the list when it ends.
+func (c *Controller) settleSwapsOf(t *Task, run chan struct{}) {
 	type on struct {
 		model string
 		cur   string
@@ -341,12 +381,22 @@ func (c *Controller) settleSwaps(t *Task) {
 			break
 		}
 	}
+	back := map[string]bool{} // nodes whose model is being put back for the task: the loan may be off already, and loanBack writes the card
+	for id, lv := range c.lives {
+		back[id] = slices.Contains(lv.loanBack, t.ID)
+	}
 	c.mu.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.done != run {
+		return
+	}
 	changed := false
 	for i := range t.ModelSwaps {
 		s := &t.ModelSwaps[i]
+		if back[s.Node] {
+			continue
+		}
 		h, ok := held[s.Node]
 		ok = ok && h.model == s.Model
 		was := s.State
@@ -465,10 +515,6 @@ func (c *Controller) loansAtStart() {
 			loans = append(loans, held{id, *n.LoadPrefs.Loan})
 		}
 	}
-	tasks := make([]*Task, 0, len(c.tasks))
-	for _, t := range c.tasks {
-		tasks = append(tasks, t)
-	}
 	c.mu.Unlock()
 	for _, h := range loans {
 		if due, _ := c.loanIsDue(&h.ln); !due {
@@ -481,20 +527,10 @@ func (c *Controller) loansAtStart() {
 		}
 		c.mu.Unlock()
 	}
-	for _, t := range tasks {
-		t.mu.Lock()
-		has := false
-		for _, s := range t.ModelSwaps {
-			has = has || s.State == "loading" || s.State == "loaded"
-		}
-		t.mu.Unlock()
-		if has && !t.running() {
-			c.settleSwaps(t)
-		}
-	}
+	c.settleCards()
 }
 
-// loanPass looks at every node on loan once and starts what can be done now.
+// loanPass looks at every node on loan once and starts what can be done now. Then it brings the tasks' cards in line.
 func (c *Controller) loanPass(now time.Time) {
 	type held struct {
 		id string
@@ -512,6 +548,7 @@ func (c *Controller) loanPass(now time.Time) {
 		due, keep := c.loanIsDue(&h.ln)
 		c.loanStep(h.id, h.ln, due, keep, now)
 	}
+	c.settleCards()
 }
 
 // What loanStep does with a node on loan.
