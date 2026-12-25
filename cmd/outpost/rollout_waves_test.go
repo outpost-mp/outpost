@@ -71,9 +71,14 @@ func waves(t *testing.T, c *Controller, back func(id string) bool) (got [][]stri
 		if len(now) == 0 {
 			continue
 		}
-		// The updates of one wave are sent one after the other: wait for the rest of it.
-		time.Sleep(60 * time.Millisecond)
+		// The updates of one wave are sent one after the other, which takes a while on a slow machine. The rollout names
+		// the wave once all of them are sent.
 		c.mu.Lock()
+		for stop := time.Now().Add(10 * time.Second); !slices.Contains(c.rollout.Wave, now[0]) && time.Now().Before(stop); {
+			c.mu.Unlock()
+			time.Sleep(5 * time.Millisecond)
+			c.mu.Lock()
+		}
 		now = now[:0]
 		for id, u := range updatesView(c) {
 			if u.State == "sent" && !seen[id] {
