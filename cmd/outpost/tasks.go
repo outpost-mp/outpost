@@ -106,20 +106,24 @@ type TaskEvent struct {
 }
 
 type Task struct {
-	actMu        sync.Mutex      // one action of a person at a time (taskact.go); taken before every other lock
-	ID           string          `json:"id"`
-	Owner        string          `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
-	Prompt       string          `json:"prompt"`
-	Title        string          `json:"title"`
-	Pinned       bool            `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
-	GroupID      string          `json:"group_id,omitempty"`    // sidebar group (groups.go)
-	ResolvedAt   *time.Time      `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
-	KeepOpen     bool            `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
-	Status       string          `json:"status"`
-	PausedFrom   string          `json:"paused_from,omitempty"`
-	CapKind      string          `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go)
-	Planner      string          `json:"planner"`            // "claude", "openrouter" or "node:<id>"
-	Review       bool            `json:"review"`             // a second node reviews each subtask
+	actMu      sync.Mutex // one action of a person at a time (taskact.go); taken before every other lock
+	ID         string     `json:"id"`
+	Owner      string     `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
+	Prompt     string     `json:"prompt"`
+	Title      string     `json:"title"`
+	Pinned     bool       `json:"pinned,omitempty"`      // kept above the other groups in the sidebar
+	GroupID    string     `json:"group_id,omitempty"`    // sidebar group (groups.go)
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"` // marked resolved on the project page; see resolvedLocked
+	KeepOpen   bool       `json:"keep_open,omitempty"`   // reopened by hand: the 24 h auto-resolve of successful tasks leaves it alone
+	Status     string     `json:"status"`
+	PausedFrom string     `json:"paused_from,omitempty"`
+	CapKind    string     `json:"cap_kind,omitempty"` // while paused_cap: "" = this task's cap, "monthly" = the monthly cap (spend.go)
+	Planner    string     `json:"planner"`            // "claude", "openrouter" or "node:<id>"
+	// AfterPlan: a paid planner makes only the plan; "auto" or "node:<id>" takes over once it is approved
+	// (planner_handover.go). PlannedBy is who made the plan, after that.
+	AfterPlan    string          `json:"after_plan,omitempty"`
+	PlannedBy    string          `json:"planned_by,omitempty"`
+	Review       bool            `json:"review"` // a second node reviews each subtask
 	ClaudeModel  string          `json:"claude_model"`
 	ORModel      string          `json:"openrouter_model,omitempty"`
 	CapUSD       float64         `json:"cap_usd"`
