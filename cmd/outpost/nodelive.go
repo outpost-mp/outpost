@@ -19,13 +19,14 @@ type nodeLive struct {
 	lastSeen   time.Time // when it was last heard from in this run of the controller; nodes.json keeps a copy that is a few minutes old (LastSeenAt)
 	decideRan  time.Time // its last answer from the decision model (decide.go)
 
-	update  *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)
-	op      *nodeOpView         // the operation it reported last: a download, a load, a runtime install
-	opFinal map[string]OpStatus // by op+"\x00"+target: the last final status of each operation, so a later one cannot hide it from its waiter
-	tune    *tuneRun            // its last "Tune this model" run (controller_tune.go)
-	hist    *nodeHist           // its charts: the last hour, and seven days of 5 minute points saved in nodehist.json
-	why     *nodeWhy            // its drops, crashes and job results (node_why.go)
-	mail    *mailBox            // which of its reports have arrived (link.go)
+	update   *UpdateStatus       // the last update sent to it and how far that got (controller_update.go)
+	op       *nodeOpView         // the operation it reported last: a download, a load, a runtime install
+	opFinal  map[string]OpStatus // by op+"\x00"+target: the last final status of each operation, so a later one cannot hide it from its waiter
+	tune     *tuneRun            // its last "Tune this model" run (controller_tune.go)
+	hist     *nodeHist           // its charts: the last hour, and seven days of 5 minute points saved in nodehist.json
+	why      *nodeWhy            // its drops, crashes and job results (node_why.go)
+	newBuild *buildWatch         // a llama.cpp build that has not answered enough there yet (newbuild.go)
+	mail     *mailBox            // which of its reports have arrived (link.go)
 
 	conn       *nodeConn  // its connection; nil while it is offline
 	hb         *Heartbeat // its last heartbeat; nil until one came in this run of the controller

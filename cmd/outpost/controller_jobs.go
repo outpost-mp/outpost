@@ -138,6 +138,7 @@ func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []by
 		tidyOutput(&out)
 		c.recordLocal(&out)
 		c.recordCallSpeed(nodeID, &out, time.Time{})
+		c.newBuildAnswered(nodeID)
 		return &out, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)
