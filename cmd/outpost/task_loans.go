@@ -187,7 +187,7 @@ func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 
 // loanSent notes, on disk, that a task's load is about to be sent to the node (loadPipeline calls it right before
 // each send). From then on a node that still reports its previous model proves nothing. A put-back's own load
-// does not count: it is the previous model that it sends.
+// does not count: it is the previous model that it sends. A person's load is no longer the controller's to finish (load_due.go).
 func (c *Controller) loanSent(id string) {
 	c.mu.Lock()
 	n := c.nodes[id]
@@ -195,6 +195,10 @@ func (c *Controller) loanSent(id string) {
 	if mark {
 		n.LoadPrefs.Loan.Sent = true
 		c.saveNodesLocked()
+	}
+	if c.dropLoadDueLocked(id) {
+		c.saveNodesLocked() // now, not soon
+		mark = true
 	}
 	c.mu.Unlock()
 	if mark {
