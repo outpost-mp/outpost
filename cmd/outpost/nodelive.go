@@ -41,6 +41,8 @@ type nodeLive struct {
 	lastCall   time.Time  // when a call last took a slot on it, or was seen holding one by the loan check (task_loans.go)
 	loanBack   []string   // while its previous model is being put back after a task: the tasks it was on loan to (task_loans.go)
 
+	turnedDown map[string]turnedDown // by model: what the lineup does not load there for now (placement_skip.go)
+
 	clockSkew time.Duration // its clock minus the controller's, from its heartbeats
 	hasSkew   bool          // a heartbeat with a time has come
 }
