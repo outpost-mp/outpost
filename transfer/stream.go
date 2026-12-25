@@ -77,11 +77,19 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 	go srv.Serve(hl)
 	defer hl.Close()
+	var wait time.Duration
 	for {
 		c, err := tl.Accept()
 		if err != nil {
+			// As net/http does: the machine being out of open files for a moment is no reason to stop serving for good.
+			if ne, ok := err.(net.Error); ok && ne.Temporary() {
+				wait = min(max(2*wait, 5*time.Millisecond), time.Second)
+				time.Sleep(wait)
+				continue
+			}
 			return err
 		}
+		wait = 0
 		go s.dispatch(c.(*tls.Conn), hl)
 	}
 }
