@@ -385,7 +385,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gIsLock: "mu opMu",
 			gStart:  "n grant",
 			gOwn:    "ops",
-			gMu:     "cmd exited target endpoint token gen tokStop",
+			gMu:     "srv target endpoint token gen tokStop",
 		}),
 	},
 	{
@@ -401,7 +401,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "mu runMu",
 			gStart:  "n",
-			gMu:     "cmd exited port loaded tail taken lastUsed busy gen testURL key",
+			gMu:     "srv port loaded tail taken lastUsed busy gen testURL key",
 		}),
 	},
 }
@@ -507,7 +507,6 @@ func (l *llamaMgr) nameLocked() *int { return l.cmd }
 type childProgram struct {
 	start string         // the function with the program's Start call, as "Type.name"
 	child bool           // it keeps the program as a child (node_child.go), which asks and waits for it; the rest is empty then
-	front string         // where "is the node leaving?" is asked before the start, when that is not the start function
 	once  string         // why asking before the start is enough here; "" = it is asked again after the Start call
 	waits map[string]int // every function that calls Wait on the process, and how often
 }
@@ -530,10 +529,8 @@ var nodeChildPrograms = map[string]childProgram{
 		once:  "stopServers stops this manager with a newer ticket, which ends the wait of the load in progress, and the load then stops the process itself",
 		waits: map[string]int{"vllmMgr.watch": 1}},
 	"embedMgr": {start: "embedMgr.ensureOnce", child: true},
-	"sdMgr": {start: "sdMgr.ensureOnce",
-		waits: map[string]int{"sdMgr.ensureOnce": 2}}, // one for a process that is not kept (the node is leaving), one in its watcher: never both
-	"rpcMgr": {start: "rpcMgr.launchOnce", front: "rpcMgr.start", // launch also starts it again after a crash, where only the second question is asked
-		waits: map[string]int{"rpcMgr.launchOnce": 1}},
+	"sdMgr":    {start: "sdMgr.ensureOnce", child: true},
+	"rpcMgr":   {start: "rpcMgr.launchOnce", child: true},
 }
 
 // callsNamed returns the positions of the calls x.name(...) in a function, in source order.
@@ -612,13 +609,6 @@ func childProgramFaults(ns *nodeSource, list map[string]childProgram) []string {
 				before++
 			} else {
 				after++
-			}
-		}
-		if cp.front != "" {
-			if fd := ns.funcs[cp.front]; fd == nil {
-				bad = append(bad, fmt.Sprintf("nodeChildPrograms: %s has no function %s", typ, cp.front))
-			} else {
-				before += len(callsNamed(fd, "leavingErr"))
 			}
 		}
 		if before == 0 {

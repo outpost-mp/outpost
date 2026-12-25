@@ -250,8 +250,8 @@ func (n *Node) runningBuildDirs() []string {
 	}
 	if n.rpc != nil {
 		n.rpc.mu.Lock()
-		if c := n.rpc.cmd; c != nil && c.Dir != "" {
-			out = append(out, c.Dir)
+		if c := n.rpc.srv; c != nil && c.cmd.Dir != "" {
+			out = append(out, c.cmd.Dir)
 		}
 		n.rpc.mu.Unlock()
 	}

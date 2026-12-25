@@ -40,7 +40,7 @@ func TestRunningBuildDirsUnderTheNetworkLock(t *testing.T) {
 	n := &Node{dataDir: t.TempDir()}
 	n.llama, n.rpc = newLlamaMgr(n), newRPCMgr(n)
 	n.llama.cmd = &exec.Cmd{Path: "/opt/outpost/outpost", Dir: "/builds/b1"}
-	n.rpc.cmd = &exec.Cmd{Path: "/opt/outpost/outpost", Dir: "/builds/b2"}
+	n.rpc.srv = &child{cmd: &exec.Cmd{Path: "/opt/outpost/outpost", Dir: "/builds/b2"}}
 	if got := n.runningBuildDirs(); !slices.Equal(got, []string{"/builds/b1", "/builds/b2"}) {
 		t.Errorf("%v", got)
 	}

@@ -31,13 +31,12 @@ func TestStopServersStopsEveryServer(t *testing.T) {
 		return c, e
 	}
 	n.llama.cmd, n.llama.exited = add()
-	keep := func() *child {
+	keep := func(how childStop) *child {
 		c, e := add()
-		return &child{n: n, cmd: c, exited: e, how: smallStop}
+		return &child{n: n, cmd: c, exited: e, how: how}
 	}
-	n.embed.srv, n.speech.srv, n.rerank.srv = keep(), keep(), keep()
-	n.sd.cmd, n.sd.exited = add()
-	n.rpc.cmd, n.rpc.exited = add()
+	n.embed.srv, n.speech.srv, n.rerank.srv = keep(smallStop), keep(smallStop), keep(smallStop)
+	n.sd.srv, n.rpc.srv = keep(sdStop), keep(rpcStop)
 
 	done := make(chan struct{})
 	go func() { n.stopServers(false); close(done) }()

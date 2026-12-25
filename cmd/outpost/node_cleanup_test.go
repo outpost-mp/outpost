@@ -103,7 +103,7 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 	n.speech.srv, n.speech.model = fakeChild(), "asr"
 	n.rerank.srv, n.rerank.model = fakeChild(), "rr"
 	n.decide.srv, n.decide.model = fakeChild(), "dec"
-	n.sd.cmd, n.sd.loaded = &exec.Cmd{}, genKey(GenSpec{Dir: "img-x"})
+	n.sd.srv, n.sd.loaded = fakeChild(), genKey(GenSpec{Dir: "img-x"})
 	done := n.markModelBusy("starting") // as embedMgr.ensure does while its server starts
 
 	n.cleanupModels(ModelCleanup{Names: names})
@@ -119,7 +119,7 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 
 	// Stopped servers protect nothing.
 	done()
-	n.embed.srv, n.sd.cmd = nil, nil
+	n.embed.srv, n.sd.srv = nil, nil
 	if p := n.protectedModels(); p["emb"] || p["img-x"] || p["starting"] || !p["asr"] {
 		t.Errorf("protected after stop: %v", p)
 	}

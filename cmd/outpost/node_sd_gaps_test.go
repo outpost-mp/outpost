@@ -155,18 +155,18 @@ func TestNodeMakesAPictureAndKeepsTheServer(t *testing.T) {
 			t.Errorf("the key file is still there: %v", m)
 		}
 		n.sd.mu.Lock()
-		pid, busy, used := n.sd.cmd.Process.Pid, n.sd.busy, n.sd.lastUsed
+		pid, busy, used := n.sd.srv.cmd.Process.Pid, n.sd.busy, n.sd.lastUsed
 		n.sd.mu.Unlock()
 		if busy != 0 || time.Since(used) > time.Minute || !n.sd.idle() || filepath.Base(n.sd.modelDir()) != "img-flux1-schnell-q8" {
 			t.Errorf("afterwards: busy %d, used %v, model %q", busy, used, n.sd.modelDir())
 		}
 		// The next picture uses the same server; other options start another one.
-		if res, _ := runGenJob(t, n, fluxSpec()); res.Status != "succeeded" || n.sd.cmd.Process.Pid != pid {
+		if res, _ := runGenJob(t, n, fluxSpec()); res.Status != "succeeded" || n.sd.srv.cmd.Process.Pid != pid {
 			t.Errorf("the second picture: %+v", res)
 		}
 		spec := fluxSpec()
 		spec.Offload = true
-		if res, _ := runGenJob(t, n, spec); res.Status != "succeeded" || n.sd.cmd.Process.Pid == pid {
+		if res, _ := runGenJob(t, n, spec); res.Status != "succeeded" || n.sd.srv.cmd.Process.Pid == pid {
 			t.Errorf("with other options: %+v", res)
 		}
 		n.sd.stop()

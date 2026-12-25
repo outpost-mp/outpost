@@ -143,7 +143,7 @@ func TestRPCLaunchSupersededLeavesNoProcess(t *testing.T) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cmd != nil || r.target != "" {
+	if r.srv != nil || r.target != "" {
 		t.Fatal("a superseded launch left state behind")
 	}
 }
@@ -281,7 +281,7 @@ func TestRPCLaunchRefusesAPortSomeoneElseHolds(t *testing.T) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cmd != nil || r.target != "" || r.endpoint != "" {
+	if r.srv != nil || r.target != "" || r.endpoint != "" {
 		t.Fatalf("a failed launch left state behind: target %q endpoint %q", r.target, r.endpoint)
 	}
 }

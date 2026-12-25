@@ -575,12 +575,12 @@ func TestLendingRestartsAServerThatDied(t *testing.T) {
 	n := lendingNode(t)
 	n.rpc.start(RPCStart{Host: "192.0.2.7", TLS: true, Token: "pool", Threads: 1})
 	n.rpc.mu.Lock()
-	cmd := n.rpc.cmd
+	srv := n.rpc.srv
 	n.rpc.mu.Unlock()
-	if cmd == nil {
+	if srv == nil {
 		t.Fatal("not lending")
 	}
-	cmd.Process.Kill()
+	srv.cmd.Process.Kill()
 	waitFor(t, func() bool { return n.rpc.current() == "" })
 	n.rpc.mu.Lock()
 	target := n.rpc.target
