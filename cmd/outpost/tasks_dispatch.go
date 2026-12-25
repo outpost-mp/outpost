@@ -43,8 +43,13 @@ func (t *Task) beginWork(subs *sync.WaitGroup) (end func()) {
 	if before != nil {
 		select {
 		case <-before:
-		case <-time.After(workStopWait):
-			log.Printf("task %s: the run before this one has not ended after %s; going on beside it", t.ID, workStopWait)
+		default: // said in the task too: it shows as running while nothing happens
+			t.logf("info", "Waiting for the run that was stopped to end its last call.")
+			select {
+			case <-before:
+			case <-time.After(workStopWait):
+				log.Printf("task %s: the run before this one has not ended after %s; going on beside it", t.ID, workStopWait)
+			}
 		}
 	}
 	return func() {
@@ -67,6 +72,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		stop()
 		endWork()
 	}()
+	if ctx.Err() != nil {
+		return // stopped or deleted while it waited for the run before it: none of the plan's renames or deletes any more
+	}
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
@@ -1065,6 +1073,9 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 			}
 			return fmt.Errorf("the planner did not write %s", f)
 		}
+	}
+	if ctx.Err() != nil {
+		return errCancelled // the answer came after Stop: nothing of a stopped run is written any more
 	}
 	for _, f := range spec.Files {
 		if err := t.writeFile(f, got[f]); err != nil {
