@@ -1698,6 +1698,9 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 		}
 		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) && !c.wakeSleepersFor(pref, want) {
 			// Nothing online could answer, so waiting only hides the problem.
+			if err := c.pickedNodeAway(pref); err != nil {
+				return "", err
+			}
 			if want != nil && noneErr != nil {
 				return "", noneErr
 			}
@@ -1719,6 +1722,33 @@ func (c *Controller) acquireInLine(ctx context.Context, spot *lineSpot, pref str
 			return "", err
 		}
 	}
+}
+
+// pickedNodeAway says why the one node that was picked cannot answer, when it is offline, paused or has no model.
+// Other nodes may well be online with a model, so errNoNodeOnline would be wrong.
+func (c *Controller) pickedNodeAway(pref string) error {
+	if pref == "" || pref == "auto" || slices.Contains(c.workerNodes(), pref) {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[pref]
+	if n == nil {
+		return errors.New("the node picked here was removed: pick another model")
+	}
+	why := "has no model ready: load one on the Nodes page"
+	live := c.peekLiveLocked(pref)
+	switch {
+	case live.conn == nil:
+		why = "is offline: connect it again"
+	case live.hb != nil && live.hb.PausedBy == "battery":
+		why = "is a laptop on battery: plug it in"
+	case live.hb != nil && live.hb.PausedBy == "heat":
+		why = "is too hot to work: let it cool down"
+	case live.hb != nil && live.hb.Paused:
+		why = "is paused: resume it on the Nodes page"
+	}
+	return fmt.Errorf("%s %s, or pick another model", displayName(n), why)
 }
 
 // chatRoomLocked says whether owner may have one more chat; the caller holds c.chatMu. The limit is per person

@@ -83,6 +83,10 @@ The third set of fixes from reading all controller code on 2026-12-25 ([the firs
 - **A change during a pool's try counted as tried.** A node restarted, or a setting changed, while a pool was loading: when the load failed, the pool was not tried again with it while another model answered. Now the state from when the try began is kept, for the pool keeper and for a load by hand. A node that dropped out during the try and comes back is still a reason to try again. (`poolTried` in `pool_retry.go`, `poolKeeperPass`, `handleLoadModel`)
 - **A removed model came back from its second copy.** In a network folder with "Add new models" on, another copy under the same name took its place at the next scan. Now the other copies in that folder are left out too; they stay under "Found on a disk". (`skipShareModelLocked`, `shareCopies` in `model_share.go`)
 
+## Also fixed
+
+- **A chat set to an offline node said that no node has a model.** It now names the node and says whether it is offline, paused, on battery, too hot, removed or without a model. `pickedNodeAway` in `chat.go`.
+
 ## Found and left
 
 - ES module check: sending the project's package.json was not chosen. It does not help where there is none, such as plain web pages, or where a bundler project has no `"type"`. Checked with Node.js 22 made as strict as 18, not with a real 18. JSX in a .js file still fails the check for every copy; then the judge decides.
