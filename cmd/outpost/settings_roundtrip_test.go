@@ -15,9 +15,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net"
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -257,5 +259,53 @@ func TestRefusedSettingsSaveChangesNothing(t *testing.T) {
 				t.Errorf("a refused save of %s left the settings changed:\nbefore %s\nafter  %s", body, before, after)
 			}
 		})
+	}
+}
+
+// TestRefusedSettingsSaveHasNoSideEffects: what a setting changes outside the settings waits for the save too.
+func TestRefusedSettingsSaveHasNoSideEffects(t *testing.T) {
+	const body = `{"local_only":true,"trusted_proxies":"192.0.2.7","health_amber":4,"health_red":9,"github_repo":"example/other",` +
+		`"notify":{"ntfy_url":"https://ntfy.example.local/other","events":{"task_done":false}},"keep_calls":0}`
+	for _, refused := range []bool{true, false} {
+		c := settingsController(t)
+		c.mu.Lock()
+		c.settings.Notify.Events = map[string]bool{"task_done": true}
+		c.settings.KeepCalls = 10
+		err := c.saveSettingsLocked()
+		c.ghState.Error = "from the old repository"
+		c.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.nt.actMu.Lock()
+		c.nt.acts = map[string]*actLink{"link": {}}
+		c.nt.actMu.Unlock()
+		before := liveSettings(t, c)
+		want := 200
+		if refused {
+			defer breakDisk(t, c)()
+			want = 500
+		}
+		w := httptest.NewRecorder()
+		c.handleSaveSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("answered %d, want %d: %s", w.Code, want, w.Body)
+		}
+		h := c.healthLog()
+		h.mu.Lock()
+		amber := h.amber
+		h.mu.Unlock()
+		c.nt.actMu.Lock()
+		links := len(c.nt.acts)
+		c.nt.actMu.Unlock()
+		c.mu.Lock()
+		gh := c.ghState.Error
+		c.mu.Unlock()
+		if done := []bool{netguard.On(), isTrustedProxy(net.ParseIP("192.0.2.7")), amber == 4, links == 0, gh == ""}; slices.Contains(done, refused) {
+			t.Errorf("save refused %v: local only, trusted proxy, health limits, links ended, update state cleared: %v, want all %v", refused, done, !refused)
+		}
+		if after := liveSettings(t, c); (string(after) == string(before)) != refused {
+			t.Errorf("save refused %v: before %s\nafter %s", refused, before, after)
+		}
 	}
 }
