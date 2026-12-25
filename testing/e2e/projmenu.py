@@ -182,6 +182,23 @@ async def main():
         await menu.locator("[data-pctx=delete]").click()
         await oc.wait_for(state="detached")
 
+        # Clear project chat… on the open project empties its chat and keeps it (it used to offer to delete it)
+        sent = await pg.evaluate(POST, [f"/api/projects/{pid}/chat", {"text": "Hello there"}])
+        assert not sent.get("error"), sent
+        LIST = "(p) => fetch('/api/chats?project=' + p).then(r => r.json())"
+        for _ in range(60):
+            chat = next((c for c in await pg.evaluate(LIST, pid) if c.get("main")), None)
+            if chat and not chat["busy"] and chat["messages"] >= 2: break
+            await pg.wait_for_timeout(500)
+        assert chat and chat["messages"] >= 2, chat
+        await pg.goto(U + "/#/projects"); await pg.goto(U + "/#/projects/" + pid)
+        await pg.wait_for_function("(id) => page === 'project' && chatCur && chatCur.id === id && pjMainChat() === id", arg=chat["id"])
+        await pg.evaluate("(id) => { window.__cleared = pjClearConv(id); }", pid)
+        await pg.evaluate("() => window.__cleared")
+        left = [c for c in await pg.evaluate(LIST, pid) if c["id"] == chat["id"]]
+        assert left and left[0]["messages"] == 0, left
+        await pg.wait_for_function("(id) => chatCur && chatCur.id === id && !(chatCur.messages || []).length", arg=chat["id"])
+
         # phone: a long press on a pinned row opens the menu, and the press does not open the project
         await pg.evaluate(POST, [f"/api/projects/{pid}", {"pinned": True}])
         # a touch long press needs a CDP session, so it runs in Chromium only

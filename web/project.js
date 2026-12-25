@@ -168,9 +168,7 @@ function pjConvChanged(c) {
 // conversations of the project, which open in the pane (project_threads.go).
 function pjMainChat() {
   const r = pjConvsFor === pageArg && pjConvs.find((c) => c.main);
-  if (r) return r.id;
-  const p = projectById(pageArg);
-  return (p && p.conv_chat_id && pjConvs.some((c) => c.id === p.conv_chat_id) && p.conv_chat_id) || '';
+  return r ? r.id : '';
 }
 const pjIsThread = (c) => !!c && !c.main && c.id !== pjMainChat();
 const pjConvHref = (c) => (pjIsThread(c) && pjWide() ? `#/projects/${c.project_id || pageArg}/pane/${c.id}` : `#/projects/${c.project_id || pageArg}/chats/${c.id}`);
@@ -952,7 +950,8 @@ function openPjArts() {
 async function pjClearConv(pid) {
   const p = projectById(pid) || {};
   const shown = page === 'project' && pageArg === pid && chatProject === pid && chatCur ? chatCur : null;
-  if (shown && shown.id !== p.conv_chat_id) {
+  const main = shown ? pjMainChat() : ''; // '' when the list has not marked one: then only a thread is another one
+  if (shown && (main ? shown.id !== main : shown.parent_id)) {
     if (!await askConfirm('Delete this chat? The tasks it started are kept.', { danger: true, ok: 'Delete' })) return;
     await api(`/api/chats/${encodeURIComponent(shown.id)}`, { method: 'DELETE' });
     toast('Chat deleted'); pjConvAfterRemove(shown.id); return;
@@ -960,7 +959,7 @@ async function pjClearConv(pid) {
   if (!await askConfirm(`Clear ${p.name ? p.name + '\'s' : 'this project\'s'} chat? The tasks it started are kept.`)) return;
   await api(`/api/projects/${encodeURIComponent(pid)}/chat`, { method: 'DELETE' });
   toast('Project chat cleared');
-  if (page === 'project' && pageArg === pid) { pjConvsFetch(); if (chatCur && chatWant === p.conv_chat_id) chatLoad(chatCur.id); }
+  if (page === 'project' && pageArg === pid) { pjConvsFetch(); if (shown && chatCur && chatCur.id === shown.id) chatLoad(shown.id); }
 }
 // A conversation went away (deleted or moved out of the project): drop it from the list and, when it was the one on
 // screen, show the most recent of those left.
