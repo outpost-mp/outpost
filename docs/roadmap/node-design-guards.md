@@ -27,8 +27,8 @@ and it moves no code beyond a few small fixes.
 - **The connection's reader stays quick and keeps order** (`TestConnectionReaderStaysQuickAndInOrder`): a job, a
   load and a cancel are registered in the reader before any goroutine starts, and the reader calls only functions
   on a list of quick ones (`readerQuick`). A new call from the reader is a decision.
-- `TestLockOrder` now follows a call through a field (`n.llama.stop()`), which it did not before. To let it read
-  `goCold` it became `goColdLocked`, which keeps the lock; its two callers release it.
+- `TestLockOrder` now follows a call through a field (`n.llama.stop()`), which it did not before. (`goCold` is one
+  locked step since stage C, `docs/roadmap/node-chat-model-state.md`.)
 
 ## Faults found
 

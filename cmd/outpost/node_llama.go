@@ -547,6 +547,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("model %s is not on this node: load it from the Models page, which copies it there", ml.Name)
 		return true
 	}
+	defer l.n.markModelBusy(ml.Name)() // between the stop of the old server and the start of this one it is no server's model
 	l.mu.Lock()
 	busy := l.busy
 	l.mu.Unlock()

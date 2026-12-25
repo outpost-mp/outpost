@@ -568,3 +568,26 @@ func TestPauseFileEndsAsTheStateDoes(t *testing.T) {
 		}
 	}
 }
+
+// A clean-up comes by while a model is being loaded. The old server is gone and the new one is not written down yet, so
+// no server has the model: only the load itself says that its files are in use. Before, they were deleted.
+func TestModelBeingLoadedIsNotCleanedUp(t *testing.T) {
+	s := newStartNode(t)
+	s.model("m", "m.gguf")
+	came := false
+	s.llama.pause = once("start:spawned", func() {
+		came = true
+		s.removeModel("m")
+	})
+	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
+	if !came {
+		t.Fatal("the load did not come by the point this test stops it at")
+	}
+	if _, err := os.Stat(filepath.Join(s.modelsDir(), "m", "m.gguf")); err != nil {
+		t.Errorf("the model was deleted while it was being loaded: %v", err)
+	}
+	s.llama.stop()
+	if s.protectedModels()["m"] {
+		t.Error("the files are still marked as in use after the load")
+	}
+}
