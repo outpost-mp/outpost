@@ -744,6 +744,11 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
 	}
+	if msg.Text == "" && msg.Offer == nil && msg.Error == "" && msg.Note != "" {
+		// Nothing came of what the model wrote (a message to a thread that does not exist): that is why the answer
+		// failed, not an empty answer (guardEmptyAnswer).
+		msg.Error, msg.Note = msg.Note, ""
+	}
 	return msg
 }
 

@@ -40,6 +40,7 @@ var (
 	toThreadBlockRe = newActionBlock("to thread", false)
 	toThreadRefRe   = regexp.MustCompile(`(?im)^\s*thread\s*:\s*(.+?)\s*$`)
 	toThreadMsgRe   = regexp.MustCompile(`(?is)(?:^|\n)\s*message\s*:\s*`)
+	toThreadTagRe   = regexp.MustCompile(`(?im)^[ \t]*[\[<]\s*(/?)\s*to[ _\-]*thread\s*[\]>]`)
 	threadMentionRe = regexp.MustCompile(`\s+`)
 	threadReadTool  = agentTool{Name: "read_thread", Description: "Returns one project thread's recent messages and the tasks it started. Use when: asked what a thread found or decided. Not for: sending it something (write a [to thread] block).", Params: objSchema([]string{"thread"}, map[string]any{"thread": str("the thread's title or id from the thread list, e.g. Review the README")})}
 )
@@ -63,6 +64,7 @@ type toThreadBlock struct{ ref, message string }
 // splitToThreadBlocks takes the [to thread] blocks out of an answer. A block needs both a Thread line
 // and a message.
 func splitToThreadBlocks(text string) (string, []toThreadBlock) {
+	text = closeToThreadBlocks(text)
 	var out []toThreadBlock
 	for _, m := range toThreadBlockRe.FindAllStringSubmatch(text, -1) {
 		body := strings.TrimSpace(m[1])
@@ -85,6 +87,32 @@ func splitToThreadBlocks(text string) (string, []toThreadBlock) {
 	return rest, out
 }
 
+// closeToThreadBlocks adds the closing tag a model forgot (qwen3.6-35b did, and the owner saw the raw block while
+// nothing was sent). Only a tag at the start of a line that is followed by both a Thread and a Message line counts, up
+// to the next opening tag or the end of the answer: a sentence about the blocks stays text.
+func closeToThreadBlocks(text string) string {
+	tags := toThreadTagRe.FindAllStringSubmatchIndex(text, -1)
+	var sb strings.Builder
+	at := 0
+	for i, t := range tags {
+		if t[2] != t[3] || i+1 < len(tags) && tags[i+1][2] != tags[i+1][3] {
+			continue // a closing tag, or closed by the next one
+		}
+		end := len(text)
+		if i+1 < len(tags) {
+			end = tags[i+1][0]
+		}
+		body := text[t[1]:end]
+		if toThreadBlockRe.FindStringSubmatch(text[t[0]:end]) != nil || !toThreadRefRe.MatchString(body) || !toThreadMsgRe.MatchString(body) {
+			continue // closed in the middle of a line, or not a block
+		}
+		sb.WriteString(text[at:end])
+		sb.WriteString("\n[/to thread]\n")
+		at = end
+	}
+	return sb.String() + text[at:]
+}
+
 // projectThreads lists the project's threads for one person.
 func (c *Controller) projectThreads(p *Project, uid string) []*Chat {
 	var out []*Chat
@@ -101,8 +129,26 @@ func (c *Controller) projectThreads(p *Project, uid string) []*Chat {
 	return out
 }
 
-// findThread finds a thread by id, then by exact title, then by a title that contains the words
-// given (when only one does). The error says what to do about no match or several.
+// threadRefFiller are words of a reference that say nothing about which thread is meant.
+var threadRefFiller = routeWordSet("a an the my our this that its it of on for in to and about one only existing project chat thread threads")
+
+// namedByWords reports whether every word of ref that says something is in the title: "the parser review thread" fits
+// "Review the parser module", "the docs thread" does not. A reference of filler only ("the thread") fits every title,
+// so it finds a thread only where the project has just one.
+func namedByWords(ref, title string) bool {
+	words := wordRe.FindAllString(strings.ToLower(ref), -1)
+	in := routeWordSet(strings.Join(wordRe.FindAllString(strings.ToLower(title), -1), " "))
+	for _, w := range words {
+		if !threadRefFiller[w] && !in[w] {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// findThread finds a thread by id, then by exact title, then by the whole title of one that is shown cut short
+// (chatTitle; a model writes out what it saw in the brief), then by a title that contains the text given, then by its
+// words (namedByWords). Each only when a single thread fits. The error says what to do about no match or several.
 func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 	ref = strings.TrimSpace(ref)
 	ref = strings.Trim(ref, "\"'`*()[] ")
@@ -111,21 +157,28 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 	}
 	all := append([]*Chat(nil), c.projectThreads(p, uid)...)
 	title := func(ch *Chat) string { ch.mu.Lock(); defer ch.mu.Unlock(); return ch.Title }
-	low := strings.ToLower(ref)
-	var exact, part []*Chat
+	plain := func(s string) string { return strings.TrimRight(strings.ToLower(oneLine(s)), "…. ") }
+	low := plain(ref)
+	var exact, whole, part, words []*Chat
 	for _, ch := range all {
 		if ch.ID == ref {
 			return ch, nil
 		}
-		t := strings.ToLower(title(ch))
+		full := title(ch)
+		t := plain(full)
 		switch {
+		case low == "":
 		case t == low:
 			exact = append(exact, ch)
-		case low != "" && strings.Contains(t, low):
+		case t != "" && strings.HasSuffix(full, "…") && strings.HasPrefix(low, t):
+			whole = append(whole, ch)
+		case strings.Contains(t, low):
 			part = append(part, ch)
+		case namedByWords(low, t):
+			words = append(words, ch)
 		}
 	}
-	for _, set := range [][]*Chat{exact, part} {
+	for _, set := range [][]*Chat{exact, whole, part, words} {
 		switch len(set) {
 		case 0:
 			continue

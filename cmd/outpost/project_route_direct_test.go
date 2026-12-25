@@ -259,3 +259,62 @@ func TestQueuedMessageDoesNotReviveDeletedThread(t *testing.T) {
 		t.Fatal("a deleted chat was answered")
 	}
 }
+
+func TestTellAsk(t *testing.T) {
+	for msg, want := range map[string][2]string{
+		"Tell the review thread to also check the LICENSE file.":                 {"the review thread", "Please also check the LICENSE file."},
+		"Please ask the README thread to look at the links too":                  {"the README thread", "Please look at the links too."},
+		"Can you tell my thread to please test parser.py with empty lines?":      {"my thread", "Please test parser.py with empty lines."},
+		"Tell the review thread to check that too":                               {},
+		"Tell the review thread to do what you said":                             {},
+		"Tell the review thread to stop":                                         {},
+		"Tell the review thread to check the LICENSE and start a task for fixes": {},
+		"Tell the review thread to check the LICENSE. Then start on the docs.":   {},
+		"Tell the review thread to check the LICENSE and tell me the result":     {},
+		"Tell the review thread to look at the tests tomorrow":                   {},
+		"Ask the review thread what it found":                                    {},
+		"What did you tell the review thread to check?":                          {},
+		"Don't tell the review thread to check the LICENSE":                      {},
+		"Tell me about the review thread":                                        {},
+	} {
+		ref, text, ok := tellAsk(msg)
+		if ref != want[0] || text != want[1] || ok != (want[0] != "") {
+			t.Errorf("tellAsk(%q) = %q, %q, %v", msg, ref, text, ok)
+		}
+	}
+}
+
+// "Tell the review thread to ..." reaches the thread it names without the chat model; a name that fits no thread, or
+// two, is left to the model.
+func TestTellThreadWithoutTheModel(t *testing.T) {
+	setThreadReportTimes(t, time.Hour, 0)
+	c, p, main, ths, _ := projectWithThreads(t, "Review the parser module", "Speed test")
+	m := chatMux(c)
+	say := func(text string) ChatMsg {
+		t.Helper()
+		main.mu.Lock()
+		n := len(main.Messages)
+		main.mu.Unlock()
+		chatDo(m, "POST", "/api/chats/"+main.ID+"/messages", `{"text":"`+text+`"}`)
+		return lastWhenIdle(t, c, main.ID, n+2)
+	}
+	ans := say("Tell the review thread to also check the LICENSE file.")
+	if len(ans.SentTo) != 1 || ans.SentTo[0] != ths[0].ID || ans.Model != "" || ans.Error != "" || ans.Text != "Sent your message to the thread:" {
+		t.Fatalf("answer %+v", ans)
+	}
+	waitChatIdle(t, ths[0], 4)
+	ths[0].mu.Lock()
+	got := ths[0].Messages[2]
+	ths[0].mu.Unlock()
+	if got.Text != "Please also check the LICENSE file." || got.From != threadFrom {
+		t.Fatalf("the thread got %+v", got)
+	}
+	for _, text := range []string{"Tell the docs thread to also check the LICENSE file.", "Tell the thread to also check the LICENSE file."} {
+		if ans := say(text); len(ans.SentTo) != 0 || ans.Text == "Sent your message to the thread:" {
+			t.Errorf("%s: %+v", text, ans)
+		}
+	}
+	if n := len(c.projectThreads(p, p.Owner)); n != 2 {
+		t.Errorf("%d threads", n)
+	}
+}
