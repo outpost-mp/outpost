@@ -34,9 +34,7 @@ func TestRepeatedFrom(t *testing.T) {
 
 // A worker that gets stuck is stopped at once, and asked again in other words.
 func TestStuckAnswerIsStoppedAndAskedAgain(t *testing.T) {
-	old := repeatEvery
-	repeatEvery = 10 * time.Millisecond
-	defer func() { repeatEvery = old }()
+	swap(t, repeatEvery, 10*time.Millisecond)
 	tk := agentTask(t, nil)
 	tk.Plan = &Plan{Subtasks: []PlanSubtask{{ID: "t1", Files: []string{"a.py", "b.py"}}}}
 	tk.Subtasks = []*SubtaskState{{ID: "t1"}}
@@ -72,9 +70,7 @@ func TestStuckAnswerIsStoppedAndAskedAgain(t *testing.T) {
 
 // Stuck in its thinking, a model is asked to answer directly, and the old thinking does not stop that second call.
 func TestStuckThinkingIsAskedToAnswer(t *testing.T) {
-	old := repeatEvery
-	repeatEvery = 10 * time.Millisecond
-	defer func() { repeatEvery = old }()
+	swap(t, repeatEvery, 10*time.Millisecond)
 	tk := agentTask(t, nil)
 	c := &Controller{nodes: map[string]*NodeRec{}}
 	n := 0

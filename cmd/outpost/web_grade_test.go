@@ -140,8 +140,8 @@ func webGradeSite(t testing.TB) map[string]*webGradePage {
 		w.Write(p.body)
 	}))
 	t.Cleanup(srv.Close)
-	oldDial, oldDDG, oldGap, oldNow, oldOpen := webDial, ddgURL, ddgGap, chatNow, resultPageFetch
-	t.Cleanup(func() { webDial, ddgURL, ddgGap, chatNow, resultPageFetch = oldDial, oldDDG, oldGap, oldNow, oldOpen })
+	oldDial, oldDDG, oldGap, oldOpen := webDial, ddgURL, ddgGap, resultPageFetch
+	t.Cleanup(func() { webDial, ddgURL, ddgGap, resultPageFetch = oldDial, oldDDG, oldGap, oldOpen })
 	webDial = func(*net.Dialer) func(context.Context, string, string) (net.Conn, error) {
 		return func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, network, srv.Listener.Addr().String())
@@ -151,7 +151,7 @@ func webGradeSite(t testing.TB) map[string]*webGradePage {
 		return fetchWebPageMax(ctx, address, false, resultsPageMax, resultsDocMax)
 	}
 	ddgURL, ddgGap = "http://search.example/html/", 0
-	chatNow = func() time.Time { return time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC) }
+	swap(t, chatClock, func() time.Time { return time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC) })
 	searchState.Lock()
 	searchState.blockedUntil, searchState.noNetUntil = time.Time{}, time.Time{}
 	searchState.Unlock()

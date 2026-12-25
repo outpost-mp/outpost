@@ -305,9 +305,7 @@ func TestLinkMailWithOlderVersions(t *testing.T) {
 }
 
 func TestNodeMailLimitsAndDrops(t *testing.T) {
-	old := mailMax
-	mailMax = 100
-	defer func() { mailMax = old }()
+	swap(t, mailMax, 100)
 	n := &Node{}
 	m := &n.mail
 	add := func(seq int64, typ, job string, size int) {
@@ -687,7 +685,7 @@ func TestHeardWhileWriting(t *testing.T) {
 	go func() { n.mailConfirmed(1); n.dropJobMail("j"); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the reader waits for the writer")
 	}
 }

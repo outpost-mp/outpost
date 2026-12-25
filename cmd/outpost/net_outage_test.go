@@ -425,9 +425,10 @@ func TestSearchInAnOutage(t *testing.T) {
 	if _, _, err := c.webSearch(context.Background(), "q"); !errors.Is(err, errNoSearchNet) {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	if _, _, err := c.webSearch(context.Background(), "q2"); !errors.Is(err, errNoSearchNet) || time.Since(start) > 100*time.Millisecond {
-		t.Errorf("the next search waited %v: %v", time.Since(start), err)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel() // a search that asked an engine again would end with this
+	if _, _, err := c.webSearch(ended, "q2"); !errors.Is(err, errNoSearchNet) {
+		t.Errorf("the next search asked the engines again: %v", err)
 	}
 	searchState.Lock()
 	searchState.noNetUntil = time.Now()

@@ -86,7 +86,7 @@ func TestChatSwitchFallsBackWhenLoadFails(t *testing.T) {
 	go func() { _, note, abort = c.chatSwitch(context.Background(), "c1", "auto", hist); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("chatSwitch waited for an answer")
 	}
 	if abort != nil || strings.Join(tried, ",") != first+","+fb {

@@ -135,9 +135,7 @@ func TestModelServerOutOfMemory(t *testing.T) {
 		return n
 	}
 	var kills atomic.Uint64
-	old := oomKills
-	oomKills = func() uint64 { return kills.Load() }
-	defer func() { oomKills = old }()
+	swap(t, oomKillCount, func() uint64 { return kills.Load() })
 	defer l.stop()
 	kill := func() (pid int) {
 		t.Helper()

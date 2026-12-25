@@ -41,7 +41,7 @@ func TestDeleteModelDoesNotRemoveAReaddedOne(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dir, "m1.gguf")); err != nil || string(b) != "new" {
 		t.Fatalf("the model added again lost its file: %q %v", b, err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for {
 		left := 0
 		entries, _ := os.ReadDir(c.modelsStoreDir())

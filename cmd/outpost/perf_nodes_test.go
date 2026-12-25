@@ -175,8 +175,7 @@ func cpuTime() time.Duration {
 
 func runManyNodes(t *testing.T, n int, dur time.Duration) string {
 	// Save state files in the background as the real controller does (tests normally save in place).
-	asyncStateWrites = true
-	defer func() { asyncStateWrites = false }()
+	swap(t, asyncStateWrites, true)
 	c := perfController(t)
 	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u_plain", Name: "pat", Role: roleUser}}
 	keys := make([]string, n)

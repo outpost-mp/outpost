@@ -254,9 +254,7 @@ func TestPictureServerThatNeverAnswersIsStopped(t *testing.T) {
 
 // Reports about operations have a limit too, for a node that is away for long: the oldest go, after what jobs left.
 func TestOperationReportsHaveALimit(t *testing.T) {
-	old := mailMax
-	mailMax = 100
-	t.Cleanup(func() { mailMax = old })
+	swap(t, mailMax, 100)
 	n := &Node{}
 	n.mail.add(mailItem{seq: 1, typ: "job.result", job: "a", b: make([]byte, 30)})
 	for seq := int64(2); seq <= 20; seq++ {

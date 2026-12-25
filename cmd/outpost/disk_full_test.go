@@ -151,9 +151,10 @@ func TestNoPaidCallWhileTheDiskIsFull(t *testing.T) {
 
 func fakeRoom(t *testing.T, free, keep uint64) {
 	t.Helper()
-	f, k := diskFree, diskKeep
-	diskFree, diskKeep = func(string) uint64 { return free }, func(string) uint64 { return keep }
-	t.Cleanup(func() { diskFree, diskKeep = f, k })
+	swap(t, diskFreeNow, func(string) uint64 { return free })
+	k := diskKeep
+	diskKeep = func(string) uint64 { return keep }
+	t.Cleanup(func() { diskKeep = k })
 }
 
 func TestRoomFor(t *testing.T) {
@@ -179,14 +180,12 @@ func TestMakeRoomOnACompletelyFullDisk(t *testing.T) {
 	n := testNode(t)
 	smallHeadroom(t, 0)
 	writeStoredModel(t, n, "old", 100, true)
-	free := diskFree
-	diskFree = func(string) uint64 {
+	swap(t, diskFreeNow, func(string) uint64 {
 		if exist(n, "old") {
 			return 0
 		}
 		return 100
-	}
-	t.Cleanup(func() { diskFree = free })
+	})
 	if err := n.makeRoom(50, "new", nil); err == nil || !strings.Contains(err.Error(), "not enough disk space") {
 		t.Fatalf("without clean-up: %v", err)
 	}

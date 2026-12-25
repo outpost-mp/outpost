@@ -276,7 +276,7 @@ func TestReconnectedNodeNotReadyUntilItsHeartbeat(t *testing.T) {
 		if err := conn.Write(context.Background(), websocket.MessageText, b); err != nil {
 			t.Fatal(err)
 		}
-		for end := time.Now().Add(5 * time.Second); !ready(); time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(testPatience); !ready(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatal("still not ready after a new heartbeat")
 			}

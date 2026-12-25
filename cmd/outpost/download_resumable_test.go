@@ -115,13 +115,12 @@ func TestDownloadResumableDoesNotRetryRefusal(t *testing.T) {
 		http.Error(w, "gated", http.StatusForbidden)
 	}))
 	defer srv.Close()
-	start := time.Now()
 	_, err := downloadResumable(context.Background(), srv.Client(), srv.URL, "", filepath.Join(t.TempDir(), "f"), 10, func(int64) {})
 	if err == nil || !strings.Contains(err.Error(), "Hugging Face: 403") {
 		t.Fatalf("err = %v", err)
 	}
-	if calls.Load() != 1 || time.Since(start) > time.Second {
-		t.Fatalf("retried a refusal: %d requests in %s", calls.Load(), time.Since(start))
+	if calls.Load() != 1 {
+		t.Fatalf("retried a refusal: %d requests", calls.Load())
 	}
 }
 

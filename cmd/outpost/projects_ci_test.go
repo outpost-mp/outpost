@@ -133,7 +133,7 @@ func TestWatchCIStopsWhenTaskMovesOn(t *testing.T) {
 	go func() { c.watchCI(task, p, "abc", 1); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the watcher kept running after the round changed")
 	}
 }

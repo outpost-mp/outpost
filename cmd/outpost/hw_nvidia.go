@@ -55,7 +55,9 @@ func parseNvidiaSMI(out string) []nvidiaStat {
 
 // nvidiaSMI runs nvidia-smi and returns its rows keyed by PCI slot; nil when
 // the tool is missing or fails (the node then falls back to Vulkan).
-var nvidiaSMI = runNvidiaSMI // a variable for tests
+func nvidiaSMI() map[string]nvidiaStat { return nvidiaSMIRun.get()() }
+
+var nvidiaSMIRun = swappableOf(runNvidiaSMI)
 
 func runNvidiaSMI() map[string]nvidiaStat {
 	// power.draw is asked for with the rest; a driver that rejects it falls back to the plain query.

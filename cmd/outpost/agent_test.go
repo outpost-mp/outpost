@@ -206,7 +206,7 @@ func TestAgentAskUser(t *testing.T) {
 	go func() { done <- a.loop(context.Background()) }()
 
 	var id string
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for id == "" && time.Now().Before(deadline) {
 		tk.mu.Lock()
 		for _, m := range tk.Messages {
@@ -655,7 +655,7 @@ func TestAgentAskUserUnattended(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("an unattended agent must not wait for an answer")
 	}
 	if tk.hasPendingAsk() || tk.Subtasks[0].Waiting {

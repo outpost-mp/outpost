@@ -142,9 +142,7 @@ func TestStopKeepsWhatWasWritten(t *testing.T) {
 
 // A model stuck repeating itself is stopped in a chat as it is in a task, and the answer says so.
 func TestARepeatingChatAnswerIsStopped(t *testing.T) {
-	old := repeatEvery
-	repeatEvery = 10 * time.Millisecond
-	defer func() { repeatEvery = old }()
+	swap(t, repeatEvery, 10*time.Millisecond)
 	c := chatController(t)
 	brokenNode(t, c, "n", func(_ InferenceSpec, send func(string, string)) *JobResult {
 		send("tokens", "Here it is.\n"+strings.Repeat("Again and again.\n", 600))
@@ -157,9 +155,7 @@ func TestARepeatingChatAnswerIsStopped(t *testing.T) {
 }
 
 func TestRepeatsInACodeBlockGetMoreRoom(t *testing.T) {
-	old := repeatEvery
-	repeatEvery = 5 * time.Millisecond
-	defer func() { repeatEvery = old }()
+	swap(t, repeatEvery, 5*time.Millisecond)
 	for name, tc := range map[string]struct {
 		text string
 		stop bool

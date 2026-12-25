@@ -65,7 +65,11 @@ func TestMain(m *testing.M) {
 	// Tests delete their temporary folders as soon as they end; a state file
 	// still being written in the background would break that, so tests write
 	// in place. asyncwrite_test.go tests the background writer directly.
-	asyncStateWrites = false
+	inPlace := false
+	asyncStateWrites.p.Store(&inPlace)
+	if os.Getenv("OUTPOST_OPENROUTER_URL") == "" { // no test asks the real one, whose answer or silence would decide its result
+		os.Setenv("OUTPOST_OPENROUTER_URL", "http://127.0.0.1:1")
+	}
 	// The first node a test starts would measure the memory speed in the background: 512 MB read by every processor, which
 	// under the race detector stops all of this process's tests for up to 2 seconds, long past the limits some of them check.
 	memBWOnce.Do(func() {})

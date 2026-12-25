@@ -41,7 +41,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 		done <- result{peers, err}
 	}()
 	asked := func(got func() []string) bool { return slices.Contains(got(), "rpc.start") }
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for !(asked(got1) && asked(got2)) {
 		if time.Now().After(deadline) {
 			t.Fatalf("both helpers should be asked before either answers: h1 %v, h2 %v", got1(), got2())
@@ -64,7 +64,7 @@ func TestPoolHelpersStartTogether(t *testing.T) {
 		if r.err != nil || len(r.peers) != 2 {
 			t.Fatalf("pool start: %d peers, %v", len(r.peers), r.err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the pool did not finish once both helpers were ready")
 	}
 }
@@ -94,7 +94,7 @@ func TestPoolHelperFailureStopsOthers(t *testing.T) {
 		_, _, err := c.startHelpers(context.Background(), "main", []string{"h1", "h2"}, "b200")
 		done <- err
 	}()
-	for deadline := time.Now().Add(3 * time.Second); !(slices.Contains(got1(), "rpc.start") && slices.Contains(got2(), "rpc.start")); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(testPatience); !(slices.Contains(got1(), "rpc.start") && slices.Contains(got2(), "rpc.start")); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("helpers were not asked")
 		}
@@ -105,7 +105,7 @@ func TestPoolHelperFailureStopsOthers(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "port busy") {
 			t.Fatalf("want h2's own error, got %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("a failed helper did not end the pool start; it waited for the other one")
 	}
 }

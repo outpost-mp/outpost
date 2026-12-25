@@ -83,7 +83,7 @@ func TestHeardCountsFromWhenTheReaderIsFree(t *testing.T) {
 	m.reading()
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("a silent link was not closed once its reader was free")
 	}
 	(*movingConn)(nil).handling() // a connection that is not watched
@@ -113,7 +113,7 @@ func TestWorkspaceCloseRunsBesideTheReader(t *testing.T) {
 	if err == nil {
 		err = nc.send("kv.drop", KVDrop{IDs: []string{chat}})
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for err == nil && !r.n.kvIsDropped(chat, since) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -212,7 +212,7 @@ func TestWelcomeOpensMailWithoutWaiting(t *testing.T) {
 	go func() { n.mail.welcomed(true); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("taking the welcome waits for a writer")
 	}
 	n.connMu.Unlock()
@@ -293,7 +293,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 	c.recordNodeOpLocked("h1", OpStatus{Op: "rpc", Target: "serve", State: "failed", Error: "an old failure"}) // from before the cut
 	c.peekLiveLocked("h1").conn.behind = false                                                                 // node.mail_sent
 	c.mu.Unlock()
-	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(got(), "rpc.start"); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(testPatience); !slices.Contains(got(), "rpc.start"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the helper was never asked to lend")
 		}
@@ -312,7 +312,7 @@ func TestHelperStartWaitsForWhatTheNodeKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("helper start: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the helper start did not end")
 	}
 }
@@ -348,7 +348,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 	c.recordNodeOpLocked("a", OpStatus{Op: "runtime", Target: variant, State: "failed", Error: "an old failure"})
 	c.peekLiveLocked("a").conn.behind = false
 	c.mu.Unlock()
-	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(got(), "runtime.install"); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(testPatience); !slices.Contains(got(), "runtime.install"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the install was never asked for")
 		}
@@ -364,7 +364,7 @@ func TestRuntimeInstallWaitsForWhatTheNodeKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("install: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("the install did not end")
 	}
 }
@@ -384,7 +384,7 @@ func TestWelcomeIsTakenBeforeTheBacklog(t *testing.T) {
 		r.link.cut()
 		waitUntil(t, "the node to notice", func() bool { r.n.connMu.Lock(); defer r.n.connMu.Unlock(); return r.n.conn == nil })
 		caught := false
-		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(testPatience); time.Now().Before(deadline); {
 			r.n.connMu.Lock()
 			if r.n.conn != nil {
 				caught = !r.n.mail.open // the hello is out and the kept reports are not: hold the connection as a slow write would
@@ -399,7 +399,7 @@ func TestWelcomeIsTakenBeforeTheBacklog(t *testing.T) {
 			r.online(t)
 			continue
 		}
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(testPatience)
 		for shut() && time.Now().Before(deadline) {
 			time.Sleep(5 * time.Millisecond)
 		}

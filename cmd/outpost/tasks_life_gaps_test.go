@@ -168,7 +168,7 @@ func TestNotesThatWaitForThePlanner(t *testing.T) {
 	if w := post(r.c, r.c.handleSendNow, "t1", ""); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(r.lastMsgs(2), "three") && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(testPatience); !strings.Contains(r.lastMsgs(2), "three") && time.Now().Before(deadline); {
 		time.Sleep(2 * time.Millisecond)
 	}
 	if got := r.lastMsgs(3); !strings.HasPrefix(got, "event event 1: Sent now.") || !strings.HasSuffix(got, "user text 1: one\nuser text 1: three") {

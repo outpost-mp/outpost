@@ -119,7 +119,7 @@ func TestBestAllApplyLoadsConfirmedOnly(t *testing.T) {
 	if res.Started != 1 || len(res.Skipped) != 3 {
 		t.Errorf("response: %s", w.Body)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for time.Now().Before(deadline) {
 		mu.Lock()
 		n := len(got)
@@ -130,7 +130,7 @@ func TestBestAllApplyLoadsConfirmedOnly(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// The log entry is written after the load call returns, so wait for it too.
-	for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && len(c.placeEvents()) == 0; {
+	for end := time.Now().Add(testPatience); time.Now().Before(end) && len(c.placeEvents()) == 0; {
 		time.Sleep(10 * time.Millisecond)
 	}
 	mu.Lock()

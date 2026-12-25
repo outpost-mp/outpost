@@ -229,7 +229,7 @@ func TestOpQueueOrder(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("queue did not finish")
 	}
 	if overlap.Load() != 0 {

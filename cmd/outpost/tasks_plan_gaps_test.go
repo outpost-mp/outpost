@@ -431,7 +431,7 @@ func TestPlansThatStartOnTheirOwn(t *testing.T) {
 			r := newPlanRig(t, goodPlan)
 			x.set(r.task)
 			r.c.planTask(shortCtx(t), r.task)
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(testPatience)
 			for r.task.statusNow() == "running" && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
 			}

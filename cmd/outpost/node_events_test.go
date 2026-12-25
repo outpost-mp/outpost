@@ -53,7 +53,6 @@ func TestNodeEventsCapAgeClipAndOrder(t *testing.T) {
 }
 
 func TestNodeEventsSavedAndForgotten(t *testing.T) {
-	asyncStateWrites = false
 	c := eventsController(t)
 	c.recordNodeEvent("a", "restart", "Restart", "")
 	c2 := &Controller{dataDir: c.dataDir, nodes: c.nodes}

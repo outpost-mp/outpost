@@ -112,7 +112,7 @@ func kvController(t *testing.T) (*Controller, func(want ...int) []KVDrop) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return c, func(want ...int) []KVDrop {
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(testPatience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 			mu.Lock()
 			n := len(drops)
 			mu.Unlock()

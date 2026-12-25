@@ -48,8 +48,8 @@ func TestLiveStreamKeepAliveReachesThePage(t *testing.T) {
 		if !ok {
 			t.Fatal("the stream ended without a keep-alive event")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no keep-alive event (a named event with data) within 5 seconds")
+	case <-time.After(testPatience):
+		t.Fatal("no keep-alive event (a named event with data)")
 	}
 	js, err := webFS.ReadFile("web/chat.js")
 	if err != nil {

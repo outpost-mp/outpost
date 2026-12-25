@@ -11,7 +11,7 @@ import "outpost/internal/platform"
 const peerFirewallRule = platform.PeerFirewallRule
 
 var (
-	diskFree                = platform.DiskFree
+	diskFreeNow             = swappableOf(platform.DiskFree)
 	endFirstWhenOutOfMemory = platform.EndFirstWhenOutOfMemory
 	diskTotal               = platform.DiskTotal
 	setProcGroup            = platform.SetProcGroup
@@ -27,3 +27,5 @@ var (
 	peerFirewallDeleteArgs  = platform.PeerFirewallDeleteArgs
 	peerRuleNeedsMigration  = platform.PeerRuleNeedsMigration
 )
+
+func diskFree(path string) uint64 { return diskFreeNow.get()(path) }

@@ -135,7 +135,7 @@ func TestOffice97HostileClx(t *testing.T) {
 	go func() { docText(b); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Error("docText hangs on Prc with cbGrpprl = -3")
 	}
 }

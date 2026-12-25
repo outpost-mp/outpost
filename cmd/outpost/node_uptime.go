@@ -43,7 +43,9 @@ func uptimes() (proc, machine int64) {
 
 // oomKills is how many programs the kernel has killed for lack of memory since the machine started. Linux only
 // (0 elsewhere). In a container it is the host's count. A user-space killer such as systemd-oomd is not in it.
-var oomKills = func() uint64 {
+func oomKills() uint64 { return oomKillCount.get()() }
+
+var oomKillCount = swappableOf(func() uint64 {
 	if runtime.GOOS != "linux" {
 		return 0
 	}
@@ -52,7 +54,7 @@ var oomKills = func() uint64 {
 		return 0
 	}
 	return parseOOMKills(string(b))
-}
+})
 
 func parseOOMKills(vmstat string) uint64 {
 	for _, line := range strings.Split(vmstat, "\n") {

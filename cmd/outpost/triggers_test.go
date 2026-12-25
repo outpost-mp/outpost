@@ -252,7 +252,7 @@ func TestFireEventNeverBlocks(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("fireEvent blocked on a full queue")
 	}
 }

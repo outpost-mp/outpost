@@ -22,7 +22,7 @@ import (
 )
 
 // asyncStateWrites is false in tests, which write in place (see TestMain).
-var asyncStateWrites = true
+var asyncStateWrites = swappableOf(true)
 
 type asyncFiles struct {
 	mu   sync.Mutex
@@ -41,7 +41,7 @@ type pendingWrite struct {
 // write saves b to path in the background, replacing any save of the same
 // path that has not started yet.
 func (a *asyncFiles) write(path string, b []byte, mode os.FileMode, how store.Kept) {
-	if !asyncStateWrites {
+	if !asyncStateWrites.get() {
 		writePending(path, &pendingWrite{b: b, mode: mode, how: how})
 		return
 	}

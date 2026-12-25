@@ -229,7 +229,7 @@ func TestProjectQueueAndMigration(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { c.execTask(ctx, tk); close(done) }()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for {
 		tk.mu.Lock()
 		s := tk.Status
@@ -245,7 +245,7 @@ func TestProjectQueueAndMigration(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("cancelled queued task did not return")
 	}
 }

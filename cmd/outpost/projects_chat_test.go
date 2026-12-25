@@ -71,7 +71,7 @@ func TestProjectChatSendAndPersist(t *testing.T) {
 	if ch == nil || ch.ProjectID != p.ID || p.ConvChatID != ch.ID {
 		t.Fatalf("no conversation chat: %+v", ch)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for ch.projectView().Busy {
 		if time.Now().After(deadline) {
 			t.Fatal("answer never finished")

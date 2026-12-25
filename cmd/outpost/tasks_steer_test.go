@@ -53,7 +53,7 @@ func TestSteerWhileNodePlanning(t *testing.T) {
 	}
 	close(noted)
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for time.Now().Before(deadline) {
 		tk.mu.Lock()
 		st := tk.Status
@@ -155,7 +155,7 @@ func TestSendNowInterruptsPlanning(t *testing.T) {
 		t.Fatalf("send-now: %d %s", w.Code, w.Body.String())
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for time.Now().Before(deadline) {
 		tk.mu.Lock()
 		st := tk.Status

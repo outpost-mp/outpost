@@ -32,10 +32,10 @@ const defaultStuck = 90 * time.Second
 
 var (
 	aliveEvery  = heartbeatSeconds * time.Second
-	linkDead    = 35 * time.Second // nothing arrived from the controller for this long: connect again
-	writeStuck  = defaultStuck     // not one byte of a message could be written for this long; a dead link is noticed earlier by its silence
-	mailMax     = 48 << 20         // bytes of reports a node keeps for a controller it cannot reach
-	nodeAwayMax = time.Minute      // a node that is back sooner, still running, goes on with what it was doing
+	linkDead    = 35 * time.Second      // nothing arrived from the controller for this long: connect again
+	writeStuck  = defaultStuck          // not one byte of a message could be written for this long; a dead link is noticed earlier by its silence
+	mailMax     = swappableOf(48 << 20) // bytes of reports a node keeps for a controller it cannot reach
+	nodeAwayMax = time.Minute           // a node that is back sooner, still running, goes on with what it was doing
 )
 
 // movingConn is a network connection that remembers when bytes last moved on it. The times are counted by the program
@@ -216,7 +216,7 @@ func (m *nodeMail) add(it mailItem) {
 	m.items = append(m.items, it)
 	m.bytes += len(it.b)
 	for _, typ := range []string{"job.output", "job.result", ""} { // "": whatever is left
-		for m.bytes > mailMax {
+		for m.bytes > mailMax.get() {
 			i := slices.IndexFunc(m.items, func(x mailItem) bool { return typ == "" || x.typ == typ })
 			if i < 0 {
 				break

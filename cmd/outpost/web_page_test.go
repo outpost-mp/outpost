@@ -64,9 +64,7 @@ func TestWebWall(t *testing.T) {
 }
 
 func TestPageDates(t *testing.T) {
-	old := chatNow
-	defer func() { chatNow = old }()
-	chatNow = func() time.Time { return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) }
+	swap(t, chatClock, func() time.Time { return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) })
 	for in, want := range map[string]string{
 		`<title>A &amp; B</title><meta property="article:published_time" content="2021-02-11T08:00:00+00:00">`:                        "Title: A & B\nPublished: 11 February 2021\n",
 		`<meta content='2026-09-01' name='dateModified'><meta property="article:published_time" content="2020-01-01">`:                "Last changed: 1 September 2026\n",
@@ -369,9 +367,7 @@ func TestSourceNeedsTheQuestion(t *testing.T) {
 // An answer with a figure from nowhere, or a passed date given as the next one, is written again once; the first stays when
 // the second is no better.
 func TestAnswerIsLookedAtAgain(t *testing.T) {
-	old := chatNow
-	defer func() { chatNow = old }()
-	chatNow = func() time.Time { return time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC) }
+	swap(t, chatClock, func() time.Time { return time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC) })
 	for _, x := range []struct{ ask, first, second, want, about string }{
 		{"When was the club founded?", "In 2016.", "The pages do not say.", "The pages do not say.", "none of the pages you were given: 2016."},
 		{"When was the club founded?", "In 2016.", "", "In 2016.", "2016"},

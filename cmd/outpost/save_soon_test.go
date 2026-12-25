@@ -14,10 +14,10 @@ import (
 // Many nodes connecting at once must cost one save of the node list, not one per node (perf_nodes_test.go found that
 // 200 reconnecting nodes held the main lock for over half a second), and a booked save must not be lost on shutdown.
 func TestSaveNodesSoonCoalescesAndFlushes(t *testing.T) {
-	asyncStateWrites = true
+	swap(t, asyncStateWrites, true)
 	oldDelay := nodesSaveDelay
 	nodesSaveDelay = time.Hour // only flushState writes it in this test
-	defer func() { asyncStateWrites, nodesSaveDelay = false, oldDelay }()
+	defer func() { nodesSaveDelay = oldDelay }()
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
 	c.mu.Lock()
 	for i := 0; i < 50; i++ {
@@ -53,7 +53,7 @@ func TestSaveNodesSoonCoalescesAndFlushes(t *testing.T) {
 	c.nodes["nd_late"] = &NodeRec{ID: "nd_late"}
 	c.saveNodesSoonLocked()
 	c.mu.Unlock()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(testPatience)
 	for {
 		c.files.flush()
 		b, _ := os.ReadFile(c.nodesPath())
@@ -69,10 +69,10 @@ func TestSaveNodesSoonCoalescesAndFlushes(t *testing.T) {
 }
 
 func TestNodeEventsSaveIsBookedAndFlushed(t *testing.T) {
-	asyncStateWrites = true
+	swap(t, asyncStateWrites, true)
 	oldDelay := nodeEventsSaveDelay
 	nodeEventsSaveDelay = time.Hour
-	defer func() { asyncStateWrites, nodeEventsSaveDelay = false, oldDelay }()
+	defer func() { nodeEventsSaveDelay = oldDelay }()
 	c := &Controller{dataDir: t.TempDir()}
 	for i := 0; i < 100; i++ {
 		c.recordNodeEvent("nd_a", "connected", "Connected", "")

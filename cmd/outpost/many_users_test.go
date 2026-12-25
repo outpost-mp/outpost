@@ -194,13 +194,25 @@ func TestComparisonLimitIsPerPerson(t *testing.T) {
 			t.Errorf("%s: %s", uid, w.Body)
 		}
 	}
-	s.mu.Lock()
-	for _, x := range s.m {
-		if x.cancel != nil {
-			x.cancel()
+	endComparisons(t, c)
+}
+
+// endComparisons stops the comparisons that were really started and waits for them.
+func endComparisons(t *testing.T, c *Controller) {
+	t.Helper()
+	s := c.compares()
+	waitUntil(t, "the comparisons to end", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		left := 0
+		for _, x := range s.m {
+			if x.cancel != nil && !x.Done {
+				x.cancel()
+				left++
+			}
 		}
-	}
-	s.mu.Unlock()
+		return left == 0
+	})
 }
 
 // New tasks are planned on the node with the least to do among those with the same model, never on a weaker one.

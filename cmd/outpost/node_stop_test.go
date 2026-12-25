@@ -29,7 +29,7 @@ func TestStopServersStopsEveryServer(t *testing.T) {
 	for i, c := range all {
 		select {
 		case <-c.exited:
-		case <-time.After(5 * time.Second):
+		case <-time.After(testPatience):
 			t.Errorf("the %s server (pid %d) is still running after stopServers", names[i], c.cmd.Process.Pid)
 		}
 	}

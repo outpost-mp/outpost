@@ -179,7 +179,7 @@ func TestUnloadWaitsForSetup(t *testing.T) {
 	p.finish()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testPatience):
 		t.Fatal("unload did not continue after the setup finished")
 	}
 	waitUntil(t, "the unload message", func() bool { return len(got()) > 0 })
