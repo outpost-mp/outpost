@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,6 +122,23 @@ func TestStaleGitLocksAreRemovedAtStart(t *testing.T) {
 	for _, f := range locks {
 		if _, err := os.Stat(f); err == nil {
 			t.Errorf("%s is still there", f)
+		}
+	}
+}
+
+// On Windows a new process takes the place of the old one too, by one of two ways, and both must say so. Read from the
+// source, because this file only builds there.
+func TestAWindowsRestartIsMarkedAsAReplacement(t *testing.T) {
+	b, err := os.ReadFile("relaunch_windows.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"case \"relaunch\":\n\t\t\t\t_ = os.Setenv(replacedRunningEnv, \"1\")", // the launcher, for the child it starts next
+		"cmd.Env = append(os.Environ(), replacedRunningEnv+\"=1\")",            // a controller without a launcher
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("relaunch_windows.go no longer has %q", want)
 		}
 	}
 }
