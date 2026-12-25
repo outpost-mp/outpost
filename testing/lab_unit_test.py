@@ -15,6 +15,7 @@ import tempfile
 import threading
 import types
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
@@ -24,6 +25,7 @@ sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "task_g
 import bench_history
 import grade_tasks
 import lab_bench
+import lab_datadir
 import lab_install
 import lab_pool
 import lab_soak
@@ -150,6 +152,65 @@ class InstallPutsNodeBack(unittest.TestCase):
 
     def test_failed_move(self):
         self.assertEqual(self.stage(True, False)[0], [["install", "node"]])
+
+
+class CustomDataFolder(unittest.TestCase):
+    def test_versions(self):
+        for v, low in (("1.6.1-dev.557", "1.6.0-dev.557"), ("1.6.0", "1.5.0"), ("1.10.0", "0.10.0"), ("1.10.12-dev.7", "1.10.11-dev.7")):
+            high = lab_datadir.other_version(v, True)
+            self.assertEqual(lab_datadir.other_version(v, False), low)
+            self.assertEqual((len(low), len(high)), (len(v), len(v)))
+            self.assertLess(lab_update._cmp(low, v), 0)
+            self.assertGreater(lab_update._cmp(high, v), 0)
+
+    def test_restamp(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a"), os.path.join(d, "b")
+            with open(a, "wb") as f:
+                f.write(b"x 1.6.1 OUTPOST_BUILD_INFO|1.6.1| y")
+            lab_datadir.restamp(a, b, "1.6.1", "1.6.0")
+            with open(b, "rb") as f:
+                self.assertEqual(f.read(), b"x 1.6.0 OUTPOST_BUILD_INFO|1.6.0| y")
+            self.assertRaises(ValueError, lab_datadir.restamp, a, b, "1.6.2", "1.6.0")
+
+    def test_probe_lines(self):
+        self.assertEqual(lab_datadir.parse_probe("== x ==\nPROBE|yes|C:\\a b\\x.exe\nPROBE|no|C:\\a\n[FAIL] y\n"),
+                         {"C:\\a b\\x.exe": True, "C:\\a": False})
+
+    def stage(self, **broken):
+        """run_stage with every Windows step faked; broken replaces some of them. What was done, and the failures."""
+        done, fails = [], []
+        lab = types.SimpleNamespace(say=lambda *a: None, fail=fails.append, call=lambda *a: (200, {}))
+        root = tempfile.mkdtemp()
+        data = os.path.join(root, "outpost")
+        os.makedirs(os.path.join(data, "node", "agent"))
+        open(os.path.join(data, "node", "agent", "outpost-1.6.2.exe"), "w").close()
+        o = types.SimpleNamespace(root=data, keep=data + ".lab-keep", exe="x", timeout=1, name="pc", old={"id": "n1"}, rel="1.6.2",
+                                  st={}, before={"version": "1.6.2"})
+        def step(name, result=True):
+            return lambda *a: (done.append(name), result)[1]
+        def boom(*a):
+            raise OSError("broken")
+        li, S = lab_install, lab_datadir.Stage
+        with contextlib.ExitStack() as st:
+            for obj, name, new in ((li, "original", lambda lab: o), (li, "nodes", lambda lab: []), (li, "firewall_remote", lambda: ""),
+                                   (li, "defender_excluded", lambda r: False), (li, "uninstall", step("uninstall")), (li, "stop_programs", lambda r: None),
+                                   (li, "move", step("move")), (li, "restore", step("restore")), (li, "reinstall", step("reinstall")),
+                                   (lab_update, "_wait_transfers", lambda *a: True), (S, "programs", step("programs")),
+                                   (S, "run", step("run")), (S, "remove", step("remove"))):
+                new = boom if broken.get(name) == "raise" else step(name, False) if name in broken else new
+                st.enter_context(unittest.mock.patch.object(obj, name, new))
+            lab_datadir.run_stage(lab)
+        shutil.rmtree(root)
+        return done, fails
+
+    def test_node_always_comes_back(self):
+        self.assertEqual(self.stage(), (["programs", "uninstall", "move", "run", "remove", "restore"], []))
+        self.assertEqual(self.stage(run="raise")[0][-2:], ["remove", "restore"])
+        self.assertEqual(self.stage(remove="raise")[0][-1], "restore")
+        self.assertEqual(self.stage(move=False)[0], ["programs", "uninstall", "move", "reinstall"])
+        self.assertEqual(self.stage(uninstall=False)[0], ["programs", "uninstall", "reinstall"])
+        self.assertEqual(self.stage(programs="raise")[0], [])  # nothing was changed yet
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a certificate")

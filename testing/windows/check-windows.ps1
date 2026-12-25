@@ -25,6 +25,7 @@ param(
     [switch]$PlantedFolder,                             # after that install: test the folder lock as that same account, check what it planted is gone, remove the account
     [switch]$PerUserInstall,                            # on a PC WITHOUT Outpost: install it per user (--no-service) as one standard account and check that another is kept out (as SYSTEM only; join code in OUTPOST_LAB_JOIN; lab stage install)
     [string]$InstallerExe = '',                         # with -PerUserInstall: the outpost.exe to install, in a folder every account may read and create files in
+    [string]$ProbePaths = '',                           # only this: files and folders (';' between them) that a standard local account made for it tries to replace or write into; prints PROBE|yes or no|path (lab stage datadir)
     [switch]$RemoveProbeAccount,                        # only remove an account left by -PlantFolder or -ThrowawayAccount
     [string]$RepoPath = '',                             # a checkout of the repository: also runs the Windows job-object go tests
     [switch]$NoPrompts,                                 # no questions: only the checks that need nobody
@@ -332,6 +333,34 @@ public static class OutpostLockProbe {
         finally { CloseHandle(token); }
     }
 
+    // As the account: for a file, can it be moved away (that is how a running program is replaced), for a folder,
+    // can a file be made in it. Whatever could be moved is moved back. Returns "who|admin|yes,no,..." or "error|<text>".
+    public static string Paths(string user, string password, string[] paths) {
+        string err;
+        IntPtr token = SignIn(user, password, out err);
+        if (token == IntPtr.Zero) return err;
+        try {
+            using (WindowsIdentity id = new WindowsIdentity(token))
+            using (WindowsImpersonationContext ctx = id.Impersonate()) {
+                try {
+                    string who = WindowsIdentity.GetCurrent().Name;
+                    bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+                    string[] can = new string[paths.Length];
+                    for (int i = 0; i < paths.Length; i++) can[i] = (Directory.Exists(paths[i]) ? CanCreate(paths[i]) : CanMove(paths[i])) ? "yes" : "no";
+                    return who + "|" + (admin ? "admin" : "standard") + "|" + string.Join(",", can);
+                } finally { ctx.Undo(); }
+            }
+        } catch (Exception e) { return "error|" + e.GetType().Name + ": " + e.Message; }
+        finally { CloseHandle(token); }
+    }
+    static bool CanMove(string file) {
+        string away = file + ".probe";
+        try { File.Move(file, away); } catch { return false; }
+        for (int i = 0; ; i++) {
+            try { File.Move(away, file); return true; } catch { if (i >= 20) throw; System.Threading.Thread.Sleep(250); }
+        }
+    }
+
     // Returns "who|admin|bits" or "error|<text>". bits: 1 created a file in dataDir, 2 created one in agentDir,
     // 4 opened node.json, 8 could NOT read control.json, 16 could NOT create a folder in programData (the control),
     // 32 created a file in nodeDir.
@@ -481,6 +510,27 @@ function Test-ThrowawayAccount([switch]$Reuse) {
     if (Test-Path -LiteralPath (Join-Path $NodeDir 'control.json')) {
         if ($bits -band 8) { Add-Result 'FAIL' 'A standard account can read control.json (the tray needs it)' } else { Add-Result 'PASS' 'A standard account can read control.json (the tray needs it)' }
     } else { Add-Result 'SKIP' 'A standard account can read control.json' 'file not found (is the node running?)' }
+}
+
+# What a standard account can do to a list of files and folders. The caller decides what the answers should be.
+function Test-ProbePaths([string[]]$Paths) {
+    foreach ($p in $Paths) { if (-not (Test-Path -LiteralPath $p)) { Add-Result 'FAIL' 'Path probe did not run' "$p is not there"; return } }
+    if (-not (Initialize-LockProbe)) { return }
+    Remove-ProbeAccounts   # one left behind by a run that was cut off
+    $plain = New-ProbePassword
+    $result = ''
+    try {
+        $name = New-ProbeAccount $plain
+        if (-not $name) { return }
+        $result = [OutpostLockProbe]::Paths($name, $plain, $Paths)
+    } finally {
+        $plain = $null
+        Remove-ProbeAccounts
+    }
+    $parts = $result -split '\|'
+    if ($parts.Count -ne 3 -or $parts[0] -notlike "*\$name" -or $parts[1] -ne 'standard') { Add-Result 'FAIL' 'Path probe did not run' $result; return }
+    $can = $parts[2] -split ','
+    for ($i = 0; $i -lt $Paths.Count; $i++) { Say ('PROBE|' + $can[$i] + '|' + $Paths[$i]) }
 }
 
 # ------------------------------------------------------------------ per-user install (--no-service)
@@ -984,6 +1034,11 @@ if ($RemoveProbeAccount) {
     $n = @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote }).Count
     Say "Probe accounts left: $n"
     if ($n -gt 0) { exit 1 } else { exit 0 }
+}
+if ($ProbePaths) {
+    Section 'What a standard account can change'
+    Test-ProbePaths @($ProbePaths -split ';')
+    if (@($script:Results | Where-Object { $_.Status -eq 'FAIL' }).Count -gt 0) { exit 1 } else { exit 0 }
 }
 if ($PlantFolder) {
     Section 'Planted folder'

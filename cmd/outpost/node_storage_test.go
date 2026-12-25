@@ -83,6 +83,7 @@ func TestStorageLimitRemovesOldModelsFirst(t *testing.T) {
 func TestStorageLimitRefuses(t *testing.T) {
 	n := storageNode(t)
 	writeStoredModel(t, n, "old", 1000, true)
+	n.hello() // a refusal sends one, and the first notes the graphics cards in the data folder: not after measuring
 	used := n.measureStorage().Total
 	n.applySettings(NodeSettings{StorageLimit: used + 100, StorageFull: "refuse"})
 	rp := &Reclaim{Enabled: true, Names: []string{"old"}}
@@ -175,6 +176,7 @@ func TestStorageLimitSettingsAPI(t *testing.T) {
 func TestStorageLimitCountsCopiesInProgress(t *testing.T) {
 	n := storageNode(t)
 	writeStoredModel(t, n, "old", 1000, true)
+	n.hello() // a refusal sends one, and the first notes the graphics cards in the data folder: not after measuring
 	used := n.measureStorage().Total
 	n.applySettings(NodeSettings{StorageLimit: used + 2000, StorageFull: "refuse"})
 	release, err := n.reserveRoom(1500, 1500, "a", nil)
