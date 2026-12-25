@@ -39,6 +39,7 @@ func (c *Controller) noteGPUsLocked(id string, was, is *Hello) {
 		c.recordNodeEvent(id, "note", "Graphics card not found: "+gpuNames(is.MissingGPUs)+". The node keeps looking", "")
 	case missed && len(is.GPUs) > 0:
 		c.recordNodeEvent(id, "note", "Graphics card found again: "+gpuNames(is.GPUs), "")
+		c.forgetNoRunLocked(id)
 	}
 }
 

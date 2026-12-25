@@ -90,6 +90,7 @@ func (c *Controller) mayLack(id, v string) bool {
 
 // loadForNode replaces load options that an older node would hand to llama-server as they are, which then does not start.
 func (c *Controller) loadForNode(id string, ml ModelLoad) ModelLoad {
+	ml.Loan = nil // the controller's own note, also for callers that do not come through loadPipeline
 	if ml.CPUMoe == moeOff && c.mayLack(id, sinceMoeOff) {
 		ml.CPUMoe = ""
 	}

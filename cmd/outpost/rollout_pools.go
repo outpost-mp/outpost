@@ -29,6 +29,17 @@ func (c *Controller) poolMainsLocked() map[string]string {
 	return mains
 }
 
+// poolsThatWorkAgainLocked takes the pools that answer by now off the failing ones: from here on the new version is judged
+// by them, too.
+func (c *Controller) poolsThatWorkAgainLocked(run *rolloutRun) {
+	for id := range run.failing {
+		if c.servesNowLocked(id) != "" {
+			delete(run.failing, id)
+			run.pools[id] = true
+		}
+	}
+}
+
 // poolSettledLocked says whether the pool that this node is the main node of answers, and nothing is about to stop it: no
 // member is away or about to restart, and the model does not have to be loaded again. A node without a pool is settled.
 func (c *Controller) poolSettledLocked(main string) bool {

@@ -178,10 +178,14 @@ func TestModelIsNotMovedWhileTheNodeIsInUse(t *testing.T) {
 // A card that does not take the model must not leave the node without one.
 func TestModelStaysOnTheProcessorWhenTheCardFails(t *testing.T) {
 	c, g := slowNode(t)
+	c.nodes["a"].LoadPrefs.Loan = &TaskLoan{Task: "t1", Model: "m", At: time.Now(), Sent: true} // a task works with it
 	g.mu.Lock()
 	g.answer["model.load"] = func(b json.RawMessage) {
 		var ml ModelLoad
 		json.Unmarshal(b, &ml)
+		if ml.Loan != nil {
+			t.Error("the node was told of the task")
+		}
 		c.mu.Lock()
 		c.liveLocked("a").hb = &Heartbeat{LoadedModel: "m", InferenceRdy: ml.GPULayers == "0"}
 		c.mu.Unlock()

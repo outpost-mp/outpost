@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +38,8 @@ func TestWhichBusyNodeAPictureWaitsFor(t *testing.T) {
 		{"a slow one has the model", with(func(n *GenNode) { n.Fit = fitRAM }), empty, true},
 		{"a game runs there", with(func(n *GenNode) { n.brief = false }), empty, false},
 		{"paused", with(func(n *GenNode) { n.CanRun = false }), empty, false},
+		{"it restarts", with(func(n *GenNode) { n.CanRun, n.Busy, n.brief, n.restarts = false, false, false, true }), empty, true},
+		{"it restarts, and the free node is as good", with(func(n *GenNode) { n.CanRun, n.Busy, n.brief, n.restarts = false, false, false, true }), card, false},
 		{"the busy one has no model either", with(func(n *GenNode) { n.HasModel = false }), empty, false},
 	} {
 		g, nodes, now := &genStore{}, []GenNode{tc.busy, tc.free}, time.Now()
@@ -208,5 +212,81 @@ func TestNodeReportsACrashOfThePictureServer(t *testing.T) {
 	res, _ := runGenJob(t, n, fluxSpec())
 	if res.Status != "failed" || res.Error == nil || res.Error.Code != sdCrashCode || !strings.Contains(res.Error.Message, "loading vae") {
 		t.Fatalf("%+v %v", res, res.Error)
+	}
+}
+
+// Which offline nodes count as restarting.
+func TestWhichNodeIsOnlyRestarting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(c *Controller, lv *nodeLive)
+		want bool
+	}{
+		"just gone":        {func(*Controller, *nodeLive) {}, true},
+		"gone for a while": {func(_ *Controller, lv *nodeLive) { lv.lastSeen = time.Now().Add(-genRestartFor) }, false},
+		"paused":           {func(_ *Controller, lv *nodeLive) { lv.hb = &Heartbeat{Paused: true} }, false},
+		"during a game":    {func(_ *Controller, lv *nodeLive) { lv.hb = &Heartbeat{GPUGame: true} }, false},
+		"too small":        {func(c *Controller, _ *nodeLive) { c.nodes["n"].Hello.GPUs, c.nodes["n"].Hello.RAMBytes = nil, 1<<30 }, false},
+		"too old":          {func(c *Controller, _ *nodeLive) { c.nodes["n"].Hello.Features = nil }, false},
+	} {
+		c := genController(t)
+		c.mu.Lock()
+		lv := c.liveLocked("n")
+		lv.conn, lv.lastSeen = nil, time.Now()
+		tc.set(c, lv)
+		c.gens.mu.Lock()
+		nodes := c.genNodesFramesLocked(imageModel("flux1-schnell-q8"), 1024, 1024, 0)
+		c.gens.mu.Unlock()
+		c.mu.Unlock()
+		for _, n := range nodes {
+			if n.ID == "n" && n.restarts != tc.want {
+				t.Errorf("%s: %v, want %v", name, n.restarts, tc.want)
+			}
+		}
+	}
+}
+
+// A node that restarts for an update while a picture is being prepared on it does not cost the picture, and no other
+// node downloads the model for it meanwhile.
+func TestPictureOutlivesARestartWhileItIsPrepared(t *testing.T) {
+	c, installs := twoGenNodes(t, time.Minute)
+	var mu sync.Mutex
+	tries := 0
+	c.gens.prepStub = func(_ context.Context, id string, _ *ImageModelDef) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if id != "n" {
+			t.Errorf("prepared on %s", id)
+		}
+		if tries++; tries > 1 {
+			return nil
+		}
+		c.mu.Lock()
+		lv := c.liveLocked("n")
+		conn := lv.conn
+		lv.conn, lv.lastSeen = nil, time.Now()
+		c.mu.Unlock()
+		time.AfterFunc(300*time.Millisecond, func() { c.mu.Lock(); c.liveLocked("n").conn = conn; c.mu.Unlock(); c.genKick() })
+		return fmt.Errorf("downloading: %w", errNodeAway)
+	}
+	c.gens.argsStub = func(*ImageModelDef) []GenArg { return nil }
+	if it := waitGen(t, c, askPicture(t, c, 1), "done").Items[0]; it.Node != "n" || installs() != 0 {
+		t.Errorf("made on %s", it.Node)
+	}
+}
+
+// What made the picture program crash while the graphics card was missing says nothing about it with the card.
+func TestCardThatIsBackEndsTheMarksOfItsNode(t *testing.T) {
+	c := genController(t)
+	c.gens.noRun = map[string]sdNoRun{sdCrashKey("n", "m"): {}, "n|linux-x64-vulkan": {}, "n2|linux-x64-vulkan": {}}
+	card := []GPUInfo{testCard}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.noteGPUsLocked("n", &Hello{GPUs: card}, &Hello{GPUs: card})
+	if len(c.gens.noRun) != 3 {
+		t.Error("a card that was there all along ends the marks")
+	}
+	c.noteGPUsLocked("n", &Hello{MissingGPUs: card}, &Hello{GPUs: card})
+	if _, ok := c.gens.noRun["n2|linux-x64-vulkan"]; !ok || len(c.gens.noRun) != 1 {
+		t.Errorf("left: %v", c.gens.noRun)
 	}
 }

@@ -307,3 +307,43 @@ func TestFirstStepNamesItsNodes(t *testing.T) {
 	}
 	waves(t, c, isBack)
 }
+
+// A pool that had failed to load before the update began is tried again right as it begins, which looks like a pool that
+// is being loaded. It goes on failing, and that is not held against the new version.
+func TestPoolThatFailedBeforeIsNoVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		fails   int
+		answers bool // it works by now, although a try is still counted as failed
+		want    string
+	}{{0, false, "failed"}, {2, false, "done"}, {1, true, "failed"}} {
+		c := waveRig(t, "big", "")
+		poolRig(t, c, "n01")
+		c.liveLocked("n00").poolFails = tc.fails
+		if !tc.answers {
+			c.peekLiveLocked("n00").hb.InferenceRdy = false
+			c.pipelines = map[string]*pipeline{"n00": {cancel: func() {}, auto: true}}
+		}
+		if _, err := c.startRollout(nodeIDs(c)); err != nil {
+			t.Fatal(err)
+		}
+		_, r := waves(t, c, func(string) bool { poolBack(c); return true })
+		if held := c.settings.GitHubHoldVersion != ""; r.State != tc.want || held != (tc.want == "failed") {
+			t.Errorf("%+v: held %v, %+v", tc, held, r)
+		}
+	}
+}
+
+// A pool that is loaded again while the first nodes are updated is judged like any other from then on.
+func TestPoolThatWorksAgainIsJudged(t *testing.T) {
+	c := waveRig(t, "big", "")
+	poolRig(t, c, "n01")
+	c.peekLiveLocked("n00").hb.InferenceRdy = false
+	run := &rolloutRun{failing: map[string]bool{"n00": true}, pools: map[string]bool{}}
+	if c.poolsThatWorkAgainLocked(run); !run.failing["n00"] || run.pools["n00"] {
+		t.Error("a pool that does not answer is taken for one that works")
+	}
+	c.peekLiveLocked("n00").hb.InferenceRdy = true
+	if c.poolsThatWorkAgainLocked(run); run.failing["n00"] || !run.pools["n00"] {
+		t.Error("a pool that answers again is still left out")
+	}
+}

@@ -401,7 +401,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	nc := c.peekLiveLocked(id).conn
 	c.mu.Unlock()
 	if nc == nil {
-		return fmt.Errorf("%s is offline", c.nodeLabel(id))
+		return fmt.Errorf("%s: %w", c.nodeLabel(id), errNodeAway)
 	}
 	if !hasFeature(hello.Features, "node.gen") {
 		return fmt.Errorf("%s runs an older Outpost that cannot make images; update it first", c.nodeLabel(id))
@@ -417,6 +417,10 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return err
 		}
 		if hello.SDRuntime == nil || hello.SDRuntime.Build != rt.Build || hello.SDRuntime.Variant != variant {
+			if nc, err = c.nodeConnSoon(ctx, id); err != nil { // fetching the build may have outlasted a connection, or a run of the node
+				return err
+			}
+			c.setNodeOp(id, OpStatus{Op: "runtime.sd", Target: variant, State: "preparing"})
 			if err := nc.send("runtime.install", RuntimeInstall{Runtime: "sd", Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 				return err
 			}
@@ -500,6 +504,7 @@ type GenNode struct {
 	VRAM     int64  `json:"vram"`
 	noRun    bool   // stable-diffusion.cpp is known not to start there, or crashes with this model (gen_norun.go)
 	brief    bool   // busy with something that ends soon: not a game, and not memory lent to a pool (gen_wait.go)
+	restarts bool   // it has just gone offline and could make the picture otherwise: a restart or an update, most likely
 }
 
 // genNodesFramesLocked evaluates every node for a model at a size, for a clip of
@@ -569,6 +574,8 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 				}
 			}
 		}
+		gn.restarts = !gn.Online && time.Since(c.peekLiveLocked(id).lastSeen) < genRestartFor && gn.Fit != fitNo && !gn.noRun && !gn.Paused && (hb == nil || !hb.GPUGame) &&
+			lenders[id] == "" && hasFeature(hello.Features, "node.gen") && (frames == 0 || hasFeature(hello.Features, "node.video"))
 		out = append(out, gn)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
@@ -777,7 +784,9 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		prep = c.gens.prepStub
 	}
 	if err := prep(ctx, gn.ID, def); err != nil {
-		c.failGenItem(rec, it, gn.ID, err, isSDNotHere(err) && c.drawsElsewhere(rec, def, gn.ID))
+		var lost *sendLost
+		// A node that went away meanwhile (an update restarts it) counts as a try, as when it goes while it draws.
+		c.failGenItem(rec, it, gn.ID, err, errors.Is(err, errNodeAway) || errors.As(err, &lost) || isSDNotHere(err) && c.drawsElsewhere(rec, def, gn.ID))
 		return
 	}
 	var args []GenArg
