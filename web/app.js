@@ -1072,7 +1072,7 @@ async function startProjectFromTask(id) {
 async function deleteTask(id) {
   if (!await askConfirm('Delete this task, its conversation and its files?')) return;
   try {
-    await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':');
+    await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id);
     tasksSeq++; tasks = tasks.filter((t) => t.id !== id); renderSideTasks();
     if (page === 'task' && pageArg === id) location.hash = '#/chat';
     else if (paneTask === id && page === 'project') location.hash = '#/projects/' + pageArg;

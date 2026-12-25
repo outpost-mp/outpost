@@ -129,6 +129,7 @@ function fbModeTask(on) {
   $('files-title').textContent = on ? 'Files' : 'Artifacts';
 }
 async function openProjArts(pid, path, isDir) {
+  if (!await fbLeave()) return; // a task's file is being edited in the same box
   fbCtx = { kind: 'proj', id: pid };
   fbModeTask(false);
   fbEditing(false);

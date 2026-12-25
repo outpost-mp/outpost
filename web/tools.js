@@ -161,7 +161,9 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
     try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
   }
-  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), busy: () => docs.some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh };
+  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), busy: () => docs.some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh,
+    // mark: what a message takes along; drop removes just that once it was accepted. swap puts other images in the box and gives back those it held.
+    mark: () => items.concat(docs.filter((d) => !d.busy)), drop: (m) => { items = items.filter((x) => !m.includes(x)); docs = docs.filter((x) => !m.includes(x)); refresh(); }, swap: (l) => { const was = items; items = l || []; refresh(); return was; } };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : v.startsWith('cloud:') ? 'chat:cloud' : 'node:' + v; }, $('chat-img-warn'), true);

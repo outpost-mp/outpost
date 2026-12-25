@@ -37,7 +37,7 @@ async function pollTask() {
 function taskGone(t) {
   const typed = $('tm-text').value.trim();
   toast('This task was deleted.' + (typed ? ' What you were typing is in the message box.' : ''), 5000);
-  taskDetail = null; planEdit = null; editing = null; $('tm-text').value = ''; tmDraft.done();
+  taskDetail = null; planEdit = null; editing = null; $('tm-text').value = ''; tmDraft.done(); fbTaskGone(t.id);
   if (typed) setTimeout(() => chatBoxAdd(typed), 300); // the page it goes to is drawn by then
   location.hash = page === 'project' ? '#/projects/' + pageArg : page === 'chat' && pageArg ? '#/chat/' + pageArg : t.project_id ? '#/projects/' + t.project_id : '#/chat';
 }
@@ -118,10 +118,21 @@ document.addEventListener('toggle', (e) => {
   if (d.classList && d.classList.contains('live')) d.open ? liveExpanded.add(d.dataset.sub) : liveExpanded.delete(d.dataset.sub);
 }, true);
 
+// Images belong to the task they were added to: those of another task wait here, as its text does in the draft.
+let tmImgTask = null;
+const tmImgKept = new Map(); // task id -> images
+function tmImgFor(id) {
+  if (id === tmImgTask) return;
+  const was = tmImg.swap(tmImgKept.get(id));
+  tmImgKept.delete(id);
+  if (tmImgTask && was.length) tmImgKept.set(tmImgTask, was);
+  tmImgTask = id;
+}
 function threadReset() {
   editing = null;
   const th = $('thread'); th.innerHTML = ''; th._items = {};
   $('tm-text').value = '';
+  tmImgFor(curTask());
   ['tv-title', 'tv-status', 'tv-spend'].forEach((id) => { $(id).innerHTML = ''; $(id)._h = null; });
 }
 
@@ -149,7 +160,17 @@ function renderThreadItems(items) {
     prev = el;
   }
   if (grew && (nearBottom || !th._scrolled)) { th.scrollTop = th.scrollHeight; th._scrolled = true; }
-  restoreAnswerDrafts();
+  restoreAnswerDrafts(); restoreCap();
+}
+
+// A cap typed on the plan or the pause card stays when the card is drawn again or its box is hidden. The key names what
+// it was typed over, so it ends with that plan or pause.
+let capTyped = { key: '', v: '' };
+const capKey = (t, box) => [box, t.id, t.round || 1, t.cap_usd].join(':');
+const capKept = (t, box) => (t && capTyped.key === capKey(t, box) ? capTyped.v : null);
+const capPlan = (t) => (t && planKeepsPaid(t) && parseFloat(capKept(t, 'ta-cap'))) || 0; // what approving sends; 0 leaves the task's cap
+function restoreCap() {
+  ['ta-cap', 'ta-newcap'].forEach((id) => { const el = $(id), v = capKept(taskDetail, id); if (el && v !== null && el.value !== v) el.value = v; });
 }
 
 // Answer boxes ("Something else…" and an agent's question) keep what was typed, per task and question.
@@ -167,6 +188,7 @@ function restoreAnswerDrafts() {
   });
 }
 $('thread').addEventListener('input', (e) => {
+  if (['ta-cap', 'ta-newcap'].includes(e.target.id) && taskDetail) { capTyped = { key: capKey(taskDetail, e.target.id), v: e.target.value }; return; }
   if (!e.target.matches('.opt-other, input[id^="aq-"]')) return;
   const k = answerKey(e.target); if (k) Drafts.set(k, e.target.value);
 });
@@ -189,6 +211,7 @@ function renderTask(t) {
   renderThreadItems(threadItems(t));
   tickElapsed();
   renderComposer(t);
+  if (tmImg.payload().length) tmImg.refresh(); // whether this task's planner can read them
   $('tv-more').dataset.task = t.id;
   if (!$('modal-activity').classList.contains('hidden')) renderActivity(t);
   if (!$('modal-files').classList.contains('hidden')) renderFiles(t);
@@ -403,7 +426,7 @@ function pickModelsBlock(t) {
   if (pickModels.task !== t.id) Object.assign(pickModels, { task: t.id, at: 0, data: null, on: false, keep: false, cap: '' });
   if (Date.now() - pickModels.at > 20000) {
     pickModels.at = Date.now();
-    api(`/api/tasks/${t.id}/model-plan`).then((r) => { pickModels.data = r; if (taskDetail && taskDetail.id === t.id) renderTask(taskDetail); }).catch(() => {});
+    api(`/api/tasks/${t.id}/model-plan`).then((r) => { if (pickModels.task !== t.id) return; pickModels.data = r; if (taskDetail && taskDetail.id === t.id) renderTask(taskDetail); }).catch(() => {});
   }
   const d = pickModels.data;
   const swaps = (d && d.swaps) || [], kept = (d && d.kept) || [];
@@ -467,7 +490,7 @@ function planCard(t, m, live) {
     actions = `${adj ? pickModelsBlock(t) : ''}${adj && planPaid(t) ? `<div class="card-actions">${planAfterSelect(t)}</div>` : ''}${warn.length || est ? `<p class="card-note">${esc([est, ...warn].filter(Boolean).join(' '))}</p>` : ''}
       <div class="card-actions">${adj && cloud ? `<label class="chip-input">cap $<input id="ta-cap" type="number" min="0.10" step="0.10" value="${t.cap_usd}" aria-label="Spending cap in US dollars"></label>` : ''}
       ${asmN ? `<button class="primary" data-act="task-replan-asm">${esc(asmN === 1 ? 'Re-plan with ' + Object.values(asmCh)[0] : `Re-plan with ${asmN} changes`)}</button><button data-act="task-approve">Approve as it was</button>` : '<button class="primary" data-act="task-approve">Approve and start</button>'}
-      <span class="hint">${!adj && cloud ? `Up to ${usd(t.cap_usd)} · ` : ''}<button type="button" class="link-btn" data-act="task-adjust" aria-expanded="${adj}">${adj ? 'Hide adjustments' : 'Adjust models, difficulty' + (cloud ? ', cap' : '') + '…'}</button> · or reply below to change the plan</span></div>`;
+      <span class="hint">${!adj && cloud ? `Up to ${usd(capPlan(t) || t.cap_usd)} · ` : ''}<button type="button" class="link-btn" data-act="task-adjust" aria-expanded="${adj}">${adj ? 'Hide adjustments' : 'Adjust models, difficulty' + (cloud ? ', cap' : '') + '…'}</button> · or reply below to change the plan</span></div>`;
   }
   const editable = canEditPlan(t, m);
   if (editable && !live) {
@@ -748,11 +771,19 @@ async function sendTaskMessage() {
   const id = curTask();
   if (!text || !id || tmSending) return;
   tmSending = true; $('tm-send').disabled = true;
+  const typed = box.value, imgs = tmImg.mark(); // what is typed or added while this one is on its way stays
   try {
     await postOnce(`/api/tasks/${id}/messages`, { text, images: tmImg.payload() }, sendId(box, tmImg.payload().length));
     sendIdDone(box);
-    if (curTask() === id) { box.value = ''; tmDraft.done(); tmImg.clear(); autoGrow(box); $('thread')._scrolled = false; }
-    else Drafts.clear('task:' + id); // another task is open now: its box and draft are its own
+    if (curTask() === id) {
+      if (box.value.startsWith(typed)) box.value = box.value.slice(typed.length).trimStart();
+      tmDraft.done(); Drafts.set('task:' + id, box.value);
+      tmImg.drop(imgs); autoGrow(box); $('thread')._scrolled = false;
+    } else { // another task is open now: its box and draft are its own
+      const d = Drafts.get('task:' + id);
+      Drafts.set('task:' + id, d.startsWith(typed) ? d.slice(typed.length).trimStart() : typed.startsWith(d) ? '' : d);
+      tmImgKept.set(id, (tmImgKept.get(id) || []).filter((x) => !imgs.includes(x)));
+    }
   } catch (e) { toast(e.message, 4000); }
   tmSending = false; $('tm-send').disabled = false;
   pollTask(); refresh();
@@ -784,16 +815,19 @@ function collectAnswers() {
   document.querySelectorAll('.q:not([disabled])').forEach((f) => {
     const id = f.dataset.q, picked = [...f.querySelectorAll('input:checked')].map((i) => i.value);
     const other = (f.querySelector('.opt-other') || {}).value;
-    if (other && other.trim()) picked.push(other.trim());
+    if (other && other.trim()) {
+      if (f.querySelector('input[type=radio]')) picked.length = 0; // one answer only: the typed one is it
+      picked.push(other.trim());
+    }
     if (picked.length) answers[id] = picked;
   });
   return answers;
 }
 
 function renderActivity(t) {
-  const ev = $('tv-events');
+  const ev = $('tv-events'), end = ev.scrollHeight - ev.scrollTop - ev.clientHeight < 24;
   setHTML(ev, (t.events || []).map((e) => `<div class="${e.level}"><span class="time">${clock(e.time)}</span><span class="msg">${esc(e.text)}</span></div>`).join(''));
-  ev.scrollTop = ev.scrollHeight;
+  if (end) ev.scrollTop = ev.scrollHeight; // scrolled up to read: it stays there
 }
 // The file browser: the task's files as folders, then its build outputs under their own
 // heading (they live apart from the source on the controller, so they get no tick box).
@@ -802,6 +836,7 @@ function renderFiles(t) {
   const arts = (t.artifacts || []).slice().sort((x, y) => x.path.localeCompare(y.path));
   setHTML('files-hint', `${files.length} file${files.length === 1 ? '' : 's'} in the project so far${arts.length ? ` and ${arts.length} build output${arts.length === 1 ? '' : 's'}` : ''}. Click one to read it.`);
   const idle = ['done', 'failed', 'cancelled', 'interrupted'].includes(t.status);
+  if (fbCtx.kind !== 'task' || fbTask !== t.id) { fbTask = t.id; fbClear(); } // the pane still held a file of another task or project
   fbCtx = { kind: 'task' }; fbModeTask(true);
   setHTML('tv-files', fbTree(files, { src: 'file' }) + (arts.length ? `<div class="fb-dir fb-sec">Build outputs</div>${fbTree(arts, { src: 'art', depth0: 1, del: idle })}` : ''));
   $('files-dl').href = `/api/tasks/${t.id}/download`;
@@ -821,8 +856,11 @@ function filesPendingOpen(t) {
 
 let taskRounds = [];
 async function loadRounds() {
-  if (!curTask()) return;
-  try { taskRounds = (await api(`/api/tasks/${curTask()}/rounds`)).rounds || []; } catch (e) { taskRounds = []; }
+  const id = curTask();
+  if (!id) return;
+  let r = [];
+  try { r = (await api(`/api/tasks/${id}/rounds`)).rounds || []; } catch (e) { /* none to show */ }
+  if (curTask() === id) taskRounds = r;
 }
 
 // A small keyword highlighter; it only colours, never changes the text. It works on escaped text, so an entity
@@ -888,10 +926,13 @@ function unified(a, b) {
 let changesRound = 0;
 async function showChanges(round) {
   changesRound = round;
+  const id = curTask(), first = !taskRounds.some((x) => x.round < round), here = () => curTask() === id && changesRound === round;
   let r;
-  try { r = await api(`/api/tasks/${curTask()}/changes?round=${round}`); } catch (e) { toast(e.message); return; }
-  // A first run only creates files, so there is nothing earlier to compare with: say so briefly instead of opening an empty dialog.
-  if (!r.files.length || r.files.every((f) => f.status === 'added')) { toast('No changes to show yet: this run created the files.', 4000); return; }
+  try { r = await api(`/api/tasks/${id}/changes?round=${round}`); } catch (e) { if (here()) toast(e.message); return; }
+  if (!here()) return; // another task, or another request's changes, was opened meanwhile
+  // A first run only creates files, so there is nothing earlier to compare with: say so briefly instead of opening an empty
+  // dialog. A later request that only added files does open it: Undo and Rewind are there.
+  if (!r.files.length || (first && r.files.every((f) => f.status === 'added'))) { toast('No changes to show yet: this run created the files.', 4000); return; }
   setHTML('ch-body', '<span class="muted">Loading…</span>'); ['ch-undo', 'ch-rewind', 'ch-rewind-files'].forEach((i) => $(i).classList.add('hidden'));
   $('ch-title').textContent = `Changes in request ${round}`; openModal('modal-changes');
   try {
@@ -923,7 +964,7 @@ async function taskAction(act, el) {
       case 'task-replan-with': pickOpen(el, { mode: 'replan', task: id, seen: cardShown('plan'), pick: { planner: 'auto', model: '', after: '' } }); return;
       case 'task-approve': {
         const pm = planAdjust === id && pickModels.task === id && pickModels.on;
-        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
+        await post(`/api/tasks/${id}/approve`, { seen: cardShown('plan'), after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: taskDetail && taskDetail.id === id ? capPlan(taskDetail) : 0, auto_models: pm, keep_models: pm && pickModels.keep, model_cap_gb: pm ? parseFloat(pickModels.cap) || 0 : 0 });
         break;
       }
       case 'task-pick': await post(`/api/tasks/${id}/pick`, { page: el.dataset.page }); toast('Building from that variant'); break;
@@ -967,7 +1008,7 @@ async function taskAction(act, el) {
         readPlanEditor();
         if (act === 'task-pe-run' && taskDetail.status !== 'awaiting_approval' && !await askConfirm('Put the files back as they were before the last run and run this plan from the start?')) return;
         if (!planEdit) return; // saved already, by a second press
-        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: parseFloat(($('ta-cap') || {}).value) || 0 });
+        await post(`/api/tasks/${id}/plan/edit`, { plan: planEdit.plan, run: act === 'task-pe-run', seen: planEdit.id, after_plan: taskDetail && taskDetail.id === id ? planAfterNow(taskDetail) : '', cap_usd: taskDetail && taskDetail.id === id ? capPlan(taskDetail) : 0 });
         planEdit = null;
         toast(act === 'task-pe-run' ? 'Running the edited plan' : 'Plan saved');
         break;
@@ -1010,8 +1051,8 @@ async function taskAction(act, el) {
       case 'task-raise': await post(`/api/tasks/${id}/resume`, { cap_usd: parseFloat($('ta-newcap').value) || 0 }); toast('Continuing'); break;
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Resumed'); break;
-      case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); location.hash = '#/chat'; refresh(); return;
-      case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); } return;
+      case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id); location.hash = '#/chat'; refresh(); return;
+      case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); $('tv-events').scrollTop = $('tv-events').scrollHeight; } return;
       case 'show-changes': showChanges(parseInt(el.dataset.round, 10)); return;
       case 'rewind-round': case 'rewind-files': {
         const only = act === 'rewind-files';
@@ -1042,29 +1083,57 @@ $('files-zip').onclick = () => {
 async function viewFile(path, art) {
   if (taskDetail) renderFiles(taskDetail);
   openModal('modal-files');
-  fbEditing(false);
+  if (!art && fbDirty() && fbEdit.path === path) return; // still being edited: its text is in the box
+  const id = curTask();
+  if (!await fbLeave() || curTask() !== id) return;
+  fbTask = id; fbEditing(false);
   const base = `/api/tasks/${curTask()}/${art ? 'artifact' : 'file'}?path=${encodeURIComponent(path)}`;
   const idle = taskDetail && ['done', 'failed', 'cancelled'].includes(taskDetail.status);
   await fbShow(path, { base, dl: art ? base : base + '&download=1', title: (art ? 'Build output · ' : '') + path, edit: !art && idle, del: art && idle ? 'art' : '' });
 }
 // Hand edits (tasks_handedit.go): the viewer turns into a text box.
+let fbTask = null; // the task whose file the pane shows
+let fbEdit = null; // the edit going on: {task, path, box: the text as the box held it when opened or last saved, crlf}
+const fbDirty = () => !!fbEdit && $('fb-editor').value !== fbEdit.box;
+// Before the box is used for something else. False: the person goes on editing.
+async function fbLeave() { return !fbDirty() || askConfirm(`Discard your edits to ${fbEdit.path}?`, { ok: 'Discard', danger: true }); }
+function fbClear() {
+  fbEditing(false); fbPath = null; fbText = '';
+  fbMedia(''); $('fb-title').textContent = ''; fbPlain('Pick a file.');
+  ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden'));
+}
+// A deleted task: nothing is left to save its open edit to, so leaving asks nothing.
+function fbTaskGone(id) {
+  if (fbTask === id) fbClear();
+  if (tmImgTask === id) tmImg.clear(); else tmImgKept.delete(id);
+}
 function fbEditing(on) {
   $('fb-body').classList.toggle('hidden', on || !$('fb-media').classList.contains('hidden')); $('fb-editor').classList.toggle('hidden', !on);
   $('fb-save').classList.toggle('hidden', !on); $('fb-cancel').classList.toggle('hidden', !on);
   $('fb-edit').classList.toggle('hidden', on); $('fb-dl').classList.toggle('hidden', on);
-  if (on) { $('fb-editor').value = fbText; $('fb-editor').focus(); }
+  fbEdit = null;
+  if (!on) return;
+  const ed = $('fb-editor'), crlf = (fbText.match(/\r\n/g) || []).length;
+  ed.value = fbText; ed.focus();
+  fbEdit = { task: fbTask, path: fbPath, box: ed.value, crlf: crlf * 2 > (fbText.match(/\n/g) || []).length }; // the box gives every line end as \n
 }
 $('fb-edit').onclick = () => fbEditing(true);
 $('fb-preview').onclick = () => { closeModal('modal-files'); pvFile(fbPath, fbText); };
 $('fb-cancel').onclick = () => { fbEditing(false); $('fb-edit').classList.remove('hidden'); };
+async function fbSaveEdit() {
+  const e = fbEdit, box = $('fb-editor').value, content = e.crlf ? box.replace(/\n/g, '\r\n') : box;
+  await post(`/api/tasks/${e.task}/file`, { path: e.path, content });
+  e.box = box; // what was typed since is not saved yet
+  if (fbTask === e.task && fbPath === e.path) fbText = content;
+}
 $('fb-save').onclick = async () => {
-  const content = $('fb-editor').value, id = curTask(), path = fbPath;
-  if (content === fbText) { $('fb-cancel').click(); return; }
+  if (!fbDirty()) { $('fb-cancel').click(); return; }
+  const { task: id, path } = fbEdit;
   try {
-    await post(`/api/tasks/${id}/file`, { path, content });
+    await fbSaveEdit();
     toast('Saved as your edit; Changes and Undo work on it');
     await loadRounds();
-    if (curTask() === id && fbPath === path && !$('modal-files').classList.contains('hidden')) viewFile(path); // not if the person went on meanwhile
+    if (curTask() === id && fbTask === id && fbPath === path && !fbDirty()) { if ($('modal-files').classList.contains('hidden')) fbClear(); else viewFile(path); } // not if the person went on meanwhile
     pollTask();
   } catch (e) { toast(e.message); }
 };
@@ -1076,27 +1145,30 @@ $('fb-editor').addEventListener('keydown', (e) => {
 // Read-only share links (taskshare.go): make, copy and revoke the links of one task.
 let shareTask = null;
 async function renderShareList() {
-  const box = $('share-list');
+  const box = $('share-list'), id = shareTask;
   try {
-    const list = await api(`/api/tasks/${shareTask}/shares`);
+    const list = await api(`/api/tasks/${id}/shares`);
+    if (shareTask !== id) return; // the dialog is another task's now
     box.innerHTML = list.length ? list.map((s) => `<div class="row"><span>Made ${esc(ago(s.created))} · ${s.expires ? (s.expired ? 'expired' : 'expires ' + esc(new Date(s.expires).toLocaleDateString())) : 'never expires'} · ${s.views} view${s.views === 1 ? '' : 's'}${s.last_used ? ', last ' + esc(ago(s.last_used)) : ''}</span> <button class="small danger" data-share-revoke="${esc(s.id)}">Revoke</button></div>`).join('') : 'None yet.';
-  } catch (e) { box.textContent = 'Could not load the links: ' + e.message; }
+  } catch (e) { if (shareTask === id) box.textContent = 'Could not load the links: ' + e.message; }
 }
 function openShareDialog(id) {
   shareTask = id;
   $('share-new').classList.add('hidden'); $('share-url').value = ''; $('share-err').classList.add('hidden');
-  renderShareList();
+  $('share-list').textContent = 'Loading…'; renderShareList();
   openModal('modal-share');
 }
 $('share-make').addEventListener('click', async () => {
   $('share-err').classList.add('hidden');
+  const id = shareTask;
   try {
-    const r = await post(`/api/tasks/${shareTask}/shares`, { expires_days: Number($('share-days').value) });
+    const r = await post(`/api/tasks/${id}/shares`, { expires_days: Number($('share-days').value) });
+    if (shareTask !== id) return;
     $('share-url').value = location.origin + r.path;
     $('share-new').classList.remove('hidden');
     $('share-url').select();
     renderShareList();
-  } catch (e) { $('share-err').textContent = e.message; $('share-err').classList.remove('hidden'); }
+  } catch (e) { if (shareTask !== id) return; $('share-err').textContent = e.message; $('share-err').classList.remove('hidden'); }
 });
 $('share-copy').addEventListener('click', async () => { try { await copyText($('share-url').value); toast('Link copied'); } catch (e) { toast('Copy failed: ' + e.message); } });
 $('share-list').addEventListener('click', async (e) => {

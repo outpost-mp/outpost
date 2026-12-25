@@ -41,6 +41,14 @@ async def main():
         t = (await pg.evaluate(GET, "/api/templates"))[0]
         assert t["schedule"] == {"every": "hours", "at": "02:15", "hours": 6}, t["schedule"]
 
+        # opened again it shows the saved time, and saving another change keeps it
+        await pg.click(sched)
+        assert await pg.input_value("#sched-at") == "02:15", await pg.input_value("#sched-at")
+        await pg.fill("#sched-at", "04:45"); await save_and_check("Every 6 hours from 04:45")
+        await pg.evaluate("$('sched-at').value = '02:00'"); await pg.click(sched)
+        assert await pg.input_value("#sched-at") == "04:45", await pg.input_value("#sched-at")
+        await pg.select_option("#sched-hours", "12"); await save_and_check("Every 12 hours from 04:45")
+
         # weekdays at 07:00 (Mon to Fri are ticked by default)
         await pg.click(sched)
         await pg.select_option("#sched-every", "days"); await pg.fill("#sched-at", "07:00")

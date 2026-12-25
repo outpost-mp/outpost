@@ -113,7 +113,7 @@ function chatDocFiles() {
 async function taskPost(url, body, id = onceId()) {
   $('nt-err').classList.add('hidden');
   let r;
-  const files = ntFiles.concat(chatDocFiles());
+  const files = ntFiles.concat(chatDocFiles()), nt = ntFiles, sent = chatImg.mark();
   const size = files.reduce((n, f) => n + f.size, 0);
   if (size > 50 * 1024 ** 2) throw new Error(`The attached files are ${bytes(size)} together, and a task takes at most 50 MB. Put big files in the project's Artifacts instead.`);
   if (files.length) {
@@ -125,7 +125,9 @@ async function taskPost(url, body, id = onceId()) {
     if (!resp.ok) throw new Error(failText(resp, r));
   } else r = await postOnce(url, body, id);
   taskPick = null; pickButton(); // the next task starts from the default, never from a paid model left on
-  ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); chatImg.clear();
+  // Only what was sent goes: files added while the answer was on its way, perhaps in another chat, stay.
+  if (ntFiles === nt) { ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); }
+  chatImg.drop(sent);
   return r;
 }
 function taskErr(e) { $('nt-err').textContent = e.message; $('nt-err').classList.remove('hidden'); }
@@ -175,7 +177,8 @@ function openSched(id) {
   if (!schedTpl) return;
   const s = schedTpl.schedule || {};
   $('sched-name').textContent = schedTpl.name;
-  $('sched-every').value = s.every || ''; $('sched-day').value = s.every === 'weekly' ? String(s.weekday || 0) : '1'; // Sunday is 0 and is left out of the JSON $('sched-at').value = s.at || '02:00';
+  $('sched-every').value = s.every || ''; $('sched-day').value = s.every === 'weekly' ? String(s.weekday || 0) : '1'; // Sunday is 0 and is left out of the JSON
+  $('sched-at').value = s.at || '02:00';
   $('sched-hours').value = String(s.hours || 6); $('sched-mday').value = String(s.day || 1);
   const days = s.days || [1, 2, 3, 4, 5];
   document.querySelectorAll('#sched-days-wrap input').forEach((c) => { c.checked = days.includes(+c.value); });
