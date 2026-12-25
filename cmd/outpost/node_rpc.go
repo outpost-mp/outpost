@@ -143,6 +143,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 	n.vllm.stop()
 	n.saveAutoload(nil)
 	r.stopInner(false)
+	n.rpcCacheFor(rt.Build + "-" + rt.Variant) // no RPC server gets pieces now: stopInner ended the one in use, and one that is just starting again is not reachable yet
 	r.mu.Lock()
 	wantGen := r.gen
 	r.mu.Unlock()
@@ -323,6 +324,7 @@ func (r *rpcMgr) stopInner(forget bool) {
 	if forget {
 		os.Remove(r.n.rpcConfigPath())
 		os.RemoveAll(r.n.rpcCacheDir())
+		r.n.storageChanged()
 	}
 }
 
@@ -352,6 +354,36 @@ func fileExists(p string) bool {
 }
 
 func (n *Node) rpcCacheDir() string { return filepath.Join(n.llamaDir(), "rpc-cache") }
+
+// rpcCacheBuildFile, in the pooling cache, names the llama.cpp build whose RPC server filled it.
+const rpcCacheBuildFile = ".outpost-build"
+
+// rpcCacheFor makes the pooling cache ready for an RPC server of build (build and variant). The
+// cache holds pieces of models the main node sent, kept so the next load of the same model need
+// not send them again. llama.cpp never removes any, so a pool kept for months collects pieces of
+// models it no longer runs (and some builds stored what they computed, too). A change of build is
+// the moment to clean up: the cache is emptied when another build than the one that filled it
+// starts, and when nothing says which build that was. The pieces are named by their content, so
+// they would still fit: the price is that the next pooled load sends the helper's share once more.
+func (n *Node) rpcCacheFor(build string) {
+	dir := n.rpcCacheDir()
+	note := filepath.Join(dir, rpcCacheBuildFile)
+	was, err := os.ReadFile(note)
+	if err == nil && strings.TrimSpace(string(was)) == build {
+		return
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) > 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("the pooling cache of an earlier llama.cpp build could not be removed: %v", explainErr(err))
+			return // no note: the next start tries again
+		}
+		log.Printf("removed the pooling cache: it was filled by another llama.cpp build (%s), and this one is %s", firstNonEmpty(strings.TrimSpace(string(was)), "not noted"), build)
+		n.storageChanged()
+	}
+	if err := os.MkdirAll(dir, 0o755); err == nil {
+		_ = writeFileAtomic(note, []byte(build+"\n"), 0o644)
+	}
+}
 
 func (r *rpcMgr) forward(in net.Conn) {
 	defer in.Close()
