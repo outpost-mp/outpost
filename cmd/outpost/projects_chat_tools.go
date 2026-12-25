@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -90,7 +91,8 @@ func newProjectReads(repo string) *projectReads {
 }
 
 func (pr *projectReads) note(s string) {
-	if len(pr.Notes) < maxProjectReadNotes {
+	// The first look into the Artifacts is kept also when the list is full: a paid advisor is refused by it.
+	if len(pr.Notes) < maxProjectReadNotes || isArtifactNote(s) && !slices.ContainsFunc(pr.Notes, isArtifactNote) {
 		pr.Notes = append(pr.Notes, s)
 		if pr.onNote != nil {
 			pr.onNote(append([]string(nil), pr.Notes...))

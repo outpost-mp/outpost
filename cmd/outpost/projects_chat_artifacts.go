@@ -31,6 +31,10 @@ const (
 	noteListedArtifacts = "Listed Artifacts"
 )
 
+func isArtifactNote(s string) bool {
+	return strings.HasPrefix(s, noteReadArtifact) || strings.HasPrefix(s, noteListedArtifacts)
+}
+
 // artifactsHeldNote is shown under a paid model's answer that wanted to look into the Artifacts.
 const artifactsHeldNote = "Files in this project's Artifacts are never sent to paid models, so this answer was written without them. Ask again with a model on your nodes to use them."
 

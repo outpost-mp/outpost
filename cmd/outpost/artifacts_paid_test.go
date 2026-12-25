@@ -53,6 +53,19 @@ func TestPaidAdvisorIsKeptFromArtifacts(t *testing.T) {
 	if usedArtifacts([]ChatMsg{{Text: "x", Reads: []string{"Read main.go", "Listed the project"}}, {Role: "user", Text: "Artifacts"}}) {
 		t.Error("project code counts as Artifacts")
 	}
+	if usedArtifacts([]ChatMsg{{Searched: "Could not search"}}) {
+		t.Error("a search that failed counts as Artifacts")
+	}
+	// An answer that looked at so much that its list of notes is full.
+	pr := &projectReads{}
+	for range maxProjectReadNotes + 5 {
+		pr.note("Read main.go")
+	}
+	pr.note(noteReadArtifact + "prices.csv")
+	pr.note(noteReadArtifact + "more.csv")
+	if len(pr.Notes) != maxProjectReadNotes+1 || !usedArtifacts([]ChatMsg{{Reads: pr.Notes}}) {
+		t.Errorf("a full list of notes hides the Artifacts: %q", pr.Notes)
+	}
 }
 
 // The advisor can be changed to a paid one between the click and the call.

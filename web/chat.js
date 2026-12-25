@@ -486,7 +486,7 @@ function opinionBtn(m) {
 }
 // The chat up to this answer was written from Artifacts, so a paid advisor is refused (usedArtifacts in chat_opinion.go); a click says why.
 function opinionHeld(m) {
-  const all = chatCur.messages, used = (x) => x.searched || (x.sources || []).length || (x.reads || []).some((r) => /^(Read Artifacts\/|Listed Artifacts)/.test(r));
+  const all = chatCur.messages, used = (x) => (x.sources || []).length || (x.reads || []).some((r) => /^(Read Artifacts\/|Listed Artifacts)/.test(r));
   return all.slice(0, all.indexOf(m) + 1).some(used);
 }
 function opinionCard(m) {

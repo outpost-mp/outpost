@@ -174,9 +174,7 @@ func (c *Controller) handleChatOpinion(w http.ResponseWriter, r *http.Request) {
 // of the project's Artifacts that the model opened (runArtifactTool writes those notes). web/chat.js has the same test.
 func usedArtifacts(msgs []ChatMsg) bool {
 	return slices.ContainsFunc(msgs, func(m ChatMsg) bool {
-		return m.Searched != "" || len(m.Sources) > 0 || slices.ContainsFunc(m.Reads, func(r string) bool {
-			return strings.HasPrefix(r, noteReadArtifact) || strings.HasPrefix(r, noteListedArtifacts)
-		})
+		return len(m.Sources) > 0 || slices.ContainsFunc(m.Reads, isArtifactNote) // Searched alone: the search failed
 	})
 }
 
