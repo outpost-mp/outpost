@@ -14,6 +14,7 @@ __pycache__/
 /cmd/outpost/task.json
 /cmd/outpost/task.json.bak
 testing/e2e/run-drill/
+testing/e2e/run-badrelease/
 uipass-out/
 bench-results.jsonl
 testing/drill-run/

@@ -539,7 +539,10 @@ def main():
         print(f"  {k:>10}: {v}")
     print("\nmixed versions: old nodes with this tree's controller, and the other way round", flush=True)
     mixed = subprocess.run([sys.executable, HERE + "/mixed_drill.py"], env=dict(os.environ, OUTPOST_DRILL_NEW=new_bin)).returncode
-    return 0 if not mixed and all(v == "ok" for v in results.values()) else 1
+    print("\na release that crashes, with automatic install on", flush=True)
+    env = {k: v for k, v in os.environ.items() if k != "OUTPOST_DRILL_DIR"}  # its own folder: two drills in one end each other
+    bad = subprocess.run([sys.executable, ROOT + "/testing/bad_release.py"], env=env).returncode
+    return 0 if not mixed and not bad and all(v == "ok" for v in results.values()) else 1
 
 if __name__ == "__main__":
     sys.exit(main())
