@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,5 +56,24 @@ func TestPictureServerThatNeverAnswersIsStopped(t *testing.T) {
 	}
 	if n.sd.running() {
 		t.Error("the picture server is left running")
+	}
+}
+
+// Reports about operations have a limit too, for a node that is away for long: the oldest go, after what jobs left.
+func TestOperationReportsHaveALimit(t *testing.T) {
+	old := mailMax
+	mailMax = 100
+	t.Cleanup(func() { mailMax = old })
+	n := &Node{}
+	n.mail.add(mailItem{seq: 1, typ: "job.result", job: "a", b: make([]byte, 30)})
+	for seq := int64(2); seq <= 20; seq++ {
+		n.mail.add(mailItem{seq: seq, typ: "node.op_status", b: make([]byte, 20)})
+	}
+	var left []int64
+	for _, it := range n.mail.items {
+		left = append(left, it.seq)
+	}
+	if !slices.Equal(left, []int64{16, 17, 18, 19, 20}) || n.mail.bytes != 100 {
+		t.Errorf("left %v, %d bytes", left, n.mail.bytes)
 	}
 }

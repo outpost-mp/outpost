@@ -206,6 +206,7 @@ func isMail(typ string, body any) (job string, ok bool) {
 }
 
 // add keeps a report until it is confirmed. When there is too much, output goes first: a job's result has the end of it.
+// Then results, and last the reports about operations and updates, the oldest first: they are small, but a node can be away for long.
 func (m *nodeMail) add(it mailItem) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -214,9 +215,9 @@ func (m *nodeMail) add(it mailItem) {
 	}
 	m.items = append(m.items, it)
 	m.bytes += len(it.b)
-	for _, typ := range []string{"job.output", "job.result"} {
+	for _, typ := range []string{"job.output", "job.result", ""} { // "": whatever is left
 		for m.bytes > mailMax {
-			i := slices.IndexFunc(m.items, func(x mailItem) bool { return x.typ == typ })
+			i := slices.IndexFunc(m.items, func(x mailItem) bool { return typ == "" || x.typ == typ })
 			if i < 0 {
 				break
 			}
