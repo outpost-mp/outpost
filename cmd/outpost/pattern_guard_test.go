@@ -431,6 +431,7 @@ var droppedReads = map[string]struct {
 	"node_vllm.go":              {1, "which vLLM version is current; none means install or pick the newest"},
 	"placement.go":              {1, "the placement log shown on the Nodes page"},
 	"procstats.go":              {1, "/proc/self/statm"},
+	"loadprogress_linux.go":     {2, "a process's counters in /proc: unread counts as not measured"},
 	"projects.go":               {1, "the save before this one, only to see whether a secret was taken out"},
 	"projects_chat.go":          {1, "the project conversation of versions before 1.0, copied into a chat once"},
 	"safemode.go":               {1, "start times for the crash-loop check: a damaged file counts as no history"},
