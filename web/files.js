@@ -9,6 +9,9 @@
 // Which listing the open browser shows: a task's files and build outputs, or a project's uploads.
 let fbCtx = { kind: 'task' };
 let fbPath = null, fbText = '', fb3d = null;
+let fbAsk = 0; // counts the files asked for: a slow answer must not land under the name of the next one
+// Uploading and deleting need edit access to the project (projectshare.go).
+const fbMayEdit = (pid) => { const p = projectById(pid); return !p || pjCanEdit(p); };
 
 const FB_TYPES = [
   ['img', /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i],
@@ -26,7 +29,7 @@ const fbType = (path) => (FB_TYPES.find(([, re]) => re.test(path)) || ['text'])[
 // outputs and uploads can be deleted, a file or a whole folder at a time.
 function fbTree(list, opts) {
   const { src, depth0 = 0, del = false } = opts;
-  const seen = new Set(), count = {};
+  const seen = new Set(), count = Object.create(null); // no prototype: a folder may be called constructor
   list.forEach((f) => { const parts = f.path.split('/'); for (let i = 1; i < parts.length; i++) { const k = parts.slice(0, i).join('/'); count[k] = (count[k] || 0) + 1; } });
   const act = src === 'up' ? 'fb-up-view' : 'view-file';
   const delBtn = (p, dir) => del ? `<button class="fb-x" data-act="fb-del" data-path="${esc(p)}" data-src="${src}"${dir ? ` data-dir="1" data-n="${count[p] || 0}"` : ''} title="Delete${dir ? ' this folder and everything in it' : ''}" aria-label="Delete ${esc(p)}">✕</button>` : '';
@@ -73,6 +76,7 @@ function fbMedia(html) {
 // hand-edited (project files of a finished task), o.del what deleting it sends to.
 async function fbShow(path, o) {
   fbPath = path; fbText = '';
+  const ask = ++fbAsk, gone = () => ask !== fbAsk || fbPath !== path; // another file was picked meanwhile
   const type = fbType(path), view = o.base + '&view=1';
   $('fb-title').textContent = o.title || path;
   fbPlain('Loading…');
@@ -92,7 +96,7 @@ async function fbShow(path, o) {
       const r = await send(view);
       if (!r.ok) throw new Error(httpFail(r.status));
       const buf = await r.arrayBuffer();
-      if (fbPath !== path) return;
+      if (gone()) return;
       fbMedia('<canvas class="fb-3d" id="fb-3d" aria-label="3D model; drag to turn it"></canvas>');
       fb3d = typeof Viewer3D === 'function' ? Viewer3D($('fb-3d')) : null;
       if (!fb3d) { fbMedia('<p class="muted">This browser cannot show 3D (no WebGL). Use Download file.</p>'); return; }
@@ -100,7 +104,7 @@ async function fbShow(path, o) {
     }
     const r = await send(type === 'pdf' || type === 'doc' ? o.base + '&text=1' : view);
     const text = await r.text();
-    if (fbPath !== path) return; // another file was picked meanwhile
+    if (gone()) return;
     if (!r.ok) { let m = text; try { m = JSON.parse(text).error || text; } catch (e) { /* plain text */ } fbPlain(m); return; }
     if (type === 'pdf' || type === 'doc') { fbPlain(text || '(no text in this document)'); return; }
     if (text.includes('\u0000')) { setHTML('fb-body', '<span class="muted">A binary file, so there is nothing to read here. Use Download file to save it.</span>'); return; }
@@ -115,13 +119,13 @@ async function fbShow(path, o) {
     setHTML('fb-body', numbered(text, path));
     $('fb-preview').classList.toggle('hidden', !pvKindOf(path));
     $('fb-edit').classList.toggle('hidden', !(o.edit && text.length < 1e6));
-  } catch (e) { fbPlain(e.message); }
+  } catch (e) { if (!gone()) fbPlain(e.message); }
 }
 
 // ---------- the project's uploaded artifacts ----------
 function fbModeTask(on) {
   ['files-dl', 'files-zip'].forEach((id) => $(id).classList.toggle('hidden', !on));
-  ['fb-up-f', 'fb-up-d'].forEach((id) => $(id).classList.toggle('hidden', on));
+  ['fb-up-f', 'fb-up-d'].forEach((id) => $(id).classList.toggle('hidden', on || !fbMayEdit(fbCtx.id)));
   $('files-title').textContent = on ? 'Files' : 'Artifacts';
 }
 async function openProjArts(pid, path, isDir) {
@@ -129,47 +133,51 @@ async function openProjArts(pid, path, isDir) {
   fbModeTask(false);
   fbEditing(false);
   openModal('modal-files');
-  fbPath = null; fbMedia(''); $('fb-title').textContent = ''; fbPlain('Pick a file, or upload files or a folder.');
+  fbPath = null; fbMedia(''); $('fb-title').textContent = ''; fbPlain(fbMayEdit(pid) ? 'Pick a file, or upload files or a folder.' : 'Pick a file.');
   ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden'));
   await renderProjArts();
   if (path && !isDir) fbShowUpload(path);
 }
 async function renderProjArts() {
-  const pid = fbCtx.id;
+  const pid = fbCtx.id, may = fbMayEdit(pid);
   setHTML('tv-files', '<p class="hint">Loading…</p>');
   try {
     const l = await api(`/api/projects/${encodeURIComponent(pid)}/artifacts`);
     if (fbCtx.kind !== 'proj' || fbCtx.id !== pid) return;
     const n = l.files.length;
-    setHTML('files-hint', n ? `${n} file${n === 1 ? '' : 's'} uploaded to this project (${bytes(l.bytes)}), kept on the controller. Click one to open it.${l.cut ? ' Only the first ' + n + ' are listed.' : ''}` : 'Nothing uploaded yet. Upload files or a whole folder; they stay on the controller and open here.');
-    setHTML('tv-files', n ? fbTree(l.files, { src: 'up', del: true }) : '<p class="hint">No files yet.</p>');
+    setHTML('files-hint', n ? `${n} file${n === 1 ? '' : 's'} uploaded to this project (${bytes(l.bytes)}), kept on the controller. Click one to open it.${l.cut ? ' Only the first ' + n + ' are listed.' : ''}` : 'Nothing uploaded yet.' + (may ? ' Upload files or a whole folder; they stay on the controller and open here.' : ''));
+    setHTML('tv-files', n ? fbTree(l.files, { src: 'up', del: may }) : '<p class="hint">No files yet.</p>');
   } catch (e) { setHTML('tv-files', `<p class="hint">${esc(e.message)}</p>`); }
 }
 function fbShowUpload(path) {
   const base = `/api/projects/${encodeURIComponent(fbCtx.id)}/artifacts/file?path=${encodeURIComponent(path)}`;
-  fbShow(path, { base, dl: base + '&download=1', del: 'up' });
+  fbShow(path, { base, dl: base + '&download=1', del: fbMayEdit(fbCtx.id) ? 'up' : '' });
 }
 // Upload: each file goes with its folder path (webkitRelativePath) so a folder keeps its shape.
 async function fbUpload(files) {
   if (fbCtx.kind !== 'proj') return;
   await pjArtUpload(fbCtx.id, files);
 }
-// Shared by the Upload buttons and by drag and drop onto the project pane or the Artifacts dialog.
+// Shared by the Upload buttons, the New project dialog and drag and drop onto the project pane or the Artifacts dialog.
+// It says itself how it went, and answers why it did not work ('' when it did).
 async function pjArtUpload(pid, files) {
-  if (!files.length) return;
+  if (!files.length) return '';
+  if (!fbMayEdit(pid)) { const no = 'You can use this project but not change it. Ask its owner for edit access.'; toast(no, 4000); return no; }
+  let bad = '';
   const fd = new FormData();
   let total = 0;
   for (const f of files) { fd.append('files', f, f.webkitRelativePath || f.name); total += f.size; }
-  if (total > 4 * 1024 ** 3) { toast(`That is ${bytes(total)}, and one upload holds at most 4 GB. Send the files in parts.`, 8000); return; }
+  if (total > 4 * 1024 ** 3) { bad = `That is ${bytes(total)}, and one upload holds at most 4 GB. Send the files in parts.`; toast(bad, 8000); return bad; }
   toast(`Uploading ${files.length} file${files.length === 1 ? '' : 's'} (${bytes(total)})…`, 60000);
   try {
     const r = await send(`/api/projects/${encodeURIComponent(pid)}/artifacts`, { method: 'POST', body: fd });
     const b = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(failText(r, b));
     toast(`Uploaded ${b.saved.length} file${b.saved.length === 1 ? '' : 's'}`);
-  } catch (e) { toast('Upload failed: ' + e.message, 5000); }
+  } catch (e) { bad = e.message; toast('Upload failed: ' + bad, 5000); }
   if (fbCtx && fbCtx.kind === 'proj' && fbCtx.id === pid && !$('modal-files').classList.contains('hidden')) await renderProjArts();
   if (typeof pjFetch === 'function' && page === 'project') { await pjFetch(true); renderProjectPage(); }
+  return bad;
 }
 $('fb-up-f').onclick = () => $('fb-up-files').click();
 $('fb-up-d').onclick = () => $('fb-up-dir').click();

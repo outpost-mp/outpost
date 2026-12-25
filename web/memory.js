@@ -14,8 +14,8 @@ function memScopeName(project) {
   const p = projectById(project);
   return `Project ${p ? p.name : '(deleted)'} only`;
 }
-function memScopeOptions(sel) {
-  return `<option value="">Everywhere</option>${(projects || []).map((p) => `<option value="${esc(p.id)}" ${sel === p.id ? 'selected' : ''}>Project ${esc(p.name)} only</option>`).join('')}`;
+function memScopeOptions(sel, keep) { // keep: a project that is gone stays in the list, or the fact would turn into one for everywhere
+  return `<option value="">Everywhere</option>${keep && sel && !projectById(sel) ? `<option value="${esc(sel)}" selected>${esc(memScopeName(sel))}</option>` : ''}${(projects || []).map((p) => `<option value="${esc(p.id)}" ${sel === p.id ? 'selected' : ''}>Project ${esc(p.name)} only</option>`).join('')}`;
 }
 
 async function loadMemory() {
@@ -34,9 +34,11 @@ async function loadMemory() {
 
 function renderMemory() {
   const list = memData.memories || [];
+  // The list is drawn again when a fact is added or forgotten: what is typed in the open edit row goes along.
+  const box = $('mem-edit-text'), typed = box && box.dataset.id === memEditing ? { text: box.value, scope: $('mem-edit-scope').value } : null;
   setHTML('mem-list', list.length ? list.map((m) => {
     if (memEditing === m.id) {
-      return `<div class="mem-row editing"><div class="mem-edit"><input id="mem-edit-text" maxlength="300" value="${esc(m.text)}" aria-label="Fact"><select id="mem-edit-scope" aria-label="Where it applies">${memScopeOptions(m.project || '')}</select></div>
+      return `<div class="mem-row editing"><div class="mem-edit"><input id="mem-edit-text" data-id="${esc(m.id)}" maxlength="300" value="${esc(typed ? typed.text : m.text)}" aria-label="Fact"><select id="mem-edit-scope" aria-label="Where it applies">${memScopeOptions(typed ? typed.scope : m.project || '', true)}</select></div>
         <div class="mem-acts"><button class="small primary" data-mem-save="${esc(m.id)}">Save</button><button class="small" data-mem-cancel>Cancel</button></div></div>`;
     }
     const isStyle = /^style:/i.test(m.text.trim());
@@ -55,7 +57,7 @@ async function memAdd() {
   } catch (e) { toast(e.message); }
 }
 $('mem-add').onclick = memAdd;
-$('mem-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); memAdd(); } });
+$('mem-new').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) { e.preventDefault(); memAdd(); } });
 $('set-mem-on').onchange = (e) => saveSettings({ memory_on: e.target.checked }, e.target.checked ? 'Memory on' : 'Memory off: chats start without it');
 $('pref-recall').onchange = async (e) => {
   const on = e.target.checked;
@@ -115,8 +117,9 @@ document.addEventListener('click', async (e) => {
   if (t.hasAttribute('data-mem-cancel')) { memEditing = null; renderMemory(); return; }
   if (t.dataset.memSave) {
     try {
-      const was = memWas && memWas.id === t.dataset.memSave ? { was: memWas.text } : {};
-      if (!await saveText('/api/memory/' + encodeURIComponent(t.dataset.memSave), { text: $('mem-edit-text').value, project: $('mem-edit-scope').value, ...was }, 'was')) return;
+      const was = memWas && memWas.id === t.dataset.memSave ? { was: memWas.text } : {}, scope = $('mem-edit-scope').value;
+      if (!memWas || memWas.id !== t.dataset.memSave || scope !== (memWas.project || '')) was.project = scope; // sent only when changed: the controller refuses a project that is gone
+      if (!await saveText('/api/memory/' + encodeURIComponent(t.dataset.memSave), { text: $('mem-edit-text').value, ...was }, 'was')) return;
       memEditing = null; toast('Saved'); loadMemory();
     } catch (err) { toast(err.message); }
     return;
