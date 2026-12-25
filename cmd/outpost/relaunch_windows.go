@@ -19,6 +19,7 @@ func isChild() bool { return os.Getenv("OUTPOST_CHILD") == "1" }
 
 func launchNewest(agentDir string, args []string) {
 	if isChild() {
+		keepRunningVersion(agentDir) // the service starts the installed outpost.exe as the child: without this the first update had no version to go back to
 		return
 	}
 	if _, ok := newestCopy(agentDir); !ok {
@@ -30,6 +31,7 @@ func launchNewest(agentDir string, args []string) {
 }
 
 func runChildLoop(agentDir string, args []string) {
+	releaseEnvLog() // the child writes node.log and must be able to rename it
 	pick := newStartPicker(agentDir)
 	for {
 		c, ok := pick.next()

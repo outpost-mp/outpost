@@ -78,12 +78,21 @@ func runUninstall(args []string) error {
 		return err
 	}
 	role := args[0]
+	account := unitUser(readUnit(role)) // before the unit goes
 	_ = exec.Command("systemctl", "disable", "--now", "outpost-"+role).Run()
 	if err := os.Remove(unitPath(role)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	_ = exec.Command("systemctl", "daemon-reload").Run()
 	fmt.Printf("Removed the outpost-%s service. Its data directory was kept.\n", role)
+	if role == "node" {
+		if account == "" { // the service was removed before
+			account = os.Getenv("SUDO_USER")
+		}
+		if u, err := user.Lookup(account); err == nil && removeTrayAutostart(u.HomeDir) {
+			fmt.Println("Removed the tray icon from the desktop login and the app menu. If it still shows, choose \"Close this icon only\" in its menu.")
+		}
+	}
 	return nil
 }
 
@@ -317,6 +326,7 @@ func installController(args []string) error {
 	if _, err := parseSetupAllow(*setupFrom); err != nil {
 		return err
 	}
+	*data = installDataDir(*data, dataDefault)
 	if restoreOnly(args) && !*noService {
 		return errors.New("--no-service was not read as a flag: put file names with spaces in quotes, and flags before anything else")
 	}
@@ -420,12 +430,24 @@ func installNode(args []string) error {
 	data := fsf.String("data", "", "data directory (default: an existing node config, else ~USER/.outpost/node)")
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
 	_ = fsf.Parse(args)
-
-	if *userName == "" {
-		*userName = os.Getenv("SUDO_USER")
+	if *data != "" {
+		*data = installDataDir(*data, "")
+	}
+	unit := readUnit("node")
+	saved, savedUser := unitNodeData(unit), unitUser(unit)
+	sudoUser := os.Getenv("SUDO_USER")
+	if sudoUser == "" {
+		sudoUser = "root"
+	}
+	savedAccount, _ := user.Lookup(savedUser)
+	if *userName == "" && savedAccount != nil {
+		*userName = savedUser
+		if savedUser != sudoUser {
+			fmt.Printf("Keeping --user %s from the installed service.\n", savedUser)
+		}
 	}
 	if *userName == "" {
-		*userName = "root"
+		*userName = sudoUser
 	}
 	u, err := user.Lookup(*userName)
 	if err != nil {
@@ -434,6 +456,16 @@ func installNode(args []string) error {
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
 
+	kept := *data == ""
+	if kept {
+		usual := []string{filepath.Join(u.HomeDir, ".outpost", "node")}
+		if savedAccount != nil { // another account's own folder is not one to take over with --user
+			usual = append(usual, filepath.Join(savedAccount.HomeDir, ".outpost", "node"))
+		}
+		if *data, err = keptNodeData(saved, usual...); err != nil {
+			return err
+		}
+	}
 	dir := *data
 	if dir == "" {
 		candidates := []string{filepath.Join(u.HomeDir, ".outpost", "node"), "/var/lib/outpost/node"}
@@ -445,13 +477,18 @@ func installNode(args []string) error {
 			}
 		}
 	}
-	if err := unitFolderOK(dir, readUnit("node")); err != nil { // before the join code is used up
+	if err := unitFolderOK(dir, unit); err != nil { // before the join code is used up
 		return err
 	}
 	// The installer is root, and the account it installs for owns its home folder and, after a first
 	// install, the data folder. Everything below goes through os.Root, which refuses a link that leads
 	// out of the folder, so a planted link cannot make root create, overwrite or hand over a file elsewhere.
-	nd, err := openNodeDir(u.HomeDir, dir, *data != "", uid, gid)
+	var nd *os.Root
+	if kept = kept && *data != ""; kept { // the installed service's own folder, which nobody typed now
+		nd, err = openKeptDir(savedAccount, dir)
+	} else {
+		nd, err = openNodeDir(u.HomeDir, dir, *data != "", uid, gid)
+	}
 	if err != nil {
 		return err
 	}
@@ -468,17 +505,19 @@ func installNode(args []string) error {
 		}
 	}
 	if *join != "" {
-		cfg, err := doJoin(*join, *name, joinedBefore(nd.ReadFile))
+		cfg, joined, err := joinForInstall(*join, *name, joinedBefore(nd.ReadFile))
 		if err != nil {
 			return err
 		}
-		b, _ := json.MarshalIndent(cfg, "", "  ")
-		if err := writeRootFile(nd, "node.json", b, 0o600); err != nil {
-			return err
+		if joined {
+			b, _ := json.MarshalIndent(cfg, "", "  ")
+			if err := writeRootFile(nd, "node.json", b, 0o600); err != nil {
+				return err
+			}
+			_ = nd.Remove("node.json.bak")     // an earlier join's copy must not come back as this node's identity
+			_ = nd.Remove("node.json.removed") // nor its removal (markNodeRemoved)
+			fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
 		}
-		_ = nd.Remove("node.json.bak")     // an earlier join's copy must not come back as this node's identity
-		_ = nd.Remove("node.json.removed") // nor its removal (markNodeRemoved)
-		fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
 	} else if _, err := nd.Lstat("node.json"); err != nil {
 		return fmt.Errorf("no node config in %s; add --join TOKEN (from Add node in the controller UI)", dir)
 	} else {
@@ -636,8 +675,7 @@ func hasDesktop() bool {
 // installTrayAutostart adds the tray icon to the user's desktop login and
 // app menu (freedesktop autostart), with Outpost's icon.
 func installTrayAutostart(u *user.User, uid, gid int, dataDir string) error {
-	const iconRel = ".local/share/icons/hicolor/64x64/apps/outpost.png"
-	icon := filepath.Join(u.HomeDir, iconRel)
+	icon := filepath.Join(u.HomeDir, trayIconFile)
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=Outpost node
@@ -649,9 +687,9 @@ Categories=Utility;System;
 X-GNOME-Autostart-enabled=true
 `, installedBinary, systemdQuote(dataDir), icon)
 	files := map[string][]byte{
-		".config/autostart/outpost-tray.desktop":         []byte(entry),
-		".local/share/applications/outpost-tray.desktop": []byte(entry),
-		iconRel: trayPNG(trayOnline),
+		trayAutostartFile: []byte(entry),
+		trayMenuFile:      []byte(entry),
+		trayIconFile:      trayPNG(trayOnline),
 	}
 	// Root writes into a folder the account owns: stay inside it (see openNodeDir).
 	hr, err := os.OpenRoot(u.HomeDir)
@@ -710,6 +748,35 @@ func openNodeDir(home, dir string, explicit bool, uid, gid int) (*os.Root, error
 		}
 	}
 	return os.OpenRoot(dir)
+}
+
+// openKeptDir opens the data folder an installed service uses. An admin chose it once, but the service's account owns it
+// and may have put a link in its place since, so root takes it only when what it opens belongs to that account.
+func openKeptDir(owner *user.User, dir string) (*os.Root, error) {
+	if owner == nil {
+		return nil, fmt.Errorf("the account the installed service runs as does not exist; add --data %s to go on with its folder", dir)
+	}
+	uid, _ := strconv.Atoi(owner.Uid)
+	gid, _ := strconv.Atoi(owner.Gid)
+	var nd *os.Root
+	var err error
+	if rel, rerr := filepath.Rel(owner.HomeDir, dir); rerr == nil && rel != "." && filepath.IsLocal(rel) {
+		nd, err = openNodeDir(owner.HomeDir, dir, false, uid, gid)
+	} else {
+		nd, err = os.OpenRoot(dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	fi, err := nd.Stat(".")
+	if err == nil && !ownedBy(fi, uid) {
+		err = fmt.Errorf("%s does not belong to %s, the account the installed service runs as; if it is the right folder, add --data %s", dir, owner.Username, dir)
+	}
+	if err != nil {
+		nd.Close()
+		return nil, err
+	}
+	return nd, nil
 }
 
 func homeLinkError(dir string, err error) error {

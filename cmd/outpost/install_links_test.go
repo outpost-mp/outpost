@@ -5,6 +5,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -152,5 +153,41 @@ func TestTrayAutostartRefusesLinkOutOfHome(t *testing.T) {
 	}
 	if es, _ := os.ReadDir(outside); len(es) != 0 {
 		t.Fatalf("created %v behind the link", es)
+	}
+}
+
+// A second install without --data takes the folder from the installed unit. The service's account owns that folder and may
+// have put a link in its place, so root must not hand over what is behind it.
+func TestOpenKeptDirRefusesWhatTheAccountDoesNotOwn(t *testing.T) {
+	skipNoSymlinks(t)
+	home, disk := t.TempDir(), t.TempDir()
+	me := &user.User{Username: "me", HomeDir: home, Uid: strconv.Itoa(os.Getuid()), Gid: strconv.Itoa(os.Getgid())}
+	other := &user.User{Username: "anna", HomeDir: "/nonexistent", Uid: strconv.Itoa(os.Getuid() + 1), Gid: "1"}
+	for _, dir := range []string{filepath.Join(home, "big", "node"), filepath.Join(disk, "node")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		nd, err := openKeptDir(me, dir)
+		if err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		nd.Close()
+	}
+	link := filepath.Join(home, "linked")
+	if err := os.Symlink(disk, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, open := range map[string]func() (*os.Root, error){
+		"a link out of the home folder":        func() (*os.Root, error) { return openKeptDir(me, link) },
+		"a folder of another account":          func() (*os.Root, error) { return openKeptDir(other, disk) },
+		"a service whose account is not there": func() (*os.Root, error) { return openKeptDir(nil, disk) },
+	} {
+		nd, err := open()
+		if err == nil {
+			nd.Close()
+			t.Errorf("%s was taken", name)
+		} else if !strings.Contains(err.Error(), "--data") {
+			t.Errorf("%s: the error should say how to go on: %v", name, err)
+		}
 	}
 }

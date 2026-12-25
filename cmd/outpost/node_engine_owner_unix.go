@@ -95,3 +95,9 @@ func ownLikeFolder(dir string, names ...string) {
 		_ = r.Lchown(name, uid, gid)
 	}
 }
+
+// ownedBy says whether a file belongs to an account.
+func ownedBy(st os.FileInfo, uid int) bool {
+	owner, _, ok := fileOwner(st)
+	return ok && int(owner) == uid
+}

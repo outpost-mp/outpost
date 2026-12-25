@@ -154,9 +154,21 @@ func installNodeDarwin(args []string) error {
 	}
 	fsf := flag.NewFlagSet("install node", flag.ExitOnError)
 	join := fsf.String("join", "", "join token from the controller UI (not needed if this machine already joined)")
-	data := fsf.String("data", defaultDataDir("node"), "data directory")
+	data := fsf.String("data", "", "data directory (default: the installed node's, else "+defaultDataDir("node")+")")
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
 	_ = fsf.Parse(args)
+	if *data == "" {
+		plist, err := os.ReadFile(launchDaemonPath)
+		if err != nil && !os.IsNotExist(err) {
+			return err // joining as a new node would leave the installed one's models behind
+		}
+		kept, err := keptNodeData(plistNodeData(string(plist)), defaultDataDir("node"))
+		if err != nil {
+			return err
+		}
+		*data = kept
+	}
+	*data = installDataDir(*data, defaultDataDir("node"))
 
 	tu := trayUser()
 	uid, gid := -1, -1
@@ -178,14 +190,16 @@ func installNodeDarwin(args []string) error {
 	}
 	cfgPath := filepath.Join(*data, "node.json")
 	if *join != "" {
-		cfg, err := doJoin(*join, *name, joinedBeforeIn(*data))
+		cfg, joined, err := joinForInstall(*join, *name, joinedBeforeIn(*data))
 		if err != nil {
 			return err
 		}
 		if err := writeNodeConfig(cfgPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
+		if joined {
+			fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
+		}
 	} else if tu != nil && adoptAgentConfig(filepath.Join(tu.HomeDir, ".outpost", "node"), *data) {
 		fmt.Printf("Moved the node config and models from %s to %s\n", filepath.Join(tu.HomeDir, ".outpost", "node"), *data)
 	} else if _, err := os.Stat(cfgPath); err != nil {
@@ -255,9 +269,10 @@ func installNodeDarwin(args []string) error {
 	if tu != nil {
 		trayPlist := trayAgentPath(tu.HomeDir)
 		_ = exec.Command("launchctl", "bootout", "gui/"+tu.Uid+"/"+launchdTrayLabel).Run()
-		_ = os.MkdirAll(filepath.Dir(trayPlist), 0o755)
+		toUser := func(dir string) error { return os.Lchown(dir, uid, gid) }
+		_ = mkdirFor(filepath.Dir(trayPlist), toUser)
 		logDir := trayLogDir(tu.HomeDir)
-		if os.MkdirAll(logDir, 0o755) == nil {
+		if mkdirFor(logDir, toUser) == nil {
 			_ = os.Chown(logDir, uid, gid)
 		}
 		if err := os.WriteFile(trayPlist, []byte(launchdTrayPlist(installedBinary, *data, filepath.Join(logDir, "tray.log"))), 0o644); err != nil {

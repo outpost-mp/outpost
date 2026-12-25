@@ -192,7 +192,7 @@ func installService(exe, data string) error {
 		stopService(s)
 		cur, cerr := s.Config()
 		if cerr == nil {
-			cur.BinaryPathName = fmt.Sprintf(`"%s" service --data "%s"`, exe, data)
+			cur.BinaryPathName = serviceCommand(exe, data)
 			cur.DisplayName, cur.StartType, cur.Description = cfg.DisplayName, cfg.StartType, cfg.Description
 			err = s.UpdateConfig(cur)
 		} else {
@@ -255,12 +255,11 @@ func startServiceAsUser() error {
 }
 
 func stopService(s *mgr.Service) {
-	if st, err := s.Control(svc.Stop); err == nil {
-		for i := 0; i < 40 && st.State != svc.Stopped; i++ {
-			time.Sleep(250 * time.Millisecond)
-			if st, err = s.Query(); err != nil {
-				return
-			}
+	// The service gives its node 20 s to end. An error may mean that it is stopping already, so its state decides.
+	_, _ = s.Control(svc.Stop)
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+		if st, err := s.Query(); err != nil || st.State == svc.Stopped || st.State == svc.Running && st.Accepts&svc.AcceptStop == 0 {
+			return
 		}
 	}
 }
@@ -285,6 +284,10 @@ func uninstallNodeWindows() error {
 	if !isElevated() {
 		return errors.New("run this from an Administrator PowerShell")
 	}
+	_, data := installedNode() // before the entries that say it are gone
+	if data == "" {
+		data = defaultDataDir("node")
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -302,6 +305,11 @@ func uninstallNodeWindows() error {
 		fmt.Println("The Outpost Node service is not installed.")
 	}
 	removeRunKey()
+	quitUserNode(data)   // a per-user node and the tray that keeps it running
+	endTrays(data, true) // the icons of a service that is gone now
+	if nodeRuns(data) {
+		fmt.Println("An Outpost node is still running on this PC. It stops when its window is closed or the person who started it signs out.")
+	}
 	removeStartMenuEntry(true)
 	removeStartMenuEntry(false)
 	_ = hiddenCmd("netsh", peerFirewallDeleteArgs()...).Run()
@@ -314,11 +322,11 @@ func uninstallNodeWindows() error {
 func addDefenderExclusion(dir string) {
 	fmt.Printf("Adding a Microsoft Defender exclusion for %s.\n"+
 		"  Why: Defender sometimes blocks or deletes a freshly downloaded, unsigned exe during an update.\n"+
-		"  Undo: Remove-MpPreference -ExclusionPath '%s'\n", dir, dir)
+		"  Undo: Remove-MpPreference -ExclusionPath %s\n", dir, psQuote(dir))
 	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
-		fmt.Sprintf("Add-MpPreference -ExclusionPath '%s'", dir)).CombinedOutput()
+		"Add-MpPreference -ExclusionPath "+psQuote(dir)).CombinedOutput()
 	if err != nil {
-		fmt.Printf("  Could not add it (%v). If updates get blocked, run in an admin PowerShell:\n  Add-MpPreference -ExclusionPath '%s'\n", err, dir)
+		fmt.Printf("  Could not add it (%v). If updates get blocked, run in an admin PowerShell:\n  Add-MpPreference -ExclusionPath %s\n", err, psQuote(dir))
 		_ = out
 	}
 }
