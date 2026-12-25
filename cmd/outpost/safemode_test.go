@@ -62,3 +62,22 @@ func TestCheckStalled(t *testing.T) {
 		t.Fatal("mark should clear when the task shows life")
 	}
 }
+
+// An update, a rollback and another update in five minutes are three starts, but no crash loop.
+func TestUpdatesAreNoCrashLoop(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	t.Cleanup(func() { controllerClosing.Store(false) })
+	for i := range 5 {
+		if recordStart(dir, now.Add(time.Duration(i)*time.Second)) {
+			t.Fatalf("start %d after updates went into safe mode", i+1)
+		}
+		controllerClosing.Store(false) // each round stands for a new process
+		(&Controller{dataDir: dir, tasks: map[string]*Task{}}).prepareSwitch("test")
+	}
+	recordStart(dir, now)
+	recordStart(dir, now)
+	if !recordStart(dir, now) {
+		t.Fatal("three starts without an update between them are a crash loop")
+	}
+}

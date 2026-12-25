@@ -5,7 +5,7 @@ package main
 // the data folder does not give a cookie to sign in with (the token is 256 random bits, so a plain hash is
 // enough, as for API tokens).
 //
-// sessions.json up to 1.5.9 was a bare list of tokens with the who and where in sessions.json.meta. loadSessions
+// sessions.json up to 1.5.10 was a bare list of tokens with the who and where in sessions.json.meta. loadSessions
 // takes those over, so an update signs nobody out. The new shape is deliberately one an older Outpost cannot
 // parse: it must not read a hash as if it were a token, because the hash itself would then sign in. A rollback
 // therefore signs everyone out; that loses nothing else, so stateSchema stays as it is.

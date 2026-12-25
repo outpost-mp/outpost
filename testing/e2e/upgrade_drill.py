@@ -8,6 +8,9 @@
 # settings, accounts, tokens, chats and their messages, projects, groups, memory, node id and TLS fingerprint,
 # that sessions, the API token and both passwords still sign in, and that the Claude key still decrypts (the
 # stub Claude refuses any other key). Data written by the new version must also survive the rollback.
+# After every restart two browsers are still signed in and one that signed out stays out, a join code from before the
+# restart is refused, and a new computer joins with a new code, which works once. A finished task keeps its files and
+# one that waits for approval still waits. At the end the controller is stopped, and killed, and started again.
 #
 #   python3 testing/e2e/upgrade_drill.py                       # 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest release
 #   python3 testing/e2e/upgrade_drill.py 1.5.0 latest          # just these
@@ -15,8 +18,8 @@
 #
 # Releases come from GitHub (api.github.com, GITHUB_TOKEN used when set) and are cached in testing/e2e/run-drill/cache.
 # State is in testing/e2e/run-drill/<version>/ and is kept after a failure; each run starts it fresh.
-# Needs Linux amd64, Go and Python 3. About 1.5 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
-import http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.request
+# Needs Linux amd64, Go and Python 3. About 3 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
+import base64, hashlib, http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(HERE + "/../..")
@@ -98,7 +101,6 @@ def release_binary(v):
     sums = next((a for a in rel["assets"] if a["name"] == "SHA256SUMS"), None)
     b = gh_get(f"repos/{REPO}/releases/assets/{asset['id']}", "application/octet-stream")
     if sums:
-        import hashlib
         want = [l.split()[0] for l in gh_get(f"repos/{REPO}/releases/assets/{sums['id']}", "application/octet-stream").decode().splitlines() if l.strip().endswith("outpost-linux-amd64")]
         check(want and hashlib.sha256(b).hexdigest() == want[0], f"v{v} outpost-linux-amd64 does not match SHA256SUMS")
     open(dst + ".part", "wb").write(b); os.chmod(dst + ".part", 0o755); os.rename(dst + ".part", dst)
@@ -125,7 +127,7 @@ def build_new(version):
 
 def stub_runtime(D):
     """The stub llama.cpp archive, packed from fake_llama_server.py as run.sh does, so the two never drift apart."""
-    import hashlib, tarfile
+    import tarfile
     rt = f"{D}/ctl/runtime/linux-x64-cpu"; arc = "llama-b99999-bin-ubuntu-x64.tar.gz"
     os.makedirs(rt + "/../../pack/llama-fake", exist_ok=True)
     srv = os.path.abspath(rt + "/../../pack/llama-fake/llama-server")
@@ -141,12 +143,30 @@ def stub_runtime(D):
 
 procs = []
 
-def spawn(args, log, cwd):
+def spawn(args, log, cwd, peer_port="18471"):
     env = dict(os.environ, OUTPOST_ANTHROPIC_URL=f"http://127.0.0.1:{CLAUDE_PORT}", OUTPOST_GITHUB_API="http://127.0.0.1:1",
-               OUTPOST_NO_PYLIBS="1", OUTPOST_PEER_PORT="18471")
+               OUTPOST_NO_PYLIBS="1", OUTPOST_PEER_PORT=peer_port)
     p = subprocess.Popen(args, stdout=open(log, "a"), stderr=subprocess.STDOUT, cwd=cwd, env=env, start_new_session=True)
     procs.append(p)
     return p
+
+def pids(folder):
+    """The Outpost processes that use this data folder: an update or a rollback restarts into new ones."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try: cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if folder.encode() in cmd and (b"controller" in cmd or b"node" in cmd):
+            yield int(pid)
+
+def end(folder, sig):
+    """Sends the signal to them and waits until they are gone."""
+    for pid in pids(folder):
+        try: os.kill(pid, sig)
+        except ProcessLookupError: pass
+    def gone():
+        for p in procs: p.poll()
+        return not list(pids(folder))
+    until("the end of the processes on " + folder, gone, 60)
 
 def stop_all():
     for p in procs:
@@ -182,6 +202,45 @@ def login(a, name=None, pw=PW):
     if name:
         body["name"] = name
     return a.call("POST", "/api/login", body)
+
+def new_task(a, prompt, **more):
+    tid = a.call("POST", "/api/tasks", {"prompt": prompt, "planner": "claude", "cap_usd": 1, **more})["id"]
+    until("Claude's plan", lambda: a.call("GET", f"/api/tasks/{tid}")["status"] == "awaiting_approval", 120)
+    return tid
+
+def task(a, tid):
+    """What must stay the same of a task: its state, project, and every finished file."""
+    t = a.call("GET", f"/api/tasks/{tid}")
+    files = {}
+    for f in t.get("files") or []:
+        path = f["path"] if isinstance(f, dict) else f
+        st, b = a.raw("GET", f"/api/tasks/{tid}/file?path={urllib.parse.quote(path)}")
+        files[path] = hashlib.sha256(b).hexdigest() if st == 200 else st
+    return {"status": t["status"], "prompt": t.get("prompt"), "project": t.get("project_id"), "files": files}
+
+def join_status(code):
+    """What the controller answers a computer that comes with this code."""
+    secret = json.loads(base64.urlsafe_b64decode(code + "=" * (-len(code) % 4)))["s"]
+    return Api().raw("POST", "/v1/node/join", {"secret": secret, "hostname": "drill-late"})[0]
+
+def newcomer(a, D, label):
+    """A computer that was never here joins with a new code, runs a command, and leaves again."""
+    folder = D + "/newnode"
+    shutil.rmtree(folder, ignore_errors=True); os.makedirs(folder)
+    known = set(ids(a.call("GET", "/api/state")["nodes"]))
+    code = a.call("POST", "/api/tokens", {})["token"]
+    spawn([D + "/outpost", "node", "--join", code, "--data", folder], D + "/newnode.log", D, "18472")
+    n = until(f"a new computer to join ({label})", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n["id"] not in known and n.get("online")], 90)[0]
+    check(join_status(code) == 403, f"{label}: a used join code worked a second time")
+    a.call("POST", f"/api/nodes/{n['id']}/settings", {"exec_enabled": True})
+    job = until("the new node to take a command", lambda: a.call("POST", f"/api/nodes/{n['id']}/jobs", {"command": "echo joined"}), 30)["job_id"]
+    def ended():
+        j = a.call("GET", "/api/jobs/" + job)
+        return j["status"] not in ("queued", "dispatched", "running") and j
+    j = until("the command on the new node", ended, 60)
+    check(j["status"] == "succeeded" and "joined" in json.dumps(j["result"]), f"{label}: the new node's command: {json.dumps(j)[:300]}")
+    a.call("DELETE", f"/api/nodes/{n['id']}")
+    end(folder, signal.SIGKILL)
 
 def ids(items, key="id"):
     return sorted(str(i[key]) for i in items)
@@ -222,6 +281,7 @@ def snapshot(a, st):
     s["settings"].update({"view." + k: view.get(k) for k in VIEW_SETTINGS if k in view})
     s["chats"] = {c: msgs(a, c) for c in ids(a.call("GET", "/api/chats?project=all"))}
     s["projects"] = [p for p in ids(a.call("GET", "/api/projects")) if p != "inbox"]  # the Inbox is not stored; 1.0.0 has none
+    s["tasks"] = {t: task(a, t) for t in ids(a.call("GET", "/api/tasks"))}
     s["groups"] = ids(a.call("GET", "/api/groups"))
     s["memory"] = ids(a.call("GET", "/api/memory")["memories"])
     s["apitokens"] = ids(a.call("GET", "/api/apitokens") if isinstance(a.call("GET", "/api/apitokens"), list) else a.call("GET", "/api/apitokens").get("tokens", []))
@@ -261,7 +321,6 @@ def stored_secrets(ctl):
         if f.endswith(".json") and not f.endswith(".bak"):
             try: walk(f, "", json.load(open(f"{ctl}/{f}")))
             except Exception: pass
-    import hashlib
     for f in ("secret.key", "tls.crt", "tls.key"):
         out[f] = hashlib.sha256(open(f"{ctl}/{f}", "rb").read()).hexdigest()
     return out
@@ -283,6 +342,10 @@ def compare(before, after, step, allow_settings=()):
                     probs.append(f"chat {cid} gone")
                 elif w[cid][:len(ms)] != ms:
                     probs.append(f"chat {cid} messages differ")
+        elif k == "tasks":
+            for tid, t in v.items():
+                if w.get(tid) != t:
+                    probs.append(f"task {tid} {t} -> {w.get(tid, 'gone')}")
         elif k == "stored_secrets":
             for sk, sv in v.items():
                 if w.get(sk) != sv:
@@ -307,7 +370,8 @@ def drill(old, new_bin, new_ver, results):
         steps.append(name); print(f"  [{old}] {name}", flush=True)
 
     step("start " + old)
-    spawn([D + "/outpost", "controller", "--listen", f"127.0.0.1:{CPORT}", "--advertise", U, "--data", D + "/ctl"], D + "/ctl.log", D)
+    ctl = [D + "/outpost", "controller", "--listen", f"127.0.0.1:{CPORT}", "--advertise", U, "--data", D + "/ctl"]
+    spawn(ctl, D + "/ctl.log", D)
     a = Api()
     until("the controller", lambda: a.raw("GET", "/api/setup")[0] == 200, 60)
     a.call("POST", "/api/setup", {"password": PW})
@@ -327,7 +391,11 @@ def drill(old, new_bin, new_ver, results):
     step("fill in data")
     st = {"users": a.has("GET", "/api/users"), "dir": D}
     cid, ans = chat(a, "drill: hello from " + old)
-    a.call("POST", "/api/projects", {"name": "Drill project " + old})
+    pid = a.call("POST", "/api/projects", {"name": "Drill project " + old})["id"]
+    done = new_task(a, "Build a word counter", project_id=pid)
+    a.call("POST", f"/api/tasks/{done}/approve", {})
+    until("the task to finish", lambda: a.call("GET", f"/api/tasks/{done}")["status"] == "done", 120)
+    new_task(a, "Build a word counter that waits for approval")
     a.call("POST", "/api/groups", {"name": "Drill group " + old})
     a.call("POST", "/api/memory", {"text": "drill memory from " + old})
     apitok = a.call("POST", "/api/apitokens", {"name": "drill token"})
@@ -341,13 +409,22 @@ def drill(old, new_bin, new_ver, results):
                        ("/api/http-apis", {"name": "drillgitea", "kind": "gitea", "url": "https://gitea.example.local", "token": "drill-api-token-0123456789"})):
         if st.setdefault(path, a.has("GET", path)):
             a.call("POST", path, body)
+    user, out = Api(), Api()  # browsers: one of the second user, one that signs out
+    if st["users"]:
+        login(user, "drilluser", PW2)
+    login(out); cookie = [(c.name, c.value) for h in out.op.handlers if hasattr(h, "cookiejar") for c in h.cookiejar]
+    out.call("POST", "/api/logout")
+    check(cookie, "no session cookie after signing in")
     before = snapshot(a, st)
+    files = before["tasks"][done]["files"]
+    check(files and all(isinstance(h, str) for h in files.values()), f"the finished task's files cannot be read: {files}")
     print(f"  [{old}] checking {len(before['settings'])} settings, {len(before['stored_secrets'])} stored secrets, "
-          f"{len(before['chats'])} chats, {len(before.get('users', []))} users, {len(before['apitokens'])} API tokens, "
+          f"{len(before['chats'])} chats, {len(before['tasks'])} tasks, {len(before.get('users', []))} users, {len(before['apitokens'])} API tokens, "
           f"{len(before.get('/api/ssh-servers', [])) + len(before.get('/api/http-apis', []))} saved servers and APIs", flush=True)
     check(before["chats"] and before["projects"] and before["groups"] and before["memory"] and before["apitokens"], "seed data missing: " + json.dumps(before)[:400])
 
-    def verify(label, want_ver, a, extra=None, signed_out_ok=False):
+    late = []  # join codes made before the restart
+    def verify(label, want_ver, a, extra=None, signed_out_ok=False, restarted=True):
         def on_version():
             # A rollback to a version that keeps sessions unhashed signs browsers out: it cannot read the hashed
             # file (cmd/outpost/sessions.go).
@@ -357,6 +434,13 @@ def drill(old, new_bin, new_ver, results):
         until(f"controller on {want_ver}", on_version, 180)
         # otherwise the browser session from before the restart must still work (sessions.json)
         check(a.raw("GET", "/api/settings")[0] == 200, f"{label}: the session from before the restart was signed out")
+        check("Safe mode" not in open(D + "/ctl.log").read(), f"{label}: an update or a rollback counted as a crash (safe mode)")
+        if st["users"]:
+            if signed_out_ok and user.raw("GET", "/api/me")[0] == 401:
+                login(user, "drilluser", PW2)
+            check(user.raw("GET", "/api/chats")[0] == 200, f"{label}: the second user was signed out")
+        st3 = Api().raw("GET", "/api/settings", headers={"Cookie": "; ".join(f"{k}={v}" for k, v in cookie)})[0]
+        check(st3 == 401, f"{label}: a browser that had signed out is in again ({st3})")
         compare(before, snapshot(a, st), label)
         if extra:
             compare(extra, snapshot(a, st), label + " (data written by the newer version)")
@@ -370,6 +454,10 @@ def drill(old, new_bin, new_ver, results):
         c2, ans2 = chat(a, f"drill: after {label}")
         check(ans2, f"{label}: empty answer")
         planned(a, label)
+        for code in late if restarted else []:  # codes live in memory only: a restart ends them, and must not leave one that half works
+            check(join_status(code) == 403, f"{label}: a join code from before the restart was not refused")
+        newcomer(a, D, label)
+        late[:] = [a.call("POST", "/api/tokens", {})["token"]]
 
     step("upload " + new_ver)
     rel = a.call("POST", "/api/releases", data=open(new_bin, "rb").read(), headers={"X-Filename": "outpost-linux-amd64", "Content-Type": "application/octet-stream"}, timeout=300)
@@ -382,7 +470,7 @@ def drill(old, new_bin, new_ver, results):
     step(f"update node {old} -> {new_ver}")
     idle(a, "the node update"); a.call("POST", f"/api/nodes/{nid}/update")
     until("node on " + new_ver, lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == new_ver], 180)
-    verify("node update", new_ver, a)
+    verify("node update", new_ver, a, restarted=False)
 
     step("write data on " + new_ver)
     chat(a, "drill: written by " + new_ver)
@@ -396,13 +484,21 @@ def drill(old, new_bin, new_ver, results):
     step(f"roll controller back to {old}")
     idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
     time.sleep(2)
-    verify("controller rollback", old, a, newer, signed_out_ok=True)
+    verify("controller rollback", old, a, newer, signed_out_ok=tuple(int(x) for x in old.split("-")[0].split(".")) <= (1, 5, 10))
 
     step(f"update again to {new_ver}")
     idle(a, "the second update"); a.call("POST", "/api/controller/update")
     verify("second update", new_ver, a, newer)
     idle(a, "the second node update"); a.call("POST", f"/api/nodes/{nid}/update")
     until("node on " + new_ver + " again", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == new_ver], 180)
+
+    for how, sig in (("stop", signal.SIGTERM), ("kill", signal.SIGKILL)):
+        step(f"{how} the controller and start it again")
+        idle(a, "the restart"); end(D + "/ctl", sig)
+        try: os.remove(D + "/ctl/starts.json")  # a third start within five minutes is safe mode, as it should be here
+        except FileNotFoundError: pass
+        spawn(ctl, D + "/ctl.log", D)
+        verify(f"{how} and start", new_ver, a, newer)
     step("ok")
 
 def main():
@@ -430,6 +526,7 @@ def main():
                 results[old] = "ok"
             except Exception as e:
                 results[old] = f"FAIL: {e}"
+                print("  " + results[old], flush=True)
                 for f in ("ctl.log", "node.log"):
                     try: print(f"  --- last lines of {old}/{f}\n" + "".join(open(f"{RUN}/{old}/{f}").readlines()[-15:]))
                     except Exception: pass

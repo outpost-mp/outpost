@@ -183,7 +183,8 @@ the newest version again after the next update or restart.
 
 **Safe mode.** If the controller starts three times within five minutes it comes up with automatic resume
 and scheduled tasks switched off and says so in the banner at the top of the web UI, so one damaged task
-cannot keep it crash-looping. Restart it after fixing the cause (see the controller log) to leave safe mode.
+cannot keep it crash-looping. Updates and rollbacks do not count. Restart it after fixing the cause (see the controller log) to leave safe mode, once
+it has been up for five minutes.
 
 ## Nodes and controllers on different versions
 
@@ -220,7 +221,7 @@ that name is blocked at that address for 15 minutes; other people behind the sam
 same person can still sign in from elsewhere. After 30 failed sign-ins from one address, whatever the names, the whole
 address is blocked for 15 minutes (the page shows the failure count and who is blocked, as "name at address"). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
 Sign out, and **Sign out everywhere**. Sign-ins are stored hashed, like API tokens, so a copy of the data folder does not let
-anyone in as you. Older versions (1.5.9 and before) stored them as they are: the first start after the update converts them, so you stay
+anyone in as you. Older versions (1.5.10 and before) stored them as they are: the first start after the update converts them, so you stay
 signed in, but **rolling the controller back to such a version signs everyone out**, also when a failed update rolls back by itself (passwords and API tokens keep working).
 Backups you made with the older version still hold sign-ins that work for up to 7 days after they were made; **Sign out
 everywhere** ends yours at once. **API tokens** are named, shown once, stored hashed, and sent

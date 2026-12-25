@@ -397,7 +397,7 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 	writeJSON(w, 200, map[string]string{"version": to})
 	go func() {
 		time.Sleep(500 * time.Millisecond)
-		c.prepareRestart("rollback")
+		c.prepareSwitch("rollback")
 		c.dropChatCopies(to)
 		restartInto(target.path, os.Args[1:])
 		noChatCopies.Store(false)
