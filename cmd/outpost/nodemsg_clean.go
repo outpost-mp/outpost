@@ -73,6 +73,9 @@ func (hb *Heartbeat) clean() {
 	hb.PackageStoreBytes = clampI(hb.PackageStoreBytes, 0, maxReportedBytes)
 	hb.OOMKills, hb.ServerCrashes, hb.LastCrash = min(hb.OOMKills, maxReportedCounter), clampI(hb.ServerCrashes, 0, maxReportedCounter), cutText(hb.LastCrash)
 	hb.LoadedModel, hb.LlamaError, hb.Engine, hb.RPCEndpoint, hb.PausedBy = cutText(hb.LoadedModel), cutText(hb.LlamaError), cutText(hb.Engine), cutText(hb.RPCEndpoint), cutText(hb.PausedBy)
+	if b := hb.Battery; b != nil {
+		b.Percent = clampI(b.Percent, -1, 100)
+	}
 	hb.Agent.clean()
 	if s := hb.Storage; s != nil {
 		s.Models, s.Packages, s.Runtimes, s.Other = clampI(s.Models, 0, maxReportedBytes), clampI(s.Packages, 0, maxReportedBytes), clampI(s.Runtimes, 0, maxReportedBytes), clampI(s.Other, 0, maxReportedBytes)

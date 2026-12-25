@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"outpost/internal/platform"
 	"outpost/internal/sandbox"
 )
 
@@ -53,6 +54,21 @@ func (n *Node) mcpTestBuild() {
 		}
 		time.Sleep(300 * time.Millisecond)
 		return os.CopyFS(out, os.DirFS(filepath.Join(dir, from)))
+	}
+}
+
+// OUTPOST_TEST_POWER is a file that stands in for this machine's battery and heat (testing/e2e/laptop.py writes it):
+// platform.Power as JSON. Without the file the machine is no laptop.
+func (n *Node) powerTestBuild() {
+	path := os.Getenv("OUTPOST_TEST_POWER")
+	if path == "" {
+		return
+	}
+	n.rest.read = func() (p platform.Power) {
+		if b, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(b, &p)
+		}
+		return p
 	}
 }
 

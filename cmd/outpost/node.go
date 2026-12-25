@@ -94,6 +94,8 @@ type Node struct {
 	pauseMu     sync.Mutex          // held while the pause changes, here and in that file; taken before mu
 	pausedBy    string              // tray | web
 	pausedUntil time.Time           // resume on its own after this (zero: no end)
+	rest        restState           // a laptop on battery or very hot takes no new work (node_rest.go); its own lock
+	games       gameWatch           // the game that runs here (node_games.go); its own lock
 	stoppedJobs map[string]bool     // jobs cancelled by "Pause now" in the tray; reported as retryable
 	online      bool                // connected and welcomed by the controller
 	problem     string              // why connecting fails, when the tray can help (node_lnp.go)
@@ -135,6 +137,8 @@ type Node struct {
 	roomMu      sync.Mutex             // one room check (and its cleanup) at a time (reserveRoom)
 	pendingRoom map[string]pendingCopy // model copies in progress, by model name
 	limitAt     int64
+
+	gpuStop atomic.Pointer[time.Time] // when a model server last ended (node_freevram.go)
 }
 
 func (n *Node) agentDir() string { return filepath.Join(n.dataDir, "agent") }
@@ -269,6 +273,7 @@ func runNode(args []string) error {
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),
 		args: stripJoin(os.Args[1:]), local: *local}
 	n.mcpTestBuild()
+	n.powerTestBuild()
 	n.llama = newLlamaMgr(n)
 	n.loadNetLockState() // before any model starts
 	n.sd = newSDMgr(n)
@@ -330,6 +335,7 @@ func runNode(args []string) error {
 
 	n.leaveOldCluster()
 	n.loadPaused()
+	n.loadRest()
 	n.startControl()
 	freed := n.sweepWorkRoot()
 	log.Printf("outpost node %s starting; node id %s; work root %s (startup sweep freed %d bytes)", Version, n.config().NodeID, n.workRoot, freed)
@@ -999,6 +1005,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.keepRAM.Store(max(s.KeepFreeRAM, 0))
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
+	n.restSet(s.WorkOnBattery)
 	netguard.SetOn(s.LocalOnly)
 	n.mcpSettings(s.MCPRun)
 	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock {
@@ -1142,14 +1149,17 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	n.ext.observe(&hb)
 	n.vllm.observe(&hb)
 	if !n.ext.attached() && !n.vllm.active() {
-		n.llama.yieldObserve(hb.GPUUtilPct, time.Now())
-		if n.llama.isYielding() {
-			hb.InferenceRdy, hb.GPUYielding = false, true
+		now := time.Now()
+		n.llama.yieldObserve(n.gpuSeen(&hb, now), now)
+		if yielding, game := n.llama.yieldState(); yielding {
+			hb.InferenceRdy, hb.GPUYielding, hb.GPUGame = false, true, game
 		}
 	}
 	hb.Agent = readProcStats()
 	hb.RPCEndpoint = n.rpc.current()
 	hb.ImageServer = n.sd != nil && n.sd.running()
+	n.restObserve(time.Now())
+	hb.Battery = n.restReport()
 	hb.Paused, hb.PausedBy, hb.PausedUntil = n.pauseInfo()
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes
@@ -1425,6 +1435,10 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 
 	log.Printf("job %s (%s) received", jd.JobID, jd.Kind)
 	if n.isPaused() {
+		if n.restWhy() != "" {
+			fail(errf("busy", true, "node is a laptop on battery or too hot: plug it in, or let it work with the button in its details on the Nodes page or with Accept new work in its tray icon"))
+			return
+		}
 		fail(errf("busy", true, "node is paused: resume it in its details on the Nodes page, or with Accept new work in its tray icon"))
 		return
 	}

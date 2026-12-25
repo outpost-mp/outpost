@@ -197,6 +197,30 @@ the built-in node on the controller never sleeps.
   hour. Anything else running on the machine is suspended with it, so use this on machines that are for
   Outpost.
 
+## Laptops on battery
+
+A laptop that is a node pauses by itself when it runs on its battery: it finishes the work it has and takes no
+new work. It takes work again as soon as it is plugged in. It does the same when it is very hot, until it has
+been cool for three minutes. A plug that is out for less than half a minute does not count.
+
+While it rests, the Nodes page says *On battery* or *Too hot*, which is not counted under *Needs attention*, and
+the node's history notes when it began and ended. A loaded model stays loaded, and a laptop that lends memory to
+a pool keeps lending it.
+
+There are two ways around it:
+
+- **Work anyway**, in the node's details, lets it work until it is plugged in, or has cooled. The next time on
+  battery pauses it again. **Accept new work** in its tray icon does the same, and an update or a restart of
+  Outpost does not end it; a restart of the machine does.
+- **Pauses on battery**, under **Power and hours** in the node's **All settings…** window, turns it off for good.
+  The setting shows on laptops only.
+
+Desktops and servers never do this, also with a UPS: the machine itself must say that it is a portable one, in its
+firmware on Linux and Windows, or by having a built-in battery on a Mac. A laptop whose firmware does not say so, or
+a virtual machine on a laptop, is not recognised and works on. *Very hot* means that macOS holds the machine back
+hard, or that a Linux laptop is within 3 °C of the point where it switches itself off. A laptop that is only warm and
+a little slower from running a model works on. On Windows heat is not measured. None of this has been tried on a
+real laptop yet.
 
 ## A node's details and All settings
 
@@ -208,7 +232,7 @@ that differs on this node, the storage bar, recent jobs and the node's history.
 **All settings…** opens the node's settings window. Every setting is a row with its value, the default when it
 differs (marked with a blue dot) and *Change* or *Reset*, in six sections: **Model** (model control, unload when
 idle, memory kept free, yield the GPU, target speed, the speed checks), **Power and hours** (working hours, sleep
-when idle, pause), **Commands** (allow commands, sandbox, everyone's commands, tools), **Storage** (use, limit,
+when idle, pauses on battery, pause), **Commands** (allow commands, sandbox, everyone's commands, tools), **Storage** (use, limit,
 what happens when full, stored models, encrypted chat caches), **Engine** (llama.cpp, vLLM install, update and
 idle unload, an attached model server) and **Identity** (name, labels, machine, remove). The box at the top
 left searches setting names and their help text across all sections, and **Changed** shows only what differs
@@ -346,11 +370,19 @@ fills the form, and *Delete* removes it. Pool helpers are not part of a saved se
   and allowing lets chats switch models there from then on; tasks still leave the node's model alone.
 
 **Yield GPU to other programs** (per node, on by default; in the node's **All settings…** window). On a desktop that is also used
-for games, the model is unloaded when the node is not answering anything and the GPU stays more than 35% busy
-for 30 seconds, and loaded again after five minutes below 10%. While unloaded the node says *GPU in use by another program* and the
-controller sends the node no work. It uses the utilisation the node already reports, so it cannot tell a game
-from any other program, and image generation on the same node counts as another program. The reading comes
-from the hardware sample (amdgpu sysfs on Linux, performance counters on Windows, `ioreg` on Apple Silicon Macs, which needs no sudo). On Linux, NVIDIA cards are read with `nvidia-smi`, so it works there only when that tool is installed. Neither reading has been tried with a real game.
+for games, the model makes room for them, and the controller sends the node no work meanwhile. Two things start it, both only while the node is not answering anything:
+
+- **A game is running.** A program counts as a game when it runs from a folder where Steam, Epic, GOG, Xbox, EA,
+  Ubisoft, Riot or Heroic install games. The model is unloaded at once, stays away while the game runs (in its
+  menus too), and loads again a minute after the game ends. The node says *Game running*. Which game it is
+  stays in the node's own log. Launchers and common tools from those stores (Wallpaper Engine, Blender, SteamVR
+  and others) do not count. A program that leaves the GPU below 10% for half an hour is ignored until it uses the
+  GPU again. A game installed elsewhere is noticed by the second rule.
+- **The GPU is busy.** When it stays more than 35% busy for 30 seconds, whatever the program, the model is unloaded, and loaded again after five
+  minutes below 10%. The node says *GPU in use by another program*. Image generation on the same node counts as another program.
+
+A pooled model stays loaded in both cases. The GPU reading comes
+from the hardware sample (amdgpu sysfs on Linux, performance counters on Windows, `ioreg` on Apple Silicon Macs, which needs no sudo). On Linux, NVIDIA cards are read with `nvidia-smi`, so the second rule works there only when that tool is installed. Neither rule has been tried with a real game.
 
 ## Using a model server you run yourself (vLLM, Strata and others)
 

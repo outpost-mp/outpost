@@ -80,7 +80,10 @@ function nodeFacts(n) {
     if (lf) issues.push({ lvl: 'bad', short: 'Failed', text: lf.error || 'The last model operation failed.', act: 'load', fix: 'Load model…' });
     else if (hb && hb.engine && hb.llama_error && !ready) issues.push({ lvl: 'warn', short: 'Server not answering', text: hb.llama_error });
     else if (hb && hb.llama_error && !ready) issues.push({ lvl: 'bad', short: 'Model error', text: hb.llama_error, act: 'load', fix: 'Load model…' });
-    if (hb && hb.paused) issues.push({ lvl: 'warn', short: 'Paused', text: pauseText(n), ...(canPause(n) ? { act: 'node-resume', fix: 'Resume' } : {}) });
+    const bat = hb && hb.battery;
+    if (restWhy(n)) issues.push({ lvl: 'info', short: hb.paused_by === 'heat' ? 'Too hot' : 'On battery', text: pauseText(n), ...(canPause(n) ? { act: 'node-resume', fix: 'Work anyway' } : {}) });
+    else if (bat && bat.bypass && !hb.paused) issues.push({ lvl: 'info', short: bat.on_battery ? `Battery${batteryPct(bat)}` : 'Hot', text: bypassText(bat) });
+    else if (hb && hb.paused) issues.push({ lvl: 'warn', short: 'Paused', text: pauseText(n), ...(canPause(n) ? { act: 'node-resume', fix: 'Resume' } : {}) });
     if (h.os === 'linux' && ((h.gpus || []).some((x) => x.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available) issues.push({ lvl: 'warn', short: 'No Vulkan', text: 'GPU found, but no Vulkan driver, so models run on CPU.' });
     if ((h.missing_drivers || []).length) issues.push({ lvl: 'warn', short: 'GPU driver', text: `${h.missing_drivers.map((g) => g.name || 'A GPU').join(', ')} found, but no Vulkan driver for it, so it is not used.` });
     if (h.models_free_bytes && h.models_free_bytes < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(h.models_free_bytes)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
@@ -190,11 +193,12 @@ function nodeStatus(n, f) {
   if (!n.online) return [n.asleep_since ? asleepWord(n) : 'Offline', 'off'];
   if (f.worst === 'bad') return ['Failed', 'bad'];
   if (f.issues.some((i) => i.short === 'Paused')) return ['Paused', 'warn'];
+  if (restWhy(n)) return [f.hb.paused_by === 'heat' ? 'Too hot' : 'On battery', 'idle'];
   if (n.off_hours) return ['Off hours', 'idle'];
   if (n.lending_to) return ['Lending memory', 'busy'];
   if (opActive(n)) return ['Setting up', 'busy'];
   if (!f.loaded) return ['No model', 'idle'];
-  if (f.hb.gpu_yielding) return ['GPU in use', 'idle'];
+  if (f.hb.gpu_yielding) return [f.hb.gpu_game ? 'Game running' : 'GPU in use', 'idle'];
   if (f.hb.idle_unloaded) return ['Idle, unloaded', 'idle'];
   if (!f.ready) return ['Starting', 'busy'];
   return f.hb.inference_busy ? ['Working', 'on'] : ['Ready', 'on'];
@@ -538,7 +542,7 @@ function nodeCard(n, simple) {
       ${gpuCheckLine(n, h)}
       ${specCheckLines(h)}
       ${moeCheckLines(h)}
-      ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}`;
+      ${n.online ? `<div class="sub u15" title="Unloads the model while a game runs or another program keeps the GPU busy, and loads it again when that is over.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}`;
   const engineSet = simple ? '' : `      <div class="sub u15">${h.runtime ? `llama.cpp ${esc(h.runtime.build)} · ${esc(h.runtime.variant)}` : 'llama.cpp installs on first load'}${stored.length ? ' · stored: ' + stored.map((m) => `${esc(m.name)}${inUse.has(m.name) ? '' : ` <a href="#" data-act="rm-node-model" data-id="${n.id}" data-name="${esc(m.name)}" title="Delete from this node">×</a>`}`).join(', ') + (n.online ? ` · <a href="#" data-act="clean" data-id="${n.id}">clean up…</a>` : '') : ''}</div>
       ${engineLine(n, false)}`;
   const modelBox = n.lending_to ? `<div class="model-box">
@@ -559,7 +563,7 @@ function nodeCard(n, simple) {
       <div class="muted small">Served by ${esc(hb.engine)}, a model server attached to this node${h.attach ? ` at <span class="mono">${esc(h.attach.url)}</span>${h.attach.has_key ? ' (key set)' : ''}` : ''}. Outpost cannot load, change or unload models here. ${h.attach && h.attach.remote ? 'It was set up on the node for a server on another machine: to go back to llama.cpp, run <code>outpost engine detach</code> on the node.' : canAttach(n) ? 'Detach to go back to llama.cpp.' : 'To go back to llama.cpp, run <code>outpost engine detach</code> on the node.'}</div>
       ${opView(n, true)}
     </div>` : `<div class="model-box">
-      <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>' : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
+      <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? (hb.gpu_game ? '<span title="Unloaded because a game is running on this machine. It loads again a minute after the game ends.">game running</span>' : '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>') : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
       ${recRow(n, loaded)}
       ${h.freed_note && srvNow() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
@@ -579,7 +583,7 @@ function nodeCard(n, simple) {
     ${gpus}
     ${igpuLines(h)}
     ${histBox(n)}
-    ${paused ? `<div class="note warn u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">Resume</button>` : ''}</div>` : ''}
+    ${paused ? `<div class="note warn u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">${restWhy(n) ? 'Work anyway' : 'Resume'}</button>` : ''}</div>` : ''}${n.online && hb && hb.battery && hb.battery.bypass && !paused ? `<div class="note u17 nv-note">${esc(bypassText(hb.battery))}</div>` : ''}
     <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
   if (simple) return `<div class="card">${paneTop}${modelBox}</div>`;
   return `<div class="card">
@@ -715,8 +719,16 @@ function histBox(n) {
 
 // Pause from the web UI (node_control.go applyPause). Older nodes only pause from their tray icon.
 function canPause(n) { return n.online && ((n.hello || {}).features || []).includes('node.pause'); }
+// A laptop rests by itself on battery and when very hot (node_rest.go); Resume lets it work until that ends.
+function restWhy(n) { const hb = n.online && n.heartbeat; return hb && hb.paused && (hb.paused_by === 'battery' || hb.paused_by === 'heat') ? hb.paused_by : ''; }
+const batteryPct = (b) => b && b.percent >= 0 ? ` ${b.percent}%` : '';
+function bypassText(b) { return b.on_battery ? `Working on battery${batteryPct(b)} because you allowed it. After it is plugged in, the next time on battery pauses it again.` : 'Working although it is very hot, because you allowed it, until it has cooled.'; }
 function pauseText(n) {
   const hb = n.heartbeat || {};
+  if (restWhy(n)) {
+    const jobs = n.running_jobs ? `finishes its ${n.running_jobs} running job${n.running_jobs === 1 ? '' : 's'} and takes no new work` : 'takes no new work';
+    return hb.paused_by === 'heat' ? `Very hot: it ${jobs} until it has cooled.` : `On battery${batteryPct(hb.battery)}: it ${jobs} until it is plugged in.`;
+  }
   const by = hb.paused_by === 'web' ? 'from the web UI' : 'from its tray icon';
   const until = hb.paused_until ? ` until ${new Date(hb.paused_until).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : '';
   const how = canPause(n) ? 'Resume here or with Accept new work in its tray icon.' : 'Choose Accept new work in its tray icon to resume.';
@@ -734,7 +746,7 @@ async function pauseNode(id, v) {
   const [mode, mins] = v.split(':');
   const n = nodeById(id);
   if (mode === 'now' && n.running_jobs && !await askConfirm(`Pause ${nodeName(n)} now? Its ${n.running_jobs} running job${n.running_jobs === 1 ? '' : 's'} will stop and go to other nodes.`)) { renderNodes(); return; }
-  try { await post(`/api/nodes/${id}/pause`, { mode, minutes: parseInt(mins || '0', 10) }); toast(mode === 'resume' ? 'Resumed' : 'Paused'); refresh(); }
+  try { await post(`/api/nodes/${id}/pause`, { mode, minutes: parseInt(mins || '0', 10) }); toast(mode === 'resume' ? (restWhy(n) === 'battery' ? 'Working until it is plugged in' : restWhy(n) ? 'Working until it has cooled' : 'Resumed') : 'Paused'); refresh(); }
   catch (e) { toast(e.message); renderNodes(); }
 }
 function sandboxPicker(n) {
@@ -897,6 +909,11 @@ async function setNodeSleep(id) {
 async function toggleYield(id) {
   const n = nodeById(id);
   try { await post(`/api/nodes/${id}/settings`, { yield_gpu: n.yield_gpu === false }); toast((n.yield_gpu !== false) ? 'Off' : 'On: the model unloads while another program keeps the GPU busy'); } catch (e) { toast(e.message); }
+  refresh();
+}
+async function toggleBattery(id) {
+  const n = nodeById(id), on = !n.work_on_battery; // on: it works on battery too
+  try { await post(`/api/nodes/${id}/settings`, { work_on_battery: on }); toast(on ? 'Off: this laptop also works on battery and when very hot' : 'On: this laptop takes no new work on battery or when very hot'); } catch (e) { toast(e.message); }
   refresh();
 }
 // igpuLines names the node's integrated GPUs and whether they run models: never next to a discrete

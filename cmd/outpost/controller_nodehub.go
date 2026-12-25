@@ -429,6 +429,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &hb) == nil {
 			hb.clean() // another machine's numbers: brought into range once, here (nodemsg_clean.go)
 			hb.recv = time.Now()
+			c.noteRestLocked(nodeID, c.peekLiveLocked(nodeID).hb, &hb)
 			c.liveLocked(nodeID).hb = &hb
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
 			c.noteModelUseLocked(nodeID, &hb)

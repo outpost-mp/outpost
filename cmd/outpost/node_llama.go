@@ -299,6 +299,7 @@ type llamaMgr struct {
 	wakeMu    sync.Mutex // one reload at a time
 	yieldMu   sync.Mutex // guards yield (gpu_yield.go)
 	yield     gpuYield
+	yieldTurn sync.Mutex // one look at the other programs, with the unload it may lead to, at a time
 
 	rechecking atomic.Bool // afterQuietStop is looking at the server (node_watchdog.go)
 
@@ -484,6 +485,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 			_ = cmd.Process.Kill()
 			<-exited
 		}
+		l.n.noteGPUStop()
 	}
 	l.n.kvAfterStop(kv)
 	return epoch, true

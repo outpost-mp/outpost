@@ -56,6 +56,9 @@ var nodeLockKind = map[string]string{
 	"Node.storeMu":       lockTurn, // the package store's folder: measured or removed under it
 	"llamaMgr.mu":        lockState,
 	"llamaMgr.yieldMu":   lockState,
+	"llamaMgr.yieldTurn": lockTurn, // one look at the other programs, with its unload, at a time
+	"restState.mu":       lockState,
+	"gameWatch.mu":       lockState,
 	"llamaMgr.wakeMu":    lockTurn, // one reload of an idle-unloaded model at a time
 	"vllmMgr.mu":         lockState,
 	"vllmMgr.opMu":       lockTurn, // one load or stop at a time
@@ -332,7 +335,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
 			"fpMu":     "cfg otherCfg",
@@ -355,7 +358,7 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "llamaMgr",
 		guard: fieldsOf(map[string]string{
-			gIsLock:   "mu wakeMu yieldMu",
+			gIsLock:   "mu wakeMu yieldMu yieldTurn",
 			gStart:    "n pause",
 			gOwn:      "rechecking",
 			"yieldMu": "yield",

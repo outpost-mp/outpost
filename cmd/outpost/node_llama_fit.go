@@ -96,6 +96,7 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 	if vram == 0 || ml.Ctx <= 0 {
 		return
 	}
+	total := vram
 	// The owner's reserve (keepfree.go) is not ours to use: size the cache and the experts' split for what is left.
 	if keep := uint64(max(n.keepVRAM.Load(), 0)); keep > 0 {
 		vram -= min(keep, vram)
@@ -111,7 +112,7 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 		// The memory the cards have free now, when llama-server says (another program may hold some),
 		// never more than their total; the RAM side is checked against the machine's RAM.
 		usable := float64(vram)*0.9 - float64(600<<20)
-		if free, ok := n.freeVRAM(n.currentRuntime()); ok && free < vram {
+		if free, ok := n.freeVRAMSettled(n.currentRuntime(), total); ok && free < vram {
 			usable = float64(free)*0.9 - float64(600<<20)
 		}
 		plan = moePlan{Shape: shape, Usable: usable}

@@ -275,6 +275,8 @@ type NodeSettings struct {
 	EngineIdle bool `json:"engine_idle,omitempty"`
 	// MCPRun lets this node run MCP servers as programs in a sealed space (node_mcp.go).
 	MCPRun bool `json:"mcp_run,omitempty"`
+	// WorkOnBattery: a laptop takes new work also on battery and when very hot (node_rest.go).
+	WorkOnBattery bool `json:"work_on_battery,omitempty"`
 }
 
 // SleepAnswer is the controller's "not now" to a node.sleep_request.
@@ -319,10 +321,12 @@ type Heartbeat struct {
 	RPCEndpoint       string      `json:"rpc_endpoint,omitempty"`        // set while lending memory
 	ImageServer       bool        `json:"image_server,omitempty"`        // the picture server (stable-diffusion.cpp, no API key) is running
 	Paused            bool        `json:"paused,omitempty"`              // no new work (set from the tray icon or the web UI)
-	PausedBy          string      `json:"paused_by,omitempty"`           // tray | web
+	PausedBy          string      `json:"paused_by,omitempty"`           // tray | web | battery | heat (node_rest.go)
 	PausedUntil       *time.Time  `json:"paused_until,omitempty"`        // a timed pause ends on its own then
 	PackageStoreBytes int64       `json:"package_store_bytes,omitempty"` // clean package store for exec jobs (node_pkgcache.go)
 	GPUYielding       bool        `json:"gpu_yielding,omitempty"`        // the model is unloaded because another program is using the GPU
+	GPUGame           bool        `json:"gpu_game,omitempty"`            // with GPUYielding: that program is a game (node_games.go)
+	Battery           *LaptopInfo `json:"battery,omitempty"`             // only from laptops
 	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
@@ -330,6 +334,14 @@ type Heartbeat struct {
 	ServerCrashes     int         `json:"server_crashes,omitempty"`      // model servers that died on their own since this program started
 	LastCrash         string      `json:"last_crash,omitempty"`          // the last of them
 	Agent             *ProcStats  `json:"agent,omitempty"`               // what the node's own process uses, for GET /metrics (procstats.go); nil from older nodes
+}
+
+// LaptopInfo is a laptop's battery and heat (node_rest.go).
+type LaptopInfo struct {
+	Percent   int  `json:"percent"`              // -1 = unknown
+	OnBattery bool `json:"on_battery,omitempty"` // it is not plugged in
+	Hot       bool `json:"hot,omitempty"`        // it slows itself down hard, or is close to switching itself off
+	Bypass    bool `json:"bypass,omitempty"`     // told to work all the same, until it is plugged in or has cooled
 }
 
 // StorageUse is what Outpost keeps on a node's disk, by kind, measured every
