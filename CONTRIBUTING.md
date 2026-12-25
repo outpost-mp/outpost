@@ -89,6 +89,8 @@ standing preferences. It is checked into the repository and worth a read.
 - Code on a node that starts a server program asks `n.leavingErr()` before it starts it and again in the
   locked step that makes the process known to its manager: a node that is being updated or restarted
   has stopped its servers, and one started after that outlives the process.
+- Tests wait for the thing itself, not for a fixed time, and what a test starts ends before it does:
+  "Tests that fail at random" in `testing/README.md`.
 - A fault that needs two things in one order is tested by making that order happen, not by waiting
   for it: stop the code at a named point (`llamaMgr.at`, nil outside tests) and let the other thing
   happen there, as `node_timing_test.go` does.

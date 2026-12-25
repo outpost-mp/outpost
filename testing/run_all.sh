@@ -8,6 +8,7 @@
 #                                  one part of them, as CI does on three machines
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
 #   sh testing/run_all.sh perf     the controller under 10 to 1,000 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
+#   sh testing/run_all.sh late     unit tests whose work goes on after they have ended (testing/late_writes.sh, about 3 minutes)
 #   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
@@ -93,6 +94,12 @@ perf() {
 	go test -tags perf -count=1 -timeout 10m -run TestPerfStash -v ./cmd/outpost
 	step "what an unused cluster uses (testing/idle_use.py)"
 	python3 testing/idle_use.py
+	late # here because the nightly run does "perf": too slow for every pull request
+}
+
+late() {
+	step "tests that write after they have ended (testing/late_writes.sh)"
+	sh testing/late_writes.sh
 }
 
 # fuzz runs every Go fuzz test in turn (go test can only fuzz one at a time). A failure stops the run; go
@@ -187,8 +194,9 @@ test) step "go test"; gotest ;;
 race) race ;;
 e2e) e2e ;;
 perf) perf ;;
+late) late ;;
 fuzz) fuzz ;;
 all) fast; race; e2e ;;
-*) echo "usage: sh testing/run_all.sh [fast|test|race|e2e|perf|fuzz|all]" >&2; exit 2 ;;
+*) echo "usage: sh testing/run_all.sh [fast|test|race|e2e|perf|late|fuzz|all]" >&2; exit 2 ;;
 esac
 step "done: ${1:-fast} passed"

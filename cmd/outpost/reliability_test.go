@@ -51,6 +51,8 @@ func TestDamagedTaskIsRecoveredOrMovedAside(t *testing.T) {
 }
 
 func TestLogLinesSaveOnceAfterDelay(t *testing.T) {
+	asyncStateWrites = true
+	defer func() { asyncStateWrites = false }()
 	tk := &Task{ID: "t1", Status: "running"}
 	tk.dir = t.TempDir()
 	tk.logf("info", "one")
