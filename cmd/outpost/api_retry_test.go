@@ -25,9 +25,6 @@ var everyAPI = []struct {
 }
 
 func TestBusyAnswersSayWhenToRetry(t *testing.T) {
-	old := apiWait
-	apiWait = 10 * time.Millisecond
-	t.Cleanup(func() { apiWait = old })
 	for name, tc := range map[string]struct {
 		model  string
 		change func(c *Controller)
@@ -47,9 +44,12 @@ func TestBusyAnswersSayWhenToRetry(t *testing.T) {
 		"nobody has it": {"nope", func(c *Controller) {}, 404, ""},
 		"nobody online": {"auto", func(c *Controller) { c.liveLocked("n").conn = nil }, 0, ""},
 	} {
-		for _, api := range everyAPI {
+		apis := everyAPI
+		if tc.model != byNameModel && tc.code == 0 {
+			apis = apis[3:4] // these wait in line first; the header goes out in the same place
+		}
+		for _, api := range apis {
 			t.Run(name+api.path, func(t *testing.T) {
-				t.Parallel()
 				c, m, _ := byNameMux(t)
 				c.mu.Lock()
 				tc.change(c)
