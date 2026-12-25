@@ -82,7 +82,7 @@ async function nkAction(kind, value) {
   if (kind === 'resume') return nkRun('Resume', ns, (n) => post(`/api/nodes/${n.id}/pause`, { mode: 'resume', minutes: 0 }));
   if (kind === 'wake') return nkRun('Wake', ns, (n) => post(`/api/nodes/${n.id}/wake`, {}), 'a node that wakes connects within a minute or two');
   if (kind === 'update') {
-    if (!await askConfirm(`Update ${names}? One node per platform goes first and is checked; the rest follow only if it passes, and a failed one is rolled back.`)) return;
+    if (!await askConfirm(`Update ${names}? One node per platform goes first and is checked, then the rest in small groups. A node that fails is rolled back and the rest are left as they are.`)) return;
     nkBusy = true; nkResult = 'Update: starting…'; renderNodes();
     try {
       const r = await post('/api/nodes/update', { ids: ns.map((n) => n.id) });

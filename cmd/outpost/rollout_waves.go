@@ -1,0 +1,286 @@
+package main
+
+// Waves: how a rollout (rollout.go) goes on after its first nodes. They used to be followed by all the others at once, so
+// every copy of a model could be away together, and a build that fails only on some machines reached all of them.
+//
+//   - A wave is twice as big as the one before, and at most a third of the nodes being updated (at least 2). Three nodes
+//     take two steps, ten take four, five hundred about ten.
+//   - A wave is over when each of its nodes is back on the new version and passed the check a first node gets. One that
+//     fails is rolled back, the version is held and the nodes still waiting are left alone.
+//   - A node that serves a model waits while the only other copies are on nodes that this rollout has restarted. A model
+//     with a single copy still pauses.
+//   - The nodes of a pool go together: any one of them stops the pooled model, so one stop is enough.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// waveSize is how many nodes the next wave may have after one of prev, in an update of total nodes.
+func waveSize(prev, total int) int {
+	return min(2*max(prev, 1), max(2, (total+2)/3))
+}
+
+// rolloutRun is what a rollout remembers between its waves. Only its own goroutine uses it once it runs.
+type rolloutRun struct {
+	groups  map[string][]string // system -> nodes, best first node first
+	waiting []string            // systems whose first node must wait for another copy of its model
+	total   int
+	serves  map[string]string // node -> the model it served when the rollout began (a pool counts as its main node)
+	touched map[string]bool   // nodes (a pool: its main node) that this rollout restarted
+	tested  map[string]string // system -> SHA-256 of the build its first node passed with
+	version map[string]string // system -> version of that build
+	passed  int
+	hold    string   // the held version when the rollout began
+	left    []string // nodes that were not updated, with the reason
+}
+
+// modelCopies counts, per model, the copies that answer now and those this rollout has taken away for the moment. It is
+// built once per wave: counting for each node would go over all nodes for each of them, with c.mu held.
+type modelCopies struct {
+	run     *rolloutRun
+	lenders map[string]string // helper -> main node of its pool
+	model   map[string]string // node -> model it serves now
+	ready   map[string]int
+	away    map[string]int
+}
+
+// servesNowLocked is the model that calls can reach on this node now, or "".
+func (c *Controller) servesNowLocked(id string) string {
+	hb, u, stale := c.peekLiveLocked(id).hb, c.peekLiveLocked(id).update, c.peekLiveLocked(id).poolStale
+	if c.peekLiveLocked(id).conn == nil || hb == nil || hb.Paused || !hb.InferenceRdy {
+		return ""
+	}
+	if u != nil && slices.Contains([]string{"sent", "downloading", "installing", "restarting"}, u.State) && time.Since(u.Updated) < 10*time.Minute {
+		return "" // about to restart
+	}
+	if n := c.nodes[id]; n != nil && len(n.Pool) > 0 && !stale.IsZero() && c.poolingOnLocked() {
+		return "" // its pool is about to be set up again
+	}
+	return hb.LoadedModel
+}
+
+func (c *Controller) modelCopiesLocked(run *rolloutRun) *modelCopies {
+	mc := &modelCopies{run: run, lenders: map[string]string{}, model: map[string]string{}, ready: map[string]int{}, away: map[string]int{}}
+	if c.poolingOnLocked() {
+		mc.lenders = c.lendersLocked()
+	}
+	for id := range c.nodes {
+		if m := c.servesNowLocked(id); m != "" {
+			mc.model[id] = m
+			mc.ready[m]++
+		} else if m := run.serves[id]; m != "" && run.touched[id] {
+			mc.away[m]++
+		}
+	}
+	return mc
+}
+
+// main is the node whose model stops when id restarts: the main node of the pool it lends to, or itself.
+func (mc *modelCopies) main(id string) string {
+	if m := mc.lenders[id]; m != "" {
+		return m
+	}
+	return id
+}
+
+// lastCopy is the model nobody would serve if id restarted now although another copy is only away for its own restart.
+func (mc *modelCopies) lastCopy(id string) string {
+	m := mc.model[mc.main(id)]
+	if m != "" && mc.ready[m] == 1 && mc.away[m] > 0 {
+		return m
+	}
+	return ""
+}
+
+// take counts id as away. The update has not started yet: a node that then refuses it is counted afresh in the next wave.
+func (mc *modelCopies) take(id string) {
+	main := mc.main(id)
+	if m := mc.model[main]; m != "" {
+		mc.ready[m]--
+		mc.away[m]++
+		delete(mc.model, main)
+	}
+}
+
+// nextWaveLocked picks up to size nodes of queue. When it picks none, why says which model each of them waits for.
+func (c *Controller) nextWaveLocked(run *rolloutRun, queue []string, size int) (wave, rest []string, why map[string]string) {
+	mc := c.modelCopiesLocked(run)
+	pool := map[string][]string{} // main node -> the nodes of its pool in the queue
+	for _, id := range queue {
+		pool[mc.main(id)] = append(pool[mc.main(id)], id)
+	}
+	why = map[string]string{}
+	in := map[string]bool{}
+	for _, id := range queue {
+		if in[id] || len(wave) >= size {
+			continue
+		}
+		if m := mc.lastCopy(id); m != "" {
+			why[id] = m
+			continue
+		}
+		mc.take(id)
+		for _, member := range pool[mc.main(id)] {
+			in[member] = true
+			wave = append(wave, member)
+		}
+	}
+	for _, id := range queue {
+		if !in[id] {
+			rest = append(rest, id)
+		}
+	}
+	return wave, rest, why
+}
+
+// waitWave is nextWaveLocked that waits for restarted nodes to have their models loaded again. After rolloutModelWait it
+// gives up and returns no wave.
+func (c *Controller) waitWave(run *rolloutRun, queue []string, size int) (wave, rest []string, why map[string]string) {
+	for start, said := time.Now(), false; ; time.Sleep(rolloutPoll) {
+		c.mu.Lock()
+		wave, rest, why = c.nextWaveLocked(run, queue, size)
+		c.mu.Unlock()
+		if len(wave) > 0 || time.Since(start) > rolloutModelWait {
+			return wave, rest, why
+		}
+		if !said {
+			said = true
+			c.setRollout("rolling", fmt.Sprintf("Updated %d of %d; waiting for %s to be loaded again before its last copy restarts", run.passed, run.total, why[queue[0]]))
+		}
+	}
+}
+
+// startWave sends the update to the nodes of a wave and returns those that took it, and those that were busy.
+func (c *Controller) startWave(run *rolloutRun, wave []string) (infos []canaryInfo, busy []string, replaced bool) {
+	for _, id := range wave {
+		c.mu.Lock()
+		info := c.canaryInfoLocked(id)
+		main := id
+		if c.poolingOnLocked() {
+			if m := c.lendingToLocked(id); m != "" {
+				main = m
+			}
+		}
+		n, version := c.nodes[id], run.version[info.platform]
+		already := n != nil && n.Hello != nil && compareVersions(n.Hello.AgentVersion, version) >= 0
+		c.mu.Unlock()
+		if already { // somebody updated it by hand meanwhile
+			run.passed++
+			continue
+		}
+		info.sum, info.version = run.tested[info.platform], version
+		switch err := c.startNodeUpdateTo(id, info.sum); {
+		case err == nil:
+			run.touched[main] = true
+			infos = append(infos, info)
+		case errors.Is(err, errNodeBusy):
+			busy = append(busy, id)
+		default:
+			replaced = replaced || errors.Is(err, errReplaced)
+			run.left = append(run.left, info.name+" ("+err.Error()+")")
+		}
+	}
+	return infos, busy, replaced
+}
+
+// putOnHold says whether the version being rolled out was put on hold since the rollout began: a person rolled a node
+// back from it, or a node could not connect on it and went back by itself.
+func (c *Controller) putOnHold(run *rolloutRun) (string, bool) {
+	c.mu.Lock()
+	hold := c.settings.GitHubHoldVersion
+	c.mu.Unlock()
+	if hold == "" || hold == run.hold {
+		return "", false
+	}
+	for _, v := range run.version {
+		if compareVersions(v, hold) <= 0 {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+const stoppedReplaced = "A newer release replaced the tested one."
+
+// runWaves updates queue wave by wave after first nodes passed. It returns "" or why it stopped, and the nodes it did
+// not get to.
+func (c *Controller) runWaves(run *rolloutRun, queue []string, size int) (stopped string, untouched int) {
+	var busy []string
+	for again := false; ; {
+		if len(queue) == 0 {
+			if again || len(busy) == 0 {
+				return "", 0
+			}
+			again, queue, busy = true, busy, nil // a node with running jobs gets a second chance at the end
+		}
+		if v, held := c.putOnHold(run); held {
+			return fmt.Sprintf("A node went back from v%s while the others were being updated.", v), len(queue) + len(busy)
+		}
+		size = waveSize(size, run.total)
+		wave, rest, why := c.waitWave(run, queue, size)
+		if len(wave) == 0 {
+			for _, id := range queue {
+				run.left = append(run.left, fmt.Sprintf("%s (the only node serving %s until another copy is loaded again)", c.nodeLabel(id), why[id]))
+			}
+			queue = nil
+			continue
+		}
+		queue = rest
+		infos, wereBusy, replaced := c.startWave(run, wave)
+		if again {
+			for _, id := range wereBusy {
+				run.left = append(run.left, c.nodeLabel(id)+" ("+errNodeBusy.Error()+")")
+			}
+		} else {
+			busy = append(busy, wereBusy...)
+		}
+		if len(infos) > 0 {
+			c.setWave(infos, len(queue)+len(busy), fmt.Sprintf("Updated %d of %d; updating %s", run.passed, run.total, someNames(infos)))
+			if stopped = c.judge(run, infos, c.followNodes(infos), false); stopped != "" {
+				return stopped, len(queue) + len(busy)
+			}
+		}
+		if replaced {
+			return stoppedReplaced, len(queue) + len(busy)
+		}
+	}
+}
+
+// setWave shows which nodes are being updated now and how many still wait.
+func (c *Controller) setWave(infos []canaryInfo, rest int, text string) {
+	ids := make([]string, len(infos))
+	for i, in := range infos {
+		ids[i] = in.id
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rollout != nil {
+		c.rollout.State, c.rollout.Text, c.rollout.Wave, c.rollout.Rest = "rolling", text, ids, rest
+	}
+}
+
+// leftText names the nodes that were left as they are, the first ten of them.
+func (run *rolloutRun) leftText() string {
+	if n := len(run.left); n > 10 {
+		return strings.Join(run.left[:10], "; ") + fmt.Sprintf("; and %d more", n-10)
+	}
+	return strings.Join(run.left, "; ")
+}
+
+// someNames is up to three names, the rest counted.
+func someNames(infos []canaryInfo) string {
+	names := make([]string, len(infos))
+	for i, in := range infos {
+		names[i] = in.name
+	}
+	sort.Strings(names)
+	if len(names) > 4 {
+		return strings.Join(names[:3], ", ") + fmt.Sprintf(" and %d more", len(names)-3)
+	}
+	return strings.Join(names, ", ")
+}

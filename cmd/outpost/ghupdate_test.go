@@ -93,6 +93,25 @@ func TestCheckGitHubStoresVerifiedRelease(t *testing.T) {
 	}
 }
 
+// A newer release does not replace the one the nodes are being updated to: those still waiting would get no update, or
+// one that no first node tried.
+func TestCheckGitHubLeavesTheReleaseOfARunningRollout(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses the test binary as an ELF")
+	}
+	srv, _ := ghStub(t, false)
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c := &Controller{dataDir: t.TempDir(), releases: map[string]*Release{}, nodes: map[string]*NodeRec{}}
+	c.rollout = &rolloutState{State: "rolling", Started: time.Now()}
+	if _, err := c.checkGitHub(context.Background()); err == nil || !strings.Contains(err.Error(), "being updated") || len(c.releases) != 0 {
+		t.Fatalf("err %v, releases %v", err, c.releases)
+	}
+	c.rollout.Ended = new(time.Time)
+	if _, err := c.checkGitHub(context.Background()); err != nil || len(c.releases) != 1 {
+		t.Fatalf("after the rollout: err %v, releases %v", err, c.releases)
+	}
+}
+
 func TestCheckGitHubRejectsBadChecksum(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("uses the test binary as an ELF")

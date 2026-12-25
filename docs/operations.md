@@ -32,7 +32,7 @@ that server. Checks and updates from GitHub are in daily use on a real cluster (
 
 **Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name. The button is **Update everything**. It updates one node of each system first and checks it (a model
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
-the controller included. While it runs, the bar fills with the share of machines finished (the nodes still waiting for the first node's check and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive. Once it passes, the other nodes update, then the controller restarts last, after the
+the controller included. While it runs, the bar fills with the share of machines finished (the nodes still waiting for their turn and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive. Once it passes, the other nodes update in waves ([below](#updating-in-waves)), then the controller restarts last, after the
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
 tasks, then stops and says so) and no transfer is running (below). The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
@@ -110,7 +110,7 @@ a real GitLab, Gitea or Forgejo instance; the private GitHub path likewise only 
 Or by hand:
 
 1. **Nodes page:** drop the new binaries anywhere on the page (or click the box to choose them), one per platform you use (`outpost-linux-amd64`, …).
-2. Click **Update everything** in the update bar: one node of each system first, then the other nodes, then the
+2. Click **Update everything** in the update bar: one node of each system first, then the other nodes in waves, then the
    controller (the web UI is part of it; you stay signed in). Under **Details** each row shows the machine's status, its version and a live progress bar.
    From 8 nodes the table groups them by platform (offline nodes in their own group): click a group row to
    open or close it. **Choose individually…** adds an **Update** button to each machine and an **Update these N** button
@@ -123,9 +123,23 @@ Updates need no root and survive reboots. Nodes with running jobs wait until the
 operating system and architecture first (one Linux amd64, one Windows, one Mac Apple Silicon and so on, because a build that works on
 Linux can still be broken on Windows or macOS), side by side. It waits up to 15 minutes for each to reconnect on the new version, then checks it: a short model call if it had
 a model loaded (after a status report from the restarted node says its model is loaded again, so a model still reloading is not mistaken for a failure) and an `echo` command if commands are on. A paused node takes no work, so it is a first node only when no other node of its system can be, and then it passes by coming back on the new version (its two checks are skipped). Only
-when every first node has passed are the other nodes updated. If a first node does not come back, or fails its check, it is rolled
+when every first node has passed are the other nodes updated, in waves ([below](#updating-in-waves)). If a first node does not come back, or fails its check, it is rolled
 back to its previous version (the ones that passed stay updated), the rest are left alone, automatic install skips that version from then on,
 and an *Update failed* notification says why. The other nodes get exactly the build that was tested: when a newer one arrives meanwhile, they are left as they are and the line says so; press Update again to test that one first. A line above the table shows how far it got. Automatic install updates the controller only after that: when no node could try the new version (all were busy), or when nodes with the controller's own system are connected and none of them could or already runs it, the controller keeps its version and the next check tries again.
+
+### Updating in waves
+
+After the first nodes, the others follow in waves, so that the cluster keeps working while it updates:
+
+- **Size.** Each wave is twice as big as the one before, and at most a third of the nodes being updated (but at least two). Three nodes take two steps, ten take four, five hundred about ten. With several systems the first step has one node of each.
+- **Every wave is checked.** The next wave starts when each node of this one is back on the new version and has passed the same check as a first node. If one does not come back, or fails its check, it is rolled back when it can be reached, automatic install skips that version, and the nodes that have not had their turn, and the controller, stay as they are. The nodes that passed stay updated.
+- **Loaded models stay available.** When several nodes serve the same model, the last one waits until another has it loaded again. If that takes longer than 10 minutes, the last one is left on its version and named; press Update again later. A model that only one node serves still pauses while that node restarts. This counts for first nodes too: two systems with one node each and the same model go one after the other.
+- **Pools go together.** Any node of a pool that restarts stops the pooled model, so its nodes update in the same wave.
+- **What does not stop the others:** a node with running jobs (it gets a second chance at the end), one that is offline, switched off or removed before it got to the new version, and a download that broke off. They are left as they are and named in the controller's log. A paused node, one where a game has taken the GPU, or one that is busy answering other calls passes by coming back.
+- **A newer release waits.** The check for updates does not replace the stored release while nodes are being updated. If you upload one by hand meanwhile, the update stops after the current wave, because nothing has tried the new build.
+- **A rollback stops it.** When you roll a node back from the version, or a node cannot connect on it and goes back by itself, no further wave starts.
+
+A controller that restarts in the middle forgets the update: the nodes that are left show as able to update, and you press Update again. **Choose individually…** still updates what you pick at once, without waves.
 
 ### Suggested models between releases
 
