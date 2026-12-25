@@ -23,7 +23,7 @@ import (
 
 // runFakeSDServer is the test binary standing in for sd-server. It answers only requests that carry the key it was
 // started with. Files next to it change what it does: "old" has no key option and does not
-// say that it cannot listen, "crash" ends at once.
+// say that it cannot listen, "crash" ends at once, "loading" keeps it from being ready for as long as it is there.
 func runFakeSDServer(args []string) {
 	here := func(name string) bool {
 		_, err := os.Stat(filepath.Join(filepath.Dir(os.Args[0]), name))
@@ -55,6 +55,9 @@ func runFakeSDServer(args []string) {
 		key = strings.TrimSpace(string(b))
 	}
 	_ = os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "args"), []byte(strings.Join(args, "\n")), 0o600)
+	for here("loading") { // it opens its port only once the model is loaded
+		time.Sleep(20 * time.Millisecond)
+	}
 	err := http.ListenAndServe("127.0.0.1:"+arg("--listen-port"), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (key == "") != here("old") || key != "" && r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(401)

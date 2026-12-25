@@ -2,14 +2,12 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -57,14 +55,11 @@ func (n *Node) specSupport(serverPath string) map[string]bool {
 	// The program runs outside the lock, as in hasServerFlag: the Hello reads the verdicts under it (specChecks), and
 	// so does the reader of the connection (gpu.recheck). Held here, a llama-server that is slow to print its help kept
 	// both waiting for up to twelve seconds.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, serverPath, "--help")
-	cmd.Dir = filepath.Dir(serverPath)
-	cmd.Env = llamaEnv(cmd.Dir)
-	cmd.WaitDelay = 2 * time.Second
-	out, _ := cmd.CombinedOutput()
-	s = parseSpecHelp(string(out))
+	help, ok := programHelp(serverPath, "--help")
+	if !ok {
+		return nil // for this load: it is asked again later
+	}
+	s = parseSpecHelp(help)
 	n.specMu.Lock()
 	if n.specHelp == nil {
 		n.specHelp = map[string]map[string]bool{}

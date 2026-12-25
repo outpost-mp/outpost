@@ -40,7 +40,7 @@ func TestNodeWritesJobInputs(t *testing.T) {
 	n.cfg.Controller = srv.URL
 	dir := t.TempDir()
 	blob := FileEntry{Path: "data/a b.bin", Blob: true, SHA256: sumHex(big), Bytes: int64(len(big))}
-	if e := n.writeInputs(dir, "job/1", []FileEntry{inlineFile("src/x.go", []byte("package x")), blob, {Path: "plain", InlineB64: base64.StdEncoding.EncodeToString([]byte("no sum"))}}); e != nil {
+	if e := n.writeInputs(t.Context(), dir, "job/1", []FileEntry{inlineFile("src/x.go", []byte("package x")), blob, {Path: "plain", InlineB64: base64.StdEncoding.EncodeToString([]byte("no sum"))}}); e != nil {
 		t.Fatal(e)
 	}
 	if textAt(filepath.Join(dir, "src/x.go")) != "package x" || textAt(filepath.Join(dir, "data/a b.bin")) != string(big) || textAt(filepath.Join(dir, "plain")) != "no sum" {
@@ -69,7 +69,7 @@ func TestNodeWritesJobInputs(t *testing.T) {
 		"too much":           {[]FileEntry{{Path: "p", Blob: true, Bytes: maxJobFiles + 1}}, "too_large", false},
 		"too much together":  {[]FileEntry{half, half}, "", false},
 	} {
-		e := n.writeInputs(t.TempDir(), "job", k.in)
+		e := n.writeInputs(t.Context(), t.TempDir(), "job", k.in)
 		if e == nil || k.code != "" && (e.Code != k.code || e.Retryable != k.again) {
 			t.Errorf("%s: %v", what, e)
 		}

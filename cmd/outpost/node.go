@@ -270,6 +270,7 @@ func runNode(args []string) error {
 	n.powerTestBuild()
 	n.llama = newLlamaMgr(n)
 	n.loadNetLockState() // before any model starts
+	n.loadKeepFree()     // likewise
 	n.sd = newSDMgr(n)
 	n.ext = newExtEngine(n)
 	n.vllm = newVLLMMgr(n)
@@ -1007,7 +1008,7 @@ func (n *Node) applySettings(s NodeSettings) {
 		n.vllm.setIdle(0)
 	}
 	n.llama.setYield(s.YieldGPU)
-	n.keepVRAM.Store(max(s.KeepFreeVRAM, 0))
+	n.setKeepFree(s.KeepFreeVRAM)
 	n.keepRAM.Store(max(s.KeepFreeRAM, 0))
 	n.disk.max, n.disk.full = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
@@ -1579,7 +1580,11 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	}
 	releaseWS = n.holdWorkspace(wsID)
 
-	if e := n.writeInputs(dir, jd.JobID, jd.Inputs); e != nil {
+	if e := n.writeInputs(ctx, dir, jd.JobID, jd.Inputs); e != nil {
+		if res.Status = stoppedStatus(ctx); res.Status != "" { // cancelled, or out of time: no fault of the files
+			finish()
+			return
+		}
 		fail(e)
 		return
 	}

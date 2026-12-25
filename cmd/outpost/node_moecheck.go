@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"outpost/internal/gguf"
@@ -163,14 +164,86 @@ func parseFreeVRAM(out string) (free uint64, ok bool) {
 
 // serverText runs llama-server with arguments and returns what it printed.
 func serverText(serverPath string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	out, _ := serverOutput(serverPath, args...)
+	return out
+}
+
+// serverTextLimit is how long a program gets to print its help or its devices.
+var serverTextLimit = swappableOf(15 * time.Second)
+
+// serverOutput runs a model server's program with arguments. The error says that it was stopped for taking too long, or failed.
+func serverOutput(serverPath string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), serverTextLimit.get())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, serverPath, args...)
 	cmd.Dir = filepath.Dir(serverPath)
 	cmd.Env = llamaEnv(cmd.Dir)
 	cmd.WaitDelay = 2 * time.Second
-	out, _ := cmd.CombinedOutput()
-	return string(out)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return string(out), err
+}
+
+// helpAgain is how soon a program that gave no help is asked again. It grows five times with each miss, up to helpAgainMax:
+// a cold disk or a virus scanner is slow once, but a program that always hangs must not hold up every load.
+const (
+	helpAgain    = 2 * time.Minute
+	helpAgainMax = 24 * time.Hour
+)
+
+// helpMiss is a program that gave no help when it was last asked.
+type helpMiss struct {
+	next time.Time     // not asked before
+	wait time.Duration // the wait that led there
+}
+
+var helpMisses = struct {
+	mu sync.Mutex
+	m  map[string]helpMiss // program and its date: a new build at the same place is asked at once
+}{m: map[string]helpMiss{}}
+
+// programHelp is what a program prints about its options. ok is false when it gave no real answer: it took too long,
+// failed or printed nothing. Callers keep only a real answer. One slow run used to be kept as "has none of these
+// options" until the node was started again.
+func programHelp(path, flag string) (text string, ok bool) {
+	k := path
+	if st, err := os.Stat(path); err == nil {
+		k += "\x00" + st.ModTime().String()
+	}
+	helpMisses.mu.Lock()
+	miss, missed := helpMisses.m[k]
+	helpMisses.mu.Unlock()
+	if missed && time.Now().Before(miss.next) {
+		return "", false
+	}
+	out, err := serverOutput(path, flag)
+	ok = isHelp(out, err)
+	helpMisses.mu.Lock()
+	defer helpMisses.mu.Unlock()
+	if ok {
+		delete(helpMisses.m, k)
+		return out, true
+	}
+	miss = nextHelpMiss(miss, time.Now())
+	helpMisses.m[k] = miss
+	log.Printf("%s did not list its options (%v): options that need a newer build stay off for now; it is asked again after %s", filepath.Base(path), err, miss.wait)
+	return "", false
+}
+
+func nextHelpMiss(m helpMiss, now time.Time) helpMiss {
+	m.wait = min(max(5*m.wait, helpAgain), helpAgainMax)
+	m.next = now.Add(m.wait)
+	return m
+}
+
+// isHelp says whether a program's output is its help. Some print it and end with an error.
+func isHelp(out string, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || strings.TrimSpace(out) == "" {
+		return false
+	}
+	return err == nil || strings.Contains(out, "--")
 }
 
 // freeVRAM is the GPU memory free right now, from llama-server --list-devices.
@@ -190,7 +263,11 @@ func (n *Node) hasServerFlag(serverPath, flag string) bool {
 	if ok {
 		return v
 	}
-	v = strings.Contains(serverText(serverPath, "--help"), flag) // run outside the lock: the Hello needs it
+	help, ok := programHelp(serverPath, "--help") // run outside the lock: the Hello needs it
+	if !ok {
+		return false // for this load: it is asked again later (programHelp)
+	}
+	v = strings.Contains(help, flag)
 	n.moeMu.Lock()
 	if n.moeHelp == nil {
 		n.moeHelp = map[string]bool{}

@@ -185,6 +185,7 @@ func TestLoadGivesLlamaTheRightFiles(t *testing.T) {
 	}
 
 	// None of these start anything, and each says what to do.
+	s.llama.stop()
 	for _, tc := range []struct {
 		ml   ModelLoad
 		want string
@@ -208,13 +209,19 @@ func TestLoadRefusedLeavesTheRunningModel(t *testing.T) {
 	s := newStartNode(t)
 	s.model("m", "m.gguf")
 	s.model("other", "other.gguf")
+	sent := recordNodeSends(t, s.Node)
 	s.llama.load(ModelLoad{Name: "m", GPULayers: "0"})
 	refused := func(why, want string) {
 		t.Helper()
 		s.llama.load(ModelLoad{Name: "other", GPULayers: "0"})
-		if name, ready, _, e := s.llama.status(); name != "m" || !ready || !strings.Contains(e, want) {
+		if name, ready, _, e := s.llama.status(); name != "m" || !ready || e != "" { // the running model has no error
 			t.Errorf("%s: %q ready=%v %q", why, name, ready, e)
 		}
+		waitFor(t, func() bool { // the controller hears the reason
+			return slices.ContainsFunc(sent(), func(e Envelope) bool {
+				return strings.Contains(string(e.Body), `"failed"`) && strings.Contains(string(e.Body), want)
+			})
+		})
 	}
 	s.llama.mu.Lock()
 	s.llama.busy = 1
