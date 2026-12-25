@@ -305,6 +305,7 @@ type llamaMgr struct {
 	again     bool  // its port was taken: watch is starting it with another one, and waitReady waits for that
 	againErr  error // why that start failed
 	portTries int   // times that happened since the load began
+	telling   int   // epoch of the load that still has to report how it ended: a start that fails meanwhile is its to report (notStarted)
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
@@ -808,25 +809,50 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("%v", err)
 		return true
 	}
+	l.at("load:done")
 	l.mu.Lock()
-	current := l.epoch == epoch
+	current, down := l.epoch == epoch, l.againErr
 	l.mu.Unlock()
 	if !current {
 		return false // replaced between "ready" and now
 	}
-	log.Printf("model %s loaded", ml.Name)
-	l.touch()
-	l.n.pushHeartbeat()
-	_ = l.n.send("node.op_status", OpStatus{Op: op, Target: ml.Name, State: "ready", Detail: note})
-	l.n.resendHello()
+	l.at("load:reporting")
+	if down == nil {
+		log.Printf("model %s loaded", ml.Name)
+		l.touch()
+		l.n.pushHeartbeat()
+		_ = l.n.send("node.op_status", OpStatus{Op: op, Target: ml.Name, State: "ready", Detail: note})
+		l.n.resendHello()
+	}
+	// The server can have ended since it was ready, and not have started again. Until here that is this load's to say
+	// (telling), after its "ready" or in place of it; from here on it is said by the watch of the server (notStarted).
+	l.mu.Lock()
+	if current = l.epoch == epoch; current {
+		l.telling, down = 0, l.againErr
+	}
+	l.mu.Unlock()
+	if down != nil {
+		if !current || errors.Is(down, errSuperseded) { // replaced, or the node is leaving
+			return false
+		}
+		fail("%v", down)
+	}
 	return true
+}
+
+// tookEffect reports whether the load with this ticket is the one that put the running model there: a load that was
+// refused has left the server of an earlier one running, maybe of the same model with other settings.
+func (l *llamaMgr) tookEffect(name string, ticket int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cmd != nil && l.model == name && l.acted == ticket
 }
 
 // startAndWait starts llama-server for a load and waits until it answers.
 func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
 	l.mu.Lock()
 	if l.epoch == epoch {
-		l.portTries = 0
+		l.portTries, l.telling = 0, epoch
 	}
 	l.mu.Unlock()
 	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
@@ -1117,6 +1143,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if l.again = again; again {
 		l.portTries++
 	}
+	fwds := l.fwds
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -1142,17 +1169,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 			start = l.startAlone
 		}
 		if err := start(rt, ml, modelPath, restarts, epoch); err != nil {
-			l.mu.Lock()
-			mine := l.gen == gen
-			if mine {
-				l.again, l.againErr, l.lastErr = false, err, err.Error()
-			}
-			asked := l.seq != seq // a newer request has the node: this failure is not its result
-			l.mu.Unlock()
-			if mine && wasUp && !asked && !errors.Is(err, errSuperseded) {
-				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, err.Error())
-				l.n.pushHeartbeat()
-			}
+			l.notStarted(ml.Name, gen, epoch, seq, err)
 		}
 		return
 	}
@@ -1185,6 +1202,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		restarts = 3
 	}
 	if restarts >= 3 {
+		stopRPCForwards(fwds) // nothing uses them any more; l.fwds keeps them, so an answer cut off by this can still name the helper
 		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
 		return
 	}
@@ -1197,7 +1215,34 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if replaced {
 		return
 	}
-	_ = l.startAlone(rt, ml, modelPath, restarts+1, epoch)
+	if err := l.startAlone(rt, ml, modelPath, restarts+1, epoch); err != nil {
+		if !errors.Is(err, errSuperseded) {
+			err = fmt.Errorf("llama-server stopped and could not be started again: %w", err)
+		}
+		l.notStarted(ml.Name, gen, epoch, seq, err)
+	}
+}
+
+// notStarted notes that the server that ended (the one of gen) could not be started again, and tells the controller as
+// for a load that failed: nothing else would, and the node just showed no model. A load that is still under way hears
+// it instead and reports it itself (telling), so the controller never hears "failed" and then "ready" for one load.
+// seq is what it was when the server ended: after a newer request, this failure is not the result to show.
+func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
+	l.mu.Lock()
+	if l.gen != gen { // stopped or replaced meanwhile
+		l.mu.Unlock()
+		return
+	}
+	l.again, l.againErr, l.lastErr = false, err, err.Error()
+	report := l.telling != epoch && l.seq == seq && !errors.Is(err, errSuperseded)
+	fwds := l.fwds
+	l.mu.Unlock()
+	stopRPCForwards(fwds) // of the server that ended
+	log.Printf("%s: %v", name, explainErr(err))
+	if report {
+		l.n.opStatus("model.load", name, "failed", 0, 0, err.Error())
+	}
+	l.n.pushHeartbeat() // also when it is not this failure to report: the controller should not count on the model until the next heartbeat
 }
 
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted

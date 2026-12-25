@@ -47,17 +47,17 @@ and it moves no code beyond a few small fixes.
 ## Found and left
 
 - The check "is the other engine answering a request?" between llama-server and vLLM is still two steps across
-  two locks. Closing it is stage D of the plan (one way to take the GPU).
+  two locks. Closing it is stage D of the plan (one way to take the GPU). **Stays:** stage D of the plan, which waits for the owner.
 - A load of the running model with other settings that is refused because a request is being answered is still
   saved as the settings to load at the next start (`loadAsked`). It was so before this work for the first look at
-  "busy"; the second look adds a way to reach it.
+  "busy"; the second look adds a way to reach it. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
 - A load asked for while the node lends its memory to a pool is not refused on the node itself; the controller
-  does not ask for one.
-- The tray's Unload says "nothing loaded" in the two seconds between a crash and the restart.
-- After three failed restarts of the chat model's server, the forwarders for pooled memory stay open.
-- An image server whose wait for "ready" runs out is left running until the next load or unload.
+  does not ask for one. **Stays:** the controller never asks for one.
+- The tray's Unload says "nothing loaded" in the two seconds between a crash and the restart. **Stays:** two seconds of a wrong word, and the restart puts it right.
+- After three failed restarts of the chat model's server, the forwarders for pooled memory stay open. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
+- An image server whose wait for "ready" runs out is left running until the next load or unload. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
 - An idle embedding, speech, reranking or decision server that has died still counts as running until it is asked
-  for.
+  for. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
 - Not read closely: chat caches, MCP programs on the node, attached servers, tuning runs, the tray, install and
   hardware detection.
 

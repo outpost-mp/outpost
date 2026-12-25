@@ -114,6 +114,25 @@ func systemdQuote(s string) string {
 	return s
 }
 
+// unitFolderOK refuses a data folder whose name systemd would not take as it is written: in the ExecStart= line of a
+// service "%" and "$" stand for other things, so the service could look for its data somewhere else. unit is the
+// service that is installed now: a folder it already uses, or that holds a node's or controller's files, is left alone,
+// because not every such name goes wrong and the data must not be left behind.
+func unitFolderOK(dir, unit string) error {
+	if !strings.ContainsAny(dir, "%$") {
+		return nil
+	}
+	if a, ok := execStartArgs(unit); ok && unitDataDir(a) == filepath.Clean(dir) {
+		return nil
+	}
+	for _, f := range []string{"node.json", "settings.json"} { // in use already, by a unit somebody wrote by hand
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("the data folder %s has a %% or a $ in its name, which a systemd service reads as something else: choose a folder without them with --data DIR", dir)
+}
+
 // controllerHardening is added to the controller's systemd unit. The controller reads files and pages
 // from people and the internet and runs git, so a parsing bug should not be a free hand on the machine.
 // It still runs as root, so the rules have to hold against root:
@@ -307,6 +326,9 @@ func installController(args []string) error {
 		}
 		return runRestore(*restore, *data, *force, true, *partial)
 	}
+	if err := unitFolderOK(*data, readUnit("controller")); err != nil {
+		return err
+	}
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
@@ -422,6 +444,9 @@ func installNode(args []string) error {
 				break
 			}
 		}
+	}
+	if err := unitFolderOK(dir, readUnit("node")); err != nil { // before the join code is used up
+		return err
 	}
 	// The installer is root, and the account it installs for owns its home folder and, after a first
 	// install, the data folder. Everything below goes through os.Root, which refuses a link that leads

@@ -53,15 +53,15 @@ outside tests); where the two steps are separate calls, the test calls them in t
 ## Found and left
 
 - A reload after idle unload that fails puts the model back as "unloaded for idleness". An Unload that arrives in the
-  moment between the failure and that step is undone by it, so the next request loads the model again.
+  moment between the failure and that step is undone by it, so the next request loads the model again. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
 - A model loaded by hand while the node has given its GPU to another program is shown as not ready until the GPU has
-  been quiet for five minutes; a request for it is answered all the same.
+  been quiet for five minutes; a request for it is answered all the same. **Stays:** only what is shown; requests are answered.
 - A job for the embedding, speech, reranking or decision server is taken while an update downloads and is cut off by
-  the restart; the controller then gives it to another node or tries again.
-- A node sent the same job id twice while the first still runs would run it twice. The controller does not do that.
+  the restart; the controller then gives it to another node or tries again. **Stays:** the controller gives the job to another node or tries again.
+- A node sent the same job id twice while the first still runs would run it twice. The controller does not do that. **Stays:** the controller does not do that.
 - A request to lend memory that arrives before a load but is carried out after it (lending requests run one after
-  another) stops that load. The load now reports "replaced", but the later request does not win.
-- The caches of chats are sealed at an unload by reading the list of slots without the lock that requests in flight use.
+  another) stops that load. The load now reports "replaced", but the later request does not win. **Stays:** it needs another order in the line of lending requests, for a case nobody has seen.
+- The caches of chats are sealed at an unload by reading the list of slots without the lock that requests in flight use. **Stays:** a chat cache is only a speed-up.
 - Not read for timing: the tray's control server, MCP programs on the node, `node_engine.go` (attached servers),
   tuning runs, the peer file server.
 

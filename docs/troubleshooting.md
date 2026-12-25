@@ -178,7 +178,7 @@ offline. Under the time it happened you see:
 | **back after ...: Outpost kept running there** | The network between them, or a machine that froze or slept for a while. The line below it says how the node saw the break |
 | **The machine ran out of memory ...** | Linux stopped a program to free memory. In a container this counts for the whole host. The model server is the first to go, so the node itself stays online; load a smaller model, or this one with a smaller context ([what fits on which machine](install.md#how-small-a-machine-can-be)) |
 | **... the connection to X, which lends this model memory, was lost** | The link between two pooled nodes broke, or the helper stopped. The model is loaded again by itself |
-| **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest |
+| **The model server crashed** | llama-server, vLLM or the memory-lending server ended by itself; for llama-server the text is the end of its output. **Logs** has the rest. It is started again by itself; when that does not work, the node shows the load as failed with the reason (*could not be started again*): load the model again |
 
 **Several restarts within a few minutes, early in the morning, on Ubuntu or Debian:** the system's automatic package
 upgrades. When a library that llama-server uses is replaced, `needrestart` restarts the whole Outpost node service, once per
