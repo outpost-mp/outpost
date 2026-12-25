@@ -84,6 +84,9 @@ async def main():
             text = await pg.inner_text("#nodes")
             for want in ["travel-laptop", "on battery", "too hot", "game running"]: assert want in text.lower(), (want, text[:1500])
             await shot("list")
+            row = "[...document.querySelectorAll('#nodes .nv-row[data-id]')].find((r) => r.textContent.includes('travel-laptop'))"
+            assert not await pg.evaluate(f"() => {row}.querySelector('.dot').classList.contains('on')"), "a laptop resting on battery is not shown as working"
+            if w < 600: assert await pg.evaluate(f"() => {{ const n = {row}.querySelector('b'); return n.scrollWidth <= n.clientWidth + 1 || !n.clientWidth; }}"), "the node's name is cut on a phone"
             for node, what, want in [("travel-laptop", "paused", "On battery 63%: it finishes its 1 running job and takes no new work"),
                                      ("work-laptop", "bypassed", "Working on battery 88%"), ("desk-pc", "game", "qwen3-coder-30b · game running")]:
                 await pg.click(f"#nodes .nv-row[data-id]:has-text('{node}')"); await pg.wait_for_selector(drawer)

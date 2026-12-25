@@ -103,7 +103,7 @@ function nodeFacts(n) {
   else if (hb.engine && hb.engine_managed) model = `<b>${esc(loaded)}</b> <span class="muted" title="Served by vLLM, which Outpost installed and runs on this node.">· ${hb.idle_unloaded ? 'idle, unloaded' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'} · ${esc(hb.engine)}</span>`;
   else if (hb.engine) model = `<b>${esc(loaded)}</b> <span class="muted" title="Served by a model server this machine's owner attached, not by llama.cpp.">· ${ready ? (hb.inference_busy ? 'working' : 'ready') : 'not answering'} · ${esc(hb.engine)}, attached</span>`;
   else model = `<b>${esc(loaded)}</b> <span class="muted">· ${hb.idle_unloaded ? 'idle, unloaded' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}</span>`;
-  const dot = !n.online ? '' : worst === 'bad' ? 'bad' : worst === 'warn' ? 'warn' : ready ? 'on' : (loaded || n.lending_to) ? 'busy' : 'idle';
+  const dot = !n.online ? '' : worst === 'bad' ? 'bad' : worst === 'warn' ? 'warn' : restWhy(n) ? 'idle' : ready ? 'on' : (loaded || n.lending_to) ? 'busy' : 'idle';
   return {
     h, hb, loaded, ready, issues, worst, model, dot,
     cpu: hb ? hb.cpu_pct : 0, ram: hb && hb.ram_total_bytes ? 100 * hb.ram_used_bytes / hb.ram_total_bytes : 0, vram,
@@ -583,7 +583,7 @@ function nodeCard(n, simple) {
     ${gpus}
     ${igpuLines(h)}
     ${histBox(n)}
-    ${paused ? `<div class="note warn u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">${restWhy(n) ? 'Work anyway' : 'Resume'}</button>` : ''}</div>` : ''}${n.online && hb && hb.battery && hb.battery.bypass && !paused ? `<div class="note u17 nv-note">${esc(bypassText(hb.battery))}</div>` : ''}
+    ${paused ? `<div class="note ${restWhy(n) ? '' : 'warn '}u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">${restWhy(n) ? 'Work anyway' : 'Resume'}</button>` : ''}</div>` : ''}${n.online && hb && hb.battery && hb.battery.bypass && !paused ? `<div class="note u17 nv-note">${esc(bypassText(hb.battery))}</div>` : ''}
     <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
   if (simple) return `<div class="card">${paneTop}${modelBox}</div>`;
   return `<div class="card">

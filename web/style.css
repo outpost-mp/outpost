@@ -1911,8 +1911,8 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .upd-chip.bad { background: color-mix(in srgb, var(--bad) 14%, var(--panel)); color: var(--bad); }
 .upd-cardprog { margin-top: 6px; }
 .badge.upd { background: var(--accent-fill); color: var(--accent-ink); }
-@media (max-width: 700px) { .upd-bar .g { flex-basis: calc(100% - 30px); } .upd-panel { padding: 4px 10px 10px; } .upd-panel .hide-ph { display: none; }
-  .upd-panel table.noprog th:nth-child(6), .upd-panel table.noprog td:nth-child(6) { display: none; } .upd-panel td > b { white-space: nowrap; } /* node names do not break at their hyphens */ }
+@media (max-width: 700px) { .upd-panel .prog { min-width: 0; } .upd-bar .g { flex-basis: calc(100% - 30px); } .upd-panel { padding: 4px 10px 10px; } .upd-panel .hide-ph { display: none; }
+  .upd-panel table.noprog th:nth-child(6), .upd-panel table.noprog td:nth-child(6) { display: none; } .upd-panel table:not(.noprog) th:nth-child(5), .upd-panel table:not(.noprog) td:nth-child(5) { display: none; } /* while machines install, Progress takes the place of Available (the bar above names the version) */ .upd-panel td > b { white-space: nowrap; } /* node names do not break at their hyphens */ }
 .upd-bar.ok .ic { color: var(--good); }
 
 /* Chat polish: export, compare, print */
@@ -2368,7 +2368,7 @@ table.mini tr.good td { font-weight: 600; }
 .nk-hist td.nk-t { white-space: nowrap; overflow-wrap: normal; }
 .nk-hist td .sub { margin: 2px 0 0; white-space: normal; }
 @media (max-width: 860px) {
-  .nv-row.dn { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+  .nv-row.dn { grid-template-columns: 40px minmax(96px, 1fr) minmax(0, auto) auto; } /* a long model name is cut before the node's own */
   .nv-row:not(.dn) > .nv-min { padding-left: 46px; } .nv-row:not(.dn) .nv-acts { padding-left: 46px; }
 }
 
