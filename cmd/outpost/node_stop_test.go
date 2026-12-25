@@ -31,9 +31,11 @@ func TestStopServersStopsEveryServer(t *testing.T) {
 		return c, e
 	}
 	n.llama.cmd, n.llama.exited = add()
-	n.embed.cmd, n.embed.exited = add()
-	n.speech.cmd, n.speech.exited = add()
-	n.rerank.cmd, n.rerank.exited = add()
+	keep := func() *child {
+		c, e := add()
+		return &child{n: n, cmd: c, exited: e, how: smallStop}
+	}
+	n.embed.srv, n.speech.srv, n.rerank.srv = keep(), keep(), keep()
 	n.sd.cmd, n.sd.exited = add()
 	n.rpc.cmd, n.rpc.exited = add()
 

@@ -99,10 +99,10 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 	for _, name := range names {
 		writeStoredModel(t, n, name, 100, true)
 	}
-	n.embed.cmd, n.embed.model = &exec.Cmd{}, "emb" // as while each server runs
-	n.speech.cmd, n.speech.model = &exec.Cmd{}, "asr"
-	n.rerank.cmd, n.rerank.model = &exec.Cmd{}, "rr"
-	n.decide.cmd, n.decide.model = &exec.Cmd{}, "dec"
+	n.embed.srv, n.embed.model = fakeChild(), "emb" // as while each server runs
+	n.speech.srv, n.speech.model = fakeChild(), "asr"
+	n.rerank.srv, n.rerank.model = fakeChild(), "rr"
+	n.decide.srv, n.decide.model = fakeChild(), "dec"
 	n.sd.cmd, n.sd.loaded = &exec.Cmd{}, genKey(GenSpec{Dir: "img-x"})
 	done := n.markModelBusy("starting") // as embedMgr.ensure does while its server starts
 
@@ -119,7 +119,7 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 
 	// Stopped servers protect nothing.
 	done()
-	n.embed.cmd, n.sd.cmd = nil, nil
+	n.embed.srv, n.sd.cmd = nil, nil
 	if p := n.protectedModels(); p["emb"] || p["img-x"] || p["starting"] || !p["asr"] {
 		t.Errorf("protected after stop: %v", p)
 	}

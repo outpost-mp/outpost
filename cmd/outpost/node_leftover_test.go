@@ -218,7 +218,7 @@ func TestSmallServerThatDiesIsForgotten(t *testing.T) {
 		t.Fatalf("running with %q", m)
 	}
 	s.embed.mu.Lock()
-	proc := s.embed.cmd.Process
+	proc := s.embed.srv.cmd.Process
 	s.embed.mu.Unlock()
 	proc.Kill()
 	waitFor(t, func() bool { return s.embed.modelName() == "" })

@@ -47,8 +47,7 @@ type embedMgr struct {
 	n        *Node
 	callMu   sync.Mutex // one batch at a time
 	mu       sync.Mutex
-	cmd      *exec.Cmd
-	exited   chan struct{}
+	srv      *child // the running server; nil when there is none
 	port     int
 	model    string
 	lastUsed time.Time
@@ -82,7 +81,7 @@ func (e *embedMgr) modelName() string {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cmd == nil {
+	if e.srv == nil {
 		return ""
 	}
 	return e.model
@@ -90,20 +89,14 @@ func (e *embedMgr) modelName() string {
 
 func (e *embedMgr) stop() {
 	e.mu.Lock()
-	cmd, exited := e.cmd, e.exited
-	e.cmd, e.exited, e.model = nil, nil, ""
+	srv := e.srv
+	e.srv, e.model = nil, ""
 	e.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	_ = cmd.Process.Signal(osInterrupt())
-	select {
-	case <-exited:
-	case <-time.After(5 * time.Second):
-		_ = cmd.Process.Kill()
-		<-exited
-	}
+	srv.stop()
 }
+
+// smallStop is how a small model server is stopped.
+var smallStop = childStop{ask: 5 * time.Second}
 
 // embedHealthClient asks a small model server on this machine whether it is up: one answer, soon, or none.
 var embedHealthClient = &http.Client{Timeout: 5 * time.Second}
@@ -122,15 +115,11 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 // ensureOnce is one try of ensure. taken: the server ended because another program has its port.
 func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *ErrInfo, taken bool) {
 	e.mu.Lock()
-	if e.cmd != nil && e.model == model {
-		select {
-		case <-e.exited: // died since the last call
-		default:
-			e.lastUsed = time.Now()
-			p := e.port
-			e.mu.Unlock()
-			return p, nil, false
-		}
+	if e.srv != nil && e.model == model && !e.srv.ended() { // ended: it died since the last call
+		e.lastUsed = time.Now()
+		p := e.port
+		e.mu.Unlock()
+		return p, nil, false
 	}
 	e.mu.Unlock()
 	e.stop()
@@ -171,22 +160,22 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 	cmd.Env = llamaServerEnv(filepath.Dir(rt.ServerPath), key)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second
 	e.n.lockEngineNet(cmd)
-	if err := cmd.Start(); err != nil {
+	srv, err := e.n.startChild(cmd, smallStop)
+	switch {
+	case errors.Is(err, errLeaving):
+		return 0, errf("busy", true, "%v", err), false
+	case err != nil:
 		return 0, errf("internal", true, "could not start llama-server: %v", err), false
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }() // Wait runs once, here
 	log.Printf("%s server started (pid %d, port %d): %s", e.what(), cmd.Process.Pid, port, strings.Join(args, " "))
 	e.mu.Lock()
-	if err := e.n.leavingErr(); err != nil { // stopServers began while it started: its stop of this manager may have passed
+	if err := srv.keep(); err != nil {
 		e.mu.Unlock()
-		_ = cmd.Process.Kill()
-		<-exited
+		srv.kill()
 		return 0, errf("busy", true, "%v", err), false
 	}
-	e.cmd, e.exited, e.port, e.model, e.lastUsed, e.key = cmd, exited, port, model, time.Now(), key
+	e.srv, e.port, e.model, e.lastUsed, e.key = srv, port, model, time.Now(), key
 	startWatch := !e.watching
 	e.watching = true
 	e.mu.Unlock()
@@ -197,11 +186,11 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 	var own ownCheck
 	for time.Now().Before(deadline) {
 		select {
-		case <-exited:
+		case <-srv.exited:
 			e.mu.Lock()
-			mine := e.cmd == cmd // else it was stopped on purpose: not started again
+			mine := e.srv == srv // else it was stopped on purpose: not started again
 			if mine {
-				e.cmd, e.exited, e.model = nil, nil, ""
+				e.srv, e.model = nil, ""
 			}
 			e.mu.Unlock()
 			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3)), mine && strings.Contains(tail.String(), portTaken)
@@ -217,12 +206,10 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
 			if ok && own.ours(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port), "the "+e.what()+" server", strings.Contains(tail.String(), portTaken)) {
-				select {
-				case <-exited: // it ended while it was asked: the next round reports that
+				if srv.ended() { // while it was asked: the next round reports that
 					continue
-				default:
 				}
-				go e.forgetWhenEnded(cmd, exited)
+				go e.forgetWhenEnded(srv)
 				return port, nil, false
 			}
 		}
@@ -233,12 +220,12 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 
 // forgetWhenEnded waits for a server that was ready to end. One that ended by itself is not running any more: until the
 // next request it still counted as such, and its model as in use. While a server starts, ensureOnce looks itself.
-func (e *embedMgr) forgetWhenEnded(cmd *exec.Cmd, exited chan struct{}) {
-	<-exited
+func (e *embedMgr) forgetWhenEnded(srv *child) {
+	<-srv.exited
 	e.mu.Lock()
-	mine := e.cmd == cmd // else it was stopped on purpose, or found dead by a request
+	mine := e.srv == srv // else it was stopped on purpose, or found dead by a request
 	if mine {
-		e.cmd, e.exited, e.model = nil, nil, ""
+		e.srv, e.model = nil, ""
 	}
 	e.mu.Unlock()
 	if mine {
@@ -251,8 +238,8 @@ func (e *embedMgr) idleLoop() {
 	for {
 		time.Sleep(30 * time.Second)
 		e.mu.Lock()
-		idle := e.cmd != nil && time.Since(e.lastUsed) > embedIdle
-		gone := e.cmd == nil
+		idle := e.srv != nil && time.Since(e.lastUsed) > embedIdle
+		gone := e.srv == nil
 		if gone {
 			e.watching = false
 		}
@@ -263,7 +250,7 @@ func (e *embedMgr) idleLoop() {
 		if idle {
 			e.callMu.Lock() // not in the middle of a batch
 			e.mu.Lock()
-			still := e.cmd != nil && time.Since(e.lastUsed) > embedIdle
+			still := e.srv != nil && time.Since(e.lastUsed) > embedIdle
 			e.mu.Unlock()
 			if still {
 				log.Printf("%s server idle; stopping it", e.what())

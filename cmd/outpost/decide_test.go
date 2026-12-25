@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -292,7 +291,7 @@ func TestDecideOneRequest(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
-	e := &embedMgr{decide: true, cmd: &exec.Cmd{}, exited: make(chan struct{}), port: port, model: "m", key: "k"}
+	e := &embedMgr{decide: true, srv: fakeChild(), port: port, model: "m", key: "k"}
 	spec := DecideSpec{Model: "m", State: "msg", Instructions: "where?", Options: []DecideOption{{Key: "z"}, {Key: "b", Text: "thread b"}, {Key: "a"}}}
 	out, ei := e.decideOne(context.Background(), spec)
 	if ei != nil || out.Choice != "b" || out.Confidence != 0.9 || out.Model != "m" {
