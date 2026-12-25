@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -407,5 +408,25 @@ func TestNodeInstallsThePictureProgram(t *testing.T) {
 		if current() != "" {
 			t.Errorf("%s counts as installed", rec)
 		}
+	}
+}
+
+// A vLLM load comes in after a picture asked for the graphics card and before its server runs: the load has stopped
+// all other servers by then, so the picture has to give way by itself, and leaves no server beside vLLM.
+func TestPictureGivesWayToAVLLMLoadThatIsTakingTheCard(t *testing.T) {
+	n, spec := sdTestNode(t, "b1"), fluxSpec()
+	n.vllm.setTaking(true)
+	if _, err := n.takeGPU(gpuPicture, 0); !errors.Is(err, errVLLMHolds) {
+		t.Errorf("a picture got the card: %v", err)
+	}
+	if err := n.sd.ensure(context.Background(), spec, filepath.Join(n.modelsDir(), spec.Dir)); !errors.Is(err, errVLLMHolds) || n.sd.running() {
+		t.Errorf("the picture server: %v, running %v", err, n.sd.running())
+	}
+	if _, err := n.tuneModel(TuneArgs{Model: "m"}); err == nil || !strings.Contains(err.Error(), "vLLM") {
+		t.Errorf("a tuning run beside the load: %v", err)
+	}
+	n.vllm.setTaking(false)
+	if err := n.sd.ensure(context.Background(), spec, filepath.Join(n.modelsDir(), spec.Dir)); err != nil {
+		t.Errorf("once the load is over: %v", err)
 	}
 }

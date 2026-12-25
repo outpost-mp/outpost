@@ -81,15 +81,20 @@ func (n *Node) takeGPU(who gpuUser, ticket int) (epoch int, err error) {
 	case gpuTune:
 		if epoch, err = n.llama.makeWay(ticket); err == nil {
 			n.sd.stopIdle()
+			n.waitStopped()
 		}
 		return epoch, err
 	case gpuPicture:
-		if n.vllm.active() {
+		if n.vllm.holdsCard() { // sdMgr.ensureOnce asks again
 			return 0, errVLLMHolds
 		}
 		_, err = n.llama.unloadNow("making room for an image model") // it loads again on its next request
 		if errors.Is(err, errUnloadNothing) || errors.Is(err, errUnloadPooled) {
 			err = nil
+			n.waitStopped()
+			if n.vllm.holdsCard() { // a load that waited for the same model
+				err = errVLLMHolds
+			}
 		}
 		return 0, err
 	case gpuLend:
@@ -107,6 +112,15 @@ func (n *Node) takeGPU(who gpuUser, ticket int) (epoch int, err error) {
 	}
 	n.saveAutoload(nil)
 	return 0, nil
+}
+
+// waitStopped waits for a chat model that somebody else is stopping right now: it counts as unloaded from the first
+// moment, and holds its memory to the last.
+func (n *Node) waitStopped() {
+	n.llama.last.wait()
+	if n.vllm != nil {
+		n.vllm.last.wait()
+	}
 }
 
 // takeGPUForVLLM is takeGPU for a vLLM load, which holds vllmMgr.opMu from its start to its end.

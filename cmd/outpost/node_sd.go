@@ -332,6 +332,13 @@ func (m *sdMgr) ensureOnce(ctx context.Context, spec GenSpec, modelDir string) e
 		srv.kill()
 		return leaving
 	}
+	// A vLLM load can have come in since the card was asked for (takeGPU). It says so before it stops the picture
+	// server: either it is seen here, or it finds this server and stops it.
+	if m.n.vllm.holdsCard() {
+		m.stop()
+		srv.kill()
+		return errVLLMHolds
+	}
 	go func() {
 		<-srv.exited
 		// It loads the model first and opens the port after that. Not every build says that it could not, so look too.
@@ -541,7 +548,11 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 			res.Status = ctxStatus(ctx)
 			return
 		}
-		res.Status, res.Error = "failed", errf("load_failed", true, "%v", err)
+		code := "load_failed"
+		if errors.Is(err, errVLLMHolds) {
+			code = "busy"
+		}
+		res.Status, res.Error = "failed", errf(code, true, "%v", err)
 		return
 	}
 	img, ext, e := n.sd.generateExt(ctx, jd.JobID, n, spec)
