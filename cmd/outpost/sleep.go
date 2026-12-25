@@ -130,9 +130,14 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 // model fills and no other connected node's does ("" = none). Such a node
 // stays awake: that is what Always ready asks for.
 func (c *Controller) onlyAlwaysReadyLocked(id string) string {
+	now := time.Now()
 	fills := func(node string, cfg RoleCfg, need string) bool {
 		hb := c.peekLiveLocked(node).hb
 		if c.peekLiveLocked(node).conn == nil || hb == nil || hb.LoadedModel == "" {
+			return false
+		}
+		// Another node that answers nobody now (paused, its card given to a game, outside its hours) does not count, as in onlyExecNodeLocked.
+		if n := c.nodes[node]; node != id && (n == nil || hb.Paused || hb.GPUYielding || !n.Hours.open(now)) {
 			return false
 		}
 		ok, _ := c.roleServesLocked(cfg, need, hb.LoadedModel) // a loaded fallback fills the role too
@@ -234,19 +239,20 @@ func (c *Controller) nodeAwakeLocked(n *NodeRec, now time.Time) {
 }
 
 // wakeTryLocked notes that a wake packet went to a sleeping node, starting the
-// wait that sweepSleepLocked ends. A manual Wake gives a node that failed
+// wait that sweepSleepLocked ends. A manual Wake (fresh) gives a node that failed
 // before a fresh try.
-func (c *Controller) wakeTryLocked(id string, now time.Time) {
+func (c *Controller) wakeTryLocked(id string, now time.Time, fresh bool) {
 	n := c.nodes[id]
 	if n == nil || n.AsleepSince == nil || c.peekLiveLocked(id).conn != nil {
 		return
 	}
-	if c.peekLiveLocked(id).wakeTry.IsZero() {
+	again := fresh && n.WakeFailed // also while a waiting task's own try is open
+	if again || c.peekLiveLocked(id).wakeTry.IsZero() {
 		c.liveLocked(id).wakeTry = now
-		if n.WakeFailed {
-			n.WakeFailed = false
-			c.saveNodesLocked()
-		}
+	}
+	if again {
+		n.WakeFailed = false
+		c.saveNodesLocked()
 	}
 }
 
@@ -268,6 +274,9 @@ func (c *Controller) sweepSleepLocked(now time.Time) {
 			continue
 		}
 		lv.wakeTry = time.Time{}
+		if n.WakeFailed {
+			continue // tried again for a waiting task, and reported before
+		}
 		n.WakeFailed = true
 		c.recordNodeEvent(id, "wake_failed", "Did not wake", "No answer to Wake-on-LAN in time")
 		c.saveNodesLocked()
@@ -308,7 +317,7 @@ func (c *Controller) wakeAsleep(ids []string) bool {
 		case err != nil:
 			log.Printf("waking sleeping node %s: %v", id, explainErr(err))
 			c.mu.Lock()
-			c.wakeTryLocked(id, now) // the wait still ends after wakeGrace, with "did not wake"
+			c.wakeTryLocked(id, now, true) // the wait still ends after wakeGrace, with "did not wake"
 			c.liveLocked(id).woken = now
 			c.mu.Unlock()
 		default:

@@ -437,8 +437,10 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	return err
 }
 
-// unloadForTask unloads a node's model (it had none before the task).
-func (c *Controller) unloadForTask(id string) error {
+// unloadUndone unloads a model whose automatic load a person undid (handlePlacementUndo), and keeps the lineup from
+// loading it there again.
+func (c *Controller) unloadUndone(ev *PlaceEvent) error {
+	id := ev.Node
 	for deadline := time.Now().Add(restoreFreeWait); ; time.Sleep(time.Second) {
 		c.mu.Lock()
 		busy := c.peekLiveLocked(id).reserved > 0
@@ -451,16 +453,22 @@ func (c *Controller) unloadForTask(id string) error {
 		}
 	}
 	c.mu.Lock()
+	if err := c.undoRefusedLocked(ev); err != nil { // looked at again: the wait may have been long
+		c.mu.Unlock()
+		return err
+	}
 	nc := c.peekLiveLocked(id).conn
-	if n := c.nodes[id]; n != nil {
-		n.LoadPrefs = nil
-		c.saveNodesLocked()
-	}
+	c.nodes[id].LoadPrefs = nil
+	c.saveNodesLocked()
+	c.noteUndoneLocked(id, ev.Model) // before the node hears of it: the lineup may look at any moment
 	c.mu.Unlock()
-	if nc == nil {
-		return errors.New(msgNodeOffline)
+	if err := nc.send("model.unload", struct{}{}); err != nil {
+		c.mu.Lock()
+		c.liftUndoLocked(id, ev.Model)
+		c.mu.Unlock()
+		return err
 	}
-	return nc.send("model.unload", struct{}{})
+	return nil
 }
 
 // ensureInLibrary adds a catalog model to the library (direct storage) and

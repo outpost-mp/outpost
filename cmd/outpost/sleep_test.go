@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -314,7 +315,7 @@ func TestWakeForWorkWakesSleepers(t *testing.T) {
 	c.mu.Lock()
 	c.peekLiveLocked("b").conn = nil // plainly offline, never asked to sleep
 	c.mu.Unlock()
-	c.wakeForWork("")
+	c.wakeForWork("", time.Time{})
 	if sent() != 2 {
 		t.Fatalf("%d packets, want 2 (the sleeping node only)", sent())
 	}
@@ -372,5 +373,105 @@ func TestWakeForTyping(t *testing.T) {
 	c.wakeForTyping(chatModelPref + "m1")
 	if sent() != 2 {
 		t.Fatalf("typing for a model on the sleeping node: %d packets", sent())
+	}
+}
+
+// A node that stays off is tried again for as long as something waits, and reported once.
+func TestDidNotWakeIsReportedOnce(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	since := time.Now()
+	reports := func() (n int) {
+		c.nt.mu.Lock()
+		defer c.nt.mu.Unlock()
+		for _, x := range c.nt.recent {
+			if x.Event == "node_offline" {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range 4 {
+		c.wakeForWork("", since)
+		if i > 0 && c.wakeSleepersFor("a", nil) {
+			t.Error("a chat waits for a node that did not wake")
+		}
+		c.mu.Lock()
+		c.sweepSleepLocked(time.Now().Add(wakeGrace + time.Second))
+		c.liveLocked("a").woken = time.Now().Add(-wakeEvery - time.Second)
+		c.mu.Unlock()
+	}
+	if sent() != 8 {
+		t.Errorf("%d packets, want 8", sent())
+	}
+	waitFor(t, func() bool { return reports() > 0 })
+	// A person's Wake is answered anew, also while a try for the waiting task is still open.
+	c.wakeForWork("", since)
+	if err := c.wakeNode("a"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	if c.nodes["a"].WakeFailed {
+		t.Error("a person pressed Wake and the node is still marked as not waking")
+	}
+	c.sweepSleepLocked(time.Now().Add(wakeGrace + time.Second))
+	c.mu.Unlock()
+	waitFor(t, func() bool { return reports() >= 2 })
+	if n := reports(); n != 2 {
+		t.Errorf("%d reports, want 2: one for the waiting task, one for the person", n)
+	}
+}
+
+// A node that was awake while the task waited, and had no model for it, is not switched on and off all night.
+func TestWakeForWorkLeavesANodeThatWasNoUse(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	c.mu.Lock()
+	c.liveLocked("a").hb = &Heartbeat{}
+	c.mu.Unlock()
+	c.wakeForWork("", time.Now().Add(-time.Hour))
+	if sent() != 0 {
+		t.Error("woken again")
+	}
+	c.wakeForWork("", time.Now())
+	if sent() == 0 {
+		t.Error("a new task does not wake it")
+	}
+}
+
+// A packet that cannot be sent is tried again after the same wait as one that was.
+func TestWakeForWorkWaitsAfterAFailedSend(t *testing.T) {
+	stubWake(t)
+	tries := 0
+	sendWake = func(string, []byte) error { tries++; return errors.New("no route") }
+	c := asleepController(t)
+	c.wakeForWork("", time.Now())
+	first := tries
+	c.wakeForWork("", time.Now())
+	if first == 0 || tries != first {
+		t.Errorf("%d tries, then %d", first, tries)
+	}
+}
+
+func TestNodeThatAnswersNobodyDoesNotKeepARole(t *testing.T) {
+	now := time.Now()
+	for name, set := range map[string]func(c *Controller){
+		"paused": func(c *Controller) { c.peekLiveLocked("b").hb.Paused = true },
+		"game":   func(c *Controller) { c.peekLiveLocked("b").hb.GPUYielding = true },
+		"outside its": func(c *Controller) {
+			c.nodes["b"].Hours = &WorkHours{From: "00:00", To: "00:01", Days: []int{(int(now.Weekday()) + 3) % 7}}
+		},
+	} {
+		c := sleepController(t)
+		c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "always"}, {Role: roleGeneral, Keep: "demand"}}
+		c.mu.Lock()
+		c.liveLocked("b").hb = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
+		beside := c.onlyAlwaysReadyLocked("a")
+		set(c)
+		alone := c.onlyAlwaysReadyLocked("a")
+		c.mu.Unlock()
+		if beside != "" || alone != roleCoding {
+			t.Errorf("%s: %q beside a working node, %q beside this one", name, beside, alone)
+		}
 	}
 }

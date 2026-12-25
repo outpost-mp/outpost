@@ -736,6 +736,25 @@ func (c *Controller) holdAfterRollbackLocked(from string) {
 	}
 }
 
+// holdOwnTrialFailed is the controller's own start after an update of it failed: that version could not start here and
+// left a note when it went back to this one (update_trial.go). Without a hold the next check would install it again.
+func (c *Controller) holdOwnTrialFailed() {
+	if inContainer() {
+		return
+	}
+	failed, msg, _ := strings.Cut(takeTrialFailed(c.agentDir()), "\n")
+	// A note about this version or an older one is left over: that version runs after all, or a newer one was installed.
+	if msg == "" || !holdVersionRe.MatchString(failed) || compareVersions(failed, Version) <= 0 {
+		return
+	}
+	c.mu.Lock()
+	c.holdAfterRollbackLocked(failed)
+	c.mu.Unlock()
+	msg = clipBytes(msg, 300)
+	log.Printf("the update of the controller to %s failed, and automatic install skips it now: %s", failed, msg)
+	go c.deliverNotification("update_failed", "Update rolled back", "Controller: "+msg+" Automatic install skips that version.", "")
+}
+
 func (c *Controller) ghView() map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()

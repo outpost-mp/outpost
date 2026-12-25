@@ -318,6 +318,7 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 	c.mu.Lock()
 	rel := c.controllerReleaseLocked()
 	busy := c.restartHold.active() || c.everything.running()
+	rolling := c.rollout.running()
 	waiting := c.transfersLocked()
 	c.mu.Unlock()
 	if rel == nil {
@@ -328,6 +329,10 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 409, map[string]string{"error": "an update of the controller is already running; see the Updates page"})
 		return
 	}
+	if rolling { // the rollout is only in memory: a restart would leave the other nodes, and the check of the first ones
+		writeJSON(w, 409, map[string]string{"error": errNodesUpdating.Error()})
+		return
+	}
 	log.Printf("controller update to %s requested", rel.Version)
 	writeJSON(w, 200, map[string]any{"version": rel.Version, "waiting": waiting})
 	go func() {
@@ -335,6 +340,8 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 		c.updateControllerHeld(rel, "update")
 	}()
 }
+
+var errNodesUpdating = errors.New("nodes are being updated and checked: update the controller when that has ended")
 
 // updateControllerHeld waits for transfers, then installs rel and restarts into it. A failure or a Cancel is
 // kept in the hold, where the Updates bar shows it. It only returns when the restart did not happen.
@@ -346,10 +353,15 @@ func (c *Controller) updateControllerHeld(rel *Release, why string) error {
 	// The wait may have been long: install the release that is there now (a check may have replaced it).
 	c.mu.Lock()
 	rel = c.controllerReleaseLocked()
+	rolling := c.rollout.running() // or an update of nodes may have begun
 	c.mu.Unlock()
 	if rel == nil {
 		c.endHold(h, "done", "The controller already runs the newest release.")
 		return nil
+	}
+	if rolling {
+		c.endHold(h, "failed", "The controller was not restarted: "+errNodesUpdating.Error()+".")
+		return errNodesUpdating
 	}
 	if err := c.restartIntoRelease(rel, why); err != nil {
 		log.Printf("the controller update to %s failed: %v", rel.Version, explainErr(err))
@@ -426,8 +438,7 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 		c.dropChatCopies(to)
 		restartInto(target.path, os.Args[1:])
 		noChatCopies.Store(false)
-		controllerClosing.Store(false)
-		c.clearResumeMarks()
+		c.restartFailed()
 		log.Printf("controller rollback restart failed; still running %s", Version)
 	}()
 }

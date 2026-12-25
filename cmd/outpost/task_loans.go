@@ -732,7 +732,11 @@ func (c *Controller) loanBack(id string, ln TaskLoan) {
 		return nil
 	}
 	restored := func() {
-		c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Why: fmt.Sprintf("task %q ended; put the previous model back", title)})
+		if ln.Prev == nil {
+			c.recordPlace(PlaceEvent{Node: id, Action: "unload", Model: ln.Model, Why: fmt.Sprintf("task %q ended; the node ran no model before it", title)})
+		} else {
+			c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Why: fmt.Sprintf("task %q ended; put the previous model back", title)})
+		}
 		c.noteSwap(&ln, id, "restored", "", "info", fmt.Sprintf("Put %s back on %s.", back, name))
 	}
 	if ln.Prev == nil {
