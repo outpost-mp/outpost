@@ -72,3 +72,30 @@ jobs:
       - run: sh testing/run_all.sh perf
       - if: always()
         run: sh testing/run_all.sh fuzz
+
+  # No browser: a pool of three nodes with the newest real llama.cpp and a small real model
+  pool:
+    name: real pool (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [dev, main]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Pool of three nodes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # only to look the llama.cpp release up
+        run: |
+          # a branch from before this script has nothing to run
+          if [ -f testing/e2e/realpool.sh ]; then sh testing/e2e/realpool.sh; fi
+      - name: Logs
+        if: failure()
+        run: tail -n 100 testing/e2e/run/ctl.log testing/e2e/run/node.log testing/e2e/run/pool*.log || true
