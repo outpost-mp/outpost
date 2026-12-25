@@ -64,6 +64,8 @@ func TestParseBrowseActions(t *testing.T) {
 // fakeBrowser answers the CDP calls the driver makes, over the same zero-terminated pipe protocol.
 type fakeBrowser struct {
 	clicked bool
+	boxes   int  // message boxes opened after navigating
+	loading int  // answers that are still to come before the page is loaded
 	lan     bool // send a request for a numeric LAN address and a local one after navigating
 	mu      sync.Mutex
 	seen    []string
@@ -114,8 +116,19 @@ func (f *fakeBrowser) serve(t *testing.T, fromDriver *os.File, toDriver *os.File
 					send(map[string]any{"method": "Fetch.requestPaused", "params": map[string]any{"requestId": fmt.Sprint("r", i), "request": map[string]any{"url": u}}})
 				}
 			}
+			for range f.boxes {
+				send(map[string]any{"method": "Page.javascriptDialogOpening", "params": map[string]any{"type": "alert", "message": "Saved"}})
+			}
+			f.loading = f.boxes + max(0, f.boxes-browseMaxDialogs)
+			if f.boxes > 0 { // the page goes on when the last box is answered
+				continue
+			}
 			send(map[string]any{"method": "Page.loadEventFired", "params": map[string]any{}})
 			continue
+		case "Page.handleJavaScriptDialog", "Runtime.terminateExecution":
+			if f.loading--; f.loading == 0 {
+				send(map[string]any{"method": "Page.loadEventFired", "params": map[string]any{}})
+			}
 		case "Runtime.evaluate":
 			expr, _ := m.Params["expression"].(string)
 			val := ""
@@ -441,5 +454,74 @@ func TestBrowseDriverStopsAppAndBrowserWhenCancelled(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".browse-profile")); err == nil {
 		t.Error("the browser profile was left in the job folder")
+	}
+}
+
+// openInChromium runs the driver on a page with a real Chromium.
+func openInChromium(t *testing.T, html, actions string) browseResult {
+	t.Helper()
+	chrome := os.Getenv("OUTPOST_TEST_CHROME")
+	if chrome == "" || runtime.GOOS == "windows" {
+		t.Skip("set OUTPOST_TEST_CHROME to a Chromium binary")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<!doctype html><title>T</title>"+html), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	cmd := exec.Command(exe, "browse-driver", "--chrome", chrome, "--target", "index.html", "--actions", actions)
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("driver failed: %v: %s", err, stderr.String())
+	}
+	var r browseResult
+	if err := json.Unmarshal(out, &r); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return r
+}
+
+// F-1: a page stands still while a message box is open, and nobody closed it.
+func TestBrowseAnswersMessageBoxes(t *testing.T) {
+	fb := &fakeBrowser{boxes: browseMaxDialogs + 2}
+	res, _ := fakeRunWith(t, fb, nil)
+	fb.mu.Lock()
+	seen := strings.Join(fb.seen, " ")
+	fb.mu.Unlock()
+	if n := strings.Count(seen, "Page.handleJavaScriptDialog"); n != browseMaxDialogs+2 {
+		t.Errorf("%d boxes were answered, want %d", n, browseMaxDialogs+2)
+	}
+	if n := strings.Count(seen, "Runtime.terminateExecution"); n != 2 {
+		t.Errorf("a script was ended %d times, want 2", n)
+	}
+	if len(res.Notes) != browseMaxDialogs+1 || !strings.Contains(res.Notes[0], `(alert) that says "Saved"`) || !strings.Contains(res.Notes[browseMaxDialogs], "12 message boxes") {
+		t.Errorf("notes %q", res.Notes)
+	}
+}
+
+func TestBrowseMessageBoxesRealChromium(t *testing.T) {
+	r := openInChromium(t, `<h1 id=h>Before</h1><button onclick="alert('Saved');h.textContent=confirm('Sure?')+' '+prompt('Name?','Ada')">Go</button>`, `[{"click":1}]`)
+	if !strings.Contains(r.Text, "# true Ada") || len(r.Notes) != 3 || !strings.Contains(r.Notes[0], "Saved") || !strings.Contains(r.Notes[2], "Name?") {
+		t.Errorf("%+v", r)
+	}
+	if r := openInChromium(t, `<script>alert('at load')</script><h1>Hi</h1>`, ``); !strings.Contains(r.Text, "# Hi") || len(r.Notes) != 1 {
+		t.Errorf("at load: %+v", r)
+	}
+	start := time.Now()
+	if r := openInChromium(t, `<h1>Hi</h1><button onclick="for(;;)alert('again')">Go</button>`, `[{"click":1}]`); !strings.Contains(r.Text, "# Hi") || !strings.Contains(strings.Join(r.Notes, " "), "were stopped") {
+		t.Errorf("in a loop: %+v", r)
+	}
+	t.Logf("a page that opens boxes in a loop took %s", time.Since(start))
+}
+
+// F-2: an element with display: contents has no box, but what is in it shows.
+func TestBrowseDisplayContentsRealChromium(t *testing.T) {
+	r := openInChromium(t, `<style>.c{display:contents}</style><div class=c><div class=c><h1>Hello</h1><button>Go</button>loose text<p style="display:none">no1</p></div></div>
+<a class=c href="/card"><b>Card</b></a><div style="display:none"><div class=c>no2<button>no3</button></div></div><div class=c style="visibility:hidden">no4</div><div class=c></div>`, ``)
+	if want := "# Hello\n[1] button: Go\nloose text\n[2] link: Card -> /card"; r.Text != want {
+		t.Errorf("text %q, want %q", r.Text, want)
 	}
 }

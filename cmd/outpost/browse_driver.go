@@ -38,6 +38,7 @@ const (
 	browseLoadWait   = 15 * time.Second
 	browseKeepLogs   = 20
 	browseMaxText    = 30000
+	browseMaxDialogs = 10 // message boxes that are only answered; from then on what the page is doing is ended as well
 )
 
 // browseAction is one step. Exactly one of click, type, select, key, wait_ms is set.
@@ -231,6 +232,8 @@ type browsePage struct {
 	mu      sync.Mutex
 	console []string
 	failed  []string
+	dialogs []string // what alert, confirm and prompt said
+	boxes   int      // how many there were
 	loaded  chan struct{}
 }
 
@@ -271,6 +274,17 @@ func (p *browsePage) pump(ctx context.Context) {
 				case p.loaded <- struct{}{}:
 				default:
 				}
+			case "Page.javascriptDialogOpening":
+				var e struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+					Default string `json:"defaultPrompt"`
+				}
+				_ = json.Unmarshal(ev.Params, &e)
+				if p.boxes++; p.boxes <= browseMaxDialogs && e.Type != "beforeunload" { // that one only asks whether to leave
+					p.dialogs = append(p.dialogs, fmt.Sprintf("the page opened a message box (%s) that says %q; it was answered with OK", e.Type, clipText(e.Message, 200)))
+				}
+				go p.answerDialog(ctx, e.Default, p.boxes > browseMaxDialogs)
 			case "Runtime.consoleAPICalled":
 				var e struct {
 					Type string `json:"type"`
@@ -372,6 +386,15 @@ func (p *browsePage) answerPaused(ctx context.Context, id string, ok bool) {
 	_, _ = p.c.call(ctx, p.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"})
 }
 
+// answerDialog presses OK. The page stands still until somebody does, and so does everything asked about it. stop also
+// ends the script that opened the box: one that opens them in a loop would never let the page go on.
+func (p *browsePage) answerDialog(ctx context.Context, text string, stop bool) {
+	if stop {
+		go func() { _, _ = p.c.call(ctx, p.session, "Runtime.terminateExecution", nil) }() // may be answered only after the box is closed
+	}
+	_, _ = p.c.call(ctx, p.session, "Page.handleJavaScriptDialog", map[string]any{"accept": true, "promptText": text})
+}
+
 func (p *browsePage) settle(ctx context.Context, d time.Duration) {
 	select {
 	case <-time.After(d):
@@ -462,6 +485,10 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 		out.Text = cutRunes(out.Text, browseMaxText) + browseCut
 	}
 	p.mu.Lock()
+	out.Notes = append(out.Notes, p.dialogs...)
+	if p.boxes > browseMaxDialogs {
+		out.Notes = append(out.Notes, fmt.Sprintf("the page opened %d message boxes; after the first %d, the scripts that opened them were stopped", p.boxes, browseMaxDialogs))
+	}
 	for _, l := range p.console {
 		out.Console = append(out.Console, clipText(l, 300))
 	}
