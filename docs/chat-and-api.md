@@ -1136,7 +1136,7 @@ default model never changes by itself. A model Anthropic is retiring is marked, 
 
 **Usage** in the account menu (or *Usage* in Ctrl+K search; it was called Spending) leads with what your own nodes did this month: the **Local models (free)** and **Local answers** tiles, and the electricity estimate when a node reports power. The money parts (cloud tiles, the chart, the task table and the monthly cap) show only when a Claude or OpenRouter key is saved, a cap is set, or the month has cloud calls. They show, per month: the total and how much
 of the monthly cap it uses, how many tasks used a cloud planner, the average per task, the Claude and
-OpenRouter split, a bar chart per day, and the most expensive tasks (planner, calls, tokens in and out,
+OpenRouter split, a bar chart per day, and the most expensive tasks and chats (planner, calls, tokens in and out,
 cost; click a row to open the task). The figures come from a small ledger, `spend.json` on the
 controller, which every Claude and OpenRouter call adds to as it happens. Deleting a task keeps its
 cost on the page, marked *deleted*, so the month's total stays right. The first time a controller with

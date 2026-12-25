@@ -140,7 +140,7 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 	err := writeBackup(w, c.dataDir, req.Passphrase, req.Big)
 	var part *store.IncompleteBackup
 	if errors.As(err, &part) {
-		c.noteRecovered("the backup downloaded at " + time.Now().Format("15:04") + ": " + err.Error() + ".")
+		c.noteRecovered("The backup downloaded at " + time.Now().Format("15:04") + ": " + err.Error() + ".")
 		return
 	}
 	if err != nil {
