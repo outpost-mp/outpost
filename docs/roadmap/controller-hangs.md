@@ -68,7 +68,7 @@ reads source without types, so a pass is not proof; `TestNoWaitingUnderLockSeesW
 - A body that a browser or node sends to the controller and stops sending, still connected, is read without a limit
   (a release upload then counts as a transfer for good; model uploads have their own limit).
 - On the node, the embedding server's health check (`node_embed.go`) asks with no time limit while it holds the lock
-  for embedding calls. The controller now gives such a job up; the node stays stuck on it until it is restarted.
+  for embedding calls. The controller now gives such a job up; the node stays stuck on it until it is restarted. **Was fixed already** when this list was checked on 2026-12-25: the check has had a 5 second limit since the pattern search ([repeated-mistakes](repeated-mistakes.md)).
 - Automatic tool installs for a task take one lock for up to five minutes per node; a second task waiting for it does
   not react to Stop until it has the lock.
 - A search in a chat with Artifacts embeds the question with the chat's 35-minute limit only.
