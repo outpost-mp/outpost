@@ -12,12 +12,18 @@ import (
 // A fake helper: a peer server whose stream handler echoes, the way the RPC server would answer.
 func fakeHelper(t *testing.T, token string) RPCPeer {
 	t.Helper()
+	return streamHelper(t, token, func(c net.Conn) { defer c.Close(); io.Copy(c, c) })
+}
+
+// streamHelper is a helper that does serve with every connection.
+func streamHelper(t *testing.T, token string, serve func(net.Conn)) RPCPeer {
+	t.Helper()
 	cert, fp, err := transfer.LoadOrCreateCert(t.TempDir(), "helper")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &transfer.Server{Cert: cert, Resolve: func(string) (string, bool) { return "", false },
-		Stream: func(c net.Conn) { defer c.Close(); io.Copy(c, c) }}
+		Stream: serve}
 	srv.GrantStream(token, time.Hour)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

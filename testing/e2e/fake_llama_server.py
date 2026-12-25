@@ -10,6 +10,14 @@ if "--version" in sys.argv:
     print("version: 9999 (fake)"); sys.exit(0)
 STARTED = time.time()
 port = int(sys.argv[sys.argv.index("--port") + 1])
+if "--rpc" in sys.argv: # a real one asks each helper about its memory; Outpost fails a pooled load whose helper was not used
+    import socket
+    for addr in sys.argv[sys.argv.index("--rpc") + 1].split(","):
+        host, _, p = addr.rpartition(":")
+        try:
+            with socket.create_connection((host, int(p)), timeout=5) as c:
+                c.sendall(bytes(256)); c.recv(256, socket.MSG_WAITALL)
+        except OSError as e: print("helper", addr, "did not answer:", e, file=sys.stderr)
 CONTENT = {
  "wordcount/__init__.py": "from .core import count_words\n",
  "wordcount/core.py": "def count_words(text):\n    return {w: 1 for w in text.lower().split()}\n",

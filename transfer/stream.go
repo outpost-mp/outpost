@@ -152,6 +152,9 @@ func (l *connListener) Accept() (net.Conn, error) {
 func (l *connListener) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
 func (l *connListener) Addr() net.Addr { return l.addr }
 
+// ErrStreamRefused is DialStream's error when the peer answers and does not take the token.
+var ErrStreamRefused = errors.New("transfer: the peer refused the stream token")
+
 // DialStream opens a stream connection to addr (host:port): TLS pinned to fingerprint fp,
 // authenticated with token. The returned connection carries the helper's bytes.
 func DialStream(addr, fp, token string, timeout time.Duration) (net.Conn, error) {
@@ -177,7 +180,7 @@ func DialStream(addr, fp, token string, timeout time.Duration) (net.Conn, error)
 	var ok [3]byte
 	if _, err := io.ReadFull(c, ok[:]); err != nil || string(ok[:]) != "OK\n" {
 		c.Close()
-		return nil, errors.New("transfer: the peer refused the stream token")
+		return nil, ErrStreamRefused
 	}
 	_ = c.SetDeadline(time.Time{})
 	return c, nil
