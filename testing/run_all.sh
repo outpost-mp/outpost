@@ -6,7 +6,8 @@
 #   sh testing/run_all.sh test     only the unit tests, cmd/outpost's in several processes at once (testing/split_test.sh)
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo); RACE_PART=1/2, 2/2 or rest runs
 #                                  one part of them, as CI does on three machines
-#   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
+#   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig; E2E_PART=1/2 or 2/2
+#                                  runs every other script, as the nightly run does on two machines
 #   sh testing/run_all.sh perf     the controller under 10 to 1,000 simulated nodes, and with years of data (cmd/outpost/perf_*_test.go, about a minute)
 #   sh testing/run_all.sh late     unit tests whose work goes on after they have ended (testing/late_writes.sh, about 3 minutes)
 #   sh testing/run_all.sh fuzz     every Go fuzz test for FUZZ_SECONDS each (default 30): broken files, model headers, node messages, API bodies
@@ -167,6 +168,16 @@ e2e() {
 		done
 		scripts="$kept"
 	fi
+	# E2E_PART=1/2 runs the first script and every second one after it, 2/2 the ones between, in the same order. The
+	# nightly Chromium run is shared by two machines this way (.github/workflows/e2e.yml).
+	case "${E2E_PART:-}" in
+	"") ;;
+	[1-9]/[1-9])
+		scripts=$(printf '%s\n' $scripts | awk -v part="${E2E_PART%/*}" -v parts="${E2E_PART#*/}" 'NR % parts == part % parts')
+		if [ "${E2E_PART%/*}" -gt "${E2E_PART#*/}" ] || [ -z "$scripts" ]; then echo "E2E_PART=$E2E_PART: there is no such part" >&2; exit 2; fi
+		echo "part $E2E_PART:" $scripts ;;
+	*) echo "E2E_PART must look like 1/2, got: $E2E_PART" >&2; exit 2 ;;
+	esac
 	failed=""
 	limit=""
 	if command -v timeout >/dev/null 2>&1; then limit="timeout -k 30 2700"; fi # a script that hangs must not hold the run (soak.py is the longest)
