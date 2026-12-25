@@ -1276,6 +1276,8 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 	start := time.Now()
 	deadline := start.Add(timeout)
 	client := &http.Client{Timeout: 3 * time.Second}
+	var own ownCheck // of the process ownOf
+	var ownOf *exec.Cmd
 	for time.Now().Before(deadline) {
 		l.mu.Lock()
 		if l.epoch != epoch {
@@ -1283,6 +1285,9 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			return errSuperseded
 		}
 		cmd, tail, port, lastErr := l.cmd, l.logTail, l.port, l.lastErr
+		if cmd != ownOf {
+			own, ownOf = ownCheck{}, cmd
+		}
 		again, againErr := l.again, l.againErr
 		l.mu.Unlock()
 		if cmd == nil && againErr != nil { // as it is: a node that is leaving is not a model that does not start
@@ -1308,7 +1313,8 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			resp.Body.Close()
 			// Ours refuses a request without its key. A program that does not has the port that ours was to have:
 			// its "ready" is not the model's, and ours is about to end and be started with another port (watch).
-			if ok && refusesNoKey(client, fmt.Sprintf("http://127.0.0.1:%d/props", port)) {
+			// When ours does not end, it has the port after all (ownAfter).
+			if ok && own.ours(client, fmt.Sprintf("http://127.0.0.1:%d", port), "llama-server", tail != nil && strings.Contains(tail.String(), portTaken)) {
 				l.at("ready:answered")
 				l.mu.Lock()
 				if l.epoch != epoch {

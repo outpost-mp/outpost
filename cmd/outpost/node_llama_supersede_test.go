@@ -42,7 +42,8 @@ func runFakeLlamaServer(args []string) {
 		w.WriteHeader(200)
 	})
 	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) { // as a real one started with a key: not without it
-		if key := os.Getenv("LLAMA_API_KEY"); key != "" && r.Header.Get("Authorization") != "Bearer "+key {
+		// $OUTPOST_FAKE_NOKEY: a build that does not ask for the key here.
+		if key := os.Getenv("LLAMA_API_KEY"); key != "" && os.Getenv("OUTPOST_FAKE_NOKEY") == "" && r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(401)
 		}
 	})
