@@ -47,7 +47,7 @@ and it moves no code beyond a few small fixes.
 ## Found and left
 
 - The check "is the other engine answering a request?" between llama-server and vLLM is still two steps across
-  two locks. Closing it is stage D of the plan (one way to take the GPU). **Stays:** stage D of the plan, which waits for the owner.
+  two locks. Closing it is stage D of the plan (one way to take the GPU). **Fixed since:** [node-one-way-to-the-gpu](node-one-way-to-the-gpu.md).
 - A load of the running model with other settings that is refused because a request is being answered is still
   saved as the settings to load at the next start (`loadAsked`). It was so before this work for the first look at
   "busy"; the second look adds a way to reach it. **Fixed since:** [leftovers-nodes](leftovers-nodes.md).
@@ -74,5 +74,6 @@ written in the two forms is missed. A pass is not proof.
 
 ## Next
 
-Stages B to E of the plan (one owner type for a started program, the chat model's state in one place, one way to
-take the GPU, the `Node` struct in groups) move code and wait for a thread of their own, one at a time.
+Nothing: stages B to E are built. [One owner type for a started program](node-one-child-type.md), [the chat model's
+state in one place](node-chat-model-state.md), [one way to take the graphics card](node-one-way-to-the-gpu.md) and [the
+`Node` struct in groups](node-smaller-struct.md).
