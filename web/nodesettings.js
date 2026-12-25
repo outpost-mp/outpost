@@ -174,7 +174,7 @@ function renderNodeSettings() {
   const filtered = !!(q || nset.only);
   const left = secs.filter(([k]) => ['model', 'commands', 'engine'].includes(k)), right = secs.filter(([k]) => ['power', 'storage', 'identity'].includes(k));
   const empty = !shown.length ? `<div class="empty">${q ? `No settings match “${esc(nset.q.trim())}”.` : 'Nothing is changed from the defaults on this node.'}</div>` : '';
-  setHTML('nset-body', (filtered && shown.length ? `<div class="sub nset-count">${shown.length} setting${shown.length === 1 ? '' : 's'}${q ? ` match “${esc(nset.q.trim())}”` : ' changed from the defaults'}</div>` : '') + empty
+  setHTML('nset-body', (filtered && shown.length ? `<div class="sub nset-count">${shown.length} setting${shown.length === 1 ? '' : 's'}${q ? ` ${shown.length === 1 ? 'matches' : 'match'} “${esc(nset.q.trim())}”` : ' changed from the defaults'}</div>` : '') + empty
     + (filtered ? `<div class="nset-one">${secs.map(card).join('')}</div>` : `<div class="nset-cols"><div>${left.map(card).join('')}</div><div>${right.map(card).join('')}</div></div>`));
   if (nset.focus) {
     const key = nset.focus; nset.focus = '';
