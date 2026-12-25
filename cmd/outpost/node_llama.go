@@ -318,7 +318,8 @@ type llamaMgr struct {
 	loading  int  // loads in progress, including their speed checks (relockLoaded waits for them)
 	checking int  // speed checks in progress (moeTrial, specTrial): the GPU yield, idle unload and Unload now leave them alone
 
-	testing int // the epoch of a pooled load whose server is still being tested (node_poolcheck.go); 0 for none
+	testing    int                  // the epoch of a pooled load whose server is still being tested (node_poolcheck.go); 0 for none
+	poolProofs map[string]time.Time // when each pool answered the long test question (poolProof)
 
 	pause func(point string) // nil outside tests: called at named points, so a test can let something else happen exactly there (at)
 }
@@ -725,6 +726,15 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit // not LoadNone: taking only that away has its own retry below
+	if ml.pooled() {
+		if err := reachHelpers(ml.RPCPeers); err != nil {
+			if _, ok := l.stopOwn(epoch); !ok {
+				return false
+			}
+			fail("%v", err)
+			return true
+		}
+	}
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -795,7 +805,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	if err == nil && ml.pooled() {
 		done := l.beginCheck()
-		terr := l.testPool(ml, op, epoch)
+		terr := l.testPool(rt, ml, op, epoch)
 		done()
 		if errors.Is(terr, errSuperseded) {
 			log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -1162,6 +1172,7 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.srv, l.ready, l.hung = nil, false, false
+	delete(l.poolProofs, poolProof(rt, ml)) // it hung, crashed, lost a helper or lost its way: the next load tests all of it
 	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
 	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
 	// Also one that counted as ready: then the program that has the port answered in its place.
@@ -1276,17 +1287,29 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
 // as ready), and stays with it until it answers. The error is that of the start.
 func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
+	if err := reachHelpers(ml.RPCPeers); err != nil {
+		return err
+	}
 	if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
 		return err
 	}
 	// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
 	// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
-	if err := l.waitReady(epoch, l.n.loadLimitOf(ml)); errors.Is(err, errReadyTimeout) {
+	err := l.waitReady(epoch, l.n.loadLimitOf(ml))
+	why := " was started again after it stopped, and did not answer: "
+	if err == nil {
+		l.mu.Lock()
+		if l.epoch == epoch && l.ready {
+			err, why = absentHelper(l.fwds), " was started again after it stopped: "
+		}
+		l.mu.Unlock()
+	}
+	if errors.Is(err, errReadyTimeout) || err != nil && strings.Contains(err.Error(), helperAbsent) {
 		l.mu.Lock()
 		seq := l.seq
 		l.mu.Unlock()
 		if stopped, ok := l.stopOwn(epoch); ok {
-			msg := ml.Name + " was started again after it stopped, and did not answer: " + err.Error()
+			msg := ml.Name + why + err.Error()
 			log.Printf("%s", msg)
 			// The stop can take ten seconds. A request that came meanwhile (a load of this same model, say) has
 			// the node now: this failure is not its result, and must not be reported under its name.

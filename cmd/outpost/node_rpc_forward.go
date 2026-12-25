@@ -9,6 +9,7 @@ package main
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -25,6 +26,59 @@ type rpcForward struct {
 	peer RPCPeer
 	once sync.Once
 	cut  atomic.Int64 // unix nanoseconds when the helper's end was lost while llama-server still used it
+	in   atomic.Bool  // llama-server got more from the helper than a greeting: it uses it (rpcGreeting)
+}
+
+// rpcGreeting is more than a helper's RPC server says in the greeting of a connection (some 40 bytes), and less than it
+// has said once llama-server has asked about its devices and their memory.
+const rpcGreeting = 64
+
+// helperAbsent is part of the error of a pooled load whose llama-server runs without one of its helpers. The controller
+// reads it (poolBuildFault), also from nodes on another version: do not change it.
+const helperAbsent = "is not part of the pool"
+
+// absentHelper is an error when llama-server, which has loaded its model, does not use one of its helpers. llama.cpp
+// only writes a line to its log when it cannot reach one at its start, or cannot agree with it, and goes on without.
+func absentHelper(fwds []*rpcForward) error {
+	for _, f := range fwds {
+		if !f.in.Load() {
+			return fmt.Errorf("%s %s: llama-server got no answer from it that it could use, and loaded the model without its memory", f.peer.label(), helperAbsent)
+		}
+	}
+	return nil
+}
+
+func (p RPCPeer) label() string { return cmp.Or(p.Name, p.Addr) }
+
+// helperTries is how often an unreachable helper is tried before the load fails.
+const helperTries = 2
+
+// reachHelpers makes sure that this node reaches every helper, before llama-server is started and goes on without it.
+func reachHelpers(peers []RPCPeer) error {
+	errs := make([]error, len(peers))
+	var wg sync.WaitGroup
+	for i, p := range peers {
+		wg.Go(func() {
+			for try := 1; try <= helperTries; try++ {
+				if try > 1 {
+					time.Sleep(time.Second)
+				}
+				var c net.Conn
+				if c, errs[i] = transfer.DialStream(p.Addr, p.Fingerprint, p.Token, 10*time.Second); errs[i] == nil {
+					c.Close()
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			_, port, _ := net.SplitHostPort(peers[i].Addr)
+			return fmt.Errorf("this node cannot reach %s, which is to lend this model memory, on port %s: check that Outpost runs there and that its firewall lets that port in, or take it out of the pool (%s)", peers[i].label(), port, explainErr(err))
+		}
+	}
+	return nil
 }
 
 // cutHelper names the helper whose connection was lost just now, "" for none. llama.cpp ends the whole server then,
@@ -32,7 +86,7 @@ type rpcForward struct {
 func cutHelper(fwds []*rpcForward) string {
 	for _, f := range fwds {
 		if at := f.cut.Load(); at != 0 && time.Since(time.Unix(0, at)) < 30*time.Second {
-			return cmp.Or(f.peer.Name, f.peer.Addr)
+			return f.peer.label()
 		}
 	}
 	return ""
@@ -105,7 +159,13 @@ func (f *rpcForward) pipe(in net.Conn) {
 		done <- err
 	}()
 	go func() {
-		_, err := io.Copy(in, out)
+		_, err := io.CopyN(in, out, rpcGreeting)
+		if err == nil {
+			f.in.Store(true)
+			_, err = io.Copy(in, out)
+		} else if err == io.EOF {
+			err = nil
+		}
 		if err == nil {
 			err = io.EOF
 		} else if writeFailed(err) {

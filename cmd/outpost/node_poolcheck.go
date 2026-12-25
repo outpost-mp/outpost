@@ -6,6 +6,10 @@ package main
 // other. So the node asks one short question and one with a long text, as a chat would, and only then reports the
 // model as ready. Until then no other request gets in (testingLocked).
 //
+// The long text takes a pool of small machines about a minute, so a pool is asked that only until it has answered it
+// once: the same model, settings, llama.cpp build and helpers get the short question alone at later loads (poolProof).
+// A pool that loses its way later is found by its answers (node_poolcollapse.go).
+//
 // What fails the test: an answer that does not come (the watchdog decides that, node_watchdog.go), a server that
 // ends or loses a helper, an error of the server, and answers that are one piece repeated. A slow pool passes: the
 // long question is cut short after poolLongMost when the model is seen reading on, and is a short one from the start
@@ -14,9 +18,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -26,7 +32,7 @@ import (
 const poolTestFailed = "the pooled model loaded but did not pass its test"
 
 var (
-	poolLongMost = 4 * time.Minute  // the long question is ended after this long when the model is reading it
+	poolLongMost = time.Minute      // the long question is ended after this long when the model is reading it
 	poolTestMost = 20 * time.Minute // and any question after this long: past every limit of the watchdog
 	poolSlow     = 30 * time.Second // a pool that takes longer for the short question gets a shorter text next
 )
@@ -34,7 +40,7 @@ var (
 const (
 	poolLongAnswer = "23" // what poolLongText says about shelf 3
 	poolShortAsk   = "Reply with the single word OK."
-	poolLongWords  = 3000 // about 4,000 tokens: two batches or more, where some pools hang
+	poolLongWords  = 1600 // 2,100 to 3,200 tokens, by the model: more than one batch (2,048), where some pools hang
 	poolSlowWords  = 700  // about 1,000 to 1,400 tokens: one batch, which a very slow pool still reads before the watchdog's limit
 	poolTestWrite  = 48   // tokens of an answer: enough to see one that only repeats itself
 )
@@ -66,11 +72,44 @@ func errPoolTesting() *ErrInfo {
 	return errf("inference_unavailable", true, "the pooled model is still being tested: it is ready in a few minutes")
 }
 
-// testPool asks a pooled model that has just loaded its two questions. nil: it may be used.
-func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
+// poolProofFor is how long an answer to the long question counts: a helper's driver, say, can change unseen.
+const poolProofFor = 7 * 24 * time.Hour
+
+// poolProof names what the long question proves: this model with these settings, on this build and these helpers.
+func poolProof(rt *runtimeRecord, ml ModelLoad) string {
+	if rt == nil || !ml.pooled() {
+		return ""
+	}
+	ml.RPCPeers = slices.Clone(ml.RPCPeers)
+	for i := range ml.RPCPeers {
+		ml.RPCPeers[i].Token, ml.RPCPeers[i].Addr = "", "" // new at every load, and maybe after a restart
+	}
+	b, _ := json.Marshal(ml)
+	return rt.Build + " " + rt.Variant + " " + string(b)
+}
+
+// testPool asks a pooled model that has just loaded its two questions, or the first one alone (poolProof). nil: it may
+// be used.
+func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch int) error {
 	l.n.opStatus(op, ml.Name, "testing the pool", 0, 0, "")
 	l.n.pushHeartbeat()
 	start := time.Now()
+	proof := poolProof(rt, ml)
+	l.mu.Lock()
+	if l.epoch != epoch {
+		l.mu.Unlock()
+		return errSuperseded
+	}
+	absent := absentHelper(l.fwds)
+	at, known := l.poolProofs[proof]
+	known = known && time.Since(at) < poolProofFor
+	if !known {
+		delete(l.poolProofs, proof) // until it has passed
+	}
+	l.mu.Unlock()
+	if absent != nil {
+		return fmt.Errorf("%s: %w", poolTestFailed, absent)
+	}
 	odd := 0 // answers that were one piece repeated
 	words := poolLongFor(ml.Ctx)
 	for _, q := range []struct {
@@ -80,6 +119,9 @@ func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
 		{"a short question", false},
 		{"a question with a long text", true},
 	} {
+		if q.long && known {
+			break
+		}
 		text, want := poolShortAsk, "OK"
 		if q.long {
 			if time.Since(start) > poolSlow {
@@ -102,6 +144,9 @@ func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
 			return errSuperseded
 		}
 		if err != nil {
+			l.mu.Lock()
+			delete(l.poolProofs, proof)
+			l.mu.Unlock()
 			return fmt.Errorf("%s (%s): %w", poolTestFailed, q.what, err)
 		}
 	}
@@ -114,7 +159,16 @@ func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
 		return fmt.Errorf("%s: %s", poolTestFailed, firstNonEmpty(l.lastErr, "llama-server ended"))
 	}
 	l.testing = 0
-	log.Printf("load %s: the pool answered both test questions in %s", ml.Name, time.Since(start).Round(time.Second))
+	took := time.Since(start).Round(time.Second)
+	if known {
+		log.Printf("load %s: the pool answered the short test question in %s; it answered the long one on %s", ml.Name, took, at.Format("2006-01-02 15:04"))
+		return nil
+	}
+	if l.poolProofs == nil || len(l.poolProofs) >= 100 {
+		l.poolProofs = map[string]time.Time{}
+	}
+	l.poolProofs[proof] = time.Now()
+	log.Printf("load %s: the pool answered both test questions in %s", ml.Name, took)
 	return nil
 }
 

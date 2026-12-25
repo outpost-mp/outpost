@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -138,6 +140,7 @@ func TestSlowPoolGetsAShorterText(t *testing.T) {
 	was := poolSlow
 	t.Cleanup(func() { poolSlow = was })
 	size := func() int {
+		s.llama.poolProofs = nil
 		s.llama.load(ml)
 		a := asked()
 		n, _ := strconv.Atoi(a[len(a)-1])
@@ -145,8 +148,135 @@ func TestSlowPoolGetsAShorterText(t *testing.T) {
 	}
 	full := size()
 	poolSlow = 0
-	if short := size(); short == 0 || short*3 > full {
+	if short := size(); short == 0 || short*2 > full {
 		t.Errorf("the text went from %d to %d bytes", full, short)
+	}
+}
+
+// The long question takes a pool of small machines a minute: it is asked again only when something changed, or went wrong.
+func TestPoolThatPassedGetsTheShortQuestionAlone(t *testing.T) {
+	s, ml, asked := poolNode(t, "")
+	load := func(what string, ml ModelLoad, want int, ok bool) {
+		t.Helper()
+		before := len(asked())
+		s.llama.load(ml)
+		if _, ready, _, e := s.llama.status(); ready != ok {
+			t.Fatalf("%s: ready is %v: %s", what, ready, e)
+		}
+		if n := len(asked()) - before; n != want {
+			t.Errorf("%s: %d questions, want %d", what, n, want)
+		}
+	}
+	load("the first load", ml, 2, true)
+	load("the same again", ml, 1, true)
+	other := ml
+	other.RPCPeers = []RPCPeer{fakeHelper(t, "tok")}
+	load("another helper", other, 2, true)
+	load("the first helper again", ml, 1, true)
+	bigger := ml
+	bigger.Ctx = 8192
+	load("another context", bigger, 2, true)
+	s.llama.mu.Lock()
+	for k := range s.llama.poolProofs {
+		s.llama.poolProofs[k] = time.Now().Add(-poolProofFor)
+	}
+	s.llama.mu.Unlock()
+	load("a week later", ml, 2, true)
+	mode := os.Getenv("OUTPOST_FAKE_POOL")
+	if err := os.WriteFile(mode, []byte("say @|@"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	load("nonsense", ml, 1, false)
+	if err := os.WriteFile(mode, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	load("after a failed test", ml, 2, true)
+	a, b := &runtimeRecord{Build: "b1"}, &runtimeRecord{Build: "b2"}
+	fresh := ml
+	fresh.RPCPeers = []RPCPeer{{Addr: "192.0.2.7:8444", Fingerprint: ml.RPCPeers[0].Fingerprint, Token: "new"}}
+	if poolProof(a, ml) == poolProof(b, ml) || poolProof(a, ml) != poolProof(a, fresh) || ml.RPCPeers[0].Token != "tok" {
+		t.Error("the proof must follow the build and not the token or the address of a helper")
+	}
+}
+
+// llama.cpp goes on without a helper it cannot reach, or cannot agree with. Such a load counted as a pool that works.
+func TestPoolWithoutItsHelperIsNotReady(t *testing.T) {
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	for what, c := range map[string]struct {
+		helper func(good RPCPeer) RPCPeer
+		want   string
+	}{
+		"a port nobody answers": {func(p RPCPeer) RPCPeer { p.Addr = gone.Addr().String(); return p }, "cannot reach a-helper"},
+		"no RPC server behind it": {func(RPCPeer) RPCPeer {
+			return streamHelper(t, "tok", func(c net.Conn) { _, _ = c.Write(make([]byte, 40)); c.Close() })
+		}, "a-helper " + helperAbsent},
+	} {
+		t.Run(what, func(t *testing.T) {
+			s, ml, asked := poolNode(t, "")
+			bad := c.helper(ml.RPCPeers[0])
+			bad.Name = "a-helper"
+			ml.RPCPeers = append(ml.RPCPeers, bad)
+			s.llama.load(ml)
+			m, ready, _, e := s.llama.status()
+			if m != "" || ready || !strings.Contains(e, c.want) {
+				t.Errorf("the node has %q (ready %v) and says %q", m, ready, e)
+			}
+			if len(asked()) != 0 {
+				t.Error("it was asked something all the same")
+			}
+		})
+	}
+}
+
+// The same when a crashed server is started again, which no load waits for.
+func TestPoolRestartedWithoutItsHelperIsNotReady(t *testing.T) {
+	s, ml, _ := poolNode(t, "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0") // a way to the helper that can be shut
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	real := ml.RPCPeers[0].Addr
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer in.Close()
+				out, err := net.Dial("tcp", real)
+				if err != nil {
+					return
+				}
+				defer out.Close()
+				go func() { _, _ = io.Copy(out, in); out.Close() }()
+				_, _ = io.Copy(in, out)
+			}()
+		}
+	}()
+	ml.RPCPeers[0].Addr, ml.RPCPeers[0].Name = ln.Addr().String(), "a-helper"
+	s.llama.load(ml)
+	if _, ready, _, e := s.llama.status(); !ready {
+		t.Fatalf("not loaded: %s", e)
+	}
+	sent := recordNodeSends(t, s.Node)
+	ln.Close()
+	s.llama.mu.Lock()
+	srv := s.llama.srv
+	s.llama.mu.Unlock()
+	_ = srv.cmd.Process.Kill()
+	waitFor(t, func() bool {
+		return slices.ContainsFunc(statusesOf(sent(), "model.load"), func(st string) bool {
+			return strings.HasPrefix(st, "failed") && strings.Contains(st, "cannot reach a-helper")
+		})
+	})
+	if _, ready, _, _ := s.llama.status(); ready {
+		t.Error("it is ready without its helper")
 	}
 }
 
