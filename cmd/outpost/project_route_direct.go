@@ -202,14 +202,20 @@ func directText(ch *Chat) (string, bool) {
 func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg ChatMsg, ok bool) {
 	uid := c.chatOwnerOf(ch.ID)
 	if th, message, told := c.toldThread(p, ch); told && ctx.Err() == nil {
-		ids, note := c.sendToThreads(p, ch.ID, uid, []toThreadBlock{{ref: th, message: message}}, chatOutside(ch))
-		if len(ids) == 0 {
-			return msg, false
-		}
-		routeRuns.Delete(ch.ID)
-		return ChatMsg{Role: "assistant", Text: "Sent your message to the thread:", Threads: ids, SentTo: ids, Note: note}, true
+		return c.sendAtOnce(p, ch, th, message)
 	}
 	text, clear := directAsk(ch)
+	if plain, ok := directText(ch); ok && !clear {
+		th := c.meantThread(p, uid, plain)
+		if th == nil {
+			return msg, false
+		}
+		pk := c.awaitRouteDecision(ctx, ch.ID, plain)
+		if pk == nil || pk.choice != "thread" || pk.threadID != th.ID || ctx.Err() != nil {
+			return msg, false
+		}
+		return c.sendAtOnce(p, ch, th.ID, plain)
+	}
 	if !clear {
 		return msg, false
 	}
@@ -222,13 +228,7 @@ func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg
 			return ChatMsg{}, false
 		case pk.choice == routeNewThread:
 		case pk.choice == "thread" && pk.conf >= decideOverrule && c.routeThreadOK(p, ch.ID, pk.threadID):
-			ids, note := c.sendToThreads(p, ch.ID, uid, []toThreadBlock{{ref: pk.threadID, message: clip(text, maxChatMsgChars)}}, chatOutside(ch))
-			if len(ids) == 0 {
-				return ChatMsg{}, false
-			}
-			routeRuns.Delete(ch.ID)
-			msg.Text, msg.Threads, msg.SentTo, msg.Note = "Sent your message to the thread:", ids, ids, note
-			return msg, true
+			return c.sendAtOnce(p, ch, pk.threadID, text)
 		default:
 			return ChatMsg{}, false
 		}
@@ -244,6 +244,16 @@ func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg
 	msg.Text, msg.Threads = "Started a thread for this:", ids
 	msg.Note = `To get such an answer in this chat instead, add "here" to your message.`
 	return msg, true
+}
+
+// sendAtOnce passes text on to a thread and returns the answer that says so. ok is false when the thread is gone.
+func (c *Controller) sendAtOnce(p *Project, ch *Chat, threadID, text string) (msg ChatMsg, ok bool) {
+	ids, note := c.sendToThreads(p, ch.ID, c.chatOwnerOf(ch.ID), []toThreadBlock{{ref: threadID, message: clip(text, maxChatMsgChars)}}, chatOutside(ch))
+	if len(ids) == 0 {
+		return ChatMsg{}, false
+	}
+	routeRuns.Delete(ch.ID)
+	return ChatMsg{Role: "assistant", Text: "Sent your message to the thread:", Threads: ids, SentTo: ids, Note: note}, true
 }
 
 // awaitRouteDecision waits for the pick about the owner's message, as takeRouteDecision does, but leaves it in place

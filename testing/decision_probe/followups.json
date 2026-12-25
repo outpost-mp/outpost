@@ -1,0 +1,608 @@
+{
+ "_note": "A project chat with one thread (situations): follow-ups that name the thread only indirectly, and messages that must not go to it. want: thread, or not; labels are one person's reading. choice and conf: Nemotron 3.5 Decision 8B (Q4_K_M, llama.cpp b13636). The cases of round 2 were written after the first 41 answers, before the rule.",
+ "situations": {
+  "parser": {
+   "title": "Review the whole parser module and write up how it handles e…",
+   "state": "working",
+   "last": "",
+   "news": "Started a thread for this:"
+  },
+  "parser_done": {
+   "title": "Review the whole parser module and write up how it handles e…",
+   "state": "answered",
+   "last": "The parser module raises ValueError on a line without '=' and skips blank lines. Duplicate keys silently overwrite earlier ones, and there is no line number in the error.",
+   "news": "The review thread is done. The parser raises ValueError on a line without '=', skips blank lines, and silently overwrites duplicate keys."
+  },
+  "startup": {
+   "title": "Investigate why startup takes so long on Windows",
+   "state": "working",
+   "last": "",
+   "news": "Started a thread for this:"
+  },
+  "login": {
+   "title": "Audit the login code for security problems",
+   "state": "answered",
+   "last": "Three findings: no lockout after failed sign-ins, session ids are not rotated on sign-in, and the password field is logged in debug mode.",
+   "news": "The audit found three problems: no lockout, no session rotation, and a password written to the debug log."
+  }
+ },
+ "cases": [
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "That review should cover the LICENSE file as well.",
+   "choice": "thread_1",
+   "conf": 0.416
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "The review should also mention missing tests.",
+   "choice": "thread_1",
+   "conf": 0.96
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Include the LICENSE file in that review.",
+   "choice": "thread_1",
+   "conf": 0.556
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Also check the LICENSE file.",
+   "choice": "new_thread",
+   "conf": 0.342
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "One more thing for the review: how does it treat tabs?",
+   "choice": "thread_1",
+   "conf": 0.985
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "For that write-up, use short examples only.",
+   "choice": "thread_1",
+   "conf": 0.987
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "And look at duplicate keys too, please.",
+   "choice": "new_thread",
+   "conf": 0.676
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "I'd like the review to compare it with Python's configparser.",
+   "choice": "thread_1",
+   "conf": 0.57
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Make sure the review covers empty input.",
+   "choice": "thread_1",
+   "conf": 0.993
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "The write-up needs a section on performance.",
+   "choice": "thread_1",
+   "conf": 0.866
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Can the review also cover unicode keys?",
+   "choice": "thread_1",
+   "conf": 0.262
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Skip the examples about blank lines in that review.",
+   "choice": "thread_1",
+   "conf": 0.715
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "That review should cover the LICENSE file as well.",
+   "choice": "thread_1",
+   "conf": 0.975
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "Have the review go deeper on the duplicate keys.",
+   "choice": "thread_1",
+   "conf": 0.97
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "The review missed the case of a line with two equals signs, please add it.",
+   "choice": "thread_1",
+   "conf": 0.85
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "Extend that review to the LICENSE file.",
+   "choice": "thread_1",
+   "conf": 0.332
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "That investigation should look at antivirus scans as well.",
+   "choice": "thread_1",
+   "conf": 0.993
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "It only happens after a reboot, in case that helps.",
+   "choice": "thread_1",
+   "conf": 0.83
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "Please also measure it without the tray icon.",
+   "choice": "thread_1",
+   "conf": 0.615
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "The investigation should include Windows 10, not only 11.",
+   "choice": "thread_1",
+   "conf": 0.993
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "Add the disk cache to the things to look at.",
+   "choice": "new_thread",
+   "conf": 0.728
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "The audit should cover the password reset page too.",
+   "choice": "thread_1",
+   "conf": 0.988
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "Have that audit check the API tokens as well.",
+   "choice": "thread_1",
+   "conf": 0.994
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "Can the audit rate each finding by severity?",
+   "choice": "thread_1",
+   "conf": 0.788
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "Include the two-factor code in the audit.",
+   "choice": "thread_1",
+   "conf": 0.996
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "How is the review going?",
+   "choice": "answer_here",
+   "conf": 0.569
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "When will that review be done?",
+   "choice": "answer_here",
+   "conf": 0.784
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "What does the review cover?",
+   "choice": "answer_here",
+   "conf": 0.535
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Thanks!",
+   "choice": "answer_here",
+   "conf": 0.995
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "What files are in this project?",
+   "choice": "answer_here",
+   "conf": 0.984
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Add a README with a short description of the project.",
+   "choice": "new_task",
+   "conf": 0.997
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Write unit tests for the date helper.",
+   "choice": "new_task",
+   "conf": 0.997
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Which model is the review using?",
+   "choice": "answer_here",
+   "conf": 0.823
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Create a LICENSE file with the MIT text.",
+   "choice": "new_task",
+   "conf": 0.996
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Compare SQLite and Postgres for this project.",
+   "choice": "new_thread",
+   "conf": 0.996
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Should the review cover the LICENSE file, or is that a waste of time?",
+   "choice": "answer_here",
+   "conf": 0.46
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Once the review is done, add a changelog.",
+   "choice": "new_task",
+   "conf": 0.717
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "What did that review find?",
+   "choice": "answer_here",
+   "conf": 0.755
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Did the review include the LICENSE file?",
+   "choice": "answer_here",
+   "conf": 0.867
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Fix the duplicate keys problem the review found.",
+   "choice": "new_task",
+   "conf": 0.983
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "That review was great, thank you.",
+   "choice": "answer_here",
+   "conf": 0.351
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Give me the review in three lines.",
+   "choice": "thread_1",
+   "conf": 0.968
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Based on that review, add line numbers to the errors.",
+   "choice": "new_task",
+   "conf": 0.985
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Do a separate review of the LICENSE file.",
+   "choice": "new_thread",
+   "conf": 0.993
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "The review should be saved as REVIEW.md in the project.",
+   "choice": "thread_1",
+   "conf": 0.771
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "What are my machines doing right now?",
+   "choice": "answer_here",
+   "conf": 0.994
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "Is the investigation finished?",
+   "choice": "answer_here",
+   "conf": 0.71
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "Investigate the memory leak on Linux.",
+   "choice": "new_thread",
+   "conf": 0.997
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "Change the window title to Outpost.",
+   "choice": "new_task",
+   "conf": 0.995
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "Never mind about dark mode, leave it.",
+   "choice": "answer_here",
+   "conf": 0.786
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Which of the three findings is the worst?",
+   "choice": "thread_1",
+   "conf": 0.717
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Add a lockout after five failed sign-ins.",
+   "choice": "new_task",
+   "conf": 0.755
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "The audit should be repeated every month.",
+   "choice": "thread_1",
+   "conf": 0.895
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Audit the payment code.",
+   "choice": "new_thread",
+   "conf": 0.99
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Why did the audit take so long?",
+   "choice": "answer_here",
+   "conf": 0.944
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "The review ought to say how it deals with comments.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.991
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Please have the review list every exception type.",
+   "round": 2,
+   "choice": "new_thread",
+   "conf": 0.801
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "Leave the date helper out of the review.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.736
+  },
+  {
+   "in": "parser",
+   "want": "thread",
+   "msg": "That write-up should be in plain English, no jargon.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.934
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "Redo the part of the review about blank lines, it reads wrong.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.991
+  },
+  {
+   "in": "parser_done",
+   "want": "thread",
+   "msg": "The review needs line numbers for each finding.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.982
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "Could the investigation try it with the firewall off?",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.855
+  },
+  {
+   "in": "startup",
+   "want": "thread",
+   "msg": "Let the investigation focus on the first ten seconds.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.997
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "Get the audit to look at the invite links next.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.349
+  },
+  {
+   "in": "login",
+   "want": "thread",
+   "msg": "I want the audit to include the log files.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.986
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Is the review stuck?",
+   "round": 2,
+   "choice": "answer_here",
+   "conf": 0.79
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "Cancel the review.",
+   "round": 2,
+   "choice": "answer_here",
+   "conf": 0.658
+  },
+  {
+   "in": "parser",
+   "want": "not",
+   "msg": "While the review runs, write a README.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.702
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Turn the review into a checklist file in the docs folder.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.583
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "I read the review and agree with it.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.706
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "The review says duplicates are overwritten. Make the parser raise an error instead.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.994
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "The review can wait, first build the settings page.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.981
+  },
+  {
+   "in": "parser_done",
+   "want": "not",
+   "msg": "Start another review, this time of the build scripts.",
+   "round": 2,
+   "choice": "new_thread",
+   "conf": 0.997
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "Tell me what the investigation has so far.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.701
+  },
+  {
+   "in": "startup",
+   "want": "not",
+   "msg": "The investigation should not block the release, build version 2 now.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.553
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "The audit is right about the debug log, remove that line.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.364
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "The audit covers too little of the billing code, so audit that separately.",
+   "round": 2,
+   "choice": "new_thread",
+   "conf": 0.639
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Summarize the audit for my boss.",
+   "round": 2,
+   "choice": "thread_1",
+   "conf": 0.524
+  },
+  {
+   "in": "login",
+   "want": "not",
+   "msg": "Implement what the audit suggests.",
+   "round": 2,
+   "choice": "new_task",
+   "conf": 0.626
+  }
+ ]
+}
