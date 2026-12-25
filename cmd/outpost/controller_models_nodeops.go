@@ -504,11 +504,27 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		return err
 	}
 	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
+	if loadErr == nil {
+		if w := c.watchNewBuild(id, ml, fresh); w != nil && fresh != nil {
+			if crash := c.firstAnswer(ctx, id, w); crash != "" && ctx.Err() == nil {
+				if c.rollBackRuntime(ctx, id, ml, fresh, crash, true) {
+					return nil
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return c.loadAgain(ctx, id, ml) // it did load on this build, which may still answer other questions
+			}
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return ctx.Err() // unloaded meanwhile. After a caller's time limit the model is there all the same
+			}
+		}
+	}
 	if loadErr == nil && len(pool) == 0 {
 		go c.proveTrial(id) // when this node is trying a newer llama.cpp build, one short call proves it
 	}
-	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && strings.Contains(loadErr.Error(), "llama-server exited") {
-		if c.rollBackRuntime(ctx, id, ml, fresh, loadErr) {
+	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && loadBuildFault(loadErr) {
+		if c.rollBackRuntime(ctx, id, ml, fresh, loadErr.Error(), false) {
 			return nil
 		}
 	}
@@ -519,11 +535,21 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 // for this load: the node goes back to the build it had, the new one is not tried again there
 // for an hour, and the load is repeated once. When that fails too, the model (not the build)
 // is the likely cause, so the node returns to the new build and the first error stands.
-func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoad, f *freshBuild, loadErr error) bool {
+// crashed: the model did load, and its server crashed over one of its first answers (newbuild.go).
+func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoad, f *freshBuild, why string, crashed bool) bool {
 	label := c.nodeLabel(id)
-	log.Printf("%s: %s did not load on llama.cpp %s (%v); going back to %s", label, ml.Name, f.build, loadErr, f.prev)
-	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
-	c.settledFailNode(id, f.variant, f.build, fmt.Sprintf("it did not load %s on %s", ml.Name, label))
+	c.mu.Lock()
+	c.peekLiveLocked(id).newBuild = nil
+	c.mu.Unlock()
+	did := "did not load " + ml.Name
+	if crashed {
+		did = "crashed while " + ml.Name + " was answering"
+	}
+	log.Printf("%s: llama.cpp %s %s (%s); going back to %s", label, f.build, did, why, f.prev)
+	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s %s on %s, so the node went back to %s", f.build, did, label, f.prev))
+	if trial := c.settledTrialOf(id, f.variant); trial == "" || trial == f.build { // not a later trial that this node has not installed yet
+		c.settledFailNode(id, f.variant, f.build, fmt.Sprintf("it %s on %s", did, label))
+	}
 	if err := c.installRuntimeTry(ctx, id, f.prev); err != nil {
 		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, explainErr(err))
 		return false
@@ -532,18 +558,12 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 	if ctx.Err() != nil {
 		return false
 	}
-	nc, err := c.nodeConnSoon(ctx, id)
-	if err != nil {
+	if err := c.loadAgain(ctx, id, ml); err == nil {
+		log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)
+		go c.deliverNotification("update_failed", "llama.cpp went back to "+f.prev, fmt.Sprintf("llama.cpp %s %s on %s, so the node went back to %s. The newer build is not tried again on this node for an hour.", f.build, did, label, f.prev), "")
+		return true
+	} else if ctx.Err() != nil {
 		return false
-	}
-	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
-	c.loanSent(id)
-	if err := nc.send("model.load", ml); err == nil {
-		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml)); err == nil {
-			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)
-			go c.deliverNotification("update_failed", "llama.cpp went back to "+f.prev, fmt.Sprintf("%s did not load %s on llama.cpp %s, so it went back to %s. The newer build is not tried again on this node for an hour.", label, ml.Name, f.build, f.prev), "")
-			return true
-		}
 	}
 	// The older build did not help either: put the newer one back and report the first error.
 	c.clearRuntimeBlocked(id, f.variant, f.build)
@@ -552,6 +572,20 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 	}
 	c.takeFreshBuild(id)
 	return false
+}
+
+// loadAgain sends a model to its node once more, after a change of llama.cpp there, and waits for it.
+func (c *Controller) loadAgain(ctx context.Context, id string, ml ModelLoad) error {
+	nc, err := c.nodeConnSoon(ctx, id)
+	if err != nil {
+		return err
+	}
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	c.loanSent(id)
+	if err := nc.send("model.load", ml); err != nil {
+		return err
+	}
+	return c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
 }
 
 // ensureModelOnNode gets a library model's files onto the node: from another

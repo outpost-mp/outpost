@@ -435,6 +435,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			c.noteTroubleLocked(nodeID, &hb)
+			c.noteNewBuildLocked(nodeID, &hb)
 			if !env.TS.IsZero() {
 				c.liveLocked(nodeID).setSkew(time.Until(env.TS))
 			}
