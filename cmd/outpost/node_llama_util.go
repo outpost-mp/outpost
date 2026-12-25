@@ -413,25 +413,24 @@ func (n *Node) fetchModel(mf ModelFetch) {
 func chatPayload(msgs []ChatMessage) []any {
 	out := make([]any, 0, len(msgs))
 	for _, m := range msgs {
-		if len(m.Images) == 0 {
-			msg := map[string]any{"role": m.Role, "content": m.Content}
-			if len(m.ToolCalls) > 0 { // agent mode
-				msg["tool_calls"] = sendableCalls(m.ToolCalls)
+		msg := map[string]any{"role": m.Role, "content": m.Content}
+		if len(m.Images) > 0 {
+			parts := []map[string]any{{"type": "text", "text": m.Content}}
+			for _, img := range m.Images {
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img}})
 			}
-			if m.ToolCallID != "" {
-				msg["tool_call_id"] = m.ToolCallID
-			}
-			if m.Reasoning != "" {
-				msg["reasoning_content"] = m.Reasoning
-			}
-			out = append(out, msg)
-			continue
+			msg["content"] = parts
 		}
-		parts := []map[string]any{{"type": "text", "text": m.Content}}
-		for _, img := range m.Images {
-			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": img}})
+		if len(m.ToolCalls) > 0 { // agent mode
+			msg["tool_calls"] = sendableCalls(m.ToolCalls)
 		}
-		out = append(out, map[string]any{"role": m.Role, "content": parts})
+		if m.ToolCallID != "" { // also beside a picture: a program's tool may answer with one
+			msg["tool_call_id"] = m.ToolCallID
+		}
+		if m.Reasoning != "" {
+			msg["reasoning_content"] = m.Reasoning
+		}
+		out = append(out, msg)
 	}
 	return out
 }

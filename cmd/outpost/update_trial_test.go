@@ -34,6 +34,30 @@ func TestTrialRollsBackAfterCrashLoop(t *testing.T) {
 	}
 }
 
+// The failed version's starts are its own: the version the controller goes back to begins without safe mode.
+func TestTrialRollbackForgetsTheFailedStarts(t *testing.T) {
+	data := t.TempDir()
+	agent := filepath.Join(data, "agent")
+	if err := os.Rename(trialDir(t), agent); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for i := 1; i <= trialMaxStarts; i++ {
+		if _, back := trialRollbackTarget(agent, Version); back {
+			t.Fatalf("start %d went back", i)
+		}
+		if safe := recordStart(data, now); safe != (i == trialMaxStarts) {
+			t.Fatalf("start %d: safe mode %v", i, safe)
+		}
+	}
+	if _, back := trialRollbackTarget(agent, Version); !back {
+		t.Fatal("no rollback")
+	}
+	if recordStart(data, now) {
+		t.Error("the older version starts in safe mode")
+	}
+}
+
 func TestTrialIgnoredForOtherVersionAndClearedByRollback(t *testing.T) {
 	dir := t.TempDir()
 	beginTrial(dir, "0.1.0", "9.9.9")

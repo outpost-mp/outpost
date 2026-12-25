@@ -165,6 +165,22 @@ func handoffTask(t *testing.T, c *Controller) *Task {
 	return tk
 }
 
+// The rounds are read once, not once for every file: 400 files in 10 rounds took seconds.
+func TestTaskPatchReadsEachRoundOnce(t *testing.T) {
+	c := &Controller{tasks: map[string]*Task{}}
+	tk := handoffTask(t, c)
+	own := keptRounds(tk)
+	if err := os.Remove(filepath.Join(tk.roundDir(1), "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := tk.fileAfter("main.go", 1, own, nil); !strings.Contains(got.content, "func main() {}") {
+		t.Errorf("after round 1: %q", got.content)
+	}
+	if got := own[0].before("main.go"); got.exists {
+		t.Errorf("before round 1: %+v", got)
+	}
+}
+
 func TestTaskPatch(t *testing.T) {
 	c := &Controller{tasks: map[string]*Task{}}
 	tk := handoffTask(t, c)

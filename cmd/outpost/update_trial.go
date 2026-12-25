@@ -76,6 +76,7 @@ func trialRollbackTarget(agentDir, running string) (agentCopy, bool) {
 		strconv.Itoa(int(trialHealthyAfter/time.Second)) + " seconds, so this machine went back to " + t.From + "."
 	log.Printf("update trial: %s", msg)
 	noteTrialFailed(agentDir, running+"\n"+msg)
+	clearStarts(filepath.Dir(agentDir)) // a controller's: the older version must not begin in safe mode for the failed one's crashes
 	return target, true
 }
 

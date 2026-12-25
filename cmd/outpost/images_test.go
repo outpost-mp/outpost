@@ -168,6 +168,12 @@ func TestChatPayload(t *testing.T) {
 	if string(out) != want {
 		t.Errorf("payload:\n%s\nwant\n%s", out, want)
 	}
+	// A program's own tool may answer with a picture: the answer still says which call it is for.
+	out, _ = json.Marshal(chatPayload([]ChatMessage{{Role: "tool", ToolCallID: "c1", Content: "shot", Images: []string{"data:,"}}}))
+	want = `[{"content":[{"text":"shot","type":"text"},{"image_url":{"url":"data:,"},"type":"image_url"}],"role":"tool","tool_call_id":"c1"}]`
+	if string(out) != want {
+		t.Errorf("payload:\n%s\nwant\n%s", out, want)
+	}
 }
 
 func TestCatalogVisionModels(t *testing.T) {
