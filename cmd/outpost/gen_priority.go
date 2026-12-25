@@ -59,8 +59,7 @@ const genAnswerWait = 30 * time.Minute
 func (c *Controller) genAnswersEnd(ctx context.Context, id string) error {
 	for end := time.Now().Add(genAnswerWait); time.Now().Before(end); {
 		c.mu.Lock()
-		lv := c.peekLiveLocked(id)
-		answering := lv.conn != nil && (lv.reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id))
+		answering := c.peekLiveLocked(id).conn != nil && (c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil || c.claimedLocked(id))
 		c.mu.Unlock()
 		if !answering {
 			return nil
