@@ -98,7 +98,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		opts = append(opts, o)
 	}
 	for _, m := range c.models {
-		if m.Status != "ready" || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
+		if !c.canLoadOnLocked(m, id) || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
 			continue // embedding models are not chat models (embed.go)
 		}
 		if m.Format != "" {
@@ -115,7 +115,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		if e.Embedding || e.Speech || e.Rerank || e.Decision {
 			continue
 		}
-		if m := c.models[e.ID]; m != nil && m.Status != "failed" {
+		if m := c.models[e.ID]; m != nil && (m.Status != "failed" || c.canLoadOnLocked(m, id)) {
 			continue // in the library (or on its way there)
 		}
 		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding && !e.Hidden, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})

@@ -398,7 +398,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		c.mu.Unlock()
 		cancel()
 		return errNodeSettingUp
-	case m == nil || m.Status != "ready":
+	case !c.canLoadOnLocked(m, id):
 		c.mu.Unlock()
 		cancel()
 		return fmt.Errorf("%s is not ready in the library: check its download on the Models page", ml.Name)

@@ -162,7 +162,7 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 // planCopyLocked finds the best idle node for another copy of a loaded library model, or nil. c.mu must be held.
 func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan {
 	m := c.models[name]
-	if m == nil || m.Status != "ready" || notChatModel(m) || m.Format != "" {
+	if m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" {
 		return nil
 	}
 	ctx := m.Ctx
@@ -177,7 +177,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 	var best *chatLoadPlan
 	var bestOpt LoadOption
 	for id, n := range c.nodes {
-		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.idleForCopyLocked(id, n, now) {
+		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.idleForCopyLocked(id, n, now) || !c.canLoadOnLocked(m, id) {
 			continue
 		}
 		vram, ram, buildOK := n.loadableMemory()

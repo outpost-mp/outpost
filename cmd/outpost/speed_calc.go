@@ -53,6 +53,7 @@ type speedInput struct {
 	BenchSparse bool
 	BenchModel  string
 	MemoryBytes int64 // memory the model may use (VRAM, or unified memory), 0 = unknown
+	UsableBytes int64 // what of MemoryBytes a model may take there; 0 = usableMemShare of it
 	NeedBytes   int64 // memory the model takes, from its header; 0 = worked out from FileBytes
 	Ctx         int
 }
@@ -110,11 +111,14 @@ func calcSpeed(in speedInput) speedResult {
 		if ctx <= 0 {
 			ctx = 8192
 		}
-		usable := int64(float64(in.MemoryBytes) * usableMemShare)
+		usable, share := int64(float64(in.MemoryBytes)*usableMemShare), usableMemShare
+		if in.UsableBytes > 0 {
+			usable, share = in.UsableBytes, float64(in.UsableBytes)/float64(in.MemoryBytes)
+		}
 		if need <= usable {
-			r.Fit = fmt.Sprintf("Fits: needs about %.1f GB with %d tokens of context; about %.1f GB of %.0f GB is usable (%.0f%% of the memory).", float64(need)/1e9, ctx, float64(usable)/1e9, float64(in.MemoryBytes)/1e9, usableMemShare*100)
+			r.Fit = fmt.Sprintf("Fits: needs about %.1f GB with %d tokens of context; about %.1f GB of %.0f GB is usable (%.0f%% of the memory).", float64(need)/1e9, ctx, float64(usable)/1e9, float64(in.MemoryBytes)/1e9, share*100)
 		} else {
-			r.Fit = fmt.Sprintf("Does not fit well: needs about %.1f GB with %d tokens of context, only about %.1f GB of %.0f GB is usable (%.0f%% of the memory).", float64(need)/1e9, ctx, float64(usable)/1e9, float64(in.MemoryBytes)/1e9, usableMemShare*100)
+			r.Fit = fmt.Sprintf("Does not fit well: needs about %.1f GB with %d tokens of context, only about %.1f GB of %.0f GB is usable (%.0f%% of the memory).", float64(need)/1e9, ctx, float64(usable)/1e9, float64(in.MemoryBytes)/1e9, share*100)
 		}
 	}
 	return r

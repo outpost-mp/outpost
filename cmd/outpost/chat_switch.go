@@ -97,6 +97,15 @@ func (c *Controller) modelSuitsLocked(need, name string) bool {
 	return true
 }
 
+// modelMayServeLocked says whether a model that a person chose for a role can do its work. Coding takes any chat model:
+// what the catalog calls a coding model only steers the best fit. c.mu must be held.
+func (c *Controller) modelMayServeLocked(need, name string) bool {
+	if need == needCoding {
+		return !isAuxName(name)
+	}
+	return c.modelSuitsLocked(need, name)
+}
+
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
@@ -350,7 +359,13 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 		if o.Fit == fitNo || (only != "" && o.Name != only) {
 			continue
 		}
-		if !anyKind && (!c.modelSuitsLocked(need, o.Name) || (need == needCoding && catalogEntry(o.Name) == nil)) {
+		switch {
+		case anyKind:
+		case only != "": // a role's own model
+			if !c.modelMayServeLocked(need, o.Name) {
+				continue
+			}
+		case !c.modelSuitsLocked(need, o.Name), need == needCoding && catalogEntry(o.Name) == nil: // no guessing at unknown models
 			continue
 		}
 		cands = append(cands, o)

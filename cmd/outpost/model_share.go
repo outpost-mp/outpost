@@ -611,7 +611,7 @@ func (c *Controller) shareStatuses() []shareStatus {
 // the background and the model turns ready when every checksum is known.
 func (c *Controller) adoptFromShare(fm *foundModel) string {
 	m := &ModelRec{Name: fm.Name, Label: fm.Name, Ctx: 8192, Storage: "controller", Source: "share", Share: fm.Share, ShareDir: fm.Dir,
-		Status: "uploading", Added: time.Now(), BytesTotal: fm.Bytes}
+		CheckCopies: true, Status: "uploading", Added: time.Now(), BytesTotal: fm.Bytes}
 	for _, f := range fm.Files {
 		m.HFFiles = append(m.HFFiles, f.Path)
 		m.Files = append(m.Files, ModelFile{Path: f.Path, Bytes: f.Bytes})
@@ -805,6 +805,7 @@ func (c *Controller) checkShareModel(m *ModelRec) {
 	if c.models[m.Name] != m {
 		return
 	}
+	m.filesChange(files)
 	m.Files, m.BytesTotal, m.BytesDone, m.Status, m.Error, m.Hashing, m.readyAt = files, total, total, "ready", "", false, time.Now()
 	c.saveModelLocked(m)
 	go c.fillModelShape(m)
@@ -866,27 +867,33 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 		time.Sleep(200 * time.Millisecond)
 		c.mu.Lock()
 		again := c.models[m.Name] != nil
-		files, hf := append([]ModelFile{}, m.Files...), append([]string{}, m.HFFiles...)
 		c.mu.Unlock()
-		if again {
-			return
-		}
-		dir := filepath.Join(root, m.Name)
-		if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
-			return // not a folder Outpost made: leave it alone
-		}
-		for _, f := range files {
-			os.Remove(filepath.Join(dir, f.Path))
-			dropPart(filepath.Join(dir, f.Path+".part"))
-		}
-		for _, f := range hf {
-			dropPart(filepath.Join(dir, path.Base(f)+".part"))
-		}
-		os.Remove(filepath.Join(dir, shareDownloadMark))
-		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("removing %s from network folder: %v (other files are left there)", m.Name, explainErr(err))
+		if !again {
+			c.dropShareFolder(filepath.Join(root, m.Name), m)
 		}
 	}()
+}
+
+// dropShareFolder deletes a download of m from dir, a folder in a network folder, if Outpost made that folder.
+func (c *Controller) dropShareFolder(dir string, m *ModelRec) {
+	c.mu.Lock()
+	files, hf := append([]ModelFile{}, m.Files...), append([]string{}, m.HFFiles...)
+	c.mu.Unlock()
+	if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
+		return // not a folder Outpost made: leave it alone
+	}
+	for _, f := range files {
+		os.Remove(filepath.Join(dir, f.Path))
+		dropPart(filepath.Join(dir, f.Path+".part"))
+	}
+	for _, f := range hf {
+		os.Remove(filepath.Join(dir, path.Base(f)))
+		dropPart(filepath.Join(dir, path.Base(f)+".part"))
+	}
+	os.Remove(filepath.Join(dir, shareDownloadMark))
+	if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("removing %s from network folder: %v (other files are left there)", m.Name, explainErr(err))
+	}
 }
 
 // shareWritable checks that the controller can create a file in a folder, without waiting on a hung share

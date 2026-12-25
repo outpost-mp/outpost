@@ -35,6 +35,7 @@ func (c *Controller) pickPeers(self, model string) []PeerSource {
 	}
 	var cs []cand
 	c.mu.Lock()
+	m := c.models[model]
 	for id, n := range c.nodes {
 		nc := c.peekLiveLocked(id).conn
 		if id == self || nc == nil || n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Fingerprint == "" {
@@ -43,14 +44,9 @@ func (c *Controller) pickPeers(self, model string) []PeerSource {
 		if until := c.peekLiveLocked(id).peerBad; !until.IsZero() && time.Now().Before(until) {
 			continue
 		}
-		holds := false
-		for _, mi := range n.Hello.Models {
-			if mi.Name == model {
-				holds = true
-			}
-		}
-		if !holds {
-			continue
+		mi := storedOn(n, model)
+		if mi == nil || m != nil && filesDiffer(m.Files, mi.Files) {
+			continue // without it, or with another file under this name, whose checksum would fail
 		}
 		busy := c.pipelines[id] != nil || len(n.Hello.RunningJobs) > 0
 		cs = append(cs, cand{PeerSource{Name: id, Addr: net.JoinHostPort(hostOf(nc.addr), fmt.Sprint(n.Hello.Peer.Port)), Fingerprint: n.Hello.Peer.Fingerprint}, busy})
@@ -143,7 +139,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 		c.mu.Unlock()
 	}()
 	c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files), Detail: "from " + strings.Join(names, ", ")})
-	if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Peers: peers, PeerToken: token}); err != nil {
+	if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Peers: peers, PeerToken: token, Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 		return err
 	}
 	err := c.waitNodeOp(ctx, id, "model.push", m.Name, 24*time.Hour)

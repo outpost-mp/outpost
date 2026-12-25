@@ -326,6 +326,12 @@ type ModelRec struct {
 	// rollback, a service stop): the download continues by itself once the controller is back. A download cut
 	// off by a crash has no mark and waits for Resume, as before.
 	ResumeOnStart bool `json:"resume_on_start,omitempty"`
+	// CheckCopies is set on a model a person adds: a copy that a node still has under this name may be of another file,
+	// from a model removed earlier, and is then replaced before a load (model_other_copy.go).
+	CheckCopies bool `json:"check_copies,omitempty"`
+	// WasDirect is set while a model that nodes could already use is downloaded to the controller as well (Store on
+	// controller): when that fails for good, the model goes back to what it was (storeFailedLocked).
+	WasDirect bool `json:"was_direct,omitempty"`
 	// WaitNet is set on a failed download or look-up that could not reach its server: it starts again by itself once
 	// the server answers (net_retry.go).
 	WaitNet    bool      `json:"wait_net,omitempty"`
@@ -587,11 +593,13 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	if old := c.models[m.Name]; old != nil {
 		m.stale = staleFiles(old, m)
 	}
+	m.CheckCopies = m.Format == ""
 	c.placeDownloadLocked(m) // a network folder marked for downloads (model_share.go)
 	c.models[m.Name] = m
 	c.startModelWorkLocked(m)
+	b, _ := json.Marshal(m) // under the lock: the work just started changes the record
 	c.mu.Unlock()
-	writeJSON(w, 200, m)
+	writeJSON(w, 200, json.RawMessage(b))
 }
 
 // staleFiles lists the files of m that must not go on from what old, the failed record it replaces, left in the
@@ -637,6 +645,18 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		c.mu.Lock()
 		if !c.modelCurrent(m, gen) || m.Status == "paused" {
 			c.mu.Unlock() // paused or replaced: the partial files stay, nothing is reported
+			return
+		}
+		if m.WasDirect && !wait && ctx.Err() == nil {
+			c.storeFailedLocked(m)
+			c.mu.Unlock()
+			log.Printf("model %s could not be stored on the controller, so nodes go on downloading it themselves: %v", m.Name, explainErr(err))
+			if toShare && dir != "" {
+				c.dropShareFolder(dir, m)
+			} else {
+				c.dropStoredFiles(m)
+			}
+			go c.deliverNotification("model_failed", "Model not stored on the controller", fmt.Sprintf("%s could not be downloaded to the controller: %s Nodes can still use it and download it themselves. To try again, choose Store on controller on the Models page.", m.Name, sentence(explainErr(err))), "")
 			return
 		}
 		m.Status, m.Error = "failed", explainErr(err)
@@ -805,6 +825,8 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		c.mu.Unlock()
 		return
 	}
+	m.filesChange(files)
+	m.WasDirect = false
 	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal, m.readyAt, m.netTries = files, "ready", "", total, total, time.Now(), 0
 	c.saveModelLocked(m)
 	c.mu.Unlock()

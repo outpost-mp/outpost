@@ -679,3 +679,79 @@ func TestCopyFromPeersCleansUp(t *testing.T) {
 		t.Errorf("a source that sent bad data is offered again: %v", got)
 	}
 }
+
+// Falling back from CUDA to Vulkan is not "an older build had to be found": the node follows newer builds afterwards.
+func TestVariantFallbackHoldsNoNodeBack(t *testing.T) {
+	const vk = "win-x64-vulkan"
+	llamaReleases(t, map[string]bool{"b200": true, "b300": true, "b400": true}, "b400", "b300", "b200") // no CUDA files
+	c := gapPool(t)
+	h := winNvidia("560.94", GPUTrial{Variant: vk, GPUTPS: 40})
+	h.Runtime = &RuntimeInfo{Build: "b200", Variant: vk}
+	c.nodes["a"].Hello, c.nodes["a"].Pool, c.nodes["a"].LoadPrefs = h, nil, nil
+	playNode(t, c, "a")
+	for _, b := range []string{"b300", "b400"} {
+		c.mu.Lock()
+		c.settings.LlamaBuild = b
+		c.runtimes = map[string]*RuntimeRec{vk: {Variant: vk, Build: b, Archive: "x.zip", Repo: llamaDefaultRepo}}
+		c.mu.Unlock()
+		if err := c.installRuntimeOn(context.Background(), "a", ""); err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		on := c.nodes["a"].Hello.Runtime.Build
+		c.mu.Unlock()
+		if on != b {
+			t.Errorf("the node stays on %s although Settings hold it to %s", on, b)
+		}
+	}
+}
+
+func TestPoolBuildLeavesOutCUDAWhereItIsOut(t *testing.T) {
+	const vk = "win-x64-vulkan"
+	llamaReleases(t, map[string]bool{"b200": true, "b300": true}, "b300", "b200") // Vulkan files, no CUDA ones
+	c := gapPool(t)
+	h := winNvidia("560.94", GPUTrial{Variant: vk, GPUTPS: 40})
+	h.Peer = gapPoolHello().Peer
+	h.Runtime = &RuntimeInfo{Build: "b200", Variant: vk}
+	c.nodes["b"].Hello = h
+	c.markCUDABad("b")
+	members := []string{"a", "b"}
+	if b, err := c.poolBuild(context.Background(), members); err != nil {
+		t.Errorf("both nodes have files in every release: %q, %v", b, err)
+	}
+	// The pool ran b200, its members differ now, and b300 failed in a pool: b200 has files for all of them.
+	c.nodes["a"].PoolBuild = "b200"
+	c.nodes["b"].Hello.Runtime.Build = "b300"
+	c.setPoolFailed("b300", "it crashed")
+	if b := c.poolBuildNow(context.Background(), "a", members, "b300", &poolRun{}); b != "b200" {
+		t.Errorf("the pool goes to %s, which failed", b)
+	}
+}
+
+// Run on its own it ended the program: the Go runtime does not let a map be read while it is written.
+func TestSettledStatusWhileATrialFails(t *testing.T) {
+	c := gapPool(t)
+	c.rtCache.stLoaded = true
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			c.rtCache.stMu.Lock()
+			c.rtCache.st.fail(fmt.Sprint("b", i%19), "x")
+			c.rtCache.stMu.Unlock()
+		}
+	}()
+	for i := 0; i < 20000; i++ {
+		c.settledStatus()
+	}
+	close(stop)
+	<-done
+	if f := c.settledStatus().Failed; len(f) == 0 || !slices.IsSorted(f) {
+		t.Errorf("failed builds: %q", f)
+	}
+}

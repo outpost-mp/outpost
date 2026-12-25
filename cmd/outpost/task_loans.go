@@ -651,7 +651,7 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		if !ln.Tried.IsZero() && now.Sub(ln.Tried) < loanRetry {
 			return loanWait, "", ""
 		}
-		if ln.Prev != nil && c.models[ln.Prev.Name].Status != "ready" {
+		if ln.Prev != nil && !c.canLoadOnLocked(c.models[ln.Prev.Name], id) {
 			return loanWait, "", "" // its download failed or is not done: a load would be refused before it reached the node
 		}
 		return loanGo, "", ""

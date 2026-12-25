@@ -49,7 +49,7 @@ func (c *Controller) checkServing(cacheType, flash *string, draft, main string, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	d, m := c.models[draft], c.models[main]
-	if d == nil || d.Status != "ready" {
+	if d == nil || d.Status != "ready" && !d.filesKnown() { // the load looks at the node (canLoadOnLocked)
 		return fmt.Errorf("the draft model %s is not ready in the library", draft)
 	}
 	if m != nil && d.BytesTotal >= m.BytesTotal/2 {

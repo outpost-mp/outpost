@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -463,8 +464,12 @@ func (c *Controller) settledStatus() settledView {
 	rc := c.rtCache
 	rc.stMu.Lock()
 	st := *c.settledLockedLoad()
+	failed := slices.Sorted(maps.Keys(st.Failed)) // before the unlock: st has the same map as the original
 	rc.stMu.Unlock()
-	v := settledView{Build: st.Build, Since: st.Since, Trial: st.Trial, Proven: !st.Proven.IsZero(), Pin: pin, Force: st.Force}
+	if len(failed) == 0 {
+		failed = nil
+	}
+	v := settledView{Failed: failed, Build: st.Build, Since: st.Since, Trial: st.Trial, Proven: !st.Proven.IsZero(), Pin: pin, Force: st.Force}
 	if st.Build != "" && st.Trial == "" {
 		v.MovesAt = st.Since.Add(settledMinAge)
 	}
@@ -473,9 +478,6 @@ func (c *Controller) settledStatus() settledView {
 	}
 	if st.Trial != "" {
 		v.TrialNode = c.nodeLabel(st.TrialNode)
-	}
-	for b := range st.Failed {
-		v.Failed = append(v.Failed, b)
 	}
 	return v
 }

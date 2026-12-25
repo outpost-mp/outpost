@@ -159,10 +159,13 @@ func (c *Controller) speedOnNode(id, label string, in *speedInput, a map[string]
 	h, bench := n.Hello, n.Bench
 	vram, ram, _ := n.loadableMemory()
 	if in.MemoryBytes == 0 {
-		in.MemoryBytes = ram
+		// What the loader and the Models page count on (keepfree.go), so all three say the same about the fit.
+		uv, ur := n.usableMemory(vram, ram)
+		in.MemoryBytes, in.UsableBytes = ram, ur
 		if vram > 0 {
-			in.MemoryBytes = vram
+			in.MemoryBytes, in.UsableBytes = vram, uv
 		}
+		in.UsableBytes = max(in.UsableBytes, 1) // a reserve that takes it all is not "not given"
 	}
 	var benchFile int64
 	var benchShape *ModelShape
@@ -199,7 +202,7 @@ func (c *Controller) speedOnNode(id, label string, in *speedInput, a map[string]
 			r.Basis += fmt.Sprintf(", reading only the active experts (%.1f GB of %.1f GB per token)", float64(cost.Active)/1e9, float64(in.FileBytes)/1e9)
 		}
 		if in.MemoryBytes > 0 {
-			r.Fit = calcSpeed(speedInput{FileBytes: in.FileBytes, NeedBytes: in.NeedBytes, ActiveBytes: in.ActiveBytes, Sparse: in.Sparse, BandwidthGB: 1, MemoryBytes: in.MemoryBytes, Ctx: in.Ctx}).Fit
+			r.Fit = calcSpeed(speedInput{FileBytes: in.FileBytes, NeedBytes: in.NeedBytes, ActiveBytes: in.ActiveBytes, Sparse: in.Sparse, BandwidthGB: 1, MemoryBytes: in.MemoryBytes, UsableBytes: in.UsableBytes, Ctx: in.Ctx}).Fit
 		}
 		return r.text(label+" on "+name, *in), true
 	}
