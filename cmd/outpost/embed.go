@@ -87,6 +87,9 @@ func (c *Controller) embedModel(want string) (*ModelRec, error) {
 // embedNode picks the node to embed on: one that has the model already, then the one with the most cores.
 func (c *Controller) embedNode(m *ModelRec) (string, error) { return c.auxNode(m, "") }
 
+// errAllNodesAway: no node is connected at all, so what the online nodes lack is not the reason.
+var errAllNodesAway = errors.New("no node is online: on the Nodes page, add a node, or check that the machines of the nodes there are on, awake and connected, then try again")
+
 // auxNode picks the node for a small helper model (embeddings, speech): one that has the model already, then the
 // one with the most cores. A feature, when given, must be in the node's Hello (older nodes do not know the job).
 func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
@@ -96,6 +99,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		cores int
 	}
 	var cands []cand
+	online := false               // some node is connected
 	old := false                  // a node was left out because its Outpost is too old for this job
 	resting := false              // a node was left out only because a job on it just failed
 	var rested time.Duration      // and the first of those is back after this
@@ -107,6 +111,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			continue
 		}
 		n := c.nodes[id]
+		online = online || n != nil
 		hb := c.peekLiveLocked(id).hb
 		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
 			continue
@@ -138,6 +143,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		cands = append(cands, cand{id, has, n.Hello.CPU.Threads})
 	}
 	c.mu.Unlock()
+	if !online {
+		return "", errAllNodesAway
+	}
 	if len(cands) == 0 && full {
 		return "", errDecideNoRoom
 	}

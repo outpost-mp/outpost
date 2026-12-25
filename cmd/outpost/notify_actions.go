@@ -382,7 +382,7 @@ func (c *Controller) handleActPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if isCloudPlanner(t.Planner) && t.CapUSD > 0 {
+		if isCloudPlanner(t.Planner) && t.AfterPlan == "" && t.CapUSD > 0 {
 			d.Cap = fmtUSD(t.CapUSD)
 		}
 	case "answer":

@@ -320,3 +320,25 @@ func TestWhatAScriptReports(t *testing.T) {
 		t.Error("scripts need two tools to call and room")
 	}
 }
+
+// A stopped try-out asks nothing more, also when the node is free at that moment.
+func TestAStoppedTryoutAsksNothingMore(t *testing.T) {
+	c := chatController(t)
+	var asked atomic.Int32
+	modelNode(t, c, "n", func(context.Context, InferenceSpec) (*InferenceOutput, error) {
+		asked.Add(1)
+		return &InferenceOutput{Text: "ok"}, nil
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	v := &Tryout{Items: make([]TryoutItem, 40)}
+	for i := range v.Items {
+		c.tryoutOne(ctx, v, i, "n")
+		if s := v.Items[i].Candidate; s.Status != "stopped" || s.Error != "stopped" {
+			t.Fatalf("question %d after the stop: %+v", i, s)
+		}
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("%d questions reached the node after the stop", n)
+	}
+}

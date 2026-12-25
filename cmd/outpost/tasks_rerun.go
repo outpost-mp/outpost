@@ -237,11 +237,18 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		Plan   *Plan   `json:"plan"`
 		Run    bool    `json:"run"`
 		CapUSD float64 `json:"cap_usd"`
-		Seen   string  `json:"seen"` // the message id of the plan that was edited
+		Seen   string  `json:"seen"`       // the message id of the plan that was edited
+		After  string  `json:"after_plan"` // with run, before approval: as in the approval
 	}
 	if err := readJSONBody(w, r, &req); err != nil || req.Plan == nil {
 		writeJSON(w, 400, map[string]string{"error": "the plan is missing from the request: reload the page and save it again"})
 		return
+	}
+	if req.After != afterSame {
+		if err := c.checkAfterPlan(req.After); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	t.mu.Lock()
 	status, cur, approved, planner, orModel := t.Status, t.Plan, t.Approved != nil, t.Planner, t.ORModel
@@ -341,6 +348,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	case pending:
 		t.mu.Lock()
 		t.applyRerunCap(req.CapUSD)
+		t.setAfterPlanLocked(req.After)
 		now := time.Now()
 		t.Approved, t.Status = &now, "running"
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "You approved the edited plan."})

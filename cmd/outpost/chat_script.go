@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/internal/toolscript"
@@ -98,6 +99,37 @@ func scriptable(name string) bool {
 type scriptRun struct {
 	calls   int           // tool calls scripts made in this answer
 	compute time.Duration // how long its scripts computed
+	placed  atomic.Bool   // its script holds one of scriptSlots now (one flag is enough only because an answer's tool calls run one after another)
+}
+
+type scriptRunKey struct{}
+
+// takePlace waits for one of the controller's places for scripts. false: the answer was stopped first.
+func (sr *scriptRun) takePlace(ctx context.Context) bool {
+	select {
+	case scriptSlots <- struct{}{}:
+		sr.placed.Store(true)
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// givePlace gives the place back, if the script has one.
+func (sr *scriptRun) givePlace() {
+	if sr.placed.CompareAndSwap(true, false) { // never twice
+		<-scriptSlots
+	}
+}
+
+// scriptAsksPerson is called when a card is about to wait for a person. If a script made the call, its place goes to
+// others meanwhile: eight scripts waiting for a yes used to hold up every other script on the controller. The script
+// takes a place again before it goes on (runToolScript). It keeps its place among its person's two all along, which
+// bounds how many processes wait.
+func scriptAsksPerson(ctx context.Context) {
+	if sr, _ := ctx.Value(scriptRunKey{}).(*scriptRun); sr != nil {
+		sr.givePlace()
+	}
 }
 
 // runToolScript runs one tool_script call. tools is what the answer may call right now; dispatch runs one
@@ -135,14 +167,17 @@ func (c *Controller) runToolScript(ctx context.Context, sr *scriptRun, argsJSON 
 	}
 	// A few scripts at a time: each is a process that may hold a few hundred megabytes before it is ended.
 	// Two per person, because one can wait a long time for its person to allow something.
-	for _, slots := range []chan struct{}{scriptSlotsOf(lineUser(ctx)), scriptSlots} {
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		case <-ctx.Done():
-			return "stopped", nil
-		}
+	own := scriptSlotsOf(lineUser(ctx))
+	select {
+	case own <- struct{}{}:
+		defer func() { <-own }()
+	case <-ctx.Done():
+		return "stopped", nil
 	}
+	if !sr.takePlace(ctx) {
+		return "stopped", nil
+	}
+	defer sr.givePlace()
 	declined := ""
 	res := toolscript.RunChild(ctx, scriptChildArgv(), src, st, func(_ context.Context, name, args string) (string, bool) {
 		if !scriptable(name) || !names[name] {
@@ -157,6 +192,9 @@ func (c *Controller) runToolScript(ctx context.Context, sr *scriptRun, argsJSON 
 		if strings.TrimSpace(out) == actionDeclined { // the person said no: nothing after it runs (a result that only quotes the sentence is not a no)
 			declined = name
 			return "", true
+		}
+		if !sr.placed.Load() && !sr.takePlace(ctx) { // given back while a card waited (scriptAsksPerson)
+			return "", true // stopped: RunChild sees that the answer has ended
 		}
 		return out, false
 	}, toolscript.Limits{MaxCalls: min(scriptMaxCalls, left), MaxCompute: budget})
@@ -198,7 +236,7 @@ func (c *Controller) runToolScript(ctx context.Context, sr *scriptRun, argsJSON 
 	return clipTool(text, capChars, "print less: only the lines you need"), called
 }
 
-// scriptSlots is how many scripts run at once on the controller.
+// scriptSlots is how many scripts run at once on the controller, those that wait for a person not counted.
 var scriptSlots = make(chan struct{}, 8)
 
 var scriptUserSlots sync.Map // user id -> chan struct{}

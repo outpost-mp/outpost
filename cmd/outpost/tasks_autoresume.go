@@ -12,9 +12,20 @@ const autoResumeWait = 10 * time.Minute
 // autoResumeEligible says whether an interrupted task may resume without the
 // user. Only tasks on a local planner qualify: Claude and OpenRouter cost
 // money, so a restart must never spend it. Tasks that stopped at the spending
-// cap also wait for the user.
+// cap also wait for the user. An approved plan that a node takes over counts as local: nothing more is paid for.
 func autoResumeEligible(t *Task) bool {
-	return strings.HasPrefix(t.Planner, "node:") && t.PausedFrom != "paused_cap"
+	return strings.HasPrefix(resumePlanner(t), "node:") && t.PausedFrom != "paused_cap"
+}
+
+// resumePlanner is who goes on with an interrupted task ("node:" when any node may). t.mu must be held.
+func resumePlanner(t *Task) string {
+	switch {
+	case t.Approved == nil || t.AfterPlan == "":
+		return t.Planner
+	case t.AfterPlan == "auto":
+		return "node:"
+	}
+	return t.AfterPlan
 }
 
 // nudgeResume wakes autoResumeInterrupted at once; called on every node
@@ -63,11 +74,12 @@ func (c *Controller) autoResumeInterrupted(wait, tick time.Duration) {
 			t.mu.Lock()
 			still := t.AutoResume && t.Status == "interrupted"
 			status, from := t.Status, t.PausedFrom
-			node := strings.TrimPrefix(t.Planner, "node:")
-			act := !still || off || ready[node] || timedOut
+			node := strings.TrimPrefix(resumePlanner(t), "node:")
+			up := ready[node] || node == "" && len(ready) > 0
+			act := !still || off || up || timedOut
 			if act {
 				t.AutoResume = false
-				if !still || !ready[node] || off {
+				if !still || !up || off {
 					t.saveLocked() // restartTask saves the resumed ones
 				}
 			}
@@ -81,8 +93,10 @@ func (c *Controller) autoResumeInterrupted(wait, tick time.Duration) {
 			switch {
 			case off:
 				// the setting is off: leave it for the Resume button
-			case ready[node]:
+			case up:
 				c.restartTask(t, status, from, "The controller restarted, so this task resumed automatically; finished subtasks were kept.")
+			case node == "":
+				t.logf("warn", "No node came back with a loaded model within %d minutes. Click Resume when one is ready.", int(wait/time.Minute))
 			default:
 				t.logf("warn", "Node %s did not come back with a loaded model within %d minutes. Click Resume when it is ready.", c.nodeLabel(node), int(wait/time.Minute))
 			}

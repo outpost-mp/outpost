@@ -51,3 +51,22 @@ func TestAsyncFilesNewestWins(t *testing.T) {
 	var z asyncFiles
 	z.flush()
 }
+
+// A save that takes something out of both copies can be overtaken by an ordinary one before it is written. The
+// ordinary one must then do the same, or the second copy keeps what was removed.
+func TestAsyncFilesKeepARemovalThatIsOvertaken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nodes.json")
+	if err := os.WriteFile(path, []byte("with the key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var a asyncFiles
+	a.busy, a.pend, a.last = map[string]bool{path: true}, map[string]*pendingWrite{}, map[string]chan struct{}{} // the writer is held up
+	a.queue(path, []byte("removed"), 0o600, keepNoOld)
+	a.queue(path, []byte("newer"), 0o600, keepBackup)
+	a.run(path)
+	for _, p := range []string{path, path + ".bak"} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != "newer" {
+			t.Errorf("%s: %q, %v", filepath.Base(p), b, err)
+		}
+	}
+}

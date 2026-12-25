@@ -77,6 +77,11 @@ func WriteFileKept(path string, b []byte, mode os.FileMode, how Kept) (again boo
 	l := pathLock(path)
 	l.Lock()
 	defer l.Unlock()
+	unsaved.mu.Lock()
+	if u := unsaved.m[path]; u != nil && u.how.Twice {
+		how.Twice = true // what the waiting contents removed must still leave the previous copy
+	}
+	unsaved.mu.Unlock()
 	err = noteSave(path, writeKept(path, b, mode, how))
 	unsaved.mu.Lock()
 	defer unsaved.mu.Unlock()

@@ -86,7 +86,7 @@ downloads were already removed when the releases are loaded.)
 - After ten wrong sign-ins with made-up names from one address, a made-up name is refused at once and a real one is not,
   which tells names apart. `loginDone` is not deferred.
 - Sign-ins and invite links made while the clock was far off end at the next restart.
-- `nodes.json.bak` keeps a removed node's key until the next save of the node list.
+- `nodes.json.bak` keeps a removed node's key until the next save of the node list. **Fixed since:** [leftovers-controller](leftovers-controller.md).
 - A hostile node that reads very slowly can hold one controller writer; node settings are sent to nodes one after another.
 - A sealed command can leave very many package files and make the node look each one up while it holds its store lock.
 

@@ -73,8 +73,11 @@ async def main():
         await go(pg, "#/spending", "#sp-tiles")
         assert not await pg.locator("#sp-cap-card").is_visible(), "the monthly cap is an admin's"
         await go(pg, "#/chat", "#chat-text"); await pg.click("#pj-mode [data-mode=task]"); await pg.wait_for_timeout(400)
-        opts = await pg.evaluate("() => { const s = document.getElementById('nt-planner'); return { now: s.value, off: [...s.options].filter((o) => o.disabled).map((o) => o.value) }; }")
-        assert {"claude", "openrouter", "auto_api"} <= set(opts["off"]) and opts["now"] == "auto", f"paid planners for someone who may not pay: {opts}"
+        await pg.click("#pick-btn"); await pg.wait_for_selector("#pick-menu [data-pick]")
+        if await pg.locator("[data-pick-all]").count(): await pg.click("[data-pick-all]")
+        opts = await pg.eval_on_selector_all("#pick-menu [data-pick]", "(l) => l.map((b) => b.dataset.pick)")
+        assert "auto" in opts and not [o for o in opts if not o.startswith(("auto", "node:", "model:")) or o == "auto_api"], f"paid planners for someone who may not pay: {opts}"
+        assert "admin can allow" in await pg.inner_text("#pick-menu"); await pg.keyboard.press("Escape")
         assert not refused, f"a plain user is offered what is refused: {refused}"
         await pg.context.close()
 

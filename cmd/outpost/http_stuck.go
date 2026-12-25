@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -87,3 +89,29 @@ func (w *patientWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 // Unwrap lets http.ResponseController reach the real writer.
 func (w *patientWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// errBodyQuiet is what reading a request's body ends with when its sender stopped sending (untilQuiet).
+var errBodyQuiet = errors.New("nothing more of the file arrived for 2 minutes: check the connection, then upload the file again")
+
+// untilQuiet is a request's body whose reading ends when nothing of it arrives for uploadIdleFor. It is the other direction of
+// dropStuckReaders, for uploads that a controller restart waits for: a browser that stops sending and stays connected
+// would otherwise count as a transfer for good. The limit is only set while the body is read, so a slow disk does not
+// count, and any bytes that arrive start it again.
+func untilQuiet(w http.ResponseWriter, body io.ReadCloser) io.ReadCloser {
+	return &movingBody{ReadCloser: body, rc: http.NewResponseController(w)}
+}
+
+type movingBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+func (b *movingBody) Read(p []byte) (int, error) {
+	_ = b.rc.SetReadDeadline(time.Now().Add(uploadIdleFor))
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, errBodyQuiet // the limit stays: the server would wait for the rest of the body before it answers
+	}
+	_ = b.rc.SetReadDeadline(time.Time{})
+	return n, err
+}

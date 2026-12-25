@@ -202,6 +202,10 @@ GPUs, CUDA for NVIDIA cards on Windows, Metal on Macs, CPU otherwise), gets the 
 interrupted and are checked against Hugging Face's SHA-256. Progress shows in the node's details. The node
 reloads the same model by itself after a reboot or update.
 
+### How long a load may take
+
+A model that has started loading gets 15 minutes plus 20 seconds for every GB of its files (40 seconds in a [memory pool](cluster.md#pooling-memory-experimental-off-by-default)), 6 hours at most. That is enough for a disk that reads 50 MB/s. On Linux nodes the error says when the server was still working at the end (a slow disk or network) or was stuck; elsewhere it names both causes. There a stuck server is given up sooner: after the first 15 minutes, 10 minutes without any work end the load. vLLM models have a fixed 15 minutes.
+
 ### Integrity re-check and node-to-node copies
 
 **Integrity re-check:** after a node starts on a new Outpost version it hashes each stored model once in the

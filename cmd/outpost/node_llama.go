@@ -305,6 +305,7 @@ type llamaMgr struct {
 	again     bool  // its port was taken: watch is starting it with another one, and waitReady waits for that
 	againErr  error // why that start failed
 	portTries int   // times that happened since the load began
+	telling   int   // epoch of the load that still has to report how it ended: a start that fails meanwhile is its to report (notStarted)
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
@@ -730,7 +731,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
-	if err != nil && ml.BigBatch {
+	if err != nil && ml.BigBatch && !errors.Is(err, errReadySlow) {
 		// First only the bigger batch: it is what needs more GPU memory.
 		log.Printf("load %s: did not start with prompt batches of %d (%v); trying again with llama.cpp's own", ml.Name, bigBatch, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
@@ -742,7 +743,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			return false
 		}
 	}
-	if err != nil && ml.LoadNone {
+	if err != nil && ml.LoadNone && !errors.Is(err, errReadySlow) {
 		// Then only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
 		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
@@ -754,7 +755,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			return false
 		}
 	}
-	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
+	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil || errors.Is(err, errReadySlow) && (ml.BigBatch || ml.LoadNone)) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
@@ -801,6 +802,10 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			fail("model %s did not start: %v", ml.Name, rerr)
 			return true
 		}
+		if errors.Is(err, errReadySlow) { // it was reading the file well enough; hashing it would take as long again
+			fail("%v", err)
+			return true
+		}
 		if verr := l.n.verifyAfterFailure(ml.Name); verr != nil {
 			fail("model %s did not start because its file on this node is damaged: %v. Load it again to copy a good one", ml.Name, verr)
 			return true
@@ -808,25 +813,50 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		fail("%v", err)
 		return true
 	}
+	l.at("load:done")
 	l.mu.Lock()
-	current := l.epoch == epoch
+	current, down := l.epoch == epoch, l.againErr
 	l.mu.Unlock()
 	if !current {
 		return false // replaced between "ready" and now
 	}
-	log.Printf("model %s loaded", ml.Name)
-	l.touch()
-	l.n.pushHeartbeat()
-	_ = l.n.send("node.op_status", OpStatus{Op: op, Target: ml.Name, State: "ready", Detail: note})
-	l.n.resendHello()
+	l.at("load:reporting")
+	if down == nil {
+		log.Printf("model %s loaded", ml.Name)
+		l.touch()
+		l.n.pushHeartbeat()
+		_ = l.n.send("node.op_status", OpStatus{Op: op, Target: ml.Name, State: "ready", Detail: note})
+		l.n.resendHello()
+	}
+	// The server can have ended since it was ready, and not have started again. Until here that is this load's to say
+	// (telling), after its "ready" or in place of it; from here on it is said by the watch of the server (notStarted).
+	l.mu.Lock()
+	if current = l.epoch == epoch; current {
+		l.telling, down = 0, l.againErr
+	}
+	l.mu.Unlock()
+	if down != nil {
+		if !current || errors.Is(down, errSuperseded) { // replaced, or the node is leaving
+			return false
+		}
+		fail("%v", down)
+	}
 	return true
+}
+
+// tookEffect reports whether the load with this ticket is the one that put the running model there: a load that was
+// refused has left the server of an earlier one running, maybe of the same model with other settings.
+func (l *llamaMgr) tookEffect(name string, ticket int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cmd != nil && l.model == name && l.acted == ticket
 }
 
 // startAndWait starts llama-server for a load and waits until it answers.
 func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
 	l.mu.Lock()
 	if l.epoch == epoch {
-		l.portTries = 0
+		l.portTries, l.telling = 0, epoch
 	}
 	l.mu.Unlock()
 	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
@@ -834,7 +864,7 @@ func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op s
 	}
 	l.n.opStatus(op, ml.Name, "loading", 0, 0, "")
 	l.n.pushHeartbeat()
-	return l.waitReady(epoch, readyLimit)
+	return l.waitReady(epoch, l.n.loadLimitOf(ml))
 }
 
 // hasDraftArg reports whether the extra arguments already choose a draft model.
@@ -1117,6 +1147,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if l.again = again; again {
 		l.portTries++
 	}
+	fwds := l.fwds
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -1142,17 +1173,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 			start = l.startAlone
 		}
 		if err := start(rt, ml, modelPath, restarts, epoch); err != nil {
-			l.mu.Lock()
-			mine := l.gen == gen
-			if mine {
-				l.again, l.againErr, l.lastErr = false, err, err.Error()
-			}
-			asked := l.seq != seq // a newer request has the node: this failure is not its result
-			l.mu.Unlock()
-			if mine && wasUp && !asked && !errors.Is(err, errSuperseded) {
-				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, err.Error())
-				l.n.pushHeartbeat()
-			}
+			l.notStarted(ml.Name, gen, epoch, seq, err)
 		}
 		return
 	}
@@ -1185,6 +1206,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		restarts = 3
 	}
 	if restarts >= 3 {
+		stopRPCForwards(fwds) // nothing uses them any more; l.fwds keeps them, so an answer cut off by this can still name the helper
 		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
 		return
 	}
@@ -1197,7 +1219,34 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if replaced {
 		return
 	}
-	_ = l.startAlone(rt, ml, modelPath, restarts+1, epoch)
+	if err := l.startAlone(rt, ml, modelPath, restarts+1, epoch); err != nil {
+		if !errors.Is(err, errSuperseded) {
+			err = fmt.Errorf("llama-server stopped and could not be started again: %w", err)
+		}
+		l.notStarted(ml.Name, gen, epoch, seq, err)
+	}
+}
+
+// notStarted notes that the server that ended (the one of gen) could not be started again, and tells the controller as
+// for a load that failed: nothing else would, and the node just showed no model. A load that is still under way hears
+// it instead and reports it itself (telling), so the controller never hears "failed" and then "ready" for one load.
+// seq is what it was when the server ended: after a newer request, this failure is not the result to show.
+func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
+	l.mu.Lock()
+	if l.gen != gen { // stopped or replaced meanwhile
+		l.mu.Unlock()
+		return
+	}
+	l.again, l.againErr, l.lastErr = false, err, err.Error()
+	report := l.telling != epoch && l.seq == seq && !errors.Is(err, errSuperseded)
+	fwds := l.fwds
+	l.mu.Unlock()
+	stopRPCForwards(fwds) // of the server that ended
+	log.Printf("%s: %v", name, explainErr(err))
+	if report {
+		l.n.opStatus("model.load", name, "failed", 0, 0, err.Error())
+	}
+	l.n.pushHeartbeat() // also when it is not this failure to report: the controller should not count on the model until the next heartbeat
 }
 
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
@@ -1208,7 +1257,7 @@ func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string,
 	}
 	// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
 	// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
-	if err := l.waitReady(epoch, readyLimit); errors.Is(err, errReadyTimeout) {
+	if err := l.waitReady(epoch, l.n.loadLimitOf(ml)); errors.Is(err, errReadyTimeout) {
 		l.mu.Lock()
 		seq := l.seq
 		l.mu.Unlock()
@@ -1236,12 +1285,6 @@ func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string,
 // and its speed checks: they stop quietly and write nothing down. Taken for a server that would not start, it made a
 // speed check save "does not start with this setting" for good, and the load look for a damaged file.
 var errLeavingLoad = fmt.Errorf("%w (%w)", errLeaving, errSuperseded)
-
-// readyLimit is how long a model server may take to answer after it was started.
-var readyLimit = 15 * time.Minute
-
-// errReadyTimeout: the server runs but did not answer within the time it was given.
-var errReadyTimeout = errors.New("timed out waiting for llama-server to load the model: it may be too big for this node, so try a smaller one or a smaller context")
 
 // llamaServerEnv is the environment of a llama-server child: the library path
 // plus a random API key. The key goes in the environment, not on the command
@@ -1278,6 +1321,8 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 	client := &http.Client{Timeout: 3 * time.Second}
 	var own ownCheck // of the process ownOf
 	var ownOf *exec.Cmd
+	var work loadWatch
+	var still time.Duration
 	for time.Now().Before(deadline) {
 		l.mu.Lock()
 		if l.epoch != epoch {
@@ -1286,7 +1331,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 		}
 		cmd, tail, port, lastErr := l.cmd, l.logTail, l.port, l.lastErr
 		if cmd != ownOf {
-			own, ownOf = ownCheck{}, cmd
+			own, ownOf, work = ownCheck{}, cmd, loadWatch{}
 		}
 		again, againErr := l.again, l.againErr
 		l.mu.Unlock()
@@ -1339,8 +1384,12 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 		} else {
 			time.Sleep(time.Second)
 		}
+		// A big model has more time than the plain limit, but only while its server does something with it.
+		if still = work.look(loadProgress(cmd.Process.Pid), time.Now()); still >= readyStuck && time.Since(start) >= min(timeout, readyLimit) {
+			break
+		}
 	}
-	return errReadyTimeout
+	return loadLimitErr(time.Since(start), still, work.seen)
 }
 
 // promptProgress is llama-server's report while it reads the prompt

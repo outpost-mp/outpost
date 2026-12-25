@@ -41,7 +41,7 @@ func (c *Controller) warmTarget(pref, last string) string {
 		}
 	}
 	switch {
-	case pref == chatPlanner || pref == chatResearch:
+	case projectOnlyNode(pref) || pref == chatResearch:
 		return ""
 	case c.nodes[pref] != nil:
 		if slices.Contains(ids, pref) && cold(pref) { // not a paused node

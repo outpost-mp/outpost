@@ -1368,7 +1368,7 @@ func (n *Node) loadAsked(ml ModelLoad, want int) {
 		}
 		return
 	}
-	if m, _, _, _ := n.llama.status(); m == ml.Name {
+	if n.llama.tookEffect(ml.Name, want) { // not one that was refused: the settings that run stay the ones to load at the next start
 		n.saveAutoload(&ml)
 	}
 }

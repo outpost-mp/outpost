@@ -222,12 +222,28 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 					continue
 				default:
 				}
+				go e.forgetWhenEnded(cmd, exited)
 				return port, nil, false
 			}
 		}
 	}
 	e.stop()
 	return 0, errf("timeout", true, "the %s server did not become ready in time: the node may be short of memory or busy, so unload another model and try again", e.what()), false
+}
+
+// forgetWhenEnded waits for a server that was ready to end. One that ended by itself is not running any more: until the
+// next request it still counted as such, and its model as in use. While a server starts, ensureOnce looks itself.
+func (e *embedMgr) forgetWhenEnded(cmd *exec.Cmd, exited chan struct{}) {
+	<-exited
+	e.mu.Lock()
+	mine := e.cmd == cmd // else it was stopped on purpose, or found dead by a request
+	if mine {
+		e.cmd, e.exited, e.model = nil, nil, ""
+	}
+	e.mu.Unlock()
+	if mine {
+		log.Printf("%s server ended by itself; it starts again on the next request", e.what())
+	}
 }
 
 // idleLoop stops the server after embedIdle without a request.

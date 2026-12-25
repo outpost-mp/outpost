@@ -103,7 +103,19 @@ func TestRolloutLeavesASystemAloneThatNothingTried(t *testing.T) {
 	if rest != 1 || !strings.Contains(text, "Updating node-a first") || !strings.Contains(text, "Not started: windows-amd64") || !strings.Contains(text, "running jobs") {
 		t.Errorf("rest %d, text %q", rest, text)
 	}
-	if r := waitRollout(t, c); r.State != "done" || !strings.Contains(r.Text, "node-a passed the check on v9.9.9; started 1 other update(s).") || strings.Contains(r.Text, "Not started") {
+	for i := 0; i < 500; i++ { // node-b's turn comes: it takes the update and is back
+		c.mu.Lock()
+		sent := c.peekLiveLocked("b").update != nil
+		if sent {
+			c.nodes["b"].Hello.AgentVersion = "9.9.9"
+		}
+		c.mu.Unlock()
+		if sent {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r := waitRollout(t, c); r.State != "done" || !strings.Contains(r.Text, "node-a passed the check on v9.9.9; 1 other node updated after that.") || strings.Contains(r.Text, "Not updated") {
 		t.Errorf("%s: %s", r.State, r.Text)
 	}
 	c.mu.Lock()

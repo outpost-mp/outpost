@@ -52,6 +52,7 @@ type Attachment struct {
 type createReq struct {
 	Prompt      string        `json:"prompt"`
 	Planner     string        `json:"planner"`
+	AfterPlan   string        `json:"after_plan"` // a paid planner makes only the plan: "auto" or "node:<id>" does the rest
 	ClaudeModel string        `json:"claude_model"`
 	ORModel     string        `json:"openrouter_model"`
 	CapUSD      float64       `json:"cap_usd"`
