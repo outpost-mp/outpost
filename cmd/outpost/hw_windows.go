@@ -298,9 +298,14 @@ func (s *statSampler) sampleWindows(hb *Heartbeat) {
 		return
 	}
 	busy, used := s.win.gpuCounters()
+	nvidia := false
 	for _, g := range gpus {
 		hb.GPUUtilPct = append(hb.GPUUtilPct, int(busy[g.luid]+0.5))
 		hb.VRAMUsedBytes = append(hb.VRAMUsedBytes, used[g.luid])
+		nvidia = nvidia || g.Vendor == "nvidia"
+	}
+	if nvidia {
+		hb.PowerW = s.nvPower.now(time.Now(), nvidiaSMI)
 	}
 }
 

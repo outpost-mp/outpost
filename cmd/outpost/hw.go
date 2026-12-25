@@ -452,6 +452,7 @@ type statSampler struct {
 	prevTotal  uint64
 	gpuDevices []string
 	win        winStats
+	nvPower    nvidiaPower
 	rapl       raplSampler
 	macRAM     uint64 // the size of this Mac's RAM, once read
 }
@@ -527,11 +528,12 @@ func (s *statSampler) sample() Heartbeat {
 		hb.SwapUsedBytes = mi["SwapTotal"] - mi["SwapFree"]
 	}
 	var smi map[string]nvidiaStat
+	asked := false // once for all cards, also when nothing came back
 	var watts float64
 	for _, d := range s.gpuDevices {
 		if readUint(filepath.Join(d, "vendor")) == 0x10de {
-			if smi == nil {
-				smi = nvidiaSMI()
+			if !asked {
+				smi, asked = nvidiaSMI(), true
 			}
 			r := smi[devSlot(d)]
 			hb.GPUUtilPct = append(hb.GPUUtilPct, r.UtilPct)
