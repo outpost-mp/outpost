@@ -645,14 +645,14 @@ func TestScriptsStayExecutableOnTheNode(t *testing.T) {
 			}
 		}
 	}
-	in, srcs, _ := repoJobInputs(repo)
+	in, _, _ := repoJobInputs(repo)
 	dir := t.TempDir()
 	if e := (&Node{}).writeInputs(t.Context(), dir, "j", in); e != nil {
 		t.Fatal(e)
 	}
 	check("in the message", dir)
 
-	srcs = map[string]string{}
+	srcs := map[string]string{}
 	for i := range in {
 		srcs[in[i].Path] = filepath.Join(repo, in[i].Path)
 	}
