@@ -294,6 +294,7 @@ function wireNewGroupInput() {
     renderSideTasks(true);
   };
   inp.addEventListener('keydown', (e) => {
+    if (composing(e)) return;
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
   });
@@ -405,7 +406,8 @@ function openGroupSub(kind, id, menuEl, focusFirst, what) {
   } else { s.style.left = s.style.top = ''; }
   const row = menuEl.querySelector(rowSel);
   if (row) { row.setAttribute('aria-expanded', 'true'); row.classList.add('sub-open'); }
-  if (focusFirst) s.querySelector('button').focus();
+  const first = focusFirst && s.querySelector('button'); // none when there is no other project: the keys stay on the menu
+  if (first) first.focus();
 }
 function closeGroupSub(focusRow) {
   const s = $('group-sub');
@@ -449,6 +451,7 @@ function startRenameGroup(id) {
   };
   inp.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    if (composing(e)) return;
     if (e.key === 'Enter') { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
   });

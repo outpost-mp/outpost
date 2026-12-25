@@ -157,6 +157,7 @@ const Guard = (() => {
           } };
       }
     }
+    if (typeof fbDirty === 'function' && fbDirty()) return { what: 'your edits to ' + fbEdit.path, save: fbSaveEdit, drop: fbClear };
     if (page === 'skills' && typeof skDirty === 'function' && skDirty()) return { what: 'your skill edits', drop: skDropEdit };
     if (page === 'projects') {
       const filled = ['np-name', 'np-url', 'np-branch', 'np-test'].some((i) => $(i) && $(i).value.trim());
