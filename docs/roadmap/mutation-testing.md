@@ -136,7 +136,24 @@ The sixth round (December 25, 2026) went through what was merged in the days bef
 
 One bug was found and handed to the work on the controller: a chat that read an Office file whose address or name has no extension got the bytes of the file instead of its text.
 
-Still weak: the start of model servers (`node_llama.go`), the test of a pool on the node (`node_poolcheck.go`, whose own tests are slower than the limit, so the real number is better), an update of everything (`rollout.go`), and how a tool round of a chat ends (`chat_tools.go`).
+Still weak after this round: the start of model servers, the test of a pool on the node (`node_poolcheck.go`, whose own tests are slower than the limit, so the real number is better), an update of everything, and how a tool round of a chat ends. The seventh round took up all but the pool test.
+
+## Seventh round
+
+The seventh round (December 25, 2026) went back to three weak spots of the sixth: 3,513 breaks, tried with every test that takes less than 20 seconds, and what went unnoticed again with only the new tests.
+
+| Part | Noticed before | After |
+| --- | --- | --- |
+| Tool rounds of a chat (`chat_tools.go`) | 64% | 75% |
+| Updating every node (`rollout.go`, `rollout_pools.go`, `rollout_waves.go`) | 74% | 81% |
+| Starting and stopping model servers (`node_llama.go`, its `_idle`, `_state` and `_util` files, `node_child.go`) | 62% | 74% |
+
+- **Chat** (`chat_rounds_gaps_test.go`): how many tool rounds an answer gets, old messages that give way to the tools, a last answer that is only a tool call, a skill that brings its tool along.
+- **Updates** (`rollout_steps_gaps_test.go`): the order of the first nodes, a slow download that is not given up, pools that need their time after the last helper, a node that cannot go back.
+- **Model servers** (`node_llama_start_gaps_test.go`, `node_llama_around_gaps_test.go`): a load that is refused, a server that ends by itself and who reports it, chat caches in memory that must go with the server, copies over a bad link, the model that is back after a restart, the check that llama.cpp runs, idle unload.
+- **Settings the node chooses itself** (`node_llama_placement_gaps_linux_test.go`, with a made-up graphics card): each is timed once, kept only when it is faster, and dropped by itself when the server does not start with it; a newer request ends a load at any of its tries.
+
+Two small faults were found and handed on: a model server that ends at once without a word (a processor that lacks AVX2, for one) gives the person an empty reason, and a failed update of the only node says "Not updated: the other 0 nodes."
 
 ## Only the new code, only the new tests
 
