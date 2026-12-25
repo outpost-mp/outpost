@@ -57,25 +57,25 @@ reads source without types, so a pass is not proof; `TestNoWaitingUnderLockSeesW
 ## Found and left
 
 - A node that is stuck on one kind of work gets the same subtask again after each give-up when no other node can take
-  it: every round costs the time limit and ten minutes, and uses up none of the subtask's tries.
+  it: every round costs the time limit and ten minutes, and uses up none of the subtask's tries. **Stays:** it needs a rule for when a node counts as stuck on a kind of work.
 - **A question to the person keeps the node.** An agent step that asks something (or asks before a risky command)
   keeps its node's turn, and its task's place in the project, until somebody answers, with no limit. On a cluster
   with one node everybody else's chats give up after five minutes with "every node was busy". Giving the node back
   while the question is open means taking it again afterwards in the code that takes turns, where a mistake gives a
-  turn back twice; and whether a task that waits for its person should let others go first is the owner's call.
+  turn back twice; and whether a task that waits for its person should let others go first is the owner's call. **Stays:** the owner's call.
 - A task paused at its spending cap or waiting for an answer keeps its project's place; the tasks queued behind it
-  say "another task is working", not that it waits for a person.
+  say "another task is working", not that it waits for a person. **Fixed since** in words only (the queued task now says that the one ahead may need its person; it still keeps the place): [leftovers-controller](leftovers-controller.md).
 - A body that a browser or node sends to the controller and stops sending, still connected, is read without a limit
-  (a release upload then counts as a transfer for good; model uploads have their own limit).
+  (a release upload then counts as a transfer for good; model uploads have their own limit). **Fixed since** for release uploads and for model uploads, which had no limit of their own after all: [leftovers-controller](leftovers-controller.md).
 - On the node, the embedding server's health check (`node_embed.go`) asks with no time limit while it holds the lock
   for embedding calls. The controller now gives such a job up; the node stays stuck on it until it is restarted. **Was fixed already** when this list was checked on 2026-12-25: the check has had a 5 second limit since the pattern search ([repeated-mistakes](repeated-mistakes.md)).
 - Automatic tool installs for a task take one lock for up to five minutes per node; a second task waiting for it does
-  not react to Stop until it has the lock.
-- A search in a chat with Artifacts embeds the question with the chat's 35-minute limit only.
+  not react to Stop until it has the lock. **Stays:** five minutes at most.
+- A search in a chat with Artifacts embeds the question with the chat's 35-minute limit only. **Stays:** it ends with the chat's own limit.
 - A project chat that is busy for more than six minutes loses the report of a task that finished meanwhile (it is
-  only written to the log).
+  only written to the log). **Fixed since** (it tries for two hours): [leftovers-controller](leftovers-controller.md).
 - A panic inside a web request is caught by the server, and a mark the request had set by hand (a chat's "answering")
-  then stays until a restart. No input that causes one was found.
+  then stays until a restart. No input that causes one was found. **Stays:** no input that causes one is known.
 
 Untested on the real cluster, on Windows (ending git's whole group there is not done; the five seconds for its
 output are) and on macOS.
