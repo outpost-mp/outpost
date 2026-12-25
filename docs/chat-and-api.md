@@ -600,7 +600,7 @@ vector per input, scaled to length 1, with `usage`. `encoding_format` may be `fl
 (what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
 trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
 numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
-embedding models with `"capabilities": ["embedding"]`.
+embedding models with `"capabilities": ["embedding"]`. While no node is online the answer is 503 and says so.
 
 Embedding models are small models that turn text into vectors for search. Add one on the **Models** page
 (*Add to library* on Nomic Embed Text, the default, Qwen3 Embedding 0.6B for other languages, or Qwen3
@@ -984,7 +984,7 @@ What a script can and cannot do:
 - A tool that asks first still asks. A call from a script takes the same path as a direct call: the same card with the same details and the same **Always allow** rules. When you say no, that call is not made and the script stops there; the model is told which calls had already run. Once an answer has read outside text, the stricter rules for it apply to the rest of the script too, and what comes back from the script (what it printed, or its error) is handed to the model marked as outside text.
 - A person's script has the tools that person's chat has, no others.
 - A script written as plain text in an answer is never run; only a real tool call is.
-- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts of one person run at a time, and eight on the controller in all; one more waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
+- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts of one person run at a time, and eight on the controller in all (one that waits for your answer to a card is not counted among the eight); one more waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
 
 The language is Python's basics: variables, `if`, `for`, `while`, functions, lists and dicts, string methods, f-strings (not raw ones, `rf"..."`), `json.loads` and `json.dumps`. A tool's result is text (`"timeout" in page`, `page[:500]`), and when the text is JSON it can be used as data straight away (`issue["title"]`, `for i in list_issues()`). There is no `import`, `try`/`except`, `class` or file access; the model is told what to write instead when it tries one.
 

@@ -713,6 +713,7 @@ func (c *Controller) askChat(ctx context.Context, chatID string, p *ChatPrompt, 
 		c.chatSw.mu.Unlock()
 	}()
 	c.setChatPrompt(chatID, p)
+	scriptAsksPerson(ctx)
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {

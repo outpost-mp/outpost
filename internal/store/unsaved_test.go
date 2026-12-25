@@ -131,3 +131,22 @@ func TestPassedTroubleIsNoLongerReported(t *testing.T) {
 		t.Fatalf("still reported: %s", e)
 	}
 }
+
+// A removal that waits for a full disk is replaced by the next save, which must still take it out of both copies.
+func TestWaitingRemovalStillLeavesThePreviousCopy(t *testing.T) {
+	dir, p := brokenDir(t)
+	if _, err := WriteFileKept(p, []byte("removed"), 0o600, Kept{Backup: true, Twice: true}); err == nil {
+		t.Fatal("saved into a folder that is not there")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("with the key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := WriteFileKept(p, []byte("newer"), 0o600, Kept{Backup: true}); err != nil {
+		t.Fatal(err)
+	}
+	mustRead(t, p, "newer")
+	mustRead(t, p+".bak", "newer")
+}

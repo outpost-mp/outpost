@@ -86,7 +86,7 @@ func (c *Controller) handleUploadRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.Copy(tmp, http.MaxBytesReader(w, r.Body, maxUploadBytes))
+	_, err = io.Copy(tmp, http.MaxBytesReader(w, untilQuiet(w, r.Body), maxUploadBytes))
 	tmp.Close()
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": "the upload failed: " + err.Error()})

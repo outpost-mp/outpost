@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -95,5 +97,30 @@ func TestNodeTakesRemoveInPlaceOfWelcome(t *testing.T) {
 	n.cfg.Controller, n.cfg.Fingerprint = srv.URL, certFingerprint(srv.Certificate().Raw)
 	if welcomed, err := n.session(); welcomed || !errors.Is(err, errRemoved) {
 		t.Fatalf("welcomed %v, err %v; want errRemoved", welcomed, err)
+	}
+}
+
+// The second copy of the node list is the save before, which still had the removed node's key.
+func TestRemovedNodeLeavesItsKeyInNoFile(t *testing.T) {
+	c := loadTestController(t)
+	c.dataDir = t.TempDir()
+	key := hashSecret("node", "key-b")
+	c.mu.Lock()
+	c.peekLiveLocked("b").conn = nil
+	c.nodes["b"].KeyHash = key
+	c.saveNodesLocked()
+	c.mu.Unlock()
+	if b, _ := os.ReadFile(c.nodesPath()); !strings.Contains(string(b), key) {
+		t.Fatal("the key was never saved, so the test shows nothing")
+	}
+	deleteNode(t, c, "b")
+	left, _ := os.ReadDir(c.dataDir)
+	for _, e := range left {
+		if b, _ := os.ReadFile(filepath.Join(c.dataDir, e.Name())); strings.Contains(string(b), key) {
+			t.Errorf("%s still holds the key of the removed node", e.Name())
+		}
+	}
+	if b, err := os.ReadFile(c.nodesPath() + ".bak"); err != nil || !strings.Contains(string(b), `"id": "a"`) {
+		t.Errorf("the second copy must still be there, with the other nodes: %q, %v", b, err)
 	}
 }

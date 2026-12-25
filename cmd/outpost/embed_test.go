@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -212,7 +213,7 @@ func TestEmbedNeedsAModelAndNode(t *testing.T) {
 		t.Errorf("no model: %v", err)
 	}
 	c.models["nomic-embed-text-v1.5-q8"] = &ModelRec{Name: "nomic-embed-text-v1.5-q8", Status: "ready"}
-	if _, err := c.Embed(context.Background(), "", "", []string{"x"}); err == nil || !strings.Contains(err.Error(), "no online node") {
+	if _, err := c.Embed(context.Background(), "", "", []string{"x"}); err == nil || !strings.Contains(err.Error(), "no node is online") {
 		t.Errorf("no node: %v", err)
 	}
 }
@@ -258,4 +259,28 @@ func TestEmbedPanicLetsGoOfTheNode(t *testing.T) {
 		t.Fatalf("the node's turn is still taken: %v", err)
 	}
 	unlock()
+}
+
+// With every node away, the advice to load a model for its llama.cpp was wrong: nothing can be loaded then.
+func TestSmallModelsSayWhenNoNodeIsOnline(t *testing.T) {
+	c := chatController(t)
+	c.models["nomic-embed-text-v1.5-q8"] = &ModelRec{Name: "nomic-embed-text-v1.5-q8", Status: "ready"}
+	m := c.models["nomic-embed-text-v1.5-q8"]
+	for _, feature := range []string{"", "job.transcribe", "job.rerank", "job.decide"} {
+		if _, err := c.auxNode(m, feature); !errors.Is(err, errAllNodesAway) {
+			t.Errorf("%q with no node online: %v", feature, err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	c.handleV1Embeddings(rec, httptest.NewRequest("POST", "/v1/embeddings", strings.NewReader(`{"model":"auto","input":"x"}`)))
+	if rec.Code != 503 || !strings.Contains(rec.Body.String(), "no node is online") || strings.Contains(rec.Body.String(), "llama.cpp") {
+		t.Errorf("/v1/embeddings: %d %s", rec.Code, rec.Body)
+	}
+	c.liveLocked("n").conn = &nodeConn{} // online, without llama.cpp
+	if _, err := c.auxNode(m, ""); err == nil || !strings.Contains(err.Error(), "no online node has llama.cpp installed") {
+		t.Errorf("an online node without llama.cpp: %v", err)
+	}
+	if _, err := c.auxNode(m, "job.rerank"); err == nil || !strings.Contains(err.Error(), "no online node can rerank") {
+		t.Errorf("an online node that cannot rerank: %v", err)
+	}
 }
