@@ -365,13 +365,19 @@ func TestTheActivityLineOfAnAgent(t *testing.T) {
 func TestSpareCopiesThatDoNotFinish(t *testing.T) {
 	rig := func(answer func(node string) (*InferenceOutput, error)) (*bonRig, *bonGroup) {
 		r := newBonRig(t, map[string]string{"n1": "a-30b", "n2": "b-30b"})
-		t.Cleanup(r.task.flush)
+		g := &bonGroup{}
+		t.Cleanup(func() { // a stopped task does not wait for its copies, which still write to its log
+			for _, e := range g.seal() {
+				<-e.done
+			}
+			r.task.flush()
+		})
 		r.c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
 			return answer(node)
 		}
 		r.c.tryReserve("n1")
 		r.c.tryReserve("n2")
-		return r, &bonGroup{}
+		return r, g
 	}
 	good := func(node string) (*InferenceOutput, error) {
 		return &InferenceOutput{Text: "<<<FILE dice.py>>>\nfrom " + node + "\n<<<END>>>", FinishReason: "stop"}, nil
