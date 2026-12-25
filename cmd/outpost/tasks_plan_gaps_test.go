@@ -187,6 +187,28 @@ func TestAPlannerThatCrashesIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A task keeps its planner. When that node was removed from the cluster since, the node Auto would pick plans, and
+// with no node ready the task fails at once with the reason, instead of waiting ten minutes for a node that cannot
+// come back (found by testing/cluster_drill.py: a message to a finished task after its node was removed).
+func TestAPlannerThatWasRemovedIsReplaced(t *testing.T) {
+	r := newPlanRig(t, goodPlan)
+	r.task.Planner = "node:gone"
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "awaiting_approval: text plan" || len(r.asks) != 1 || r.task.Planner != "node:n1" || !strings.Contains(r.logs(), "was removed from the cluster, so") {
+		t.Errorf("%s after %d calls, planner %s\n%s", r.kinds(), len(r.asks), r.task.Planner, r.logs())
+	}
+	r = newPlanRig(t, goodPlan)
+	r.task.Planner = "node:gone"
+	r.c.mu.Lock()
+	r.c.peekLiveLocked("n1").hb.LoadedModel = "" // nothing else can plan
+	r.c.mu.Unlock()
+	start := time.Now()
+	r.c.planTask(shortCtx(t), r.task)
+	if r.kinds() != "failed: text error" || len(r.asks) != 0 || !strings.Contains(r.task.Error, "was removed from the cluster") || r.task.Planner != "node:gone" || time.Since(start) > 2*time.Second {
+		t.Errorf("%s after %d calls in %v: %q", r.kinds(), len(r.asks), time.Since(start), r.task.Error)
+	}
+}
+
 func TestStopWhilePlanning(t *testing.T) {
 	for _, answer := range []string{goodPlan, "error", `{"questions":[{"question":"Colour?","options":["red","blue"]}]}`} {
 		r := newPlanRig(t, answer)

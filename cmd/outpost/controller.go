@@ -113,7 +113,12 @@ func (nc *nodeConn) send(typ string, body any) error {
 	}
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
-	return nc.writeHeld(b)
+	if err := nc.writeHeld(b); err != nil {
+		// A node that is just leaving (a restart, a cut link) still has its connection on record for a moment. The
+		// bare reason ("failed to write msg: use of closed network connection") told a person nothing to do.
+		return fmt.Errorf("the node's connection was lost as this was sent: wait until it is connected again, then try again (%w)", err)
+	}
+	return nil
 }
 
 // writeHeld writes one message. The caller holds nc.mu.
@@ -503,6 +508,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/apitokens", c.authSession(c.handleNewAPIToken))
 	mux.HandleFunc("DELETE /api/apitokens/{id}", c.authSession(c.handleRevokeAPIToken))
 	mux.HandleFunc("GET /api/state", c.auth(c.handleState))
+	c.drillRoutes(mux) // test builds only (drill_e2e.go)
 	mux.HandleFunc("GET /api/state/events", c.authSession(c.handleStateEvents))
 	mux.HandleFunc("POST /api/recovered/dismiss", c.auth(c.handleDismissRecovered))
 	mux.HandleFunc("POST /api/diagnostics", c.authSession(c.handleDiagnostics))

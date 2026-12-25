@@ -24,7 +24,11 @@ func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (
 		planner, model, orModel, cost, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD, t.Owner
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
-			return c.nodeCall(ctx, t, strings.TrimPrefix(planner, "node:"), req, true)
+			node, err := c.plannerNode(t, planner)
+			if err != nil {
+				return nil, err
+			}
+			return c.nodeCall(ctx, t, node, req, true)
 		}
 		// The last check before money is spent: whatever route set the planner, the task's owner must
 		// hold the permission now (it may have been taken away since the task was made).
@@ -415,6 +419,32 @@ func (c *Controller) loadedModelBytesLocked(id string) int64 {
 		}
 	}
 	return 0
+}
+
+// plannerNode is the node that plans for the task. A task keeps its planner, and that node can be removed from the
+// cluster while the task rests: a follow-up message then waited ten minutes for a node that could not come back and
+// failed with "node is offline". Now the node Auto would pick takes over, and with none ready the task says so at once.
+func (c *Controller) plannerNode(t *Task, planner string) (string, error) {
+	id := strings.TrimPrefix(planner, "node:")
+	c.mu.Lock()
+	_, known := c.nodes[id]
+	c.mu.Unlock()
+	if known {
+		return id, nil
+	}
+	next, err := c.autoPlanner()
+	if err != nil {
+		return "", errors.New("the node that planned this task was removed from the cluster, and no other node has a model ready: load a model on a node, then send your message again")
+	}
+	t.mu.Lock()
+	if t.Planner == planner {
+		t.Planner = next
+		t.saveLocked()
+	}
+	t.mu.Unlock()
+	next = strings.TrimPrefix(next, "node:")
+	t.logf("info", "The node that planned this task was removed from the cluster, so %s plans from now on.", c.nodeLabel(next))
+	return next, nil
 }
 
 // errRequeue means the node, not the subtask, was the problem: the subtask goes

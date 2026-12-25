@@ -88,6 +88,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `backup_restore.py` | Backup and restore round trip through the API, no browser: creates a chat, project, group and memory entry, downloads a backup, restores it into an empty folder with `install controller --restore FILE --no-service`, starts a second controller on it (port 18461) and compares the ids, a chat's messages and the admin password; a wrong passphrase restores nothing. |
 | `chaos.py` | Failure drills through the API, no browser: kills the fake llama-server, kills the node (and starts it again 3 s later, as systemd would), freezes the node for 45 s (no heartbeats, like a dropped network) and stops then kills the controller, each in the middle of a chat answer. Checks the answer ends with a clear error instead of hanging or keeping half an answer, the cluster recovers by itself and the next chat is answered without a long wait; about 3 minutes. Nightly only (`E2E_FULL=1`). The real-cluster version is the lab `chaos` stage. |
 | `crash.py` | The short crash drill, no browser, with a controller and two nodes of its own: 40 kills at random moments and, on Linux as root or with a passwordless `sudo`, 25 power cuts, while chats, tasks, accounts, uploads and updates run; after each one everything confirmed must still be there. It runs `testing/crash_drill.py` (see *Crashes and power cuts*); about 6 minutes. Nightly only (`E2E_FULL=1`). |
+| `drill.py` | The short cluster drill, no browser, with a controller and three nodes of its own: two random lists of 60 whole-cluster actions (loads, chats, tasks with models of their own, pauses, restarts, removed nodes, deleted chats and projects, controller restarts), each followed by the rules that must always hold. It runs `testing/cluster_drill.py` (see *Random cluster actions*) with seeds from the clock; about 10 minutes. Nightly only (`E2E_FULL`). |
 | `update_rollback.py` | Update and rollback through the API, no browser: uploads the rig's own binary with a higher version string, updates the node, rolls it back, then updates and rolls back the controller; about 1 minute. Runs last in the standard set. |
 | `upgrade_drill.py` | Upgrade and rollback drill across real releases, no browser and no rig (its own controller and node on ports 18470/18471, state in `run-drill/`): for each published release given (default 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest), fills it with settings, a second user, an API token, a Claude key, chats, a project, group, memory and saved SSH servers and HTTP APIs where the release has them; updates controller and node to a build of this tree stamped as the next minor, rolls both back and updates again, and after each step compares settings.json, every stored hash, encrypted secret and key, the ids, chat messages, sign-ins, the token, the node and the TLS fingerprint. About 1.5 minutes per release; nightly in `.github/workflows/upgrade-drill.yml`. `OUTPOST_DRILL_NEW=PATH` tests a given binary. It starts the stub Claude with `MOCK_CLAUDE_OLD_CLIENTS=1`: releases up to 1.5.16 send a temperature, which the stub otherwise refuses. |
 | `mixed_drill.py` | Clusters that stay on mixed versions, no browser and no rig (ports 18480 to 18519, state in `run-drill/mixed-*`): this tree's controller with nodes 0.8.8, 1.0.0, 1.3.18, the newest release and this tree, then controllers 1.0.0 and the newest release with an old and a new node. Every node loads a model, chats, runs a command with a 3 MB result and copies a model from another; load options, embeddings, ignored settings, refusals and pools across versions; then the old nodes are updated one at a time while the others answer. About 2 minutes; `upgrade_drill.py` runs it at its end. Versions can be given as arguments; `OUTPOST_E2E_LLAMA` and `OUTPOST_E2E_MODEL` use a real llama.cpp and model. |
@@ -320,6 +321,31 @@ data folder made with `OUTPOST_YEARS_DIR` (`OUTPOST_YEARS_PART=5` makes a fifth,
 gone, as after a power cut (Linux, as root). It does not imitate a disk that lies about flushing, half-written sectors, or NTFS and APFS. A thousand crashes take about 40 minutes:
 `go build -tags e2e -o /tmp/outpost ./cmd/outpost && python3 testing/crash_drill.py /tmp/outpost --crashes 1000`. It prints its seed;
 `--seed` repeats the same order of crashes (the timing still differs a little). Run it after changing how something is saved.
+
+## Random cluster actions
+`testing/cluster_drill.py` starts a controller and three nodes of its own (stub Claude, stand-in llama-server) and plays a long random
+list of actions on them: load, unload and change models, chats (any node, one node, in a project, Stop, again, delete), requests over
+the outside API, tasks (planned by the stub Claude or a node, with models of their own, cancel, resume, messages, delete), projects,
+pause and resume, node restarts and kills, a node removed and added again, controller restarts and kills. A stand-in person approves
+plans, answers questions and resumes interrupted tasks. Every so often and at the end the cluster comes to rest and the rules are checked:
+
+| Rule | What must hold |
+| --- | --- |
+| `loaded` | what the controller says a node runs is what the node's model server process is |
+| `stuck` | no chat stays busy, no task stays planning or running, no node operation stays under way |
+| `deleted` | a deleted chat, task or project is gone and nothing runs for it |
+| `own-model` | a model a person loaded on a node is still loaded there, unless the node's History says why the load failed |
+| `answer` | every chat ends with an answer or an error, every API request ended, no reply was a 500 or an error without words |
+| `leftover` | no slot held, nobody in line, no model setup, no job and no loan to a task is left behind |
+| `crash` | no fault that ended a program, no data race (`--race`) |
+
+The inside counts come from `GET /api/debug/drill`, which only a test build (`-tags e2e`) has. A list comes from its seed alone:
+`python3 testing/cluster_drill.py --seed 7 --steps 100` plays the same list again (timing still differs, so a fault that needs luck
+needs a few plays). A failed run writes `testing/drill-run/fail-<seed>.json` and keeps the logs and a snapshot of the controller's
+state; `--replay FILE --times 3` plays it again, `--shrink FILE` cuts it down to a short list that still breaks the same rule,
+`--runs 20 --go-on` plays twenty seeds. Runs side by side need their own `--dir` and `--port` (two ports each). 100 actions take 4 to
+8 minutes, most of it waiting at the rests (a model goes back from a task two minutes after its node reconnected at the earliest).
+Run it after changing how models, tasks, chats and nodes meet. It does not cover pooling, updates, several accounts, pictures or vLLM.
 
 ## Wrong and jumping clocks
 `testing/clock_drill.py` (by hand, linux/amd64, about 2 minutes) runs controllers and nodes whose date moves while they run: nodes
