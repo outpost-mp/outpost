@@ -170,7 +170,7 @@ func TestNodeTakesItsSettings(t *testing.T) {
 	waitUntil(t, "the first settings", func() bool {
 		return now() == inForce{true, 3000, 10 * time.Minute, 10 * time.Minute, 5, 6, 7, "refuse"}
 	})
-	if o.sandboxMode() != effectiveSandbox("", "") {
+	if o.sandboxMode() != sandboxPlatformMode(effectiveSandbox("", "")) { // off where there is no sandbox (macOS)
 		t.Errorf("sandbox %q", o.sandboxMode())
 	}
 	o.forget()
