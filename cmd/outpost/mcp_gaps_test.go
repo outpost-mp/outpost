@@ -615,6 +615,7 @@ func TestMCPServerChatAnswers(t *testing.T) {
 func TestMCPServerAnswersAreCheckedAgainstTheQuestions(t *testing.T) {
 	d := newMCPDoor(t)
 	tk := tabsTask(t, d.Controller, "awaiting_answers")
+	t.Cleanup(tk.retire) // the answers start the planning, which must not write once the test is over
 	tk.Messages = append(tk.Messages, TaskMessage{ID: "m4", Role: "assistant", Kind: "questions", Questions: []Question{
 		{ID: "q1", Question: "Which databases?", Options: []string{"SQLite", "Postgres"}, Multi: true}, {ID: "q2", Question: "Name?"}}})
 	n := len(tk.Messages)
