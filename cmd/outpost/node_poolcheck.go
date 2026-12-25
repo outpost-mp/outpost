@@ -88,6 +88,13 @@ func poolProof(rt *runtimeRecord, ml ModelLoad) string {
 	return rt.Build + " " + rt.Variant + " " + string(b)
 }
 
+// forgetProof makes the next load of this pool ask the long question again.
+func (l *llamaMgr) forgetProof(rt *runtimeRecord, ml ModelLoad) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.poolProofs, poolProof(rt, ml))
+}
+
 // testPool asks a pooled model that has just loaded its two questions, or the first one alone (poolProof). nil: it may
 // be used.
 func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch int) error {
@@ -100,10 +107,10 @@ func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch in
 		l.mu.Unlock()
 		return errSuperseded
 	}
-	absent := absentHelper(l.fwds)
+	absent := absentHelper(l.fwds, false)
 	at, known := l.poolProofs[proof]
 	known = known && time.Since(at) < poolProofFor
-	if !known {
+	if !known || absent != nil {
 		delete(l.poolProofs, proof) // until it has passed
 	}
 	l.mu.Unlock()
@@ -111,7 +118,7 @@ func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch in
 		return fmt.Errorf("%s: %w", poolTestFailed, absent)
 	}
 	odd := 0 // answers that were one piece repeated
-	words := poolLongFor(ml.Ctx)
+	words, cut := poolLongFor(ml.Ctx), false
 	for _, q := range []struct {
 		what string
 		long bool
@@ -125,6 +132,7 @@ func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch in
 		text, want := poolShortAsk, "OK"
 		if q.long {
 			if time.Since(start) > poolSlow {
+				cut = words > poolSlowWords
 				words = min(words, poolSlowWords)
 			}
 			text, want = poolLongText(words), poolLongAnswer
@@ -144,9 +152,7 @@ func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch in
 			return errSuperseded
 		}
 		if err != nil {
-			l.mu.Lock()
-			delete(l.poolProofs, proof)
-			l.mu.Unlock()
+			l.forgetProof(rt, ml)
 			return fmt.Errorf("%s (%s): %w", poolTestFailed, q.what, err)
 		}
 	}
@@ -167,7 +173,9 @@ func (l *llamaMgr) testPool(rt *runtimeRecord, ml ModelLoad, op string, epoch in
 	if l.poolProofs == nil || len(l.poolProofs) >= 100 {
 		l.poolProofs = map[string]time.Time{}
 	}
-	l.poolProofs[proof] = time.Now()
+	if !cut { // the shorter text is one batch, and proves less
+		l.poolProofs[proof] = time.Now()
+	}
 	log.Printf("load %s: the pool answered both test questions in %s", ml.Name, took)
 	return nil
 }

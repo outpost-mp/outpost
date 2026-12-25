@@ -34,8 +34,12 @@ func runFakeLlamaServer(args []string) {
 			if c, err := net.Dial("tcp", addr); err == nil {
 				_, _ = c.Write(make([]byte, 4*rpcGreeting))
 				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-				_, _ = io.ReadFull(c, make([]byte, 4*rpcGreeting))
+				_, err = io.ReadFull(c, make([]byte, 4*rpcGreeting))
 				c.Close()
+				if err != nil && os.Getenv("OUTPOST_FAKE_NEEDS_HELPERS") != "" { // the model does not fit without it
+					fmt.Fprintln(os.Stderr, "failed to allocate buffer")
+					os.Exit(1)
+				}
 			}
 		}
 	}

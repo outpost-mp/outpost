@@ -652,7 +652,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			}
 		}
 	}
-	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (ml.GPULayers == "" || ml.GPULayers == "auto") {
+	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && !ml.pooled() && (ml.GPULayers == "" || ml.GPULayers == "auto") { // "0" would keep a pool's helpers empty too
 		switch {
 		case c.Slower:
 			ml.GPULayers = "0" // measured: this GPU is slower than the CPU (an explicit layer count is kept)
@@ -727,7 +727,8 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit // not LoadNone: taking only that away has its own retry below
 	if ml.pooled() {
-		if err := reachHelpers(ml.RPCPeers); err != nil {
+		if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
+			l.forgetProof(rt, ml)
 			if _, ok := l.stopOwn(epoch); !ok {
 				return false
 			}
@@ -820,6 +821,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		}
 	}
 	if err != nil {
+		l.forgetProof(rt, ml)
 		if _, ok := l.stopOwn(epoch); !ok {
 			return false
 		}
@@ -1191,7 +1193,9 @@ func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml Model
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
-	if h := cutHelper(l.fwds); h != "" {
+	if a := absentHelper(l.fwds, true); a != nil && !hung { // it may have ended for that: the model did not fit without the helper, say
+		lastErr = a.Error()
+	} else if h := cutHelper(l.fwds); h != "" {
 		lastErr = fmt.Sprintf("the connection to %s, "+helperLost+", and llama-server stops then (%v)", h, err)
 	}
 	l.lastErr = lastErr
@@ -1287,7 +1291,7 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
 // as ready), and stays with it until it answers. The error is that of the start.
 func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
-	if err := reachHelpers(ml.RPCPeers); err != nil {
+	if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
 		return err
 	}
 	if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
@@ -1300,7 +1304,7 @@ func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string,
 	if err == nil {
 		l.mu.Lock()
 		if l.epoch == epoch && l.ready {
-			err, why = absentHelper(l.fwds), " was started again after it stopped: "
+			err, why = absentHelper(l.fwds, false), " was started again after it stopped: "
 		}
 		l.mu.Unlock()
 	}
@@ -1401,7 +1405,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)
 			}
-			if strings.Contains(lastErr, helperLost) { // says more than the server's last lines
+			if strings.Contains(lastErr, helperLost) || strings.Contains(lastErr, helperAbsent) { // says more than the server's last lines
 				return errors.New(lastErr)
 			}
 			msg := serverStoppedLoading
