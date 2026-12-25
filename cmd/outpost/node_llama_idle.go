@@ -143,7 +143,8 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		return nil // another request already reloaded it
 	}
 	log.Printf("request for idle-unloaded model %s; loading it again", cold.Name)
-	if !l.loadWith(*cold, l.beginLoad(cold.Name), true) {
+	ticket := l.beginLoad(cold.Name)
+	if !l.loadWith(*cold, ticket, true) {
 		return errf("inference_unavailable", true, "reloading %s was replaced by another load or an unload while it was starting; try again", cold.Name)
 	}
 	l.mu.Lock()
@@ -155,9 +156,12 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		}
 		// load() ends a failed start with stop(), which forgets the model. Put it back so the
 		// node stays available and the next request tries again, instead of waiting for the
-		// Nodes menu.
+		// Nodes menu. Not when a newer request has stopped the server since (an Unload, lending memory): it
+		// wants the model gone. A stop without a ticket (stopCore) marks this one stale and leaves no newest load.
+		l.at("wake:failed")
 		l.mu.Lock()
-		if l.cmd == nil && l.cold == nil {
+		undone := l.acted > ticket || (l.seq == ticket && l.newest == "")
+		if l.cmd == nil && l.cold == nil && !undone {
 			l.cold = cold
 		}
 		l.mu.Unlock()

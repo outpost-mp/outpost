@@ -2,16 +2,67 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 // Faults that reviews of the node had written down and left (docs/roadmap, "Found and left").
+
+// loadedStartNode is a node with model m loaded, whose next starts of llama-server fail while noStart is set.
+func loadedStartNode(t *testing.T) (s *startNode, sent func() []Envelope, noStart *atomic.Bool) {
+	t.Helper()
+	s = newStartNode(t)
+	sent = recordNodeSends(t, s.Node)
+	noStart = new(atomic.Bool)
+	s.pickPort = func() (int, error) {
+		if noStart.Load() {
+			return 0, errors.New("no port to be had")
+		}
+		return freePort()
+	}
+	s.model("m", "m.gguf")
+	s.loadAsked(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048}, s.llama.beginLoad("m"))
+	if m, ready, _, _ := s.llama.status(); m != "m" || !ready {
+		t.Fatalf("the model did not load: %s", s.lastErr())
+	}
+	waitFor(t, func() bool { return slices.Contains(statusesOf(sent(), "model.load"), "ready") })
+	return s, sent, noStart
+}
+
+// A model unloaded for idleness does not start again for a request, and is put back so that the next request tries once
+// more. An Unload, or a stop such as lending memory makes, that arrives in that moment wins.
+func TestUnloadAfterAFailedWakeIsKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile func(l *llamaMgr)
+		want      string
+	}{
+		"nothing": {func(l *llamaMgr) {}, "m"},
+		"unload":  {func(l *llamaMgr) { l.stopIf(l.begin()) }, ""},
+		"lending": {func(l *llamaMgr) { l.stop() }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, noStart := loadedStartNode(t)
+			if _, err := s.llama.unloadNow("test"); err != nil {
+				t.Fatal(err)
+			}
+			noStart.Store(true)
+			s.llama.pause = once("wake:failed", func() { tc.meanwhile(s.llama) })
+			if e := s.llama.wake("m"); e == nil {
+				t.Fatal("the model woke without a port")
+			}
+			if got := s.llama.coldModel(); got != tc.want {
+				t.Errorf("the model to load at the next request is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 // A small model server that dies while nobody asks for it is not counted as running, and starts again when needed.
 func TestSmallServerThatDiesIsForgotten(t *testing.T) {
