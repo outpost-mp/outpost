@@ -435,9 +435,10 @@ func (l *llamaMgr) stopForLoad(ticket int) (epoch int, ok, busy bool) {
 	return epoch, ok, busy
 }
 
-// stopEpoch stops the server only if no stop has happened since epoch was read (the idle unload).
-func (l *llamaMgr) stopEpoch(epoch int) bool {
-	_, ok := l.stopCore(func() bool { return l.epoch == epoch }, false, -1)
+// stopUnlessBusy is stop, except while a request is being answered: then it does nothing and reports false. The look and
+// the stop are one locked step.
+func (l *llamaMgr) stopUnlessBusy() bool {
+	_, ok := l.stopCore(func() bool { return l.busy == 0 }, true, staleAll)
 	return ok
 }
 

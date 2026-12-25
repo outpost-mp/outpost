@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"net"
 	"os"
@@ -149,6 +150,9 @@ var relockWait, relockGiveUp = 10 * time.Second, time.Hour
 // relockLoad loads the model again after relockLoaded unloaded it (a test replaces it).
 var relockLoad = func(l *llamaMgr, name string) { _ = l.wake(name) }
 
+// errRelocked says that the model already runs the way the setting wants.
+var errRelocked = errors.New("the model already follows the setting")
+
 // relockLoaded brings the running chat model in line with the Phoning home setting after it changed.
 // At a quiet moment (loaded, ready, no answer running, no load or check in progress) it unloads the
 // model the way an idle unload does and loads it again at once: a request that arrives in between
@@ -172,33 +176,27 @@ func (n *Node) relockLoaded() {
 			continue
 		}
 		want := n.netLock.Load()
-		l.mu.Lock()
+		// What was asked for, when that is saved: not the node's own additions.
+		name, err := l.goCold(func() error {
+			switch {
+			case l.loading > 0:
+				return errUnloadLoading
+			case l.srv != nil && l.ready && l.locked == want:
+				return errRelocked
+			}
+			return nil
+		}, n.savedAutoload())
 		switch {
-		case l.srv == nil && l.loading == 0:
-			l.mu.Unlock()
-			return // nothing loaded: the next load (or idle wake) follows the setting
-		case l.srv != nil && l.ready && l.locked == want && l.loading == 0:
-			l.mu.Unlock()
-			return // already matches
-		case l.srv != nil && l.opts.pooled():
-			name := l.model
-			l.mu.Unlock()
-			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", name)
+		case errors.Is(err, errUnloadNothing), errors.Is(err, errRelocked):
+			return // nothing is loaded, and the next load (or idle wake) follows the setting; or it does already
+		case errors.Is(err, errUnloadPooled):
+			log.Printf("the pooled model keeps its network lock state until the controller loads it again")
 			return
-		case l.srv == nil || !l.ready || l.busy > 0 || l.loading > 0:
-			l.mu.Unlock()
+		case err != nil:
 			continue
 		}
-		ml := l.askedLocked()
-		if saved := n.savedAutoload(); saved != nil && saved.Name == ml.Name {
-			ml = *saved
-		}
-		l.cold = &ml // set before stopping, so a request arriving now waits and reloads
-		name, epoch := l.model, l.epoch
-		l.mu.Unlock()
 		tries++
 		log.Printf("reloading %s %s the network lock (Phoning home setting)", name, map[bool]string{true: "with", false: "without"}[want])
-		l.finishCold(epoch)
 		relockLoad(l, name)
 	}
 }

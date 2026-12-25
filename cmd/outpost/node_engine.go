@@ -365,18 +365,19 @@ func (n *Node) releaseLlamaForEngine() bool {
 		n.saveAutoload(nil)
 		return true
 	}
-	m, _, busy, _ := n.llama.status()
+	m, _, _, _ := n.llama.status()
 	if m == "" {
 		m = n.llama.coldModel()
 	}
 	if m == "" {
 		return false
 	}
-	if busy > 0 && n.ext.sinceAttach() < engineBusyGrace {
+	if n.ext.sinceAttach() >= engineBusyGrace {
+		n.llama.stop()
+	} else if !n.llama.stopUnlessBusy() {
 		return false // an answer is being written: let it finish, and look again at the next pass
 	}
-	log.Printf("attached server: unloading %s, the attached server is this node's model now", m)
-	n.llama.stop()
+	log.Printf("attached server: %s was unloaded, the attached server is this node's model now", m)
 	n.saveAutoload(nil)
 	return true
 }
