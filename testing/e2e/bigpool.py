@@ -1,7 +1,7 @@
 # How many nodes one memory pool can hold: many real node processes on this machine, a real llama.cpp and a small real
 # model spread over all of them. Not part of the nightly set, because it needs llama.cpp programs built with -DGGML_RPC=ON:
 #   OUTPOST_E2E_LLAMA=<build>/bin OUTPOST_E2E_MODEL=<small.gguf> sh testing/e2e/run.sh up
-#   HELPERS=1,4,8,15,16 OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/bigpool.py
+#   HELPERS=1,4,8,15,16 POOL_CTX=8192 OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/bigpool.py
 # Every helper past MAX_HELPERS must be refused with a reason, before anything is loaded. No browser.
 import http.cookiejar, json, os, signal, ssl, subprocess, time, urllib.error, urllib.request
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -46,7 +46,7 @@ def main():
             call(f"/api/nodes/{first}/unload", {})
             until("the pool before to end", lambda: not any(lending(n) for n in nodes().values()) and not ready(nodes()[first]))
             t = time.time()
-            r = call(f"/api/nodes/{first}/load", {"name": "tiny-test", "ctx": 512, "gpu_layers": "all", "pool": helpers[:k]})
+            r = call(f"/api/nodes/{first}/load", {"name": "tiny-test", "ctx": int(os.environ.get("POOL_CTX", "512")), "gpu_layers": "all", "pool": helpers[:k]})
             if r.get("refused"):
                 print(f"{k:2d} helpers: refused: {r['refused']}", flush=True)
                 assert k > MAX_HELPERS, "refused too early"
