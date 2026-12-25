@@ -225,7 +225,7 @@ func (c *Controller) projectThreadsState(p *Project, uid string) string {
 		for i := len(ch.Messages) - 1; i >= 0; i-- {
 			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
 				r.last = m.Text
-				if m.Outside {
+				if recentOutsideLocked(ch) || docsFromWeb(ch.Messages) {
 					r.last = threadLastOutside
 				}
 				break

@@ -102,7 +102,11 @@ func chatHasWebDocs(ch *Chat) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	for _, m := range ch.Messages {
+	return docsFromWeb(ch.Messages)
+}
+
+func docsFromWeb(msgs []ChatMsg) bool {
+	for _, m := range msgs {
 		for _, d := range m.Docs {
 			if d.Web {
 				return true
@@ -123,6 +127,12 @@ func chatOutside(ch *Chat) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	return recentOutsideLocked(ch)
+}
+
+// recentOutsideLocked is chatOutside without the documents: an answer of the last turns read outside text, and a later
+// one may repeat it without a mark of its own. ch.mu is held.
+func recentOutsideLocked(ch *Chat) bool {
 	if ch.opinionOutside {
 		return true
 	}
@@ -151,7 +161,7 @@ func lastUserOutside(ch *Chat) bool {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
-		if ch.Messages[i].Role == "user" {
+		if ch.Messages[i].Role == "user" && len(ch.Messages[i].Tasks) == 0 { // not one that only started a task
 			return ch.Messages[i].Outside
 		}
 	}

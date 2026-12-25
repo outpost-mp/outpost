@@ -85,11 +85,11 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	if r.Node != "" {
 		who = "Research · report by " + r.Node
 	}
-	msg := ChatMsg{Text: r.Text, Node: who, Error: r.Error, Research: r.Research, Outside: true} // written from web pages
+	msg := ChatMsg{Text: r.Text, Node: who, Error: r.Error, Research: r.Research}
 	if r.Error != "" || strings.TrimSpace(r.Text) == "" {
 		return msg
 	}
-	msg.Note = r.Note
+	msg.Note, msg.Outside = r.Note, true // written from web pages
 	name, err := c.saveResearchToStash(p, question, r.Text)
 	if err != nil {
 		log.Printf("project research: could not save the report to Artifacts: %v", explainErr(err))

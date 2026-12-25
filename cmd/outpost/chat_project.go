@@ -361,9 +361,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	}
 	pj.reads.fromGit = gitURL != ""
 	pj.reads.withArtifacts(p.artifactsDir())
-	if ch.ParentID == "" { // threads are read by the project chat only
-		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
-	}
+	pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	pj.help = projectToolsHelp + projectNoWebHelp
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
@@ -374,7 +372,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	pj.help += pj.reads.artifactsHelp()
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
-		if ch.Messages[i].Role == "user" {
+		if ch.Messages[i].Role == "user" && len(ch.Messages[i].Tasks) == 0 { // not one that only started a task
 			pj.last = ch.Messages[i].Text
 			break
 		}

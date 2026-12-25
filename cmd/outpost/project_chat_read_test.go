@@ -61,6 +61,13 @@ func TestThreadListLeavesOutsideTextOut(t *testing.T) {
 	if strings.Contains(pj.state, "WEBTEXT") || !strings.Contains(pj.state, threadLastOutside) || pj.tainted() {
 		t.Errorf("tainted %v, state %s", pj.tainted(), pj.state)
 	}
+	// An answer after it may repeat the page without a mark of its own.
+	ths[0].mu.Lock()
+	ths[0].Messages = append(ths[0].Messages, ChatMsg{ID: "u", Role: "user", Text: "sum it up"}, ChatMsg{ID: "a2", Role: "assistant", Text: "WEBTEXT in short"})
+	ths[0].mu.Unlock()
+	if s := c.projectThreadsState(p, ""); strings.Contains(s, "WEBTEXT") {
+		t.Errorf("a later answer is listed: %s", s)
+	}
 	// A model without tools gets the transcript of a thread the owner names: that answer is marked.
 	pj.last, pj.webOn = "what did the review the parser thread find?", false
 	got := ""
@@ -95,6 +102,7 @@ func TestClearProjectChatLeavesNothing(t *testing.T) {
 		}
 	}
 	main.mu.Lock()
+	main.Title = "SECRETWORD" // named after the first message
 	main.Messages[0].Text, main.Summary, main.SumCount = "SECRETWORD", "SECRETWORD", 1
 	main.saveLocked()
 	main.mu.Unlock()
@@ -164,7 +172,7 @@ func TestBusyThreadGetsMessageLater(t *testing.T) {
 	th.mu.Lock()
 	th.Busy = "answering"
 	th.mu.Unlock()
-	if ids, note := c.sendToThreads(p, main.ID, "", []toThreadBlock{{ref: th.ID, message: "also check the LICENSE"}}, false); len(ids) != 1 || note != "" {
+	if ids, note := c.sendToThreads(p, main.ID, "", []toThreadBlock{{ref: th.ID, message: "also check the README"}, {ref: th.ID, message: "also check the LICENSE"}}, false); len(ids) != 2 || note != "" {
 		t.Fatal(ids, note)
 	}
 	time.Sleep(400 * time.Millisecond) // well over the 120 tries it used to give up after
@@ -173,12 +181,18 @@ func TestBusyThreadGetsMessageLater(t *testing.T) {
 	th.mu.Unlock()
 	for i := 0; i < 500; i++ {
 		th.mu.Lock()
-		got, idle := false, th.Busy == ""
+		var got []string
 		for _, m := range th.Messages {
-			got = got || m.Text == "also check the LICENSE"
+			if strings.HasPrefix(m.Text, "also check") {
+				got = append(got, m.Text)
+			}
 		}
+		idle := th.Busy == ""
 		th.mu.Unlock()
-		if got && idle {
+		if len(got) == 2 && idle {
+			if got[0] != "also check the README" {
+				t.Errorf("out of order: %q", got)
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
