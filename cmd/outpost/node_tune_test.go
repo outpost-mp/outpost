@@ -27,18 +27,22 @@ func TestTuneCandidates(t *testing.T) {
 }
 
 func TestBenchArgs(t *testing.T) {
-	got := benchArgs("/m.gguf", "99", 2048, tuneCand{FlashAttn: "on", UBatch: 1024, CacheType: "q8_0"}, "")
+	got := benchArgs("/m.gguf", "99", 2048, tuneCand{FlashAttn: "on", UBatch: 1024, CacheType: "q8_0"}, "", 0)
 	want := []string{"-m", "/m.gguf", "-ngl", "99", "-p", "2048", "-n", "32", "-r", "1", "-o", "json", "-fa", "on", "-ub", "1024", "-ctk", "q8_0", "-ctv", "q8_0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
-	got = benchArgs("/m.gguf", "99", 2048, tuneCand{CPUMoe: "10"}, "20")
+	got = benchArgs("/m.gguf", "99", 2048, tuneCand{CPUMoe: "10"}, "20", 48)
 	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 10") {
 		t.Fatalf("a tried expert count replaces the default one: %v", got)
 	}
-	got = benchArgs("/m.gguf", "99", 2048, tuneCand{}, "20")
+	got = benchArgs("/m.gguf", "99", 2048, tuneCand{}, "20", 48)
 	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 20") {
 		t.Fatalf("the default expert split is kept in every run: %v", got)
+	}
+	got = benchArgs("/m.gguf", "99", 2048, tuneCand{}, "all", 46) // llama-bench ends with an error at --cpu-moe
+	if s := strings.Join(got, " "); !strings.HasSuffix(s, "--n-cpu-moe 46") || strings.Contains(s, "--cpu-moe") {
+		t.Fatalf("every expert in RAM: %v", got)
 	}
 	if got := candArgs(tuneCand{}, "all"); !reflect.DeepEqual(got, []string{"--cpu-moe"}) {
 		t.Fatalf("%v", got)

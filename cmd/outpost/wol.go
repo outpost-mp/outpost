@@ -87,7 +87,11 @@ var sendWake = func(target string, pkt []byte) error {
 }
 
 // wakeNode sends magic packets for every MAC the node reported.
-func (c *Controller) wakeNode(id string) error {
+func (c *Controller) wakeNode(id string) error { return c.wakeNodeAs(id, true) }
+
+// wakeNodeAs is wakeNode. Without fresh, a node that did not wake before stays marked so until it connects: a task that
+// waits all night tries it again and again, which is no news to tell and nothing for a chat to wait for.
+func (c *Controller) wakeNodeAs(id string, fresh bool) error {
 	c.mu.Lock()
 	n := c.nodes[id]
 	if n == nil {
@@ -128,7 +132,7 @@ func (c *Controller) wakeNode(id string) error {
 	}
 	c.mu.Lock()
 	c.liveLocked(id).woken = time.Now()
-	c.wakeTryLocked(id, time.Now())
+	c.wakeTryLocked(id, time.Now(), fresh)
 	c.mu.Unlock()
 	return nil
 }
@@ -137,8 +141,11 @@ const wakeEvery = 10 * time.Minute
 
 // wakeForWork wakes offline nodes that could take work (inside their hours,
 // carrying label if one is asked for, with a known MAC) when the setting is
-// on, and nodes that sleep when idle (sleep.go) whatever the setting says. Each node is woken at most once per wakeEvery.
-func (c *Controller) wakeForWork(label string) {
+// on, and nodes that sleep when idle (sleep.go) whatever the setting says. Each node is woken at most once per wakeEvery,
+// so whatever waits calls this again and again: a node's hours may open, or a packet get lost. since is when it began to
+// wait (zero: just now). A node that went to sleep after that without a model, or paused, was awake and of no use: waking
+// it again would only switch the machine on and off all night.
+func (c *Controller) wakeForWork(label string, since time.Time) {
 	c.mu.Lock()
 	now := time.Now()
 	var ids []string
@@ -155,13 +162,23 @@ func (c *Controller) wakeForWork(label string) {
 		if t := c.peekLiveLocked(id).woken; !t.IsZero() && now.Sub(t) < wakeEvery {
 			continue
 		}
+		if hb := c.peekLiveLocked(id).hb; hb != nil && !since.IsZero() && n.AsleepSince != nil && n.AsleepSince.After(since) && (hb.Paused || hb.LoadedModel == "") {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	c.mu.Unlock()
 	for _, id := range ids {
-		if err := c.wakeNode(id); err == nil {
-			log.Printf("sent a Wake-on-LAN packet to node %s: a task is waiting for a worker", id)
+		if err := c.wakeNodeAs(id, false); err != nil {
+			log.Printf("waking node %s for a waiting task: %v", id, explainErr(err))
+			c.mu.Lock()
+			if c.nodes[id] != nil {
+				c.liveLocked(id).woken = now // the next try in wakeEvery, as after a packet that went out
+			}
+			c.mu.Unlock()
+			continue
 		}
+		log.Printf("sent a Wake-on-LAN packet to node %s: a task is waiting for a worker", id)
 	}
 }
 

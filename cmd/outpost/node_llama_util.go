@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"outpost/internal/store"
+	"outpost/transfer"
 )
 
 // ---------- autoload: reload the last model after a reboot or update ----------
@@ -256,17 +257,20 @@ func pruneLlamaBuilds(root, current, previous string, keep ...string) {
 // program when the network lock is on.
 func (n *Node) runningBuildDirs() []string {
 	var out []string
+	buildOf := func(dir string) string { // the program can be in a folder inside its build's
+		return firstNonEmpty(buildFolderOf(n.llamaDir(), dir), dir)
+	}
 	if n.llama != nil {
 		n.llama.mu.Lock()
 		if c := n.llama.srv; c != nil && c.cmd.Dir != "" {
-			out = append(out, c.cmd.Dir)
+			out = append(out, buildOf(c.cmd.Dir))
 		}
 		n.llama.mu.Unlock()
 	}
 	if n.rpc != nil {
 		n.rpc.mu.Lock()
 		if c := n.rpc.srv; c != nil && c.cmd.Dir != "" {
-			out = append(out, c.cmd.Dir)
+			out = append(out, buildOf(c.cmd.Dir))
 		}
 		n.rpc.mu.Unlock()
 	}
@@ -346,11 +350,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 	}
 	var have int64
 	for _, f := range mf.Files {
-		if st, err := os.Stat(filepath.Join(dir, f.Path)); err == nil {
-			have += st.Size()
-		} else if st, err := os.Stat(filepath.Join(dir, f.Path+".part")); err == nil {
-			have += st.Size()
-		}
+		have += storedBytes(filepath.Join(dir, f.Path))
 	}
 	release, err := n.reserveRoom(total-have, total, mf.Name, mf.Reclaim)
 	if err != nil {
@@ -374,6 +374,10 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		}
 		dst := filepath.Join(dir, f.Path)
 		base := before
+		if err := transfer.SettlePart(dst+".part", f.SHA256); err != nil { // of a copy from other nodes that stopped
+			fail("%s: %v", f.Path, err)
+			return
+		}
 		sum, err := downloadResumable(ctx, client, f.URL, mf.Token, dst, f.Bytes, func(d int64) {
 			doneBytes = base + d
 			n.opStatus(op, mf.Name, "downloading", base+d, total, "")

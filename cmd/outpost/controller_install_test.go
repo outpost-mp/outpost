@@ -68,7 +68,7 @@ func TestInstallEndpoints(t *testing.T) {
 	if w := installGet(c, "/install/bin/"+missing+"?t="+tok, "192.168.1.50"); w.Code != 404 {
 		t.Fatalf("missing release should 404, got %d", w.Code)
 	}
-	if w := installGet(c, "/install.ps1?t="+tok, "192.168.1.50"); w.Code != 200 || !strings.Contains(w.Body.String(), "Get-FileHash") {
+	if w := installGet(c, "/install.ps1?t="+tok, "192.168.1.50"); w.Code != 200 || !strings.HasSuffix(strings.TrimSpace(w.Body.String()), psCommand(c.advertise, c.fingerprintNow(), tok)) {
 		t.Fatalf("ps1: %d", w.Code)
 	}
 	// Wrong code, public address, and expired code are refused.

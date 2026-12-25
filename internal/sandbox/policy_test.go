@@ -72,11 +72,20 @@ func TestBuildSandboxPolicy(t *testing.T) {
 
 func TestSandboxPolicyRoundTrip(t *testing.T) {
 	p := &Policy{Mode: "basic", Dir: "/w", Argv: []string{"ls"}, Env: []string{"A=1"}, RO: []string{"/usr"}}
-	q, err := DecodePolicy(p.Encode())
+	b, err := p.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for cut := range b {
+		if _, err := DecodePolicy(b[:cut]); err == nil {
+			t.Fatalf("a policy cut to %q was accepted", b[:cut])
+		}
+	}
+	q, err := DecodePolicy(b)
 	if err != nil || q.Dir != "/w" || q.Argv[0] != "ls" || q.RO[0] != "/usr" {
 		t.Fatalf("round trip: %+v %v", q, err)
 	}
-	if _, err := DecodePolicy("!!"); err == nil {
+	if _, err := DecodePolicy([]byte("!!")); err == nil {
 		t.Error("garbage accepted")
 	}
 }
@@ -123,7 +132,7 @@ func TestGoProxyFromStore(t *testing.T) {
 		t.Error("the store must be readable (and only readable) in the sandbox")
 	}
 	in.Mode = Strict
-	if v := lastEnv(Build(in).Env, "GOPROXY"); v != FileURL(filepath.Join(store, "go")) {
+	if v := lastEnv(Build(in).Env, "GOPROXY"); v != FileURL(filepath.Join(store, "go"))+","+FileURL(filepath.Join(store, GoLists)) {
 		t.Errorf("strict without network: GOPROXY=%s, want the store only", v)
 	}
 	in.StoreDir = ""

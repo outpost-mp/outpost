@@ -58,7 +58,7 @@ func TestManyInputsArePacked(t *testing.T) {
 		c.nodes["new"].KeyHash, c.nodes["old"].KeyHash = "", ""
 		c.nodes[id].KeyHash = hashSecret("node", "k")
 		ws := t.TempDir()
-		if e := n.writeInputs(ws, "j", in); e != nil {
+		if e := n.writeInputs(t.Context(), ws, "j", in); e != nil {
 			t.Fatalf("%s: %v", id, e)
 		}
 		got := 0

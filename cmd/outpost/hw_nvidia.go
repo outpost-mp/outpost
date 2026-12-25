@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"log"
+	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // nvidiaStat is one row of nvidia-smi's query output. NVIDIA's Linux driver
@@ -59,11 +64,16 @@ func nvidiaSMI() map[string]nvidiaStat { return nvidiaSMIRun.get()() }
 
 var nvidiaSMIRun = swappableOf(runNvidiaSMI)
 
-func runNvidiaSMI() map[string]nvidiaStat {
+func runNvidiaSMI() map[string]nvidiaStat { return querySMI(smiTool) }
+
+func querySMI(tool *hwTool) map[string]nvidiaStat {
+	asked := time.Now()
 	// power.draw is asked for with the rest; a driver that rejects it falls back to the plain query.
-	rows := parseNvidiaSMI(cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits"))
-	if len(rows) == 0 {
-		rows = parseNvidiaSMI(cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"))
+	out, hung := tool.ask("--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits")
+	rows := parseNvidiaSMI(out)
+	if len(rows) == 0 && !hung && time.Since(asked) < tool.limit/3 { // a driver that rejects a field says so at once
+		out, _ = tool.ask("--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits")
+		rows = parseNvidiaSMI(out)
 	}
 	if len(rows) == 0 {
 		return nil
@@ -74,6 +84,99 @@ func runNvidiaSMI() map[string]nvidiaStat {
 	}
 	return m
 }
+
+// hwTool is a program that asks the graphics driver, and with a driver that hangs, hangs itself. The heartbeat and the
+// hello wait for its answer, and a node that is silent for half a minute counts as offline. So a run that takes longer
+// than limit is given up, and from then on nobody waits: everyone is told at once that it hangs, while every quiet one
+// run beside them finds out whether it answers again. A program stuck in the driver cannot even be killed, so no
+// other is started while one is still there.
+type hwTool struct {
+	name         string
+	limit, quiet time.Duration
+
+	mu      sync.Mutex
+	hung    bool
+	next    time.Time // when it is tried again
+	running int       // runs that have not ended
+}
+
+var (
+	smiTool    = &hwTool{name: "nvidia-smi", limit: cmdOutLimit, quiet: 5 * time.Minute}
+	vulkanTool = &hwTool{name: "vulkaninfo", limit: cmdOutLimit, quiet: 5 * time.Minute}
+)
+
+// ask runs the program and returns what it printed, "" when it is not there or failed. hung says that it gave no answer in time.
+func (h *hwTool) ask(args ...string) (out string, hung bool) {
+	h.mu.Lock()
+	if h.hung {
+		if h.running == 0 && !time.Now().Before(h.next) {
+			h.running++
+			go h.run(args)
+		}
+		h.mu.Unlock()
+		return "", true
+	}
+	h.running++
+	h.mu.Unlock()
+	type answer struct {
+		out  string
+		hung bool
+	}
+	got := make(chan answer, 1)
+	go func() {
+		out, hung := h.run(args)
+		got <- answer{out, hung}
+	}()
+	select {
+	case a := <-got:
+		return a.out, a.hung
+	case <-time.After(h.limit + 1500*time.Millisecond): // it was killed at the limit and has not even ended
+		h.mu.Lock()
+		h.gaveNoneLocked()
+		h.mu.Unlock()
+		return "", true
+	}
+}
+
+// run is one run, counted in running by its caller. It ends when the program has ended, however long that takes.
+func (h *hwTool) run(args []string) (out string, hung bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, h.name, args...)
+	cmd.WaitDelay = time.Second // do not wait on a child that keeps the pipe open
+	b, err := cmd.Output()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.running--
+	if ctx.Err() != nil {
+		h.gaveNoneLocked()
+		return "", true
+	}
+	if h.hung {
+		log.Printf("%s answers again", h.name)
+	}
+	h.hung = false
+	if err != nil {
+		return "", false
+	}
+	return string(b), false
+}
+
+func (h *hwTool) gaveNoneLocked() {
+	if !h.hung {
+		log.Printf("%s did not answer within %s: the graphics driver may hang. The node goes on without its readings and asks again every %s", h.name, h.limit, h.quiet)
+	}
+	h.hung, h.next = true, time.Now().Add(h.quiet)
+}
+
+func (h *hwTool) hangs() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hung
+}
+
+// smiTotals is the memory of each NVIDIA card as nvidia-smi gave it last, by PCI slot, for the time it hangs.
+var smiTotals sync.Map
 
 // (nvidiaDriverVersion is in cuda.go.)
 
@@ -102,10 +205,15 @@ func parseVulkanHeap(out string) uint64 {
 // if present, else the Vulkan heap size when there is a single NVIDIA card.
 func nvidiaVRAMTotal(slot string, smi map[string]nvidiaStat, single bool) uint64 {
 	if r, ok := smi[slot]; ok && r.TotalB > 0 {
+		smiTotals.Store(slot, r.TotalB)
 		return r.TotalB
 	}
+	if b, ok := smiTotals.Load(slot); ok && smiTool.hangs() {
+		return b.(uint64)
+	}
 	if single {
-		return parseVulkanHeap(cmdOut("vulkaninfo"))
+		out, _ := vulkanTool.ask()
+		return parseVulkanHeap(out)
 	}
 	return 0
 }

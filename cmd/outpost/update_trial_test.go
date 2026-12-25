@@ -137,3 +137,86 @@ func TestControllerRecordsANodesOwnRollback(t *testing.T) {
 		t.Fatalf("hold moved to %q", c.settings.GitHubHoldVersion)
 	}
 }
+
+// A controller that keeps crashing on a new version goes back by itself, and automatic install must not bring that
+// version back at its next check.
+func TestControllerHoldsTheVersionItCouldNotStart(t *testing.T) {
+	c := holdRig(t) // the nodes run 9.9.9 already and the controller is offered it
+	restarts := 0
+	c.restartHook = func(*Release) error { restarts++; return nil }
+
+	// The new version's part: it fails at every start. The tests can only run as Version, so that is what fails here.
+	dir := trialDir(t)
+	for i := 1; i <= trialMaxStarts; i++ {
+		trialRollbackTarget(dir, Version)
+	}
+	if _, err := os.Stat(trialFailedPath(dir)); err == nil {
+		t.Fatal("a version still on trial is reported as failed")
+	}
+	if _, back := trialRollbackTarget(dir, Version); !back {
+		t.Fatal("not rolled back")
+	}
+	note := takeTrialFailed(dir)
+	if ver, msg, _ := strings.Cut(note, "\n"); ver != Version || !strings.Contains(msg, "started 3 times") || !strings.Contains(msg, "went back to 0.1.0") {
+		t.Fatalf("note %q", note)
+	}
+
+	// The older version's part, at its next start.
+	if err := os.MkdirAll(c.agentDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noteTrialFailed(c.agentDir(), strings.ReplaceAll(note, Version, "9.9.9"))
+	c.holdOwnTrialFailed()
+	if c.settings.GitHubHoldVersion != "9.9.9" {
+		t.Fatalf("hold %q", c.settings.GitHubHoldVersion)
+	}
+	if n := ownerTold(t, c, "update_failed"); !strings.Contains(n.Message, "Outpost 9.9.9 started 3 times") {
+		t.Errorf("told %q", n.Message)
+	}
+	if c.autoInstall(); restarts != 0 {
+		t.Error("automatic install brought the version back")
+	}
+
+	// Once only: a person who lifts the hold to try again is not overruled by the next start.
+	c.settings.GitHubHoldVersion = ""
+	if c.holdOwnTrialFailed(); c.settings.GitHubHoldVersion != "" {
+		t.Error("the same failure was held against the version twice")
+	}
+	if c.autoInstall(); restarts != 1 {
+		t.Errorf("%d restarts after the hold was lifted", restarts)
+	}
+}
+
+// A note that an older controller left unread, or a damaged one, holds nothing back.
+func TestControllerIgnoresANoteThatIsNotAboutANewerVersion(t *testing.T) {
+	c := testController(t)
+	if err := os.MkdirAll(c.agentDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []string{Version + "\nit runs after all", "0.1.0\nlong passed", "9.9.9", "9.9.9\n", "\nno version", "zzz\nno version", ""} {
+		noteTrialFailed(c.agentDir(), note)
+		c.holdOwnTrialFailed()
+		if c.settings.GitHubHoldVersion != "" {
+			t.Errorf("%q: held %q", note, c.settings.GitHubHoldVersion)
+		}
+		if _, err := os.Stat(trialFailedPath(c.agentDir())); err == nil {
+			t.Errorf("%q: the note is still there", note)
+		}
+	}
+}
+
+// Stopping the program soon after its start, several times, is not a version that fails.
+func TestStoppedStartsAreNotFailedStarts(t *testing.T) {
+	dir := trialDir(t)
+	for range trialMaxStarts + 2 {
+		if _, back := trialRollbackTarget(dir, Version); back {
+			t.Fatal("rolled back although every start was ended by hand")
+		}
+		trialStopped(dir)
+	}
+	beginTrial(dir, "0.1.0", "9.9.9")
+	writeTrial(dir, updateTrial{From: "0.1.0", To: "9.9.9", Starts: 2})
+	if trialStopped(dir); func() int { tr, _ := readTrial(dir); return tr.Starts }() != 2 {
+		t.Error("another version's count was changed")
+	}
+}

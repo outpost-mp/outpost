@@ -129,7 +129,8 @@ func startSealed(s *SealedSpec) (_ *SealedProc, err error) {
 	for n, a := range addrs {
 		hosts += a.String() + " " + n + "\n"
 	}
-	layout, err := json.Marshal(sealedLayout{App: s.App, Runtime: s.Runtime, Out: s.Out, Exits: s.Exits, Scratch: s.Scratch, Hosts: hosts})
+	app, run, out := realPath(s.App), realPath(s.Runtime), realPath(s.Out)
+	layout, err := json.Marshal(sealedLayout{App: app, Runtime: run, Out: out, Exits: s.Exits, Scratch: s.Scratch, Hosts: hosts})
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +239,15 @@ func startSealed(s *SealedSpec) (_ *SealedProc, err error) {
 		p.Listeners = append(p.Listeners, ln)
 	}
 	return p, nil
+}
+
+// realPath is a folder's path without links: once the machine's tree has moved out of the way (sealedRoot), a link in
+// it leads nowhere.
+func realPath(p string) string {
+	if real, err := filepath.EvalSymlinks(p); p != "" && err == nil {
+		return real
+	}
+	return p
 }
 
 func (p *SealedProc) closeSockets() {

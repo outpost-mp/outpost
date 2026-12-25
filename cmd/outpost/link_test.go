@@ -573,7 +573,7 @@ func TestFetchFileGoesOnAfterCuts(t *testing.T) {
 		t.Errorf("a refusal: %v after %d requests", err, asked.Load())
 	}
 	asked.Store(0)
-	if err := n.fetchFileWatched("/dead", dst+"3", "", 10, nil, nil, 1500*time.Millisecond); err == nil || asked.Load() < 2 {
+	if err := n.fetchFileWatched(context.Background(), "/dead", dst+"3", "", 10, nil, nil, 1500*time.Millisecond); err == nil || asked.Load() < 2 {
 		t.Errorf("nothing ever arrives: %v after %d requests", err, asked.Load())
 	}
 	good := n.cfg.Fingerprint

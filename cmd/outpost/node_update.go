@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -75,7 +76,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		fail("%v", err)
 		return
 	}
-	err := n.fetchFileWatched("/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
+	err := n.fetchFileWatched(context.Background(), "/v1/releases/"+u.Platform, tmp, u.SHA256, u.Bytes, func(d int64) {
 		_ = n.send("node.update_status", UpdateStatus{Version: u.Version, State: "downloading", BytesDone: d, BytesTotal: u.Bytes})
 	}, nil, fetchGiveUp)
 	if err != nil {

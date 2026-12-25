@@ -103,8 +103,8 @@ The Windows command runs no script from the web: no `iex`, no `-ExecutionPolicy 
 attacks (a web page that tricks you into pasting a command), and the older Windows command used them,
 so copying it showed "uBlock Origin blocked a potential ClickFix attack". If a security add-on still
 warns, open **Other ways** in the dialog, click **Download** beside Windows and run the short
-`outpost-windows-amd64.exe install node --join` command shown there instead. The old script is still
-served at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
+`outpost-windows-amd64.exe install node --join` command shown there instead. The same command is
+served as a script at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
 
 **Copying the binary yourself.** Put `outpost-linux-amd64` in the node's home folder (any way you like), then on the **Nodes** page
 click **Add node** and paste the one command it gives you. If you type the node's SSH target (for
@@ -149,7 +149,7 @@ later tasks do not download them again:
   them as a local module source in front of the normal one, and the `go` command checks each module
   again against `go.sum` and the checksum database. Private modules (`GOPRIVATE`, `GONOSUMDB`) are
   never copied and their names are not sent anywhere; with `GOSUMDB` set to anything else, nothing
-  from Go is copied.
+  from Go is copied. `go get x@latest` still asks the module proxy for the newest version; without the network it is the newest one kept.
 - **npm packages** that npm fetched from the public registry (registry.npmjs.org), when the registry
   publishes the same hash for that version to anyone who asks. Private packages, packages from another
   registry or a git address, and anything else in npm's cache are never kept. Each new task's npm cache
@@ -463,12 +463,16 @@ and what Python, PyTorch, PostgreSQL or Chromium leave there is deleted once no 
 the machine restarts); terminals are closed: a test that needs one
 (`script`, `expect`) works only with `OUTPOST_SANDBOX_EXTRA_RW=/dev/pts`, which also opens the terminals that the node's
 account has open on that machine.
+Of the settings in `/etc`, a command sees those of Java, PHP's command line, R and Maven, but not the files that often hold a password or
+token: Maven's `settings.xml`, R's `Renviron.site` and `Rprofile.site`, and PHP's settings for web servers. To show one, list it in
+`OUTPOST_SANDBOX_EXTRA_RO`.
 Folders that are not listed do not exist for a command, so if a tool is reached through a link, list the folder that
 holds the link as well. Listing `/` in `OUTPOST_SANDBOX_EXTRA_RO` turns this hiding off.
 Test commands that start with a download step run with the network open for the whole step. If a build
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
 commands without a sandbox. On Windows a command that is cancelled or runs out of time takes the programs it started
-with it; one that ends by itself may leave programs running, as on Linux with the sandbox off.
+with it; one that ends by itself may leave programs running, as on Linux with the sandbox off and on macOS. There, what a
+cancelled command started gets 3 seconds to end by itself and is then stopped.
 
 ### A Debian virtual machine for programs
 

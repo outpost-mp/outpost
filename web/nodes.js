@@ -304,7 +304,7 @@ function renderNodeDrawer(shown) {
 }
 window.addEventListener('keydown', (e) => {
   // Dialogs opened from the panel (Load model, Logs…) close first; they handle their own Escape.
-  if (e.key !== 'Escape' || e.defaultPrevented || !nodeDrawer || document.querySelector('.overlay:not(.hidden)')) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || !nodeDrawer || loginFor !== null || document.querySelector('.overlay:not(.hidden)')) return;
   closeNodeDrawer();
 });
 // A click on empty page space (not the panel, a row, a control or a dialog) closes the panel.

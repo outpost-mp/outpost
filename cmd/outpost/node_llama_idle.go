@@ -19,8 +19,9 @@ func (l *llamaMgr) touch() {
 
 func (l *llamaMgr) setIdleAfter(d time.Duration) {
 	l.mu.Lock()
-	l.idleAfter = d
-	l.lastUsed = time.Now() // a changed setting starts a fresh wait
+	if l.idleAfter != d { // the controller sends its settings again at every connection
+		l.idleAfter, l.lastUsed = d, time.Now() // a changed setting starts a fresh wait
+	}
 	l.mu.Unlock()
 }
 

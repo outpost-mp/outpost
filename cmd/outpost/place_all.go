@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -68,7 +69,7 @@ func (c *Controller) bestAllSkipLocked(id string, n *NodeRec, helpers map[string
 		return "part of a memory pool"
 	case !n.Hours.open(now):
 		return "outside its working hours"
-	case c.pipelines[id] != nil:
+	case c.pipelines[id] != nil || c.claimedLocked(id):
 		return "already setting up a model"
 	case c.peekLiveLocked(id).reserved > 0 || hb.InferenceBusy != 0:
 		return "busy with a job"
@@ -210,11 +211,17 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 		plans = append(plans, &chatLoadPlan{Node: p.Node, NodeName: displayName(n), Model: o.Name, Label: firstNonEmpty(o.Label, o.Name), Bytes: o.Bytes,
 			Download: !o.OnNode, Prev: c.peekLiveLocked(p.Node).hb.LoadedModel, Why: "Pick best for the whole cluster"})
 	}
+	for _, plan := range plans {
+		c.liftUndoLocked(plan.Node, plan.Model) // a person asks for it there again
+	}
 	c.mu.Unlock()
 	for _, plan := range plans {
 		go func(plan *chatLoadPlan) {
 			if err := c.runChatLoad(context.Background(), plan); err != nil {
 				log.Printf("node %s: cluster Pick best: load %s failed: %v", plan.Node, plan.Model, explainErr(err))
+				if errors.Is(err, errNodeSettingUp) {
+					return // something else began to load there in this moment: its progress is what the page shows
+				}
 				c.setNodeOp(plan.Node, OpStatus{Op: "model.load", Target: plan.Model, State: "failed", Error: explainErr(err)})
 			}
 		}(plan)

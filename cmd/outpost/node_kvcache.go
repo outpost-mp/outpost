@@ -355,7 +355,8 @@ type kvState struct {
 	active bool         // a chat cache has been used: from then on the node chooses the slot of every request
 	loose  int          // requests running on a slot llama-server chose itself (before active)
 	perTok atomic.Int64 // bytes per token seen in the last save
-	saveNs atomic.Int64 // nanoseconds per token the last save took, start to finish
+	saveNs atomic.Int64 // nanoseconds per token the last save took, without the waits for room and for other saves
+	slow   int          // caches in a row that were not kept only because the last save was slow (keepNow)
 	speed  float64      // prompt tokens per second seen while reading
 }
 
@@ -376,6 +377,26 @@ func (st *kvState) worth(tokens int) bool {
 	}
 	again := float64(tokens) / st.speed
 	return again >= kvMinSeconds && again >= kvSaveFactor*st.saveSecs(tokens)
+}
+
+// kvSlowTries is how many caches in a row the last save's time may refuse. The next one is saved all the same and measured
+// again: that save can have been slow for a passing reason (a download on the same disk), and nothing else corrects it.
+const kvSlowTries = 8
+
+// keepNow is worth for a cache that is about to lose its slot. llamaMgr.mu must be held.
+func (st *kvState) keepNow(tokens int) bool {
+	if st.worth(tokens) {
+		st.slow = 0
+		return true
+	}
+	if tokens < kvMinTokens || st.speed <= 0 || float64(tokens)/st.speed < kvMinSeconds {
+		return false // not worth a file however quick the save is
+	}
+	if st.slow++; st.slow <= kvSlowTries {
+		return false
+	}
+	st.slow = 0
+	return true
 }
 
 // saveSecs is how long saving tokens would take, going by the last save; 0 before any.
@@ -555,7 +576,7 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 		}
 		if slot >= 0 {
 			prev = st.slots[slot]
-			keep = st.worth(prev.tokens)
+			keep = prev.owner != "" && prev.dirty && (ref == nil || prev.owner != ref.ID) && st.keepNow(prev.tokens)
 			st.slots[slot].busy = true
 			l.lastUsed = time.Now() // a save or load can take a while: not idle
 			srv = l.kvServerLocked()
@@ -588,6 +609,11 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 		if ref != nil {
 			if tokens, err := l.n.kvRestore(ctx, st, srv, slot, ref); err != nil {
 				log.Printf("chat cache %s… was not loaded: %v", ref.ID[:8], explainErr(err))
+				if ctx.Err() != nil {
+					// The request was stopped and never runs, so nothing of this chat is on the slot. Noted as its
+					// owner, its next message would not load the file that is there.
+					next.owner, next.key, next.rp = "", nil, nil
+				}
 			} else {
 				next.tokens = tokens
 			}
@@ -771,6 +797,7 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	mem := st.mem[slot]
 	start := time.Now()
 	saved, err := kvSlotCall(ctx, srv, slot, "save", kvSlotFile(slot))
+	work := time.Since(start)
 	if errors.Is(err, errKVUnfinished) {
 		st.bad[slot].Store(true) // llama-server may still be writing: leave the file alone
 		return err
@@ -803,6 +830,7 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	if s.session && (n.llama == nil || !n.llama.kvCurrent(st)) {
 		return errors.New("the model unloaded meanwhile, and this chat's cache is session only")
 	}
+	sealing := time.Now()
 	final := n.kvPath(s.owner, s.session)
 	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 		return err
@@ -824,8 +852,8 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 		return err
 	}
 	took := time.Since(start)
-	if saved > 0 {
-		st.saveNs.Store(took.Nanoseconds() / int64(saved))
+	if work += time.Since(sealing); saved > 0 {
+		st.saveNs.Store(work.Nanoseconds() / int64(saved))
 	}
 	log.Printf("chat cache %s… saved: %d tokens, %s, %.1fs", s.owner[:8], saved, humanBytes(info.Size()), took.Seconds())
 	n.storageChanged()

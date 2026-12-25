@@ -857,3 +857,53 @@ func TestKVWorthWeighsTheSave(t *testing.T) {
 		t.Fatal("under 5 s to read again is never kept")
 	}
 }
+
+// Stop pressed while the chat's cache is being prepared: nothing of the chat is on the slot, so its next message must
+// load the file that is there.
+func TestKVStoppedWhilePreparingLoadsNextTime(t *testing.T) {
+	n, f := kvNode(t, 1)
+	a, b := kvRef(0xa1), kvRef(0xb2)
+	turn(t, n, f, a, "chat A text", 5000)
+	turn(t, n, f, b, "chat B text", 5000) // A is saved, B holds the slot
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, slot := n.llama.kvAcquire(ctx, a)
+	if st == nil {
+		t.Fatal("no state")
+	}
+	n.llama.kvRelease(st, slot, nil, promptProgress{}) // the request ends without running
+	if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
+		t.Fatalf("chat A's file is gone: %v", err)
+	}
+	turn(t, n, f, a, "", 5100)
+	if got := f.get(0); got != "chat A text" {
+		t.Errorf("the slot holds %q, chat A's cache was not loaded (%s)", got, f.called())
+	}
+}
+
+// One slow save must not end the keeping of caches for as long as the model runs.
+func TestKVSlowSaveIsMeasuredAgain(t *testing.T) {
+	st := &kvState{speed: 500}
+	st.saveNs.Store(int64(5 * time.Second / 8000)) // 5 s for 8,000 tokens that are read again in 16 s
+	if st.worth(8000) {
+		t.Fatal("the fixture should be refused")
+	}
+	kept := 0
+	for range 2 * (kvSlowTries + 1) {
+		if st.keepNow(8000) {
+			kept++
+		}
+	}
+	if kept != 2 {
+		t.Errorf("kept %d of %d, want one in %d to measure again", kept, 2*(kvSlowTries+1), kvSlowTries+1)
+	}
+	for range 3 * kvSlowTries {
+		if st.keepNow(500) || st.keepNow(2000) { // too small, or read again in 4 s
+			t.Fatal("kept a cache that is worth no file")
+		}
+	}
+	st.saveNs.Store(int64(time.Second / 8000))
+	if !st.keepNow(8000) {
+		t.Error("a quick save again, and still refused")
+	}
+}

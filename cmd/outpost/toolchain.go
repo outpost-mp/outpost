@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,7 +53,7 @@ type toolSpec struct {
 	winPaths   []string // extra absolute locations on Windows (env vars expanded)
 	macPaths   []string
 	versionArg []string
-	trust      bool // list it when found even if the version command fails (Chrome prints nothing on Windows)
+	trust      bool // list it when found even if the version command fails (a Chrome or Edge whose file does not say one)
 }
 
 var toolSpecs = []toolSpec{
@@ -145,16 +146,33 @@ func shellChainArgv(h *Hello, cmds ...string) []string {
 	}
 	switch shell {
 	case shellPowerShell:
-		// PowerShell 5.1 has no &&, and -Command reports 0 or 1 whatever a native
-		// program returned, so each step checks $? and $LASTEXITCODE itself.
-		const check = `; $__ok = $?; $__c = $LASTEXITCODE; if ($__c) { exit $__c }; if (-not $__ok) { exit 1 }`
-		script := strings.Join(parts, check+"; ") + check
+		script := powerShellChain(parts)
 		return []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script}
 	case shellCmd:
 		return []string{"cmd", "/C", strings.Join(parts, " && ")}
 	default:
 		return []string{"sh", "-c", strings.Join(parts, " && ")}
 	}
+}
+
+// powerShellChain runs steps one after another in PowerShell 5.1, which has no &&, and whose -Command reports 0 or 1
+// whatever a native program returned. After each step:
+//   - A native program's exit code decides, when one ran. It is cleared before the step, so that it is never an earlier one's.
+//   - $? decides for cmdlets, also after a native program that ended well. But 2>&1 on a native program makes an error
+//     record of every line it writes to stderr, and $? false with exit code 0: those records do not count.
+//
+// A step that throws ends the script, and PowerShell itself reports 1.
+func powerShellChain(steps []string) string {
+	const (
+		before = `$global:LASTEXITCODE = $null; $global:Error.Clear(); `
+		after  = `; $__ok = $?; $__c = $global:LASTEXITCODE; if ($__c) { exit $__c }; ` +
+			`if (-not $__ok -and ($null -eq $__c -or ($global:Error.Count -and $global:Error[0].FullyQualifiedErrorId -notlike 'NativeCommandError*'))) { exit 1 }; `
+	)
+	var b strings.Builder
+	for _, s := range steps {
+		b.WriteString(before + s + after)
+	}
+	return b.String() + "exit 0"
 }
 
 // nodeShell is the shell a node's exec jobs use on this OS.
@@ -187,6 +205,22 @@ type toolCache struct {
 	mu   sync.Mutex
 	list []ToolInfo
 	at   time.Time
+	sent atomic.Pointer[string] // the list of the last hello, as JSON; not under mu, which is held while the tools are looked for
+}
+
+// told notes the list that the controller has been sent.
+func (c *toolCache) told(list []ToolInfo) {
+	b, _ := json.Marshal(list)
+	s := string(b)
+	c.sent.Store(&s)
+}
+
+// toolsNews looks for the tools again and reports whether the controller has yet to hear of a change. Two scans must not
+// be compared with each other: the first of them, an hour after the last, sees the change already.
+func (n *Node) toolsNews() bool {
+	b, _ := json.Marshal(n.toolInventory(true))
+	sent := n.tools.sent.Load()
+	return sent == nil || string(b) != *sent
 }
 
 // toolInventory returns the tools found on this node, scanning at most once a
@@ -263,9 +297,16 @@ func findTool(spec toolSpec, extraDirs []string) (path, cmd string) {
 	return "", ""
 }
 
+// versionInFile reports whether a tool's version is read from its program file instead of asking the program. Chrome and
+// Edge on Windows do not know --version (before Chromium 157): they start as a browser, with a window, and stay.
+func versionInFile(goos, tool string) bool { return goos == "windows" && tool == "chromium" }
+
 // toolVersion runs the tool's version command. Python on Windows can be the
 // Microsoft Store stub, which exits non-zero, so a failing run means "not usable".
 func toolVersion(path string, spec toolSpec) (string, bool) {
+	if versionInFile(runtime.GOOS, spec.name) {
+		return programFileVersion(path)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	probe := exec.CommandContext(ctx, path, spec.versionArg...)
@@ -320,9 +361,7 @@ func (n *Node) toolsLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			before, _ := json.Marshal(n.toolInventory(false))
-			after, _ := json.Marshal(n.toolInventory(true))
-			if string(before) != string(after) {
+			if n.toolsNews() {
 				n.resendHello()
 			}
 		}

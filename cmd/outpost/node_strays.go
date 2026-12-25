@@ -29,6 +29,7 @@ func (n *Node) listStrays() []StrayModel {
 	}
 	n.mu.Unlock()
 	var out []StrayModel
+	var loose []ModelFile
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
@@ -49,12 +50,69 @@ func (n *Node) listStrays() []StrayModel {
 			out = append(out, sm)
 		} else if strings.HasSuffix(strings.ToLower(name), ".gguf") && validName(name) {
 			if st, err := e.Info(); err == nil && st.Size() > 0 {
-				out = append(out, StrayModel{Name: modelNameFromFile(name), Loose: true, Bytes: st.Size(), Files: []ModelFile{{Path: name, Bytes: st.Size()}}})
+				loose = append(loose, ModelFile{Path: name, Bytes: st.Size()})
 			}
 		}
 	}
+	out = append(out, looseModels(loose)...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// looseModels makes models of the .gguf files that lie directly in the models folder. The parts of a split model
+// (big-00001-of-00003.gguf) are one model together, listed once every part is there: without one it cannot be loaded.
+func looseModels(files []ModelFile) []StrayModel {
+	var out []StrayModel
+	type set struct {
+		sm   StrayModel
+		want int
+		have map[int]bool
+	}
+	sets := map[string]*set{}
+	var order []string
+	for _, f := range files {
+		m := splitGGUFRe.FindStringSubmatch(f.Path)
+		if m == nil {
+			out = append(out, StrayModel{Name: modelNameFromFile(f.Path), Loose: true, Bytes: f.Bytes, Files: []ModelFile{f}})
+			continue
+		}
+		k := m[1] + "/" + m[3]
+		s := sets[k]
+		if s == nil {
+			s = &set{sm: StrayModel{Name: modelNameFromFile(f.Path), Loose: true}, have: map[int]bool{}}
+			s.want, _ = strconv.Atoi(m[3])
+			sets[k], order = s, append(order, k)
+		}
+		if i, _ := strconv.Atoi(m[2]); i >= 1 && i <= s.want && !s.have[i] {
+			s.have[i] = true
+			s.sm.Bytes += f.Bytes
+			s.sm.Files = append(s.sm.Files, f)
+		}
+	}
+	for _, k := range order {
+		if s := sets[k]; s.want > 0 && len(s.have) == s.want {
+			sort.Slice(s.sm.Files, func(i, j int) bool { return s.sm.Files[i].Path < s.sm.Files[j].Path })
+			out = append(out, s.sm)
+		}
+	}
+	return out
+}
+
+// moveModelFiles moves files from one folder into another, all or none: after an error those that were moved are put back.
+func moveModelFiles(files []ModelFile, from, to string) error {
+	for i, f := range files {
+		err := os.Rename(filepath.Join(from, f.Path), filepath.Join(to, f.Path))
+		if err == nil {
+			continue
+		}
+		for _, g := range files[:i] {
+			if back := os.Rename(filepath.Join(to, g.Path), filepath.Join(from, g.Path)); back != nil {
+				log.Printf("%s could not be moved back to %s: %v", g.Path, from, explainErr(back))
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // downloadingFile is in a model's folder while Outpost fetches the model's files, and names them, one a
@@ -180,7 +238,17 @@ func (n *Node) adoptModel(name string) {
 			fail("%v", err)
 			return
 		}
-		if err := os.Rename(filepath.Join(n.modelsDir(), stray.Files[0].Path), filepath.Join(dir, stray.Files[0].Path)); err != nil {
+		// An empty mark: a move that is cut off must not look like a download that stopped, which a clean-up deletes.
+		mark := filepath.Join(dir, downloadingFile)
+		if err := os.WriteFile(mark, nil, 0o644); err != nil {
+			os.Remove(dir)
+			fail("%v", err)
+			return
+		}
+		if err := moveModelFiles(stray.Files, n.modelsDir(), dir); err != nil {
+			if len(ggufFilesIn(dir)) == 0 { // a part that could not be moved back keeps its mark
+				os.Remove(mark)
+			}
 			os.Remove(dir)
 			fail("%v", err)
 			return
@@ -207,6 +275,7 @@ func (n *Node) adoptModel(name string) {
 		fail("%v", err)
 		return
 	}
+	_ = os.Remove(filepath.Join(dir, downloadingFile))
 	n.markVerified(name, true)
 	n.touchModel(name)
 	log.Printf("model %s adopted (%s)", name, humanBytes(total))

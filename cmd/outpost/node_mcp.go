@@ -715,9 +715,13 @@ func (n *Node) mcpRuntime(registry string) (*mcpRT, error) {
 	bin := filepath.Dir(node)
 	prefix := filepath.Dir(bin)
 	inside := func(p string) string { return p }
+	managed := n.toolchainDir()
+	if real, err := filepath.EvalSymlinks(managed); err == nil {
+		managed = real // node is a path without links, and the data folder may be reached through one
+	}
 	switch {
 	case bin == "/usr/bin":
-	case filepath.Base(bin) == "bin" && (prefix == "/usr/local" || strings.HasPrefix(prefix, "/opt/") || strings.HasPrefix(prefix, n.toolchainDir()+"/")):
+	case filepath.Base(bin) == "bin" && (prefix == "/usr/local" || strings.HasPrefix(prefix, "/opt/") || strings.HasPrefix(prefix, managed+"/")):
 		rt.mount = prefix
 		inside = func(p string) string { return sandbox.SealedRuntime + strings.TrimPrefix(p, prefix) }
 		rt.program, rt.path = inside(node), sandbox.SealedRuntime+"/bin:/usr/bin:/bin"

@@ -7,14 +7,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestToolsInCommand(t *testing.T) {
@@ -50,7 +53,7 @@ func TestShellArgv(t *testing.T) {
 		t.Fatalf("powershell argv: %v", ps)
 	}
 	script := ps[len(ps)-1]
-	if strings.Contains(script, "&&") || !strings.HasPrefix(script, "go build; $__ok") || strings.Count(script, "exit $__c") != 2 {
+	if strings.Contains(script, "&&") || !strings.Contains(script, "go build; $__ok") || strings.Count(script, "exit $__c") != 2 {
 		t.Errorf("powershell script: %s", script)
 	}
 	if got := shellArgv(&Hello{Shell: shellSh}, "x"); !reflect.DeepEqual(got, []string{"sh", "-c", "x"}) {
@@ -227,6 +230,83 @@ func TestNodeInstallsGo(t *testing.T) {
 	for _, tl := range tools {
 		if tl.Name == "go" && !tl.Managed {
 			t.Errorf("managed Go not flagged: %+v", tl)
+		}
+	}
+}
+
+// G-3: the hourly look compared two fresh scans with each other, so the controller never heard of a change.
+func TestToolChangesAreNews(t *testing.T) {
+	unixOnly(t)
+	t.Setenv("PATH", t.TempDir())
+	n := &Node{dataDir: t.TempDir()}
+	n.tools.told(n.toolInventory(true)) // the hello
+	if n.toolsNews() {
+		t.Error("nothing changed")
+	}
+	bin := filepath.Join(n.goBinDir(), "go")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(bin), 0o755), os.WriteFile(bin, []byte("#!/bin/sh\necho go version go1.99.1 linux/amd64\n"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	n.tools.at = time.Now().Add(-time.Hour)
+	for range 2 { // until it is told
+		if !n.toolsNews() {
+			t.Error("a new tool is no news")
+		}
+	}
+	n.tools.told(n.toolInventory(false))
+	if n.toolsNews() {
+		t.Error("told, and still news")
+	}
+	os.Remove(bin)
+	if !n.toolsNews() {
+		t.Error("a tool that is gone is no news")
+	}
+}
+
+// H-1: on Windows, asking Chrome or Edge for its version starts a browser. No tool found in one of the Windows folders of
+// the chromium entry may be run for it, and every other tool still is.
+func TestBrowserOnWindowsIsNotRunForItsVersion(t *testing.T) {
+	for _, s := range toolSpecs {
+		for _, goos := range []string{"linux", "darwin", "windows"} {
+			if got, want := versionInFile(goos, s.name), goos == "windows" && s.name == "chromium"; got != want {
+				t.Errorf("%s on %s: read from the file %v, want %v", s.name, goos, got, want)
+			}
+		}
+	}
+}
+
+// H-4: in PowerShell 5.1, 2>&1 on a program that writes to stderr makes $? false although the program ended well.
+func TestPowerShellChain(t *testing.T) {
+	script := powerShellChain([]string{"go build", "go test 2>&1"})
+	if strings.Contains(script, "&&") || strings.Count(script, "$global:LASTEXITCODE = $null; $global:Error.Clear(); go ") != 2 || !strings.HasSuffix(script, "exit 0") {
+		t.Errorf("script: %s", script)
+	}
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("no PowerShell here: only the text was checked")
+	}
+	// PowerShell 7 does not make $? false for 2>&1, so that record is made by hand here.
+	record := `Write-Error -Message warning -ErrorId NativeCommandError 2>$null`
+	for _, c := range []struct {
+		steps []string
+		code  int
+		out   string
+	}{
+		{[]string{"sh -c 'exit 0'", "Write-Output two"}, 0, "two"},
+		{[]string{"sh -c 'exit 3'", "Write-Output two"}, 3, ""},
+		{[]string{"$null = sh -c 'echo w >&2' 2>&1", "Write-Output two"}, 0, "two"},
+		{[]string{"sh -c 'exit 0'; " + record, "Write-Output two"}, 0, "two"},
+		{[]string{"sh -c 'exit 0'; Get-Item /no/such/file", "Write-Output two"}, 1, ""},
+		{[]string{"Get-Item /no/such/file", "Write-Output two"}, 1, ""},
+		{[]string{"throw 'x'", "Write-Output two"}, 1, ""},
+		{[]string{"[int]::Parse('x')", "Write-Output two"}, 1, ""},
+		{[]string{"sh -c 'exit 0'", "Get-Item /no/such/file"}, 1, ""},
+		{[]string{"$x = 1; Write-Output one"}, 0, "one"},
+	} {
+		cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-Command", powerShellChain(c.steps))
+		out, _ := cmd.Output()
+		if cmd.ProcessState.ExitCode() != c.code || strings.TrimSpace(string(out)) != c.out {
+			t.Errorf("%q: exit %d, %q; want %d, %q", c.steps, cmd.ProcessState.ExitCode(), out, c.code, c.out)
 		}
 	}
 }

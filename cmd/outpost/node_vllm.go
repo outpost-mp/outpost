@@ -430,7 +430,10 @@ func (v *vllmMgr) remove() {
 		v.n.opStatus(op, engineVLLM, "failed", 0, 0, "vLLM is being installed; wait for that to finish")
 		return
 	}
-	defer v.installing.Store(false)
+	defer func() { // the hello after the mark is gone, or the controller shows "installing" until the next one
+		v.installing.Store(false)
+		v.n.resendHello()
+	}()
 	v.begin()
 	v.opMu.Lock() // held across the delete: no load starts vllm from a folder that is going away
 	v.stopLocked(true)
@@ -448,7 +451,6 @@ func (v *vllmMgr) remove() {
 	}
 	log.Printf("vLLM removed")
 	v.n.opStatus(op, engineVLLM, "done", 0, 0, "")
-	v.n.resendHello()
 }
 
 // ---- the server ----

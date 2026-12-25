@@ -62,6 +62,7 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		switch {
 		case st.Op == "model.load" && (st.State == "ready" || st.State == "done"):
 			c.recordNodeEvent(nodeID, "load", "Loaded "+st.Target, "")
+			c.loadWorkedLocked(nodeID, st.Target)
 		case st.State == "failed" && (st.Op == "model.load" || st.Op == "runtime" || st.Op == "model.fetch" || st.Op == "model.push"):
 			c.recordNodeEvent(nodeID, "load_failed", opEventText(st), st.Error)
 			if st.Op == "model.load" && c.nodes[nodeID] != nil {
@@ -373,6 +374,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		retry.cancel()
 	}
 	c.pipelines[id] = p
+	c.liftUndoLocked(id, req.Name)
 	c.poolFreshLocked(id)
 	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
 	oldPool := n.Pool

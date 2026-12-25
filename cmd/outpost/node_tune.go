@@ -144,8 +144,12 @@ func allTuneCandidates(hw tuneHW) []tuneCand {
 	return c
 }
 
-// benchArgs builds the llama-bench arguments for the defaults plus cand.
-func benchArgs(model, ngl string, prompt int, cand tuneCand, moeBase string) []string {
+// benchArgs builds the llama-bench arguments for the defaults plus cand. llama-bench has no --cpu-moe, so "all" is
+// written as the number of the model's layers.
+func benchArgs(model, ngl string, prompt int, cand tuneCand, moeBase string, layers int) []string {
+	if moeBase == "all" {
+		moeBase = strconv.Itoa(layers)
+	}
 	a := []string{"-m", model, "-ngl", ngl, "-p", strconv.Itoa(prompt), "-n", "32", "-r", "1", "-o", "json"}
 	return append(a, candArgs(cand, moeBase)...)
 }
@@ -519,10 +523,10 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 			vram += g.VRAMBytes
 		}
 	}
-	moeBase := ""
+	moeBase, layers := "", 0
 	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus)), F8: n.f8CacheOK(rt)}
 	if shape != nil && shape.ExpertBytes > 0 && vram > 0 && ngl != "0" {
-		moeBase = autoMoE(shape, weights, base, vram)
+		moeBase, layers = autoMoE(shape, weights, base, vram), shape.Layers
 		if moeBase != "" && moeBase != "all" {
 			tw.MoeLayers, _ = strconv.Atoi(moeBase)
 			tw.MoeTotal = shape.Layers
@@ -538,7 +542,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	run := func(c tuneCand, timeout time.Duration) TuneRow {
 		row := TuneRow{Label: c.Label, FlashAttn: c.FlashAttn, UBatch: c.UBatch, CacheType: c.CacheType, CPUMoe: c.CPUMoe, SplitMode: c.SplitMode}
-		out, err := runTool(ctx, bench, timeout, benchArgs(modelPath, ngl, prompt, c, moeBase))
+		out, err := runTool(ctx, bench, timeout, benchArgs(modelPath, ngl, prompt, c, moeBase, layers))
 		if err == nil {
 			row.PP, row.TG, err = parseBenchRows(out)
 		}

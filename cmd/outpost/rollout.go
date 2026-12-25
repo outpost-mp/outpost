@@ -66,6 +66,10 @@ var (
 	rolloutModelWait = 20 * time.Minute       // for its model to be loaded again; a big one gets longer (reloadWait)
 	rolloutPoll      = 250 * time.Millisecond // in-memory reads only, so a short poll costs nothing
 	rolloutCallWait  = 3 * time.Minute        // for each check call
+
+	rollbackIdleWait   = 2 * time.Minute  // for the jobs on a node that is to go back; a busy node refuses
+	rollbackAnswerWait = 15 * time.Second // for the node to say that it restarts, or why it does not
+	rollbackPause      = 5 * time.Second  // before the second and last try
 )
 
 func (r *rolloutState) running() bool {
@@ -380,7 +384,9 @@ func (c *Controller) followNodes(infos []canaryInfo) []followed {
 // judge counts the nodes that passed and returns what went wrong with the build, or "". A node that failed its check is
 // rolled back. For first nodes every failure counts. A later node that never got as far as the new version (its download
 // broke off, it was switched off or removed), or whose model is only still loading, is named and does not stop the
-// others: that says nothing about a build other nodes run.
+// others: that says nothing about a build other nodes run. A node that was removed during its check says nothing either: a
+// first one stops the rollout, because nothing vouches for the build, but no hold. One that went offline during its check
+// and stayed away may have been switched off, or killed by the build: that stops the rollout and holds the version.
 func (c *Controller) judge(run *rolloutRun, infos []canaryInfo, results []followed, first bool) string {
 	var problems []string
 	for i, r := range results {
@@ -388,6 +394,19 @@ func (c *Controller) judge(run *rolloutRun, infos []canaryInfo, results []follow
 		switch {
 		case r.failed == "":
 			run.count(in)
+		case r.failed == "check" && leftCheck(r.err) && in.passed:
+			run.count(in) // it passed by itself; only its pooled model was still to be checked
+		case r.failed == "check" && errors.Is(r.err, errNodeOff):
+			// Its trial ended when it connected, so nothing on the node takes it back. Without the hold every automatic
+			// check would send the same version to one more node.
+			problems = append(problems, fmt.Sprintf("%s (%s) went offline while v%s was being checked on it and has not come back.", in.name, in.platform, in.version))
+			c.mu.Lock()
+			c.holdAfterRollbackLocked(in.version)
+			c.mu.Unlock()
+		case r.failed == "check" && leftCheck(r.err) && first:
+			problems = append(problems, fmt.Sprintf("%s (%s) did not finish its check on v%s: %v.", in.name, in.platform, in.version, r.err))
+		case r.failed == "check" && leftCheck(r.err):
+			run.left = append(run.left, in.name+" ("+r.err.Error()+" during its check)")
 		case r.failed == "check" && errors.Is(r.err, errPoolAway):
 			run.count(in)
 		case !first && !in.strict && r.failed == "check" && errors.Is(r.err, errStillLoading):
@@ -582,10 +601,40 @@ func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time
 		}()
 	}
 	wg.Wait()
-	if modelErr != nil {
-		return modelErr
+	if modelErr == nil || noVerdict(modelErr) && execErr != nil && !noVerdict(execErr) {
+		return execErr // what does say something about the build comes first
 	}
-	return execErr
+	return modelErr
+}
+
+// noVerdict says whether this end of a check may be no fault of the build.
+func noVerdict(err error) bool {
+	return leftCheck(err) || errors.Is(err, errPoolAway) || errors.Is(err, errStillLoading)
+}
+
+var (
+	errNodeRemoved = errors.New("it was removed")
+	errNodeOff     = errors.New("it went offline")
+)
+
+func leftCheck(err error) bool { return errors.Is(err, errNodeRemoved) || errors.Is(err, errNodeOff) }
+
+// wentAway says whether the node being checked was removed, or is offline and stays so for poolMateWait. It returns nil
+// at once for a node that is online, and as soon as one that lost its connection is back.
+func (c *Controller) wentAway(id string) error {
+	for start := time.Now(); ; time.Sleep(rolloutPoll) {
+		c.mu.Lock()
+		removed, off := c.nodes[id] == nil, c.peekLiveLocked(id).conn == nil
+		c.mu.Unlock()
+		switch {
+		case removed:
+			return errNodeRemoved
+		case !off:
+			return nil
+		case time.Since(start) > poolMateWait:
+			return errNodeOff
+		}
+	}
 }
 
 // since is when the node came back on the new version: only a status report received after it counts.
@@ -596,6 +645,9 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	var failing time.Time // since when it has reported an error and no model
 	var away time.Time    // since when a node of its pool is offline
 	for {
+		if err := c.wentAway(id); err != nil {
+			return err
+		}
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
 		settled := c.poolSettledLocked(id)
@@ -647,6 +699,9 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 		return nil
 	}
 	if err != nil {
+		if gone := c.wentAway(id); gone != nil {
+			return gone
+		}
 		return fmt.Errorf("a model call failed: %w", err)
 	}
 	log.Printf("rollout: canary %s model reloaded in %s, test call %s", id, loaded.Round(time.Millisecond), (time.Since(start) - loaded).Round(time.Millisecond))
@@ -735,6 +790,9 @@ func (c *Controller) checkCanaryExec(id string) error {
 		return nil
 	}
 	if err != nil {
+		if gone := c.wentAway(id); gone != nil {
+			return gone
+		}
 		return fmt.Errorf("running a command failed: %w", err)
 	}
 	if out == nil || out.ExitCode != 0 {
@@ -744,25 +802,94 @@ func (c *Controller) checkCanaryExec(id string) error {
 }
 
 // rollBackCanary sends the node back to its previous version and holds the
-// failed version so auto-install does not try it again.
+// failed version so auto-install does not try it again. A node with running jobs refuses to go back, so it waits for
+// them, for a while, and tries a second time when the node refused. It says what came of it.
 func (c *Controller) rollBackCanary(id, version string) string {
+	const byHand = "It could not be rolled back automatically; use Roll back on the Updates page."
 	c.mu.Lock()
-	n := c.nodes[id]
-	nc := c.peekLiveLocked(id).conn
-	to := ""
-	if n != nil && n.Hello != nil {
-		to = n.Hello.RollbackTo
+	to, ran := "", ""
+	if n := c.nodes[id]; n != nil && n.Hello != nil {
+		to, ran = n.Hello.RollbackTo, n.Hello.AgentVersion // once: after a rollback by hand it names a still older version
 	}
 	c.holdAfterRollbackLocked(version)
-	if to != "" && nc != nil {
+	c.mu.Unlock()
+	if to == "" {
+		return byHand
+	}
+	refused := ""
+	for try := 0; try < 2; try++ {
+		if try > 0 {
+			time.Sleep(rollbackPause)
+		}
+		c.waitIdle(id)
+		c.mu.Lock()
+		n, nc := c.nodes[id], c.peekLiveLocked(id).conn
+		if n == nil || nc == nil {
+			c.mu.Unlock()
+			c.endNoWork(id)
+			return byHand
+		}
+		if n.Hello != nil && n.Hello.AgentVersion != ran { // somebody was faster
+			now := n.Hello.AgentVersion
+			c.mu.Unlock()
+			return "It is on v" + now + " now."
+		}
 		c.liveLocked(id).update = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.mu.Unlock()
+		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
+			c.endNoWork(id)
+			return "Rolling it back failed (" + err.Error() + "); use Roll back on the Updates page."
+		}
+		if refused = c.rollbackRefused(id, nc); refused == "" {
+			return "It is being rolled back to v" + to + "."
+		}
+	}
+	c.endNoWork(id)
+	return "It could not be rolled back to v" + to + " (" + refused + "); use Roll back on the Updates page."
+}
+
+// waitIdle waits until the node has no running job, at most rollbackIdleWait. New work goes to other nodes meanwhile, as
+// for a node that was asked to restart (restartingLocked), or a busy cluster would never leave it idle.
+func (c *Controller) waitIdle(id string) {
+	c.mu.Lock()
+	if c.peekLiveLocked(id).conn != nil {
+		c.liveLocked(id).restarts = time.Now()
 	}
 	c.mu.Unlock()
-	if to == "" || nc == nil {
-		return "It could not be rolled back automatically; use Roll back on the Updates page."
+	for start := time.Now(); time.Since(start) < rollbackIdleWait; time.Sleep(rolloutPoll) {
+		c.mu.Lock()
+		idle := c.peekLiveLocked(id).conn == nil || c.runningLocked(id) == 0
+		c.mu.Unlock()
+		if idle {
+			return
+		}
 	}
-	if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {
-		return "Rolling it back failed (" + err.Error() + "); use Roll back on the Updates page."
+}
+
+// endNoWork lets the node have work again: it does not restart.
+func (c *Controller) endNoWork(id string) {
+	c.mu.Lock()
+	c.peekLiveLocked(id).restarts = time.Time{}
+	c.mu.Unlock()
+}
+
+// rollbackRefused waits a moment for the node's answer to a rollback sent on nc. It returns the reason when the node
+// refused, and "" when it restarts, has left already, or says nothing.
+func (c *Controller) rollbackRefused(id string, nc *nodeConn) string {
+	for start := time.Now(); time.Since(start) < rollbackAnswerWait; time.Sleep(rolloutPoll) {
+		c.mu.Lock()
+		u, same := c.peekLiveLocked(id).update, c.peekLiveLocked(id).conn == nc
+		state, why := "", ""
+		if u != nil {
+			state, why = u.State, u.Error
+		}
+		c.mu.Unlock()
+		switch {
+		case !same || state == "restarting":
+			return ""
+		case state == "failed":
+			return firstNonEmpty(why, "the node gave no reason")
+		}
 	}
-	return "It is being rolled back to v" + to + "."
+	return ""
 }

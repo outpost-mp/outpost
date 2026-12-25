@@ -868,7 +868,7 @@
           <label for="set-model">Default Claude model</label><select id="set-model"></select>
           <p class="hint u6" id="set-model-note" role="status"></p>
           <div class="row2">
-            <div><label for="set-cap">Default spending cap per task (USD)</label><input id="set-cap" type="number" min="0.10" step="0.10"></div>
+            <div><label for="set-cap">Default spending cap per task (USD)</label><input id="set-cap" type="number" min="0.10" max="1000" step="0.10"></div>
             <div><label for="set-mcap">Monthly cap for everything (USD)</label><input id="set-mcap" type="number" min="0" step="1" inputmode="decimal" placeholder="No cap"></div>
           </div>
           <p class="hint u6">The monthly cap covers Claude and OpenRouter together, for every task and chat in a calendar month. Empty means no cap. It is the same cap as on the <a href="#/spending">Usage page</a>.</p>
@@ -1564,7 +1564,7 @@
   <div class="modal">
     <h3>Schedule <span id="sched-name"></span></h3>
     <p class="hint">A scheduled run starts on its own: the planner asks no questions and the plan is approved without you. It must plan on a node (never Claude or OpenRouter), so a schedule never spends money. A run is skipped while the previous one is still going; a run missed by less than an hour while the controller was off starts when it is back. You get the usual Finished or Failed notification.</p>
-    <div class="btns u3">
+    <div class="btns">
       <label class="chip-input">runs <select id="sched-every"><option value="">never</option><option value="hours">every few hours</option><option value="daily">every day</option><option value="days">on chosen days</option><option value="weekly">every week</option><option value="monthly">every month</option></select></label>
       <label class="chip-input" id="sched-hours-wrap">every <select id="sched-hours"><option value="1">1 hour</option><option value="2">2 hours</option><option value="3">3 hours</option><option value="4">4 hours</option><option value="6">6 hours</option><option value="8">8 hours</option><option value="12">12 hours</option></select></label>
       <label class="chip-input" id="sched-day-wrap">on <select id="sched-day"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>

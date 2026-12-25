@@ -297,7 +297,7 @@ reloading the tab) asks first: **Stay**, **Discard changes**, or **Save and leav
 editors only; Settings cards each keep their own Save button). Password, key and token fields are ignored.
 Text you type in the chat box, a task's reply box and the "Something else…" answer boxes is kept as a
 draft in this browser only (never sent to the controller or the nodes), comes back when you return, and is
-cleared when you send it, delete the task, or press **Discard draft**. Drafts older than 30 days are dropped.
+cleared when you send it, delete the task, press **Discard draft**, or sign out. Drafts older than 30 days are dropped.
 
 ### Agent mode
 

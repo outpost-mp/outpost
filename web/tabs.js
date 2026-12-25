@@ -46,12 +46,35 @@ const TAB_USER = 'outpost.user';
 function tabUser(id) { // app.js loadMe tells who is signed in here
   if (!id) return;
   BoxKeep.owner(id);
-  if (EMBED) return;
-  try { if (localStorage.getItem(TAB_USER) !== id) localStorage.setItem(TAB_USER, id); } catch (e) { /* storage blocked */ }
+  if (!EMBED) tabOwner(id);
+}
+// tabOwner notes who uses this browser now. The drafts it keeps are the last person's: they go when it is somebody else.
+function tabOwner(id) {
+  try {
+    const was = localStorage.getItem(TAB_USER);
+    if (was === id) return;
+    if (was) Drafts.forget();
+    localStorage.setItem(TAB_USER, id);
+  } catch (e) { /* storage blocked */ }
+}
+// tabEmpty: the person whose page this is has left. Nothing is saved or asked any more on the way out, and what this tab kept is gone.
+function tabEmpty() {
+  Guard.off(); BoxKeep.drop(); Drafts.off();
+  $('app').classList.add('hidden'); document.body.classList.add('signed-out');
+  document.querySelectorAll('iframe').forEach((f) => f.remove()); // a thread in the pane saves its box when it goes: before the next line
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith('outpost.')).forEach((k) => sessionStorage.removeItem(k)); } catch (e) { /* storage blocked */ }
+}
+// tabLeave ends this person's time here: signed out (no id), or somebody else has signed in on this page. The page holds their
+// chats, lists and boxes in many places, so it starts anew, on the first page: the address names something of theirs.
+function tabLeave(id) {
+  if (EMBED && id) { tabOwner(id); return; } // the page around it hears of it and loads again
+  tabEmpty();
+  if (id) tabOwner(id); else Drafts.forget();
+  history.replaceState(null, '', '#/'); location.reload();
 }
 addEventListener('storage', (e) => {
   if (e.key !== TAB_USER || !e.newValue || !me.id || e.newValue === me.id) return;
-  BoxKeep.drop(); location.reload();
+  tabEmpty(); location.reload();
 });
 
 // ---------- what is typed in the chat box ----------

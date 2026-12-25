@@ -278,3 +278,28 @@ func TestHoldWaitsForTasksWhenAsked(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Updating the controller alone in the middle of an update of the nodes would end that one without a word.
+func TestControllerIsNotUpdatedWhileNodesAre(t *testing.T) {
+	c := holdRig(t)
+	restarts := 0
+	c.restartHook = func(*Release) error { restarts++; return nil }
+	c.rollout = &rolloutState{State: "checking", Started: time.Now(), Rest: 2}
+	w := httptest.NewRecorder()
+	c.handleUpdateController(w, httptest.NewRequest("POST", "/", nil))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "nodes are being updated") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	// The same when the update of the nodes began while the controller waited for transfers.
+	if err := c.updateControllerHeld(c.releases[thisPlatform()], "update"); err == nil || restarts != 0 {
+		t.Errorf("%v, %d restarts", err, restarts)
+	}
+	if h := holdState(c); h.State != "failed" || h.Ended == nil || !strings.Contains(h.Text, "nodes are being updated") {
+		t.Errorf("the page says %+v", h)
+	}
+	now := time.Now()
+	c.rollout.Ended = &now
+	if err := c.updateControllerHeld(c.releases[thisPlatform()], "update"); err != nil || restarts != 1 {
+		t.Errorf("afterwards: %v, %d restarts", err, restarts)
+	}
+}

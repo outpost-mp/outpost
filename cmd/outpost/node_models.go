@@ -75,11 +75,7 @@ func (n *Node) pushModel(mp ModelPush) {
 	dir := filepath.Join(n.modelsDir(), mp.Name)
 	var have int64
 	for _, f := range mp.Files {
-		if st, err := os.Stat(filepath.Join(dir, f.Path)); err == nil {
-			have += st.Size()
-		} else if st, err := os.Stat(filepath.Join(dir, f.Path+".part")); err == nil {
-			have += st.Size()
-		}
+		have += storedBytes(filepath.Join(dir, f.Path))
 	}
 	release, err := n.reserveRoom(total-have, total, mp.Name, mp.Reclaim)
 	if err != nil {
@@ -179,5 +175,6 @@ func (n *Node) resendHello() {
 	h := n.hello()
 	if n.send("node.hello_update", h) == nil {
 		n.stats.follow(h.gpuDirs)
+		n.tools.told(h.Tools)
 	}
 }

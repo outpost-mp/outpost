@@ -103,16 +103,16 @@ func TestWakeOnLAN(t *testing.T) {
 	if err := c.wakeNode("nomac"); err == nil || !strings.Contains(err.Error(), "network card") {
 		t.Fatalf("no MAC: %v", err)
 	}
-	c.wakeForWork("gpu") // setting off: nothing
+	c.wakeForWork("gpu", time.Time{}) // setting off: nothing
 	if len(sent) != 0 {
 		t.Fatal("woke with the setting off")
 	}
 	c.settings.WakeForWork = true
-	c.wakeForWork("gpu")
+	c.wakeForWork("gpu", time.Time{})
 	if len(sent) != 2 { // only "off" (labelled), to both targets
 		t.Fatalf("sent %v", sent)
 	}
-	c.wakeForWork("gpu") // within wakeEvery: not again
+	c.wakeForWork("gpu", time.Time{}) // within wakeEvery: not again
 	if len(sent) != 2 {
 		t.Fatalf("woke twice: %v", sent)
 	}

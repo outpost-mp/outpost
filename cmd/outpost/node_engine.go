@@ -325,8 +325,12 @@ func (e *extEngine) loop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		before := e.info()
 		changed := e.probe(pctx)
 		cancel()
+		if !sameAttach(before, e.info()) { // attached or detached with the command on this machine: only a hello says so
+			e.n.resendHello()
+		}
 		if e.n.releaseLlamaForEngine() {
 			changed = true
 		}
@@ -531,6 +535,13 @@ func (e *extEngine) info() *AttachInfo {
 		return nil
 	}
 	return &AttachInfo{URL: e.cfg.URL, Label: e.cfg.Label, Model: e.cfg.Model, HasKey: e.cfg.KeyFile != "", Remote: e.cfg.AllowRemote}
+}
+
+func sameAttach(a, b *AttachInfo) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // attachFromController attaches (or, with an empty address, detaches) a model server at the

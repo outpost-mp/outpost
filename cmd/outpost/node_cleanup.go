@@ -67,10 +67,10 @@ func (n *Node) protectedModels() map[string]bool {
 // dirBytes sums the regular files under dir without following symlinks.
 func dirBytes(dir string) int64 {
 	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if info, err := d.Info(); err == nil {
-				total += info.Size()
+				total += arrivedBytes(p, info.Size())
 			}
 		}
 		return nil

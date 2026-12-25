@@ -50,12 +50,22 @@ func (c *Controller) prepareRestart(why string) {
 	c.logUnsaved()
 }
 
+// restartFailed undoes prepareRestart when this process was not replaced after all and goes on.
+func (c *Controller) restartFailed() {
+	controllerClosing.Store(false)
+	c.clearResumeMarks()
+	if c.localNodeOn() {
+		c.startLocalNode()
+	}
+}
+
 // handleSignals shuts srv down on SIGINT or SIGTERM. done is closed once
 // everything is saved, so the caller can return.
 func (c *Controller) handleSignals(srv *http.Server, done chan<- struct{}) {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 	sig := <-ch
+	trialStopped(c.agentDir()) // first: what follows can take long, and a stop is no failed start (update_trial.go)
 	c.prepareRestart("received " + sig.String())
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()

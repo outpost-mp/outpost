@@ -93,8 +93,9 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 		return nil
 	}
 	key := gpuCheckKey(rt, gpus)
-	if c := n.savedGPUCheck(key); c != nil {
-		return c
+	last := n.savedGPUCheck(key)
+	if last != nil && (waiting || !gpuCheckAgain(last, benchPath(rt), n.gpuCheckModel(gpuCheckLimit(gpus, hw.RAMBytes)), time.Now())) {
+		return last
 	}
 	// A build that was timed before (the node switches between Vulkan and CUDA while it
 	// compares them) reuses its timing instead of running again.
@@ -134,22 +135,47 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 	return c
 }
 
-func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *GPUCheck {
-	bench := filepath.Join(filepath.Dir(rt.ServerPath), "llama-bench")
-	if runtime.GOOS == "windows" {
-		bench += ".exe"
+const (
+	// gpuCheckNoModel is why a check was skipped on a node without a model for it (also in the results that older versions saved).
+	gpuCheckNoModel  = "no model on this node is small enough for the speed check; it is checked after a smaller model is stored here"
+	gpuCheckRetryDay = 24 * time.Hour // a run that failed is tried again after this, with the same model
+)
+
+// gpuCheckAgain says whether a check that was skipped is worth another try: its reason has passed (there is a model for it
+// now, or a llama-bench), or the run failed and there is another model or a day has gone by. A failing try can take
+// minutes, so never at every load.
+func gpuCheckAgain(c *GPUCheck, bench, model string, now time.Time) bool {
+	if c.Skipped == "" || model == "" {
+		return false
 	}
+	if _, err := os.Stat(bench); err != nil {
+		return false
+	}
+	return c.Model != modelOfFile(model) || now.Sub(c.At) >= gpuCheckRetryDay || now.Before(c.At)
+}
+
+// modelOfFile is the stored model that a file in the models folder belongs to.
+func modelOfFile(p string) string { return filepath.Base(filepath.Dir(p)) }
+
+// benchPath is the llama-bench of a llama.cpp build.
+func benchPath(rt *runtimeRecord) string {
+	return filepath.Join(filepath.Dir(rt.ServerPath), "llama-bench"+exeSuffix(runtime.GOOS))
+}
+
+func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *GPUCheck {
+	bench := benchPath(rt)
 	if _, err := os.Stat(bench); err != nil {
 		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench, so speed cannot be measured: loading a model again installs the newest build, unless one is held under Settings → Updates"}
 	}
 	model := n.gpuCheckModel(gpuCheckLimit(gpus, ramBytes))
 	if model == "" {
-		return &GPUCheck{Skipped: "no model on this node is small enough for the speed check; it is checked after a smaller model is stored here"}
+		return &GPUCheck{Skipped: gpuCheckNoModel}
 	}
-	c := &GPUCheck{Model: filepath.Base(filepath.Dir(model))}
+	c := &GPUCheck{Model: modelOfFile(model)}
 	cpu, err := runLlamaBench(bench, model, "0")
 	if err != nil {
-		return &GPUCheck{Skipped: "the CPU run failed: " + err.Error()}
+		c.Skipped = "the CPU run failed: " + err.Error()
+		return c
 	}
 	c.CPUTPS = cpu
 	gpu, err := runLlamaBench(bench, model, "99")
@@ -189,8 +215,9 @@ func integratedOnly(gpus []GPUInfo) bool {
 
 func gpuSlower(gpu, cpu float64) bool { return cpu > 0 && gpu < cpu*gpuSlowerShare }
 
-// gpuCheckModel picks the smallest stored model file of at least 100 MB that fits under
-// limit bytes, or "".
+// gpuCheckModel picks the smallest stored model of at least 100 MB that llama-bench can time and that fits under
+// limit bytes, or "". It reads GGUF files of models that write text: not picture, embedding, reranking and speech models,
+// nor the folder models of vLLM.
 func (n *Node) gpuCheckModel(limit int64) string {
 	type cand struct {
 		path string
@@ -198,6 +225,9 @@ func (n *Node) gpuCheckModel(limit int64) string {
 	}
 	var all []cand
 	for _, m := range n.listModels() {
+		if strings.HasPrefix(m.Name, "img-") || isEmbeddingName(m.Name) || isRerankName(m.Name) || isSpeechName(m.Name) {
+			continue
+		}
 		man, err := n.modelManifest(m.Name)
 		if err != nil {
 			continue
@@ -205,7 +235,7 @@ func (n *Node) gpuCheckModel(limit int64) string {
 		var files []string
 		var total int64
 		for _, f := range man.Files {
-			if strings.Contains(strings.ToLower(f.Path), "mmproj") {
+			if l := strings.ToLower(f.Path); !strings.HasSuffix(l, ".gguf") || strings.Contains(l, "mmproj") {
 				continue
 			}
 			files = append(files, f.Path)

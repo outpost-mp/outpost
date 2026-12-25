@@ -448,9 +448,7 @@ func (n *Node) unloadFromTray() error {
 func (n *Node) quit() {
 	log.Printf("quit requested from the tray icon")
 	n.cancelAll()
-	if n.runningCount() > 0 {
-		time.Sleep(2 * time.Second)
-	}
+	n.waitJobsEnd()
 	n.stopServers(false)
 	n.connMu.Lock()
 	if n.conn != nil {
