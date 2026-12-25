@@ -58,6 +58,7 @@ func (a *asyncFiles) queue(path string, b []byte, mode os.FileMode, how store.Ke
 	a.last[path] = p.done[0]
 	if old := a.pend[path]; old != nil { // never written itself: this newer content holds what it had
 		p.done = append(p.done, old.done...)
+		p.how.Twice = p.how.Twice || old.how.Twice // what that one removed must still leave the second copy
 	}
 	a.pend[path] = p
 	if !a.busy[path] {
