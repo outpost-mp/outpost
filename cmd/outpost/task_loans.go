@@ -144,6 +144,49 @@ func (ln *TaskLoan) all() []LoanWas {
 	return append([]LoanWas{{ln.Task, ln.Model}}, ln.Was...)
 }
 
+// joinLoans puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
+// and that run a model an earlier task loaded. Such a task loads nothing and so got no note of its own: once the
+// earlier task had ended and the node was left alone for a while (the task waits for an answer, or for Resume), the
+// node went back to its previous model, or to none, under a task that had planned with the one it found. The task
+// is added to those the loan names, so the node goes back only when it has ended too. The loan stays that of the
+// task that loaded the model, and so does the choice whether the model stays at the end.
+func (c *Controller) joinLoans(task string, kept []ModelSwap) {
+	c.mu.Lock()
+	changed := false
+	for _, k := range kept {
+		n, hb := c.nodes[k.Node], c.peekLiveLocked(k.Node).hb
+		if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil {
+			continue
+		}
+		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
+		// Not while its previous model is on its way back (the mark, or any load): prepareTaskModels waits for a
+		// put-back before it plans, so this is one that began in the moment between its plan and this.
+		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
+			continue
+		}
+		ln := *old
+		ln.Was = append([]LoanWas{{Task: task, Model: cur}}, old.Was...)
+		// A new time: a check that listed the loan before this (loanPass) found it due, and must not act on that.
+		ln.At, ln.Due = time.Now(), time.Time{}
+		if old.Back {
+			// Between two tries to put the previous model back: the load settings are that model's, and the node
+			// still runs the task's. They become the running model's again, as in endLoan.
+			prefs := ModelLoad{Name: cur}
+			if m := c.models[cur]; m != nil {
+				prefs.Ctx = m.Ctx
+			}
+			n.LoadPrefs = &prefs
+			ln.Back, ln.Tries, ln.Tried = false, 0, time.Time{}
+		}
+		n.LoadPrefs.Loan = &ln
+		changed = true
+	}
+	if changed {
+		c.saveNodesLocked()
+	}
+	c.mu.Unlock()
+}
+
 // loanSent notes, on disk, that a task's load is about to be sent to the node (loadPipeline calls it right before
 // each send). From then on a node that still reports its previous model proves nothing. A put-back's own load
 // does not count: it is the previous model that it sends.
@@ -196,11 +239,12 @@ func (c *Controller) endLoan(id string) {
 }
 
 // loansBusy reports whether a model is being put back right now on a node that is, or just was, on loan to the
-// task, and whether a put-back for it was started and has not worked (yet).
-func (c *Controller) loansBusy(task string) (busy, back bool) {
+// task (with any: on any node), and whether a put-back for the task was started and has not worked (yet).
+func (c *Controller) loansBusy(task string, any bool) (busy, back bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, lv := range c.lives {
+		busy = busy || any && lv.loanBack != nil
 		for _, t := range lv.loanBack {
 			busy = busy || t == task
 		}
@@ -234,8 +278,12 @@ func (c *Controller) loanSwapsOf(task string, swaps []ModelSwap) []ModelSwap {
 		if n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || in[id] {
 			continue
 		}
-		if ln := n.LoadPrefs.Loan; ln.Task == task && !ln.Back {
-			out = append(out, ModelSwap{Node: id, NodeName: c.nodeLabelLocked(id), Model: ln.Model, Prev: ln.prevName(), State: "loaded"})
+		ln := n.LoadPrefs.Loan
+		for _, w := range ln.all() { // its own loan, or one it joined (joinLoans)
+			if w.Task == task && !ln.Back {
+				out = append(out, ModelSwap{Node: id, NodeName: c.nodeLabelLocked(id), Model: w.Model, Prev: ln.prevName(), State: "loaded"})
+				break
+			}
 		}
 	}
 	sortSwaps(out)
