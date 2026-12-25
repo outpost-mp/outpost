@@ -22,7 +22,7 @@ function haRow(x) {
   const plain = x.plain ? '<p class="sub wrap cn-bad">This address is http://, so the token crosses the network unencrypted. Use https:// unless the API runs on this machine.</p>' : '';
   const pending = x.pending ? `<p class="sub wrap">${x.pinned ? '<b class="cn-bad">The server now shows a different certificate than the one you trusted.</b> That happens when it was renewed or reinstalled, and also when something else answers at its address. Nothing is sent to it until you trust the new one.' : 'The server answered with a certificate that no trusted authority signed (normal for Proxmox and many home servers).'} Compare its SHA-256 fingerprint with the one the server shows (on Proxmox: <b>node → System → Certificates</b>; anywhere: <code>openssl x509 -noout -fingerprint -sha256 -in cert.pem</code>), then trust it.${x.pinned ? '' : ' Nothing is sent to this API, not even the token, until you do.'}</p>
       <p class="sub wrap ss-fp">${esc(x.pending)}</p>` : '';
-  return `<details class="cn-row"${x.pending ? ' open' : ''} data-ha-row="${id}"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.base_url)}</span> ${state}</summary>
+  return `<details class="cn-row"${x.pending ? ' open' : ''} data-keep="ha-${id}" data-ha-row="${id}"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.base_url)}</span> ${state}</summary>
       ${cert}${pending}${plain}
       <div class="btns u3"><input data-ha-tok="${id}" type="password" placeholder="New token" autocomplete="off" aria-label="New token for ${esc(x.name)}"><button type="button" data-ha-act="token" data-id="${id}">Save token</button></div>
       <label class="check"><input type="checkbox" data-ha-set="chat" data-id="${id}"${x.chat ? ' checked' : ''}> Chats may use this API</label>
@@ -33,9 +33,10 @@ function haRow(x) {
 function haRender() {
   const host = $('ha-list');
   if (!host) return;
-  const open = new Set([...host.querySelectorAll('details[open]')].map((d) => d.dataset.haRow));
-  host.innerHTML = haList.length ? haList.map(haRow).join('') : '<p class="sub">No APIs yet.</p>';
-  host.querySelectorAll('details').forEach((d) => { if (open.has(d.dataset.haRow)) d.open = true; });
+  // As in cnRender: what was typed and not saved yet stays, and the rows stay open by data-keep.
+  const boxes = () => [...host.querySelectorAll('[data-ha-tok]')], typed = boxes().filter((i) => i.value).map((i) => [i.dataset.haTok, i.value]);
+  swapHTML(host, haList.length ? haList.map(haRow).join('') : '<p class="sub">No APIs yet.</p>');
+  for (const [id, v] of typed) { const i = boxes().find((b) => b.dataset.haTok === id); if (i) i.value = v; }
 }
 async function haLoad() {
   if (!$('ha-list') || !me.name || me.role !== 'admin') return;
@@ -75,8 +76,10 @@ if ($('ha-add')) {
       else if (act === 'trust') { haKeep(await post(path + '/trust', { fingerprint: b.dataset.fp })); toast('Certificate trusted'); }
       else if (act === 'test') { b.disabled = true; const v = await post(path + '/test', {}); haKeep(v); toast(v.error ? v.error : 'The API accepted the token: it works', 6000); }
       else if (act === 'token') {
-        const inp = document.querySelector(`[data-ha-tok="${CSS.escape(id)}"]`);
-        haKeep(await post(path, { token: inp.value })); toast('Token saved');
+        const box = () => document.querySelector(`[data-ha-tok="${CSS.escape(id)}"]`), sent = box().value; // the list may be drawn again meanwhile
+        const v = await post(path, { token: sent });
+        if (box() && box().value === sent) box().value = '';
+        haKeep(v); toast('Token saved');
       } else if (act === 'remove') {
         if (!(await askConfirm(`Remove the API "${b.dataset.name}"? Its saved token is deleted too.`, { ok: 'Remove', danger: true }))) return;
         await api(path, { method: 'DELETE' });

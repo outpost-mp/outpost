@@ -897,7 +897,7 @@ async function chatSend() {
 async function chatSendNow(accepted) {
   const typed = $('chat-text').value, from = chatWant || '', proj = chatProject; let text = typed.trim(); const images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
-  if (chatImg.busy()) { toast('Wait for the transcript to finish, or remove it.', 4000); return; }
+  if (chatImg.busy()) { toast('An attachment is still being read. Wait for it, or remove it.', 4000); return; }
   if (!images.length && !docs.length) text = chatTypedLoad(text) || text; // "load X on node02" runs as /load
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)

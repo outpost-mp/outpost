@@ -71,13 +71,14 @@ async function cnLoadAdmin() {
 function cnKeep(id, view) { const i = cnAdmin.findIndex((x) => x.id === id); if (i >= 0) cnAdmin[i] = view; else cnAdmin.push(view); cnMine = null; cnRender(); }
 if ($('cn-add')) {
   $('cn-add').onclick = async () => {
+    const add = $('cn-add'); add.disabled = true; // a slow server: a second press would add it twice
     const body = { name: $('cn-name').value, url: $('cn-url').value, header_name: $('cn-hname').value || ($('cn-hval').value ? 'Authorization' : ''), header_value: $('cn-hval').value };
     try {
       const v = await post('/api/connectors', body);
       cnKeep(v.id, v);
       ['cn-name', 'cn-url', 'cn-hname', 'cn-hval'].forEach((i) => { $(i).value = ''; });
       toast(v.error ? 'Added, but the server did not answer: ' + v.error : `Added with ${v.tools.length} tools. Each one asks first.${v.warning ? ' ' + v.warning : ''}`, v.warning ? 8000 : 5000);
-    } catch (e) { toast(e.message, 5000); }
+    } catch (e) { toast(e.message, 5000); } finally { add.disabled = false; }
   };
   $('cn-oauth-on').addEventListener('change', async (e) => {
     const on = e.target.checked;
@@ -133,35 +134,47 @@ if ($('cn-add')) {
 }
 
 // ---- Chat: the ＋ menu entry, the chip and the picker ----
-const cnChatIds = () => (typeof chatCur !== 'undefined' && chatCur ? chatCur.connectors : cnPending) || [];
-async function cnLoadMine() {
-  try { cnMine = await api('/api/me/connectors'); } catch (e) { cnMine = []; }
-  if (typeof skillRender === 'function') skillRender();
+const cnChatIds = () => (typeof chatCur !== 'undefined' && chatCur ? chatSetIds('connectors') : cnPending) || [];
+let cnMineGoing = null, cnMineAt = 0, cnMineBad = 0; // the load under way, when the list came, when a load failed
+// One load at a time. After a failure the list stays as it was (null: not known), so it is asked for again.
+function cnLoadMine() {
+  if (!cnMineGoing) {
+    cnMineGoing = (async () => {
+      try { cnMine = await api('/api/me/connectors'); cnMineAt = Date.now(); } catch (e) { cnMineBad = Date.now(); }
+      cnMineGoing = null;
+      if (typeof skillRender === 'function') skillRender();
+    })();
+  }
+  return cnMineGoing;
 }
 // An entry for the ＋ menu; nothing when this person has no connector to use.
 function cnMenuItem() {
-  if (cnMine === null) { cnLoadMine(); return ''; }
-  if (!cnMine.length) return '';
+  if (cnMine === null || Date.now() - cnMineAt > 30000) { // an admin may have added or repaired one since
+    const at = cnMineAt;
+    cnLoadMine().then(() => { if (cnMineAt !== at && !$('chat-plus-menu').classList.contains('hidden')) skillMenuRender(); });
+  }
+  if (!cnMine || !cnMine.length) return '';
   const n = cnChatIds().length;
   return `<button type="button" role="menuitem" data-sk-menu="connectors"><span aria-hidden="true">⌁</span> Connectors${n ? ` <span class="muted">· ${n} on</span>` : ''}</button>`;
 }
 function cnChips() {
+  if (!cnMine && cnChatIds().length && Date.now() - cnMineBad > 5000) cnLoadMine(); // it draws the chips again
   if (!cnMine) return '';
   const names = Object.fromEntries(cnMine.map((x) => [x.id, x.name]));
   return cnChatIds().filter((id) => names[id]).map((id) => `<button type="button" class="chat-pill on" data-sk-chip="connector" data-id="${esc(id)}" title="Stop using this connector in this chat" aria-label="Using ${esc(names[id])}. Remove">⌁ ${esc(names[id])} ✕</button>`).join('');
 }
-async function cnSet(ids) {
-  if (typeof chatCur !== 'undefined' && chatCur) {
-    try { const r = await post(`/api/chats/${chatCur.id}/connectors`, { ids }); chatCur.connectors = r.connectors || []; } catch (e) { toast(e.message); const pop = $('cn-pop'); if (pop) pop._h = null; cnPickRender(); return; } // drawn again (same HTML), so the box goes back to what the chat has
-  } else cnPending = ids.slice();
-  if (typeof chatButtons === 'function') chatButtons();
-  cnPickRender();
-  if (typeof skillRender === 'function') skillRender();
+function cnSet(ids) {
+  const draw = () => { if (typeof chatButtons === 'function') chatButtons(); cnPickRender(); if (typeof skillRender === 'function') skillRender(); };
+  if (typeof chatCur !== 'undefined' && chatCur) return chatSetSave('connectors', 'connectors', ids, draw); // stash.js
+  cnPending = ids.slice();
+  draw();
 }
 async function cnPickOpen() {
   let pop = $('cn-pop');
   if (pop) { pop.remove(); return; }
-  if (cnMine === null) await cnLoadMine();
+  if (cnMine === null) await cnLoadMine(); else cnLoadMine().then(cnPickRender); // the list on screen may be old
+  if (cnMine === null) { toast('The connectors could not be loaded. Try again in a moment.', 4000); return; }
+  if ($('cn-pop')) return; // pressed twice
   pop = document.createElement('div');
   pop.id = 'cn-pop'; pop.className = 'sh-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Connectors for this chat');
   document.querySelector('.plus-wrap').appendChild(pop);

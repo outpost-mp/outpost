@@ -17,7 +17,7 @@ function ssRow(x) {
   const noKey = !x.trusted && !x.pending ? `<p class="sub wrap cn-bad">${esc(x.error || 'The host key has not been read yet.')}</p>` : '';
   const pub = x.public_key ? `<p class="sub wrap">Outpost's public key for this server. It must be a line in <code>~/.ssh/authorized_keys</code> of <b>${esc(x.user)}</b> on the server:</p>
       <div class="btns u3"><input readonly value="${esc(x.public_key)}" aria-label="Public key for ${esc(x.name)}" spellcheck="false"><button type="button" data-ss-act="copy" data-id="${id}">Copy</button></div>` : `<div class="btns u3"><input data-ss-pw="${id}" type="password" placeholder="New password" autocomplete="off" aria-label="New password for ${esc(x.name)}"><button type="button" data-ss-act="password" data-id="${id}">Save password</button></div>`;
-  return `<details class="cn-row"${!x.trusted || x.pending ? ' open' : ''} data-ss-row="${id}"><summary><b>${esc(x.name)}</b> <span class="muted">${where}</span> ${state}</summary>
+  return `<details class="cn-row"${!x.trusted || x.pending ? ' open' : ''} data-keep="ss-${id}" data-ss-row="${id}"><summary><b>${esc(x.name)}</b> <span class="muted">${where}</span> ${state}</summary>
       ${pinned}${pending}${noKey}${pub}
       <label class="check"><input type="checkbox" data-ss-chat="${id}"${x.chat ? ' checked' : ''}> Chats may use this server</label>
       <div class="btns u3 ss-acts">${x.pending ? `<button type="button" class="primary" data-ss-act="trust" data-id="${id}" data-fp="${esc(x.pending)}">Trust this key</button>` : ''}${x.trusted && !x.pending ? `<button type="button" data-ss-act="test" data-id="${id}">Test connection</button>` : ''}<button type="button" data-ss-act="scan" data-id="${id}">Check host key again</button><button type="button" class="danger" data-ss-act="remove" data-id="${id}" data-name="${esc(x.name)}">Remove</button></div>
@@ -26,9 +26,10 @@ function ssRow(x) {
 function ssRender() {
   const host = $('ss-list');
   if (!host) return;
-  const open = new Set([...host.querySelectorAll('details[open]')].map((d) => d.dataset.ssRow));
-  host.innerHTML = ssList.length ? ssList.map(ssRow).join('') : '<p class="sub">No servers yet.</p>';
-  host.querySelectorAll('details').forEach((d) => { if (open.has(d.dataset.ssRow)) d.open = true; });
+  // As in cnRender: what was typed and not saved yet stays, and the rows stay open by data-keep.
+  const boxes = () => [...host.querySelectorAll('[data-ss-pw]')], typed = boxes().filter((i) => i.value).map((i) => [i.dataset.ssPw, i.value]);
+  swapHTML(host, ssList.length ? ssList.map(ssRow).join('') : '<p class="sub">No servers yet.</p>');
+  for (const [id, v] of typed) { const i = boxes().find((b) => b.dataset.ssPw === id); if (i) i.value = v; }
 }
 async function ssLoad() {
   if (!$('ss-list') || !me.name || me.role !== 'admin') return;
@@ -63,8 +64,10 @@ if ($('ss-add')) {
       else if (act === 'trust') { ssKeep(await post(path + '/trust', { fingerprint: b.dataset.fp })); toast('Host key trusted'); }
       else if (act === 'test') { b.disabled = true; const v = await post(path + '/test', {}); ssKeep(v); toast(v.error ? v.error : 'Signed in and out again: it works', 6000); }
       else if (act === 'password') {
-        const inp = document.querySelector(`[data-ss-pw="${CSS.escape(id)}"]`);
-        ssKeep(await post(path, { password: inp.value })); toast('Password saved');
+        const box = () => document.querySelector(`[data-ss-pw="${CSS.escape(id)}"]`), sent = box().value; // the list may be drawn again meanwhile
+        const v = await post(path, { password: sent });
+        if (box() && box().value === sent) box().value = '';
+        ssKeep(v); toast('Password saved');
       } else if (act === 'remove') {
         if (!(await askConfirm(`Remove the server "${b.dataset.name}"? Its saved login is deleted too.`, { ok: 'Remove', danger: true }))) return;
         await api(path, { method: 'DELETE' });
