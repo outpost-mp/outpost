@@ -162,11 +162,10 @@ func TestWhatFollowsFromASave(t *testing.T) {
 		t.Errorf("pooling is off, and the pool is %v", c.nodes["a"].Pool)
 	}
 	audited := func() string { b, _ := os.ReadFile(filepath.Join(c.dataDir, "audit.log")); return string(b) }
-	was := audited()
 	if postSettings(c, `{"keep_calls":10}`); !strings.Contains(audited(), "settings.keep_calls") || !strings.Contains(audited(), "0 -\\u003e 10") && !strings.Contains(audited(), "0 -> 10") {
 		t.Errorf("not written down: %q", audited())
 	}
-	was = audited()
+	was := audited()
 	if postSettings(c, `{"keep_calls":10}`); audited() != was {
 		t.Error("nothing changed, and it was written down")
 	}
