@@ -23,7 +23,7 @@ function askBuild() {
   askEl.querySelector('#ask-no').onclick = () => askFinish(false);
   askEl.addEventListener('mousedown', (e) => { if (e.target === askEl) askFinish(false); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !askEl.classList.contains('hidden')) { e.preventDefault(); e.stopPropagation(); askFinish(false); }
+    if (e.key === 'Escape' && !askEl.classList.contains('hidden') && loginFor === null) { e.preventDefault(); e.stopPropagation(); askFinish(false); }
   }, true);
   return askEl;
 }

@@ -71,6 +71,7 @@ let addTimer = null;
 async function pollAddToken() {
   clearTimeout(addTimer);
   if ($('modal-add').classList.contains('hidden')) return;
+  if (loginFor !== null) { addTimer = setTimeout(pollAddToken, 3000); return; } // signed out: it goes on after the next sign-in
   try {
     const before = addToken && addToken.id;
     const note = await freshAddToken();
@@ -109,7 +110,7 @@ function openRun(id) {
   $('run-err').classList.add('hidden');
   openModal('modal-run'); $('run-cmd').focus();
 }
-$('run-cmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('run-go').click(); });
+$('run-cmd').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !composing(e)) $('run-go').click(); });
 $('run-go').onclick = async () => {
   $('run-err').classList.add('hidden');
   const body = { command: $('run-cmd').value, input_name: $('run-in-name').value, input_text: $('run-in-text').value,
@@ -117,12 +118,21 @@ $('run-go').onclick = async () => {
   try { const r = await post(`/api/nodes/${runNodeId}/jobs`, body); closeModal('modal-run'); openJob(r.job_id); refresh(); }
   catch (e) { $('run-err').textContent = e.message; $('run-err').classList.remove('hidden'); }
 };
-function openJob(id) { openJobId = id; $('job-out').innerHTML = ''; $('job-out')._h = null; openModal('modal-job'); pollJob(); }
+function openJob(id) {
+  clearTimeout(jobTimer); openJobId = id;
+  ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = null; // nothing of the job shown before
+  $('job-status').className = 'pill hidden'; ['job-err', 'job-cleaned', 'job-cancel'].forEach((x) => $(x).classList.add('hidden'));
+  openModal('modal-job'); pollJob();
+}
 async function pollJob() {
   if (!openJobId) return;
   const id = openJobId;
   let j;
-  try { j = await api(`/api/jobs/${id}`); } catch (e) { if (id === openJobId && e.message !== SIGNED_OUT && !/no such job/.test(e.message)) { clearTimeout(jobTimer); jobTimer = setTimeout(pollJob, 1500); } return; }
+  try { j = await api(`/api/jobs/${id}`); } catch (e) {
+    if (id !== openJobId || e.message === SIGNED_OUT) return;
+    if (e.status === 404) { $('job-title').textContent = 'Job not found'; $('job-err').textContent = 'The controller no longer has this job. It keeps only the newest ones.'; $('job-err').classList.remove('hidden'); $('job-cancel').classList.add('hidden'); return; }
+    clearTimeout(jobTimer); jobTimer = setTimeout(pollJob, 1500); return;
+  }
   if (id !== openJobId) return;
   $('job-title').textContent = j.command;
   $('job-status').className = `pill st-${j.status}`; $('job-status').textContent = label(j.status);
@@ -156,6 +166,7 @@ async function pollJob() {
 // ---------- command palette (Ctrl+K) ----------
 let palItems = [], palSel = 0;
 function palSource() {
+  const admin = me.role === 'admin'; // the others have no page behind the admin entries
   const go = (h) => () => { location.hash = h; };
   const sec = (href) => () => { location.hash = '#/settings'; setTimeout(() => { const a = document.querySelector(`#set-nav a[href="${href}"]`); if (a) a.click(); }, 150); };
   const items = [
@@ -166,9 +177,9 @@ function palSource() {
     { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Usage', k: 'page', run: go('#/spending') },
     ...(!$('nav-users').classList.contains('hidden') ? [{ t: 'Users', k: 'page', run: go('#/users') }] : []),
     { t: 'Settings', k: 'page', run: go('#/settings') },
-    ...[...document.querySelectorAll('#set-nav a')].map((a) => ({ t: 'Settings: ' + a.textContent, k: 'page', run: sec(a.getAttribute('href')) })),
-    { t: 'Check cluster', k: 'action', run: () => { location.hash = '#/nodes'; setTimeout(() => $('btn-check').click(), 150); } },
-    { t: 'Add node', k: 'action', run: () => { location.hash = '#/nodes'; setTimeout(() => $('btn-add').click(), 150); } },
+    ...[...document.querySelectorAll(admin ? '#set-nav a' : '#set-nav a:not([data-admin])')].map((a) => ({ t: 'Settings: ' + a.textContent, k: 'page', run: sec(a.getAttribute('href')) })),
+    ...(admin ? [{ t: 'Check cluster', k: 'action', run: () => { location.hash = '#/nodes'; setTimeout(() => $('btn-check').click(), 150); } },
+    { t: 'Add node', k: 'action', run: () => { location.hash = '#/nodes'; setTimeout(() => $('btn-add').click(), 150); } }] : []),
     { t: 'Theme: light', k: 'action', run: () => { $('set-theme').value = 'light'; $('set-theme').dispatchEvent(new Event('change')); } },
     { t: 'Theme: dark', k: 'action', run: () => { $('set-theme').value = 'dark'; $('set-theme').dispatchEvent(new Event('change')); } },
     { t: 'Theme: same as the system', k: 'action', run: () => { $('set-theme').value = ''; $('set-theme').dispatchEvent(new Event('change')); } },
@@ -196,13 +207,14 @@ function palRun(n) { const i = palItems[n]; if (!i) return; closeModal('modal-pa
 $('pal-open').addEventListener('click', palOpen);
 $('pal-q').addEventListener('input', () => { palSel = 0; palRender(); });
 $('pal-q').addEventListener('keydown', (e) => {
+  if (composing(e)) return;
   if (e.key === 'ArrowDown') { e.preventDefault(); palSel = Math.min(palSel + 1, palItems.length - 1); palRender(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); palSel = Math.max(palSel - 1, 0); palRender(); }
   else if (e.key === 'Enter') { e.preventDefault(); palRun(palSel); }
 });
 $('pal-list').addEventListener('click', (e) => { const el = e.target.closest('[data-pal]'); if (el) palRun(+el.dataset.pal); });
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k' && !$('app').classList.contains('hidden')) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k' && !$('app').classList.contains('hidden') && !document.body.classList.contains('wiz-on')) { // the setup wizard covers the palette
     e.preventDefault();
     if ($('modal-palette').classList.contains('hidden')) palOpen(); else closeModal('modal-palette');
   }
@@ -259,7 +271,7 @@ document.querySelectorAll('.overlay').forEach((ov) => {
   ov.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal(ov.id); });
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || loginFor !== null) return; // under the sign-in page a dialog waits as it is
   const open = [...document.querySelectorAll('.overlay:not(.hidden)')], last = Object.keys(modalReturn).filter((id) => open.some((o) => o.id === id)).pop();
   if (open.length) { e.preventDefault(); closeModal(last || open[open.length - 1].id); } // the one opened last; the dialog under it stays
 });
@@ -284,7 +296,14 @@ document.addEventListener('change', async (e) => {
     if (!a) return;
     if (asmEdit.msg !== msg.id) asmEdit = { msg: msg.id, ch: {} };
     let v = asm.value;
-    if (v === '__other') { const typed = await askText(`Other: ${a.topic}`, '', { ok: 'Use this' }); v = typed && typed.trim() ? typed.trim() : a.choice; }
+    if (v === '__other') {
+      const was = asmEdit.ch[a.topic] !== undefined ? asmEdit.ch[a.topic] : a.choice, at = curTask();
+      const typed = await askText(`Other: ${a.topic}`, '', { ok: 'Use this' });
+      // Cancelled or left empty: the choice stays what it was. The card is not drawn again then, so the picker is put back here.
+      v = typed && typed.trim() ? typed.trim() : was;
+      if (v === was) asm.value = was;
+      if (curTask() !== at || !taskDetail || asmEdit.msg !== msg.id) return; // another task or a newer plan is open by now
+    }
     if (v === a.choice) delete asmEdit.ch[a.topic]; else asmEdit.ch[a.topic] = v;
     renderTask(taskDetail);
     return;

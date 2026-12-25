@@ -171,4 +171,4 @@ $('pv-ver').onchange = () => { pvCur.i = +$('pv-ver').value; pvDraw(); };
 $('pv-dl').onclick = pvDownload;
 $('pv-save').onclick = pvSaveOpen;
 $('pv-save-go').onclick = pvSave;
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && pvCur && !document.querySelector('.overlay:not(.hidden)')) { e.preventDefault(); pvClose(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && pvCur && loginFor === null && !document.querySelector('.overlay:not(.hidden)')) { e.preventDefault(); pvClose(); } });

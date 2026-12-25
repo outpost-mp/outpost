@@ -15,26 +15,28 @@ for (const el of document.querySelectorAll('input, select, textarea')) {
 
 // ---------- drafts ----------
 // Typed text in the new-task box, the reply box and answer boxes is kept in this browser's
-// localStorage (nothing goes to the controller or the nodes). Never used for key or token fields.
+// localStorage (nothing goes to the controller or the nodes) until that person signs out. Never used for key or token fields.
 const Drafts = (() => {
-  const P = 'outpost.draft.', MAX_CHARS = 20000, MAX_KEEP = 60, MAX_AGE = 30 * 864e5;
+  const P = 'outpost.draft.', MAX_CHARS = 200000, MAX_KEEP = 60, MAX_AGE = 30 * 864e5;
+  const bound = [];
+  let on = true;
   const ok = (fn, dflt) => { try { return fn(); } catch (e) { return dflt; } };
   const keys = () => ok(() => Object.keys(localStorage).filter((k) => k.startsWith(P)), []);
-  function get(k) {
-    return ok(() => {
-      const o = JSON.parse(localStorage.getItem(P + k) || 'null');
-      return o && typeof o.v === 'string' ? o.v : '';
-    }, '');
-  }
+  const read = (k) => ok(() => JSON.parse(localStorage.getItem(P + k) || 'null'), null);
+  function get(k) { const o = read(k); return o && typeof o.v === 'string' ? o.v : ''; }
   function clear(k) { ok(() => localStorage.removeItem(P + k)); }
   function clearPrefix(pre) { keys().filter((k) => k.startsWith(P + pre)).forEach((k) => ok(() => localStorage.removeItem(k))); }
   function set(k, v) {
+    if (!on) return;
     if (!v || !v.trim()) { clear(k); return; }
-    ok(() => localStorage.setItem(P + k, JSON.stringify({ t: Date.now(), v: v.slice(0, MAX_CHARS) })));
+    const raw = JSON.stringify({ t: Date.now(), v: v.slice(0, MAX_CHARS), cut: v.length > MAX_CHARS || undefined });
+    // The browser's storage is full: the oldest of the other drafts make room.
+    const others = () => byAge().filter((d) => d.k !== P + k);
+    while (!ok(() => { localStorage.setItem(P + k, raw); return true; }, false)) { const old = others().pop(); if (!old) return; clear(old.k.slice(P.length)); }
   }
+  const byAge = () => keys().map((k) => ({ k, t: ok(() => JSON.parse(localStorage.getItem(k)).t, 0) || 0 })).sort((a, b) => b.t - a.t);
   function prune() {
-    const all = keys().map((k) => ({ k, t: ok(() => JSON.parse(localStorage.getItem(k)).t, 0) || 0 })).sort((a, b) => b.t - a.t);
-    all.forEach((d, i) => { if (i >= MAX_KEEP || Date.now() - d.t > MAX_AGE) ok(() => localStorage.removeItem(d.k)); });
+    byAge().forEach((d, i) => { if (i >= MAX_KEEP || Date.now() - d.t > MAX_AGE) ok(() => localStorage.removeItem(d.k)); });
   }
   prune();
   // Bind a text box to a draft key. Returns { restore(key), discard() }.
@@ -55,20 +57,24 @@ const Drafts = (() => {
     addEventListener('pagehide', () => { clearTimeout(timer); save(); });
     const discard = () => { clearTimeout(timer); if (key) clear(key); known = box.value = ''; note.classList.add('hidden'); box.dispatchEvent(new Event('input')); box.focus(); };
     note.querySelector('button').onclick = discard;
+    const words = note.firstChild;
+    bound.push(() => { clearTimeout(timer); if (key && box.value === known) { known = box.value = ''; note.classList.add('hidden'); } });
     return {
       // Point the box at a draft key; a saved draft fills it when it is empty.
       restore(k) {
         clearTimeout(timer);
         key = k;
         const d = known = get(k);
-        if (d && !box.value) { box.value = d; box.dispatchEvent(new Event('input')); note.classList.remove('hidden'); }
+        if (d && !box.value) { box.value = d; words.nodeValue = `Draft restored${(read(k) || {}).cut ? `, but only its first ${MAX_CHARS.toLocaleString()} characters` : ''} · `; box.dispatchEvent(new Event('input')); note.classList.remove('hidden'); }
         else note.classList.add('hidden');
       },
       flush() { clearTimeout(timer); save(); },   // call before the box is reused for another key
       done() { clearTimeout(timer); if (key) clear(key); known = box.value; note.classList.add('hidden'); },
     };
   }
-  return { get, set, clear, clearPrefix, bind };
+  // forget: the drafts belong to somebody who is not here any more, and so does one that was just put in a box.
+  function forget() { clearPrefix(''); bound.forEach((f) => f()); }
+  return { get, set, clear, clearPrefix, bind, forget, off() { on = false; } };
 })();
 
 // ---------- unsaved changes ----------
@@ -122,11 +128,12 @@ const Guard = (() => {
     return out;
   }
 
+  let gone = false; // the person has signed out: the page leaves without a question
   // What is unsaved right now? { what: [...], save?: async fn, drop: fn } or null.
   function pending() {
     // A document that is still loading (an embedded thread whose frame is pointed elsewhere, which
     // Firefox unloads at once) can get here before app.js has run: nothing is unsaved yet.
-    if (typeof page === 'undefined') return null;
+    if (typeof page === 'undefined' || gone) return null;
     if (page === 'settings') {
       const s = settingsDirty();
       if (s.length) return { what: 'Settings (' + s.join(', ') + ')', drop: settingsReset };
@@ -246,5 +253,5 @@ const Guard = (() => {
     if (pending()) { e.preventDefault(); e.returnValue = ''; }
   });
 
-  return { stamp, onHashChange, settingsSaved, settingsReset, pending };
+  return { stamp, onHashChange, settingsSaved, settingsReset, pending, off() { gone = true; } };
 })();
