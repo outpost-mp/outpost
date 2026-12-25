@@ -549,7 +549,10 @@ class Soak:
             def ask():
                 res[0], res[1] = self.call("POST", f"/api/nodes/{node}/update" if node else "/api/controller/update", {}, timeout=60)
                 return res[0] == 200
-            if not self.until(ask, 180, 5) or not self.on_version(node, version, newer=True):
+            self.quiet = True  # refused while the node has jobs, as the rollback is
+            started = self.until(ask, ANSWER_LIMIT, 3)
+            self.quiet = False
+            if not started or not self.on_version(node, version, newer=True):
                 self.fail(f"{'the node' if node else 'the controller'} did not get back to {version} ({res[0]}: {str(res[1])[:160]})")
                 return False
         # A rollback stops automatic installs of the version it left; put that back as it was.

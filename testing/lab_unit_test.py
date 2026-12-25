@@ -355,11 +355,12 @@ class SoakJudging(unittest.TestCase):
                     quiet.append(s.quiet)
                     version[0] = "1.0.0"
                 elif path == "/api/nodes/n/update":
+                    quiet.append(s.quiet)
                     version[0] = "2.0.0"
                 return 200, {}
             s.call = call
             self.assertTrue(s.switch_node("n", {"hello": {"agent_version": "2.0.0", "rollback_to": "1.0.0"}}))
-            self.assertEqual((quiet, s.quiet, version, s.failures, os.path.exists(s.pending)), ([True], False, ["2.0.0"], [], False))
+            self.assertEqual((quiet, s.quiet, version, s.failures, os.path.exists(s.pending)), ([True, True], False, ["2.0.0"], [], False))
             self.assertFalse(s.switch_node("n", {"hello": {"agent_version": "2.0.0"}}))
 
     def test_upgrade_hours(self):
