@@ -12,13 +12,16 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 	r, a := agentRig(t, func(string) (*ExecOutput, error) { return &ExecOutput{StdoutTail: "ran"}, nil })
 	repo := r.task.repoDir()
 	for f, text := range map[string]string{
-		".outpostignore": "# private\nsecrets/\n*.env\nkeep/*\n!keep/open.txt\n", "secrets/key.txt": "hush", "app.env": "TOKEN=hush",
-		"keep/a.txt": "hush", "keep/open.txt": "fine", "src/env.py": "x = 1 # hush is not here", "secretsfile.txt": "fine",
+		".outpostignore": "# private\nsecrets/\n*.env\nkeep/*\n!keep/open.txt\ntop/one.txt\n", "secrets/key.txt": "hush", "app.env": "TOKEN=hush",
+		"keep/a.txt": "hush", "keep/open.txt": "fine", "src/env.py": "x = 1 # hush is not here", "secretsfile.txt": "fine", "top/one.txt": "hush", "top/two.txt": "fine",
 		"node_modules/p/index.js": "hush",
 	} {
 		writeAt(t, filepath.Join(repo, f), text)
 	}
 	if err := os.Symlink("secrets/key.txt", filepath.Join(repo, "link.txt")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink("secrets", filepath.Join(repo, "ld")); err != nil {
 		t.Skip(err)
 	}
 	const says = "hidden from you by .outpostignore"
@@ -28,13 +31,15 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 			t.Errorf("%s %v: %s", name, args, got)
 		}
 	}
-	for _, p := range []string{"secrets/key.txt", "./secrets/key.txt", "src/../secrets/key.txt", "app.env", "keep/a.txt", "link.txt", "secrets", "secrets/not-there.txt"} {
+	for _, p := range []string{"secrets/key.txt", "./secrets/key.txt", "src/../secrets/key.txt", "app.env", "keep/a.txt", "link.txt", "secrets", "secrets/not-there.txt",
+		"../" + filepath.Base(repo) + "/top/one.txt", "top/one.txt"} {
 		refused("read_file", map[string]any{"path": p})
 	}
 	for _, name := range []string{"write_file", "append_file", "edit_file"} {
 		refused(name, map[string]any{"path": "app.env", "content": "x", "old_text": "TOKEN=hush", "new_text": "x", "shrink": true})
 	}
 	refused("write_file", map[string]any{"path": "secrets/new.txt", "content": "x"})
+	refused("write_file", map[string]any{"path": "ld/new.txt", "content": "x"})
 	refused("list_files", map[string]any{"dir": "secrets"})
 	refused("search", map[string]any{"pattern": "hush", "dir": "secrets/"})
 	for _, name := range []string{"write_file", "append_file"} {
@@ -52,13 +57,13 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 			t.Errorf("%s is listed:\n%s", hidden, list)
 		}
 	}
-	if !strings.Contains(list, "keep/open.txt") || !strings.Contains(list, "secretsfile.txt") || !strings.Contains(list, "hides them from you: 3 files.") {
+	if !strings.Contains(list, "keep/open.txt") || !strings.Contains(list, "secretsfile.txt") || !strings.Contains(list, "hides them from you: 4 files.") {
 		t.Errorf("the list is\n%s", list)
 	}
 	if got := a.do("search", map[string]any{"pattern": "hush"}); strings.Count(got, "hush") != 1 || !strings.Contains(got, "src/env.py") {
 		t.Errorf("search: %s", got)
 	}
-	if got := a.do("search", map[string]any{"pattern": "nowhere"}); !strings.Contains(got, "no matches") || !strings.Contains(got, "3 files") {
+	if got := a.do("search", map[string]any{"pattern": "nowhere"}); !strings.Contains(got, "no matches") || !strings.Contains(got, "4 files") {
 		t.Errorf("search without a match: %s", got)
 	}
 	if got := a.do("read_file", map[string]any{"path": "keep/open.txt"}); got != "fine" {
@@ -69,16 +74,25 @@ func TestAnAgentIsKeptFromHiddenFiles(t *testing.T) {
 	}
 
 	// Commands use the hidden files; only the ones that would just print them are refused.
-	for _, cmd := range []string{"cat app.env", "ls && head -n 3 ./secrets/key.txt", "grep -r token secrets/", "cat 'secrets/'*", "sudo cat app.env | sort", "cat < app.env"} {
+	for _, cmd := range []string{"cat app.env", "ls && head -n 3 ./secrets/key.txt", "grep -r token secrets/", "cat 'secrets/'*", "sudo cat app.env | sort", "cat < app.env", "FOO=1 grep -n -e TOKEN app.env",
+		"sed -n 1,5p top/one.txt", "cat top/one*", `grep -E "TOKEN|x y" app.env`, "grep -c TOKEN app.env", "awk '{print $1}' app.env"} {
 		refused("run", map[string]any{"command": cmd})
 	}
-	for _, cmd := range []string{"python3 src/env.py --config app.env", "cat src/env.py", "make deps && cat node_modules/other/package.json", "grep -r x .", "make test"} {
+	for _, cmd := range []string{"python3 src/env.py --config app.env", "cat src/env.py", "make deps && cat node_modules/other/package.json", "grep -r x .", "make test",
+		"grep -rn foo . | grep -v secrets", "ls -R | grep app.env", "grep -r --exclude-dir secrets foo src", "grep x src/env.py > app.env", "cat top/*",
+		"make build && cat app.env", "go2 run ./sort app.env"} {
 		if got := a.do("run", map[string]any{"command": cmd}); got != "exit code 0\nran" {
 			t.Errorf("%s: %s", cmd, got)
 		}
 	}
-	if got := a.browse(t.Context(), "secrets/key.txt?x=1#y", nil); !strings.Contains(got, says) {
+	if got := a.browse(t.Context(), "secrets/key.txt", nil); !strings.Contains(got, says) {
 		t.Errorf("browse: %s", got)
+	}
+	if got := a.browse(t.Context(), "keep", nil); !strings.Contains(got, "must be a file") {
+		t.Errorf("browse a folder: %s", got)
+	}
+	if got := agentSees(repo, []string{"app.env", "src/env.py"}); len(got) != 1 || got[0] != "src/env.py" {
+		t.Errorf("deleted files named to the agent: %v", got)
 	}
 
 	// A file that this change deleted stays hidden too.

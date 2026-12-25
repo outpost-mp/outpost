@@ -6,45 +6,37 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // hiddenFile says why an agent must not have the project's file or folder rel, "" when it may.
-func hiddenFile(repo, rel string) string {
-	p := readRel(rel)
-	if p == "" {
-		return ""
-	}
-	full, err := safeJoin(repo, p)
+func hiddenFile(repo, rel string) string { return hiddenBy(loadIgnore(repo), repo, rel) }
+
+func hiddenBy(ig *ignoreSet, repo, rel string) string {
+	full, err := safeJoin(repo, rel)
 	if err != nil {
 		return "" // the tools refuse it themselves
 	}
+	p := relSlash(repo, full) // what the tools open: "a/../b" and "../repo/b" are b
 	st, statErr := os.Stat(full)
-	ig := loadIgnore(repo)
 	hides := func(p string) bool {
+		if p == "" {
+			return false
+		}
 		if statErr == nil && st.IsDir() { // a rule such as "secrets/" or "!src/" is about what is in the folder
-			if files := listRepo(full); len(files) > 0 {
-				return !slices.ContainsFunc(files, func(f repoFile) bool { return !ig.ignored(p + "/" + f.Path) })
+			if any, all := allHidden(ig, full, p); any {
+				return all
 			}
 		}
 		return ig.ignored(p)
 	}
-	hit := hides(p)
-	if !hit && statErr == nil {
-		// A link that is not hidden may lead to a file that is.
-		real, err1 := filepath.EvalSymlinks(full)
-		root, err2 := filepath.EvalSymlinks(repo)
-		if err1 == nil && err2 == nil {
-			if r, err := filepath.Rel(root, real); err == nil && r != "." && filepath.ToSlash(r) != p {
-				hit = hides(filepath.ToSlash(r))
-			}
-		}
-	}
-	switch {
+	switch hit := hides(p) || hides(behindLinks(repo, full)); {
 	case !hit:
 		return ""
 	case statErr != nil:
@@ -54,10 +46,56 @@ func hiddenFile(repo, rel string) string {
 		"Do not try to get at it another way. If you cannot go on without it, say so in your answer.", p, ignoreFileName)
 }
 
+// relSlash is full as a path from repo with slashes, "" for repo itself.
+func relSlash(repo, full string) string {
+	r, err := filepath.Rel(repo, full)
+	if err != nil || r == "." {
+		return ""
+	}
+	return filepath.ToSlash(r)
+}
+
+// behindLinks is where full really is in the project: a link that is not hidden may lead to a place that is. Of a
+// path that does not exist, the part that does is followed.
+func behindLinks(repo, full string) string {
+	root, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return ""
+	}
+	rest := ""
+	for cur := full; ; cur = filepath.Dir(cur) {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			return relSlash(root, filepath.Join(real, rest))
+		}
+		if cur == repo || cur == filepath.Dir(cur) {
+			return ""
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
+}
+
+// allHidden looks through the folder full, whose path in the project is p: does it have files, and are all hidden?
+// It stops at the first that is not.
+func allHidden(ig *ignoreSet, full, p string) (any, all bool) {
+	all = true
+	_ = filepath.WalkDir(full, func(f string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
+		}
+		any = true
+		if !ig.ignored(path.Join(p, relSlash(full, f))) {
+			all = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return any, all
+}
+
 // agentMayWrite is hiddenFile for a file an agent or a fix wants to write. The list of hidden files itself is out of
 // reach too: without it everything it hides would be open.
 func agentMayWrite(repo, rel string) string {
-	if strings.EqualFold(path.Base(readRel(rel)), ignoreFileName) {
+	if full, err := safeJoin(repo, rel); err == nil && (strings.EqualFold(filepath.Base(full), ignoreFileName) || strings.EqualFold(path.Base(behindLinks(repo, full)), ignoreFileName)) {
 		return "error: " + ignoreFileName + " says which files are hidden from models, so only a person changes it"
 	}
 	return hiddenFile(repo, rel)
@@ -78,6 +116,12 @@ func visibleFiles(repo string) (files []repoFile, hidden int) {
 	return files, hidden
 }
 
+// agentSees are those of the project's files paths that an agent may see.
+func agentSees(repo string, paths []string) []string {
+	ig := loadIgnore(repo)
+	return slices.DeleteFunc(slices.Clone(paths), ig.ignored)
+}
+
 func hiddenNote(n int) string {
 	if n == 0 {
 		return ""
@@ -85,34 +129,70 @@ func hiddenNote(n int) string {
 	return fmt.Sprintf("(Not listed, because %s hides them from you: %s.)\n", ignoreFileName, countOf(n, "file"))
 }
 
-// showsFiles are commands that do nothing but show what is in a file.
-var showsFiles = []string{"cat", "tac", "nl", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cut", "sort", "strings", "od", "xxd",
-	"hexdump", "base64", "diff", "type", "get-content", "gc", "select-string", "findstr"}
+// showsFiles are commands that do nothing but show what is in files. True: their first word is a pattern or a script.
+var showsFiles = map[string]bool{"cat": false, "tac": false, "nl": false, "head": false, "tail": false, "less": false, "more": false, "cut": false, "sort": false,
+	"strings": false, "od": false, "xxd": false, "hexdump": false, "base64": false, "type": false, "get-content": false, "gc": false,
+	"grep": true, "egrep": true, "fgrep": true, "rg": true, "sed": true, "awk": true, "select-string": true, "findstr": true}
 
-var noQuotes = strings.NewReplacer(`"`, "", "'", "", "`", "")
+var (
+	// takesValue are their options whose value is a word of its own.
+	takesValue = regexp.MustCompile(`^(-[ABCefmgt]|--(exclude|exclude-dir|include|regexp|max-count|expression|lines|bytes|glob|type))$`)
+	givesPat   = regexp.MustCompile(`^(-[a-zA-Z]*e|--regexp|--expression)(=|$)`) // the pattern comes with an option
+	noQuotes   = strings.NewReplacer(`"`, "", "'", "", "`", "")
+	quoted     = regexp.MustCompile("'[^']*'|\"[^\"]*\"")
+	inQuotes   = regexp.MustCompile(`[;&|<>()\s]`)
+	cmdStart   = regexp.MustCompile(`^(sudo|env|command|time|[A-Za-z_][A-Za-z0-9_]*=.*)$`)
+	cmdRedir   = regexp.MustCompile(`[0-9&]?>.*$`) // what follows is written, not shown
+)
 
 // showsHidden returns the hidden file or folder that a command would print, "" when it names none. Commands may use
 // hidden files (python3 vendor/run.py), and a program can still print one: this stops the agent's obvious next try only.
 func showsHidden(repo, command string) string {
+	ig := loadIgnore(repo)
+	seen := map[string]bool{}
+	command = quoted.ReplaceAllStringFunc(command, func(q string) string { return inQuotes.ReplaceAllString(q, "_") }) // grep "a|b" file
 	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(";&|\n()", r) }) {
-		words := strings.Fields(part)
-		for i, w := range words {
-			words[i] = strings.TrimLeft(noQuotes.Replace(w), "<")
+		words := strings.Fields(noQuotes.Replace(strings.ReplaceAll(cmdRedir.ReplaceAllString(part, ""), "<", " ")))
+		for len(words) > 0 && cmdStart.MatchString(words[0]) {
+			words = words[1:]
 		}
-		at := slices.IndexFunc(words, func(w string) bool { return slices.Contains(showsFiles, strings.ToLower(path.Base(w))) })
-		if at < 0 {
+		if len(words) == 0 {
 			continue
 		}
-		for _, w := range words[at+1:] {
-			if w == "" || strings.HasPrefix(w, "-") || hiddenFile(repo, w) == "" {
+		pattern, shows := showsFiles[strings.ToLower(path.Base(words[0]))]
+		if !shows {
+			switch words[0] {
+			case "cd", "ls", "echo", "pwd", "set", "true":
 				continue
 			}
-			// Only what the project has: "npm ci && cat node_modules/x/package.json" is about files the command made.
-			if found, _ := filepath.Glob(filepath.Join(repo, filepath.FromSlash(readRel(w)))); len(found) > 0 {
-				return w
+			return "" // it may have made the files that are shown after it, as a build does
+		}
+		pattern = pattern && !slices.ContainsFunc(words, givesPat.MatchString)
+		for i := 1; i < len(words); i++ {
+			w := words[i]
+			if strings.HasPrefix(w, "-") {
+				if takesValue.MatchString(w) {
+					i++
+				}
+				continue
 			}
-			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(readRel(w)))); err == nil { // a name with "[" in it
-				return w
+			if pattern {
+				pattern = false
+				continue
+			}
+			if seen[w] {
+				continue
+			}
+			seen[w] = true
+			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(w))); err == nil {
+				if hiddenBy(ig, repo, w) != "" {
+					return w
+				}
+				continue
+			}
+			found, _ := filepath.Glob(filepath.Join(repo, filepath.FromSlash(w)))
+			if len(found) > 0 && !slices.ContainsFunc(found, func(f string) bool { return hiddenBy(ig, repo, relSlash(repo, f)) == "" }) {
+				return relSlash(repo, found[0])
 			}
 		}
 	}

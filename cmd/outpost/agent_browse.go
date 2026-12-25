@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -96,9 +97,14 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 	if _, err := browseTarget(target, "/w"); err != nil {
 		return "error: " + err.Error()
 	}
-	if file, _, _ := strings.Cut(strings.SplitN(target, "#", 2)[0], "?"); !strings.Contains(target, "://") {
-		if why := hiddenFile(t.repoDir(), file); why != "" {
+	if !strings.Contains(target, "://") {
+		if why := hiddenFile(t.repoDir(), target); why != "" {
 			return why
+		}
+		if p, err := safeJoin(t.repoDir(), target); err == nil {
+			if st, err := os.Stat(p); err == nil && st.IsDir() { // the browser would list it, with links to what is hidden
+				return "error: a file target must be a file, like index.html: use list_files to see what is in a folder"
+			}
 		}
 	}
 	argv := []string{}

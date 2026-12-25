@@ -435,7 +435,7 @@ func listFilesText(repo, dir string) string {
 	if dir != "" {
 		hidden = 0 // they may be anywhere
 	}
-	return listFilesIn(files, dir) + hiddenNote(hidden)
+	return hiddenNote(hidden) + listFilesIn(files, dir) // in front, where a long list that is cut keeps it
 }
 
 func listFilesIn(files []repoFile, dir string) string {
