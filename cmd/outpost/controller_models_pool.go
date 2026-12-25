@@ -730,7 +730,8 @@ func (c *Controller) releaseHelpers(old, keep []string) {
 }
 
 // poolKeeper re-forms pools after a main node or a helper restarts: when all
-// members are online and the main node's model is not running, it loads it again.
+// members are online and the main node's model is not running, it loads it again. A model that answers in the place of a
+// pool that failed is left alone (poolRestsLocked).
 func (c *Controller) poolKeeper() {
 	last := map[string]time.Time{}
 	tlsWarned := map[string]bool{}
@@ -750,6 +751,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		p   *pipeline
 	}
 	var todo []job
+	settled := c.settledBuilds()
 	c.mu.Lock()
 	if !c.poolingOnLocked() {
 		c.mu.Unlock()
@@ -768,6 +770,18 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		for _, h := range n.Pool {
 			if c.peekLiveLocked(h).conn == nil {
 				all = false
+			}
+		}
+		if n.PoolGave != nil {
+			if since := c.peekLiveLocked(id).conn.since; time.Since(since) < 30*time.Second && (hb == nil || hb.recv.Before(since)) {
+				continue // just back: its first report says whether it loads another model by itself
+			}
+			if c.poolRestsLocked(id) && !c.poolMayWorkLocked(id, settled) {
+				if stale { // noted for when that model is gone: then the pool is tried at once
+					c.poolFreshLocked(id)
+					c.peekLiveLocked(id).poolStale = time.Time{}
+				}
+				continue
 			}
 		}
 		if !all || (!stale && (time.Since(last[id]) < poolRetryFirst || time.Now().Before(c.peekLiveLocked(id).poolNext))) {
@@ -796,6 +810,10 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id+"/copy")
+		if c.poolRestsLocked(id) {
+			n.PoolGave = c.poolGaveLocked(id, settled, true) // before the try: this reason is used up, whatever becomes of it
+			c.saveNodesSoonLocked()
+		}
 		if stale {
 			c.poolFreshLocked(id) // a member is back: what failed before may work now
 		}

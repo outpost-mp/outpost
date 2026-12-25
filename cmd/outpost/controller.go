@@ -48,6 +48,7 @@ type NodeRec struct {
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
 	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
+	PoolGave    *poolGave     `json:"pool_gave,omitempty"`     // the pool's last try failed, and with what; nil after a good one or a load by a person (pool_retry.go)
 	PoolBuild   string        `json:"pool_build,omitempty"`    // the last llama.cpp build this node's pool passed its test on (pool_newbuild.go)
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
 	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).

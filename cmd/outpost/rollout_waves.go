@@ -35,7 +35,7 @@ type rolloutRun struct {
 	serves  map[string]string // node -> the model it served when the rollout began (a pool counts as its main node)
 	touched map[string]bool   // nodes (a pool: its main node) that this rollout restarted
 	pools   map[string]bool   // main nodes of the pools that had their model loaded, or loading, when it began
-	failing map[string]bool   // main nodes of pools that already failed to load before it began: that says nothing about the new version
+	failing map[string]bool   // main nodes of pools that already failed to load before it began, also with another model in their place: that says nothing about the new version
 	gaveUp  map[string]bool   // main nodes of pools whose model did not load in the time it may take
 	tested  map[string]string // system -> SHA-256 of the build its first node passed with
 	version map[string]string // system -> version of that build
@@ -62,7 +62,7 @@ func (c *Controller) servesNowLocked(id string) string {
 	if c.updatingLocked(id) || c.settingUpLocked(id) {
 		return "" // about to restart, or its model is being replaced
 	}
-	if n := c.nodes[id]; n != nil && len(n.Pool) > 0 && !stale.IsZero() && c.poolingOnLocked() {
+	if n := c.nodes[id]; n != nil && len(n.Pool) > 0 && !stale.IsZero() && c.poolingOnLocked() && !c.poolRestsLocked(id) {
 		return "" // its pool is about to be set up again
 	}
 	return hb.LoadedModel
@@ -193,7 +193,7 @@ func (c *Controller) startWave(run *rolloutRun, wave []string) (infos []canaryIn
 	for _, id := range wave {
 		c.mu.Lock()
 		info := c.canaryInfoLocked(id)
-		info.hadModel = info.hadModel && !run.failing[id]
+		info.hadModel = info.hadModel && (!run.failing[id] || c.poolRestsLocked(id))
 		main := id
 		if c.poolingOnLocked() {
 			if m := c.lendingToLocked(id); m != "" {

@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 )
 
 // A pool that does not load is tried again by the pool keeper (controller_models_pool.go), as long as all its nodes
 // are there. What is here keeps those tries out of a person's way: they get rarer, they give way to a load a person
-// asks for (pipeline.auto), and they do not bring back what a person deleted.
+// asks for (pipeline.auto), they do not bring back what a person deleted, and they leave a model alone that answers in the
+// place of the pool.
 
 const (
 	poolRetryFirst = 90 * time.Second // the wait after the first failure; each further one doubles it
@@ -26,23 +28,96 @@ func poolRetryWait(fails int) time.Duration {
 	return min(d, poolRetryMost)
 }
 
+// poolGave is what a pool failed to load with. While another model answers on its main node (one the node loaded by
+// itself after a restart, or that ran on because the pool failed early), that model is not taken down for a new try,
+// unless something here has changed since: then once.
+type poolGave struct {
+	As   string `json:"as"`             // the versions of its nodes, the llama.cpp builds and the settings
+	Runs string `json:"runs"`           // its nodes as they were then: another one was restarted, or was away and is back
+	Back bool   `json:"back,omitempty"` // with this As, it was already tried again over another model because a node was back
+}
+
+// settledBuilds names the llama.cpp builds that nodes are held to now.
+func (c *Controller) settledBuilds() string {
+	if c.rtCache == nil {
+		return ""
+	}
+	c.rtCache.stMu.Lock()
+	defer c.rtCache.stMu.Unlock()
+	st := c.settledLockedLoad()
+	out := []string{st.Build}
+	for v, t := range st.Compat {
+		if t != nil {
+			out = append(out, v+"="+t.Build)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// poolGaveLocked describes the pool of main as it is now. retry says that the pool keeper is about to try it over another
+// model. settled is from settledBuilds.
+func (c *Controller) poolGaveLocked(main, settled string, retry bool) *poolGave {
+	n, set := c.nodes[main], c.settings
+	as := fmt.Sprintf("%s|%s|%s|%v", settled, set.LlamaBuild, set.LlamaRepo, set.LocalOnly)
+	runs := ""
+	for _, id := range append([]string{main}, n.Pool...) {
+		m := c.nodes[id]
+		if m == nil || m.Hello == nil {
+			continue
+		}
+		as += fmt.Sprintf("|%s %s %g %g %g %s", id, m.Hello.AgentVersion, m.KeepFreeVRAMGB, m.KeepFreeRAMGB, m.StorageLimitGB, m.StorageFull)
+		runs += "|" + m.Hello.RunID
+		if c.peekLiveLocked(id).conn == nil {
+			runs += " away"
+		}
+	}
+	g := &poolGave{As: as, Runs: runs}
+	if old := n.PoolGave; old != nil && old.As == as {
+		g.Back = old.Back || retry
+	}
+	return g
+}
+
+// poolMayWorkLocked says whether there is a reason to think that a pool which failed loads now, and the reason was not
+// tried yet. Never during an update of the nodes, which would give a new one with every node.
+func (c *Controller) poolMayWorkLocked(main, settled string) bool {
+	was, now := c.nodes[main].PoolGave, c.poolGaveLocked(main, settled, false)
+	return !c.rollout.running() && (was.As != now.As || was.Runs != now.Runs && !was.Back)
+}
+
+// poolRestsLocked says whether main has a pool that failed to load, and another model answers there or is starting.
+func (c *Controller) poolRestsLocked(main string) bool {
+	n, hb := c.nodes[main], c.peekLiveLocked(main).hb
+	return n != nil && len(n.Pool) > 0 && n.PoolGave != nil && n.LoadPrefs != nil && c.poolingOnLocked() && c.peekLiveLocked(main).conn != nil && hb != nil &&
+		hb.LoadedModel != "" && hb.LoadedModel != n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "")
+}
+
 // poolTried notes how a try to load a node's pool ended. After a failure it returns what to add to the error: when
 // the pool is tried again. For a node without a pool it does nothing.
 func (c *Controller) poolTried(main string, err error) string {
+	settled := c.settledBuilds()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n := c.nodes[main]; n == nil || len(n.Pool) == 0 {
+	n := c.nodes[main]
+	if n == nil || len(n.Pool) == 0 {
 		return ""
 	}
 	if err == nil {
 		c.poolFreshLocked(main)
+		if n.PoolGave != nil {
+			n.PoolGave = nil
+			c.saveNodesSoonLocked()
+		}
 		return ""
 	}
+	n.PoolGave = c.poolGaveLocked(main, settled, false)
+	c.saveNodesSoonLocked()
 	lv := c.liveLocked(main)
 	lv.poolFails++
 	wait := poolRetryWait(lv.poolFails)
 	lv.poolNext = time.Now().Add(wait)
-	return fmt.Sprintf(" (tried again by itself in about %d minutes; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
+	return fmt.Sprintf(" (tried again by itself in about %d minutes, unless another model runs on the node then; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 }
 
 // poolFreshLocked forgets a pool's failures: it loaded, a person loads it, or one of its nodes is back.

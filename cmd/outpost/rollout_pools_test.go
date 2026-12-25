@@ -330,6 +330,9 @@ func TestPoolThatFailedBeforeIsNoVerdict(t *testing.T) {
 		if held := c.settings.GitHubHoldVersion != ""; r.State != tc.want || held != (tc.want == "failed") {
 			t.Errorf("%+v: held %v, %+v", tc, held, r)
 		}
+		if said := strings.Contains(r.Text, "Not checked: the pooled model on n00, which did not load before the update either."); said != (tc.want == "done") {
+			t.Errorf("%+v: %s", tc, r.Text)
+		}
 	}
 }
 
@@ -345,5 +348,35 @@ func TestPoolThatWorksAgainIsJudged(t *testing.T) {
 	c.peekLiveLocked("n00").hb.InferenceRdy = true
 	if c.poolsThatWorkAgainLocked(run); run.failing["n00"] || !run.pools["n00"] {
 		t.Error("a pool that answers again is still left out")
+	}
+}
+
+// Another model answers in the place of a pool that had failed: that model is checked, nobody waits for the pool, and the
+// result says that the pool was not checked.
+func TestModelInPlaceOfAFailedPoolIsChecked(t *testing.T) {
+	for _, comesBack := range []bool{true, false} {
+		c := waveRig(t, "other", "")
+		poolRig(t, c, "n01")
+		c.nodes["n00"].PoolGave, c.nodes["n00"].PoolDue = &poolGave{}, true
+		calls := 0
+		answers(t, c)
+		answeringNode(t, c, "n00", func(JobDispatch) JobResult {
+			calls++
+			return JobResult{Status: "succeeded", Output: []byte(`{"text":"OK"}`)}
+		})
+		if _, err := c.startRollout(nodeIDs(c)); err != nil {
+			t.Fatal(err)
+		}
+		_, r := waves(t, c, func(string) bool {
+			c.liveLocked("n00").poolStale = time.Now()
+			c.peekLiveLocked("n00").hb.InferenceRdy = comesBack
+			return true
+		})
+		if want := map[bool]string{true: "done", false: "failed"}[comesBack]; r.State != want || (calls > 0) != comesBack {
+			t.Errorf("back %v: %d calls, %+v", comesBack, calls, r)
+		}
+		if comesBack && (!strings.Contains(r.Text, "Not checked: the pooled model on n00") || strings.Contains(r.Text, "Not loaded again")) {
+			t.Error(r.Text)
+		}
 	}
 }

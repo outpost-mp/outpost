@@ -200,7 +200,8 @@ func (c *Controller) startRollout(ids []string) (string, error) {
 			run.serves[id] = m
 		}
 		hb := c.peekLiveLocked(id).hb
-		if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && c.peekLiveLocked(id).poolFails > 0 && c.servesNowLocked(id) == "" {
+		failed := c.peekLiveLocked(id).poolFails > 0 || c.nodes[id].PoolGave != nil
+		if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && failed && (c.servesNowLocked(id) == "" || c.poolRestsLocked(id)) {
 			run.failing[id] = true // a retry that runs right now looks like a pool that is being loaded
 		} else if len(c.nodes[id].Pool) > 0 && c.poolingOnLocked() && (c.settingUpLocked(id) || hb != nil && hb.LoadedModel != "") {
 			run.pools[id] = true
@@ -264,7 +265,7 @@ func (c *Controller) startFirstNodes(run *rolloutRun, keys []string) (infos []ca
 				rel = c.updateCandidateLocked(n)
 			}
 			info := c.canaryInfoLocked(id)
-			info.platform, info.hadModel = k, info.hadModel && !run.failing[id]
+			info.platform, info.hadModel = k, info.hadModel && (!run.failing[id] || c.poolRestsLocked(id))
 			mc := c.modelCopiesLocked(run)
 			main, last := mc.main(id), mc.lastCopy(id)
 			c.mu.Unlock()
@@ -513,6 +514,9 @@ func (c *Controller) runRollout(run *rolloutRun, infos []canaryInfo) {
 	msg := fmt.Sprintf("%s passed the check on v%s; %s updated after that.", strings.Join(namesOf(all), ", "), all[0].version, countOf(run.passed-len(all), "other node"))
 	if len(run.left) > 0 {
 		msg += " Not updated: " + run.leftText() + "."
+	}
+	if names := c.poolsUnchecked(run); len(names) > 0 {
+		msg += " Not checked: the pooled model on " + strings.Join(names, ", ") + ", which did not load before the update either."
 	}
 	if len(notLoaded) > 0 {
 		msg += " Not loaded again yet: the pooled model on " + strings.Join(notLoaded, ", ") + "."

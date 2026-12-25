@@ -11,7 +11,7 @@ import (
 
 // CheckRules is bumped whenever Check learns something new, so models checked by an older version are
 // checked again once.
-const CheckRules = 1
+const CheckRules = 2
 
 // chatTemplateMax is the size above which a chat template is called unusually long. The largest templates
 // in common models (tool-calling ones) are around 15 KB.
@@ -28,7 +28,8 @@ func Check(r io.Reader, size int64) []string {
 		return []string{fmt.Sprintf("Its GGUF header could not be read (%v), so llama.cpp will likely refuse it.", strings.TrimPrefix(err.Error(), "gguf header: "))}
 	}
 	var out []string
-	if h.meta["general.architecture"].str == "" {
+	// The later parts of a split model hold tensors only: the first one has the metadata for all.
+	if h.meta["general.architecture"].str == "" && h.meta["split.no"].num <= 0 {
 		out = append(out, "Its header names no model architecture, so llama.cpp may not know how to run it.")
 	}
 	if size > 0 && h.tensors != nil {

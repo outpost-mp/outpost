@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"slices"
@@ -49,6 +50,7 @@ func TestALoadWinsOverAPoolRetry(t *testing.T) {
 	}
 	lv := c.liveLocked("a")
 	lv.poolFails, lv.poolNext, lv.poolStale = 5, time.Now().Add(time.Hour), time.Now()
+	c.nodes["a"].PoolGave = &poolGave{}
 	c.mu.Unlock()
 	if w := loadReq(c, "a", `{"name":"x"}`); w.Code != 200 {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
@@ -58,7 +60,7 @@ func TestALoadWinsOverAPoolRetry(t *testing.T) {
 	}
 	c.mu.Lock()
 	n := c.nodes["a"]
-	if n.LoadPrefs.Name != "x" || len(n.Pool) != 0 || lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
+	if n.LoadPrefs.Name != "x" || len(n.Pool) != 0 || lv.poolFails != 0 || n.PoolGave != nil || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
 		t.Errorf("prefs %v, pool %v, fails %d", n.LoadPrefs, n.Pool, lv.poolFails)
 	}
 	c.mu.Unlock()
@@ -232,5 +234,92 @@ func TestARetrysDownloadStopsWithIt(t *testing.T) {
 		if !ended() || !tc.stops && len(main()) != 0 {
 			t.Errorf("needs %s: retry ended %v, sent %v", tc.needed, ended(), main())
 		}
+	}
+}
+
+// A pool that failed does not take down another model that answers on its main node, unless something changed, and then once.
+func TestAFailedPoolLeavesAnAnsweringModelAlone(t *testing.T) {
+	last := map[string]time.Time{}
+	var c *Controller
+	try := func() bool { // the model is not in the library, so each try fails at once
+		was := time.Now().Add(-2 * time.Hour)
+		last["a"] = was
+		c.mu.Lock()
+		c.peekLiveLocked("a").poolNext = time.Time{}
+		c.mu.Unlock()
+		c.poolKeeperPass(last, map[string]bool{})
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+		return !last["a"].Equal(was)
+	}
+	once := func(what string, first bool) {
+		t.Helper()
+		if got := try(); got != first {
+			t.Errorf("%s: tried = %v, want %v", what, got, first)
+		}
+		if try() {
+			t.Errorf("%s: tried a second time", what)
+		}
+	}
+	set := func(f func()) { c.mu.Lock(); f(); c.mu.Unlock() }
+	fresh := func(hb *Heartbeat) {
+		c = gapPool(t)
+		c.nodes["a"].Hello.RunID, c.nodes["b"].Hello.RunID = "a1", "b1"
+		c.liveLocked("a").hb = hb
+		if s := c.poolTried("a", errors.New("no")); !strings.Contains(s, "unless another model runs") {
+			t.Errorf("the error says %q", s)
+		}
+	}
+
+	fresh(&Heartbeat{LoadedModel: "x", InferenceRdy: true})
+	once("nothing changed", false)
+	set(func() { c.liveLocked("a").poolStale = time.Now() }) // the link of a node was lost for a moment
+	once("the same run of a node connected again", false)
+	set(func() {
+		if lv := c.liveLocked("a"); !lv.poolStale.IsZero() || c.servesNowLocked("a") != "x" {
+			t.Error("the model that answers is counted as about to be replaced")
+		}
+	})
+	set(func() { c.nodes["b"].Hello.RunID = "b2" })
+	once("a node was restarted", true)
+	set(func() { c.nodes["b"].Hello.RunID = "b3" })
+	once("a node was restarted again", false)
+	set(func() { c.nodes["b"].Hello.AgentVersion = "9.9.9"; c.rollout = &rolloutState{} })
+	once("a new version, while the others are being updated", false)
+	now := time.Now()
+	set(func() { c.rollout.Ended = &now })
+	once("a new version", true)
+	set(func() { c.settings.LlamaBuild = "b300" })
+	once("another llama.cpp build", true)
+	set(func() { c.nodes["a"].KeepFreeRAMGB = 4 })
+	once("a node's settings", true)
+	fresh(&Heartbeat{LoadedModel: "x"})
+	once("the other model is still starting", false)
+
+	// With nothing else running the pool is the wanted state, and it is tried on and on.
+	for name, hb := range map[string]*Heartbeat{"nothing": {}, "the pool's own": {LoadedModel: "m", LlamaError: "no"}, "a model that stopped": {LoadedModel: "x", LlamaError: "no"}} {
+		if fresh(hb); !try() || !try() {
+			t.Errorf("%s runs: the pool is given up", name)
+		}
+	}
+
+	// A node that is just back has not said yet what it loads by itself.
+	fresh(&Heartbeat{recv: now.Add(-time.Hour)})
+	set(func() { c.peekLiveLocked("a").conn.since = now })
+	if try() {
+		t.Error("tried before the first report")
+	}
+	set(func() { c.liveLocked("a").hb = &Heartbeat{recv: now.Add(time.Second)} })
+	if !try() {
+		t.Error("not tried after a report that names no model")
+	}
+
+	// It is known after a restart of the controller, and forgotten when the pool loads or a person loads something.
+	b, _ := json.Marshal(c.nodes["a"])
+	var n NodeRec
+	if json.Unmarshal(b, &n); n.PoolGave == nil || *n.PoolGave != *c.nodes["a"].PoolGave {
+		t.Errorf("not saved: %+v", n.PoolGave)
+	}
+	if c.poolTried("a", nil); c.nodes["a"].PoolGave != nil {
+		t.Error("still counted as failed after it loaded")
 	}
 }

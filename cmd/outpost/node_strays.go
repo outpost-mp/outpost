@@ -61,6 +61,7 @@ func (n *Node) listStrays() []StrayModel {
 
 // looseModels makes models of the .gguf files that lie directly in the models folder. The parts of a split model
 // (big-00001-of-00003.gguf) are one model together, listed once every part is there: without one it cannot be loaded.
+// A vision projector is no model by itself and is left out: it belongs in a folder with its model.
 func looseModels(files []ModelFile) []StrayModel {
 	var out []StrayModel
 	type set struct {
@@ -71,6 +72,9 @@ func looseModels(files []ModelFile) []StrayModel {
 	sets := map[string]*set{}
 	var order []string
 	for _, f := range files {
+		if isMMProj(f.Path) {
+			continue
+		}
 		m := splitGGUFRe.FindStringSubmatch(f.Path)
 		if m == nil {
 			out = append(out, StrayModel{Name: modelNameFromFile(f.Path), Loose: true, Bytes: f.Bytes, Files: []ModelFile{f}})

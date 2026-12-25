@@ -95,7 +95,7 @@ func (c *Controller) foundModels() []foundModel {
 				continue // a library model of that name: adopting would mix two different things
 			}
 			if s.Loose && len(looseModels(s.Files)) == 0 {
-				continue // an older node lists each part of a split model by itself, and would take in only one
+				continue // an older node lists each part of a split model by itself, and would take in only one; or a projector alone
 			}
 			out = append(out, foundModel{Where: "node", Node: id, NodeName: displayName(n), Name: s.Name, Bytes: s.Bytes, Files: s.Files, Loose: s.Loose})
 		}

@@ -128,3 +128,16 @@ func TestOnlyHandPinnedRecordsLoadPinned(t *testing.T) {
 		t.Fatal("unpin failed")
 	}
 }
+
+// A vision projector alone is no model: it is not offered as one, neither from the controller's folder nor from a node's.
+func TestLooseProjectorIsNotAModel(t *testing.T) {
+	c := chatController(t)
+	os.MkdirAll(c.modelsStoreDir(), 0o755)
+	for _, f := range []string{"gemma.gguf", "mmproj-gemma-F16.gguf"} {
+		os.WriteFile(filepath.Join(c.modelsStoreDir(), f), ggufBytes(100, 'x'), 0o644)
+	}
+	c.nodes["n"] = &NodeRec{ID: "n", Hello: &Hello{StrayModels: []StrayModel{{Name: "mmproj-x", Loose: true, Files: []ModelFile{{Path: "mmproj-x.gguf", Bytes: 9}}}}}}
+	if f := c.foundModels(); len(f) != 1 || f[0].Name != "gemma" {
+		t.Errorf("found: %+v", f)
+	}
+}

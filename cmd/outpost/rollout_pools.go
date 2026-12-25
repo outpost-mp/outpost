@@ -33,7 +33,7 @@ func (c *Controller) poolMainsLocked() map[string]string {
 // by them, too.
 func (c *Controller) poolsThatWorkAgainLocked(run *rolloutRun) {
 	for id := range run.failing {
-		if c.servesNowLocked(id) != "" {
+		if c.servesNowLocked(id) != "" && !c.poolRestsLocked(id) {
 			delete(run.failing, id)
 			run.pools[id] = true
 		}
@@ -41,11 +41,15 @@ func (c *Controller) poolsThatWorkAgainLocked(run *rolloutRun) {
 }
 
 // poolSettledLocked says whether the pool that this node is the main node of answers, and nothing is about to stop it: no
-// member is away or about to restart, and the model does not have to be loaded again. A node without a pool is settled.
+// member is away or about to restart, and the model does not have to be loaded again. A node without a pool is settled, and
+// so is one where another model answers in the place of a pool that failed.
 func (c *Controller) poolSettledLocked(main string) bool {
 	n := c.nodes[main]
 	if n == nil || len(n.Pool) == 0 || !c.poolingOnLocked() {
 		return true
+	}
+	if c.poolRestsLocked(main) {
+		return c.servesNowLocked(main) != ""
 	}
 	return !n.PoolDue && !c.poolAwayLocked(main) && !slices.ContainsFunc(n.Pool, c.updatingLocked) && c.servesNowLocked(main) != ""
 }
@@ -147,7 +151,8 @@ func (c *Controller) firstStep(run *rolloutRun, first []canaryInfo, queue []stri
 		c.mu.Lock()
 		for i, in := range step {
 			// The first try of the new version with this pool: a model that does not load then counts as with a first node.
-			step[i].strict = run.pools[in.id] && c.poolCurrentLocked(run, in.id)
+			// So does the model that answered there in the place of a pool that had failed.
+			step[i].strict = (run.pools[in.id] || run.failing[in.id] && in.hadModel) && c.poolCurrentLocked(run, in.id)
 		}
 		c.mu.Unlock()
 		problem = c.judge(run, step, results, false)
@@ -241,6 +246,20 @@ func (c *Controller) waitPools(run *rolloutRun) (notLoaded []string) {
 			c.setWave("rolling", nil, 0, text)
 		}
 	}
+}
+
+// poolsUnchecked names the main nodes of pools that failed before this rollout restarted one of their nodes and are still
+// not loaded. Their nodes count as updated, but no pooled model was tried on the new version.
+func (c *Controller) poolsUnchecked(run *rolloutRun) (names []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id := range run.failing {
+		if n := c.nodes[id]; run.touched[id] && n != nil && len(n.Pool) > 0 && (c.poolRestsLocked(id) || !c.poolSettledLocked(id)) {
+			names = append(names, displayName(n))
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // poolComingBackLocked says whether this pool's model is to be loaded again and is not ready yet. A pool that was taken

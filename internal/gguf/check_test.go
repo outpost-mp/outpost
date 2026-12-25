@@ -83,3 +83,14 @@ func TestCheckNamedTemplates(t *testing.T) {
 		t.Fatalf("got %q", w)
 	}
 }
+
+// Only the first file of a split model names the architecture.
+func TestCheckLaterPartOfASplitModel(t *testing.T) {
+	for no, want := range []int{1, 0, 0} {
+		g := &ggufBuilder{}
+		g.u32("split.no", uint32(no))
+		if w := Check(bytes.NewReader(g.bytes()), 0); len(w) != want {
+			t.Errorf("part %d: %q", no+1, w)
+		}
+	}
+}

@@ -38,10 +38,11 @@ func filesDiffer(lib, node []ModelFile) bool {
 }
 
 // filesChange is called before m gets files. When a model that is in the library already changes (its publisher put up a
-// new version), copies of the version before stay good: no node is made to download it again.
+// new version), copies of the version before stay good: no node is made to download it again. What was read from the old
+// file's header goes; fillModelShape, which every caller starts, reads the new one.
 func (m *ModelRec) filesChange(files []ModelFile) {
 	if filesDiffer(files, m.Files) {
-		m.CheckCopies = false
+		m.CheckCopies, m.Shape = false, nil
 	}
 }
 

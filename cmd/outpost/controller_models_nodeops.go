@@ -379,7 +379,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.poolFreshLocked(id)
 	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
 	oldPool := n.Pool
-	n.LoadPrefs = &ml
+	n.LoadPrefs, n.PoolGave = &ml, nil
 	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
 	for _, h := range req.Pool {
 		if hn := c.nodes[h]; hn != nil {
