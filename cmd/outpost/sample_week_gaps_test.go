@@ -5,8 +5,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -182,5 +184,132 @@ func TestKilledForMemoryNeedsBothSigns(t *testing.T) {
 	}
 	if now > 0 && (killedForMemory(errors.New("exit status 1"), now-1) || killedForMemory(nil, now-1)) {
 		t.Error("it ended by itself")
+	}
+}
+
+// Taking a file out of a resource leaves the word index and the vectors as if it had never been there.
+func TestTheIndexAfterAFileIsRemoved(t *testing.T) {
+	passages := func(res ...string) *stashIndex {
+		ix := &stashIndex{dim: 2}
+		for i, r := range res {
+			ix.ps = append(ix.ps, Passage{Res: r, N: i + 1, Text: "the " + r + " pump needs " + strings.Repeat("oil ", len(r))})
+			ix.vecs = append(ix.vecs, float32(len(r)), 1)
+		}
+		ix.build()
+		return ix
+	}
+	ix := passages("one", "three", "eleven", "three", "nineteen")
+	ix.drop(func(p Passage) bool { return p.Res == "none" })
+	if len(ix.ps) != 5 {
+		t.Fatal("something went without a reason")
+	}
+	ix.drop(func(p Passage) bool { return p.Res == "three" })
+	want := passages("one", "eleven", "nineteen")
+	if !slices.Equal(ix.vecs, want.vecs) || !slices.Equal(ix.lens, want.lens) || ix.sum != want.sum || ix.avg != want.avg || !ix.built() {
+		t.Errorf("vectors %v, lengths %v, %d words, %v on average; want %v, %v, %d, %v", ix.vecs, ix.lens, ix.sum, ix.avg, want.vecs, want.lens, want.sum, want.avg)
+	}
+	for _, q := range []string{"nineteen pumps", "oil", "eleven", "three"} {
+		got, _, _ := ix.bm25(q)
+		exp, _, _ := want.bm25(q)
+		if !maps.Equal(got, exp) {
+			t.Errorf("%q: %v, want %v", q, got, exp)
+		}
+	}
+	for n, want := range map[int][]int{1: {3}, 3: {3, 1, 2}, 9: {3, 1, 2, 4, 0}} {
+		if got := best([]float32{1, 5, 5, 7, 2}, n); !slices.Equal(got, want) {
+			t.Errorf("the best %d: %v, want %v", n, got, want)
+		}
+	}
+}
+
+// Someone who loses a project, or the account, has only that work stopped, and none of it goes on after a restart.
+func TestWhoseWorkIsStopped(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, chats: map[string]*Chat{}}
+	stopped := map[string]bool{}
+	for _, x := range []struct{ id, owner, project, status string }{
+		{"here", "u1", "p", "interrupted"}, {"asks", "u1", "p", "awaiting_approval"}, {"ended", "u1", "p", "done"}, {"failed", "u1", "p", "failed"},
+		{"elsewhere", "u1", "q", "interrupted"}, {"theirs", "u2", "p", "interrupted"},
+	} {
+		c.tasks[x.id] = &Task{ID: x.id, Owner: x.owner, ProjectID: x.project, Status: x.status, AutoResume: true, dir: t.TempDir()}
+		c.chats[x.id] = &Chat{ID: x.id, Owner: x.owner, ProjectID: x.project, cancel: func() { stopped[x.id] = true }}
+	}
+	now := func() string {
+		var out []string
+		for _, id := range slices.Sorted(maps.Keys(c.tasks)) {
+			if tk := c.tasks[id]; tk.Status == "cancelled" && !tk.AutoResume {
+				out = append(out, id)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	c.stopWorkOf("u1", "p", "it is no longer shared with you")
+	if got := now(); got != "asks here" {
+		t.Errorf("tasks stopped: %q", got)
+	}
+	if got := strings.Join(slices.Sorted(maps.Keys(stopped)), " "); got != "asks ended failed here" {
+		t.Errorf("conversations stopped: %q", got)
+	}
+	if m := c.tasks["here"].Messages; len(m) != 1 || !strings.Contains(m[0].Text, "no longer shared with you. Files written so far are kept") {
+		t.Errorf("the task says %+v", m)
+	}
+	c.stopWorkOf("u1", "", "the account was switched off")
+	if got := now(); got != "asks elsewhere here" || stopped["theirs"] || !stopped["elsewhere"] {
+		t.Errorf("tasks stopped with the account: %q, conversations %v", got, stopped)
+	}
+}
+
+// Damaged records are named in one notice and left where they are; the whole ones are used.
+func TestDamagedRecordsAreNamed(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir()}
+	type rec struct{ ID string }
+	dir := filepath.Join(c.dataDir, "things")
+	for id, text := range map[string]string{"a": `{"ID":"a"}`, "b": `{"ID":"other"}`, "c": `{"ID"`, "d": ""} {
+		if err := os.MkdirAll(filepath.Join(dir, id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if id != "d" { // a folder somebody made
+			if err := os.WriteFile(filepath.Join(dir, id, "rec.json"), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var used []string
+	load := func(d string) {
+		loadItems(c, "thing", d, "rec.json", func(x *rec) string { return x.ID }, func(folder string, x *rec) { used = append(used, filepath.Base(folder)+x.ID) })
+	}
+	load(dir)
+	if !slices.Equal(used, []string{"aa"}) {
+		t.Errorf("used: %q", used)
+	}
+	if n := c.recovered.notes; len(n) != 1 || !strings.HasPrefix(n[0], "2 things could not be read") || !strings.Contains(n[0], filepath.Join("things", "b", "rec.json")) || !strings.Contains(n[0], filepath.Join("things", "c", "rec.json")) {
+		t.Errorf("notices: %q", n)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "c", "rec.json")); string(b) != `{"ID"` {
+		t.Errorf("the damaged record was changed: %q", b)
+	}
+	if load(filepath.Join(c.dataDir, "missing")); len(c.recovered.notes) != 1 {
+		t.Errorf("a folder that is not there yet: %q", c.recovered.notes)
+	}
+	if load(filepath.Join(dir, "a file")); len(c.recovered.notes) != 2 {
+		t.Errorf("a folder that cannot be read: %q", c.recovered.notes)
+	}
+}
+
+// Sign-ins that ran out while the controller was off are gone after the start.
+func TestExpiredSignInsAreNotReadBack(t *testing.T) {
+	c := sessionTestController(t.TempDir())
+	for name, left := range map[string]time.Duration{"live": time.Hour, "over": -time.Minute} {
+		c.sessions[sessionKey(name)] = savedSession{time.Now().Add(left), sessionMeta{User: "u1", Created: time.Now().Add(-2 * time.Hour)}}
+	}
+	if err := os.WriteFile(c.sessionsPath(), c.encodeSessionsLocked(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := sessionTestController(c.dataDir)
+	after.loadSessions()
+	if _, ok := after.sessions[sessionKey("live")]; !ok || len(after.sessions) != 1 {
+		t.Errorf("signed in after the start: %d", len(after.sessions))
 	}
 }
