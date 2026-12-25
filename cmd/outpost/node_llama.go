@@ -268,8 +268,9 @@ func (n *Node) fetchRest(urlPath, part string, h hash.Hash, have int64, progress
 type llamaMgr struct {
 	n       *Node
 	mu      sync.Mutex
-	newest  string // model named by the newest ticket when it was a load ("" for any other request)
-	srv     *child // the running llama-server; nil when there is none
+	newest  string    // model named by the newest ticket when it was a load ("" for any other request)
+	srv     *child    // the running llama-server; nil when there is none
+	last    lastChild // the one that was stopped last
 	port    int
 	model   string
 	opts    ModelLoad // what runs, with everything the node added
@@ -481,6 +482,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 		l.cold = nil
 	}
 	srv := l.srv
+	l.last.set(srv)
 	l.srv, l.ready, l.model = nil, false, ""
 	l.gen++
 	l.epoch++
@@ -495,6 +497,10 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 		l.n.pushHeartbeat()
 		l.n.kvBeforeStop(kv, kvSrv) // seal the chats' caches while the server can still write them
 		srv.stop()
+		l.n.noteGPUStop()
+	} else if l.last.wait() {
+		// Another request is still stopping the one before (an unload, and at once a load): with that beside it, the
+		// next model would find the graphics card full and be put into RAM.
 		l.n.noteGPUStop()
 	}
 	l.n.kvAfterStop(kv)

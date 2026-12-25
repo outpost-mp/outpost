@@ -494,7 +494,8 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 			return nil, err
 		}
 	} else {
-		n.sd.stopIdle() // it would take memory from what is measured
+		n.sd.stopIdle() // it would take memory from what is measured, as would a model that is just being unloaded
+		n.waitStopped()
 	}
 
 	hw := detectHardware()

@@ -357,7 +357,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock:   "mu wakeMu yieldMu yieldTurn",
 			gStart:    "n pause",
-			gOwn:      "rechecking",
+			gOwn:      "rechecking last",
 			"yieldMu": "yield",
 			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
 				"key fwds idleAfter lastUsed cold kv locked loading checking testing collapses collapsing reloadedAt nonsense again againErr portTries telling",
@@ -368,7 +368,7 @@ var nodeFieldGuards = []fieldGuardSet{
 		guard: fieldsOf(map[string]string{
 			gIsLock: "opMu mu wakeMu",
 			gStart:  "n pause",
-			gOwn:    "installing",
+			gOwn:    "installing last",
 			gMu:     "seq wants loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{

@@ -133,6 +133,7 @@ type vllmMgr struct {
 	loadSeq    int                // the request number of the load that started the current process
 	cancelLoad context.CancelFunc // ends the wait of the load in progress
 	srv        *child             // the running vllm serve; nil when there is none
+	last       lastChild          // the one that was stopped last
 	gen        int
 	model      string
 	port       int
@@ -738,6 +739,7 @@ func (v *vllmMgr) stopWhen(allowed func() bool, clearErr bool) bool {
 		return false
 	}
 	srv, had := v.srv, v.model != ""
+	v.last.set(srv)
 	v.srv, v.model, v.ready, v.loadSeq = nil, "", false, 0
 	v.gen++
 	if clearErr {

@@ -901,14 +901,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.unload":
 			n.vllm.forget()
 			ticket := n.beginBoth()
-			go func() { // a load that came in after this unload keeps its model, one that came before gives way
-				had := n.vllm.stopIf(ticket)
-				if _, ok := n.llama.stopIf(ticket); ok || had {
-					n.saveAutoload(nil)
-				}
-				n.opStatus("model.unload", "", "done", 0, 0, "")
-				n.resendHello()
-			}()
+			go n.unloadAsked(ticket)
 		case "model.remove":
 			var mr ModelRemove
 			if json.Unmarshal(env.Body, &mr) == nil {
@@ -1366,6 +1359,17 @@ func (n *Node) loadAsked(ml ModelLoad, want int) {
 	if n.llama.tookEffect(ml.Name, want) { // not one that was refused: the settings that run stay the ones to load at the next start
 		n.saveAutoload(&ml)
 	}
+}
+
+// unloadAsked unloads the model for an unload that arrived with this ticket. A load that came in after it keeps its
+// model, one that came before gives way.
+func (n *Node) unloadAsked(ticket int) {
+	had := n.vllm.stopIf(ticket)
+	if _, ok := n.llama.stopIf(ticket); ok || had {
+		n.saveAutoload(nil)
+	}
+	n.opStatus("model.unload", "", "done", 0, 0, "")
+	n.resendHello()
 }
 
 func (n *Node) runJob(jd JobDispatch) { n.acceptJob(jd)() }
