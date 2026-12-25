@@ -49,7 +49,8 @@ def conversation(x):
     cid = x.ok("POST", "/api/chats", {"text": "What does notes.txt say?", "node": "auto", "project_id": pid})["id"]
     x.later(lambda: x.call("DELETE", f"/api/chats/{cid}"), "delete chat")
     c = x.wait("the project conversation's answer",
-           lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= 2 else None)(x.ok("GET", f"/api/chats/{cid}")), 240)
+           lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= 2 else None)(x.ok("GET", f"/api/chats/{cid}")), 240,
+           state=lambda: x.chat_state(cid))
     last = c["messages"][-1]
     assert last.get("role") == "assistant" and not last.get("error"), f"the answer failed: {last.get('error') or last.get('role')}"
     if "pelican" not in (last.get("text") or "").lower():  # a small model may miss it: reported, as answers are in this tier
@@ -96,7 +97,8 @@ def thread_routing(x):
     x.ok("POST", f"/api/projects/{pid}/file", {"path": "parser.py", "content": "def parse(text):\n    \"\"\"Split 'key=value' lines into a dict; raises ValueError on a line without '='.\"\"\"\n    out = {}\n    for line in text.splitlines():\n        if not line.strip():\n            continue\n        key, sep, value = line.partition('=')\n        if not sep:\n            raise ValueError('bad line: ' + line)\n        out[key.strip()] = value.strip()\n    return out\n"})
 
     def idle(cid, n):
-        return x.wait("the project chat's answer", lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= n else None)(x.ok("GET", f"/api/chats/{cid}")), 300)
+        return x.wait("the project chat's answer", lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= n else None)(x.ok("GET", f"/api/chats/{cid}")), 300,
+                      state=lambda: x.chat_state(cid))
 
     main = x.ok("POST", "/api/chats", {"project_id": pid, "node": "auto",
                                        "text": "Please review the whole parser module and write up how it handles errors, with examples."})["id"]

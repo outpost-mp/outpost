@@ -661,9 +661,13 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 
 // beginAnswerLocked answers the conversation as it stands (its last message is
 // the user's) in the background. It is called with ch.mu held and Busy empty,
-// and unlocks ch.mu. alts and ver, when set, become the new answer's other
+// and unlocks ch.mu. A deleted chat is not answered. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	if ch.deleted { // a message still on its way to a chat that is gone (queueToThread): it must not keep a node busy
+		ch.mu.Unlock()
+		return
+	}
 	if c.accountOff(ch.Owner) { // a message queued before the account was switched off: nothing answers in its name
 		ch.mu.Unlock()
 		return
@@ -777,7 +781,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var found *stashFound
 		var pj *projectCtx
 		capCtx, kept := withCaptureIDs(ctx, ch.ID) // the calls an admin's call captures keep for this answer (callcapture.go)
+		routed := false                            // the message went to a thread without the chat model (project_route_direct.go)
+		if proj != nil && !cloud && pref != chatResearch && len(alts) == 0 {
+			msg, routed = c.routeAtOnce(ctx, proj, ch)
+		}
 		switch {
+		case routed:
 		case cloud:
 			started()
 			msg = c.answerProjectCloud(capCtx, ch, proj)
@@ -800,7 +809,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		msg.Outside = outFlag.get() || pj.tainted() || lastUserOutside(ch)
 		if pref != chatResearch && msg.Error == "" {
 			switch {
-			case cloud:
+			case cloud, routed:
 			case proj != nil:
 				c.applyProjectBlocks(ch, proj, &msg, scope, outFlag.get() || pj.tainted() || chatOutside(ch))
 			default:
