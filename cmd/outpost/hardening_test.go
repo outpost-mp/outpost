@@ -543,3 +543,46 @@ func TestDisabledAccountCredentials(t *testing.T) {
 		}
 	}
 }
+
+// A controller that ended in the middle of a backup left the part file in the backup folder for good. The next backup
+// removes it, and nothing that may be somebody else's or still being written.
+func TestScheduledBackupRemovesOldParts(t *testing.T) {
+	c := authTestController(t)
+	out := t.TempDir()
+	enc, err := c.encrypt("a long passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.settings = Settings{BackupEnabled: true, BackupDir: out, BackupPassEnc: enc}
+	put := func(name string, age time.Duration) {
+		p := filepath.Join(out, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		os.Chtimes(p, at, at)
+	}
+	const week = 7 * 24 * time.Hour
+	keep := []string{"photos.part", "outpost-backup-mine.opb.part", "my-outpost-backup-20260101-030000.opb.part", "outpost-backup-20260101-030000.opb.part.txt"}
+	for _, n := range keep {
+		put(n, week)
+	}
+	put("outpost-backup-20260101-030000.opb.part", week)
+	put("outpost-backup-20260102-030000.opb.part", time.Hour) // another controller's, still being written
+	os.Mkdir(filepath.Join(out, "outpost-backup-20260103-030000.opb.part"), 0o700)
+	os.Chtimes(filepath.Join(out, "outpost-backup-20260103-030000.opb.part"), time.Now().Add(-week), time.Now().Add(-week))
+	if err := c.runScheduledBackup(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "outpost-backup-20260101-030000.opb.part")); !os.IsNotExist(err) {
+		t.Errorf("the old part file is still there (%v)", err)
+	}
+	for _, n := range append(keep, "outpost-backup-20260102-030000.opb.part", "outpost-backup-20260103-030000.opb.part") {
+		if _, err := os.Stat(filepath.Join(out, n)); err != nil {
+			t.Errorf("%s was removed", n)
+		}
+	}
+	if fs, _ := filepath.Glob(filepath.Join(out, "outpost-backup-*.opb")); len(fs) != 1 {
+		t.Errorf("backups: %v", fs)
+	}
+}
