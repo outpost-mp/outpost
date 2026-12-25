@@ -154,11 +154,16 @@ func (c *Controller) waitWave(run *rolloutRun, queue []string, size int) (wave, 
 	}
 }
 
-// copiesBackWait is how long the slowest of the models that this rollout stopped may take to be loaded again.
+// copiesBackWait is how long the slowest of the models that this rollout stopped, and that are not back, may take to be loaded again.
 func (c *Controller) copiesBackWait(run *rolloutRun) time.Duration {
 	most := rolloutModelWait
 	for id := range run.touched {
-		most = max(most, c.modelBackWait(id))
+		c.mu.Lock()
+		away := run.serves[id] != "" && c.servesNowLocked(id) == ""
+		c.mu.Unlock()
+		if away {
+			most = max(most, c.reloadWait(id))
+		}
 	}
 	return most
 }

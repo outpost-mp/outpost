@@ -62,7 +62,7 @@ func (r *rolloutState) untestedLocked(rel *Release) bool {
 // Timings, shortened by tests.
 var (
 	rolloutBackWait  = 15 * time.Minute       // for a node to reconnect on the new version, from its last word on
-	rolloutModelWait = 15 * time.Minute       // for its model to be loaded again; a big one gets longer (modelBackWait)
+	rolloutModelWait = 20 * time.Minute       // for its model to be loaded again; a big one gets longer (reloadWait)
 	rolloutPoll      = 250 * time.Millisecond // in-memory reads only, so a short poll costs nothing
 	rolloutCallWait  = 3 * time.Minute        // for each check call
 )
@@ -539,6 +539,7 @@ func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time
 // is ready while the node is in fact reloading it, so a call sent on it fails with inference_unavailable.
 func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	start := time.Now()
+	var failing time.Time // since when it has reported an error and no model
 	for {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
@@ -548,7 +549,13 @@ func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 		} else if fresh && (hb.Paused || hb.GPUYielding) {
 			return nil // paused meanwhile, or a game has the GPU: that says nothing about the build either
 		}
-		if time.Since(start) > c.modelBackWait(id) {
+		if hb == nil || !hb.recv.After(since) || hb.LlamaError == "" || hb.LoadedModel != "" {
+			failing = time.Time{}
+		} else if failing.IsZero() {
+			failing = time.Now()
+		}
+		// A load that has failed for good does not get the time of a slow one. An error alone may be from before a retry.
+		if time.Since(start) > c.reloadWait(id) || !failing.IsZero() && time.Since(failing) > rolloutModelWait {
 			c.mu.Lock()
 			n := c.nodes[id]
 			pooled := n != nil && len(n.Pool) > 0 && c.poolingOnLocked() // its helpers may have been away as well
@@ -619,9 +626,10 @@ func (c *Controller) isYielding(id string) bool {
 	return hb != nil && hb.GPUYielding
 }
 
-// modelBackWait is how long this node's model may take to be loaded again: rolloutModelWait and the extra time that the
-// node itself gives the start of a big or pooled model (loadLimit). With less, a slow load looks like a bad build.
-func (c *Controller) modelBackWait(id string) time.Duration {
+// reloadWait is how long this node's model may take to be loaded again: rolloutModelWait and the extra time that the
+// node itself gives the start of a big or pooled model (loadLimit). With less than the node's own limit, a slow load looks
+// like a bad build.
+func (c *Controller) reloadWait(id string) time.Duration {
 	var names []string
 	pooled := false
 	c.mu.Lock()

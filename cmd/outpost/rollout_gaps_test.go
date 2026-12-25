@@ -515,17 +515,43 @@ func TestCheckWaitsForABigModel(t *testing.T) {
 		"nothing":        {nil, nil, 0},
 	} {
 		c.nodes["a"].LoadPrefs, c.nodes["a"].Pool = want.prefs, want.pool
-		if got := c.modelBackWait("a") - rolloutModelWait; got != want.extra {
+		if got := c.reloadWait("a") - rolloutModelWait; got != want.extra {
 			t.Errorf("%s: %s more, want %s", name, got, want.extra)
 		}
 	}
-	if got := c.modelBackWait("b") - rolloutModelWait; got != 30*time.Minute {
+	if got := c.reloadWait("b") - rolloutModelWait; got != 30*time.Minute {
 		t.Errorf("loaded by hand on the node: %s more", got)
 	}
-	if got := c.copiesBackWait(&rolloutRun{touched: map[string]bool{"b": true, "c": true}}) - rolloutModelWait; got != 30*time.Minute {
+	run := &rolloutRun{touched: map[string]bool{"b": true, "c": true}, serves: map[string]string{"b": "big", "c": "small"}}
+	if got := c.copiesBackWait(run) - rolloutModelWait; got != 30*time.Minute {
 		t.Errorf("a wave waits %s more, want what the slowest model needs", got)
+	}
+	c.liveLocked("b").hb.InferenceRdy = true
+	if got := c.copiesBackWait(run) - rolloutModelWait; got != 0 {
+		t.Errorf("a wave waits %s more for a model that is back", got)
 	}
 	if rolloutModelWait < readyLimit {
 		t.Errorf("the check gives up after %s, before the node does (%s)", rolloutModelWait, readyLimit)
+	}
+}
+
+// A load that failed for good is not given the time of a slow one: the bad build must go back soon.
+func TestCheckDoesNotWaitForAFailedLoad(t *testing.T) {
+	c := rolloutRig(t)
+	w := rolloutModelWait
+	rolloutModelWait = 300 * time.Millisecond
+	t.Cleanup(func() { rolloutModelWait = w })
+	c.models = map[string]*ModelRec{"big": {Name: "big", Files: []ModelFile{{Bytes: 90 << 30}}}}
+	c.nodes["a"].LoadPrefs = &ModelLoad{Name: "big"}
+	c.liveLocked("a").hb = &Heartbeat{LlamaError: "llama-server ended", recv: time.Now()}
+	done := make(chan error, 1)
+	go func() { done <- c.checkCanaryModel("a", time.Now().Add(-time.Second)) }()
+	select {
+	case err := <-done:
+		if err == nil || errors.Is(err, errStillLoading) {
+			t.Errorf("a failed load: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("still waiting for a load that has failed")
 	}
 }
