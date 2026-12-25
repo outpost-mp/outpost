@@ -427,6 +427,9 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		defer func() {
 			if p := recover(); p != nil { // running after a fault (crash.go)
 				defer crashAfterCleanup("loadPipeline", p)()
+				if err == nil { // the clean-up below reads err, and a fault is not a success
+					err = errInternal
+				}
 			}
 			c.poolLoaded(id, pool, err)
 		}()
@@ -459,6 +462,9 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		defer func() {
 			if p := recover(); p != nil { // running after a fault (crash.go)
 				defer crashAfterCleanup("loadPipeline", p)()
+				if err == nil { // the clean-up below reads err, and a fault is not a success
+					err = errInternal
+				}
 			}
 			c.releaseAfterFailedLoad(ctx, pool, err)
 		}()

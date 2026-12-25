@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,18 +25,20 @@ import (
 // where they were, so the rule is:
 //
 //   - A panic ends the program at once with a report (crash-<time>.txt in the data folder), and
-//     systemd or launchd starts it again. The owner is told after the restart. That covers
+//     systemd starts it again. The owner is told after the restart. That covers
 //     background work (Go ends the program by itself; debug.SetCrashOutput keeps what it prints)
 //     and requests (crashGuard, instead of net/http's quiet recovery).
 //   - Work on one item that somebody gave Outpost ends alone instead, marked as failed: a task's
-//     run, a subtask's run, and the indexing of one Artifacts file. A task could start again after
+//     run, a subtask's run, and the indexing of one Artifacts file. (Not every goroutine a task
+//     starts: the extra best-of copies, a redo by the planner and a task's model loads still end
+//     the program.) A task could start again after
 //     the restart and fail again, and a file that Outpost cannot read must not end the controller.
 //     They call crashSurvived, which still ends the program if a lock was left held.
 //   - Reading a document somebody uploaded keeps its own recover (docextract*.go): those libraries
 //     report a damaged file by panicking, and no lock is held there.
 //   - A request that fails ends alone too (crashCareful) where ending the program would do more
-//     harm than good: when nothing would start the controller again (it was started by hand, as on
-//     Windows and macOS), and after crashBrakeAfter crashes within crashBrakeWindow, so that one
+//     harm than good: when nothing would start the controller again (it does not run as the
+//     systemd service: started by hand, or on Windows or macOS), and after crashBrakeAfter crashes within crashBrakeWindow, so that one
 //     page that fails every time it is asked for cannot keep the whole cluster restarting. The
 //     freeze watchdog still ends a controller whose lock stays held.
 //   - After a second crash within crashRepeatWindow, interrupted tasks wait for Resume instead of
@@ -63,8 +66,8 @@ const (
 )
 
 var (
-	crashProbe   = time.Minute // how long a clean-up or a lock may take after a fault before it counts as stuck
-	crashExit    = os.Exit     // tests put their own
+	crashProbe   = time.Minute             // how long a clean-up or a lock may take after a fault before it counts as stuck
+	crashExit    atomic.Pointer[func(int)] // tests put their own; nil is os.Exit
 	crashMu      sync.Mutex
 	crashFile    *os.File    // the open report, nil before startCrashReports and in tests
 	crashCareful atomic.Bool // a request that fails ends alone for this run
@@ -99,11 +102,13 @@ func crashStack(p any) []byte {
 	return debug.Stack()
 }
 
-// supervised reports whether something starts the controller again when it ends: systemd names
-// each start of a unit, and the launchd job sets its own mark (install_launchd.go).
-func supervised() bool {
-	return os.Getenv("INVOCATION_ID") != "" || os.Getenv("OUTPOST_LAUNCHD") == "1"
-}
+// errInternal is what a clean-up step that reads its function's error sees after a panic.
+var errInternal = errors.New("internal error in Outpost; the controller log has the details")
+
+// supervised reports whether something starts the controller again when it ends: it runs as the
+// outpost-controller systemd service (install.go: Restart=always). Outpost installs no service for
+// a controller on macOS or Windows, and one started by hand is not started again anywhere.
+func supervised() bool { return runsAsControllerService() }
 
 // startCrashReports runs once at start-up, before any other goroutine. It names the report of the
 // run before this one (if that run crashed), keeps the newest few, opens this run's report and has
@@ -173,28 +178,32 @@ func crashNow(where string, p any) {
 	panic(p)
 }
 
-// crashEnd writes the report and ends the program. The report first: a log that cannot be
-// written (a full pipe) must not stand between a fault and the restart.
+// crashEnd writes the report and ends the program. Neither a disk nor a log that takes nothing
+// may stand between a fault and the restart, so both get a few seconds and no more.
 func crashEnd(where string, p any, stack []byte) {
 	text := fmt.Sprintf("Outpost %s controller, %s: internal error in %s: %s\nPlease attach this file to a bug report.\n\n%s\n",
 		Version, time.Now().Format(time.RFC3339), where, crashMsg(p), stack)
-	crashMu.Lock()
-	if crashFile != nil {
-		_, _ = crashFile.WriteString(text + "\nAll goroutines:\n\n")
-		_ = pprof.Lookup("goroutine").WriteTo(crashFile, 2)
-		_ = crashFile.Sync()
-	}
-	crashMu.Unlock()
-	logged := make(chan struct{})
+	told := make(chan struct{})
 	go func() {
+		defer close(told)
+		crashMu.Lock()
+		if crashFile != nil {
+			_, _ = crashFile.WriteString(text + "\nAll goroutines:\n\n")
+			_ = pprof.Lookup("goroutine").WriteTo(crashFile, 2)
+			_ = crashFile.Sync()
+		}
+		crashMu.Unlock()
 		log.Printf("crash: internal error in %s: %s. The controller ends now; the report is in the data folder.\n%s", where, crashMsg(p), text)
-		close(logged)
 	}()
 	select {
-	case <-logged:
-	case <-time.After(5 * time.Second):
+	case <-told:
+	case <-time.After(10 * time.Second):
 	}
-	crashExit(crashExitCode)
+	if exit := crashExit.Load(); exit != nil {
+		(*exit)(crashExitCode)
+		return
+	}
+	os.Exit(crashExitCode)
 }
 
 // crashAfterCleanup is for a clean-up step that runs because of a panic (see the lines above). It

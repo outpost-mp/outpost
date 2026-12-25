@@ -81,6 +81,7 @@ func checkKey(m *ModelRec) string {
 func (c *Controller) checkModelFiles(m *ModelRec) {
 	if p := recover(); p != nil { // running after a fault (crash.go)
 		defer crashAfterCleanup("checkModelFiles", p)()
+		return // not a moment to read a whole model: pass the fault on at once
 	}
 
 	c.mu.Lock()

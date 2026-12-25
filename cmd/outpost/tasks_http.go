@@ -1095,6 +1095,7 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 			// again. crashSurvived ends the program after all if the fault left the task's lock or a big one held.
 			if p := recover(); p != nil {
 				c.crashSurvived("task "+t.ID, p, &t.mu)
+				cancel() // its subtasks may still run: they stop too
 				t.mu.Lock()
 				t.Error = crashMsg(p)
 				t.mu.Unlock()

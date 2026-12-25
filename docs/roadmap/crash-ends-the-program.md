@@ -17,12 +17,14 @@ The rule now (`cmd/outpost/crash.go`):
   folder (the newest 3; in Download diagnostics), with every goroutine, and the owner gets a notification after the restart. This also covers
   faults nothing can catch, such as two goroutines writing one map (`debug.SetCrashOutput`).
 - A request that fails ends the program too (`crashGuard`), instead of only that request.
-- Work on one item that somebody gave Outpost ends alone, marked as failed: a task's run, a subtask's run (new: it used to end the program) and
-  the indexing of one Artifacts file. All three still end the program if the fault left the item's lock or one of the two big locks held
-  (`crashSurvived`).
-- A request that fails ends alone where ending the program would do more harm: on a controller that nothing starts again (started by hand, as
-  on Windows and macOS; known by systemd's or launchd's mark in the environment), and after 3 crashes within 10 minutes (the brake), so a page
-  that fails every time it is asked for cannot keep the cluster restarting. The freeze watchdog still restarts a controller whose lock stays held.
+- Work on one item that somebody gave Outpost ends alone, marked as failed: a task's run (its subtasks are stopped with it), a subtask's
+  run (new: it used to end the program) and the indexing of one Artifacts file. All three still end the program if the fault left the item's
+  lock or one of the two big locks held (`crashSurvived`). Not every part of a task: the extra best-of copies, a redo by the planner and a
+  task's model loads run on their own and still end the program.
+- A request that fails ends alone where ending the program would do more harm: on a controller that nothing starts again (one that does not
+  run as the `outpost-controller` systemd service: started by hand, or on Windows or macOS), and after 3 crashes within 10 minutes (the
+  brake), so a page that fails every time it is asked for cannot keep the cluster restarting. Even there the controller ends if the request
+  left a lock held: by the freeze watchdog, or by a clean-up step that waits for that lock.
 - After a second crash within an hour, interrupted tasks wait for Resume instead of resuming by themselves, in case one of them is the cause.
 - A clean-up step that takes a lock (about 50 deferred calls: 9 shared functions such as `releaseNode` and `endPipeline`, and two dozen function
   literals) first asks whether it runs because of a fault. It then does its work as before and passes the fault on, but if it has not finished
@@ -34,4 +36,5 @@ Reading an uploaded document keeps its own recover (`docextract*.go`): those lib
 
 Not covered: the node side (its launcher or service starts a node again after a crash; its clean-up steps are not checked by the new test);
 a lock other than the item's own and the two big ones that a task or an indexing run left held (a project's, a chat's) is not noticed;
-background work on a controller started by hand still ends it, as before.
+background work on a controller started by hand still ends it, as before; a subtask that fails in its review, after its files were saved,
+is reported as failed and written again.

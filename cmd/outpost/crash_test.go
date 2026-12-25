@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -94,18 +95,34 @@ func TestCrashEndsTheProgram(t *testing.T) {
 	}
 }
 
-// stubCrashExit records instead of ending the test binary.
-func stubCrashExit(t *testing.T) *int {
+// crashStub stands in for ending the program.
+type crashStub struct {
+	code atomic.Int32  // what the program would have ended with, -1 while it has not
+	hit  chan struct{} // gets one value per end
+}
+
+func (st *crashStub) ended() int { return int(st.code.Load()) }
+func (st *crashStub) reset()     { st.code.Store(-1) }
+
+// stubCrashExit records instead of ending the test binary. Locks and clean-up steps get the real,
+// long limit unless a test sets crashProbe itself (and then waits for st.hit before it ends, so
+// that no timer finds the real exit put back).
+func stubCrashExit(t *testing.T) *crashStub {
 	t.Helper()
-	code := new(int)
-	*code = -1
-	old, oldProbe, oldCareful := crashExit, crashProbe, crashCareful.Load()
-	var mu sync.Mutex
-	crashExit = func(c int) { mu.Lock(); *code = c; mu.Unlock() }
-	t.Cleanup(func() { mu.Lock(); mu.Unlock() }) //nolint:staticcheck // let a late exit finish before the stub goes
-	crashProbe = 200 * time.Millisecond
-	t.Cleanup(func() { crashExit, crashProbe = old, oldProbe; crashCareful.Store(oldCareful) })
-	return code
+	st := &crashStub{hit: make(chan struct{}, 16)}
+	st.reset()
+	exit := func(c int) {
+		st.code.Store(int32(c))
+		st.hit <- struct{}{}
+	}
+	oldProbe, oldCareful := crashProbe, crashCareful.Load()
+	crashExit.Store(&exit)
+	t.Cleanup(func() {
+		crashExit.Store(nil)
+		crashProbe = oldProbe
+		crashCareful.Store(oldCareful)
+	})
+	return st
 }
 
 func TestCrashReportsAreNamedKeptAndTold(t *testing.T) {
@@ -209,20 +226,20 @@ func TestCrashInARequest(t *testing.T) {
 		}
 		return err
 	}
-	if err := get("/ok"); err != nil || *code != -1 {
-		t.Fatalf("a request that works: %v, exit %d", err, *code)
+	if err := get("/ok"); err != nil || code.ended() != -1 {
+		t.Fatalf("a request that works: %v, exit %d", err, code.ended())
 	}
-	if err := get("/abort"); err == nil || *code != -1 {
-		t.Fatalf("a handler that drops its connection is not a fault: %v, exit %d", err, *code)
+	if err := get("/abort"); err == nil || code.ended() != -1 {
+		t.Fatalf("a handler that drops its connection is not a fault: %v, exit %d", err, code.ended())
 	}
-	if _ = get("/x"); *code != crashExitCode {
-		t.Fatalf("a request that fails must end the program, exit %d", *code)
+	if _ = get("/x"); code.ended() != crashExitCode {
+		t.Fatalf("a request that fails must end the program, exit %d", code.ended())
 	}
 	// With the brake on, only the request ends, and its connection is dropped so that nothing reads half an answer as whole.
-	*code = -1
+	code.reset()
 	crashCareful.Store(true)
-	if err := get("/x"); err == nil || *code != -1 {
-		t.Fatalf("under the brake: %v, exit %d", err, *code)
+	if err := get("/x"); err == nil || code.ended() != -1 {
+		t.Fatalf("under the brake: %v, exit %d", err, code.ended())
 	}
 	if err := get("/ok"); err != nil {
 		t.Fatalf("the controller must go on answering under the brake: %v", err)
@@ -238,16 +255,17 @@ func TestCrashSurvivedChecksTheLocks(t *testing.T) {
 		c.crashSurvived("a test", "boom", &own)
 		return nil
 	}
-	if again := survive(); again != nil || *code != -1 {
-		t.Fatalf("no lock was held: exit %d, %v", *code, again)
+	if again := survive(); again != nil || code.ended() != -1 {
+		t.Fatalf("no lock was held: exit %d, %v", code.ended(), again)
 	}
+	crashProbe = 300 * time.Millisecond // only the held locks below wait this long
 	for name, mu := range map[string]sync.Locker{"the item's own lock": &own, "the controller's lock": &c.mu, "the chat list's lock": &c.chatMu} {
-		*code = -1
+		code.reset()
 		mu.Lock()
 		again := survive()
 		mu.Unlock()
-		if *code != crashExitCode || again != "boom" {
-			t.Errorf("%s was left held and the program went on (exit %d)", name, *code)
+		if code.ended() != crashExitCode || again != "boom" {
+			t.Errorf("%s was left held and the program went on (exit %d)", name, code.ended())
 		}
 	}
 }
@@ -280,8 +298,8 @@ func TestTaskThatFailsInternallyEndsAlone(t *testing.T) {
 		task.mu.Lock()
 		status, msg := task.Status, task.Error
 		task.mu.Unlock()
-		if status != "failed" || !strings.Contains(msg, "nil pointer") || strings.Contains(msg, "goroutine") || *code != -1 {
-			t.Fatalf("through a clean-up %v: status %q, error %q, exit %d", throughCleanup, status, msg, *code)
+		if status != "failed" || !strings.Contains(msg, "nil pointer") || strings.Contains(msg, "goroutine") || code.ended() != -1 {
+			t.Fatalf("through a clean-up %v: status %q, error %q, exit %d", throughCleanup, status, msg, code.ended())
 		}
 		c.mu.Lock()
 		held := c.peekLiveLocked("n").reserved
@@ -296,7 +314,6 @@ func TestTaskThatFailsInternallyEndsAlone(t *testing.T) {
 // its lock, the program ends instead of waiting for ever.
 func TestCleanupAfterAFault(t *testing.T) {
 	code := stubCrashExit(t)
-	crashProbe = 300 * time.Millisecond
 	c := chatController(t)
 	run := func(holdLock bool, throw any) (got any) {
 		c.mu.Lock()
@@ -312,21 +329,21 @@ func TestCleanupAfterAFault(t *testing.T) {
 			panic(throw)
 		}()
 		if holdLock {
-			time.Sleep(3 * crashProbe)
-			c.mu.Unlock() // the stub did not end the program: let the goroutine go
+			<-code.hit    // the program would have ended here
+			c.mu.Unlock() // the stub did not end it: let the goroutine go
 		}
 		return <-done
 	}
 	got := run(false, "boom")
-	if f, ok := got.(*crashFault); !ok || f.p != "boom" || !strings.Contains(string(f.stack), "TestCleanupAfterAFault") || *code != -1 {
-		t.Fatalf("passed on %v, exit %d", got, *code)
+	if f, ok := got.(*crashFault); !ok || f.p != "boom" || !strings.Contains(string(f.stack), "TestCleanupAfterAFault") || code.ended() != -1 {
+		t.Fatalf("passed on %v, exit %d", got, code.ended())
 	}
 	if !strings.Contains(got.(error).Error(), "boom") || !strings.Contains(got.(error).Error(), "TestCleanupAfterAFault") {
 		t.Fatalf("what Go would print lacks the fault or where it was: %v", got)
 	}
 	// A handler's way to drop its connection passes through unchanged, and the clean-up still runs.
-	if got := run(false, http.ErrAbortHandler); got != http.ErrAbortHandler || *code != -1 {
-		t.Fatalf("passed on %v, exit %d", got, *code)
+	if got := run(false, http.ErrAbortHandler); got != http.ErrAbortHandler || code.ended() != -1 {
+		t.Fatalf("passed on %v, exit %d", got, code.ended())
 	}
 	c.mu.Lock()
 	held := c.peekLiveLocked("n").reserved
@@ -334,8 +351,9 @@ func TestCleanupAfterAFault(t *testing.T) {
 	if held != 0 {
 		t.Fatal("the clean-up step did not run")
 	}
-	if run(true, "boom"); *code != crashExitCode {
-		t.Fatalf("a clean-up step that waits for the lock the failed code holds must end the program, exit %d", *code)
+	crashProbe = 300 * time.Millisecond // only this case waits that long
+	if run(true, "boom"); code.ended() != crashExitCode {
+		t.Fatalf("a clean-up step that waits for the lock the failed code holds must end the program, exit %d", code.ended())
 	}
 }
 

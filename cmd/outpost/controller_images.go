@@ -369,6 +369,9 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
 			defer crashAfterCleanup("ensureSDOnNode", p)()
+			if err == nil { // the clean-up below reads err, and a fault is not a success
+				err = errInternal
+			}
 		}
 
 		if err == nil {

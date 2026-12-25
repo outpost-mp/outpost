@@ -258,6 +258,14 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 					if p := recover(); p != nil {
 						c.crashSurvived("subtask "+id+" of task "+t.ID, p, &t.mu)
 						release()
+						if grp != nil { // runBestOf did not get to end its extra copies
+							for _, e := range grp.seal() {
+								e.cancel()
+							}
+							groupsMu.Lock()
+							delete(groups, id)
+							groupsMu.Unlock()
+						}
 						done <- doneMsg{id, fmt.Errorf("internal error in Outpost (%s); the controller log has the details", crashMsg(p))}
 					}
 				}()

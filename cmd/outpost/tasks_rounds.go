@@ -265,6 +265,9 @@ func (t *Task) undoRound(n int) (count int, err error) {
 	defer func() {
 		if p := recover(); p != nil { // running after a fault (crash.go)
 			defer crashAfterCleanup("undoRound", p)()
+			if err == nil { // the clean-up below reads err, and a fault is not a success
+				err = errInternal
+			}
 		}
 		// after snapMu is free: t.mu is never taken under it
 		if count == 0 && err != nil {
