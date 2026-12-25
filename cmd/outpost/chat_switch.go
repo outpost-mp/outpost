@@ -713,6 +713,7 @@ func (c *Controller) askChat(ctx context.Context, chatID string, p *ChatPrompt, 
 		c.chatSw.mu.Unlock()
 	}()
 	c.setChatPrompt(chatID, p)
+	scriptAsksPerson(ctx)
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
@@ -821,7 +822,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	if err := c.removeForRoom(ctx, plan); err != nil {
 		return err
 	}
-	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
+	lctx, cancel := context.WithTimeout(ctx, c.chatLoadLimit(plan.Model))
 	defer cancel()
 	if plan.Ctx > 0 {
 		if err := c.loadWithPrefs(lctx, plan.Node, ModelLoad{Name: plan.Model, Ctx: plan.Ctx}, prepareFreeWait); err != nil {

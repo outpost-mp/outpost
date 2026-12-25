@@ -56,18 +56,13 @@ function startersHTML() {
 }
 // The task controls under the chat box (Task mode): fills the planner, project and label choices from the cluster.
 function renderTaskOpts() {
-  const sel = $('nt-planner');
-  const cur = sel.value || state.default_planner || 'auto';
-  const cloud = ['claude', 'openrouter', 'auto_api'].includes(cur);
-  setHTML(sel, plannerOptions(cloud && !mayPay() ? 'auto' : state.has_claude_key || cur !== 'claude' ? cur : 'auto_api')); // no key yet: Auto (a ready node first), not a planner that cannot work
   const df = $('nt-fix').options[0], dt = $('nt-testmin').options[0];
   if (state.default_fix_rounds) df.textContent = `Default (${state.default_fix_rounds})`;
   if (state.default_test_minutes) dt.textContent = `Default (${state.default_test_minutes} min)`;
   if (!ntInit) {
     ntInit = true;
     $('nt-cap').value = state.default_cap_usd || 2;
-    if (!settings) api('/api/settings').then((s) => { settings = s; setHTML('nt-model', claudeModelOptions(state.claude_model, true)); renderOptLine(); }).catch(() => {});
-    setHTML('nt-model', claudeModelOptions(state.claude_model, true));
+    if (!settings) api('/api/settings').then((s) => { settings = settings || s; pickButton(); }).catch(() => {}); // the names of the Claude models
   }
   // The project choice is for a new plain chat only: a project's own chat starts its task there, an open chat keeps its place.
   const psel = $('nt-project'), pcur = psel.value;
@@ -76,17 +71,14 @@ function renderTaskOpts() {
   const labels = state.labels || [], lcur = $('nt-label').value;
   setHTML('nt-label', `<option value="">any</option>` + labels.map((l) => `<option value="${esc(l)}" ${l === lcur ? 'selected' : ''}>labelled ${esc(l)}</option>`).join(''));
   $('nt-label-wrap').classList.toggle('hidden', !labels.length);
-  $('nt-model').classList.toggle('hidden', sel.value !== 'claude');
-  $('nt-cap-wrap').classList.toggle('hidden', sel.value !== 'claude' && sel.value !== 'openrouter');
+  $('nt-cap-wrap').classList.toggle('hidden', !pickPaid(taskChoice().planner));
+  pickButton();
   renderOptLine();
 }
 // One line that says what "Start task" will use; the controls sit behind "Change options".
 function renderOptLine() {
-  const sel = $('nt-planner'), opt = sel.selectedOptions[0];
-  const claude = sel.value === 'claude', paid = claude || sel.value === 'openrouter';
-  const model = $('nt-model').selectedOptions[0];
-  const parts = [claude ? 'Claude ' + (model ? model.textContent : '') : opt ? opt.textContent.replace(/^Planner: /, '') : 'no planner'];
-  if (paid) parts.push('cap $' + ($('nt-cap').value || 0));
+  const parts = [];
+  if (pickPaid(taskChoice().planner)) parts.push('cap $' + ($('nt-cap').value || 0));
   parts.push($('nt-review').checked ? 'peer review on' : 'peer review off');
   if ($('nt-mockup').checked) parts.push('mockups first');
   if ($('nt-testfirst').checked) parts.push('tests first');
@@ -101,9 +93,9 @@ $('nt-opt-toggle').addEventListener('click', () => {
   $('nt-opt-toggle').setAttribute('aria-expanded', show);
   $('nt-opt-toggle').textContent = show ? 'Hide options' : 'Change options';
 });
-['nt-model', 'nt-cap', 'nt-review', 'nt-mockup', 'nt-testfirst', 'nt-fix', 'nt-testmin', 'nt-label'].forEach((id) => $(id).addEventListener('change', renderOptLine));
+['nt-cap', 'nt-review', 'nt-mockup', 'nt-testfirst', 'nt-fix', 'nt-testmin', 'nt-label'].forEach((id) => $(id).addEventListener('change', renderOptLine));
 $('nt-cap').addEventListener('input', renderOptLine);
-$('nt-planner').addEventListener('change', renderTaskOpts);
+$('nt-project').addEventListener('change', renderTaskOpts); // a project can have its own planner
 $('nt-files').addEventListener('change', () => {
   ntFiles = Array.from($('nt-files').files);
   $('nt-attach-n').textContent = ntFiles.length ? `${ntFiles.length} file${ntFiles.length === 1 ? '' : 's'}` : 'Attach';
@@ -111,7 +103,7 @@ $('nt-files').addEventListener('change', () => {
 });
 // The request the Task choice sends: the text plus every option in the controls.
 function taskBody(text) {
-  return { prompt: text, planner: $('nt-planner').value, claude_model: $('nt-model').value, cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: chatProject || (chatCur ? '' : $('nt-project').value), node_label: $('nt-label').value, images: chatImg.payload() };
+  return { prompt: text, ...pickBody(), cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: chatProject || (chatCur ? '' : $('nt-project').value), node_label: $('nt-label').value, images: chatImg.payload() };
 }
 // The documents under the chat box (attached, dropped or pasted there, in Ask or in Task mode) as files for the task.
 function chatDocFiles() {
@@ -132,6 +124,7 @@ async function taskPost(url, body, id = onceId()) {
     r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(failText(resp, r));
   } else r = await postOnce(url, body, id);
+  taskPick = null; pickButton(); // the next task starts from the default, never from a paid model left on
   ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); chatImg.clear();
   return r;
 }
@@ -247,14 +240,16 @@ function ntFill(q) {
   const has = (id, v) => v && [...$(id).options].some((o) => o.value === v);
   const missed = [];
   const box = $('chat-text'); box.value = q.prompt || ''; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + 'px';
-  if (has('nt-planner', q.planner)) $('nt-planner').value = q.planner; else if (q.planner) missed.push('planner');
-  renderTaskOpts(); // the model and cap boxes follow the planner
-  if (has('nt-model', q.claude_model)) $('nt-model').value = q.claude_model;
+  taskPick = null;
+  if (q.planner) {
+    const p = q.planner, ok = p === 'auto' || (p.startsWith('node:') ? !!nodeById(p.slice(5)) : !paidOff() && (p === 'auto_api' || (p === 'claude' ? state.has_claude_key : orReady())));
+    if (ok) taskPick = { planner: p, model: q.claude_model || '', after: q.after_plan || '' }; else missed.push('planner');
+  }
   if (!chatProject && !chatCur) { if (q.project && has('nt-project', q.project)) $('nt-project').value = q.project; else { $('nt-project').value = ''; if (q.project) missed.push('project'); } }
   $('nt-review').checked = q.review !== false; $('nt-mockup').checked = !!q.mockup; $('nt-testfirst').checked = !!q.test_first;
   $('nt-fix').value = String(q.fix_rounds || 0); $('nt-testmin').value = String(q.test_minutes || 0);
   if (q.cap_usd) $('nt-cap').value = q.cap_usd;
   if (!q.node_label || has('nt-label', q.node_label)) $('nt-label').value = q.node_label || ''; else missed.push('node label');
-  renderOptLine(); box.focus();
+  renderTaskOpts(); box.focus();
   return missed;
 }

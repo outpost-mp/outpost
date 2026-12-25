@@ -50,6 +50,7 @@ type offerScope struct {
 	project *Project
 	// declinedFrom: the project's conversation chat, whose "Not now" answers count here (chat_project.go).
 	declinedFrom *Chat
+	pick         *cloudPick // the paid model picked for this answer: it also plans the tasks the answer starts
 	// model answered (when known): a small one gets no chat tools, so cards for tool features are not offered.
 	model string
 }

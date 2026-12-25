@@ -605,7 +605,7 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 404, map[string]string{"error": "that change is not in the log, or was already undone"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), chatLoadTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), c.chatLoadLimit(firstNonEmpty(ev.Prev, ev.Model)))
 	defer cancel()
 	var err error
 	switch ev.Action {

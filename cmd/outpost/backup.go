@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -231,6 +232,35 @@ func newestBackup(files []string, now time.Time) string {
 	return ""
 }
 
+// backupPart is the name of a scheduled backup that is being written.
+var backupPart = regexp.MustCompile(`^outpost-backup-\d{8}-\d{6}\.opb\.part$`)
+
+// partLeftAfter is how long nothing was written to a part file that is taken for a leftover.
+const partLeftAfter = 12 * time.Hour
+
+// dropOldParts removes the part files in dir that a controller left when it ended in the middle of a backup. Another
+// controller may keep its backups in the same folder, so one that was written to lately stays. fresh is the part file
+// just made: its date is what the disk's own clock says now, which on a network share is not this machine's.
+func dropOldParts(dir string, fresh *os.File) {
+	now, err := fresh.Stat()
+	if err != nil {
+		return
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !e.Type().IsRegular() || !backupPart.MatchString(e.Name()) {
+			continue
+		}
+		st, err := e.Info()
+		if err != nil || now.ModTime().Sub(st.ModTime()) < partLeftAfter {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, e.Name())) == nil {
+			log.Printf("backup: removed %s, left by a backup that was cut off", e.Name())
+		}
+	}
+}
+
 // runScheduledBackup writes one backup now if the schedule is on and the
 // newest copy is over a day old; it keeps the last backupKeep copies.
 func (c *Controller) runScheduledBackup() error {
@@ -267,6 +297,7 @@ func (c *Controller) runScheduledBackup() error {
 	if err != nil {
 		return err
 	}
+	dropOldParts(dir, f)
 	c.flushState()
 	err = writeBackup(f, c.dataDir, pass, false)
 	var part *store.IncompleteBackup

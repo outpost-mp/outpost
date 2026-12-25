@@ -28,3 +28,5 @@ saving its next time and making the task; a part file of a scheduled backup stay
 
 
 **Fixed since:** the plan's rename that was cut half way ([leftovers-tasks](leftovers-tasks.md)).
+
+**Fixed since:** the part file of a scheduled backup ([leftovers-controller](leftovers-controller.md)). **Stays:** a scheduled run lost between saving its next time and making the task, because the other order could make an unattended run twice; reports held in memory.

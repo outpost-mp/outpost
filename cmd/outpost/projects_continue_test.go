@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,4 +74,41 @@ func TestContinueProjectAnswersAndCaps(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("the lead did not answer the continuation")
+}
+
+// A conversation can be busy for longer than the six minutes (120 tries) after which a finished task's report was
+// dropped: one research run may take 45.
+func TestReportWaitsForABusyConversation(t *testing.T) {
+	oldPoll := continuePoll
+	continuePoll = time.Millisecond
+	defer func() { continuePoll = oldPoll }()
+	c, p, _, _ := projectWebRig(t, true, fmt.Sprintf(claudeText, "Noted."))
+	ch := c.projectConvChat(p, true)
+	ch.mu.Lock()
+	ch.Messages = append(ch.Messages, ChatMsg{ID: "u1", Role: "user", Text: "build it", At: time.Now()})
+	ch.Busy = "answering"
+	ch.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.continueProject(ch.ID, "Task finished", "[From Outpost] done", false)
+	}()
+	select {
+	case <-done:
+		t.Fatal("the report was given up while the conversation was busy")
+	case <-time.After(time.Second):
+	}
+	ch.mu.Lock()
+	ch.Busy = ""
+	ch.mu.Unlock()
+	<-done
+	waitUntil(t, "the report and its answer", func() bool {
+		ch.mu.Lock()
+		defer ch.mu.Unlock()
+		var texts []string
+		for _, m := range ch.Messages {
+			texts = append(texts, m.Role+" "+m.Auto)
+		}
+		return ch.Busy == "" && slices.Contains(texts, "user Task finished") && texts[len(texts)-1] == "assistant "
+	})
 }

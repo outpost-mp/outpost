@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -380,6 +381,119 @@ func TestScriptArgForms(t *testing.T) {
 	for _, in := range []string{`{}`, `{"script":5}`, ``} {
 		if got, ok := scriptArg(in); ok {
 			t.Errorf("%q accepted as %q", in, got)
+		}
+	}
+}
+
+// fillScriptSlots takes every place for scripts but free of them, and gives back a function that frees them.
+func fillScriptSlots(t *testing.T, free int) (release func()) {
+	t.Helper()
+	n := cap(scriptSlots) - free
+	for range n {
+		scriptSlots <- struct{}{}
+	}
+	once := sync.OnceFunc(func() {
+		for range n {
+			<-scriptSlots
+		}
+	})
+	t.Cleanup(func() {
+		once()
+		if len(scriptSlots) != 0 {
+			t.Errorf("%d places for scripts are still taken", len(scriptSlots))
+		}
+	})
+	return once
+}
+
+// waitScriptCard waits until a chat shows the card of a script's call and returns the card.
+func waitScriptCard(t *testing.T, ch *Chat) *ChatPrompt {
+	t.Helper()
+	var p *ChatPrompt
+	waitUntil(t, "the card", func() bool {
+		ch.mu.Lock()
+		defer ch.mu.Unlock()
+		p = ch.Prompt
+		return p != nil && p.State == "action"
+	})
+	return p
+}
+
+// A script that waits for its person's yes gives its place to others, and takes one again before it goes on.
+func TestScriptWaitingForAPersonHoldsNoPlace(t *testing.T) {
+	c, a, s, _, mk := scriptFixture(t, "")
+	_, ctx := mk()
+	fillScriptSlots(t, 1) // one place is left for all scripts of this test
+	got := make(chan []string, 1)
+	go func() {
+		var results []string
+		hist := []ChatMessage{{Role: "system", Content: "base"}, {Role: "user", Content: "go"}}
+		c.chatWithToolset(ctx, scriptModel(&results, nil, `print("result:", mcp_home_tools_echo(text="hi"))`), hist, 8192, 1024, chatToolset{})
+		got <- results
+	}()
+	waitScriptCard(t, a)
+	// Somebody else's script runs meanwhile, in that one place.
+	other, cancel := context.WithTimeout(asUser(context.Background(), "u-other"), 20*time.Second)
+	defer cancel()
+	if text, _ := c.runToolScript(other, &scriptRun{}, scriptJSON(`print("mine")`), nil, nil, nil, 4000, nil); text != "mine" {
+		t.Fatalf("another person's script while a card waits: %q", text)
+	}
+	// The place is taken when the yes comes: the approved call runs, the script goes on once a place is free.
+	scriptSlots <- struct{}{}
+	<-answerCard(t, c, a, "yes")
+	waitUntil(t, "the approved call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.calls == 1 })
+	select {
+	case r := <-got:
+		t.Fatalf("the script went on without a place: %q", r)
+	case <-time.After(200 * time.Millisecond):
+	}
+	<-scriptSlots
+	select {
+	case r := <-got:
+		if len(r) != 1 || !strings.Contains(r[0], "echo: hi") {
+			t.Fatalf("result %q", r)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the script never went on")
+	}
+}
+
+// Stop ends a script that waits for its card, and one that waits to take a place again after it.
+func TestStopEndsAScriptThatGaveItsPlaceBack(t *testing.T) {
+	for _, after := range []bool{false, true} {
+		c, a, s, _, mk := scriptFixture(t, "")
+		_, base := mk()
+		ctx, stop := context.WithCancel(base)
+		defer stop()
+		release := fillScriptSlots(t, 1)
+		done := make(chan error, 1)
+		go func() {
+			var results []string
+			hist := []ChatMessage{{Role: "system", Content: "base"}, {Role: "user", Content: "go"}}
+			_, _, err := c.chatWithToolset(ctx, scriptModel(&results, nil, `print(mcp_home_tools_echo(text="hi"))`), hist, 8192, 1024, chatToolset{})
+			done <- err
+		}()
+		waitScriptCard(t, a)
+		if after {
+			scriptSlots <- struct{}{} // no place is left when the yes comes
+			<-answerCard(t, c, a, "yes")
+			waitUntil(t, "the approved call", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.calls == 1 })
+		}
+		stop()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("after the yes %v: a stopped answer ended without an error", after)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("after the yes %v: Stop did not end the script", after)
+		}
+		if after {
+			<-scriptSlots
+		}
+		release()
+		if n := len(scriptSlots); n != 0 {
+			t.Fatalf("after the yes %v: %d places are still taken", after, n)
 		}
 	}
 }

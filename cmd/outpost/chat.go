@@ -167,6 +167,7 @@ type Chat struct {
 
 	aff          chatAff  // the node and model that answered last (chat_cache.go); memory only
 	slow         chatSlow // whether its node reads slowly (chat_slow.go); memory only
+	onceNode     string   // the picker's choice for the next answer only (planner_handover.go)
 	needOverride string   // the next answer is for this need (the "chosen for" menu)
 	projRes      bool     // the busy work is a project research run (chat_project.go)
 	dir          string
@@ -419,6 +420,7 @@ func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 type chatReq struct {
 	Text    string        `json:"text"`
 	Node    string        `json:"node"` // "auto" or a node id; empty keeps the chat's choice
+	Once    bool          `json:"once"` // Node is for this message only; the chat keeps its own choice
 	Images  []imageUpload `json:"images"`
 	Docs    []imageUpload `json:"docs"`     // PDF, DOCX, XLSX, ODT, CSV (chat_docs.go)
 	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
@@ -501,8 +503,8 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
-	if req.Node == chatPlanner && req.ProjectID == "" {
-		writeJSON(w, 400, map[string]string{"error": "the project's planner only answers in a project conversation"})
+	if projectOnlyNode(req.Node) && req.ProjectID == "" {
+		writeJSON(w, 400, map[string]string{"error": msgProjectOnlyNode})
 		return
 	}
 	sk, ok := c.pickedSkill(c.me(r).ID, req.Skill)
@@ -518,6 +520,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Connectors: c.validConnectorIDs(c.me(r), req.Connectors), Created: now, Updated: now, dir: c.chatsDir()}
+	if req.Once && req.Node != "" && req.ProjectID != "" {
+		ch.Node, ch.onceNode = chatPlanner, req.Node
+	}
 	switch {
 	case req.RunCode != nil:
 		ch.RunCode = *req.RunCode
@@ -565,10 +570,10 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	if req.Node == "" {
 		req.Node = ch.Node
 	}
-	plainPlanner := req.Node == chatPlanner && ch.ProjectID == ""
+	plainPlanner := projectOnlyNode(req.Node) && ch.ProjectID == ""
 	ch.mu.Unlock()
 	if plainPlanner {
-		writeJSON(w, 400, map[string]string{"error": "the project's planner only answers in a project conversation"})
+		writeJSON(w, 400, map[string]string{"error": msgProjectOnlyNode})
 		return
 	}
 	imgs, err := req.checked(c)
@@ -586,20 +591,17 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ch.mu.Lock()
-	if req.Node != "" && ch.Busy == "" {
-		ch.Node = req.Node
-	}
-	if validNeed(req.Need) && ch.Busy == "" {
-		ch.needOverride = req.Need
-	}
-	ch.mu.Unlock()
 	sk, ok := c.pickedSkill(c.me(r).ID, req.Skill)
 	if !ok {
 		writeJSON(w, 400, map[string]string{"error": "no such skill, or it is turned off"})
 		return
 	}
-	if !c.startChatReplySkill(ch, req.Text, imgs, docs, req.ReplyTo, sk) {
+	ch.mu.Lock()
+	if validNeed(req.Need) && ch.Busy == "" {
+		ch.needOverride = req.Need
+	}
+	ch.mu.Unlock()
+	if !c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once) {
 		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	}
@@ -668,10 +670,19 @@ func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, d
 
 // startChatReplySkill is startChatReplyAll with a skill the person picked for this message (nil for none).
 func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill) bool {
+	return c.startChatReplyPicked(ch, text, imgs, docs, replyTo, sk, "", false)
+}
+
+// startChatReplyPicked also takes the picker's choice, under the same lock: an automatic answer that starts just before
+// must not be given a paid model picked for this message. node "" leaves the choice as it is.
+func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool) bool {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
 		return false
+	}
+	if node != "" {
+		ch.pickNodeLocked(node, once)
 	}
 	if replyTo != "" && ch.msgIndex(replyTo) < 0 {
 		replyTo = "" // not a message of this chat
@@ -704,7 +715,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		return
 	}
 	ch.stopAskLocked()
-	pref := ch.Node
+	pref := firstNonEmpty(ch.onceNode, ch.Node)
+	ch.onceNode = ""
 	timeout := lineLongest(chatWait) + chatTimeout
 	if pref == chatResearch {
 		timeout = researchTimeout
@@ -725,7 +737,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			proj = nil // the owner of this conversation lost the project: no instructions, files or searchable files of it
 		}
 	}
-	if pref == chatPlanner && proj == nil {
+	if projectOnlyNode(pref) && proj == nil {
 		pref = "auto" // the project's planner is for project conversations only
 	}
 	hist[0].Content = c.chatSystemFor(ch, proj)
@@ -756,8 +768,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	bg.first = users == 1
 	ch.mu.Unlock()
 	scope := offerScope{chat: ch}
-	cloud := false // the project's cloud planner answers (chat_project.go)
-	if proj != nil && pref == chatPlanner {
+	cloud := false      // the project's cloud planner answers (chat_project.go)
+	var pick *cloudPick // the paid model picked for this answer (planner_handover.go)
+	if isCloudNode(pref) {
+		pk := parseCloudPick(pref)
+		pref, cloud, pick = "", true, &pk
+	} else if proj != nil && pref == chatPlanner {
 		pref, cloud = c.resolveProjectPlanner(proj, ch.Owner)
 	}
 	if pref != chatResearch {
@@ -840,7 +856,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		case routed:
 		case cloud:
 			started()
-			msg = c.answerProjectCloud(capCtx, ch, proj)
+			msg = c.answerProjectCloud(capCtx, ch, proj, pick)
 		case pref == chatResearch:
 			msg = c.answerResearch(capCtx, ch, hist, started)
 		default:

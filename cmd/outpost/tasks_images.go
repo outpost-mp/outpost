@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/image/bmp"
@@ -105,6 +106,15 @@ func (t *Task) saveImages(imgs []llmImage) ([]string, error) {
 		names = append(names, name)
 	}
 	return names, nil
+}
+
+// hasRoundImages: the planner of the current round is shown images.
+func (t *Task) hasRoundImages() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.ContainsFunc(t.Messages, func(m TaskMessage) bool {
+		return m.Round == t.Round && m.Role == "user" && !m.Superseded && len(m.Images) > 0
+	})
 }
 
 // roundImages loads the images attached in the task's current round.

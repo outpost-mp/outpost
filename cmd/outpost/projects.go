@@ -219,8 +219,8 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 	case p.slot <- struct{}{}:
 	default:
 		t.setStatus("queued")
-		t.logf("info", "Waiting: another task is working in project %q.", p.Name)
-		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Another task is working in this project. This one starts when it finishes."})
+		t.logf("info", "Waiting: another task in project %q is not finished. It is working, or it waits for a person.", p.Name)
+		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "Another task in this project is not finished: it is still working, or it needs you (an answer, or Resume at its spending cap). This one starts when it finishes."})
 		select {
 		case p.slot <- struct{}{}:
 		case <-ctx.Done():

@@ -49,7 +49,7 @@ func (r *planRig) waitFor(t *testing.T, status string) {
 	t.Helper()
 	there := func() bool {
 		if status == "queued" { // the status comes first; the run writes nothing more after its line in the chat
-			return r.task.statusNow() == status && strings.Contains(r.lastMsgs(3), "Another task is working in this project.")
+			return r.task.statusNow() == status && strings.Contains(r.lastMsgs(3), "Another task in this project is not finished: it is still working, or it needs you")
 		}
 		return r.task.statusNow() == status
 	}

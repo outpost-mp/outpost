@@ -97,6 +97,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   `127.0.0.1` only. The main node reaches it through the helper's model-transfer port (8444) over a TLS
   connection pinned to the helper's certificate, and must present a token the controller made for that
   pool. No extra port opens, so nothing needs a new firewall rule.
+- **A pooled load may take long.** The time limit follows the model's size ([models.md](models.md#how-long-a-load-may-take)), and a pool gets twice the extra time, because the helpers' share also crosses the network.
 - **Older nodes are refused:** pooling is TLS-only. If the main node or a helper is too old to do TLS,
   the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.

@@ -503,7 +503,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
-	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
 	if loadErr == nil && len(pool) == 0 {
 		go c.proveTrial(id) // when this node is trying a newer llama.cpp build, one short call proves it
 	}
@@ -539,7 +539,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	c.loanSent(id)
 	if err := nc.send("model.load", ml); err == nil {
-		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
+		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml)); err == nil {
 			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)
 			go c.deliverNotification("update_failed", "llama.cpp went back to "+f.prev, fmt.Sprintf("%s did not load %s on llama.cpp %s, so it went back to %s. The newer build is not tried again on this node for an hour.", label, ml.Name, f.build, f.prev), "")
 			return true

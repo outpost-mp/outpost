@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -547,5 +549,109 @@ func TestAResumeIsNotLostBehindAWakeUpOnItsWay(t *testing.T) {
 	<-ch
 	if !tk.passResume(2, ch) || len(tk.capWaiting) != 0 || len(ch) != 0 {
 		t.Fatalf("call 2: waiting %v, %d wake-up(s) left", tk.capWaiting, len(ch))
+	}
+}
+
+// stalledUpload sends the start of a body to h over HTTP/1 or HTTP/2, stays connected and sends no more. It returns
+// the answer.
+func stalledUpload(t *testing.T, h http.HandlerFunc, method, target string, h2 bool) (int, string) {
+	t.Helper()
+	old := uploadIdleFor
+	uploadIdleFor = 300 * time.Millisecond
+	t.Cleanup(func() { uploadIdleFor = old }) // runs after the server's own cleanup below
+	srv := httptest.NewUnstartedServer(dropStuckReaders(h))
+	srv.EnableHTTP2 = h2
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	body, send := io.Pipe()
+	t.Cleanup(func() { send.Close() })
+	go io.WriteString(send, strings.Repeat("a", 1000)) // and nothing after it
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	req, _ := http.NewRequestWithContext(ctx, method, srv.URL+target, body)
+	req.ContentLength = 5000
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("HTTP/2 %v: no answer to an upload that stopped: %v", h2, err)
+	}
+	defer resp.Body.Close()
+	if (resp.ProtoMajor == 2) != h2 {
+		t.Fatalf("the test spoke %s", resp.Proto)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// A browser that stopped sending a release file, still connected, counted as a transfer for good, and a controller
+// restart waits for transfers.
+func TestStalledReleaseUploadEnds(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		c := testController(t)
+		c.dataDir = t.TempDir()
+		code, body := stalledUpload(t, c.counting(&c.relUploads, c.handleUploadRelease), "POST", "/", h2)
+		if code != 400 || !strings.Contains(body, "nothing more of the file arrived") {
+			t.Errorf("HTTP/2 %v: %d %s", h2, code, body)
+		}
+		waitUntil(t, "the upload to stop counting", func() bool { return len(c.transfers()) == 0 })
+	}
+}
+
+// The same for a piece of a model file: its upload stayed "being written", so choosing the file again was refused too.
+func TestStalledModelUploadEnds(t *testing.T) {
+	c := testController(t)
+	c.dataDir = t.TempDir()
+	m := &ModelRec{Name: "up", Status: "uploading", Source: "upload", Files: []ModelFile{{Path: "a.gguf", Bytes: 5000}}}
+	c.models = map[string]*ModelRec{"up": m}
+	os.MkdirAll(filepath.Join(c.modelsStoreDir(), "up"), 0o755)
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /{name}/{index}", c.handleUploadChunk)
+	code, body := stalledUpload(t, mux.ServeHTTP, "PUT", "/up/0?offset=0", true)
+	if code != 400 || !strings.Contains(body, "nothing more of the file arrived") || !strings.Contains(body, `"have":1000`) {
+		t.Errorf("%d %s", code, body)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.uploading {
+		t.Error("the upload still counts as being written")
+	}
+}
+
+// A slow upload whose pieces keep coming is not cut, however long it takes in all, and time the controller's own disk
+// takes between two pieces does not count.
+func TestSlowUploadIsNotCut(t *testing.T) {
+	old := uploadIdleFor
+	uploadIdleFor = time.Second
+	defer func() { uploadIdleFor = old }()
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(dropStuckReaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body := untilQuiet(w, r.Body)
+			_, err := io.ReadFull(body, make([]byte, 1))
+			time.Sleep(uploadIdleFor + uploadIdleFor/2) // the disk
+			b, err2 := io.ReadAll(body)
+			if err != nil || err2 != nil || len(b) != 9 {
+				w.WriteHeader(400)
+			}
+		})))
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		body, send := io.Pipe()
+		go func() {
+			for range 10 {
+				time.Sleep(uploadIdleFor / 4)
+				io.WriteString(send, "x")
+			}
+			send.Close()
+		}()
+		req, _ := http.NewRequest("POST", srv.URL, body)
+		req.ContentLength = 10
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Errorf("HTTP/2 %v: a slow upload was cut", h2)
+		}
+		srv.Close()
 	}
 }

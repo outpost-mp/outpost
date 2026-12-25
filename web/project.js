@@ -225,6 +225,7 @@ function pjModeSet(mode, quiet) {
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
   $('chat-taskopts').classList.toggle('hidden', mode !== 'task');
   if (mode === 'task') renderTaskOpts();
+  pickButton();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
 // The Research switch is the way to pick research, so the model box lists it only while it is on.
