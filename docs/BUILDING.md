@@ -52,6 +52,12 @@ archives of each `llama-compat-<tag>` release). Its `publish` job signs only the
 anything else. Nothing signs a release that exists already; to sign an older one, build it again (run the workflow by
 hand with its tag and **force**).
 
+**The container image.** `container.yml` runs after `build.yml` on `main` (or by hand with a version). It downloads the two Linux programs of the
+release, checks them against `SHA256SUMS.sig` (`.github/release-programs.sh`), builds `container/Dockerfile` on an amd64 and an arm64 machine, runs
+`testing/container_test.py` and pushes `ghcr.io/outpost-mp/outpost:<version>` and `:latest`. It holds no key, only the workflow's own token. The first push
+makes the package private: make it public once in the package's settings on GitHub. To build an image yourself:
+`CGO_ENABLED=0 go build -o image/outpost-linux-amd64 ./cmd/outpost && docker build -t outpost -f container/Dockerfile image`.
+
 **Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable
 `OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
 repository only, "Commit statuses: Read and write") on the lab's Gitea. The lab then marks a dev build's commit `lab/features`

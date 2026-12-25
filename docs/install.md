@@ -12,6 +12,8 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 Copy the binary to each machine, then install it as a service. Re-running an install is safe: it
 updates the service and keeps existing data and passwords.
 
+To run it in Docker or on Unraid instead, see [Outpost in Docker, Compose and Unraid](containers.md); for machines made by a tool, [Installing at first boot](first-boot.md).
+
 ### Before you start
 
 | | Controller (one per cluster) | Node (as many as you like) |

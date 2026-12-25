@@ -68,6 +68,7 @@ type cliNode struct {
 	LendingTo   string     `json:"lending_to"`
 	Hello       *struct {
 		AgentVersion string    `json:"agent_version"`
+		Container    bool      `json:"container"`
 		Hostname     string    `json:"hostname"`
 		OS           string    `json:"os"`
 		Arch         string    `json:"arch"`

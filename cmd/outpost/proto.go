@@ -194,6 +194,7 @@ type Hello struct {
 	Engines           []EngineInfo `json:"engines,omitempty"`         // optional engines beside llama.cpp that this node could run or has installed (vLLM, node_vllm.go)
 	LoadedModel       string       `json:"loaded_model"`
 	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
+	Container         bool         `json:"container,omitempty"`    // runs from the container image, which alone decides its version (container.go)
 	TrialFailed       string       `json:"trial_failed,omitempty"` // set once after an update that could not connect rolled itself back (update_trial.go)
 	Paused            bool         `json:"paused,omitempty"`
 	Features          []string     `json:"features,omitempty"`         // newer messages this node understands (nodeFeatures)

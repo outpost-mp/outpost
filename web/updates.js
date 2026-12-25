@@ -9,7 +9,9 @@ let updIndiv = false; // per-machine Update buttons are hidden until "Choose ind
 let ctlWaiting = false;
 let holdWatched = ''; // the restart (its start time) this page already waits for, so it is waited for once
 // updNone is what stands in place of a newer version when the controller has none for a node.
-const updNone = (n) => !n.version_gap ? 'up to date' : n.version_gap.newer ? 'newer than the controller' : 'older than the controller, nothing newer stored';
+const updNone = (n) => n.image_to ? `v${esc(n.image_to)}, with its new image` : !n.version_gap ? 'up to date' : n.version_gap.newer ? 'newer than the controller' : 'older than the controller, nothing newer stored';
+// A machine in a container gets its version from the image, so it has no Update or Roll back button (container.go).
+const UPD_IMAGE = 'Runs in a container: pull the newer image and start the container again from it';
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
@@ -28,7 +30,7 @@ function nodeUpdRow(n) {
       <td class="hide-ph">${esc(h.os ? h.os + '-' + h.arch : '?')}</td><td>${h.agent_version ? 'v' + esc(h.agent_version) : '?'}</td>
       <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) ? updNone(n) : 'no release uploaded') + '</span>'}</td>
       <td>${prog}</td>
-      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${!n.online ? 'Offline' : n.version_gap ? 'No update' : 'Up to date'}</button>` : ''}
+      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${h.container ? UPD_IMAGE : n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${h.container ? 'By image' : !n.online ? 'Offline' : n.version_gap ? 'No update' : 'Up to date'}</button>` : ''}
         ${h.rollback_to && n.online && !busy ? `<button class="small" data-act="node-rollback" data-id="${n.id}" title="Restart this node on the previous version">Roll back to v${esc(h.rollback_to)}</button>` : ''}</td></tr>`;
 }
 
@@ -111,11 +113,11 @@ function renderUpdates() {
   renderGitHub();
   if (!$('upd-panel').classList.contains('hidden')) loadLlamaSettled();
   const rows = [];
-  const cu = state.controller_update_to;
+  const cu = state.controller_update_to, ci = state.controller_image_to;
   rows.push(`<tr><td><span class="dot on"></span></td><td><b>Controller</b></td><td class="hide-ph">${esc(state.platform)}</td><td>v${esc(state.version)}</td>
-    <td>${cu ? 'v' + esc(cu) : '<span class="muted">up to date</span>'}</td>
+    <td>${cu ? 'v' + esc(cu) : `<span class="muted">${ci ? `v${esc(ci)}, with its new image` : 'up to date'}</span>`}</td>
     <td>${ctlUpdating ? `<div class="prog"><span>installing and restarting…</span>${bar(100, 'good')}</div>` : ''}</td>
-    <td class="r">${updIndiv && cu && !ctlUpdating ? `<button class="small primary" data-act="ctl-update">Update</button>` : updIndiv && !ctlUpdating ? `<button class="small" disabled title="Nothing newer than what the controller runs">Up to date</button>` : ''}
+    <td class="r">${updIndiv && cu && !ctlUpdating ? `<button class="small primary" data-act="ctl-update">Update</button>` : updIndiv && !ctlUpdating ? `<button class="small" disabled title="${state.controller_container ? UPD_IMAGE : 'Nothing newer than what the controller runs'}">${state.controller_container ? 'By image' : 'Up to date'}</button>` : ''}
       ${state.controller_rollback_to && !ctlUpdating ? `<button class="small" data-act="ctl-rollback" title="Restart the controller on the previous version">Roll back to v${esc(state.controller_rollback_to)}</button>` : ''}</td></tr>`);
   // Many nodes: groups by platform (collapsed except the first and any with work in progress), one line per group.
   const grouped = state.nodes.length >= NODE_FILTER_MIN;
@@ -172,7 +174,8 @@ function renderUpdates() {
     const src = !state.github_updates ? '' : !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
     const other = state.nodes.filter((n) => n.version_gap).length; // on another version, with nothing stored to change that
     const runs = `<b>v${esc(state.version)}</b>`;
-    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">${other ? `The controller runs ${runs}, ${other} node${other === 1 ? '' : 's'} another version` : `Everything runs ${runs}`}${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
+    const image = ci || (state.nodes.find((n) => n.image_to) || {}).image_to; // newer, but only by another container image
+    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">${other ? `The controller runs ${runs}, ${other} node${other === 1 ? '' : 's'} another version` : `Everything runs ${runs}`}${image ? ` · <span title="${UPD_IMAGE}">v${esc(image)} is out: pull the new container image</span>` : ''}${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
   }
   setHTML('upd-bar', bar0);
   // The shimmer is rebuilt with the banner on each change; resuming at the clock's phase (a negative delay, since inline style attributes are blocked by the CSP) keeps it from restarting.

@@ -9,6 +9,8 @@ short overview.
 | [Getting started](getting-started.md) | Step by step from nothing to a first chat and task, with what you should see after each step |
 | [Troubleshooting](troubleshooting.md) | Where the logs are, and what to do when the install, a node, a model or a first chat does not work |
 | [Installing and first run](install.md) | Every install option for the controller and nodes, Windows and macOS details, the tray icon, the setup wizard, letting nodes run commands, model folders on the network |
+| [Docker, Compose and Unraid](containers.md) | The container image for the controller and for nodes, graphics cards, limits, updating by image |
+| [Installing at first boot](first-boot.md) | cloud-init files for machines made by Proxmox, Terraform or a cloud provider |
 | [Models: picking, adding and loading](models.md) | Which model fits which machine, the Models page, Pick best, the Load dialog, how models reach nodes |
 | [Using tasks](using-tasks.md) | The web UI, working with tasks, agent mode, saved and scheduled tasks, projects, attachments and git |
 | [Using your cluster away from home](remote-access.md) | Tailscale or WireGuard, without putting the controller on the internet |

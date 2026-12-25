@@ -318,6 +318,9 @@ func runController(args []string) error {
 	resetPw := fsf.Bool("reset-password", false, "remove the admin password; the next visitor to the web UI chooses a new one")
 	setupFrom := fsf.String("setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
 	_ = fsf.Parse(args)
+	if err := needAdvertise(*advertise); err != nil { // container.go
+		return err
+	}
 
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		return err
@@ -353,9 +356,11 @@ func runController(args []string) error {
 		c.noteRecovered(n)
 	}
 	c.mcpTestBuild()
-	checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
-	go trialHealthy(c.agentDir())
-	launchNewest(c.agentDir(), os.Args[1:])                           // switch to an installed update, if newer
+	if !inContainer() { // there the image decides the version (container.go)
+		checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
+		go trialHealthy(c.agentDir())
+		launchNewest(c.agentDir(), os.Args[1:]) // switch to an installed update, if newer
+	}
 	if err := checkStateSchema(c.dataDir, c.agentDir()); err != nil { // newer data than this version reads (state_schema.go)
 		// Exit with the "quit" code: the service unit does not restart on it (RestartPreventExitStatus), so the
 		// message is read once instead of scrolling past every 3 seconds.
@@ -369,6 +374,7 @@ func runController(args []string) error {
 	}
 	startCrashReports(c.dataDir, time.Now(), supervised()) // crash.go: whatever ends this run from here on leaves a report
 	limitControllerMemory()
+	c.noteNewImage() // container.go
 	writeStateMark(c.dataDir)
 	c.clk.start(c.dataDir, time.Now()) // before anything is dropped for its age
 	migrateControllerUnit(c.dataDir)   // an install from before the confined unit gets it now (install_migrate.go)

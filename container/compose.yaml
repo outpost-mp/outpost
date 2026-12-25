@@ -1,0 +1,34 @@
+# Outpost with Docker Compose: a controller, and a node on the same machine (docs/containers.md).
+#
+# 1. Put the address or name of THIS machine in place of 192.0.2.10.
+# 2. docker compose up -d controller
+#    Open https://192.0.2.10:8443 and choose the admin password.
+# 3. Nodes page, Add node: copy the code (the long text after --join) and start the node with it:
+#    OUTPOST_JOIN=<code> docker compose up -d node
+#    A code works once. The node keeps what it got for it, so later starts need no code.
+name: outpost
+services:
+  controller:
+    image: ghcr.io/outpost-mp/outpost:latest
+    command: ["controller", "--advertise", "https://192.0.2.10:8443"]
+    ports: ["8443:8443"]
+    volumes: ["controller:/var/lib/outpost"]
+    restart: unless-stopped
+
+  node:
+    image: ghcr.io/outpost-mp/outpost:latest
+    command: ["node", "--name", "docker-node", "--join", "${OUTPOST_JOIN:-}"]
+    ports: ["8444:8444"]
+    volumes: ["node:/var/lib/outpost"]
+    restart: unless-stopped
+    # Lets the sandbox around the node's commands close their network (docs/containers.md, "Commands on the node").
+    # The file is container/seccomp.json of the repository; put it beside this one.
+    # security_opt: ["seccomp=./seccomp.json"]
+    # AMD or Intel graphics card:
+    # devices: ["/dev/dri:/dev/dri"]
+    # NVIDIA graphics card (with the NVIDIA Container Toolkit installed):
+    # gpus: all
+
+volumes:
+  controller:
+  node:

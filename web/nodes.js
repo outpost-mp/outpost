@@ -89,7 +89,7 @@ function nodeFacts(n) {
     if (h.models_free_bytes && h.models_free_bytes < 10 * 1024 ** 3) issues.push({ lvl: 'warn', short: 'Low disk', text: `${bytes(h.models_free_bytes)} free for models. The next model copy may need a cleanup.`, act: 'clean', fix: 'Clean up…' });
     const sf = storageFacts(n);
     if (sf && sf.full) issues.push({ lvl: 'warn', short: 'At limit', text: `Outpost uses ${bytes(sf.u.total)} of its ${bytes(sf.lim)} storage limit. New models are ${n.storage_full === 'refuse' ? 'refused' : 'only copied after old ones are removed'}.`, act: 'clean', fix: 'Clean up…' });
-    const gap = n.version_gap, fixGap = n.update_to ? 'Update it.' : 'Check for updates.';
+    const gap = n.version_gap, fixGap = h.container ? 'It runs in a container: start it from the newer image.' : n.update_to ? 'Update it.' : 'Check for updates.';
     if (gap && gap.ignored) issues.push({ lvl: 'warn', short: 'Old version', text: `v${h.agent_version} ignores ${gap.ignored.join('; ')}. ${fixGap}` });
     else if (gap && gap.newer) issues.push({ lvl: 'info', short: 'Newer version', text: `v${h.agent_version}, the controller runs v${state.version}. Update the controller.` });
     else if (gap && !n.update_to) issues.push({ lvl: 'info', short: 'Older version', text: `v${h.agent_version}, the controller runs v${state.version}. ${fixGap}` });

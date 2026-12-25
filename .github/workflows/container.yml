@@ -1,0 +1,118 @@
+name: Container image
+
+# Publishes ghcr.io/<owner>/<repo> for a stable release: the signed programs of the release in container/Dockerfile,
+# for amd64 and arm64. It runs when "Build binaries" has finished on main, and by hand to publish one version again.
+# Apart from build.yml on purpose: an image that cannot be built must not hold up a release, and this workflow never
+# comes near the signing key.
+# container-test.yml tries the image on pull requests and nightly; it has a name of its own, because notify-failure.yml
+# keeps one issue per workflow and a good night must not close the issue of a failed publish.
+on:
+  workflow_run:
+    workflows: [Build binaries]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to publish an image of, such as 1.5.18 (empty for the latest)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-publish
+  cancel-in-progress: false
+
+jobs:
+  pick:
+    # Only main publishes, and only after a build that worked.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      go: ${{ steps.pick.outputs.go }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.version }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -eu
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          v=${ASKED:-$newest}; v=${v#v}
+          echo "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::not a stable version: $v"; exit 1; }
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          go=yes
+          # A build that made no release (only documentation changed) finds the image of the last one there already.
+          if [ -z "$ASKED" ] && docker manifest inspect "ghcr.io/$GITHUB_REPOSITORY:$v" > /dev/null 2>&1; then go=no; echo "$v is published already"; fi
+          { echo "version=$v"; echo "go=$go"; } >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: pick
+    if: needs.pick.outputs.go == 'yes'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      V: ${{ needs.pick.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/release-programs.sh "$V" image
+      - name: Build
+        run: |
+          docker build --pull -t outpost:test -f container/Dockerfile \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.version="$V" \
+            --label org.opencontainers.image.licenses=AGPL-3.0-only \
+            --label org.opencontainers.image.description="Outpost: self-hosted AI cluster, controller and node" image
+          [ "$(docker run --rm outpost:test version | cut -d' ' -f2)" = "$V" ]
+      - run: python3 testing/container_test.py outpost:test
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker tag outpost:test "ghcr.io/$GITHUB_REPOSITORY:$V-${{ matrix.arch }}"
+          docker push "ghcr.io/$GITHUB_REPOSITORY:$V-${{ matrix.arch }}"
+
+  publish:
+    # One name for both processor types, made only when both images passed.
+    needs: [pick, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          V: ${{ needs.pick.outputs.version }}
+        run: |
+          set -eu
+          i="ghcr.io/$GITHUB_REPOSITORY"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          set -- -t "$i:$V"
+          # Asked again here: a newer release may have come out while this one was built.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [ "$newest" != "v$V" ] || set -- "$@" -t "$i:latest"
+          docker buildx imagetools create "$@" "$i:$V-amd64" "$i:$V-arm64"
+          docker buildx imagetools inspect "$i:$V"

@@ -168,6 +168,7 @@ type nodeView struct {
 	MaxJobs     int           `json:"max_jobs"`
 	RunningJobs int           `json:"running_jobs"`
 	UpdateTo    string        `json:"update_to,omitempty"`
+	ImageTo     string        `json:"image_to,omitempty"` // a newer version for a node in a container, which gets it by its image
 	Restarting  bool          `json:"restarting,omitempty"`
 	LendingTo   string        `json:"lending_to,omitempty"`  // name of the node this one lends memory to
 	PoolNames   []string      `json:"pool_names,omitempty"`  // names of nodes lending memory to this one
@@ -288,6 +289,8 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		v.Waking = !c.peekLiveLocked(id).wakeTry.IsZero()
 		if rel := c.updateCandidateLocked(n); rel != nil {
 			v.UpdateTo = rel.Version
+		} else if rel := c.newerReleaseLocked(n); rel != nil {
+			v.ImageTo = imageVersion(rel)
 		}
 		v.VersionGap = c.versionGapLocked(n)
 		v.Update = c.peekLiveLocked(id).update
@@ -315,15 +318,18 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		releases = append(releases, r)
 	}
 	sort.Slice(releases, func(i, j int) bool { return releases[i].Platform < releases[j].Platform })
-	ctlUpdate := ""
-	if r := c.releases[thisPlatform()]; r != nil && compareVersions(r.Version, Version) > 0 {
+	ctlUpdate, ctlImage := "", ""
+	if r := c.controllerReleaseLocked(); r != nil {
 		ctlUpdate = r.Version
+	} else if r := c.newerOwnReleaseLocked(); r != nil {
+		ctlImage = imageVersion(r)
 	}
 	return map[string]any{
 		"settings_rev": textRev(c.settingsSaved), // open Settings pages load again when it changes
 		"version":      Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": disk.rollbackTo,
-		"fingerprint":            c.fingerprint, "advertise": c.advertise,
+		"controller_container":   inContainer(), "controller_image_to": ctlImage, // container.go
+		"fingerprint": c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.opsViewLocked(), "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
 		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner, "local_only": c.settings.LocalOnly,

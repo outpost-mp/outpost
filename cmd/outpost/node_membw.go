@@ -64,7 +64,7 @@ func measureMemBandwidth(ramBytes uint64) float64 {
 	if size == 0 {
 		return 0
 	}
-	workers := runtime.NumCPU()
+	workers := cpuCount()
 	if workers > 64 {
 		workers = 64
 	}

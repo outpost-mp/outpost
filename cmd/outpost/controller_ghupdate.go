@@ -663,8 +663,8 @@ func (c *Controller) autoInstall() {
 		log.Printf("auto-install: switched off while the nodes updated; the controller stays on %s", Version)
 		return
 	}
-	rel := c.releases[thisPlatform()]
-	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active() &&
+	rel := c.controllerReleaseLocked()
+	ok := rel != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active() &&
 		!ran.untestedLocked(rel) // a newer build arrived meanwhile: the next check tests it on one node first
 	if ok && sameSystem && !proven && ran.skippedLocked(thisPlatform()) {
 		// Nodes of other systems passed, but none that runs the controller's own build could start (all busy): that
