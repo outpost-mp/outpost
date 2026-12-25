@@ -389,6 +389,48 @@ func TestAModelThatFailedOnOneNodeIsLoadedOnAnother(t *testing.T) {
 	}
 }
 
+// Right after a controller start a named model may still come with a node that has not connected yet: the request waits
+// for it, and has the model loaded elsewhere when that node stays away.
+func TestNamedModelRightAfterAControllerStart(t *testing.T) {
+	for _, comes := range []bool{true, false} {
+		c, _, loads := byNameMux(t)
+		c.mu.Lock()
+		c.nodes["late"] = &NodeRec{ID: "late", Name: "late", LoadPrefs: &ModelLoad{Name: byNameModel}}
+		c.began = time.Now().Add(time.Second - nodesBackWait) // a second left
+		c.mu.Unlock()
+		if comes {
+			time.AfterFunc(200*time.Millisecond, func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				l := c.liveLocked("late")
+				l.conn, l.hb, l.lastSeen = &nodeConn{since: time.Now()}, &Heartbeat{LoadedModel: byNameModel, InferenceRdy: true}, time.Now()
+			})
+		}
+		want := int32(1)
+		if comes {
+			want = 0
+		}
+		if err := c.ensureModelReady(t.Context(), byNameModel, false); err != nil || int32(loads.Load()) != want {
+			t.Errorf("the node comes %v: %v, %d loads, want %d", comes, err, loads.Load(), want)
+		}
+	}
+}
+
+// A node that fell asleep before the controller started still serves its model: the request wakes it.
+func TestNamedModelOfASleepingNodeAfterAControllerStart(t *testing.T) {
+	for _, ago := range []time.Duration{time.Second, time.Hour} {
+		c, _, loads := byNameMux(t)
+		since := time.Now().Add(-2 * time.Hour)
+		c.mu.Lock()
+		c.nodes["asleep"] = &NodeRec{ID: "asleep", Name: "asleep", AsleepSince: &since, LoadPrefs: &ModelLoad{Name: byNameModel}}
+		c.began = time.Now().Add(-ago)
+		c.mu.Unlock()
+		if err := c.ensureModelReady(t.Context(), byNameModel, false); err != nil || loads.Load() != 0 {
+			t.Errorf("started %v ago: %v, %d loads, want none", ago, err, loads.Load())
+		}
+	}
+}
+
 func TestBetterNamedPlanAfterAFailure(t *testing.T) {
 	at := time.Now()
 	disk, failed, later := &chatLoadPlan{Node: "a"}, &chatLoadPlan{Node: "a", failed: at}, &chatLoadPlan{Node: "a", failed: at.Add(time.Minute)}
