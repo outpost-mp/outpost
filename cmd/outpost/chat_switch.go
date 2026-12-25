@@ -285,6 +285,7 @@ type chatLoadPlan struct {
 	Why      string      `json:"-"` // for the placement log
 	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
+	failed   time.Time   // when the model last failed to load there; zero: it did not (failedThereLocked)
 	replaces bool        // the node has another file under the model's name, which goes first (only for a load by hand)
 }
 

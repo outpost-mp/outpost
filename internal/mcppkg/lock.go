@@ -3,6 +3,7 @@ package mcppkg
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -542,4 +544,105 @@ func (c *Checker) Newest(ctx context.Context, registry, name string) (Dep, error
 		}
 	}
 	return d, nil
+}
+
+// NewestOld is the newest version that has been out for MinAge, as a look-up would pick it: the registry's own newest
+// one, or while that is too young the highest one before it. A package with a release every week always has a newest
+// version that is too young. When there is none it is what Newest gives.
+func (c *Checker) NewestOld(ctx context.Context, registry, name string) (Dep, error) {
+	top, err := c.Newest(ctx, registry, name)
+	if err != nil || c.old(top) == nil {
+		return top, err
+	}
+	out := map[string]time.Time{} // versions and when they came out
+	if registry == NPM {
+		var doc struct {
+			Time     map[string]time.Time `json:"time"`
+			Versions map[string]struct {
+				Deprecated any `json:"deprecated"`
+			} `json:"versions"`
+		}
+		b, err := c.Fetch(ctx, npmHost+strings.Replace(name, "/", "%2f", 1), maxFetch)
+		if err != nil {
+			return Dep{}, err
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			return Dep{}, errors.New("npm's answer cannot be read")
+		}
+		for v, x := range doc.Versions { // a withdrawn version is only left in time
+			if npmVer.MatchString(v) && !strings.Contains(v, "-") && (x.Deprecated == nil || x.Deprecated == false || x.Deprecated == "") {
+				out[v] = doc.Time[v]
+			}
+		}
+	} else {
+		var doc struct {
+			Releases map[string][]struct {
+				Kind     string    `json:"packagetype"`
+				Yanked   bool      `json:"yanked"`
+				Uploaded time.Time `json:"upload_time_iso_8601"`
+			} `json:"releases"`
+		}
+		b, err := c.Fetch(ctx, "https://pypi.org/pypi/"+url.PathEscape(PyName(name))+"/json", maxFetch)
+		if err != nil {
+			return Dep{}, err
+		}
+		if json.Unmarshal(b, &doc) != nil {
+			return Dep{}, errors.New("PyPI's answer cannot be read")
+		}
+		for v, files := range doc.Releases {
+			if !pypiVer.MatchString(v) || pyEarly.MatchString(v) {
+				continue
+			}
+			for _, f := range files { // judged by file, as in PyPI
+				if f.Kind == "bdist_wheel" && !f.Yanked && c.old(Dep{Published: f.Uploaded}) == nil && f.Uploaded.After(out[v]) {
+					out[v] = f.Uploaded
+				}
+			}
+		}
+	}
+	best := top
+	for v, at := range out {
+		d := Dep{Name: name, Version: v, Published: at}
+		if c.old(d) == nil && compareVer(v, top.Version) < 0 && (best == top || compareVer(v, best.Version) > 0) {
+			best = d
+		}
+	}
+	return best, nil
+}
+
+var (
+	pyEarly = regexp.MustCompile(`\d(a|b|rc)\d|\.dev\d`) // a version before the finished one
+	verPart = regexp.MustCompile(`\d+`)
+)
+
+// compareVer compares two finished versions by their numbers: PyPI's epoch, the parts between the dots (one that is
+// missing is 0) and .postN. The top version may be an early one; it then counts as the finished one.
+func compareVer(a, b string) int {
+	split := func(v string) (epoch, post int, parts []int) {
+		v, _, _ = strings.Cut(v, "+")
+		v, _, _ = strings.Cut(v, "-")
+		if e, rest, ok := strings.Cut(v, "!"); ok {
+			epoch, _ = strconv.Atoi(e)
+			v = rest
+		}
+		v, p, ok := strings.Cut(v, ".post")
+		if ok {
+			post, _ = strconv.Atoi(verPart.FindString(p))
+			post++
+		}
+		if i := strings.IndexAny(v, "abrd"); i >= 0 {
+			v = strings.TrimSuffix(v[:i], ".")
+		}
+		for _, s := range verPart.FindAllString(v, -1) {
+			n, _ := strconv.Atoi(s)
+			parts = append(parts, n)
+		}
+		for len(parts) > 0 && parts[len(parts)-1] == 0 {
+			parts = parts[:len(parts)-1]
+		}
+		return epoch, post, parts
+	}
+	ea, pa, xa := split(a)
+	eb, pb, xb := split(b)
+	return cmp.Or(cmp.Compare(ea, eb), slices.Compare(xa, xb), cmp.Compare(pa, pb))
 }

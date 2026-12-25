@@ -180,6 +180,11 @@ func (c *Controller) sendLateNotes(now time.Time) {
 		if now.Sub(l.n.Time) > lateNoteAge || !ns.eventOn(l.n.Event) {
 			continue
 		}
+		if l.n.TaskID != "" { // deleted while this list was being sent, out of forgetNotices' reach
+			if _, ok := c.ownerOfItem("task", l.n.TaskID); !ok {
+				continue
+			}
+		}
 		if down[l.ch] {
 			keep = append(keep, l)
 			continue

@@ -262,12 +262,13 @@ func (c *Controller) mcpFromNode(node string, env *Envelope) {
 		if json.Unmarshal(env.Body, &s) != nil {
 			return
 		}
+		held := s.Error != "" && c.mcpHeldBack(node)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if r := m.runs[s.RunID]; r != nil && r.node == node && !isClosed(r.started) {
 			if s.Error != "" {
 				r.startErr = errors.New(cutText(s.Error))
-				m.endLocked(r, MCPExit{Reason: cutText(s.Error)})
+				m.endLocked(r, MCPExit{Reason: cutText(s.Error), Own: !held})
 			}
 			close(r.started)
 		}
@@ -300,6 +301,15 @@ func (c *Controller) mcpFromNode(node string, env *Envelope) {
 	}
 }
 
+// mcpHeldBack: the node starts no program at all now (paused, about to restart, Allow commands off, still checking), so
+// a start it refused says nothing about the program.
+func (c *Controller) mcpHeldBack(node string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, hb := c.nodes[node], c.peekLiveLocked(node).hb
+	return n != nil && n.Hello != nil && (hb != nil && hb.Paused || !n.ExecEnabled || n.Hello.MCPRun != "ok" || c.restartingLocked(node, time.Now()))
+}
+
 func isClosed(ch chan struct{}) bool {
 	select {
 	case <-ch:
@@ -318,7 +328,7 @@ func (m *ctlMCP) endLocked(r *ctlRun, x MCPExit) {
 	r.over, r.end = true, x
 	delete(m.runs, r.id)
 	close(r.ended)
-	if x.Own || r.startErr != nil {
+	if x.Own {
 		if m.fails == nil {
 			m.fails, m.last = map[string]int{}, map[string]string{}
 		}
@@ -1368,7 +1378,7 @@ func (c *Controller) mcpLookForNewer(conn string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	d, err := c.mcpChecker(false).Newest(ctx, x.Local.Program.Registry, x.Local.Program.Package)
+	d, err := c.mcpChecker(false).NewestOld(ctx, x.Local.Program.Registry, x.Local.Program.Package)
 	c.conn.mu.Lock()
 	defer c.conn.mu.Unlock()
 	for _, y := range c.conn.items {

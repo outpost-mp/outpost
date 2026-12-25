@@ -120,11 +120,12 @@ func (n *notifier) httpClient() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
-// forgetNotices drops what the browser list still holds about a task that was deleted: its title is in each of them.
+// forgetNotices drops what the browser list and the notifications that wait for a connection still hold about a task that was deleted: its title is in each of them.
 func (c *Controller) forgetNotices(taskID string) {
 	c.nt.mu.Lock()
 	defer c.nt.mu.Unlock()
 	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.TaskID == taskID })
+	c.nt.late = slices.DeleteFunc(c.nt.late, func(l lateNote) bool { return l.n.TaskID == taskID })
 }
 
 // notifyTask sends an event about a task. t.mu must not be held; any other lock may be.

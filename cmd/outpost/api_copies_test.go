@@ -290,3 +290,19 @@ func TestFasterCopyGoesFirst(t *testing.T) {
 		t.Errorf("alike nodes: %v", got)
 	}
 }
+
+// A copy goes to a node where the model did not fail before one where it did.
+func TestCopyAvoidsANodeWhereItFailed(t *testing.T) {
+	c, _ := copyRig(t)
+	c.mu.Lock()
+	addNode(c, "n3", "")
+	c.mu.Unlock()
+	c.loadStub = func(context.Context, *chatLoadPlan) error { return errors.New("out of memory") }
+	c.startCopy(context.Background(), byNameModel, 0)
+	copiesDone(t, c)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p := c.planCopyLocked(byNameModel, false); p == nil || p.Node != "n3" {
+		t.Errorf("%+v", p)
+	}
+}

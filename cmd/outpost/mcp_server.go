@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -221,8 +222,8 @@ func mcpTools() []map[string]any {
 				"planner": mcpStr("Optional: 'auto' (a local model, the default), 'node:<id>', or 'claude'/'openrouter' if Outpost allows paid planners for MCP"),
 				"model":   mcpStr("Optional loaded model name (or part of one) from list_models: the planner runs on the node that has it. Not with planner.")}, "prompt")},
 		{"name": "task_status", "description": "Status of a task: questions waiting for answers, the plan, subtask progress, test results and the result note.", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id")}, "task_id"), "annotations": ro},
-		{"name": "answer_task", "description": "Answer the planner's questions, or send a follow-up or change request to a task. answers maps question ids to the chosen option or free text.",
-			"inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "text": mcpStr("A note, or the follow-up request"), "answers": map[string]any{"type": "object", "description": "Question id → answer", "additionalProperties": map[string]any{"type": "string"}}}, "task_id")},
+		{"name": "answer_task", "description": "Answer the planner's questions, or send a follow-up or change request to a task. answers maps question ids to the chosen option, a list of options or free text.",
+			"inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "text": mcpStr("A note, or the follow-up request"), "answers": map[string]any{"type": "object", "description": "Question id → answer", "additionalProperties": map[string]any{"type": []string{"string", "array"}, "items": map[string]any{"type": "string"}}}}, "task_id")},
 		{"name": "approve_plan", "description": "Approve a task's plan so the nodes start writing. Only works if Outpost's settings allow MCP to approve; otherwise the owner approves in the web UI.", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id")}, "task_id")},
 		{"name": "get_files", "description": "Without path: the list of the task's files. With path: that file's text (up to 200 KB).", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "path": mcpStr("Optional file path from the list")}, "task_id"), "annotations": ro},
 		{"name": "list_models", "description": "The models loaded on the cluster now: name, node, context size and whether the node is busy.", "inputSchema": mcpSchema(map[string]any{}), "annotations": ro},
@@ -358,13 +359,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		text := argStr(a, "text")
 		if status == "awaiting_answers" {
-			ans := map[string][]string{}
-			if m, ok := a["answers"].(map[string]any); ok {
-				for k, v := range m {
-					if s, ok := v.(string); ok && s != "" {
-						ans[k] = []string{s}
-					}
-				}
+			t.mu.Lock()
+			qs, _ := waitingQuestionsLocked(t)
+			t.mu.Unlock()
+			ans, why := mcpAnswers(a["answers"], qs)
+			if why != "" {
+				return "answers refused, nothing was sent: " + why, true
 			}
 			code, b := c.mcpLocal(ctx, "POST", "/api/tasks/"+url.PathEscape(id)+"/answers", map[string]any{"answers": ans, "note": text})
 			if code != 200 {
@@ -589,6 +589,42 @@ func (c *Controller) listTasksFor(n int, uid string, all bool) string {
 	return sb.String()
 }
 
+// mcpAnswers reads the answers argument for the waiting questions, or says what is wrong with it: an answer that is left
+// out without a word would have the planner decide for itself.
+func mcpAnswers(v any, qs []Question) (map[string][]string, string) {
+	ans := map[string][]string{}
+	if v == nil {
+		return ans, ""
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, "answers must be an object of question id and answer"
+	}
+	var ids []string
+	for _, q := range qs {
+		ids = append(ids, q.ID)
+	}
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if !slices.Contains(ids, k) {
+			return nil, fmt.Sprintf("no waiting question has the id %q. The ids are: %s", k, strings.Join(ids, ", "))
+		}
+		list, ok := m[k].([]any)
+		if !ok {
+			list = []any{m[k]}
+		}
+		for _, x := range list {
+			s, ok := x.(string)
+			if !ok {
+				return nil, fmt.Sprintf("the answer to %s must be text or a list of texts", k)
+			}
+			if s != "" {
+				ans[k] = append(ans[k], s)
+			}
+		}
+	}
+	return ans, ""
+}
+
 func (c *Controller) mcpTaskStatus(id string) (string, bool) { return c.taskStatusFor(id, "", true) }
 
 // taskStatusFor is task_status; with all false another person's task answers "no such task".
@@ -615,6 +651,9 @@ func (c *Controller) taskStatusFor(id, uid string, all bool) (string, bool) {
 					fmt.Fprintf(&sb, "- [%s] %s", q.ID, q.Question)
 					if len(q.Options) > 0 {
 						fmt.Fprintf(&sb, " Options: %s", strings.Join(q.Options, " | "))
+						if q.Multi {
+							sb.WriteString(" (several may be chosen: answer with a list)")
+						}
 					}
 					sb.WriteString("\n")
 				}

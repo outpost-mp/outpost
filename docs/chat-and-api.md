@@ -475,7 +475,7 @@ one whose node is paused, offline or outside its working hours can be loaded on 
 - **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
   are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
   download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
-  tried again for 2 minutes. A 503 or 529 also says [when to ask again](#when-the-cluster-is-busy).
+  tried again for 2 minutes, and after that on another node first, if one can run it. A 503 or 529 also says [when to ask again](#when-the-cluster-is-busy).
 - **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
   node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
@@ -675,7 +675,7 @@ Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`),
 `temperature`, `top_p`, `top_k`, structured output (`output_config.format`), `thinking: {"type": "disabled"}`,
 `system` messages inside the conversation (they join the system prompt) and streaming (Anthropic's server-sent events) are translated to the same
 inference call as the OpenAI API. Message threads are refused in the way the libraries' tool runners expect, so they send the whole
-conversation instead. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
+conversation instead. An image inside a `tool_result` is replaced by a short note. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry after the time in its [`Retry-After` header](#when-the-cluster-is-busy). Node.js tools such as Claude Code
@@ -697,7 +697,7 @@ back to the model; `reasoning.effort` `none` or `minimal` asks a thinking model 
 `max_output_tokens` an answer may use half the model's context, since agent tools treat an answer cut at the limit
 as a failed turn. Hosted tools (web search, file search, computer use, code interpreter, shell) and input items with
 nothing a local model can use (hosted tool calls, compaction markers) are skipped, images given by web address or
-file id are replaced by a short note, and there is no `GET` or `DELETE` of a stored response.
+file id and images in a tool's output are replaced by a short note, and there is no `GET` or `DELETE` of a stored response.
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
@@ -732,7 +732,7 @@ MCP** shows both). The tools:
 | --- | --- |
 | `start_task` | Starts a task (prompt, optional project by id or name, optional planner) and returns its id |
 | `task_status` | Status, the planner's questions with their ids and options, the plan and subtask progress, tests, the result note |
-| `answer_task` | Answers the questions (`answers`: question id → answer, plus a note), or sends a follow-up request |
+| `answer_task` | Answers the questions (`answers`: question id → answer or list of answers, plus a note; an unknown id is refused), or sends a follow-up request |
 | `approve_plan` | Approves the plan, only if allowed (below) |
 | `get_files` | Lists the task's files, or returns one file's text (up to 200 KB) |
 | `list_tasks`, `cluster_status` | Recent tasks; nodes, their models and whether they are busy |
@@ -918,7 +918,7 @@ Many MCP servers have no address: their README tells you to start a program with
 - **Sites.** A program can reach only the sites you list, by name and port, and nothing in your own network unless you confirm the address. The README should say what it needs. When it tried another site, the connector shows which one after the program stops, with **Allow site…**. Such a site is never allowed by itself.
 - **Secrets** are stored encrypted on the controller, never shown again, and sent only to the chosen node while the program runs. Give it a token with only the rights it needs: the program can send what it is given to every site on its list.
 - **Versions.** Only versions at least 14 days old are picked, because bad releases are often found within days. **Use the newest anyway** skips that for this one. A newer version is offered on the connector and never installed by itself; after an update every tool asks again.
-- **Running.** The program starts with the first call, one copy for each person who uses it, and stops after 10 idle minutes or with **Stop now**. At most two programs run at a time for one person and four on one node: the next one stops the one that was idle longest, which starts again when it is used. It keeps nothing: what it wrote is gone when it stops. After three failures in a row it stays stopped until **Refresh tools**.
+- **Running.** The program starts with the first call, one copy for each person who uses it, and stops after 10 idle minutes or with **Stop now**. At most two programs run at a time for one person and four on one node: the next one stops the one that was idle longest, which starts again when it is used. It keeps nothing: what it wrote is gone when it stops. After three failures in a row it stays stopped until **Refresh tools**; calls while its node is paused do not count.
 
 **Which nodes can.** Linux, with **Allow commands** on, the command sandbox not off, and a system that lets Outpost make private spaces for a program. Never the controller's own machine. The node list says what each node lacks. By default Ubuntu 24.04 and newer do not allow such spaces to a program that is not root; a small [Debian virtual machine](install.md#a-debian-virtual-machine-for-programs) as an extra node is the simplest way. A node service installed before this version needs `sudo outpost install node` once, so that the limits on memory and processes work. PyPI programs need the system's `python3` and `uv`, npm programs need Node.js; Outpost offers to install `uv` and Node.js when they are missing.
 

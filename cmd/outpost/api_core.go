@@ -28,11 +28,10 @@ type apiRun struct {
 // room. It returns an HTTP status with the error.
 func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove bool) (*apiRun, int, error) {
 	model = strings.TrimSpace(model)
-	want := model
+	want := c.apiModelAlias(model)
 	if want == "auto" || want == "outpost" {
 		want = ""
 	}
-	want = c.apiModelAlias(want)
 	if err := c.ensureModelReady(ctx, want, mayRemove); err != nil {
 		return nil, loadErrCode(err), err
 	}

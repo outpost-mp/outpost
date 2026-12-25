@@ -522,3 +522,28 @@ func TestLookUpCutHalfwayIsNotTheRepositorysFault(t *testing.T) {
 		cancel()
 	}
 }
+
+// The title of a deleted task does not go out when the connection is back, whenever it was deleted.
+func TestLateNoteOfADeletedTaskIsNotSent(t *testing.T) {
+	ntfy, hits := receiver(t)
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{"gone": {ID: "gone"}, "racing": {ID: "racing"}, "kept": {ID: "kept"}}}
+	c.settings.Notify = NotifySettings{NtfyURL: deadURL() + "/topic"}
+	for _, id := range []string{"gone", "racing", "kept"} {
+		c.deliverNotification("done", id, "Finished.", id)
+	}
+	late := func() int { c.nt.mu.Lock(); defer c.nt.mu.Unlock(); return len(c.nt.late) }
+	waitFor(t, func() bool { return late() == 3 })
+	c.mu.Lock()
+	delete(c.tasks, "gone")
+	delete(c.tasks, "racing") // its forgetNotices found nothing: the list was being sent
+	c.mu.Unlock()
+	c.forgetNotices("gone")
+	if late() != 2 {
+		t.Errorf("%d wait", late())
+	}
+	c.settings.Notify.NtfyURL = ntfy.URL + "/topic"
+	c.sendLateNotes(time.Now())
+	if got := hits(1); len(got) != 1 || got[0].body["title"] != "kept" {
+		t.Errorf("%+v", got)
+	}
+}
