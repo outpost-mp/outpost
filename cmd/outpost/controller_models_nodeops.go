@@ -399,8 +399,23 @@ func (c *Controller) releaseAfterFailedLoad(ctx context.Context, pool []string, 
 	}
 }
 
-func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) (err error) {
+func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) error {
 	ml.Loan = nil // the controller's own note (task_loans.go): a node keeps what it is sent, and nothing of a task may stay there
+	pr := &poolRun{}
+	defer func() {
+		if pr.done != nil {
+			pr.done() // only now: until the outcome is noted, no other pool may take the build
+		}
+	}()
+	err := c.loadPipelineOn(ctx, id, ml, pr)
+	if err != nil {
+		return c.poolGoesBack(ctx, id, ml, pr, err)
+	}
+	return nil
+}
+
+// loadPipelineOn is one try of loadPipeline. pr carries what a pool needs to know about its llama.cpp build (pool_newbuild.go).
+func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad, pr *poolRun) (err error) {
 	c.mu.Lock()
 	n := c.nodes[id]
 	m := c.models[ml.Name]
@@ -433,17 +448,22 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 				}
 			}
 			c.poolLoaded(id, pool, err)
+			if err == nil {
+				c.notePoolBuild(id, pr.build)
+			}
 		}()
 	}
-	build := ""
-	if len(pool) > 0 {
+	build := pr.force
+	if len(pool) > 0 && build == "" {
 		var err error
 		members := append([]string{id}, pool...)
 		if build, err = c.poolBuild(ctx, members); err != nil {
 			return err
 		}
 		build = c.poolBuildHere(ctx, members, build)
+		build = c.poolBuildNow(ctx, id, members, build, pr)
 	}
+	pr.build, pr.stage = build, "install"
 	c.setFreshBuild(id, nil)
 	rtCtx := ctx
 	if ce := catalogEntry(ml.Name); ce != nil && ce.NeedsBuild != "" {
@@ -469,12 +489,14 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 			}
 			c.releaseAfterFailedLoad(ctx, pool, err)
 		}()
+		pr.stage = "helpers"
 		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err
 		}
 		ml.RPC, ml.RPCPeers = endpoints, peers
 	}
+	pr.stage = "files"
 	// 2. model files (and the draft model's, for speculative decoding)
 	if err := c.ensureModelOnNode(ctx, id, m); err != nil {
 		return err
@@ -497,6 +519,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if nc, err = c.nodeConnSoon(ctx, id); err != nil { // the copy may have outlasted a connection
 		return err
 	}
+	pr.stage = "load"
 	ml = c.loadForNode(id, ml)
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	c.loanSent(id)

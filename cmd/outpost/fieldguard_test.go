@@ -74,7 +74,7 @@ var controllerFieldGuard = map[string]string{
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
 	"settings": gMu, "settingsSaved": gMu, "waiters": gMu, "models": gMu, "runtimes": gMu,
-	"pipelines": gMu, "jobBlobs": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
+	"pipelines": gMu, "poolTry": gMu, "jobBlobs": gMu, "tasks": gMu, "lastBackup": gMu, "rollout": gMu, "everything": gMu,
 	"restartHold": gMu, "modelServes": gMu, "releasing": gMu, "projects": gMu, "apiLoads": gMu,
 	"apiFails": gMu, "templates": gMu, "nodesDue": gMu,
 	"claudeModelsTry": gMu,

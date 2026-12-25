@@ -47,6 +47,8 @@ type settledState struct {
 	Force      bool              `json:"force,omitempty"`  // an admin asked to move now
 	Failed     map[string]string `json:"failed,omitempty"` // build -> why it is not tried again
 
+	PoolFailed map[string]poolFail `json:"pool_failed,omitempty"` // builds that failed in a pool while the one before worked; only in the shared state (pool_newbuild.go)
+
 	Compat map[string]*settledState `json:"compat,omitempty"` // the compatible builds' own states, by variant
 }
 

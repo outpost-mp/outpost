@@ -48,6 +48,7 @@ type NodeRec struct {
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
 	PoolDue     bool          `json:"pool_due,omitempty"`      // the pool was being set up, or lost a helper, and has not been loaded since; saved, so a restarted controller knows
+	PoolBuild   string        `json:"pool_build,omitempty"`    // the last llama.cpp build this node's pool passed its test on (pool_newbuild.go)
 	Bench       *NodeBench    `json:"bench,omitempty"`         // measured speed of the loaded model
 	// ReadTPS is the measured prompt reading speed (tokens a second) per model, for slow nodes (chat_slow.go).
 	ReadTPS     map[string]float64 `json:"read_tps,omitempty"`
@@ -249,6 +250,7 @@ type Controller struct {
 	cad           *cadStore                    // 3D models (cad.go)
 	gens          *genStore                    // image generation: queue, stored results, settings (controller_images.go)
 	links         linkBook                     // measured speed and delay between nodes (controller_links.go), in memory only
+	poolTry       poolTry                      // the pool that tries a llama.cpp build no pool has passed on yet (pool_newbuild.go)
 	pipelines     map[string]*pipeline         // model setups in progress; cancel stops one
 	jobBlobs      map[string]map[string]string // job -> input path -> file on the controller, for nodes to download
 	tasks         map[string]*Task
