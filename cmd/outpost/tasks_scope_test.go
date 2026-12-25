@@ -19,6 +19,7 @@ func TestNoTestsToRun(t *testing.T) {
 		{[]repoFile{{Path: "a.go"}, {Path: "a_test.go"}}, "go test ./...", false},
 		{[]repoFile{{Path: "src/app.test.ts"}}, "npm test", false},
 		{[]repoFile{{Path: "src/app.ts"}}, "npm test", true},
+		{[]repoFile{{Path: "src/lib.rs"}}, "cargo test", false}, // unit tests are in the source
 	} {
 		if got := noTestsToRun(tc.files, tc.cmd); got != tc.want {
 			t.Errorf("noTestsToRun(%v, %q) = %v, want %v", tc.files, tc.cmd, got, tc.want)

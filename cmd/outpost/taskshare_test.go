@@ -239,3 +239,17 @@ func TestSharePageSaysHowManyFilesItLeavesOut(t *testing.T) {
 		t.Error("a finished task's page does not say where the rest is")
 	}
 }
+
+// The public page says how a task ended, not what it cost, also for results saved earlier.
+func TestSharedResultLeavesOutTheCost(t *testing.T) {
+	for _, usd := range []float64{0.004, 1.23, 12} {
+		tk := &Task{CostUSD: usd, TestStatus: "passed", FixRounds: 2, Subtasks: []*SubtaskState{{ID: "a"}}}
+		tk.Messages = []TaskMessage{{Role: "assistant", Kind: "result", Text: resultText(tk)}}
+		if !strings.Contains(tk.Messages[0].Text, "cost so far $") {
+			t.Fatal("setup")
+		}
+		if got := shareMessages(tk)[0].Text; got != "Done, and the tests pass. 1 subtask · 2 fix rounds." {
+			t.Errorf("%q", got)
+		}
+	}
+}

@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -15,10 +16,18 @@ const testFirstRules = `
 
 Tests first: the user asked for tests before code. Make the FIRST subtask write only the test files (names containing "test" or in a tests directory), with no dependencies, and give a test_command that runs them. Describe exactly what each test checks in that subtask's instructions and keep the tests small and deterministic. Every other subtask will be given those test files and must make them pass without editing them.`
 
+// testWordRe finds "test" as a word of a file name: at its start (test_x, testdice, tests), after a separator
+// (dice_test, dice.spec), or written with a capital (DiceTest, diceSpec). Not inspector, latest or contest.
+var testWordRe = regexp.MustCompile(`(?i:(^|[^a-z])(test|unittest|conftest|specs?([^a-z]|$)))|(Test|Spec)s?([^a-z]|$)`)
+
 func looksLikeTestFile(f string) bool {
-	l := strings.ToLower(f)
-	base := path.Base(l)
-	return strings.Contains(base, "test") || strings.Contains(base, "spec") || strings.HasPrefix(l, "tests/") || strings.Contains(l, "/tests/") || strings.Contains(l, "/__tests__/")
+	for _, dir := range strings.Split(strings.ToLower(path.Dir(f)), "/") {
+		switch dir {
+		case "test", "tests", "__tests__", "spec":
+			return true
+		}
+	}
+	return testWordRe.MatchString(path.Base(f))
 }
 
 // enforceTestFirst finds the subtask that writes only test files, clears its

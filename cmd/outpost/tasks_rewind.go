@@ -8,7 +8,9 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
+	"time"
 )
 
 // rewindTo undoes every kept round after n and returns how many files were put back.
@@ -44,6 +46,67 @@ func (t *Task) rewindable(n int) bool {
 	return false
 }
 
+// planAsOf is the newest live plan up to request n, with its subtasks as the project's files show them, and the round
+// it ran in, 0 when it was only proposed. The files must be back already.
+func (t *Task) planAsOf(n int) (plan *Plan, subs []*SubtaskState, round int) {
+	subs = []*SubtaskState{}
+	ran := false
+	t.mu.Lock()
+	for _, m := range t.Messages {
+		if m.Kind == "plan" && m.Plan != nil && !m.Superseded && m.Round <= n {
+			cp := *m.Plan
+			plan, round, ran = &cp, m.Round, false
+		}
+		if plan != nil && m.Kind == "result" && !m.Superseded && m.Round == round {
+			ran = true
+		}
+	}
+	t.mu.Unlock()
+	if plan == nil {
+		return nil, subs, 0
+	}
+	ran = ran || slices.Contains(t.roundNumbers(), max(round, 1)) // it wrote files
+	for _, s := range plan.Subtasks {
+		st := &SubtaskState{ID: s.ID, Status: "done"}
+		for _, f := range s.Files {
+			if p, err := safeJoin(t.repoDir(), f); err != nil || !fileExists(p) {
+				st.Status = "pending" // it was not written, so a retry still has to
+			}
+		}
+		if !ran {
+			st.Status = "pending"
+		}
+		subs = append(subs, st)
+	}
+	if !ran {
+		round = 0
+	}
+	return plan, subs, round
+}
+
+// takePlanLocked gives the task the plan from planAsOf after a rewind to request n, so that Re-run plan and the retries
+// work on the plan the thread shows, not on the one just taken back. A plan that is not from a later request stays, with
+// what is known about its subtasks. t.mu must be held.
+func (t *Task) takePlanLocked(n int, plan *Plan, subs []*SubtaskState, round int) {
+	later := t.Plan == nil
+	for _, m := range t.Messages {
+		later = later || m.Kind == "plan" && m.Round > n
+	}
+	if !later {
+		return
+	}
+	t.Plan, t.Subtasks = plan, subs
+	if round == 0 {
+		t.Approved = nil // it was proposed, never started
+		return
+	}
+	if t.Approved == nil {
+		now := time.Now()
+		t.Approved = &now
+	}
+	t.FileOpsFor, t.FileOpsRound = t.Approved, round // its deletes and renames are done
+}
+
 // handleRewind takes {"round": N, "files_only": bool}.
 func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
@@ -73,6 +136,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := strconv.Itoa(req.Round)
+	plan, subs, round := t.planAsOf(req.Round)
 	t.mu.Lock()
 	t.Touched, t.ResultBytes, t.Artifacts = nil, 0, nil
 	note := "Rewound to after request " + n + ": " + countOf(restored, "file") + " put back. The thread is kept."
@@ -83,6 +147,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 				t.Messages[i].Pending = false
 			}
 		}
+		t.takePlanLocked(req.Round, plan, subs, round)
 		note = "Rewound to after request " + n + ": " + countOf(restored, "file") + " put back. Later requests stay above, dimmed."
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})

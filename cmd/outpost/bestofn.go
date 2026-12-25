@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"sort"
@@ -351,6 +352,22 @@ func syntaxCommands(files map[string]string, osName string) (cmds []string, bad 
 	return cmds, ""
 }
 
+// esModuleRe finds the lines that only an ES module has. A dynamic import(...) is allowed everywhere.
+var esModuleRe = regexp.MustCompile(`(?m)^[ \t]*(import\s*["'{*]|import\s+[\w$]|export\s*[{*]|export\s+\w)`)
+
+// checkFiles is what the check gets: the files, and beside each .js file that is an ES module a package.json that says
+// so. Without it older versions of Node.js take the file for CommonJS and refuse a right "import"; the check only
+// parses, so which kind the project uses does not matter.
+func checkFiles(files map[string]string) map[string]string {
+	out := maps.Clone(files)
+	for f, content := range files {
+		if strings.ToLower(path.Ext(f)) == ".js" && esModuleRe.MatchString(content) {
+			out[path.Join(path.Dir(f), "package.json")] = `{"type":"module"}`
+		}
+	}
+	return out
+}
+
 // syntaxCheck runs the quick check on an exec node. A candidate is dropped only
 // when the check ran and failed; if no node can run it, the candidate stays.
 func (c *Controller) syntaxCheck(ctx context.Context, t *Task, spec PlanSubtask, cd *bonCand) (bool, string) {
@@ -386,7 +403,7 @@ func (c *Controller) syntaxCheck(ctx context.Context, t *Task, spec PlanSubtask,
 		return true, ""
 	}
 	var inputs []FileEntry
-	for f, content := range files {
+	for f, content := range checkFiles(files) {
 		inputs = append(inputs, inlineFile(f, []byte(content)))
 	}
 	var out *ExecOutput

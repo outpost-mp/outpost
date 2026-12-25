@@ -227,11 +227,27 @@ func plannerFiles(repo string, budget int, want []string) string {
 	return s
 }
 
+// firstRequestLocked reports whether the round being planned opens the task: nothing the person wrote in an earlier
+// round still counts. That is round 1, and also the later round that an edited opening request starts (tasks_edit.go).
+// t.mu must be held.
+func (t *Task) firstRequestLocked() bool {
+	dimmed := false
+	for _, m := range t.Messages {
+		if m.Role == "user" && m.Round < t.Round {
+			if !m.Superseded {
+				return false
+			}
+			dimmed = true
+		}
+	}
+	return t.Round <= 1 || dimmed
+}
+
 // plannerPrompt is the user turn for planning the current round: the project
 // so far (for follow-ups), earlier requests, and this round's conversation.
 func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 	t.mu.Lock()
-	round, seeded := t.Round, t.Seeded
+	round, seeded, first := t.Round, t.Seeded, t.firstRequestLocked()
 	msgs := append([]TaskMessage(nil), t.Messages...)
 	t.mu.Unlock()
 	var b strings.Builder
@@ -254,13 +270,13 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		}
 	}
 	files := listRepo(t.repoDir())
-	if round == 1 && len(files) > 0 && seeded {
+	if first && len(files) > 0 && (seeded || round > 1) {
 		b.WriteString("This request starts from existing files (a project or an attached archive). Plan only the files to add or change.\n\n")
 		if tc := c.projectTestCommand(t); tc != "" {
 			fmt.Fprintf(&b, "The project's test command is: %s\n\n", tc)
 		}
 		b.WriteString(plannerFiles(t.repoDir(), budget, want) + "\n")
-	} else if round > 1 && len(files) > 0 {
+	} else if !first && len(files) > 0 {
 		b.WriteString("This is a follow-up request on an existing project. Plan only the files to add or change.\n\n")
 		if prevPlan != nil {
 			fmt.Fprintf(&b, "Project: %s\n%s\nLanguage: %s\nTest command so far: %s\nBuild command so far: %s (artifacts: %s)\n\n", prevPlan.Title, prevPlan.Summary, prevPlan.Language, prevPlan.TestCommand, prevPlan.BuildCommand, strings.Join(prevPlan.Artifacts, ", "))
@@ -300,7 +316,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 		b.WriteString("\nYour latest plan:\n" + string(prev) + "\n\nRevise it to follow the user's messages after it.\n")
 	}
 	t.mu.Lock()
-	testFirst := t.TestFirst && round == 1 && !seeded
+	testFirst := t.TestFirst && first && !seeded
 	t.mu.Unlock()
 	if testFirst {
 		b.WriteString(testFirstRules)

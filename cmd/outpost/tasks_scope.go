@@ -15,10 +15,18 @@ import (
 
 var testRunnerRe = regexp.MustCompile(`(?i)\b(unittest|pytest|py\.test|nosetests|go\s+test|npm\s+(run\s+)?test|npx\s+(jest|vitest|mocha)|jest|vitest|mocha|cargo\s+test|mvn\s+(-\S+\s+)*test|gradle\w*\s+test|dotnet\s+test|rspec|phpunit|ctest)\b`)
 
+// cargoTestRe: Rust keeps its unit tests in the source files, so file names do not say whether there are any. cargo test
+// also compiles the project, and passes when there are none.
+var cargoTestRe = regexp.MustCompile(`(?i)\bcargo\s+test\b`)
+
 // isTestFilePath reports whether a project file looks like a test by the usual
-// conventions of Python, Go, JavaScript/TypeScript, Rust, Java, C# and Ruby.
+// conventions of Python, Go, JavaScript/TypeScript, Rust, Java, Kotlin, C, C++, C# and Ruby.
 func isTestFilePath(p string) bool {
-	p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
+	p = strings.ReplaceAll(p, `\`, "/")
+	if strings.HasSuffix(p, "Test.kt") || strings.HasSuffix(p, "Tests.kt") { // not Latest.kt
+		return true
+	}
+	p = strings.ToLower(p)
 	base := path.Base(p)
 	switch {
 	case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
@@ -26,8 +34,13 @@ func isTestFilePath(p string) bool {
 		strings.HasSuffix(base, "_spec.rb"), strings.HasSuffix(base, "_test.rb"),
 		strings.HasSuffix(base, "test.java"), strings.HasSuffix(base, "tests.java"),
 		strings.HasSuffix(base, "tests.cs"), strings.HasSuffix(base, "test.cs"),
-		strings.HasSuffix(base, "test.php"), strings.HasSuffix(base, "_test.cpp"), strings.HasSuffix(base, "_test.c"):
+		strings.HasSuffix(base, "test.php"), strings.HasSuffix(base, "_test.cpp"), strings.HasSuffix(base, "_test.cc"), strings.HasSuffix(base, "_test.c"):
 		return true
+	case strings.HasPrefix(base, "test_"):
+		switch path.Ext(base) {
+		case ".c", ".cc", ".cpp":
+			return true
+		}
 	}
 	for _, ext := range []string{".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"} {
 		name, ok := strings.CutSuffix(base, ext)
@@ -43,7 +56,8 @@ func isTestFilePath(p string) bool {
 	for _, seg := range strings.Split(path.Dir(p), "/") {
 		if seg == "tests" || seg == "test" || seg == "__tests__" || seg == "spec" {
 			return strings.HasSuffix(base, ".py") || strings.HasSuffix(base, ".rs") || strings.HasSuffix(base, ".js") || strings.HasSuffix(base, ".mjs") || strings.HasSuffix(base, ".cjs") ||
-				strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".rb") || strings.HasSuffix(base, ".java") || strings.HasSuffix(base, ".go")
+				strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".rb") || strings.HasSuffix(base, ".java") || strings.HasSuffix(base, ".go") ||
+				strings.HasSuffix(base, ".c") || strings.HasSuffix(base, ".cc") || strings.HasSuffix(base, ".cpp") || strings.HasSuffix(base, ".kt")
 		}
 	}
 	return false
@@ -52,7 +66,7 @@ func isTestFilePath(p string) bool {
 // noTestsToRun is true when the command is a test runner (not a script or
 // "make test", which might hold its own checks) and the project has no test files.
 func noTestsToRun(files []repoFile, cmd string) bool {
-	if !testRunnerRe.MatchString(cmd) {
+	if !testRunnerRe.MatchString(cmd) || cargoTestRe.MatchString(cmd) {
 		return false
 	}
 	for _, f := range files {

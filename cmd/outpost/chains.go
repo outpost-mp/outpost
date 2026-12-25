@@ -56,6 +56,23 @@ func (c *Controller) setThen(t *Template, then, when string) error {
 	return nil
 }
 
+// headlessChainLocked refuses a change of cp's Headless mark that breaks the rule in setThen, seen from either end of the
+// link. cp is the edited copy; c.mu must be held.
+func (c *Controller) headlessChainLocked(cp *Template) error {
+	if cp.Headless {
+		if n := c.templateLocked(cp.Then); n != nil && !n.Headless {
+			return fmt.Errorf("%q runs after this saved task and is not headless: tick Headless there first, or take it out of Then run", n.Name)
+		}
+		return nil
+	}
+	for _, o := range c.templates {
+		if o.ID != cp.ID && o.Headless && o.Then == cp.ID {
+			return fmt.Errorf("the headless saved task %q runs this one next, so this one must stay headless: change Then run there first", o.Name)
+		}
+	}
+	return nil
+}
+
 // chainNext is called when a task ends: failed or done. It starts the next saved task of the
 // chain if the rules allow it. It never fails the finished task.
 func (c *Controller) chainNext(t *Task) {
@@ -69,7 +86,7 @@ func (c *Controller) chainAfterFix(t *Task) { c.chainFrom(t, true) }
 
 func (c *Controller) chainFrom(t *Task, afterFix bool) {
 	t.mu.Lock()
-	tplID, owner, status, tests, declined, round := t.Template, t.Owner, t.Status, t.TestStatus, t.Declined, t.Round
+	tplID, owner, status, tests, declined, round, unattended := t.Template, t.Owner, t.Status, t.TestStatus, t.Declined, t.Round, t.Unattended
 	if afterFix && (t.ChainHeld == 0 || t.ChainHeld != round || status != "done" || tests != "passed") {
 		t.mu.Unlock()
 		return
@@ -164,7 +181,9 @@ func (c *Controller) chainFrom(t *Task, afterFix bool) {
 		stop("the account that owns it is disabled")
 		return
 	}
-	tk, _, err := c.createTask(req, nil, createOpts{Template: then, Unattended: headless, Chain: append(chain, then)})
+	// After an unattended run nobody is watching either: the next step may not plan on a paid model or wait for a person,
+	// whether or not it is marked Headless itself.
+	tk, _, err := c.createTask(req, nil, createOpts{Template: then, Unattended: headless || unattended, Chain: append(chain, then)})
 	now := time.Now()
 	c.mu.Lock()
 	if n := c.templateLocked(then); n != nil {

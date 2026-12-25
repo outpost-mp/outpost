@@ -255,7 +255,7 @@ next follow-up plans on your edited files. Only text files up to 1 MB can be edi
 card before you approve. They are applied before the subtasks run, kept like any other change, and
 shown as "deleted" in **Changes**; **Undo** brings them back. The nodes that write, review and fix can still read what a
 deleted file had, so its parts can move into new files. A plan cannot delete or rename a file
-that one of its own subtasks writes.
+that one of its own subtasks writes. A folder can be named too (up to 500 files in all); a file in it that a subtask writes stays.
 
 **When a local planner's answer cannot be used** (not valid JSON, a plan that fails the checks, questions
 asked a second time), the next try asks llama-server to keep its answer to the plan's shape (a JSON
@@ -376,9 +376,9 @@ On an earlier request that is not the latest, **Rewind to after this request** p
 once that request finished (the later requests are undone, newest first, from the same kept copies) and dims
 the later requests in the thread, as an edit does. **Rewind files only** does the same to the files but leaves
 the thread untouched, with a line saying what was put back. Only possible once the task has stopped, and only
-for requests that were followed by a request that changed files. Build outputs of the task are cleared.
+for requests that were followed by a request that changed files. Build outputs of the task are cleared. After a rewind (not *files only*), *Re-run plan* and the retries work on the plan the thread still shows.
 In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
-running a plan again from the start) and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
+running a plan again from the start), picking another version of a best-of subtask and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
 when another task changed one of the same files later: undo it in that task first, or send a new request instead. (Changes
 made before this version was installed carry no time, so that second check does not know their order.)
 
@@ -400,7 +400,7 @@ stays in the thread, dimmed, and the new one is marked *edited*. On a finished, 
 plan again from the start as a new request, without planning again; the earlier run stays above. Files you changed by hand since that run are put back too, and the note in the thread says so. *Retry
 failed subtasks* keeps finished subtasks and their files and runs only the failed ones (and the tests)
 again. *Try again* on a failed task does the same for a task that stopped mid-run: failed subtasks go back
-to pending and run again, finished ones are kept. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
+to pending and run again, finished ones are kept. If planning failed, it plans your newest request again, also a change you had asked for to a plan that was waiting. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
 cap. Design-variant (mockup) plans cannot be edited.
 
 **When the planner's node drops out.** If the model server of a planner on your nodes crashes, or its node
@@ -491,7 +491,7 @@ run is still going. A run missed while the controller was off (a restart or an u
 when it comes back if it is less than an hour late, and the saved task says *Started late*; an older
 miss is skipped and noted as *Missed the run at …*.
 
-**Task chains.** A saved task can name another saved task of yours to run when one of its runs ends (`then` and `then_when` on `POST /api/templates/{id}`; the **Edit request…** dialog on the Scheduled page has the **Then run** and **Run it when this task** selects). `then_when` is `passed` (the default: the task is done and its tests are not failing) or `always` (also after a failure; a cancelled task never goes on). The next task starts in its own project with that project's files, as any run would, and shows in its history as *chain* with the step it followed. A chain stops, and says why in the next saved task's history, when the next step is missing or someone else's, would run twice in the same chain, would be the 11th step, when schedules are paused, or when an agent command was not approved in the previous step. You cannot save a chain that leads back to itself; a Headless saved task can only be followed by another Headless one.
+**Task chains.** A saved task can name another saved task of yours to run when one of its runs ends (`then` and `then_when` on `POST /api/templates/{id}`; the **Edit request…** dialog on the Scheduled page has the **Then run** and **Run it when this task** selects). `then_when` is `passed` (the default: the task is done and its tests are not failing) or `always` (also after a failure; a cancelled task never goes on). The next task starts in its own project with that project's files, as any run would, and shows in its history as *chain* with the step it followed. A chain stops, and says why in the next saved task's history, when the next step is missing or someone else's, would run twice in the same chain, would be the 11th step, when schedules are paused, or when an agent command was not approved in the previous step. You cannot save a chain that leads back to itself; a Headless saved task can only be followed by another Headless one. What follows an unattended run (scheduled, triggered or Headless) is unattended too, whether or not it is ticked Headless: it approves its own plan and must plan on a node, so a next step with Claude or OpenRouter as the planner does not start, and its history says why.
 
 **Event triggers.** A saved task can also start on its own when something happens inside Outpost (`triggers` on `POST /api/templates/{id}`, a list of at most 5; the **Start when** section of the **Edit request…** dialog, or **Add a trigger…** in the open row on the Scheduled page). The events are a fixed list, with no hook or plugin format: a task of yours finishes, or fails (`task_done`, `task_failed`, optionally only in one project); you upload a file to a project's Artifacts, in the web UI or with your API token (`artifact_added`, with the project and an optional name pattern such as `*.csv`, matched against the file name or its path in Artifacts; another member's upload to a shared project does not start your saved task, because the run works as you); and, for admins only, a node comes back online or goes offline (`node_online`, `node_offline`, using the same 5-minute rule as the offline notification, so a restart does not count) or a model fails to load on a node (`model_failed`), each for any node or one node. A triggered run is unattended exactly like a scheduled one: it plans on a node (a paid planner is refused when the triggers are saved), commands run only on sandboxed nodes, and it stops after 4 hours (counted from when the run starts; a later follow-up, resume or re-run of the same task gets its own 4 hours). It runs as the saved task's owner and shows in the history as *event*, with what started it. Guards against storms and loops: events for the same saved task within 30 seconds start one run (the note says how many were combined); a saved task starts at most 6 runs an hour from events and never while its last run is still working (the history says *skipped* and why); and a triggered run carries the same history as a chain, so an event caused by a task that already ran this saved task (its own run, or A → B → A) starts nothing, nor does one from a chain that is already 10 steps long. **Pause** on a saved task and **Pause all** stop its triggers too, and a disabled account's triggers do nothing. A trigger whose node or project has since been removed is kept as it is when you save the dialog, and matches nothing; a failed llama.cpp install does not count as a model failing to load. Events waiting out the 30 seconds are kept in memory only, so a controller restart in that window drops them. The code is in `cmd/outpost/triggers.go`.
 
@@ -503,8 +503,8 @@ apply to a headless run (and to scheduled ones): it must plan on a node, never o
 a headless task with Claude or OpenRouter as the planner is refused); commands (tests, builds, the
 agent's shell) run only on nodes whose sandbox is on, so a node set to *Off* is not used and, with no such
 node, the tests and build are skipped and the task log says so (Windows nodes have no sandbox by default,
-so a headless task will not test there); and a run that is still going after 4 hours is stopped, with the
-files written so far kept. A new run is refused while the previous one is going.
+so a headless task will not test there); and a run that is still going after 4 hours is stopped and counts
+as failed, with the files written so far kept. A new run is refused while the previous one is going.
 
 To start one from a script, webhook (Gitea, GitHub, Home Assistant) or cron, make a token under Settings →
 Security and tokens → API tokens with **Run saved tasks** and call the saved task's run address, shown when you open it on

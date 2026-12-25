@@ -680,7 +680,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tasks/{id}/plan/edit", c.auth(c.taskAct(c.handleEditPlan)))
 	mux.HandleFunc("GET /api/tasks/{id}/events", c.auth(c.handleTaskEvents))
 	mux.HandleFunc("GET /api/tasks/{id}/file", c.auth(c.handleTaskFile))
-	mux.HandleFunc("POST /api/tasks/{id}/file", c.authSession(c.handleSaveTaskFile))
+	mux.HandleFunc("POST /api/tasks/{id}/file", c.authSession(c.taskAct(c.handleSaveTaskFile)))
 	mux.HandleFunc("GET /api/tasks/{id}/patch", c.auth(c.handleTaskPatch))
 	mux.HandleFunc("GET /api/tasks/{id}/handoff", c.auth(c.handleTaskHandoff))
 	mux.HandleFunc("GET /api/tasks/{id}/artifact", c.auth(c.handleTaskArtifact))

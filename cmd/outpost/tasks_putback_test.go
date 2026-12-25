@@ -240,3 +240,32 @@ func TestPatchLeavesOutOtherTasksOfTheProject(t *testing.T) {
 		t.Errorf("git apply: %v %s", err, out)
 	}
 }
+
+// Picking another version of a best-of subtask writes project files, so it keeps to the rules of an undo.
+func TestPickingAVersionSparesOtherTasks(t *testing.T) {
+	c, p, a, b := sharedFiles(t)
+	app := filepath.Join(p.repoDir(), "app.py")
+	a.Plan = &Plan{Title: "x", Subtasks: []PlanSubtask{{ID: "s1", Title: "x", Files: []string{"app.py"}}}}
+	a.Subtasks = []*SubtaskState{{ID: "s1", Status: "done", BestOfN: 2, BestOfRound: 1}}
+	wrote(t, a, "app.py", "A\n")
+	if err := a.saveBonRecord(&bonRecord{Sub: "s1", Title: "x", Round: 1, Files: []string{"app.py"}, Winner: "A",
+		Cands: []bonRecordCand{{Label: "A", Files: map[string]string{"app.py": "A\n"}}, {Label: "B", Files: map[string]string{"app.py": "B\n"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	pick := func() (int, string) { return askTask(c.handleBestOfPick, "a", "", `{"label":"B"}`, "sid", "s1") }
+	p.slot <- struct{}{} // b works
+	if code, msg := pick(); code != 409 || !strings.Contains(msg, "another task") || textAt(app) != "A\n" {
+		t.Errorf("while b works: %d %s, %q", code, msg, textAt(app))
+	}
+	<-p.slot
+	wrote(t, b, "app.py", "from b\n")
+	if code, msg := pick(); code != 409 || !strings.Contains(msg, "Task b") || textAt(app) != "from b\n" || len(p.slot) != 0 {
+		t.Errorf("after b's work: %d %s, %q", code, msg, textAt(app))
+	}
+	if _, err := b.rewindTo(0); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := pick(); code != 200 || textAt(app) != "B\n" || len(p.slot) != 0 {
+		t.Errorf("free: %d %s, %q", code, msg, textAt(app))
+	}
+}

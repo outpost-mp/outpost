@@ -5,6 +5,7 @@ package main
 // is watching, so commands only run in a sandbox, and a run cannot go on forever.
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -176,7 +177,15 @@ func (c *Controller) stopOverlongUnattended(now time.Time) {
 		if cancel != nil {
 			cancel()
 		}
-		t.setStatus("failed")
-		t.logf("warn", "Stopped: an unattended task may run for at most %s. Files written so far are kept.", unattendedMaxRun)
+		t.waitStopped() // so that the run cannot end the task a second time
+		if !taskActive(t) {
+			continue // it had just finished, or somebody stopped it
+		}
+		c.failTask(t, fmt.Errorf("stopped after %d hours, the longest a run that nobody watches may take. Files written so far are kept", int(unattendedMaxRun/time.Hour)))
+		t.mu.Lock()
+		if t.settleSubtasksLocked() { // the run ended while the task still counted as active
+			t.saveLocked()
+		}
+		t.mu.Unlock()
 	}
 }

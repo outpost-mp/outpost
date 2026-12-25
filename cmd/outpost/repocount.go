@@ -39,7 +39,7 @@ func countRepoFiles(dir string) int {
 		if err == nil && d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		if err == nil && !d.IsDir() {
+		if err == nil && d.Type().IsRegular() { // as listRepo: no links
 			n++
 		}
 		return nil

@@ -1095,6 +1095,9 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 	from = t.resumeFromLocked(status, from)
 	t.PausedFrom = ""
 	t.AutoResume = false
+	if from == "planning" {
+		t.carryRequestLocked()
+	}
 	if status == "failed" {
 		t.CIFixRun = 0 // as in handleRerunPlan; an interrupted CI fix goes on as one
 	}
@@ -1131,24 +1134,48 @@ func (t *Task) resumeFromLocked(status, from string) string {
 	switch {
 	case t.Plan == nil:
 		return "planning"
-	case t.Approved == nil && wasCap && t.lastSaidByUserLocked():
-		return "planning" // paused while revising the plan: the old plan was never approved
+	case t.Approved == nil && (wasCap || status == "failed") && t.changeAskedLocked():
+		return "planning" // paused or failed while revising the plan: the old plan was never approved
 	case t.Approved == nil:
 		return "awaiting_approval"
 	}
 	return "running"
 }
 
-// lastSaidByUserLocked reports whether the newest message that is not an
-// event line is the person's (a reply to the plan that the planner has not
-// answered yet). t.mu is held.
-func (t *Task) lastSaidByUserLocked() bool {
+// changeAskedLocked reports whether the person wrote something that the planner has not answered yet: event lines, the
+// error that ended the try and files edited by hand are passed over. t.mu is held.
+func (t *Task) changeAskedLocked() bool {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
-		if t.Messages[i].Role != "event" {
-			return t.Messages[i].Role == "user"
+		m := t.Messages[i]
+		if m.Superseded || m.Role == "event" || m.Kind == "error" || m.Kind == "hand_edit" {
+			continue
 		}
+		return m.Role == "user"
 	}
 	return false
+}
+
+// carryRequestLocked is for planning again after files were edited by hand. Those edits are a round of their own
+// without a request, so the newest request is asked again in a new round; planned in the edits' round, it would be only
+// one of the "earlier requests". t.mu is held.
+func (t *Task) carryRequestLocked() {
+	from := 0
+	for _, m := range t.Messages {
+		if m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
+			from = m.Round
+		}
+	}
+	if from == 0 || from == t.Round {
+		return
+	}
+	var texts, images []string
+	for _, m := range t.Messages {
+		if m.Round == from && m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
+			texts, images = append(texts, m.Text), append(images, m.Images...)
+		}
+	}
+	t.Round++
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images})
 }
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
