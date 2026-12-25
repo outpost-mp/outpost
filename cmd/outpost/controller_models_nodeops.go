@@ -22,6 +22,9 @@ type nodeOpView struct {
 	// retries that follow a failure, so the node card keeps showing one steady
 	// message (and stays under "Needs attention") until a load succeeds.
 	LastFailure *opFailure `json:"last_failure,omitempty"`
+	// The run of the node's program and the connection when this was noted, for watchOpLocked.
+	run  string
+	conn *nodeConn
 }
 
 type opFailure struct {
@@ -51,7 +54,7 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		}
 		return
 	}
-	view := &nodeOpView{OpStatus: st, Updated: time.Now()}
+	view := &nodeOpView{OpStatus: st, Updated: time.Now(), run: c.runOfLocked(nodeID), conn: c.peekLiveLocked(nodeID).conn}
 	if prev != nil {
 		view.LastFailure = prev.LastFailure
 	}

@@ -411,3 +411,25 @@ func TestWelcomeIsTakenBeforeTheBacklog(t *testing.T) {
 		return
 	}
 }
+
+// The node restarts after the request was sent and before the wait for it began, as a busy machine makes it happen.
+func TestRestartJustBeforeTheWaitEndsIt(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		c, _ := loadFixture(t)
+		c.mu.Lock()
+		c.liveLocked("a").mail = &mailBox{run: "r1"}
+		c.mu.Unlock()
+		c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "loading"})
+		c.mu.Lock()
+		c.liveLocked("a").mail = &mailBox{run: "r2"}
+		c.mu.Unlock()
+		if again { // the new run loads the model by itself: that is the load to wait for
+			c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "loading"})
+			time.AfterFunc(50*time.Millisecond, func() { c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "ready"}) })
+		}
+		err := c.waitNodeOp(context.Background(), "a", "model.load", "m", 5*time.Second)
+		if again && err != nil || !again && !errors.Is(err, errNodeAway) {
+			t.Errorf("loads again %v: %v", again, err)
+		}
+	}
+}
