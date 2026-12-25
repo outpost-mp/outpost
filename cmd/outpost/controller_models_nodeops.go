@@ -258,7 +258,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	m := c.models[req.Name]
 	n := c.nodes[id]
 	online := c.peekLiveLocked(id).conn != nil
-	busy := c.pipelines[id] != nil
+	busy := c.setupHoldsLocked(id)
 	gpuN := 0
 	if n != nil && n.Hello != nil {
 		gpuN = len(discreteGPUs(n.Hello.GPUs))
@@ -352,7 +352,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		refused = "that model is not ready in the library yet: check its download on the Models page"
 	case c.nodes[id] == nil || c.peekLiveLocked(id).conn == nil:
 		refused = msgNodeOffline
-	case c.pipelines[id] != nil:
+	case c.setupHoldsLocked(id):
 		refused = "this node is already setting up a model: wait until it has finished, then try again"
 	case len(req.Pool) > 0 && !c.poolingOnLocked():
 		refused = "memory pooling is off: turn it on under Settings → Models first (trusted networks only)"
@@ -368,7 +368,13 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n = c.nodes[id]
+	retry := c.pipelines[id] // the pool keeper's, or none: a person's load wins over it
+	if retry != nil {
+		retry.cancel()
+	}
 	c.pipelines[id] = p
+	c.poolFreshLocked(id)
+	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
 	oldPool := n.Pool
 	n.LoadPrefs = &ml
 	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
@@ -379,15 +385,18 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.endRetry(id, retry, ml.Name, ml.Draft)
 	c.releaseHelpers(oldPool, req.Pool)
 	go func() {
 		defer c.endPipeline(id, p)
-		if err := c.loadPipeline(ctx, id, ml); err != nil {
-			if ctx.Err() != nil {
-				return // cancelled by an unload
-			}
+		err := c.loadPipeline(ctx, id, ml)
+		if ctx.Err() != nil {
+			return // cancelled by an unload
+		}
+		again := c.poolTried(id, err)
+		if err != nil {
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
-			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err)})
+			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err) + again})
 		}
 	}()
 	c.nodesSavedNow()
@@ -789,6 +798,7 @@ func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Requ
 }
 
 func (c *Controller) handleRemoveNodeModel(w http.ResponseWriter, r *http.Request) {
+	c.endPoolOfDeleted(r.PathValue("id"), []string{r.PathValue("name")})
 	c.sendToNode(w, r.PathValue("id"), "model.remove", ModelRemove{Name: r.PathValue("name")})
 }
 
@@ -800,6 +810,7 @@ func (c *Controller) handleCleanupNodeModels(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, 400, map[string]string{"error": "nothing is selected: select at least one item"})
 		return
 	}
+	c.endPoolOfDeleted(r.PathValue("id"), req.Names)
 	c.sendToNode(w, r.PathValue("id"), "model.cleanup", req)
 }
 

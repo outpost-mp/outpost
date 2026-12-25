@@ -1,0 +1,236 @@
+package main
+
+import (
+	"errors"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// retrying makes the pool keeper's setup of node a's pool in gapPool, which ends when it is cancelled.
+func retrying(c *Controller) (cancelled func() bool) {
+	stop := make(chan struct{})
+	p := newPipeline(nil)
+	p.cancel = func() {
+		select {
+		case <-stop:
+		default:
+			close(stop)
+		}
+	}
+	p.auto = true
+	c.mu.Lock()
+	c.pipelines["a"] = p
+	c.mu.Unlock()
+	go func() { <-stop; time.Sleep(50 * time.Millisecond); c.endPipeline("a", p) }()
+	return func() bool {
+		select {
+		case <-p.done:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+// A person's load is not refused because the pool keeper happens to try the node's failed pool again.
+func TestALoadWinsOverAPoolRetry(t *testing.T) {
+	c := gapPool(t)
+	told := recordPoolNode(t, c, "b")
+	c.models["x"] = &ModelRec{Name: "x", Status: "ready"}
+	ended := retrying(c)
+	c.mu.Lock()
+	for _, f := range c.nodeFitsLocked(memNeed{}) {
+		if f.NodeID == "a" && !f.CanLoad {
+			t.Error("the Models page shows the node as busy")
+		}
+	}
+	lv := c.liveLocked("a")
+	lv.poolFails, lv.poolNext, lv.poolStale = 5, time.Now().Add(time.Hour), time.Now()
+	c.mu.Unlock()
+	if w := loadReq(c, "a", `{"name":"x"}`); w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if !ended() {
+		t.Fatal("the load went on before the retry had stopped sending")
+	}
+	c.mu.Lock()
+	n := c.nodes["a"]
+	if n.LoadPrefs.Name != "x" || len(n.Pool) != 0 || lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
+		t.Errorf("prefs %v, pool %v, fails %d", n.LoadPrefs, n.Pool, lv.poolFails)
+	}
+	c.mu.Unlock()
+	waitFor(t, func() bool { return slices.Contains(told(), "rpc.stop") }) // the pool's helper is free again
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+}
+
+// Tries of a pool that does not load get rarer, until a node of it comes back or a person loads it.
+func TestPoolRetriesGetRarer(t *testing.T) {
+	var got []time.Duration
+	for i := 1; i <= 8; i++ {
+		got = append(got, poolRetryWait(i))
+	}
+	m := time.Minute
+	if want := []time.Duration{90 * time.Second, 3 * m, 6 * m, 12 * m, 24 * m, 48 * m, 60 * m, 60 * m}; !slices.Equal(got, want) {
+		t.Fatalf("waits %v, want %v", got, want)
+	}
+
+	c := gapPool(t) // the model is not in the library, so each try fails at once
+	last := map[string]time.Time{}
+	try := func() bool {
+		last["a"] = time.Now().Add(-2 * time.Minute)
+		was := last["a"]
+		c.poolKeeperPass(last, map[string]bool{})
+		waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+		return !last["a"].Equal(was)
+	}
+	set := func(f func(lv *nodeLive)) { c.mu.Lock(); f(c.liveLocked("a")); c.mu.Unlock() }
+	if !try() || try() {
+		t.Fatal("want one try, and none right after its failure")
+	}
+	c.mu.Lock()
+	st := c.opResultLocked("a", "model.load", "m")
+	c.mu.Unlock()
+	if st == nil || !strings.Contains(st.Error, "tried again by itself in about 2 minutes") {
+		t.Fatalf("the error does not say when it is tried again: %+v", st)
+	}
+	set(func(lv *nodeLive) { lv.poolNext = time.Now().Add(-time.Second) })
+	if !try() {
+		t.Fatal("not tried again when the wait was over")
+	}
+	set(func(lv *nodeLive) {
+		if wait := time.Until(lv.poolNext); lv.poolFails != 2 || wait < 2*m || wait > 3*m {
+			t.Errorf("after two failures: %d, wait %s", lv.poolFails, wait)
+		}
+		lv.poolFails, lv.poolStale = 6, time.Now() // a helper is back
+	})
+	if !try() {
+		t.Fatal("not tried when a node of the pool came back")
+	}
+	set(func(lv *nodeLive) {
+		if lv.poolFails != 1 {
+			t.Errorf("failures from before the node came back still count: %d", lv.poolFails)
+		}
+	})
+	if c.poolTried("a", nil); c.peekLiveLocked("a").poolFails != 0 {
+		t.Error("a pool that loaded keeps its failures")
+	}
+	if s := c.poolTried("d", errors.New("no")); s != "" || c.peekLiveLocked("d").poolFails != 0 {
+		t.Errorf("a node without a pool: %q", s)
+	}
+}
+
+// A first load by a person that fails is not tried again at once, and says when it will be.
+func TestAFailedPoolLoadWaits(t *testing.T) {
+	c := gapPool(t)
+	c.models["m"] = &ModelRec{Name: "m", Status: "ready"}
+	c.nodes["b"].Hello.Runtime = nil
+	recordPoolNode(t, c, "a")
+	loadClaimHook = func() { c.mu.Lock(); c.lives["b"].conn = &nodeConn{}; c.mu.Unlock() }
+	defer func() { loadClaimHook = nil }()
+	if w := loadReq(c, "a", `{"name":"m","pool":["b"]}`); w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	c.mu.Lock()
+	delete(c.models, "m") // whatever step it is at, it cannot go on for long
+	c.mu.Unlock()
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if lv := c.liveLocked("a"); lv.poolFails != 1 || time.Until(lv.poolNext) < time.Minute {
+		t.Errorf("fails %d, next in %s", lv.poolFails, time.Until(lv.poolNext))
+	}
+}
+
+// Deleting a pool's model from its main node ends the pool, or the next retry would copy the model there again.
+func TestDeletingAPoolsModelEndsThePool(t *testing.T) {
+	del := func(c *Controller, body string) int {
+		w, r := httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.SetPathValue("id", "a")
+		if r.SetPathValue("name", "m"); body == "" {
+			c.handleRemoveNodeModel(w, r)
+		} else {
+			c.handleCleanupNodeModels(w, r)
+		}
+		return w.Code
+	}
+	for _, tc := range []struct {
+		name, body, loaded string
+		set                func(c *Controller)
+		ends               bool
+	}{
+		{"deleted", "", "", nil, true},
+		{"cleaned up", `{"names":["y","m"]}`, "", nil, true},
+		{"draft model cleaned up", `{"names":["dr"]}`, "", func(c *Controller) { c.nodes["a"].LoadPrefs.Draft = "dr" }, true},
+		{"another model cleaned up", `{"names":["y",""]}`, "", nil, false},
+		{"loaded", "", "m", nil, false},
+		{"a person is loading it", "", "", func(c *Controller) { c.pipelines["a"] = newPipeline(func() {}) }, false},
+	} {
+		c := gapPool(t)
+		main, helper := recordPoolNode(t, c, "a"), recordPoolNode(t, c, "b")
+		c.mu.Lock()
+		c.liveLocked("a").hb = &Heartbeat{LoadedModel: tc.loaded}
+		if tc.set != nil {
+			tc.set(c)
+		}
+		c.mu.Unlock()
+		if code := del(c, tc.body); code != 200 {
+			t.Fatalf("%s: status %d", tc.name, code)
+		}
+		c.mu.Lock()
+		ended := c.nodes["a"].LoadPrefs == nil && len(c.nodes["a"].Pool) == 0
+		c.mu.Unlock()
+		if ended != tc.ends {
+			t.Errorf("%s: the pool ended = %v, want %v", tc.name, ended, tc.ends)
+		}
+		waitFor(t, func() bool { return len(main()) > 0 })
+		if tc.ends {
+			waitFor(t, func() bool { return slices.Contains(helper(), "rpc.stop") })
+		}
+	}
+
+	// While a retry runs: it stops first, and what it may have sent is undone before the model goes.
+	c := gapPool(t)
+	main := recordPoolNode(t, c, "a")
+	c.liveLocked("a").hb = &Heartbeat{}
+	ended := retrying(c)
+	if code := del(c, ""); code != 200 || !ended() {
+		t.Fatalf("status %d, retry ended %v", code, ended())
+	}
+	waitFor(t, func() bool { return slices.Equal(main(), []string{"model.unload", "model.remove"}) })
+}
+
+// The download that a retry had asked for stops with it, unless the new load needs that model.
+func TestARetrysDownloadStopsWithIt(t *testing.T) {
+	for _, tc := range []struct {
+		needed string
+		stops  bool
+	}{{"x", true}, {"m", false}} {
+		c := gapPool(t)
+		c.nodes["a"].Hello.AgentVersion = Version
+		main := recordPoolNode(t, c, "a")
+		ended := retrying(c)
+		c.setNodeOp("a", OpStatus{Op: "model.fetch", Target: "m", State: "downloading"})
+		c.mu.Lock()
+		p := c.pipelines["a"]
+		c.mu.Unlock()
+		p.cancel()
+		back := make(chan struct{})
+		go func() { c.endRetry("a", p, tc.needed, ""); close(back) }()
+		if tc.stops {
+			waitFor(t, func() bool { return slices.Equal(main(), []string{"model.fetch.stop"}) })
+			select {
+			case <-back:
+				t.Error("went on before the node had stopped the download")
+			default:
+			}
+			c.setNodeOp("a", OpStatus{Op: "model.fetch", Target: "m", State: "paused"})
+		}
+		<-back
+		if !ended() || !tc.stops && len(main()) != 0 {
+			t.Errorf("needs %s: retry ended %v, sent %v", tc.needed, ended(), main())
+		}
+	}
+}
