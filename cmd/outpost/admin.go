@@ -78,7 +78,6 @@ func (c *Controller) loadAdmin(reset bool) error {
 		c.mu.Lock()
 		c.admin, c.users = adminRecord{}, nil
 		clear(c.sessions)
-		clear(c.sessMeta)
 		c.mu.Unlock()
 		return nil
 	}
@@ -163,17 +162,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	}
 	keep := cookieSession(r)
 	c.mu.Lock()
-	for s := range c.sessions {
-		m := c.sessMeta[s].User
-		if m == "" {
-			m = adminID
-		}
-		if s != keep && m == me.ID {
-			delete(c.sessions, s)
-			delete(c.sessMeta, s)
-		}
-	}
-	c.saveSessionsLocked()
+	c.endSessionsLocked(func(k sessKey, s savedSession) bool { return k != keep && s.owner() == me.ID })
 	c.mu.Unlock()
 	c.signInsSavedNow()
 	c.audit(r, "user.password", "changed")

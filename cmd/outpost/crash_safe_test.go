@@ -19,7 +19,7 @@ import (
 func TestAnswersWaitForTheDisk(t *testing.T) {
 	asyncStateWrites = true
 	defer func() { asyncStateWrites = false }()
-	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"nd_1": {ID: "nd_1"}}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}}
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"nd_1": {ID: "nd_1"}}, sessions: map[sessKey]savedSession{}}
 	do := func(h http.HandlerFunc, method, path, body string, vals ...string) string {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

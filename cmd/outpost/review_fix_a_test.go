@@ -350,7 +350,7 @@ func TestRunReportCleansFileNames(t *testing.T) {
 func TestResetPasswordSignsOutLoadedSessions(t *testing.T) {
 	dir := t.TempDir()
 	mk := func() *Controller {
-		return &Controller{dataDir: dir, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{}}
+		return &Controller{dataDir: dir, sessions: map[sessKey]savedSession{}, loginFails: map[string][]time.Time{}}
 	}
 	c := mk()
 	if err := c.setAdminPassword("correct horse"); err != nil {

@@ -761,7 +761,7 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	}
 	c.tokens["old"], c.tokens["new"] = now.Add(-time.Second), now.Add(time.Second)
 	c.usedTok["old"], c.usedTok["edge"] = usedToken{At: now.Add(-2*joinTokenTTL - time.Second)}, usedToken{At: now.Add(-2 * joinTokenTTL)}
-	c.sessions["gone"] = now.Add(-time.Second)
+	c.sessions["gone"] = savedSession{Expires: now.Add(-time.Second)}
 	c.mu.Unlock()
 	c.sweepOnce(now)
 	if _, code := quiet.next(); code != websocket.StatusGoingAway {

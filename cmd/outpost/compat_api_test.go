@@ -20,7 +20,7 @@ func compatMux(t *testing.T) (*Controller, *http.ServeMux, *[]InferenceSpec, *sy
 	var specs []InferenceSpec
 	var mu sync.Mutex
 	fakeInferNode(t, c, "n", &specs, &mu)
-	c.sessions = map[sessKey]time.Time{}
+	c.sessions = map[sessKey]savedSession{}
 	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("tok"), Scope: "chat"}}
 	m := http.NewServeMux()
 	c.anthropicRoutes(m)

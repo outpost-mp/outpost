@@ -14,7 +14,7 @@ func headlessMux(t *testing.T) (*Controller, *http.ServeMux) {
 	c := chatController(t)
 	c.tasks = map[string]*Task{}
 	c.projects = map[string]*Project{}
-	c.sessions = map[sessKey]time.Time{}
+	c.sessions = map[sessKey]savedSession{}
 	c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
 		<-ctx.Done() // the planner just waits; the test cancels it
 		return nil, errors.New("stub: no model in this test")
