@@ -53,6 +53,9 @@ func (n *Node) measureStorage() StorageUse {
 		}
 		if e.Name() == "llama" && e.IsDir() { // the pooling cache lives in the llama folder and is no runtime
 			u.PoolCache = dirBytes(n.rpcCacheDir())
+			if fi, err := os.Stat(filepath.Join(n.rpcCacheDir(), rpcCacheBuildFile)); err == nil {
+				u.PoolCache = max(u.PoolCache-fi.Size(), 0) // Outpost's own note is no cache: without this an empty one would show
+			}
 			b = max(b-u.PoolCache, 0)
 		}
 		switch storageKind[e.Name()] {
