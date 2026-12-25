@@ -1040,7 +1040,9 @@ func TestOnlyATaskThatPicksModelsJoinsALoan(t *testing.T) {
 	again := r.task(t, "a2", "running")
 	r.c.prepareTaskModels(shortCtx(t), again)
 	kept := []ModelSwap{{Node: "n1", Model: "task-model"}, {Node: "n2", Model: "own"}, {Node: "n3", Model: "other"}, {Node: "gone"}}
-	r.c.joinLoans("a2", kept) // once more, as after a put-back that failed: it joins once
+	r.c.mu.Lock()
+	r.c.joinLoansLocked("a2", kept) // once more, as after a put-back that failed: it joins once
+	r.c.mu.Unlock()
 	if ln := r.loan("n1"); ln == nil || ln.Task != "a" || !ln.names("a2") || len(ln.Was) != 1 || r.loan("n2") != nil {
 		t.Fatalf("notes after a task that picks: %+v and %+v", ln, r.loan("n2"))
 	}
@@ -1250,4 +1252,34 @@ func TestALoadUnderWayAtARestartIsDecidedByTheNode(t *testing.T) {
 			t.Errorf("then: %q, over %v", swapStates(tk), tk.SwapsOver)
 		}
 	})
+}
+
+// The plan and the joining are one step under c.mu: a put-back that began since the task last looked makes the task
+// wait and plan again, and none can begin between the two.
+func TestATaskPlansAndJoinsInOneStep(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "a", "done")
+	r.borrow(t, "n1", "task-model", "a")
+	b := r.task(t, "b", "running")
+	mark := func(tasks []string) {
+		r.c.mu.Lock()
+		r.c.liveLocked("n1").loanBack = tasks
+		r.c.mu.Unlock()
+	}
+	mark([]string{"a"})
+	if _, kept, ok := r.c.planTaskModels(b, true); ok || kept != nil || r.loan("n1").names("b") {
+		t.Fatalf("planned during a put-back: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	if _, kept, ok := r.c.planTaskModels(b, false); !ok || len(kept) != 1 || r.loan("n1").names("b") {
+		t.Errorf("the preview on the plan card: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	mark(nil)
+	seen := *r.loan("n1") // a check has listed the loan and found it due
+	if _, kept, ok := r.c.planTaskModels(b, true); !ok || len(kept) != 1 || !r.loan("n1").names("b") {
+		t.Fatalf("not joined: %v, %v, note %+v", ok, kept, r.loan("n1"))
+	}
+	r.c.loanStep("n1", seen, true, false, time.Now().Add(time.Hour))
+	if busy, _ := r.c.loansBusy("a", true); busy || len(r.ran()) != 1 {
+		t.Errorf("the model was taken from under the plan: %v", r.ran())
+	}
 }

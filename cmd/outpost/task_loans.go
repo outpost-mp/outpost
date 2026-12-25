@@ -145,14 +145,13 @@ func (ln *TaskLoan) all() []LoanWas {
 	return append([]LoanWas{{ln.Task, ln.Model}}, ln.Was...)
 }
 
-// joinLoans puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
+// joinLoansLocked puts the task's name on the loans of nodes that its plan leaves as they are (kept, from taskModelPlan)
 // and that run a model an earlier task loaded. Such a task loads nothing and so got no note of its own: once the
 // earlier task had ended and the node was left alone for a while (the task waits for an answer, or for Resume), the
 // node went back to its previous model, or to none, under a task that had planned with the one it found. The task
 // is added to those the loan names, so the node goes back only when it has ended too. The loan stays that of the
-// task that loaded the model, and so does the choice whether the model stays at the end.
-func (c *Controller) joinLoans(task string, kept []ModelSwap) {
-	c.mu.Lock()
+// task that loaded the model, and so does the choice whether the model stays at the end. c.mu must be held.
+func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 	changed := false
 	for _, k := range kept {
 		n, hb := c.nodes[k.Node], c.peekLiveLocked(k.Node).hb
@@ -160,8 +159,7 @@ func (c *Controller) joinLoans(task string, kept []ModelSwap) {
 			continue
 		}
 		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
-		// Not while its previous model is on its way back (the mark, or any load): prepareTaskModels waits for a
-		// put-back before it plans, so this is one that began in the moment between its plan and this.
+		// Not while a load is under way there, or its previous model is on its way back (planTaskModels does not plan then).
 		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
 			continue
 		}
@@ -185,7 +183,6 @@ func (c *Controller) joinLoans(task string, kept []ModelSwap) {
 	if changed {
 		c.saveNodesLocked()
 	}
-	c.mu.Unlock()
 }
 
 // loanSent notes, on disk, that a task's load is about to be sent to the node (loadPipeline calls it right before
@@ -280,7 +277,7 @@ func (c *Controller) loanSwapsOf(task string, swaps []ModelSwap) []ModelSwap {
 			continue
 		}
 		ln := n.LoadPrefs.Loan
-		for _, w := range ln.all() { // its own loan, or one it joined (joinLoans)
+		for _, w := range ln.all() { // its own loan, or one it joined (joinLoansLocked)
 			if w.Task == task && !ln.Back {
 				out = append(out, ModelSwap{Node: id, NodeName: c.nodeLabelLocked(id), Model: w.Model, Prev: ln.prevName(), State: "loaded"})
 				break
