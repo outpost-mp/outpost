@@ -1101,6 +1101,11 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 				t.mu.Unlock()
 				t.setStatus("failed")
 			}
+			t.mu.Lock()
+			if taskEnded(t.Status) && !t.deleted && t.settleSubtasksLocked() { // stopped or failed with subtasks under way (tasks_rerun.go)
+				t.saveLocked()
+			}
+			t.mu.Unlock()
 			c.closeCacheScope(t.ID) // nodes delete this task's build cache
 		}()
 		fn(ctx, t)

@@ -38,9 +38,13 @@ func execTo(path string, args []string) {
 // relaunch restarts into the target installed copy after an update or rollback.
 func relaunch(agentDir string, args []string) {
 	if c, ok := selectTarget(agentDir); ok {
+		_ = os.Setenv(replacedRunningEnv, "1") // what this process started lives on (projects_git.go)
 		execTo(c.path, args)
 	}
 }
 
 // restartInto replaces this process with a specific copy (rollback).
-func restartInto(path string, args []string) { execTo(path, args) }
+func restartInto(path string, args []string) {
+	_ = os.Setenv(replacedRunningEnv, "1")
+	execTo(path, args)
+}

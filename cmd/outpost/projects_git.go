@@ -546,3 +546,37 @@ func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo str
 		}
 	}
 }
+
+// dropGitLocks removes the lock files a git command leaves in a repository when it is killed half
+// way (a power cut, or the service manager ending the whole group): index.lock, HEAD.lock and the
+// locks of branches. With one left, every later `git add` or commit fails with "index.lock: File
+// exists" and nothing is committed or pushed again. Only at start-up, before any git command of
+// this run, and not when this process took the place of a running controller (an update or a
+// rollback, replacedRunningEnv): a git command the old one started lives on through that and may
+// still hold its lock. It returns how many it removed.
+// replacedRunningEnv is set for a process that replaced a running controller in place (relaunch_unix.go).
+// A start by the service manager has a fresh environment without it.
+const replacedRunningEnv = "OUTPOST_REPLACED_RUNNING"
+
+func dropGitLocks(repo string) int {
+	git := filepath.Join(repo, ".git")
+	if st, err := os.Lstat(git); err != nil || !st.IsDir() || os.Getenv(replacedRunningEnv) != "" {
+		return 0
+	}
+	n := 0
+	drop := func(path string) {
+		if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() && os.Remove(path) == nil {
+			n++
+		}
+	}
+	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "packed-refs.new", "shallow.lock"} {
+		drop(filepath.Join(git, name))
+	}
+	_ = filepath.WalkDir(filepath.Join(git, "refs"), func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
+			drop(path)
+		}
+		return nil
+	})
+	return n
+}
