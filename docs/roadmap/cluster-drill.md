@@ -19,3 +19,5 @@ Earlier drills each tested one kind of trouble (crashes, bad networks, wrong clo
 - When a task's planner is replaced, the prompt of that one call was sized for the removed node's context (the default), so a replacement with a smaller context can get a prompt that is cut; later calls are sized right.
 
 **Not covered:** pooling, updates and rollbacks, several accounts, pictures, 3D, vLLM and attached servers, real models, Windows and macOS nodes, the real cluster.
+
+**Rerun on 2026-12-25**, after the controller's and the nodes' code was simplified: 1,800 actions over nine plays (three with the race detector). The one alarm was the drill's own: a message that starts a task has no answer below it, because the task's card is the answer. The check knows that now.

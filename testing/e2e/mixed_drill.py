@@ -135,7 +135,11 @@ class Cluster:
         until(f"node {v} to take a load", lambda: self.call("POST", f"/api/nodes/{self.ids[v]}/load", body) or True)
         def done():
             op = (self.call("GET", "/api/state").get("ops") or {}).get(self.ids[v]) or {}
-            if op.get("state") == "failed": return op.get("error") or "failed"
+            if op.get("state") == "failed":
+                why = op.get("error") or "failed"
+                if "try again when the node is idle" not in why: return why
+                # Outpost measured the speed of the model that runs there: ask again, as the message says
+                self.call("POST", f"/api/nodes/{self.ids[v]}/load", body); time.sleep(1); return
             hb = self.beat(v)
             return hb.get("loaded_model") == model and hb.get("inference_ready") and "ready"
         got = until(f"{model} on node {v}", done)

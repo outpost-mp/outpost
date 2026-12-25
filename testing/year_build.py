@@ -260,7 +260,7 @@ def build(out, tags="e2e", race=False):
         swap(goroot + "/src/os/stat_linux.go", ("\tfs.modTime = time.Unix(fs.sys.Mtim.Unix())", "\tfs.modTime = time.Unix(0, warpWall(fs.sys.Mtim.Nano()))"),
              ("\t\"time\"\n)", "\t\"time\"\n\t_ \"unsafe\"\n)\n\n//go:linkname warpWall runtime.warpWall\nfunc warpWall(ns int64) int64"))
         swap(ours + "controller.go", ("\tc.mcpTestBuild()\n", "\tc.mcpTestBuild()\n\tstartCensus(c)\n"))
-        swap(ours + "node.go", ("\tn.loadPaused()\n\tn.startControl()\n", "\tstartCensus(n)\n\tn.loadPaused()\n\tn.startControl()\n"))
+        swap(ours + "node.go", ("\tn.loadPaused()\n", "\tstartCensus(n)\n\tn.loadPaused()\n"))
         # package main's variables are set up in file name order, so the setter's file sorts first
         over[ours + "aaa_fast_test_build.go"] = put("setter.go", SETTER % (SIZE, "".join(f"\t{json.dumps(n)}: &{n},\n" for n in package_vars(tags))))
         subprocess.run(["go", "build", *(["-race"] if race else []), "-overlay", put("overlay.json", json.dumps({"Replace": over})), "-ldflags=-checklinkname=0",

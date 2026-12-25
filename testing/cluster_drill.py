@@ -545,7 +545,8 @@ class Cluster:
             ch = self.quiet_get(f"/api/chats/{c}")
             if not ch: self.bad.append(("answer", f"chat {c} cannot be opened")); continue
             last = ch["messages"][-1] if ch.get("messages") else {}
-            if last.get("role") != "assistant" or not (str(last.get("text", "")).strip() or last.get("error") or last.get("stopped")) and not last.get("tasks"):  # a message that started a task has its card
+            if last.get("role") == "user" and last.get("tasks"): continue  # it started a task, whose card is the answer
+            if last.get("role") != "assistant" or not (str(last.get("text", "")).strip() or last.get("error") or last.get("stopped")):
                 self.bad.append(("answer", f"chat {c} ends without an answer or an error: {json.dumps(last)[:200]}"))
         self.crashes()
         if self.bad: self.snapshot()
