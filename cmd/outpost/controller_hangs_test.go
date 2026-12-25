@@ -392,7 +392,9 @@ func TestSlowReaderIsNotDropped(t *testing.T) {
 			if time.Since(start) < limit+limit/4 {
 				time.Sleep(limit / 20)
 			}
-			k, err := resp.Body.Read(buf)
+			// 4 MB each time, not whatever one Read gives (64 KB): the system lets a waiting writer go on only when about a
+			// third of what it keeps for the connection has gone, which can be more than a megabyte (http_stuck.go).
+			k, err := io.ReadFull(resp.Body, buf)
 			n += int64(k)
 			if err != nil {
 				break
