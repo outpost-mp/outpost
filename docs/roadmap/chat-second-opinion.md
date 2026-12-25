@@ -13,4 +13,6 @@ Approved by the owner on 2026-12-25 ("useful in chats in a different way"). A ch
 - **Artifacts:** a paid advisor is refused when the chat used them (artifacts-stay-off-paid-models.md).
 - **Settings that save themselves** no longer ask "Leave without saving?" when you leave right after changing a dropdown (Best of N had this too).
 
+**Does it help?** Measured on 2026-12-25 with 20 questions that have one exact answer, one run: Qwen3.5-4B alone had 8 right, 12 after it was asked to check its own answer, and 18 after it answered again with the opinion of Qwen3.6-35B (squeezed to 2 bits). No right answer was spoiled. In project tasks the same two models gained too little to build it in (project-task-grades.md).
+
 Not built: asking the advisor without a click when the chat's model gets stuck. Untested: real Claude and OpenRouter as advisor, the real cluster, Safari and Firefox.

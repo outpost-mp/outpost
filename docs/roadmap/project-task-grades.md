@@ -84,4 +84,19 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 - Fix rounds changed the task's own tests in 5 of the 17 tasks where writing tests is not the task itself. Whether that hid a fault was not checked.
 - The first part was not run again.
 
+**A bigger model as adviser, tried 2026-12-25, not built.** Ten tasks of the set on a cloud machine, one run each: Qwen3.5-4B planned, wrote and fixed the code, Qwen3.6-35B squeezed to 2 bits gave the advice. The tests ran a copy of the planner's, worker's and fixer's prompts outside Outpost, with 2 fix rounds.
+
+| | Right | Checks passed |
+| --- | --- | --- |
+| No advice | 0 of 10 | 19 of 72 |
+| Advice on the plan, before anything is written | 1 of 10 | 25 of 72 (5 tasks better, 1 worse) |
+| Bigger model reviews the finished work, small model fixes | 2 of 10 | 21 of 72 (2 better, none worse) |
+| Small model reviews its own work, then fixes | 1 of 10 | 20 of 72 (2 better, 1 worse) |
+
+- The advice read well: it named rules of the request that the plan contradicted, and real faults in the code. In several tasks the small model did not carry it out, even with the exact change spelled out.
+- The gain is too small to tell from chance: two runs of the same build on the cluster differ by about as much. A review cost 12 minutes on that machine, advice on a plan 11, and either makes every task longer. So Outpost has no advice step in tasks.
+- A cluster with a bigger model gets more from making it the planner, which also writes the fixes.
+- Both tasks that were one check short were right after the bigger model's review. On the real cluster most wrong tasks are only one or two checks short, so a review of finished work is the way worth trying there, with several runs each way.
+- Not even: two of the ten (py-config-merge and data-schema-report) had their own test command fail in the first row because the machine had no `.venv`, which was repaired for the other rows. In js-event-queue no usable file was ever written. An eleventh task, py-intervals, ran out of time and was left out.
+
 **Untested:** Windows and macOS nodes as workers or for grading.
