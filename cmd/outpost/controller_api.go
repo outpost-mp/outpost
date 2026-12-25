@@ -330,6 +330,8 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 		"default_fix_rounds": maxFixRounds, "default_test_minutes": int(testTimeout / time.Minute),
 		"has_openrouter_key": c.settings.OpenRouterKeyEnc != "", "openrouter_model": c.settings.OpenRouterModel,
 		"openrouter_label":      openRouterLabel(c.settings.OpenRouterModel),
+		"advisor":               advisorName(c.settings.Advisor), // "" = off
+		"advisor_paid":          advisorPaid(c.settings.Advisor),
 		"pooling_enabled":       c.poolingOnLocked(),
 		"github_updates":        c.ghViewLocked(),
 		"recovered":             c.recoveredList(),

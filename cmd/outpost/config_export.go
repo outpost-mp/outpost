@@ -103,7 +103,7 @@ var importedSettingFields = map[string]string{
 	"anthropic_key_enc": "keep", "claude_models": "keep", "claude_models_at": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
 	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "own_net": "check", "local_node": "check",
-	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
+	"wake_for_work": "check", "default_planner": "check", "advisor": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
 	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check", "connector_oauth": "keep", "connector_programs": "keep",
 	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "check", "mcp_allow_approve": "check",
 	"memory_off": "check", "keep_model_copies": "check", "setup_wizard": "keep", "model_source": "check", "model_shares": "keep", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
@@ -148,6 +148,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	default:
 		next.DefaultPlanner = prev.DefaultPlanner
 	}
+	next.Advisor = normAdvisor(next.Advisor)
 	next.AutoOrder = normAutoOrder(next.AutoOrder)
 	if v, err := normSearxngURL(next.SearxngURL); err == nil {
 		next.SearxngURL = v

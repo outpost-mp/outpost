@@ -118,6 +118,7 @@ POST /api/chats/{id}/instructions
 POST /api/chats/{id}/messages
 POST /api/chats/{id}/meta
 POST /api/chats/{id}/netopen
+POST /api/chats/{id}/opinion
 POST /api/chats/{id}/prompt
 POST /api/chats/{id}/react
 POST /api/chats/{id}/regenerate

@@ -75,6 +75,10 @@ type ChatMsg struct {
 	// React is the owner's mark on this answer, "up" or "down", and ReactNote what went wrong (chat_react.go).
 	React     string `json:"react,omitempty"`
 	ReactNote string `json:"react_note,omitempty"`
+	// Opinion is what the advisor said about this answer, and Advised the advisor whose opinion this answer was
+	// written with (chat_opinion.go).
+	Opinion *ChatOpinion `json:"opinion,omitempty"`
+	Advised string       `json:"advised,omitempty"`
 	// Need is what the message needed when Auto chose the model: coding, vision or general (chat_switch.go).
 	Need string `json:"need,omitempty"`
 	// Runs are the programs the model ran for this answer (chat_run.go).
@@ -172,10 +176,15 @@ type Chat struct {
 	projRes      bool     // the busy work is a project research run (chat_project.go)
 	dir          string
 	cancel       context.CancelFunc
-	cancelAsk    context.CancelFunc // ends the memory question asked after a saved answer (askLater, chat_slow.go)
-	deleted      bool               // set when the chat is removed: saveLocked then does nothing
-	sender       string             // who last posted to this chat's routes (recall.go); memory only
-	mu           sync.Mutex
+	cancelAsk    context.CancelFunc            // ends the memory question asked after a saved answer (askLater, chat_slow.go)
+	opinions     map[string]context.CancelFunc // second opinions being asked for, by message (chat_opinion.go)
+	useOpinion   *opinionUse                   // the next answer is written with this opinion
+	// opinionOutside: the answer being written has an opinion that saw text from outside. The marked answer it is about has
+	// left the conversation, so chatOutside asks this as well.
+	opinionOutside bool
+	deleted        bool   // set when the chat is removed: saveLocked then does nothing
+	sender         string // who last posted to this chat's routes (recall.go); memory only
+	mu             sync.Mutex
 }
 
 // Timings, shortened by tests.
@@ -254,6 +263,7 @@ func (c *Controller) loadChats() {
 		}
 		ch.PendingAlts, ch.PendingVer = nil, 0
 		stopCutOffResearch(ch.Messages)
+		opinionCutOff(ch.Messages)
 		ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
@@ -316,6 +326,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	c.apiRoutes(mux)
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.once(c.handleChatRegenerate)))
+	mux.HandleFunc("POST /api/chats/{id}/opinion", c.auth(c.once(c.handleChatOpinion)))
 	mux.HandleFunc("POST /api/chats/{id}/version", c.auth(c.handleChatVersion))
 	mux.HandleFunc("POST /api/chats/{id}/branch", c.auth(c.handleChatBranch))
 	mux.HandleFunc("POST /api/chats/{id}/instructions", c.auth(c.handleChatInstructions))
@@ -706,6 +717,8 @@ func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage
 // and unlocks ch.mu. A deleted chat is not answered. alts and ver, when set, become the new answer's other
 // versions (a regenerate).
 func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
+	opinion := ch.useOpinion
+	ch.useOpinion, ch.opinionOutside = nil, opinion != nil && opinion.outside
 	if ch.deleted { // a message still on its way to a chat that is gone (queueToThread): it must not keep a node busy
 		ch.mu.Unlock()
 		return
@@ -789,6 +802,10 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			hist[last].Content += "\n\n(The skill " + name + " is picked for this message: follow its instructions in the system message.)"
 		}
 	}
+	if last := len(hist) - 1; opinion != nil && last > 0 && hist[last].Role == "user" {
+		hist[last].advice, hist[last].carried = opinion.prompt(), true
+		hist[last].addFront(hist[last].advice) // in front: a long document at the end may be cut
+	}
 	taskLive.changed("chat_" + ch.ID)
 	run := c.newCodeRunner(ch, func(node string) {
 		ch.mu.Lock()
@@ -803,6 +820,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	if opinion != nil {
+		ctx = context.WithValue(ctx, opinionKey{}, opinion) // for a cloud planner, which does not get hist (answerProjectCloud)
+		if opinion.outside {
+			outFlag.set()
+		}
+	}
 	ctx = context.WithValue(ctx, ownersTurnKey{}, ownersTurn)
 	if skillID != "" && !cloud && c.skillsOn() { // a cloud planner is not given the text (chat_project.go)
 		if s := c.skillFor(ownerID(owner), skillID); s != nil && s.current().Outside {
@@ -870,6 +893,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		found.apply(&msg)
 		msg.Calls = kept.list()
+		if opinion != nil {
+			msg.Advised = opinion.model
+		}
 		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
 		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
 		// copy itself onto every later answer and never lapse.

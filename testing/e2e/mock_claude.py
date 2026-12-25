@@ -169,6 +169,8 @@ class H(BaseHTTPRequestHandler):
                 plan["note"] = "I went with a small Python package and unittest, since you asked for standard tools."
                 if "slow plan" in user: plan["note"] = "The counts are kept in SQLite, as you asked." if "sqlite" in user.lower() else "No database."  # steer.py
                 text = json.dumps(plan)
+        elif "second opinion on another model's answer" in system:  # opinion.py
+            text = "The answer does not give a number. 2028 is a leap year, so 29 February lies between the two dates and it is **2 days**, not 1."
         elif "lead for the software project" in system:
             # Project chat: a question gets an answer; anything else starts one task.
             last = user.rsplit("Owner: ", 1)[-1].strip()

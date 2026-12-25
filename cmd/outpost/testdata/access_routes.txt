@@ -214,6 +214,7 @@ own:chat                 POST /api/chats/{id}/instructions
 own:chat                 POST /api/chats/{id}/messages
 own:chat                 POST /api/chats/{id}/meta
 own:chat                 POST /api/chats/{id}/netopen
+own:chat                 POST /api/chats/{id}/opinion
 own:chat                 POST /api/chats/{id}/prompt  # a token may only answer no to an action card
 own:chat                 POST /api/chats/{id}/react
 own:chat                 POST /api/chats/{id}/regenerate

@@ -900,6 +900,12 @@
         </section>
         <section class="set-sec" data-admin id="set-modelsec">
           <h2 class="set-sec-title">Models</h2>
+        <div class="section-head"><h2>Advisor</h2></div>
+        <div class="card">
+          <label for="set-advisor">Model that gives second opinions</label><select id="set-advisor"></select>
+          <p class="hint">Pick a bigger model than the one your chats use. <b>Second opinion</b> then appears under each answer: one click and the advisor says whether the answer is right. It is only asked when somebody clicks. A model on your nodes must be loaded to answer. Claude and OpenRouter cost money, count toward the monthly cap, and see the text of that chat.</p>
+          <div class="modal-foot"><button class="primary" id="set-advisor-save">Save</button></div>
+        </div>
         <div class="section-head"><h2>Idle unload</h2></div>
         <div class="card">
           <p class="hint">A node stops its model after it has served nothing for this long, to give back its RAM or VRAM. The next request loads it again, which takes as long as a normal load. Pooled models are never unloaded. Type a time such as <code>30s</code>, <code>5m</code>, <code>1hr</code> or <code>2d</code>, or <code>0</code> for never. Empty means 1 hour. Each node can override this in its details on the Nodes page.</p>

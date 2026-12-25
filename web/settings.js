@@ -118,6 +118,7 @@ async function loadSettings() {
   $('set-ghtoken-state').innerHTML = settings.github_token_set ? '<span class="st-done">· token set</span>' : '<span class="muted">· not set</span>';
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
   $('set-idle').value = settings.idle_unload || '';
+  if (document.activeElement !== $('set-advisor')) $('set-advisor').innerHTML = advisorOptions(settings.advisor || '');
   if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
   if (document.activeElement !== $('set-health-red')) $('set-health-red').value = settings.health_red || 15;
@@ -409,6 +410,19 @@ $('set-ownnet').addEventListener('click', e => {
 });
 $('set-localonly').addEventListener('change', () => saveSettings({ local_only: $('set-localonly').checked }, $('set-localonly').checked ? 'Local-only mode on' : 'Local-only mode off'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
+// The advisor (advisor_model.go): a model that is loaded somewhere, a Claude model or the saved OpenRouter model.
+function advisorOptions(cur) {
+  const opt = (v, label, off) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''} ${off && v !== cur ? 'disabled' : ''}>${esc(label)}</option>`;
+  const seen = new Set();
+  const add = (v, label, off) => { if (seen.has(v)) return ''; seen.add(v); return opt(v, label, off); };
+  const local = [...new Set(((state && state.nodes) || []).filter((n) => n.online && n.heartbeat && n.heartbeat.loaded_model).map((n) => n.heartbeat.loaded_model))].sort().map((m) => add('model:' + m, m)).join('');
+  const claude = (settings.claude_models || []).filter((m) => !m.gone).map((m) => add('claude:' + m.id, m.label + (m.in ? ` ($${m.in} / $${m.out} per M tokens)` : ''), !settings.has_anthropic_key)).join('');
+  const or = settings.openrouter_model ? add('openrouter:' + settings.openrouter_model, settings.openrouter_label || settings.openrouter_model, !settings.has_openrouter_key) : '';
+  const gone = cur && !seen.has(cur) ? opt(cur, cur.replace(/^[a-z]+:/, '') + (cur.startsWith('model:') ? ' (not loaded now)' : '')) : '';
+  const group = (label, o) => (o ? `<optgroup label="${label}">${o}</optgroup>` : '');
+  return opt('', 'Off') + gone + group('Loaded on your nodes', local) + group(settings.has_anthropic_key ? 'Claude (paid)' : 'Claude (add an API key first)', claude) + group('OpenRouter (paid)', or);
+}
+$('set-advisor-save').onclick = () => saveSettings({ advisor: $('set-advisor').value }, 'Advisor saved');
 $('set-kvcache-save').onclick = () => saveSettings({ kv_cache: $('set-kvcache').value }, 'Chat caches saved');
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
 $('set-model-source-save').onclick = async () => {
@@ -470,7 +484,7 @@ function autosaveCard(btnId) {
     t = setTimeout(() => {
       quietSave = true; const sent = btn.onclick(); quietSave = false; // reads the switches now
       autosaves.delete(btnId);
-      Promise.resolve(sent).then(() => { if (revWaits) revLoad(); }); // a read held back until this was saved
+      Promise.resolve(sent).then((ok) => { if (ok === true) Guard.settingsSaved(card); if (revWaits) revLoad(); }); // nothing left to lose here; and a read held back until this was saved
     }, 300);
   });
 }
@@ -576,7 +590,7 @@ $('brand-reset').onclick = async () => {
 };
 
 $('set-chat-save').onclick = () => $('set-save').onclick(); // the Chat card's switches travel with the planner defaults
-['set-save', 'set-chat-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
+['set-save', 'set-chat-save', 'set-run-save', 'set-autofree-save', 'set-advisor-save'].forEach(autosaveCard);
 
 // uaShort turns a browser's user-agent string into "Firefox on Windows"; the full string stays in the tooltip.
 function uaShort(ua) {
@@ -688,7 +702,7 @@ SaveBar.mark();
 // link of each section holding one. Reset puts the default in the field and lets the field save the way it
 // always does: a switch that saves itself saves at once, a field in a card with a Save button joins the save bar.
 const SET_DEFAULT_FIELDS = {
-  default_planner: 'set-planner', claude_model: 'set-model', default_cap_usd: 'set-cap',
+  default_planner: 'set-planner', advisor: 'set-advisor', claude_model: 'set-model', default_cap_usd: 'set-cap',
   web_search: 'set-websearch', chat_web_search: 'set-chatweb', chat_cluster_tools: 'set-clustertools', chat_skills: 'set-chatskills',
   chat_search_with: 'set-chatsearchwith', web_allow_private: 'set-webprivate',
   auto_resume: 'set-autoresume', best_of_n: 'set-bestofn', agent_mode: 'set-agent',

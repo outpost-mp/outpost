@@ -35,6 +35,7 @@ type Settings struct {
 	LocalOnly           bool           `json:"local_only,omitempty"`        // local-only mode: no connection leaves the local network (internal/netguard)
 	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
 	WakeForWork         bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
+	Advisor             string         `json:"advisor,omitempty"`           // advisor.go: "" = off, "model:NAME", "claude:MODEL" or "openrouter:MODEL"
 	DefaultPlanner      string         `json:"default_planner"`             // "auto" (new installs), "auto_api", "claude", "openrouter" or "node:<id>"
 	SchedulesPaused     bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
 	AutoOrder           []string       `json:"auto_order,omitempty"`        // providers "Auto (local + API)" tries, in order: local, claude, openrouter; empty = all three in that order
@@ -312,7 +313,7 @@ func (c *Controller) settingsView() map[string]any {
 		"has_openrouter_key": ork != "", "openrouter_key_hint": keyHint(ork), "openrouter_model": c.settings.OpenRouterModel,
 		"has_brave_key": brk != "", "brave_key_hint": keyHint(brk), "searxng_url": c.settings.SearxngURL,
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
-		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
+		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "advisor": c.settings.Advisor, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": c.settings.claudeModelsView(), "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
@@ -340,7 +341,7 @@ func (c *Controller) settingsView() map[string]any {
 func settingsDefaults() map[string]any {
 	d := defaultSettings()
 	return map[string]any{
-		"default_planner": d.DefaultPlanner, "claude_model": d.ClaudeModel, "default_cap_usd": d.DefaultCapUSD,
+		"default_planner": d.DefaultPlanner, "advisor": d.Advisor, "claude_model": d.ClaudeModel, "default_cap_usd": d.DefaultCapUSD,
 		"web_search": d.WebSearch, "chat_web_search": d.ChatWebSearch, "chat_cluster_tools": !d.ChatClusterToolsOff, "chat_skills": !d.ChatSkillsOff,
 		"chat_search_with": d.ChatSearchWith, "web_allow_private": d.WebAllowPrivate,
 		"auto_resume": !d.AutoResumeOff, "best_of_n": normBestOf(d.BestOfN), "agent_mode": !d.AgentOff,
@@ -375,6 +376,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OwnNet          *string   `json:"own_net"`
 		WakeForWork     *bool     `json:"wake_for_work"`
 		LocalNode       *bool     `json:"local_node"`
+		Advisor         *string   `json:"advisor"`
 		DefaultPlanner  *string   `json:"default_planner"`
 		AutoOrder       *[]string `json:"auto_order"`
 		HealthAmber     *int      `json:"health_amber"`
@@ -678,6 +680,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.DefaultCapUSD != nil && *req.DefaultCapUSD > 0 && *req.DefaultCapUSD <= 1000 {
 		c.settings.DefaultCapUSD = *req.DefaultCapUSD
+	}
+	if req.Advisor != nil {
+		c.settings.Advisor = normAdvisor(*req.Advisor)
 	}
 	if req.DefaultPlanner != nil {
 		c.settings.DefaultPlanner = *req.DefaultPlanner

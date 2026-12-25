@@ -164,8 +164,11 @@ func (c *Controller) stopWorkOf(uid, projectID, why string) {
 	c.chatMu.Unlock()
 	for _, ch := range chats {
 		ch.mu.Lock()
-		if owns(uid, ch.Owner) && (projectID == "" || ch.ProjectID == projectID) && ch.cancel != nil {
-			ch.cancel()
+		if owns(uid, ch.Owner) && (projectID == "" || ch.ProjectID == projectID) {
+			if ch.cancel != nil {
+				ch.cancel()
+			}
+			ch.stopOpinionsLocked()
 		}
 		ch.mu.Unlock()
 	}

@@ -144,6 +144,8 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 		Node  string `json:"node"`
 		Once  bool   `json:"once"` // Node is for this answer only
 		Need  string `json:"need"` // coding | vision | general: answer for this need (Auto only)
+		// Opinion: answer with the advisor's opinion on this answer (chat_opinion.go).
+		Opinion bool `json:"opinion"`
 	}
 	ch := c.chatForChange(w, r, &req)
 	if ch == nil {
@@ -161,7 +163,18 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 404, map[string]string{"error": gone("answer")})
 		return
 	}
+	var use *opinionUse
+	if req.Opinion {
+		m := ch.Messages[i]
+		if m.Opinion == nil || m.Opinion.State != "done" {
+			ch.mu.Unlock()
+			writeJSON(w, 409, map[string]string{"error": "there is no second opinion on this answer yet"})
+			return
+		}
+		use = &opinionUse{model: m.Opinion.Model, text: m.Opinion.Text, answer: firstNonEmpty(m.Text, m.Partial), outside: m.Outside || m.Opinion.Outside}
+	}
 	all := ch.cutTail(i)
+	ch.useOpinion = use
 	ch.pickNodeLocked(req.Node, req.Once)
 	if validNeed(req.Need) {
 		ch.needOverride = req.Need
@@ -230,6 +243,9 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	nc.ProjectID, nc.Agent, nc.Connectors = ch.ProjectID, ch.Agent, append([]string(nil), ch.Connectors...)
 	for _, m := range ch.Messages[:i+1] {
 		m.Alts, m.Ver = nil, 0
+		if m.Opinion.working() { // it is on its way to the other chat
+			m.Opinion = nil
+		}
 		nc.Messages = append(nc.Messages, m)
 		for _, n := range m.Images {
 			copyChatImage(filepath.Join(ch.dir, ch.ID+"-images", n), filepath.Join(nc.dir, nc.ID+"-images", n))
