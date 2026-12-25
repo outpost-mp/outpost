@@ -1241,8 +1241,8 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 	log.Printf("%s: %v", name, explainErr(err))
 	if report {
 		l.n.opStatus("model.load", name, "failed", 0, 0, err.Error())
-		l.n.pushHeartbeat()
 	}
+	l.n.pushHeartbeat() // also when it is not this failure to report: the controller should not count on the model until the next heartbeat
 }
 
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted

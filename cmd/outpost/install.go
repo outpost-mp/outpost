@@ -116,13 +116,19 @@ func systemdQuote(s string) string {
 
 // unitFolderOK refuses a data folder whose name systemd would not take as it is written: in the ExecStart= line of a
 // service "%" and "$" stand for other things, so the service could look for its data somewhere else. unit is the
-// service that is installed now: a folder it already uses is left alone, because not every such name goes wrong.
+// service that is installed now: a folder it already uses, or that holds a node's or controller's files, is left alone,
+// because not every such name goes wrong and the data must not be left behind.
 func unitFolderOK(dir, unit string) error {
 	if !strings.ContainsAny(dir, "%$") {
 		return nil
 	}
 	if a, ok := execStartArgs(unit); ok && unitDataDir(a) == filepath.Clean(dir) {
 		return nil
+	}
+	for _, f := range []string{"node.json", "settings.json"} { // in use already, by a unit somebody wrote by hand
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			return nil
+		}
 	}
 	return fmt.Errorf("the data folder %s has a %% or a $ in its name, which a systemd service reads as something else: choose a folder without them with --data DIR", dir)
 }
