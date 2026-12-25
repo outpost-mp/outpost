@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -96,6 +97,60 @@ func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, 
 		ths = append(ths, th)
 	}
 	return c, p, main, ths, specs
+}
+
+// A closing tag the model forgot does not lose the message; text about the blocks is not a message.
+func TestSplitUnclosedToThreadBlocks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text, rest string
+		want       []toThreadBlock
+	}{
+		"at the end": {"Passing it on.\n[to thread]\nThread: Review e…\nMessage: check the LICENSE", "Passing it on.",
+			[]toThreadBlock{{"Review e…", "check the LICENSE"}}},
+		"the first of two": {"[to thread]\nThread: A\nMessage: one\n\n[to thread]\nThread: B\nMessage: two\n[/to thread]\nDone.", "Done.",
+			[]toThreadBlock{{"A", "one"}, {"B", "two"}}},
+		"both": {"<to_thread>\nThread: A\nMessage: one\n<to_thread>\nThread: B\nMessage: two", "",
+			[]toThreadBlock{{"A", "one"}, {"B", "two"}}},
+		"closed on its line": {"[to thread]\nThread: A\nMessage: one [/to thread]\nThread: B\nMessage: no", "Thread: B\nMessage: no",
+			[]toThreadBlock{{"A", "one"}}},
+		"no message line": {"Use\n[to thread]\nThread: A", "Use\n[to thread]\nThread: A", nil},
+		"in a sentence":   {"I would write [to thread] with\nThread: A\nMessage: b", "I would write [to thread] with\nThread: A\nMessage: b", nil},
+	} {
+		rest, got := splitToThreadBlocks(tc.text)
+		if rest != tc.rest || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q %+v", name, rest, got)
+		}
+	}
+}
+
+// The names local models give a thread: its whole title where Outpost shows it cut short, or a few of its words. A
+// name with a word no title has finds nothing, also when the project has one thread only.
+func TestFindThreadByOtherNames(t *testing.T) {
+	long := "Review the whole parser module and write up how it handles errors, with examples"
+	c, p, _, ths, _ := projectWithThreads(t, chatTitle(long))
+	if th := ths[0]; !strings.HasSuffix(th.Title, "…") {
+		t.Fatalf("the title is not cut: %q", th.Title)
+	}
+	check := func(want map[string]bool) {
+		t.Helper()
+		for ref, ok := range want {
+			th, err := c.findThread(p, p.Owner, ref)
+			if (err == nil) != ok || ok && th.ID != ths[0].ID {
+				t.Errorf("%q: %v %v", ref, th, err)
+			}
+		}
+	}
+	names := map[string]bool{long: true, long + ".": true, "Review the whole parser...": true, "the parser review thread": true, "review thread": true,
+		"the thread": true, "the docs thread": false, "Review the README": false, "chat_gone": false, "…": false, "none": false,
+		"Review the whole parser module": true, "Review the whole parser module and the docs": false}
+	check(names)
+	ids, err := c.startProjectThreads(p, ths[0].ParentID, []threadBlock{{title: "Speed test", brief: "Measure it"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitChatIdle(t, c.getChat(ids[0]), 2)
+	names["the thread"] = false // now it could be either
+	check(names)
 }
 
 func TestFindThread(t *testing.T) {

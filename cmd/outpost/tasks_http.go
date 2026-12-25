@@ -979,6 +979,11 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		}
 		t.saveLocked()
 	}
+	if status == "paused_cap" {
+		// Every call that waits now is woken by this Resume, also when the wake-up below finds one still on its way
+		// to a call from the Resume before and is dropped: the calls pass that one on to all of them (passResume).
+		t.capWokenTo = t.capSeq
+	}
 	t.mu.Unlock()
 	switch status {
 	case "paused_cap":

@@ -296,6 +296,9 @@ func (c *Controller) wakeMonthlyPaused() {
 	for _, t := range tasks {
 		t.mu.Lock()
 		ch, hit := t.resume, t.Status == "paused_cap" && t.CapKind == "monthly"
+		if hit {
+			t.capWokenTo = t.capSeq // every call that waits now is woken by this (passResume)
+		}
 		t.mu.Unlock()
 		if hit && ch != nil {
 			select {

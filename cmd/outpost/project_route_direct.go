@@ -10,6 +10,9 @@ package main
 //
 // The test for "one way" is deliberately narrow: a missed request only means that the chat model decides, but a
 // thread nobody asked for is a nuisance.
+//
+// The same goes for "Tell the review thread to also check the LICENSE file." when exactly one thread fits the name
+// (toldThread): on a real cluster the chat models lost that message in most tries.
 
 import (
 	"context"
@@ -132,9 +135,56 @@ func (c *Controller) mayContinueThread(p *Project, uid, msg string) bool {
 	return false
 }
 
-// directAsk returns the newest message of the project chat ch when it is a clear request (clearThreadAsk) with nothing
-// attached that would not travel to a thread: no picture, document, quoted answer or skill.
+var (
+	tellThreadRe = regexp.MustCompile(`(?i)^(?:tell|ask)\s+((?:the|my|our)\s+(?:.{1,100}?\s+)?thread)\s+to\s+(?:please\s+)?(\S.*)$`)
+	// tellNotRe: the rest leans on something only the project chat knows, is about another time, asks for more than
+	// passing it on, or is urgent (the message waits until the thread has answered).
+	tellNotRe = regexp.MustCompile(`(?i)[.?!;:]\s+\S|^(?:what|which|whom|whose)\b|\b(again|still|continue|instead|above|earlier|previous|your|here|threads?|tasks?|` +
+		`wait|until|when|later|tomorrow|tonight|after|before|once|if|unless|whenever|every time|from now on|always|stop|cancel|pause|abort|forget)\b`)
+)
+
+// tellAsk splits "Tell the review thread to also check the LICENSE file." into the thread it names and what to tell it.
+func tellAsk(msg string) (ref, message string, ok bool) {
+	msg = strings.TrimSpace(msg)
+	m := tellThreadRe.FindStringSubmatch(msg[len(politeRe.FindString(msg)):])
+	if m == nil || tellNotRe.MatchString(m[2]) {
+		return "", "", false
+	}
+	for _, w := range wordRe.FindAllString(strings.ToLower(m[2]), -1) {
+		if pointingWords[w] {
+			return "", "", false
+		}
+	}
+	return m[1], "Please " + strings.TrimRight(m[2], " .?!") + ".", true
+}
+
+// toldThread returns the thread the owner's newest message in the project chat names and what to tell it, when the
+// message can only be read that way and exactly one thread fits.
+func (c *Controller) toldThread(p *Project, ch *Chat) (id, message string, ok bool) {
+	text, plain := directText(ch)
+	if !plain {
+		return "", "", false
+	}
+	ref, message, ok := tellAsk(text)
+	if !ok {
+		return "", "", false
+	}
+	th, err := c.findThread(p, c.chatOwnerOf(ch.ID), ref)
+	if err != nil {
+		return "", "", false
+	}
+	return th.ID, clip(message, maxChatMsgChars), true
+}
+
+// directAsk returns the newest message of the project chat ch and whether it is a clear request (clearThreadAsk).
 func directAsk(ch *Chat) (string, bool) {
+	text, plain := directText(ch)
+	return text, plain && clearThreadAsk(text)
+}
+
+// directText returns the owner's newest message in the project chat ch when nothing is attached that would not travel
+// to a thread: no picture, document, quoted answer or skill.
+func directText(ch *Chat) (string, bool) {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	if len(ch.Messages) == 0 || ch.ParentID != "" {
@@ -144,17 +194,31 @@ func directAsk(ch *Chat) (string, bool) {
 	if m.Role != "user" || m.Auto != "" || m.From != "" || m.ReplyTo != "" || m.Skill != "" || len(m.Images)+len(m.Docs) > 0 {
 		return "", false
 	}
-	return strings.TrimSpace(m.Text), clearThreadAsk(m.Text)
+	return strings.TrimSpace(m.Text), true
 }
 
 // routeAtOnce starts the thread, or passes the message to the thread it continues, for a clear request in the project
 // chat, and returns the answer that says so. ok is false when the chat model has to decide. The caller holds no lock.
 func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg ChatMsg, ok bool) {
+	uid := c.chatOwnerOf(ch.ID)
+	if th, message, told := c.toldThread(p, ch); told && ctx.Err() == nil {
+		return c.sendAtOnce(p, ch, th, message)
+	}
 	text, clear := directAsk(ch)
+	if plain, ok := directText(ch); ok && !clear {
+		th := c.meantThread(p, uid, plain)
+		if th == nil {
+			return msg, false
+		}
+		pk := c.awaitRouteDecision(ctx, ch.ID, plain)
+		if pk == nil || pk.choice != "thread" || pk.threadID != th.ID || ctx.Err() != nil {
+			return msg, false
+		}
+		return c.sendAtOnce(p, ch, th.ID, plain)
+	}
 	if !clear {
 		return msg, false
 	}
-	uid := c.chatOwnerOf(ch.ID)
 	msg = ChatMsg{Role: "assistant"}
 	if c.mayContinueThread(p, uid, text) {
 		// Only the routing model can tell a follow-up from new work here, and its pick is worth the short wait.
@@ -164,13 +228,7 @@ func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg
 			return ChatMsg{}, false
 		case pk.choice == routeNewThread:
 		case pk.choice == "thread" && pk.conf >= decideOverrule && c.routeThreadOK(p, ch.ID, pk.threadID):
-			ids, note := c.sendToThreads(p, ch.ID, uid, []toThreadBlock{{ref: pk.threadID, message: clip(text, maxChatMsgChars)}}, chatOutside(ch))
-			if len(ids) == 0 {
-				return ChatMsg{}, false
-			}
-			routeRuns.Delete(ch.ID)
-			msg.Text, msg.Threads, msg.SentTo, msg.Note = "Sent your message to the thread:", ids, ids, note
-			return msg, true
+			return c.sendAtOnce(p, ch, pk.threadID, text)
 		default:
 			return ChatMsg{}, false
 		}
@@ -186,6 +244,16 @@ func (c *Controller) routeAtOnce(ctx context.Context, p *Project, ch *Chat) (msg
 	msg.Text, msg.Threads = "Started a thread for this:", ids
 	msg.Note = `To get such an answer in this chat instead, add "here" to your message.`
 	return msg, true
+}
+
+// sendAtOnce passes text on to a thread and returns the answer that says so. ok is false when the thread is gone.
+func (c *Controller) sendAtOnce(p *Project, ch *Chat, threadID, text string) (msg ChatMsg, ok bool) {
+	ids, note := c.sendToThreads(p, ch.ID, c.chatOwnerOf(ch.ID), []toThreadBlock{{ref: threadID, message: clip(text, maxChatMsgChars)}}, chatOutside(ch))
+	if len(ids) == 0 {
+		return ChatMsg{}, false
+	}
+	routeRuns.Delete(ch.ID)
+	return ChatMsg{Role: "assistant", Text: "Sent your message to the thread:", Threads: ids, SentTo: ids, Note: note}, true
 }
 
 // awaitRouteDecision waits for the pick about the owner's message, as takeRouteDecision does, but leaves it in place

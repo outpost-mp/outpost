@@ -96,6 +96,9 @@ def thread_routing(x):
     # Something to review: in an empty project the model fairly answers that there are no files.
     x.ok("POST", f"/api/projects/{pid}/file", {"path": "parser.py", "content": "def parse(text):\n    \"\"\"Split 'key=value' lines into a dict; raises ValueError on a line without '='.\"\"\"\n    out = {}\n    for line in text.splitlines():\n        if not line.strip():\n            continue\n        key, sep, value = line.partition('=')\n        if not sep:\n            raise ValueError('bad line: ' + line)\n        out[key.strip()] = value.strip()\n    return out\n"})
 
+    # The follow-up asks about this file: without it a model may rightly answer that there is none.
+    x.ok("POST", f"/api/projects/{pid}/file", {"path": "LICENSE", "content": "MIT License\n\nCopyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software, to deal in the software without restriction.\n"})
+
     def idle(cid, n):
         return x.wait("the project chat's answer", lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= n else None)(x.ok("GET", f"/api/chats/{cid}")), 300,
                       state=lambda: x.chat_state(cid))
@@ -114,5 +117,19 @@ def thread_routing(x):
     c = idle(main, 4)
     threads = [t for t in x.ok("GET", f"/api/chats?project={pid}") if t.get("parent_id") == main]
     assert len(threads) == 1, f"the follow-up made {len(threads)} threads, want 1"
-    t = x.ok("GET", f"/api/chats/{th}")
-    assert any(m.get("from") == "project chat" and m.get("role") == "user" for m in t.get("messages") or []), "the thread got no follow-up"
+    told = c["messages"][3]
+    said = f"{told.get('error') or ''} {told.get('note') or ''} {(told.get('text') or '')[:200]}".strip()
+    assert th in (told.get("sent_to") or []), f"the follow-up was not sent to the thread: {said}"
+    assert "[to thread" not in (told.get("text") or ""), "a raw block is shown in the answer"
+
+    # The review request itself is the first message from the project chat, so the follow-up is the second. It waits
+    # until the thread has finished its review.
+    def followed():
+        t = x.ok("GET", f"/api/chats/{th}")
+        return t if len([m for m in t.get("messages") or [] if m.get("from") == "project chat" and m.get("role") == "user"]) >= 2 else None
+
+    t = x.wait("the follow-up to arrive in the thread", followed, 390, state=lambda: x.chat_state(th))  # Outpost itself gives up after 6 minutes
+    sent = [m for m in t["messages"] if m.get("from") == "project chat" and m.get("role") == "user"][1]
+    assert "license" in (sent.get("text") or "").lower(), f"the thread got another message than the follow-up: {(sent.get('text') or '')[:200]}"
+    started = [i for m in t["messages"] for i in m.get("tasks") or []]
+    assert not started, f"the review thread started a task nobody asked for: {started}"

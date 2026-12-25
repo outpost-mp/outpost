@@ -41,7 +41,7 @@ Before you start a thread, check the thread list: if one already covers it, send
 
 // projectInThreadGuidance is added to a thread's system prompt.
 const projectInThreadGuidance = `
-This is a thread of the project chat: work on the brief in its first message and answer in full. Do not write [start thread] blocks.
+This is a thread of the project chat: work on the brief in its first message and answer in full. Do not write [start thread] blocks. When the brief asks for a review, an investigation or an explanation, your answer is the result: do not start a task for it, suggest changes in words.
 `
 
 type threadBlock struct{ title, brief string }

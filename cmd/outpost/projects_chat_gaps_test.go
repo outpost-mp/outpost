@@ -357,6 +357,11 @@ func TestProjectActionsWithoutWords(t *testing.T) {
 	if th.Messages[2].Text != "and\n> that\ntoo" {
 		t.Errorf("the thread got %q", th.Messages[2].Text)
 	}
+	// Nothing came of the answer: the reason is shown, not "the model sent an empty answer".
+	m = c.projectBlocks(p, ch.ID, "[to thread]\nThread: Ghost\nMessage: hi\n[/to thread]", scope, false)
+	if m.Error != `Not sent: no thread called "Ghost"` || m.Note != "" || m.Text != "" {
+		t.Fatalf("lost message: %+v", m)
+	}
 	m = c.projectBlocks(p, ch.ID, "Here you go.\n\n\n\nMore.\n"+block("task", "x"), scope, false)
 	if m.Text != "Here you go.\n\nMore." {
 		t.Errorf("the words became %q", m.Text)

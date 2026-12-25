@@ -116,7 +116,8 @@ func TestPromptEvalActionBlocks(t *testing.T) {
 		{"review thread synonym", "[review thread]\nTitle: Review\nBrief: look at the parser\n[/review thread]", nil, 1, 0},
 		{"task thread synonym", "[task thread]\nTitle: Review\nBrief: look at the parser\n[/task thread]", nil, 1, 0},
 		{"to thread", "[to_thread]\nThread: Review\nMessage: also check docs\n[/to_thread]", nil, 0, 1},
-		{"to thread needs close", "[to thread]\nThread: Review\nMessage: also check docs", nil, 0, 0},
+		{"to thread unclosed", "[to thread]\nThread: Review\nMessage: also check docs", nil, 0, 1},
+		{"to thread only named", "Write a\n[to thread]\nblock for that.", nil, 0, 0},
 		{"prose line starting with the tag", "[start task] blocks are how I start work.", nil, 0, 0},
 		{"two tasks", "[start task]\nOne\n[/start task]\n[start task]\nTwo\n[/start task]", []string{"One", "Two"}, 0, 0},
 	}
@@ -336,6 +337,28 @@ func TestPromptEvalProjectRouting(t *testing.T) {
 	c.chatMu.Unlock()
 	if tasks, threads, _ := c.routeBlocks("chat_th", []string{task}, nil); len(tasks) != 1 || len(threads) != 0 {
 		t.Errorf("in a thread: tasks %d threads %d, want 1 and 0", len(tasks), len(threads))
+	}
+	// A review the project chat gave to a thread starts no task, until the owner writes there or a change is asked for.
+	brief := ChatMsg{ID: "m1", Role: "user", From: threadFrom, Text: "Review the parser module."}
+	for name, tc := range map[string]struct {
+		msgs []ChatMsg
+		want int
+	}{
+		"review":           {[]ChatMsg{brief}, 0},
+		"and a follow-up":  {[]ChatMsg{brief, {Role: "assistant", Text: "ok"}, {Role: "user", From: threadFrom, Text: "Please also check the LICENSE file."}}, 0},
+		"a change asked":   {[]ChatMsg{brief, {Role: "user", From: threadFrom, Text: "Please fix the empty line bug."}}, 1},
+		"the owner writes": {[]ChatMsg{brief, {Role: "user", Text: "Yes, go ahead."}}, 1},
+		"not a review":     {[]ChatMsg{{Role: "user", From: threadFrom, Text: "Work out the login page with me."}}, 1},
+		"review and fix":   {[]ChatMsg{{Role: "user", From: threadFrom, Text: "Review the parser and fix what is wrong."}}, 1},
+	} {
+		ch := c.getChat("chat_th")
+		ch.mu.Lock()
+		ch.Messages = tc.msgs
+		ch.mu.Unlock()
+		tasks, _, note := c.routeBlocks("chat_th", []string{task}, nil)
+		if len(tasks) != tc.want || (note == "") != (tc.want == 1) {
+			t.Errorf("thread, %s: %d tasks, want %d; note %q", name, len(tasks), tc.want, note)
+		}
 	}
 }
 

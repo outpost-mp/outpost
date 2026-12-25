@@ -177,8 +177,11 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 			t.mu.Unlock()
 			return errCancelled
 		case <-ch:
-			t.passResume(mine, ch)
-			waiting = false
+			if t.passResume(mine, ch) {
+				waiting = false
+			} else {
+				time.Sleep(5 * time.Millisecond) // the wake-up was for a call that waited before this one: it takes it now
+			}
 		case <-nextMonth:
 			waiting = monthKey(time.Now()) == month
 		}
@@ -215,22 +218,37 @@ func (t *Task) capKindLocked() string {
 // done again by the planner beside the task's own run), and a Resume has room for one wake-up: the other call waited on,
 // with the task shown as running, until Stop. Only calls that waited when the Resume came are woken: one that pauses
 // again because the cap is still too low gets a new number and waits for the next Resume.
-func (t *Task) passResume(mine int, ch chan struct{}) {
+//
+// It returns false when the wake-up this call took from ch was not meant for it: the call began to wait after the
+// Resume, and one that waited before it has not been woken yet. Both listen on the same channel, so the newer one can
+// get there first. It puts the wake-up back and waits on; taking it would let a call go on that no Resume was for,
+// and the call it was for would be woken by that one's leave instead.
+func (t *Task) passResume(mine int, ch chan struct{}) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.capWaiting, mine)
-	if mine > t.capWokenTo { // the Resume itself woke this call, not a call before it
-		t.capWokenTo = t.capSeq
-	}
-	for k := range t.capWaiting {
-		if k <= t.capWokenTo {
-			select {
-			case ch <- struct{}{}:
-			default:
-			}
-			return
+	wake := func() {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 	}
+	if mine > t.capWokenTo {
+		for k := range t.capWaiting {
+			if k <= t.capWokenTo {
+				wake()
+				return false
+			}
+		}
+		t.capWokenTo = t.capSeq // the Resume itself woke this call, not a call before it
+	}
+	delete(t.capWaiting, mine)
+	for k := range t.capWaiting {
+		if k <= t.capWokenTo {
+			wake()
+			break
+		}
+	}
+	return true
 }
 
 // nodeCall runs one request on a node's local model, waiting for the node to be free.

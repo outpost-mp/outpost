@@ -210,24 +210,29 @@ func (c *Controller) handleTaskModelPlan(w http.ResponseWriter, r *http.Request)
 // back (Try again, Redo, Re-run) loads them again.
 func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 	// A put-back that began just before this run was started is waited for: the node's model is on its way out,
-	// and what the run finds after it decides whether it picks again.
-	if busy, _ := c.loansBusy(t.ID); busy {
+	// and what the run finds after it decides whether it picks again. A task that picks models waits for a put-back
+	// on any node: it plans with what the nodes run, and a node in the middle of one still reports the model that goes.
+	t.mu.Lock()
+	picks := t.AutoModels && (t.ModelSwaps == nil || t.SwapsOver)
+	t.mu.Unlock()
+	if busy, _ := c.loansBusy(t.ID, picks); busy {
 		t.logf("info", "Waiting: a node's previous model is being put back; this run picks its models after that.")
 	}
-	for busy, _ := c.loansBusy(t.ID); busy && ctx.Err() == nil; busy, _ = c.loansBusy(t.ID) {
+	for busy, _ := c.loansBusy(t.ID, picks); busy && ctx.Err() == nil; busy, _ = c.loansBusy(t.ID, picks) {
 		select {
 		case <-ctx.Done():
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	_, back := c.loansBusy(t.ID) // a put-back that did not work: the node may run nothing, so this run picks again
+	_, back := c.loansBusy(t.ID, false) // a put-back that did not work: the node may run nothing, so this run picks again
 	t.mu.Lock()
 	want := t.AutoModels && (t.ModelSwaps == nil || t.SwapsOver || back)
 	t.mu.Unlock()
 	if !want {
 		return
 	}
-	swaps, _ := c.taskModelPlan(t)
+	swaps, kept := c.taskModelPlan(t)
+	c.joinLoans(t.ID, kept)            // a node left as it is may run an earlier task's model: this task works with it too
 	held := c.loanSwapsOf(t.ID, swaps) // nodes that still run a model of an earlier round of this task: they stay on the card
 	t.mu.Lock()
 	t.ModelSwaps, t.SwapsOver = append(append([]ModelSwap{}, swaps...), held...), false
