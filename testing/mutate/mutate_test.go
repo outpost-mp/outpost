@@ -4,7 +4,10 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,7 +117,19 @@ func TestPrice(t *testing.T) {
 	if err := os.WriteFile("more_test.go", []byte("package tiny\n\nimport \"testing\"\n\nfunc TestUnused(t *testing.T) {\n\tif Unused(1, 2) != 3 {\n\t\tt.Fatal()\n\t}\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&runner{out: r.out}).run("./...", want, 0, 1, 2, true, false); err != nil || lines() != before+missed {
+	// Only a chosen test: what it does not notice keeps the word of all tests, and their record stays.
+	record, _ := os.ReadFile(filepath.Join(r.out, "tests.json"))
+	if err := (&runner{out: r.out, only: regexp.MustCompile("^TestPrice$")}).run("./...", want, 0, 1, 2, true, false); err != nil || lines() != before+missed {
+		t.Fatalf("retry with a chosen test: %v, tried %d, want %d", err, lines()-before, missed)
+	}
+	if now, err := r.results(); err != nil || !slices.Equal(now, all) {
+		t.Errorf("a chosen test that notices nothing new changed the results: %v\n%v\n%v", err, now, all)
+	}
+	if now, _ := os.ReadFile(filepath.Join(r.out, "tests.json")); string(now) != string(record) {
+		t.Error("the record of all tests was replaced")
+	}
+	before = lines()
+	if err := (&runner{out: r.out, only: regexp.MustCompile("Unused")}).run("./...", want, 0, 1, 2, true, false); err != nil || lines() != before+missed {
 		t.Fatalf("retry: %v, tried %d, want %d", err, lines()-before, missed)
 	}
 	all, err = r.results()
@@ -125,5 +140,65 @@ func TestPrice(t *testing.T) {
 		if x.Op == "arith" && x.Src == "a + b" && x.Status != "killed" {
 			t.Errorf("a + b after adding a test: %s", x.Status)
 		}
+	}
+}
+
+// -since: only the lines that differ from where this tree left the other branch.
+func TestChangedLines(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	git := func(args ...string) {
+		t.Helper()
+		if b, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, b)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q", "-b", "base")
+	write("go.mod", "module tiny\n\ngo 1.24\n")
+	write("a.go", "package tiny\n\nvar a = 1\n\nvar b = 2\n")
+	write("gone.go", "package tiny\n\nvar z = 1\n")
+	git("add", ".")
+	git("commit", "-qm", "one")
+	git("checkout", "-qb", "work")
+	write("a.go", "package tiny\n\nvar a = 1\n\nvar b = 3\nvar c = 4\n")
+	git("commit", "-qam", "two")
+	git("checkout", "-q", "base") // moves on: not a change of this tree
+	write("a.go", "package tiny\n\nvar a = 9\n\nvar b = 2\n")
+	git("commit", "-qam", "three")
+	git("checkout", "-q", "work")
+	write("a.go", "package tiny // not committed\n\nvar a = 1\n\nvar b = 3\nvar c = 4\n")
+	write("n\u00e9w.go", "package tiny\n\nvar n = 1")
+	if err := os.Remove("gone.go"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := changedLines("base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []string
+	for l := range got {
+		list = append(list, l)
+	}
+	slices.Sort(list)
+	if want := []string{"a.go:1", "a.go:5", "a.go:6", "n\u00e9w.go:1", "n\u00e9w.go:2", "n\u00e9w.go:3"}; !slices.Equal(list, want) {
+		t.Errorf("%q, want %q", list, want)
+	}
+	if _, err := changedLines("no-such-branch"); err == nil {
+		t.Error("an unknown branch gave no error")
+	}
+	f, err := newFilter("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.lines = got
+	if !f.match(mutant{File: "a.go", Line: 5}) || f.match(mutant{File: "a.go", Line: 3}) || f.match(mutant{File: "b.go", Line: 5}) {
+		t.Error("the filter does not go by the changed lines")
 	}
 }
