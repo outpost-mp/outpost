@@ -30,6 +30,12 @@ func runFakeLlamaServer(args []string) {
 		_ = os.MkdirAll(dir, 0o755)
 		_ = os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o644)
 	}
+	if os.Getenv("OUTPOST_FAKE_BUSY") != "" { // computes all the time, as a server that reads a big model
+		go func() {
+			for {
+			}
+		}()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		// $OUTPOST_FAKE_SICK names a file: while it is there the server runs but never becomes ready.
