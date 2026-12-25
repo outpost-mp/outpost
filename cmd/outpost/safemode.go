@@ -5,7 +5,8 @@ package main
 // It then starts with auto-resume and schedules switched off and says so in the
 // banner at the top of the web UI, so a bad task file cannot keep it in a
 // crash loop. Start times live in starts.json in the data folder; the file is
-// emptied once a start has stayed up for five minutes.
+// removed once a start has stayed up for five minutes, and when the controller
+// ends on purpose (prepareRestart): only runs that broke off count.
 
 import (
 	"encoding/json"

@@ -48,6 +48,7 @@ func (c *Controller) prepareRestart(why string) {
 	c.flushTasks()
 	c.stopLocalNode()
 	c.logUnsaved()
+	clearStarts(c.dataDir) // an end on purpose is no crash: two updates and a rollback must not look like a crash loop
 }
 
 // handleSignals shuts srv down on SIGINT or SIGTERM. done is closed once
