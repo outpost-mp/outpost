@@ -36,6 +36,32 @@ func loadedStartNode(t *testing.T) (s *startNode, sent func() []Envelope, noStar
 	return s, sent, noStart
 }
 
+// A load of the running model with other settings is refused because a request is being answered. The settings that
+// run stay the ones that are loaded at the next start.
+func TestRefusedLoadIsNotSavedForTheNextStart(t *testing.T) {
+	s, _, _ := loadedStartNode(t)
+	load := func(ctx int) {
+		s.loadAsked(ModelLoad{Name: "m", GPULayers: "0", Ctx: ctx}, s.llama.beginLoad("m"))
+	}
+	saved := func(want int) {
+		t.Helper()
+		if ml := s.savedAutoload(); ml == nil || ml.Ctx != want {
+			t.Errorf("saved for the next start: %+v, want a context of %d", ml, want)
+		}
+	}
+	saved(2048)
+	if e := s.llama.takeTurn("m"); e != nil {
+		t.Fatal(e.Message)
+	}
+	load(4096)
+	saved(2048)
+	s.llama.mu.Lock()
+	s.llama.busy--
+	s.llama.mu.Unlock()
+	load(4096)
+	saved(4096)
+}
+
 // A model unloaded for idleness does not start again for a request, and is put back so that the next request tries once
 // more. An Unload, or a stop such as lending memory makes, that arrives in that moment wins.
 func TestUnloadAfterAFailedWakeIsKept(t *testing.T) {

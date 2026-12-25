@@ -822,6 +822,14 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	return true
 }
 
+// tookEffect reports whether the load with this ticket is the one that put the running model there: a load that was
+// refused has left the server of an earlier one running, maybe of the same model with other settings.
+func (l *llamaMgr) tookEffect(name string, ticket int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cmd != nil && l.model == name && l.acted == ticket
+}
+
 // startAndWait starts llama-server for a load and waits until it answers.
 func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
 	l.mu.Lock()
