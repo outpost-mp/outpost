@@ -406,11 +406,6 @@ func (c *Controller) loadTasks() {
 			t.PausedFrom = t.Status
 			t.Status = "interrupted"
 			t.settleSubtasksLocked()
-			for i := range t.ModelSwaps {
-				if s := &t.ModelSwaps[i]; s.State == "loading" { // nothing loads it after a restart
-					s.State, s.Error = "failed", "the controller restarted while it was loading"
-				}
-			}
 			msg := "The controller restarted while this task was active. Click Resume to continue where it stopped."
 			t.AutoResume = autoResumeEligible(t) && !c.settings.AutoResumeOff
 			if t.AutoResume {

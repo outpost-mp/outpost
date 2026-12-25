@@ -826,10 +826,6 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 	t.setStatus("cancelled")
-	if cancel == nil {
-		// No run to end (the task was interrupted by a restart), so nothing else puts its models back.
-		go c.restoreTaskModels(t)
-	}
 	t.logf("warn", "Cancelled.")
 	t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: "You stopped the task. Files written so far are kept; send a message to continue from here."})
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -1105,13 +1101,13 @@ func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
 				t.mu.Unlock()
 				t.setStatus("failed")
 			}
+			t.mu.Lock()
+			if taskEnded(t.Status) && !t.deleted && t.settleSubtasksLocked() { // stopped or failed with subtasks under way (tasks_rerun.go)
+				t.saveLocked()
+			}
+			t.mu.Unlock()
 			c.closeCacheScope(t.ID) // nodes delete this task's build cache
 		}()
 		fn(ctx, t)
-		t.mu.Lock()
-		if taskEnded(t.Status) && !t.deleted && t.settleSubtasksLocked() { // stopped or failed with subtasks under way
-			t.saveLocked()
-		}
-		t.mu.Unlock()
 	}()
 }

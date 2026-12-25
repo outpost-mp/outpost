@@ -143,7 +143,7 @@ func (c *Controller) loadProjects() {
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
 		store.FinishSwap(p.repoDir())
-		if n := dropGitLocks(p.repoDir()); n > 0 {
+		if n := dropGitLocks(p.repoDir()); n > 0 { // does nothing after an update in place, see there
 			log.Printf("project %s: removed %d lock file(s) that a git command left behind when it was cut off", p.ID, n)
 		}
 		if p.GitURL != "" {
