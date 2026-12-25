@@ -37,6 +37,7 @@ const (
 	maxSharesPerTask    = 20
 	defaultShareDays    = 7
 	maxShareDays        = 365
+	maxShareFiles       = 2000    // files listed on the page
 	maxShareText        = 1 << 20 // larger files are offered as a download
 	shareTokenPrefix    = "ots_"
 	sharePageTitleLimit = 200
@@ -299,6 +300,7 @@ type sharePageData struct {
 	Token, Title, Status, Created, Ended string
 	Msgs                                 []shareMsg
 	Files                                []shareFile
+	MoreFiles                            int // files past maxShareFiles
 	CanDownload                          bool
 }
 
@@ -313,6 +315,7 @@ var sharePageTmpl = template.Must(template.New("share").Funcs(template.FuncMap{"
 <p class="meta"><span class="chip">{{.Status}}</span> Started {{.Created}}{{if .Ended}} · Ended {{.Ended}}{{end}}</p></header>
 {{if .Files}}<section><h2>Files</h2>
 <ul class="files">{{range .Files}}<li><a href="/share/{{$.Token}}/file?path={{.Path | urlq}}">{{.Path}}</a> <span class="size">{{.Size}}</span></li>{{end}}</ul>
+{{if .MoreFiles}}<p class="note">And {{.MoreFiles}} more{{if .CanDownload}}, in the .zip{{end}}.</p>{{end}}
 {{if .CanDownload}}<p><a class="btn" href="/share/{{.Token}}/download">Download .zip</a></p>{{end}}</section>{{end}}
 <section><h2>Conversation</h2>
 {{range .Msgs}}<article class="msg {{.Who}}"><h3>{{.Who}}</h3>
@@ -346,12 +349,17 @@ func shareMessages(t *Task) []shareMsg {
 		}
 		who := "Assistant"
 		if m.Role == "user" {
-			who = "You"
+			who = "Request" // not "You": the page is for other people
 		}
 		sm := shareMsg{Who: who}
 		switch m.Kind {
 		case "text", "answers", "steer":
 			sm.Text = m.Text
+			if m.Role == "user" && m.Kind == "answers" {
+				sm.Who = "Answers"
+			} else if m.Role == "user" && m.Kind == "steer" {
+				sm.Who = "Note"
+			}
 		case "error":
 			sm.Text = "The task stopped with an error." // the detail can name nodes, models and paths
 		case "plan":
@@ -407,8 +415,9 @@ func (c *Controller) handleSharePage(w http.ResponseWriter, r *http.Request) {
 		if hasGitSegment(f.Path) {
 			continue
 		}
-		if len(d.Files) >= 2000 {
-			break
+		if len(d.Files) >= maxShareFiles {
+			d.MoreFiles++
+			continue
 		}
 		d.Files = append(d.Files, shareFile{f.Path, humanSize(f.Bytes)})
 	}

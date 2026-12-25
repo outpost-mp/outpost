@@ -290,6 +290,7 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 				c.setSwapState(t, i, "failed", err.Error())
 				return
 			}
+			t.logf("info", "Loaded %s on %s.", s.Model, c.nodeLabel(s.Node)) // also a sign of life after a long download (tasks_stalled.go)
 			c.setSwapState(t, i, "loaded", "")
 			c.recordPlace(PlaceEvent{Node: s.Node, Action: "load", Model: s.Model, Label: s.Label, Prev: s.Prev, Why: fmt.Sprintf("for task %q", t.Title)})
 		}()

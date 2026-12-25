@@ -843,8 +843,10 @@ func (c *Controller) failTask(t *Task, err error) {
 	t.mu.Unlock()
 	t.setStatus("failed")
 	c.notifyTask(t, "failed", said)
-	go c.taskFinishedToChat(t)
-	go c.chainNext(t)
+	if t.firstEnd() {
+		go c.taskFinishedToChat(t)
+		go c.chainNext(t)
+	}
 	t.logf("error", "%v", err)
 }
 

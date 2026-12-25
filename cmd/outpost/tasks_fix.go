@@ -195,6 +195,8 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			case isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries):
 				round--
 				continue
+			case ctx.Err() != nil: // stopped while it waited for the planner's node
+				return
 			default:
 				c.failTask(t, err)
 				return
@@ -481,6 +483,19 @@ func (c *Controller) nothingComing(id string) bool {
 	return true
 }
 
+// firstEnd is asked when a run has ended. It is false for the end of a CI fix (projects_ci.go): that round had ended
+// before, so its chat was told, its chain went on and its triggers fired then.
+func (t *Task) firstEnd() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	again := t.CIFixRun > 0 && t.CIFixRun == t.Round
+	if t.CIFixRun != 0 {
+		t.CIFixRun = 0
+		t.saveLocked()
+	}
+	return !again
+}
+
 func (c *Controller) finishTask(t *Task) {
 	t.actClear()
 	zp := filepath.Join(t.dir, "result.zip")
@@ -503,8 +518,10 @@ func (c *Controller) finishTask(t *Task) {
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "result", Text: resultText(t), Files: sortedCopy(t.Touched), Stats: stats})
 	t.mu.Unlock()
 	c.notifyTask(t, "done", "Finished. Download the result from the task page.")
-	go c.taskFinishedToChat(t)
-	go c.chainNext(t)
+	if t.firstEnd() {
+		go c.taskFinishedToChat(t)
+		go c.chainNext(t)
+	}
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"
 	t.mu.Unlock()

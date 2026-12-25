@@ -44,6 +44,7 @@ type ciResult struct {
 	Pending bool
 	None    bool
 	Failed  []ciFailure
+	Ended   []string // cancelled, or given up by GitHub: neither passed nor failed
 }
 
 func githubAPI() string {
@@ -122,6 +123,8 @@ func ciChecks(ctx context.Context, repo, token, sha string) (ciResult, error) {
 			continue
 		}
 		switch r.Conclusion {
+		case "cancelled", "stale":
+			res.Ended = append(res.Ended, r.Name)
 		case "failure", "timed_out", "startup_failure", "action_required":
 			text := ""
 			if r.App.Slug == "github-actions" {
@@ -260,6 +263,9 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 				announced = true
 				note("info", "CI: watching the checks on %s.", short)
 			}
+		case len(res.Failed) == 0 && len(res.Ended) > 0:
+			note("warn", "CI: checks on %s were cancelled, so there is no result for them: %s.", short, strings.Join(res.Ended, ", "))
+			return
 		case len(res.Failed) == 0:
 			note("info", "CI: the checks on %s passed.", short)
 			return
@@ -276,15 +282,27 @@ func (c *Controller) watchCI(t *Task, p *Project, sha string, round int) {
 	}
 }
 
-// ciFailed counts the attempt and starts the fix, or says the cap was reached.
+// ciFailed counts the attempt and starts the fix, or says the cap was reached. Reading the checks took a while: when the
+// task moved on meanwhile (a follow-up, a Retry), nothing happens, because starting the fix would end that run. actMu
+// keeps such an action of a person from coming in between the look and the start.
 func (c *Controller) ciFailed(t *Task, p *Project, sha string, round int, names, text string, note func(string, string, ...any)) {
+	t.actMu.Lock()
+	defer t.actMu.Unlock()
+	idle := t.idle()
 	t.mu.Lock()
+	if t.Round != round || !idle {
+		t.mu.Unlock()
+		return
+	}
 	if t.CIRound != round {
 		t.CIRound, t.CIFixes = round, 0
 	}
 	n := t.CIFixes
 	if n < maxCIFixes {
 		t.CIFixes++
+		t.CIFixRun = round
+		t.Status = "queued" // it may wait for the project; a follow-up can no longer start beside it
+		t.saveLocked()
 	}
 	t.mu.Unlock()
 	if n >= maxCIFixes {
@@ -304,8 +322,17 @@ func (c *Controller) ciFixRun(ctx context.Context, t *Task, p *Project, sha stri
 		return
 	}
 	defer func() { <-p.slot }()
+	if ctx.Err() != nil {
+		return // stopped, and the status says so already
+	}
 	done := func(msg string) {
-		t.setStatus("done")
+		t.mu.Lock()
+		if t.Round == round { // a newer round has its own status
+			now := time.Now()
+			t.Status, t.Ended, t.CIFixRun = "done", &now, 0
+			t.saveLocked()
+		}
+		t.mu.Unlock()
 		t.logf("warn", "%s", msg)
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: msg})
 	}

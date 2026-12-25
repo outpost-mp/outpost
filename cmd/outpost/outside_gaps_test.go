@@ -137,7 +137,7 @@ func TestSharePageLeavesOutWhatIsNotForOthers(t *testing.T) {
 	_, path := s.make(t, `{}`)
 	w := s.call("GET", path, "", "")
 	body := w.Body.String()
-	for _, want := range []string{"current wording", "<h3>You</h3>", "<h3>Assistant</h3>", "all done", "made.txt", "which colour?", "stopped with an error",
+	for _, want := range []string{"current wording", "<h3>Request</h3>", "<h3>Assistant</h3>", "all done", "made.txt", "which colour?", "stopped with an error",
 		strings.Repeat("é", sharePageTitleLimit) + "…", "2026-01-02 03:04 UTC", ">Working<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

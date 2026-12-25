@@ -41,6 +41,12 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
+	release, err := c.holdProject(t) // no other task of the project may find a file changed under it
+	if err != nil {
+		writeFilesErr(w, err)
+		return
+	}
+	defer release()
 	t.mu.Lock()
 	if t.Status == "interrupted" {
 		t.mu.Unlock()

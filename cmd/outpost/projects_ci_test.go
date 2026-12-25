@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -142,10 +147,14 @@ func TestCIFixCap(t *testing.T) {
 	c, p, task := ciProject(t)
 	task.Plan = nil // ciFixRun stops at once, so no model is needed
 	note := func(string, string, ...any) {}
+	stop := func() {
+		stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
+		task.setStatus("done")
+	}
 	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
+	stop()
 	c.ciFailed(task, p, "abc", 1, "build", "log", note)
-	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
+	stop()
 	task.mu.Lock()
 	n := task.CIFixes
 	task.mu.Unlock()
@@ -158,12 +167,137 @@ func TestCIFixCap(t *testing.T) {
 		t.Fatalf("third failure should stop: %q", msg)
 	}
 	// A new round starts the count again.
+	task.mu.Lock()
+	task.Round = 2
+	task.mu.Unlock()
 	c.ciFailed(task, p, "abc", 2, "build", "log", note)
-	stopTaskAndWait(task) // it still writes into the test's folder, and the next run would replace it unwaited
+	stop()
 	task.mu.Lock()
 	n = task.CIFixes
 	task.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("new round count = %d", n)
+	}
+}
+
+// A follow-up sent while the checks are being read goes on, and no fix starts.
+func TestCIFailureLeavesAFollowUpAlone(t *testing.T) {
+	c := chatController(t)
+	c.projects, c.tasks = map[string]*Project{}, map[string]*Task{}
+	enc, _ := c.encrypt("tok")
+	p := &Project{ID: "p1", Name: "demo", GitURL: "https://github.com/o/r.git", GitTokenEnc: enc, slot: make(chan struct{}, 1), dir: t.TempDir()}
+	c.projects[p.ID] = p
+	task := &Task{ID: "t1", dir: t.TempDir(), ProjectID: p.ID, Round: 1, Status: "done", Plan: &Plan{Title: "x"}, Planner: "node:n"}
+	c.tasks[task.ID] = task
+	asked := make(chan struct{})
+	var planner context.Context
+	c.inferStub = func(ctx context.Context, _ string, _ InferenceSpec) (*InferenceOutput, error) {
+		planner = ctx
+		close(asked) // the follow-up is being planned
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/check-runs"):
+			w.Write([]byte(`{"check_runs":[{"id":7,"name":"build","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}`))
+		case strings.HasSuffix(r.URL.Path, "/logs"): // GitHub is still sending the log: the person sends a follow-up
+			c.startFollowUp(task, "now add a dark mode", nil)
+			select {
+			case <-asked:
+			case <-time.After(testPatience):
+				t.Error("planning never started")
+			}
+			w.Write([]byte("boom"))
+		default:
+			w.Write([]byte(`{"statuses":[]}`))
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c.watchCI(task, p, "abc", 1)
+	task.mu.Lock()
+	defer func() { task.mu.Unlock(); stopTaskAndWait(task) }()
+	if task.Status != "planning" || task.Round != 2 || task.CIFixes != 0 || planner.Err() != nil {
+		t.Errorf("status %q, round %d, %d fixes, planner's run: %v", task.Status, task.Round, task.CIFixes, planner.Err())
+	}
+}
+
+// The round had ended before the fix: what follows a round must not happen again.
+func TestCIFixDoesNotRunTheChainAgain(t *testing.T) {
+	c, m := headlessMux(t)
+	mk := func(prompt string) Template {
+		rec := send(m, "POST", "/api/templates", `{"request":{"prompt":"`+prompt+`","planner":"node:n"}}`, bearer("full"))
+		var tpl Template
+		json.Unmarshal(rec.Body.Bytes(), &tpl)
+		return tpl
+	}
+	a, b := mk("build"), mk("review")
+	send(m, "POST", "/api/templates/"+a.ID, `{"then":"`+b.ID+`"}`, bearer("full"))
+	c.settings.AgentOff = true
+	c.inferStub = func(ctx context.Context, _ string, spec InferenceSpec) (*InferenceOutput, error) {
+		if strings.Contains(spec.Messages[0].Content, "<<<FILE") && strings.Contains(spec.Messages[len(spec.Messages)-1].Content, "GitHub checks") {
+			return &InferenceOutput{Text: "<<<FILE a.txt>>>\nfixed\n<<<END>>>\n"}, nil
+		}
+		return nil, errors.New("stub")
+	}
+	p := &Project{ID: "p1", Name: "demo", GitURL: "https://github.com/o/r.git", GitBranch: "outpost", slot: make(chan struct{}, 1), dir: t.TempDir()}
+	c.projects[p.ID] = p
+	os.MkdirAll(p.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(p.repoDir(), "a.txt"), []byte("old\n"), 0o644)
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.local"}, args...)...)
+		cmd.Dir = p.repoDir()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("add", "-A")
+	git("commit", "-q", "-m", "x")
+	sha := git("rev-parse", "HEAD")
+	tk := &Task{ID: "t1", dir: t.TempDir(), repo: p.repoDir(), ProjectID: p.ID, Round: 1, Template: a.ID, Planner: "node:n", Plan: &Plan{Title: "x"}, Status: "running"}
+	c.tasks[tk.ID] = tk
+	c.finishTask(tk)
+	wait := func(n int) int {
+		for i := 0; i < 100 && len(chainTasks(c, b.ID)) < n; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		return len(chainTasks(c, b.ID))
+	}
+	if n := wait(1); n != 1 {
+		t.Fatalf("after the round the next saved task ran %d times", n)
+	}
+	tk.CIFixRun = 1 // as ciFailed sets it
+	c.ciFixRun(context.Background(), tk, p, sha, 1, "build", "log", 0)
+	if textAt(filepath.Join(p.repoDir(), "a.txt")) != "fixed\n" || tk.Status != "done" || tk.CIFixRun != 0 {
+		t.Fatalf("the fix did not run: a.txt %q, status %s, mark %d", textAt(filepath.Join(p.repoDir(), "a.txt")), tk.Status, tk.CIFixRun)
+	}
+	time.Sleep(300 * time.Millisecond) // a second one would start in the background
+	if n := len(chainTasks(c, b.ID)); n != 1 {
+		t.Errorf("next saved task ran %d times for one run", n)
+	}
+	c.finishTask(tk) // a person's Retry ends the round once more
+	if n := wait(2); n != 2 {
+		t.Errorf("after a Retry the next saved task ran %d times", n)
+	}
+}
+
+func TestCancelledChecksAreNoResult(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/check-runs") {
+			w.Write([]byte(`{"check_runs":[{"id":7,"name":"build","status":"completed","conclusion":"cancelled"}]}`))
+			return
+		}
+		w.Write([]byte(`{"statuses":[]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c, p, task := ciProject(t)
+	c.watchCI(task, p, "abc", 1)
+	if hasEvent(task, "passed") || !hasEvent(task, "were cancelled, so there is no result for them: build") || task.CIFixes != 0 {
+		t.Errorf("events: %+v", task.Messages)
 	}
 }

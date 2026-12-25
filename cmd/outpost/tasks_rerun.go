@@ -69,6 +69,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 	if req.Mode == "failed" {
 		t.mu.Lock()
 		reset := t.resetFailedSubtasksLocked()
+		t.CIFixRun = 0 // a person's Retry ends as a run of its own, also after a CI fix that was stopped
 		t.applyRerunCap(req.CapUSD)
 		t.Ended, t.Error, t.PausedFrom = nil, "", ""
 		t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
@@ -88,17 +89,16 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 
 	restored, round, err := c.rerunWhole(t, req.CapUSD, false)
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeFilesErr(w, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "mode": "all", "round": round, "files": restored})
 }
 
-// rerunWhole puts the current round's files back and runs the plan again from
-// the start as a new round. edited marks the plan copy shown in the thread.
-func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored, round int, err error) {
+// planRound is the task's newest round, and the one its plan ran in.
+func (t *Task) planRound() (newest, plan int) {
 	t.mu.Lock()
-	old := t.Round
+	defer t.mu.Unlock()
 	// The round the plan ran in. Saving a file by hand starts a round of its
 	// own on top of it (tasks_handedit.go), so the newest round is not always
 	// the plan's: undo from the newest down over the hand-edit rounds only, or
@@ -111,12 +111,18 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 			hand[m.Round] = true
 		}
 	}
-	planRound := old
-	for planRound > 1 && hand[planRound] {
-		planRound--
+	plan = t.Round
+	for plan > 1 && hand[plan] {
+		plan--
 	}
-	t.mu.Unlock()
-	if restored, err = t.rewindTo(planRound - 1); err != nil {
+	return t.Round, plan
+}
+
+// rerunWhole puts the current round's files back and runs the plan again from
+// the start as a new round. edited marks the plan copy shown in the thread.
+func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored, round int, err error) {
+	old, planRound := t.planRound()
+	if restored, err = c.putBack(t, planRound-1); err != nil {
 		return 0, 0, err
 	}
 	t.mu.Lock()
@@ -296,6 +302,15 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "the plan has changed since you opened it, so your edit was not saved: compare it with the new plan"})
 		return
 	}
+	if req.Run && !pending { // the run puts files back first: when it may not, the plan stays as it was too
+		_, planRound := t.planRound()
+		release, err := c.holdForPutBack(t, planRound-1)
+		if err != nil {
+			writeFilesErr(w, err)
+			return
+		}
+		release()
+	}
 	heldBlocked := c.heldPlanBlocked(r) // takes c.mu, so read it before t.mu
 	t.mu.Lock()
 	if t.Status != status {
@@ -356,7 +371,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		c.startTask(t, c.execTask)
 	default:
 		if _, _, err := c.rerunWhole(t, req.CapUSD, true); err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			writeFilesErr(w, err)
 			return
 		}
 	}

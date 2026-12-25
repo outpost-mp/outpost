@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -201,5 +202,40 @@ func TestShareLimits(t *testing.T) {
 	}
 	if w := s.call("POST", "/api/tasks/tA/shares", "sessA", `{}`); w.Code != 409 {
 		t.Errorf("over the cap: %d", w.Code)
+	}
+}
+
+func TestSharePageSpeaksToOtherPeople(t *testing.T) {
+	s := newShareRig(t)
+	tk := s.c.tasks["tA"]
+	tk.Messages = append(tk.Messages, TaskMessage{ID: "m4", Role: "user", Kind: "answers", Text: "Python"}, TaskMessage{ID: "m5", Role: "user", Kind: "steer", Text: "keep it small"})
+	_, path := s.make(t, `{}`)
+	body := s.call("GET", path, "", "").Body.String()
+	for _, want := range []string{"<h3>Request</h3>", "<h3>Answers</h3>", "<h3>Note</h3>", "<h3>Assistant</h3>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, ">You<") || strings.Contains(body, " more") {
+		t.Errorf("page: %s", body)
+	}
+}
+
+func TestSharePageSaysHowManyFilesItLeavesOut(t *testing.T) {
+	s := newShareRig(t)
+	for i := range maxShareFiles + 1 { // beside main.py and blob.bin
+		if err := os.WriteFile(filepath.Join(s.dir, fmt.Sprintf("f%d.txt", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := len(listRepo(s.dir))
+	_, path := s.make(t, `{}`)
+	body := s.call("GET", path, "", "").Body.String()
+	if want := fmt.Sprintf("And %d more.", files-maxShareFiles); files <= maxShareFiles || !strings.Contains(body, want) {
+		t.Errorf("%d files, page lacks %q", files, want)
+	}
+	s.c.tasks["tA"].setStatus("done")
+	if body = s.call("GET", path, "", "").Body.String(); !strings.Contains(body, "more, in the .zip.") {
+		t.Error("a finished task's page does not say where the rest is")
 	}
 }
