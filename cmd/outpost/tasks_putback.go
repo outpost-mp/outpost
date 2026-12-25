@@ -130,9 +130,12 @@ type keptRound struct {
 	m roundManifest
 }
 
-// keptRounds lists a task's kept rounds, ascending.
+// keptRounds lists a task's kept rounds, ascending. The files of an attached zip count as round 0.
 func keptRounds(t *Task) []keptRound {
 	var out []keptRound
+	if m := readManifest(t.roundDir(0)); len(m.Files) > 0 {
+		out = append(out, keptRound{t, 0, m})
+	}
 	for _, n := range t.roundNumbers() {
 		out = append(out, keptRound{t, n, readManifest(t.roundDir(n))})
 	}

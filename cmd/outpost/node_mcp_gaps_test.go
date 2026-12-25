@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -357,9 +358,22 @@ func TestMCPNodeSaysWhy(t *testing.T) {
 	n.mcp.start = func(*sandbox.SealedSpec) (*sandbox.SealedProc, error) { return nil, errors.New("no") }
 	n.tell("mcp.start", MCPStart{RunID: "../x"}) // no answer to an id that is none
 	n.tell("mcp.start", MCPStart{RunID: "bbbbbbbbbbbb", Lock: strings.Repeat("ab", 20)})
-	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "bbbbbbbbbbbb" || !strings.Contains(s.Error, "not installed") {
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "bbbbbbbbbbbb" || !strings.Contains(s.Error, "not installed") || s.Busy {
 		t.Errorf("not installed: %+v", s)
 	}
+	n.mcp.mu.Lock()
+	n.mcp.runs = map[string]*nodeRun{}
+	for i := range mcpMaxRuns {
+		n.mcp.runs[strconv.Itoa(i)] = &nodeRun{}
+	}
+	n.mcp.mu.Unlock()
+	n.tell("mcp.start", MCPStart{RunID: "cccccccccccc"})
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "cccccccccccc" || !strings.Contains(s.Error, "already run") || !s.Busy {
+		t.Errorf("no room: %+v", s)
+	}
+	n.mcp.mu.Lock()
+	n.mcp.runs = nil
+	n.mcp.mu.Unlock()
 	n.mcp.mu.Lock()
 	if len(n.mcp.runs) != 0 {
 		t.Error("a run that never began stays")

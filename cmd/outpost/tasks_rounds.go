@@ -68,31 +68,42 @@ func readManifest(dir string) roundManifest {
 // snapshot keeps the current content of rel the first time the current round
 // writes it, and notes the time of every write.
 func (t *Task) snapshot(rel string) error {
-	rel = shortRel(rel)
 	t.mu.Lock()
-	n, deleted := t.Round, t.deleted
+	n := t.Round
 	t.mu.Unlock()
-	if deleted { // a late worker must not make the removed folder again
+	return t.snapshotIn(max(n, 1), []string{rel})
+}
+
+// snapshotIn is snapshot for several files at once, in round n (0: the files of an attached zip, see placeStart).
+func (t *Task) snapshotIn(n int, rels []string) error {
+	if t.isDeleted() { // a late worker must not make the removed folder again
 		return errTaskDeleted
 	}
-	if n == 0 {
-		n = 1
-	}
 	dir := t.roundDir(n)
-	cur, err := safeJoin(t.repoDir(), rel)
-	if err != nil {
-		return err
-	}
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	m := readManifest(dir)
 	now := time.Now()
+	for _, rel := range rels {
+		if err := t.keepLocked(dir, &m, shortRel(rel), now); err != nil {
+			return err
+		}
+	}
+	return saveManifest(dir, m)
+}
+
+// keepLocked keeps one file for the round in dir and notes it in m. snapMu is held.
+func (t *Task) keepLocked(dir string, m *roundManifest, rel string, now time.Time) error {
+	cur, err := safeJoin(t.repoDir(), rel)
+	if err != nil {
+		return err
+	}
 	if m.Last == nil {
 		m.Last = map[string]time.Time{}
 	}
 	m.Last[rel] = now
 	if _, done := m.Files[rel]; done {
-		return saveManifest(dir, m)
+		return nil
 	}
 	old, err := os.ReadFile(cur)
 	switch {
@@ -120,7 +131,7 @@ func (t *Task) snapshot(rel string) error {
 		m.Times = map[string]time.Time{}
 	}
 	m.Times[rel] = now
-	return saveManifest(dir, m)
+	return nil
 }
 
 func saveManifest(dir string, m roundManifest) error {
@@ -140,12 +151,12 @@ func (t *Task) writeFile(rel, content string) error {
 	return writeRepoFile(t.repoDir(), rel, content)
 }
 
-// roundNumbers lists the rounds that have a kept copy, ascending.
+// roundNumbers lists the rounds that have a kept copy, ascending, without round 0 (placeStart), which is no request.
 func (t *Task) roundNumbers() []int {
 	ents, _ := os.ReadDir(t.roundsDir())
 	var out []int
 	for _, e := range ents {
-		if n, err := strconv.Atoi(e.Name()); err == nil && e.IsDir() {
+		if n, err := strconv.Atoi(e.Name()); err == nil && n > 0 && e.IsDir() {
 			out = append(out, n)
 		}
 	}

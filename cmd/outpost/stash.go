@@ -131,8 +131,21 @@ func (c *Controller) stashList() []*Stash {
 		out = append(out, s)
 	}
 	c.stash.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return foldText(out[i].Name) < foldText(out[j].Name) })
+	names := make(map[*Stash]string, len(out)) // read once: a rename during the sort could not change the order then
+	for _, s := range out {
+		name, _ := s.label()
+		names[s] = foldText(name)
+	}
+	sort.Slice(out, func(i, j int) bool { return names[out[i]] < names[out[j]] })
 	return out
+}
+
+// label is the folder's name and the project it belongs to ("" for an ordinary folder); a rename or a deleted project
+// changes them at any time.
+func (s *Stash) label() (name, projectID string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Name, s.ProjectID
 }
 
 func cleanStashText(s string, max int) string {
@@ -149,21 +162,32 @@ func (c *Controller) stashCreate(owner, name, desc, projectID string) (*Stash, e
 		return nil, errors.New("give the folder a name")
 	}
 	m := c.stashAll()
+	type label struct{ name, project string }
+	had := map[*Stash]label{} // read before the list is locked: a folder that saves its index keeps its own lock for a while
+	for _, s := range c.stashList() {
+		n, p := s.label()
+		had[s] = label{n, p}
+	}
 	c.stash.mu.Lock()
 	defer c.stash.mu.Unlock()
-	own := 0
+	own := 0 // ordinary folders: a project's own is one per project, and is not in the list where a person deletes one
 	for _, s := range m {
-		if owns(ownerID(owner), s.Owner) {
+		if !owns(ownerID(owner), s.Owner) {
+			continue
+		}
+		l, ok := had[s]
+		if !ok { // made a moment ago
+			l.name, l.project = s.label()
+		}
+		if l.project == "" {
 			own++
 		}
-	}
-	if own >= maxStashes {
-		return nil, fmt.Errorf("too many Artifacts folders (%d); delete one first", maxStashes)
-	}
-	for _, s := range m {
-		if s.ProjectID == projectID && owns(ownerID(owner), s.Owner) && strings.EqualFold(s.Name, name) {
+		if l.project == projectID && strings.EqualFold(l.name, name) {
 			return nil, fmt.Errorf("an Artifacts folder called %q already exists", name)
 		}
+	}
+	if projectID == "" && own >= maxStashes {
+		return nil, fmt.Errorf("too many Artifacts folders (%d); delete one first", maxStashes)
 	}
 	now := time.Now()
 	s := &Stash{ID: newID("stash"), Owner: owner, Name: name, Description: cleanStashText(desc, stashDescMax), ProjectID: projectID, Created: now, Updated: now, Resources: []*Resource{}}

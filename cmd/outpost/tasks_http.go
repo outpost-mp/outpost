@@ -273,10 +273,6 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if err := t.makeDirs(); err != nil {
 		return nil, 500, err
 	}
-	if err := c.applyAttachments(t, files); err != nil {
-		os.RemoveAll(t.dir)
-		return nil, 400, err
-	}
 	if len(req.Images) > 0 {
 		imgs, err := decodeImages(req.Images)
 		if err == nil {
@@ -289,6 +285,10 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 			os.RemoveAll(t.dir)
 			return nil, 400, err
 		}
+	}
+	if err := c.applyAttachments(t, files); err != nil {
+		os.RemoveAll(t.dir)
+		return nil, 400, err
 	}
 	t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "Task created; planning with " + c.plannerLabel(t.Planner, t.ClaudeModel, t.ORModel) + "."})
 	t.mu.Lock()
@@ -676,7 +676,11 @@ func zipDir(src, dst string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel(src, p)
-		w, err := zw.Create(filepath.ToSlash(rel))
+		hdr := &zip.FileHeader{Name: filepath.ToSlash(rel), Method: zip.Deflate}
+		if isExec(p) {
+			hdr.SetMode(0o755)
+		}
+		w, err := zw.CreateHeader(hdr)
 		if err != nil {
 			return err
 		}

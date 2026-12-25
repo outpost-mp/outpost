@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -619,4 +621,65 @@ func TestFileCountLeavesOutLinks(t *testing.T) {
 	if n := countRepoFiles(dir); n != 1 || n != len(listRepo(dir)) {
 		t.Errorf("%d", n)
 	}
+}
+
+// "./gradlew test" needs the file to be executable where it runs, whichever way it got there.
+func TestScriptsStayExecutableOnTheNode(t *testing.T) {
+	if !unixModes() {
+		t.Skip("no execute bits here")
+	}
+	repo := t.TempDir()
+	put := func(name string, mode os.FileMode, body string) {
+		if err := errors.Join(os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600), os.Chmod(filepath.Join(repo, name), mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("gradlew", 0o755, "#!/bin/sh\n")
+	put("plain.txt", 0o644, "x")
+	put("odd", os.ModeSetuid|0o711, "x")
+	check := func(how, dir string) {
+		t.Helper()
+		for name, want := range map[string]os.FileMode{"gradlew": 0o755, "plain.txt": 0o644, "odd": 0o755} {
+			if st, err := os.Stat(filepath.Join(dir, name)); err != nil || st.Mode()&0o111 != want&0o111 || st.Mode()&os.ModeSetuid != 0 {
+				t.Errorf("%s: %s is %v, %v", how, name, st, err)
+			}
+		}
+	}
+	in, srcs, _ := repoJobInputs(repo)
+	dir := t.TempDir()
+	if e := (&Node{}).writeInputs(t.Context(), dir, "j", in); e != nil {
+		t.Fatal(e)
+	}
+	check("in the message", dir)
+
+	srcs = map[string]string{}
+	for i := range in {
+		srcs[in[i].Path] = filepath.Join(repo, in[i].Path)
+	}
+	pack := filepath.Join(t.TempDir(), "p.tar.gz")
+	if err := writePack(t.Context(), pack, in, srcs); err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	if _, e := unpackInputs(dir, pack, 1<<20); e != nil {
+		t.Fatal(e)
+	}
+	check("in the archive", dir)
+
+	// Out as a zip, and in again with a new task.
+	z := filepath.Join(t.TempDir(), "r.zip")
+	if err := zipDir(repo, z); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(z)
+	dir = t.TempDir()
+	if _, err := unpackAttachedZip(data, dir); err != nil {
+		t.Fatal(err)
+	}
+	check("attached", dir)
+	dir = t.TempDir()
+	if err := unzipReader(bytes.NewReader(data), int64(len(data)), dir); err != nil {
+		t.Fatal(err)
+	}
+	check("unzipped by the command line", dir)
 }

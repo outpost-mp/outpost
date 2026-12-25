@@ -272,12 +272,15 @@ func (n *Node) mcpMessage(env Envelope) bool {
 
 // ---- runs ----
 
+// errMCPFull says nothing about the program that was to start.
+var errMCPFull = fmt.Errorf("%d programs already run on this node; try again when one has been idle for a while", mcpMaxRuns)
+
 func (n *Node) mcpStart(q MCPStart) {
 	m := &n.mcp
 	say := func(err error) {
 		s := MCPStarted{RunID: q.RunID}
 		if err != nil {
-			s.Error = err.Error()
+			s.Error, s.Busy = err.Error(), errors.Is(err, errMCPFull)
 		}
 		_ = n.mcpSend("mcp.started", s)
 	}
@@ -297,7 +300,7 @@ func (n *Node) mcpStart(q MCPStart) {
 	case m.groups == nil && m.start == nil:
 		err = errors.New("this node has not finished checking whether it can seal off a program")
 	case len(m.runs) >= mcpMaxRuns:
-		err = fmt.Errorf("%d programs already run on this node; try again when one has been idle for a while", mcpMaxRuns)
+		err = errMCPFull
 	}
 	if err != nil {
 		m.mu.Unlock()

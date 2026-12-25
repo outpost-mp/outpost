@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,5 +309,34 @@ func TestAgentCommandsOwnerOnlyAndPendingInvites(t *testing.T) {
 	}
 	if _, body := call("B", "GET", "/api/users/names", ""); !strings.Contains(body, "Pending") {
 		t.Fatalf("pending invite missing from the share dialog: %s", body)
+	}
+}
+
+// The searchable files are the owner's to manage. A member's answers name their passages, so those open.
+func TestMemberOpensOnlyAPassageOfTheSearchableFiles(t *testing.T) {
+	c, call := shareFixture(t)
+	if code, body := call("C", "POST", "/api/projects/pA/stash", ""); code != 403 {
+		t.Errorf("a member made the folder: %d %s", code, body)
+	}
+	s, err := c.projectStash(c.projects["pA"], true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Resources = []*Resource{{ID: "r", Name: "a.txt"}}
+	s.idx = &stashIndex{ps: []Passage{{Res: "r", N: 1, Text: "The pump is blue."}}}
+	path := fmt.Sprintf("/api/stash/%s/passages/%d", s.ID, passageRef("a.txt", "The pump is blue."))
+	for who, want := range map[string]int{"B": 200, "C": 200, "D": 404} {
+		if code, body := call(who, "GET", path, ""); code != want {
+			t.Errorf("%s: %d %s", who, code, body)
+		}
+	}
+	for _, x := range [][2]string{{"GET", ""}, {"POST", "/resources?name=a.txt"}, {"POST", "/search"}, {"DELETE", ""}} {
+		if code, body := call("C", x[0], "/api/stash/"+s.ID+x[1], ""); code != 404 {
+			t.Errorf("%s %s: %d %s", x[0], x[1], code, body)
+		}
+	}
+	own, _ := c.stashCreate("", "Private", "", "") // an ordinary folder of the owner's
+	if code, _ := call("C", "GET", "/api/stash/"+own.ID+"/passages/0", ""); code != 404 {
+		t.Errorf("a passage of a folder that is not the project's: %d", code)
 	}
 }

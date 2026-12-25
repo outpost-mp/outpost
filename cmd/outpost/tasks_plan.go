@@ -70,6 +70,9 @@ func (c *Controller) plannerMayReturn(node string) bool {
 }
 
 func (c *Controller) planTask(ctx context.Context, t *Task) {
+	if !c.placeStart(ctx, t) {
+		return
+	}
 	t.mu.Lock()
 	mayAsk := !t.Asked && !t.Unattended
 	t.flushQueuedLocked() // notes still waiting (Send now, a re-plan) join the round's messages, so they are in this prompt

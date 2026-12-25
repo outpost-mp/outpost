@@ -5,6 +5,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -25,8 +28,42 @@ type StashSource struct {
 	StashNam string `json:"stash_name"`
 	Resource string `json:"resource"`
 	Page     int    `json:"page,omitempty"`
-	Index    int    `json:"index"`
+	Index    int    `json:"index"` // what the page opens it by: passageRef
 	Snippet  string `json:"snippet"`
+}
+
+// UnmarshalJSON reads a saved source. Older versions saved the passage's place in the folder's list, which changes when a
+// file is removed or indexed again: the chip then opened a passage of another file.
+func (s *StashSource) UnmarshalJSON(b []byte) error {
+	type plain StashSource
+	if err := json.Unmarshal(b, (*plain)(s)); err != nil {
+		return err
+	}
+	if s.Index < minPassageRef && s.Snippet != "" {
+		s.Index = passageRef(s.Resource, s.Snippet)
+	}
+	return nil
+}
+
+// minPassageRef is more than any place in a folder's list, so the two kinds of number cannot be taken for each other.
+const minPassageRef = 1 << 52
+
+// passageRef is a number for a passage that stays the same when the list around it changes: made from the file's name and
+// the start of the text, which the chip shows. It fits a number in JavaScript (53 bits).
+func passageRef(file, snippet string) int {
+	sum := sha256.Sum256([]byte(file + "\x00" + snippet))
+	return minPassageRef | int(binary.BigEndian.Uint64(sum[:8])>>12)
+}
+
+func snippetOf(text string) string { return clip(text, stashSnippetSize) }
+
+func (c *Controller) stashName(id string) string {
+	s := c.stashGet(id)
+	if s == nil {
+		return ""
+	}
+	name, _ := s.label()
+	return name
 }
 
 type stashFound struct {
@@ -123,7 +160,7 @@ func leansBack(q string) bool {
 			telling++
 		}
 	}
-	return telling < 2 || len(strings.Fields(q)) < 4
+	return telling < 2 || countWords(q) < 4 // Chinese, Japanese and Thai have no spaces
 }
 
 // withStash looks the newest question up in the stashes and returns a context that carries the passages for the answer.
@@ -137,8 +174,9 @@ func (c *Controller) withStash(ctx context.Context, ids []string, hist []ChatMes
 	chosen := false // by the person, for this chat; a project's own documents are always searched
 	for _, id := range ids {
 		if s := c.stashGet(id); s != nil {
-			names = append(names, s.Name)
-			chosen = chosen || s.ProjectID == ""
+			name, project := s.label()
+			names = append(names, name)
+			chosen = chosen || project == ""
 		}
 	}
 	where := strings.Join(names, ", ")
@@ -152,17 +190,11 @@ func (c *Controller) withStash(ctx context.Context, ids []string, hist []ChatMes
 		hits = nil
 	}
 	given, brief := passagesFor(hits, stashChatUse, stashChatChars, func(h hitView) string {
-		if st := c.stashGet(h.Stash); st != nil {
-			return st.Name
-		}
-		return ""
+		return c.stashName(h.Stash)
 	})
 	for i, h := range given {
-		sn := ""
-		if st := c.stashGet(h.Stash); st != nil {
-			sn = st.Name
-		}
-		f.sources = append(f.sources, StashSource{N: i + 1, Stash: h.Stash, StashNam: sn, Resource: h.ResName, Page: h.Page, Index: h.Index, Snippet: clip(strings.TrimSpace(h.Text), stashSnippetSize)})
+		sn := snippetOf(h.Text)
+		f.sources = append(f.sources, StashSource{N: i + 1, Stash: h.Stash, StashNam: c.stashName(h.Stash), Resource: h.ResName, Page: h.Page, Index: passageRef(h.ResName, sn), Snippet: sn})
 	}
 	if len(given) == 0 { // no "Searched" line: most of these questions have nothing to do with the documents
 		if chosen {

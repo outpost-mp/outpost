@@ -352,6 +352,12 @@ func (c *Controller) handleStashPassage(w http.ResponseWriter, r *http.Request) 
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if n >= minPassageRef { // from an answer (passageRef)
+		if n = s.findPassageLocked(n); n < 0 {
+			writeJSON(w, 404, map[string]string{"error": "this passage is no longer in the folder: its file was removed, or changed or indexed again since the answer"})
+			return
+		}
+	}
 	if s.idx == nil || n < 0 || n >= len(s.idx.ps) {
 		writeJSON(w, 404, map[string]string{"error": gone("passage")})
 		return
@@ -365,6 +371,23 @@ func (c *Controller) handleStashPassage(w http.ResponseWriter, r *http.Request) 
 		out["after"] = s.idx.ps[n+1].Text
 	}
 	writeJSON(w, 200, out)
+}
+
+// findPassageLocked finds the place of the passage that a passageRef stands for, or -1. s.mu is held for reading.
+func (s *Stash) findPassageLocked(ref int) int {
+	if s.idx == nil {
+		return -1
+	}
+	names := map[string]string{}
+	for _, r := range s.Resources {
+		names[r.ID] = r.Name
+	}
+	for i, p := range s.idx.ps {
+		if name, ok := names[p.Res]; ok && passageRef(name, snippetOf(p.Text)) == ref {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Stash) resourceNameLocked(id string) string {
