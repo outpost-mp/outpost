@@ -194,6 +194,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		go e.idleLoop()
 	}
 	deadline := time.Now().Add(embedStartMax)
+	var own ownCheck
 	for time.Now().Before(deadline) {
 		select {
 		case <-exited:
@@ -215,7 +216,7 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			if ok && refusesNoKey(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port)+"/props") {
+			if ok && own.ours(embedHealthClient, "http://127.0.0.1:"+strconv.Itoa(port), "the "+e.what()+" server") {
 				return port, nil, false
 			}
 		}
