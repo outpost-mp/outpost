@@ -335,6 +335,57 @@ func (c *Controller) restoreTaskModels(t *Task) {
 	}
 }
 
+// restoreSwapsAfterRestart puts back the models of tasks that had ended before the controller did,
+// while their models were still on nodes: the run that would have put them back is gone, and the
+// task's card said "loaded" for ever. Each task waits until its nodes have reported (so that a node
+// that is merely not back yet does not count as changed by hand), at most wait.
+func (c *Controller) restoreSwapsAfterRestart(wait, tick time.Duration) {
+	c.mu.Lock()
+	all := make([]*Task, 0, len(c.tasks))
+	for _, t := range c.tasks {
+		all = append(all, t)
+	}
+	c.mu.Unlock()
+	var left []*Task
+	for _, t := range all {
+		t.mu.Lock()
+		if taskEnded(t.Status) && len(t.ModelSwaps) > 0 && !t.SwapsOver {
+			left = append(left, t)
+		}
+		t.mu.Unlock()
+	}
+	for deadline := time.Now().Add(wait); len(left) > 0; time.Sleep(tick) {
+		timedOut := time.Now().After(deadline)
+		var later []*Task
+		for _, t := range left {
+			t.mu.Lock()
+			var nodes []string
+			for _, s := range t.ModelSwaps {
+				if s.State == "loaded" {
+					nodes = append(nodes, s.Node)
+				}
+			}
+			again := !taskEnded(t.Status) || t.deleted // started again meanwhile: its own run sees to its models
+			t.mu.Unlock()
+			if again {
+				continue
+			}
+			c.mu.Lock()
+			back := true
+			for _, id := range nodes {
+				back = back && c.peekLiveLocked(id).hb != nil
+			}
+			c.mu.Unlock()
+			if !back && !timedOut {
+				later = append(later, t)
+				continue
+			}
+			c.restoreTaskModels(t)
+		}
+		left = later
+	}
+}
+
 func orNothing(s string) string {
 	if s == "" {
 		return "no model"

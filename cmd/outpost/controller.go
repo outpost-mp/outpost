@@ -374,6 +374,7 @@ func runController(args []string) error {
 	c.loadTasks()
 	c.spendLedger() // load spend.json, or start it from the tasks on disk
 	go c.autoResumeInterrupted(autoResumeWait, time.Second)
+	go c.restoreSwapsAfterRestart(autoResumeWait, 15*time.Second)
 	c.advertise = *advertise
 	c.listen = *listen
 	if c.advertise == "" {

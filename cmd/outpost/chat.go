@@ -248,6 +248,7 @@ func (c *Controller) loadChats() {
 			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now(), Alts: ch.PendingAlts, Ver: ch.PendingVer})
 		}
 		ch.PendingAlts, ch.PendingVer = nil, 0
+		stopCutOffResearch(ch.Messages)
 		ch.dir, ch.Busy, ch.Ahead, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", 0, "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
@@ -255,6 +256,27 @@ func (c *Controller) loadChats() {
 
 // chatRestartNote stands in for an answer that a controller restart cut off.
 const chatRestartNote = "The controller restarted while this was being answered. Send it again."
+
+// stopCutOffResearch marks research answers that were still working when the controller ended as
+// stopped: nothing runs them after a restart, and a card saved as "writing" would show as live for
+// ever, with a Stop button that stops nothing. Not saved here: the next save of the chat keeps it.
+func stopCutOffResearch(msgs []ChatMsg) {
+	for i := range msgs {
+		r := msgs[i].Research
+		if r == nil || r.Stage == "done" || r.Stage == "failed" || r.Stage == "stopped" {
+			continue
+		}
+		r.Stage = "stopped"
+		for j := range r.Lanes {
+			if l := &r.Lanes[j]; l.Status == "waiting" || l.Status == "working" {
+				l.Status = "stopped"
+			}
+		}
+		if msgs[i].Error == "" {
+			msgs[i].Error = "stopped: the controller restarted while this research was running"
+		}
+	}
+}
 
 func (c *Controller) getChat(id string) *Chat {
 	c.chatMu.Lock()

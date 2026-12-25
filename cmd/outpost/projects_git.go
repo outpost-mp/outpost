@@ -546,3 +546,31 @@ func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo str
 		}
 	}
 }
+
+// dropGitLocks removes the lock files a git command leaves in a repository when it is killed half
+// way (a power cut, or the service manager ending the whole group): index.lock, HEAD.lock and the
+// locks of branches. With one left, every later `git add` or commit fails with "index.lock: File
+// exists" and nothing is committed or pushed again. Only at start-up, before any git command of
+// this run: no git of ours can be running then. It returns how many it removed.
+func dropGitLocks(repo string) int {
+	git := filepath.Join(repo, ".git")
+	if st, err := os.Lstat(git); err != nil || !st.IsDir() {
+		return 0
+	}
+	n := 0
+	drop := func(path string) {
+		if st, err := os.Lstat(path); err == nil && st.Mode().IsRegular() && os.Remove(path) == nil {
+			n++
+		}
+	}
+	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock"} {
+		drop(filepath.Join(git, name))
+	}
+	_ = filepath.WalkDir(filepath.Join(git, "refs"), func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
+			drop(path)
+		}
+		return nil
+	})
+	return n
+}
