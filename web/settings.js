@@ -118,7 +118,8 @@ async function loadSettings() {
   $('set-ghtoken-state').innerHTML = settings.github_token_set ? '<span class="st-done">· token set</span>' : '<span class="muted">· not set</span>';
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
   $('set-idle').value = settings.idle_unload || '';
-  if (document.activeElement !== $('set-advisor')) $('set-advisor').innerHTML = advisorOptions(settings.advisor || '');
+  if (saveRefused || document.activeElement !== $('set-advisor')) $('set-advisor').innerHTML = advisorOptions(settings.advisor || '');
+  saveRefused = false;
   if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
   if (document.activeElement !== $('set-health-red')) $('set-health-red').value = settings.health_red || 15;
@@ -214,8 +215,7 @@ function notifyBody() {
 }
 $('nf-save').onclick = async () => {
   if ($('nf-browser').checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
-  const body = notifyBody(); $('nf-ntfy-token').value = '';
-  return saveSettings({ notify: body }, 'Notification settings saved');
+  return keySaved('nf-ntfy-token', saveSettings({ notify: notifyBody() }, 'Notification settings saved'));
 };
 $('nf-test').onclick = async () => {
   try { await post('/api/settings', { notify: notifyBody() }); $('nf-ntfy-token').value = ''; await post('/api/notifications/test'); toast('Test sent'); loadSettings(); } catch (e) { toast(e.message); }
@@ -306,6 +306,9 @@ $('bk-sched-save').onclick = async () => {
 };
 const autosaves = new Set(); // cards with a switch ticked but not sent yet: the form must not be drawn again before that (see revLoad in tabs.js)
 let quietSave = false; // an autosave must not redraw the form under the user's hands
+// A key box is emptied once its key is saved: after a refused save it still holds what was pasted.
+async function keySaved(id, saving) { const ok = await saving; if (ok) $(id).value = ''; return ok; }
+let saveRefused = false; // a dropdown that has the focus is left alone by a reload, but not when its choice was refused
 async function saveSettings(body, msg) {
   const quiet = quietSave; quietSave = false;
   const hadKey = !!(settings && (settings.has_anthropic_key || settings.has_openrouter_key));
@@ -315,7 +318,7 @@ async function saveSettings(body, msg) {
     // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
     // read the saved settings back. The save bar reloads by itself after its own saves; fields still waiting in it keep what was typed.
     $('ct-body')._h = null; // this list is drawn only when it changed
-    if (!SaveBar.saving()) loadSettings();
+    if (!SaveBar.saving()) { saveRefused = true; loadSettings(); }
     return false;
   }
   if (!hadKey && (body.anthropic_key || body.openrouter_key)) askMonthlyCap();
@@ -337,14 +340,14 @@ async function askMonthlyCap() {
 }
 $('set-key-save').onclick = () => { const v = needText('set-key', 'Paste the API key first'); if (!v) return; return saveSettings({ anthropic_key: v }, 'API key saved').then((ok) => { if (ok) { $('set-key').value = ''; claudeTest(); } return ok; }); };
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) { claudeTestSay(''); saveSettings({ anthropic_key: '' }, 'API key removed'); } };
-$('set-or-key-save').onclick = () => { const v = needText('set-or-key', 'Paste the OpenRouter key first'); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
+$('set-or-key-save').onclick = () => { const v = needText('set-or-key', 'Paste the OpenRouter key first'); if (!v) return; orLoaded = false; return keySaved('set-or-key', saveSettings({ openrouter_key: v }, 'OpenRouter key saved')); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
 $('set-searxng-save').onclick = () => { const v = needText('set-searxng', 'Type the SearXNG address first'); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
 $('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
-$('set-brave-key-save').onclick = () => { const v = needText('set-brave-key', 'Paste the Brave key first'); if (!v) return; $('set-brave-key').value = ''; return saveSettings({ brave_key: v }, 'Brave key saved'); };
+$('set-brave-key-save').onclick = () => { const v = needText('set-brave-key', 'Paste the Brave key first'); if (!v) return; return keySaved('set-brave-key', saveSettings({ brave_key: v }, 'Brave key saved')); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
 $('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');
-$('set-hf-save').onclick = () => { const v = needText('set-hf', 'Paste the Hugging Face token first'); if (!v) return; $('set-hf').value = ''; return saveSettings({ hf_token: v }, 'Token saved'); };
+$('set-hf-save').onclick = () => { const v = needText('set-hf', 'Paste the Hugging Face token first'); if (!v) return; return keySaved('set-hf', saveSettings({ hf_token: v }, 'Token saved')); };
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {
@@ -354,8 +357,7 @@ $('set-ghupd-save').onclick = async () => {
   if (body.github_repo && norm(body.github_repo) !== norm(cur) && !await askConfirm('Trust ' + body.github_repo + ' to supply updates for this controller and all nodes?' + (settings.github_token_set && !$('set-ghtoken').value.trim() ? ' If it is on another server, the saved access token is removed.' : ''))) return;
   const tok = $('set-ghtoken').value.trim();
   if (tok) body.github_token = tok;
-  $('set-ghtoken').value = '';
-  return saveSettings(body, 'Update settings saved');
+  return keySaved('set-ghtoken', saveSettings(body, 'Update settings saved'));
 };
 $('set-ll-save').onclick = async () => {
   const body = { llama_build: $('set-llbuild').value.trim(), llama_repo: $('set-llrepo').value.trim() };

@@ -2903,3 +2903,12 @@ b:not(.md b), bdi { unicode-bidi: plaintext; }
   .pick-shade { display: block; position: fixed; inset: 0; z-index: 69; background: rgba(0,0,0,.5); }
   .pick-r { min-height: 40px; }
 }
+
+/* A banner above a chat or a project takes its room from the page, or the message box would hang below the screen.
+   On a phone the top bar is above that too, except on a project and a task, whose own bar takes its place. */
+.content:has(> .note:not(.hidden)):has(> .page-chat:not(.hidden), > .page-project:not(.hidden), > .page-task:not(.hidden)) { height: 100vh; height: var(--vvh, 100dvh); min-height: 0; }
+.content > .note { flex: none; max-height: 40vh; overflow-y: auto; }
+.content:has(> .note:not(.hidden)) > :is(.page-chat, .page-project, .page-task) { flex: 1; height: auto; min-height: 0; }
+@media (max-width: 860px) { .content:has(> .note:not(.hidden)):has(> .page-chat:not(.hidden)) { height: calc(100vh - 49px); height: calc(var(--vvh, 100dvh) - 49px); } }
+/* Mount a share on a phone: the server and path get a line of their own, not 40 pixels beside the button. */
+@media (max-width: 640px) { #set-mount-form { flex-wrap: wrap; } #set-mount-form > input { flex: 1 1 100%; } #set-mount-form > select { flex: 1 1 100%; } }

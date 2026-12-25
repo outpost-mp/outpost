@@ -50,7 +50,7 @@ function renderSpending() {
   const en = d.energy, kwh = en ? (en.kwh >= 10 ? en.kwh.toFixed(1) : en.kwh.toFixed(2)) + ' kWh' : '';
   setHTML('sp-tiles', `${localTile(d.local)}${en ? `<div class="tile"><span class="tile-k">Electricity (estimate)</span><span class="tile-v">${kwh}</span><span class="sub">${en.price_per_kwh ? 'about $' + en.cost.toFixed(2) : 'set a price below to see the cost'}</span></div>` : ''}${cloud ? `
     <div class="tile"><span class="tile-k">Cloud ${d.current ? 'this month' : 'in ' + esc(monthLabel(d.month))}</span><span class="tile-v">${usd(d.total)}</span><span class="sub">${capLine}</span>${bar}</div>
-    <div class="tile"><span class="tile-k">Cloud tasks</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'} · ${usd(avg)} a task</span></div>
+    <div class="tile"><span class="tile-k">Cloud tasks and chats</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'} · ${usd(avg)} each</span></div>
     <div class="tile"><span class="tile-k">Claude · OpenRouter</span><span class="tile-v">${usd(d.claude)}</span><span class="sub">OpenRouter ${usd(d.openrouter)}</span></div>` : ''}`);
   $('sp-cap-card').classList.toggle('hidden', !cloud);
   setHTML('sp-tokens', tokenUseHTML(d));

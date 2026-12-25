@@ -34,6 +34,20 @@ async def main():
             await pg.click(box); await pg.wait_for_timeout(1500)  # autosave cards wait 300 ms, then the reload
             assert await pg.is_checked(box) == before, f"{box} keeps the refused value"
         assert await pg.locator(".sb-bar:not(.hidden)").count() == 0, "a refused autosave leaves nothing in the save bar"
+        # the advisor saves itself too, and goes back also while the dropdown still has the focus
+        await pg.click('#set-nav a[data-sec="model"]'); await pg.wait_for_timeout(300)
+        before = await pg.input_value("#set-advisor")
+        other = next(v for v in await pg.eval_on_selector_all("#set-advisor option:not([disabled])", "os => os.map(o => o.value)") if v != before)
+        await pg.focus("#set-advisor"); await pg.select_option("#set-advisor", other)
+        await pg.wait_for_function("(v) => document.getElementById('set-advisor').value === v && settings && !autosaves.size && document.getElementById('toast').textContent.toLowerCase().includes('refused')", arg=before, timeout=8000)
+        # a pasted key is still in its box after a refused save, so it does not have to be found again
+        for sec, box, save in [("keys", "#set-or-key", "#set-or-key-save"), ("keys", "#set-hf", "#set-hf-save")]:
+            await pg.click(f'#set-nav a[data-sec="{sec}"]'); await pg.wait_for_selector(box)
+            await pg.fill(box, "pasted-key")
+            async with pg.expect_response(lambda r: r.url.endswith("/api/settings") and r.request.method == "POST"): await pg.click(save)
+            await pg.wait_for_timeout(600)
+            assert await pg.input_value(box) == "pasted-key", f"{box} loses the key when the save is refused"
+            await pg.fill(box, "")
         # a field waiting in the save bar keeps what was typed when another box's save is refused
         await pg.click('#set-nav a[data-sec="tasks"]'); await pg.wait_for_timeout(300)
         await pg.fill("#set-instr", "typed, not saved"); await pg.wait_for_timeout(200)

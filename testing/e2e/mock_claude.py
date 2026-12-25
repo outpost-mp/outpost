@@ -111,6 +111,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"id": "msg_rt", "type": "message", "role": "assistant", "model": body["model"],
                     "content": [tool_use(9, "read_thread", thread="Review the README")], "stop_reason": "tool_use", "usage": {"input_tokens": 900, "output_tokens": 40}})
             thread_text = "From the thread: the README is missing an install section and a usage example."
+        elif "This is the project chat" in sys0 and "what do the uploaded files say" in lastq.lower():
+            # Tries the project's Artifacts, which are refused to a paid model, then says so (notices.py).
+            if len(body["messages"]) == 1:
+                return self.send(200, {"id": "msg_la", "type": "message", "role": "assistant", "model": body["model"],
+                    "content": [tool_use(8, "list_artifacts")], "stop_reason": "tool_use", "usage": {"input_tokens": 900, "output_tokens": 20}})
+            thread_text = "I cannot see the uploaded files from here; a model on your own nodes can."
         elif "This is the project chat" in sys0 and "review the readme" in lastq.lower():
             # The project chat sends longer work to a thread (projthreads.py).
             thread_text = ("That needs a closer look, so I started a thread for it.\n\n"
