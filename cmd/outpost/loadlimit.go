@@ -27,6 +27,10 @@ const (
 // readyStuck is how long a server past readyLimit may show no sign of work before it counts as stuck.
 var readyStuck = 10 * time.Minute
 
+// readyLately: a server that worked this recently when its time ran out was slow. One that has been still for longer
+// may hang, and which of the two it was is not known.
+const readyLately = time.Minute
+
 // loadLimit is how long one start of a model server may take for files of this size.
 func loadLimit(bytes int64, pooled bool) time.Duration {
 	per := readyPerGiB
@@ -66,13 +70,15 @@ func (c *Controller) loadBytes(names ...string) (total int64) {
 }
 
 // loadWait is how long the controller waits for a node to say how a load ended. The node always says so itself, and
-// a node that goes away ends the wait too, so this is only a backstop: longer than two starts with different settings.
+// a node that goes away ends the wait too, so this is only a backstop. It has room for the four starts a load may
+// make when its server hangs with one setting after another. The speed checks of a first load of a big
+// mixture-of-experts model start it more often, from files that are in memory by then.
 func (c *Controller) loadWait(ml ModelLoad) time.Duration {
 	names := []string{ml.Name}
 	if ml.Draft != "" {
 		names = append(names, ml.Draft)
 	}
-	return 2*loadLimit(c.loadBytes(names...), ml.pooled()) + 5*time.Minute
+	return 4*loadLimit(c.loadBytes(names...), ml.pooled()) + 5*time.Minute
 }
 
 // chatLoadLimit is chatLoadTimeout with the extra time a big model gets.
@@ -105,7 +111,8 @@ func (w *loadWatch) look(v uint64, now time.Time) time.Duration {
 // errReadyTimeout: the server runs but did not answer within the time it was given.
 var errReadyTimeout = errors.New("timed out waiting for llama-server to load the model")
 
-// errReadySlow is an errReadyTimeout of a server that was still at work: other settings would only be as slow again.
+// errReadySlow is an errReadyTimeout of a server that was still at work. It is started once more at most, without the
+// automatic settings (one of them may be what made it slow), and its file is not checked: both take as long again.
 var errReadySlow = fmt.Errorf("%w", errReadyTimeout)
 
 // loadLimitErr says why a load was given up after it had run for so long.
@@ -113,7 +120,7 @@ func loadLimitErr(ran, still time.Duration, seen bool) error {
 	switch {
 	case still >= readyStuck:
 		return fmt.Errorf("%w: llama-server was stuck: it neither read nor computed anything for %s. Load the model again; if it happens again, try another llama.cpp build under Settings → Updates", errReadyTimeout, minutesText(still))
-	case seen:
+	case seen && still < readyLately:
 		return fmt.Errorf("%w: it was still working after %s, so the load was slow, not stuck. A faster disk (or, for a pool, a faster network) or a smaller model helps", errReadySlow, minutesText(ran))
 	}
 	return fmt.Errorf("%w: it did not answer within %s. The model may be too big for this node, or its disk too slow, so try a smaller one or a smaller context", errReadyTimeout, minutesText(ran))

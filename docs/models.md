@@ -204,7 +204,7 @@ reloads the same model by itself after a reboot or update.
 
 ### How long a load may take
 
-A model that has started loading gets 15 minutes plus 20 seconds for every GB of its files (40 seconds in a [memory pool](cluster.md#pooling-memory-experimental-off-by-default)), 6 hours at most. That is enough for a disk that reads 50 MB/s. When the time runs out, the error says whether the server was still working (a slow disk or network) or stuck. On Linux nodes a stuck server is given up sooner: after the first 15 minutes, 10 minutes without any work end the load. vLLM models have a fixed 15 minutes.
+A model that has started loading gets 15 minutes plus 20 seconds for every GB of its files (40 seconds in a [memory pool](cluster.md#pooling-memory-experimental-off-by-default)), 6 hours at most. That is enough for a disk that reads 50 MB/s. On Linux nodes the error says when the server was still working at the end (a slow disk or network) or was stuck; elsewhere it names both causes. There a stuck server is given up sooner: after the first 15 minutes, 10 minutes without any work end the load. vLLM models have a fixed 15 minutes.
 
 ### Integrity re-check and node-to-node copies
 

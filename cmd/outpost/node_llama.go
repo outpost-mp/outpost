@@ -754,7 +754,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 			return false
 		}
 	}
-	if err != nil && !errors.Is(err, errReadySlow) && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
+	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil || errors.Is(err, errReadySlow) && (ml.BigBatch || ml.LoadNone)) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false

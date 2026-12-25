@@ -46,8 +46,8 @@ func TestControllerWaitsLongerThanTheNode(t *testing.T) {
 	}}
 	for _, ml := range []ModelLoad{{Name: "big"}, {Name: "big", RPCPeers: []RPCPeer{{Addr: "192.0.2.2:8444"}}}, {Name: "big", Draft: "draft"}, {Name: "gone"}} {
 		node := loadLimit(c.loadBytes(ml.Name, ml.Draft), ml.pooled())
-		if got := c.loadWait(ml); got <= 2*node {
-			t.Errorf("%+v: the controller waits %v and the node may take %v, twice", ml, got, node)
+		if got := c.loadWait(ml); got <= 4*node {
+			t.Errorf("%+v: the controller waits %v and the node may take %v, four times", ml, got, node)
 		}
 	}
 	if alone, pool := c.loadWait(ModelLoad{Name: "big"}), c.loadWait(ModelLoad{Name: "big", RPCPeers: []RPCPeer{{}}}); pool <= alone {
@@ -118,14 +118,34 @@ func TestBigModelThatHangsIsGivenUpEarly(t *testing.T) {
 // A load that runs out of time while its server works says so, and is not repeated with other settings.
 func TestSlowLoadSaysThatItWasSlow(t *testing.T) {
 	l, rt, _ := bigSick(t)
-	readyStuck = 10 * time.Minute
+	t.Setenv("OUTPOST_FAKE_BUSY", "1")
 	epoch, _ := l.stopIf(l.begin())
 	if err := l.start(rt, ModelLoad{Name: "big"}, "/nonexistent.gguf", 0, epoch); err != nil {
 		t.Fatal(err)
 	}
-	err := l.waitReady(epoch, time.Second)
+	err := l.waitReady(epoch, 3*time.Second)
 	if !errors.Is(err, errReadySlow) || !errors.Is(err, errReadyTimeout) || !strings.Contains(err.Error(), "slow, not stuck") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Whether the server was slow or stuck is only said when it is known.
+func TestLoadLimitErrSaysOnlyWhatIsKnown(t *testing.T) {
+	for _, tc := range []struct {
+		still time.Duration
+		seen  bool
+		word  string
+		slow  bool
+	}{
+		{0, true, "slow, not stuck", true},
+		{5 * time.Minute, true, "did not answer within 15 minutes", false}, // quiet for a while: it may hang
+		{readyStuck, true, "was stuck", false},
+		{0, false, "did not answer within 15 minutes", false}, // not measured (Windows, macOS)
+	} {
+		err := loadLimitErr(15*time.Minute, tc.still, tc.seen)
+		if !errors.Is(err, errReadyTimeout) || errors.Is(err, errReadySlow) != tc.slow || !strings.Contains(err.Error(), tc.word) {
+			t.Errorf("still for %v, seen %v: %v", tc.still, tc.seen, err)
+		}
 	}
 }
 
