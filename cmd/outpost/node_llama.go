@@ -1143,6 +1143,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if l.again = again; again {
 		l.portTries++
 	}
+	fwds := l.fwds
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -1201,6 +1202,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		restarts = 3
 	}
 	if restarts >= 3 {
+		stopRPCForwards(fwds) // nothing uses them any more; l.fwds keeps them, so an answer cut off by this can still name the helper
 		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
 		return
 	}
@@ -1233,7 +1235,9 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 	}
 	l.again, l.againErr, l.lastErr = false, err, err.Error()
 	report := l.telling != epoch && l.seq == seq && !errors.Is(err, errSuperseded)
+	fwds := l.fwds
 	l.mu.Unlock()
+	stopRPCForwards(fwds) // of the server that ended
 	log.Printf("%s: %v", name, explainErr(err))
 	if report {
 		l.n.opStatus("model.load", name, "failed", 0, 0, err.Error())

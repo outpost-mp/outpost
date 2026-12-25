@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -161,6 +163,44 @@ func TestUnloadAfterAFailedWakeIsKept(t *testing.T) {
 			if got := s.llama.coldModel(); got != tc.want {
 				t.Errorf("the model to load at the next request is %q, want %q", got, tc.want)
 			}
+		})
+	}
+}
+
+// The forwarders of a pooled model are closed when its server is given up, after the last restart and when it cannot be
+// started at all.
+func TestForwardersCloseWhenTheServerIsGivenUp(t *testing.T) {
+	for _, cannotStart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cannot start %v", cannotStart), func(t *testing.T) {
+			s, _, noStart := loadedStartNode(t)
+			restarts := 0
+			if !cannotStart {
+				restarts = 3
+			}
+			epoch, _ := s.llama.stopIf(s.llama.begin())
+			ml := ModelLoad{Name: "m", RPCPeers: []RPCPeer{{Name: "helper", Addr: "127.0.0.1:9", Fingerprint: "x", Token: "t"}}}
+			if err := s.llama.start(s.rt, ml, "/models/m.gguf", restarts, epoch); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.llama.waitReady(epoch, 20*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			s.llama.mu.Lock()
+			addr := s.llama.fwds[0].ln.Addr().String()
+			s.llama.mu.Unlock()
+			open := func() bool {
+				c, err := net.Dial("tcp", addr)
+				if err == nil {
+					c.Close()
+				}
+				return err == nil
+			}
+			if !open() {
+				t.Fatal("the forwarder does not listen while the model runs")
+			}
+			noStart.Store(cannotStart)
+			s.killServer()
+			waitFor(t, func() bool { return !open() })
 		})
 	}
 }
