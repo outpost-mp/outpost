@@ -107,6 +107,10 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 // lines the readers add; they are not counted as words.
 var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|message \d+|contents|file [^\]\n]*)\]$`)
 
+// docStopped ends a text that is not the whole document. A reader that stops at maxDocText writes it itself where the
+// text can get shorter afterwards (empty cells at the end of a row are left out), so that its length no longer tells.
+const docStopped = "\n…(cut: the document is longer)"
+
 var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, TAR, CSV or email file")
 
 // docSlots limits how many documents are read at once. A big one takes over 100 MB for a moment, so sixteen dropped on a
@@ -196,12 +200,17 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	text = strings.ToValidUTF8(text, "")
 	text = regexp.MustCompile(`[ \t]+\n`).ReplaceAllString(text, "\n")
 	text = strings.TrimSpace(regexp.MustCompile(`\n{3,}`).ReplaceAllString(text, "\n\n"))
+	text, stopped := strings.CutSuffix(text, docStopped)
 	if len(text) > maxText {
-		text, info.Cut = strings.ToValidUTF8(text[:maxText], "")+"\n…(cut: the document is longer)", true
-	}
-	if !info.Cut && partCut(info.Kind, data) {
-		text, info.Cut = text+"\n…(cut: the document is longer)", true
-		info.Warning = "This file is very large inside; only its start was read."
+		text, info.Cut = strings.ToValidUTF8(text[:maxText], "")+docStopped, true
+	} else {
+		if partCut(info.Kind, data) {
+			stopped = true
+			info.Warning = "This file is very large inside; only its start was read."
+		}
+		if stopped {
+			text, info.Cut = text+docStopped, true
+		}
 	}
 	info.Words = countWords(docMarks.ReplaceAllString(text, ""))
 	if info.Enc != "" && info.Warning == "" {
@@ -371,14 +380,19 @@ func (x *xmlWalker) Skip() error {
 	return nil
 }
 
+// xmlNotText are the elements of a Word, PowerPoint or OpenDocument text part that hold no text of the document as it
+// reads now: tab stops (their "tab" is a position, not a tab), text that was deleted or moved away while changes were
+// tracked, comments, and a drawing written once more for old versions of Word.
+var xmlNotText = map[string]bool{"tabs": true, "tabLst": true, "tracked-changes": true, "moveFrom": true, "annotation": true, "Fallback": true}
+
 // xmlText walks an XML part: text inside elements named by isText is kept,
 // elements in breaks end a line, and tab adds a tab. A table's row becomes a line with
-// tabs between its cells (rowText).
+// tabs between its cells (rowText). What xmlNotText names is left out with all that is in it.
 func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, tab map[string]bool) (text string, err error) {
 	dec := newXMLWalker(bytes.NewReader(data))
 	dec.Strict = false
 	var out strings.Builder
-	b, depth := &out, 0
+	b, depth, size := &out, 0, 0
 	type openRow struct {
 		into  *strings.Builder // what the row is written to
 		cells []*strings.Builder
@@ -394,8 +408,11 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 			closeRow()
 		}
 		text = out.String()
+		if size >= maxDocText {
+			text += docStopped
+		}
 	}()
-	for size := 0; size < maxDocText; {
+	for size < maxDocText {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
@@ -405,6 +422,12 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if xmlNotText[t.Name.Local] {
+				if dec.Skip() != nil {
+					return "", nil // keep what was read
+				}
+				continue
+			}
 			if isText(t.Name) {
 				depth++
 			}
@@ -423,8 +446,11 @@ func xmlText(data []byte, isText func(xml.Name) bool, breaks map[string]bool, ta
 			if tab[t.Name.Local] {
 				b.WriteByte('\t')
 			}
-			if t.Name.Local == "br" {
+			switch t.Name.Local {
+			case "br", "cr", "line-break":
 				b.WriteByte('\n')
+			case "noBreakHyphen": // Ctrl+Shift+hyphen in Word, as in phone numbers and ranges
+				b.WriteByte('-')
 			}
 		case xml.EndElement:
 			if isText(t.Name) && depth > 0 {
@@ -893,7 +919,7 @@ func csvText(name string, data []byte) (text, enc string, err error) {
 	}
 	r.ReuseRecord = true
 	var b strings.Builder
-	for b.Len() < maxDocText {
+	for {
 		src.seps = 0
 		rec, err := r.Read()
 		if err == io.EOF {
@@ -902,7 +928,11 @@ func csvText(name string, data []byte) (text, enc string, err error) {
 		if err != nil {
 			return text, enc, nil // not well-formed: hand over the text as it is
 		}
-		b.WriteString(strings.Join(rec, "\t") + "\n")
+		if b.Len() >= maxDocText {
+			b.WriteString(docStopped)
+			break
+		}
+		b.WriteString(strings.TrimRight(strings.Join(rec, "\t"), " \t") + "\n") // empty columns at the end would use up the limit
 	}
 	return b.String(), enc, nil
 }

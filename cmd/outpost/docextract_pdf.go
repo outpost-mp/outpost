@@ -28,8 +28,11 @@ import (
 var pdfChildTimeout = 30 * time.Second
 
 const (
+	// pdfMaxBytes is the largest PDF the child takes: a file in Artifacts (maxResourceBytes) or one unpacked from a
+	// .gz (maxGunzip). A PDF's index is at its end, so one that is cut short cannot be read at all.
+	pdfMaxBytes = max(maxResourceBytes, maxGunzip)
 	// pdfChildMaxMem is the memory the PDF child may hold before it gives up. Reading the largest PDF that is
-	// accepted (maxDocBytes) with ordinary pages stays well under it.
+	// accepted (pdfMaxBytes) with ordinary pages stays well under it.
 	pdfChildMaxMem = 1 << 30
 	// pdfChildMaxOut is the most the child may write back: the text kept from one document, as JSON, with room
 	// for escaping and the page marks.
@@ -56,7 +59,7 @@ type pdfChildResult struct {
 
 // runPDFText is `outpost pdf-text`: PDF bytes on stdin, a JSON pdfChildResult on stdout.
 func runPDFText() {
-	data, _ := io.ReadAll(io.LimitReader(os.Stdin, maxDocBytes+1))
+	data, _ := io.ReadAll(io.LimitReader(os.Stdin, pdfMaxBytes))
 	var once sync.Once
 	answer := func(res pdfChildResult) { // one answer only, whichever of the reader and the watchdog gets there first
 		once.Do(func() {
@@ -111,6 +114,9 @@ func (b *capBuffer) Write(p []byte) (int, error) {
 }
 
 func pdfTextSafe(data []byte) (string, int, error) {
+	if len(data) > pdfMaxBytes {
+		return "", 0, fmt.Errorf("the PDF is larger than %d MB", pdfMaxBytes>>20)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return pdfText(data) // cannot re-run ourselves: read in this process, as before

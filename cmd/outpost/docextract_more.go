@@ -217,6 +217,8 @@ func odpText(data []byte) (string, int, error) {
 				b.WriteByte('\t')
 			case "line-break":
 				b.WriteByte('\n')
+			case "annotation": // a comment
+				_ = dec.Skip() // an error comes back from the next Token
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
@@ -350,7 +352,7 @@ func init() {
 		header headerl headerr headerf footer footerl footerr footerf bkmkstart bkmkend mmathPr docvar pnseclvl
 		pntext pntxta pntxtb listpicture shppict nonshppict blipuid wgrffmtfilter fchars lchars author operator
 		title subject keywords comment doccomm creatim revtim printim buptim company hlinkbase passwordhash
-		protusertbl userprops atnid atnauthor annotation atrfstart atrfend`) {
+		protusertbl userprops atnid atnauthor annotation atrfstart atrfend nonesttables`) {
 		rtfSkip[w] = true
 	}
 }
@@ -483,9 +485,13 @@ func rtfText(data []byte) (string, error) {
 				switch {
 				case rtfSkip[word]:
 					st.skip = true
+				case word == "nesttableprops": // {\*\nesttableprops ...\nestrow} ends a row of a table in a table
+					if n := len(stack); n > 0 && overflow == 0 && !stack[n-1].skip {
+						b.WriteByte('\n')
+					}
 				case word == "par" || word == "line" || word == "sect" || word == "page" || word == "row":
 					putText("\n")
-				case word == "tab" || word == "cell":
+				case word == "tab" || word == "cell" || word == "nestcell":
 					putText("\t")
 				case word == "emdash":
 					putText("—")
@@ -571,6 +577,9 @@ func rtfText(data []byte) (string, error) {
 		}
 	}
 	endOld()
+	if i < len(data) && len(bytes.Trim(data[i:], "} \r\n\x00")) > 0 {
+		b.WriteString(docStopped)
+	}
 	return b.String(), nil
 }
 
@@ -585,8 +594,11 @@ func utf16Pair(hi, lo rune) rune {
 // ---- zip archives ----
 
 // zipSkippedDir reports whether a zip entry lies under a folder that is never read (git data,
-// dependencies, macOS resource forks); such entries still appear in the listing.
+// dependencies, macOS resource forks: also the "._name" file that a tar made on a Mac has before each file); such entries still appear in the listing.
 func zipSkippedDir(name string) bool {
+	if strings.HasPrefix(path.Base(name), "._") {
+		return true
+	}
 	for _, part := range strings.Split(name, "/") {
 		for _, d := range strings.Fields(zipSkippedDirNames) {
 			if part == d {
@@ -643,6 +655,7 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 	textBudget := maxDocText - 8192 // room left for the "Not read" line, so the final cut does not take it
 	var skipped []string
 	moreDocs := 0 // documents past the limit after the first: counted, or their names would push out the text
+	moreTexts := 0
 	full := false
 	walk(func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool {
 		n++
@@ -659,7 +672,11 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 		}
 		switch kind := docKind(name); {
 		case archiveKinds[kind] || kind == "":
-			if !isTextFile(name) || textFiles >= maxZipTextFiles {
+			if !isTextFile(name) {
+				return true
+			}
+			if textFiles >= maxZipTextFiles {
+				moreTexts++
 				return true
 			}
 			textFiles++
@@ -713,6 +730,9 @@ func archiveText(what string, walk func(each func(name string, size int64, read 
 	out := "[contents]\n" + list.String() + b.String()
 	if moreDocs > 0 {
 		skipped = append(skipped, fmt.Sprintf("and %d more documents", moreDocs))
+	}
+	if moreTexts > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d more text files (only %d are read from one %s)", moreTexts, maxZipTextFiles, what))
 	}
 	if len(skipped) > 0 {
 		out += "\nNot read: " + strings.Join(skipped, "; ") + "\n"
@@ -783,7 +803,9 @@ func odsText(data []byte) (string, int, error) {
 					cell.WriteByte(' ')
 				}
 				paras++
-			case "s":
+			case "annotation": // a comment, which comes before the value
+				_ = dec.Skip() // an error comes back from the next Token
+			case "s", "tab", "line-break":
 				if inCell {
 					cell.WriteByte(' ')
 				}

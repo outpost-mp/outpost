@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,12 +89,19 @@ func TestOffice97Damaged(t *testing.T) {
 }
 
 func FuzzOffice97(f *testing.F) {
-	for _, n := range []string{"memo.doc", "stock.xls", "calc.xls", "deck.ppt", "table.doc"} {
+	for _, n := range []string{"memo.doc", "stock.xls", "calc.xls", "deck.ppt", "table.doc", "cells.doc"} {
 		gz, _ := os.ReadFile("testdata/office97-" + n + ".gz")
 		z, _ := gzip.NewReader(bytes.NewReader(gz))
 		b, _ := io.ReadAll(z)
 		f.Add(n[strings.LastIndex(n, "."):], b)
 	}
+	list := pptRec(0x0F, 0x03E8, pptRec(0x0F, 0x0FF0, pptEntry(1, "Title")))
+	drawn := pptDrawn(pptSlide, "Text box")
+	at := uint32(len(list))
+	dir := pptRec(0, 0x1772, le32(1|1<<20, at))
+	edit := pptRec(0, 0x0FF5, le32(0, 0, 0, at+uint32(len(drawn)), 1, 5, 0))
+	f.Add(".ppt", pptFile(slices.Concat(list, drawn, dir, edit), pptRec(0, 0x0FF6, le32(20, 0xE391C05F, at+uint32(len(drawn)+len(dir))))))
+	f.Add(".ppt", pptFile(slices.Concat(list, drawn), nil))
 	f.Fuzz(func(t *testing.T, ext string, data []byte) {
 		if ext != ".doc" && ext != ".xls" && ext != ".ppt" {
 			ext = ".doc"

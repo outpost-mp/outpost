@@ -303,6 +303,7 @@ func docText(data []byte) (string, error) {
 		return "", errors.New("the Word document is damaged: open it, save it as .docx and attach that")
 	}
 	clx := table[fcClx : fcClx+lcbClx]
+	rowEnds := wordRowEnds(f, wd, table, wd[p-20*8:]) // pair 13 of the same list
 	// Clx: any number of Prc (0x01, int16 size, data), then one Pcdt (0x02, uint32 size, PlcPcd).
 	i := 0
 	for i < len(clx) && clx[i] == 0x01 {
@@ -340,21 +341,165 @@ func docText(data []byte) (string, error) {
 			if off+chars > int64(len(wd)) {
 				continue
 			}
-			raw.WriteString(decode1252(wd[off : off+chars]))
+			raw.WriteString(decode1252(markRowEnds(wd[off:off+chars], off, 1, rowEnds)))
 		} else {
 			off := int64(fc)
 			if off+2*chars > int64(len(wd)) {
 				continue
 			}
-			raw.WriteString(decodeUTF16LE(wd[off : off+2*chars]))
+			raw.WriteString(decodeUTF16LE(markRowEnds(wd[off:off+2*chars], off, 2, rowEnds)))
 		}
 	}
-	return cleanWordText(raw.String()), nil
+	text := cleanWordText(raw.String(), len(rowEnds) > 0)
+	if raw.Len() >= maxDocText*2 || len(text) > maxDocText {
+		text += docStopped
+	}
+	return text, nil
+}
+
+// wordRowEnd stands for the mark that ends a table row, once markRowEnds has told it from the one that ends a cell.
+const wordRowEnd = 0x1D
+
+// markRowEnds returns b, characters of width bytes at offset off of the WordDocument stream, with each mark at the end of
+// a table row replaced by wordRowEnd. ends is from wordRowEnds.
+func markRowEnds(b []byte, off int64, width int, ends map[uint32]bool) []byte {
+	if len(ends) == 0 || bytes.IndexByte(b, 0x07) < 0 {
+		return b
+	}
+	b = bytes.Clone(b)
+	for i := 0; i+width <= len(b); i += width {
+		if b[i] == 0x07 && (width == 1 || b[i+1] == 0) && ends[uint32(off)+uint32(i+width)] {
+			b[i] = wordRowEnd
+		}
+	}
+	return b
+}
+
+const wordPage = 512 // a page of paragraph properties in the WordDocument stream
+
+// wordRowEnds finds the paragraph marks that end a table row, by the offset just after them in the WordDocument stream. In
+// the text such a mark is the same character as the one that ends a cell, so an empty cell cannot be told from the end of
+// its row; only the paragraph's properties say it (sprmPFTtp). pair is where the file header names the list of the
+// properties' pages (fcPlcfBtePapx, lcbPlcfBtePapx). Each page is read once and the properties walked are counted, so a
+// damaged file costs no more than its size. None found gives nil.
+func wordRowEnds(f *oleFile, wd, table, pair []byte) map[uint32]bool {
+	le := binary.LittleEndian
+	fc, lcb := int64(le.Uint32(pair)), int64(le.Uint32(pair[4:]))
+	if lcb < 12 || fc+lcb > int64(len(table)) {
+		return nil
+	}
+	plc := table[fc : fc+lcb]
+	n := (len(plc) - 4) / 8
+	var ends map[uint32]bool
+	var data []byte // the Data stream, read when first needed: long properties are kept there
+	dataRead := false
+	seen := map[uint32]bool{}
+	budget := maxOLEStream // bytes of properties walked
+	for k := 0; k < n && budget > 0; k++ {
+		pn := le.Uint32(plc[4*(n+1)+4*k:]) & 0x3FFFFF
+		at := int64(pn) * wordPage
+		if seen[pn] || at+wordPage > int64(len(wd)) {
+			continue
+		}
+		seen[pn] = true
+		page := wd[at : at+wordPage]
+		paras := int(page[wordPage-1])
+		if 4*(paras+1)+13*paras > wordPage-1 {
+			continue
+		}
+		for i := 0; i < paras; i++ {
+			// The paragraph's properties: a count of 2-byte words less a half, or 0 and then the count; the style; the list.
+			o := 2 * int(page[4*(paras+1)+13*i])
+			if o == 0 || o+2 > wordPage-1 {
+				continue
+			}
+			size := 2*int(page[o]) - 1
+			o++
+			if size < 0 {
+				size = 2 * int(page[o])
+				o++
+			}
+			if size < 2 || o+size > wordPage-1 {
+				continue
+			}
+			props := page[o+2 : o+size]
+			budget -= len(props) + 1
+			end, long := wordEndsRow(props)
+			if !end && long >= 0 {
+				if !dataRead {
+					data, dataRead = f.stream("Data"), true
+				}
+				if long+2 <= int64(len(data)) {
+					more := data[long+2:]
+					more = more[:min(len(more), int(le.Uint16(data[long:])))]
+					budget -= len(more)
+					end, _ = wordEndsRow(more)
+				}
+			}
+			if end && len(ends) < 2*maxDocText {
+				if ends == nil {
+					ends = map[uint32]bool{}
+				}
+				ends[le.Uint32(page[4*(i+1):])] = true
+			}
+		}
+	}
+	return ends
+}
+
+// wordEndsRow says whether a list of paragraph properties (sprms: a number whose top three bits give the length of its
+// value, then the value) marks the end of a table row, and where in the Data stream the list goes on, or -1.
+func wordEndsRow(props []byte) (end bool, long int64) {
+	le := binary.LittleEndian
+	long = -1
+	for i := 0; i+2 < len(props); {
+		op := le.Uint16(props[i:])
+		i += 2
+		size := 0
+		switch op >> 13 {
+		case 0, 1:
+			size = 1
+		case 2, 4, 5:
+			size = 2
+		case 3:
+			size = 4
+		case 7:
+			size = 3
+		case 6:
+			switch {
+			case op == 0xD608 && i+2 <= len(props): // a table's cells: a length of two bytes that counts one too many
+				size = 1 + int(le.Uint16(props[i:]))
+			case op == 0xC615 && props[i] == 255: // tab stops too many for a length of one byte: 4 bytes for each removed, 3 for each added
+				if i+2 > len(props) {
+					return end, long
+				}
+				size = 2 + 4*int(props[i+1])
+				if i+size >= len(props) {
+					return end, long
+				}
+				size += 1 + 3*int(props[i+size])
+			default:
+				size = 1 + int(props[i])
+			}
+		}
+		if i+size > len(props) {
+			break
+		}
+		switch op {
+		case 0x2417: // sprmPFTtp
+			end = props[i] != 0
+		case 0x6646, 0x646B: // sprmPHugePapx, sprmPTableProps
+			long = int64(le.Uint32(props[i:]))
+		}
+		i += size
+	}
+	return end, long
 }
 
 // cleanWordText turns Word's special characters into plain text: paragraph and cell marks into line ends and
-// tabs, and fields into their shown result (the code between 0x13 and 0x14 is dropped).
-func cleanWordText(s string) string {
+// tabs, and fields into their shown result (the code between 0x13 and 0x14 is dropped). marked says that the ends of table
+// rows are wordRowEnd; otherwise a second cell mark in a row is taken for one.
+func cleanWordText(s string, marked bool) string {
 	var b strings.Builder
 	depth, inCode, prevCell := 0, []bool{}, false
 	codes := 0 // open fields that are still in their code
@@ -385,8 +530,10 @@ func cleanWordText(s string) string {
 			continue
 		}
 		wasCell := prevCell
-		prevCell = r == 0x07 && !wasCell
+		prevCell = r == 0x07 && !wasCell && !marked
 		switch {
+		case r == wordRowEnd && marked:
+			b.WriteByte('\n')
 		case r == 0x07 && wasCell:
 			b.WriteByte('\n')
 			continue
@@ -396,6 +543,8 @@ func cleanWordText(s string) string {
 			b.WriteByte('\t')
 		case r == '\t' || r == '\n':
 			b.WriteRune(r)
+		case r == 0x1E: // Ctrl+Shift+hyphen, as in phone numbers and ranges
+			b.WriteByte('-')
 		case r < 0x20 || r == 0xFFFC: // pictures, footnote marks and other anchors
 		default:
 			b.WriteRune(r)
@@ -741,6 +890,174 @@ func xlsText(data []byte) (string, int, error) {
 
 // ---- PowerPoint 97-2003 ----
 
+const (
+	pptSlide = 0x03EE // the container of a slide, with its drawing
+	pptNotes = 0x03F0 // and of a notes page
+)
+
+// pptAtomText is the text of a TextCharsAtom (0x0FA0, UTF-16) or TextBytesAtom (8-bit), "" for the "*" that stands for
+// the slide's number.
+func pptAtomText(typ uint16, b []byte) string {
+	t := ""
+	if typ == 0x0FA0 {
+		t = decodeUTF16LE(b)
+	} else {
+		t = decode1252(b)
+	}
+	t = strings.TrimSpace(strings.NewReplacer("\r", "\n", "\v", "\n").Replace(t))
+	if t == "*" {
+		return ""
+	}
+	return t
+}
+
+// pptDrawings finds the containers of slides and notes pages. The slide list names each by a number, which the persist
+// directory turns into a place in the stream; without a directory they are taken in the order they are stored.
+type pptDrawings struct {
+	s        []byte
+	at       map[uint32]uint32 // the persist directory, nil without one
+	unlisted []int             // without one: the slides the list has not named yet
+	notes    []int             // and the notes pages
+	budget   int               // bytes of containers still to be walked: the list can name one many times
+}
+
+func newPPTDrawings(f *oleFile, s []byte) *pptDrawings {
+	d := &pptDrawings{s: s, at: pptPersist(f, s), budget: 4 * len(s)}
+	if d.at != nil {
+		return d
+	}
+	for p := 0; p+8 <= len(s); {
+		if n := d.size(p, pptSlide); n >= 0 {
+			d.unlisted = append(d.unlisted, p)
+		} else if n := d.size(p, pptNotes); n >= 0 {
+			d.notes = append(d.notes, p)
+		}
+		n := int(binary.LittleEndian.Uint32(s[p+4:]))
+		if n < 0 || n > len(s)-p-8 {
+			break
+		}
+		p += 8 + n
+	}
+	return d
+}
+
+// size is the length of the container of type typ at off, or -1 when there is none.
+func (d *pptDrawings) size(off int, typ uint16) int {
+	if off < 0 || off > len(d.s)-8 {
+		return -1
+	}
+	le := binary.LittleEndian
+	n := int(le.Uint32(d.s[off+4:]))
+	if le.Uint16(d.s[off:])&0x0F != 0x0F || le.Uint16(d.s[off+2:]) != typ || n < 0 || n > len(d.s)-off-8 {
+		return -1
+	}
+	return n
+}
+
+// of returns where the container of type typ is that a SlidePersistAtom of the slide list names, or -1.
+func (d *pptDrawings) of(atom []byte, typ uint16) int {
+	if d.at != nil {
+		if len(atom) >= 4 {
+			if off, ok := d.at[binary.LittleEndian.Uint32(atom)]; ok && d.size(int(off), typ) >= 0 {
+				return int(off)
+			}
+		}
+		return -1
+	}
+	list := &d.unlisted
+	if typ == pptNotes {
+		list = &d.notes
+	}
+	if len(*list) == 0 {
+		return -1
+	}
+	off := (*list)[0]
+	*list = (*list)[1:]
+	return off
+}
+
+// texts calls each for the texts inside the container at off, until it returns false.
+func (d *pptDrawings) texts(off int, each func(t string) bool) {
+	if off < 0 {
+		return
+	}
+	le := binary.LittleEndian
+	end := off + 8 + int(le.Uint32(d.s[off+4:])) // checked by size
+	if d.budget -= end - off; d.budget < 0 {
+		return
+	}
+	var walk func(p, end, depth int) bool
+	walk = func(p, end, depth int) bool {
+		for p+8 <= end {
+			typ, n := le.Uint16(d.s[p+2:]), int(le.Uint32(d.s[p+4:]))
+			body := p + 8
+			if n < 0 || n > end-body {
+				return true
+			}
+			switch {
+			case le.Uint16(d.s[p:])&0x0F == 0x0F:
+				if depth <= 16 && !walk(body, body+n, depth+1) {
+					return false
+				}
+			case typ == 0x0FA0 || typ == 0x0FA8:
+				if t := pptAtomText(typ, d.s[body:body+n]); t != "" && !each(t) {
+					return false
+				}
+			}
+			p = body + n
+		}
+		return true
+	}
+	walk(off+8, end, 0)
+}
+
+// pptPersist reads the persist directory: where the newest version of each part is. A presentation that was saved many
+// times still holds the old versions, which nothing in the parts themselves tells apart. It is nil when the file has no
+// directory that leads to a slide.
+func pptPersist(f *oleFile, s []byte) map[uint32]uint32 {
+	le := binary.LittleEndian
+	cu := f.stream("Current User")
+	if len(cu) < 20 {
+		return nil
+	}
+	at := map[uint32]uint32{}
+	slide, entries := false, 0
+	// One UserEditAtom (0x0FF5) for each save, the newest first; each names the one before it, which is stored before it.
+	for off, last := int64(le.Uint32(cu[16:])), int64(len(s)); off < last && off+32 <= int64(len(s)); {
+		if le.Uint16(s[off+2:]) != 0x0FF5 {
+			break
+		}
+		last = off
+		dir := int64(le.Uint32(s[off+20:]))
+		off = int64(le.Uint32(s[off+16:]))
+		if dir+8 > int64(len(s)) || le.Uint16(s[dir+2:]) != 0x1772 {
+			continue
+		}
+		list := s[dir+8:]
+		list = list[:min(int64(len(list)), int64(le.Uint32(s[dir+4:])))]
+		for len(list) >= 4 { // a first number and a count, then that many places
+			head := le.Uint32(list)
+			list = list[4:]
+			for id, n := head&0xFFFFF, head>>20; n > 0 && len(list) >= 4; id, n = id+1, n-1 {
+				if entries++; entries > 1<<20 {
+					return nil
+				}
+				place := le.Uint32(list)
+				list = list[4:]
+				if _, newer := at[id]; newer {
+					continue
+				}
+				at[id] = place
+				slide = slide || int64(place)+8 <= int64(len(s)) && le.Uint16(s[place+2:]) == pptSlide
+			}
+		}
+	}
+	if !slide {
+		return nil
+	}
+	return at
+}
+
 func pptText(data []byte) (string, int, error) {
 	f, err := openOLE(data)
 	if err != nil {
@@ -757,6 +1074,24 @@ func pptText(data []byte) (string, int, error) {
 	var b strings.Builder
 	slides := 0
 	last := ""
+	listed := false // the slide list holds text
+	drawings := newPPTDrawings(f, s)
+	drawing, inDrawing := -1, map[string]int{} // of the slide or notes page being read: its container, and the texts the list has for it
+	begin := func(atom []byte, typ uint16) {
+		drawing, inDrawing, last = drawings.of(atom, typ), map[string]int{}, ""
+	}
+	// rest writes what the list lacks of a slide: the text of its text boxes, shapes and tables.
+	rest := func() {
+		drawings.texts(drawing, func(t string) bool {
+			if inDrawing[t] > 0 { // placeholders have theirs in the list only; were it in both, it is written once
+				inDrawing[t]--
+			} else {
+				b.WriteString(t + "\n")
+			}
+			return b.Len() < maxDocText
+		})
+		drawing = -1
+	}
 	// Text atoms in the order they are stored. Master slides (0x03F8) hold the template's placeholder text, and
 	// are skipped; a slide's text in the slide list follows its SlidePersistAtom (0x03F3); notes lists use
 	// the same atoms under instance 2.
@@ -778,32 +1113,45 @@ func pptText(data []byte) (string, int, error) {
 					list = 1 + int(verInst>>4)
 				}
 				walk(body, body+n, depth+1, list)
+				if typ == 0x0FF0 {
+					rest()
+				}
 			case typ == 0x03F3 && inList == 1: // SlidePersistAtom: a new slide's text follows
+				rest()
 				slides++
 				fmt.Fprintf(&b, "\n[slide %d]\n", slides)
-				last = ""
+				begin(s[body:body+n], pptSlide)
 			case typ == 0x03F3 && inList == 3:
+				rest()
 				b.WriteString("\n[notes]\n")
-				last = ""
+				begin(s[body:body+n], pptNotes)
 			case (typ == 0x0FA0 || typ == 0x0FA8) && (inList == 1 || inList == 3): // TextCharsAtom (UTF-16), TextBytesAtom (8-bit)
-				t := ""
-				if typ == 0x0FA0 {
-					t = decodeUTF16LE(s[body : body+n])
-				} else {
-					t = decode1252(s[body : body+n])
-				}
-				t = strings.TrimSpace(strings.NewReplacer("\r", "\n", "\v", "\n").Replace(t))
-				if t != "" && t != last && !strings.HasPrefix(t, "*") { // "*" is a placeholder for the slide number
-					b.WriteString(t + "\n")
-					last = t
+				if t := pptAtomText(typ, s[body:body+n]); t != "" {
+					listed = true
+					inDrawing[t]++
+					if t != last {
+						b.WriteString(t + "\n")
+						last = t
+					}
 				}
 			}
 			p = body + n
 		}
 	}
 	walk(0, len(s), 0, 0)
+	for _, off := range drawings.unlisted { // only when the file does not say which slide is which
+		mark := fmt.Sprintf("\n[slide %d]\n", slides+1)
+		drawings.texts(off, func(t string) bool {
+			if mark != "" {
+				slides++
+			}
+			b.WriteString(mark + t + "\n")
+			mark = ""
+			return b.Len() < maxDocText
+		})
+	}
 	text := b.String()
-	if strings.TrimSpace(docMarks.ReplaceAllString(text, "")) == "" {
+	if !listed {
 		// The slide list holds no text (LibreOffice and others keep it in each slide's drawing): one "[slide N]"
 		// per Slide container (0x03EE) and "[notes]" per Notes container (0x03F0), with the text atoms inside.
 		b.Reset()
@@ -832,12 +1180,7 @@ func pptText(data []byte) (string, int, error) {
 					}
 					all(body, body+n, depth+1, in)
 				case on && (typ == 0x0FA0 || typ == 0x0FA8):
-					t := decode1252(s[body : body+n])
-					if typ == 0x0FA0 {
-						t = decodeUTF16LE(s[body : body+n])
-					}
-					t = strings.TrimSpace(strings.NewReplacer("\r", "\n", "\v", "\n").Replace(t))
-					if t != "" && !strings.HasPrefix(t, "*") {
+					if t := pptAtomText(typ, s[body:body+n]); t != "" {
 						b.WriteString(t + "\n")
 					}
 				}

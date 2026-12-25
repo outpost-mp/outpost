@@ -320,7 +320,7 @@ func (w *pdfWalk) stream(strm, res pdf.Value, depth int) {
 	fonts := map[string]*pdfFont{} // read when first used
 	var saved []pdfState
 	w.tm, w.line = pdfIdentity, pdfIdentity
-	pdf.Interpret(strm, func(stk *pdf.Stack, op string) {
+	pdf.Interpret(pdfWithoutImages(strm), func(stk *pdf.Stack, op string) {
 		args := make([]pdf.Value, stk.Len())
 		for i := len(args) - 1; i >= 0; i-- {
 			args[i] = stk.Pop()
