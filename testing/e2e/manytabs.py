@@ -219,7 +219,10 @@ async def each_chat_has_its_own_draft(a, b, ph):
     await shows(b, "the first answer", "() => chatCur.messages.length === 4 && !chatCur.busy")
     await b.click("#chat-send"); await open_chat(b, one); await asyncio.sleep(2)
     need(await b.input_value("#chat-text") == "for chat one", "sending in one chat emptied the box of the next")
-    await b.fill("#chat-text", ""); await b.unroute_all(behavior="ignoreErrors")
+    await b.fill("#chat-text", "")
+    async def arrived(): return len(users(await call(b, "GET", f"/api/chats/{two}"))) >= 3
+    await until("the second message to arrive", arrived)  # before the route goes: a request it still holds would be lost with it
+    await b.unroute_all(behavior="ignoreErrors")
     c = await idle(b, two); need(users(c)[1:] == ["for chat two", "and more"], f"{users(c)}")
     await open_chat(b, two); need(await b.input_value("#chat-text") == "", "a sent text came back")
 
