@@ -780,7 +780,7 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	// A version that never served a model here and does not start: try the one before it once. When
 	// that starts, the new version was the cause and goes. When it fails too, the model or the
 	// machine is the likelier cause, so the new version stays and the first error stands.
-	if prev := v.previous(rec.Version); prev != nil && !rec.Proven && (errors.Is(err, errVLLMExited) || errors.Is(err, context.DeadlineExceeded)) && v.newest(ticket) {
+	if prev := v.previous(rec.Version); prev != nil && !rec.Proven && !errors.Is(err, errPortTaken) && (errors.Is(err, errVLLMExited) || errors.Is(err, context.DeadlineExceeded)) && v.newest(ticket) {
 		first := v.lastError()
 		log.Printf("vLLM %s did not start (%s); trying %s, the version before it", rec.Version, first, prev.Version)
 		if v.run(ml, ticket, *prev, filepath.Join(v.root(), prev.Version), frac, cards) == nil {
@@ -827,6 +827,17 @@ func (v *vllmMgr) lastError() string {
 // run starts vllm serve from one installed version and waits until it answers. It needs opMu. On
 // failure nothing is left running and lastErr says why (except when a newer request replaced it).
 func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir string, frac float64, cards int) error {
+	for try := 1; ; try++ {
+		err := v.runOnce(ml, ticket, rec, engineDir, frac, cards)
+		if !errors.Is(err, errPortTaken) || try == maxPorts {
+			return err
+		}
+		log.Printf("%s: another program took the port chosen for vLLM; trying another one", ml.Name)
+	}
+}
+
+// runOnce is one try of run; the error is errPortTaken too when vLLM ended because another program has its port.
+func (v *vllmMgr) runOnce(ml ModelLoad, ticket int, rec vllmInstalled, engineDir string, frac float64, cards int) error {
 	n := v.n
 	setErr := func(format string, a ...any) error {
 		msg := advised(fmt.Sprintf(format, a...))
@@ -839,7 +850,7 @@ func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir str
 	v.mu.Lock()
 	v.runVer = rec.Version
 	v.mu.Unlock()
-	port, err := freePort()
+	port, err := n.newPort()
 	if err != nil {
 		return setErr("%v", err)
 	}
@@ -902,6 +913,9 @@ func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir str
 			v.lastErr = "vLLM exited while loading"
 		}
 		v.mu.Unlock()
+		if vllmPortTaken(tail.String()) {
+			return fmt.Errorf("%w: %w", err, errPortTaken)
+		}
 		return err
 	case errors.Is(err, context.Canceled):
 		v.stopLocked(true)
@@ -1045,15 +1059,15 @@ var errVLLMExited = errors.New("vllm exited")
 // waitReady polls /health until vLLM answers, the process exits or ctx ends.
 func (v *vllmMgr) waitReady(ctx context.Context, exited chan struct{}, port int, key string) error {
 	client := engineHTTP(3 * time.Second)
-	url := fmt.Sprintf("http://127.0.0.1:%d/health", port)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	t := time.NewTicker(vllmPollEvery)
 	defer t.Stop()
 	for {
-		req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+		req, _ := http.NewRequestWithContext(ctx, "GET", base+"/health", nil)
 		req.Header.Set("Authorization", "Bearer "+key)
 		if resp, err := client.Do(req); err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == 200 {
+			if resp.StatusCode == 200 && !answersAnyone(client, base+"/v1/models") {
 				return nil
 			}
 		}
@@ -1074,9 +1088,10 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 	err := cmd.Wait()
 	v.mu.Lock()
 	mine := v.gen == gen
-	crash := ""
+	crash, again := "", false
 	if mine { // not stopped on purpose
 		wasUp := v.ready
+		again = !wasUp && vllmPortTaken(v.tail.String()) // run tries another port, or load reports the end of it
 		v.cmd, v.exited, v.ready = nil, nil, false
 		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
 		log.Printf("%s: %s", v.model, v.lastErr)
@@ -1093,7 +1108,9 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 		if crash != "" {
 			v.n.noteCrash(crash)
 		}
-		v.n.pushHeartbeat()
+		if !again {
+			v.n.pushHeartbeat()
+		}
 	}
 }
 

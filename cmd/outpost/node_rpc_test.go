@@ -29,7 +29,8 @@ func runFakeRPCServer(args []string) {
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
-		os.Exit(1)
+		fmt.Fprintln(os.Stderr, "Failed to create server socket") // ggml-rpc-server's words, and its exit code
+		os.Exit(0)
 	}
 	for {
 		c, err := ln.Accept()

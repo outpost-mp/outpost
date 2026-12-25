@@ -82,10 +82,10 @@ func calleeName(call *ast.CallExpr) string {
 var programStartsDecided = map[string]string{
 	// Servers and helpers that Outpost supervises: started, watched, and stopped by the code that owns them.
 	"node_llama.go:start":                          "llama-server: supervised by llamaMgr (watch, stop)",
-	"node_embed.go:ensure":                         "the embedding server: supervised by embedMgr, stopped when idle",
-	"node_rpc.go:launch":                           "rpc-server: supervised by rpcMgr",
+	"node_embed.go:ensureOnce":                     "the embedding server: supervised by embedMgr, stopped when idle",
+	"node_rpc.go:launchOnce":                       "rpc-server: supervised by rpcMgr",
 	"node_sd.go:newSDCmd":                          "the picture server: supervised by sdMgr",
-	"node_vllm.go:run":                             "vLLM: supervised by vllmMgr",
+	"node_vllm.go:runOnce":                         "vLLM: supervised by vllmMgr",
 	"node_mcp.go:mcpRuntime":                       "a connector program: supervised by internal/mcprun, stopped when idle",
 	"node_awake_darwin.go:keepAwake":               "caffeinate runs for as long as the node does; ps answers at once",
 	"controller_localnode.go:runLocalNodeOnce":     "the built-in node: runs for as long as the controller does",
