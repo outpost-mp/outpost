@@ -1134,12 +1134,23 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	l.n.kvAfterStop(kv)
 	if again {
 		log.Printf("%s: another program took the port chosen for llama-server; trying another one", ml.Name)
-		if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
+		// One that counted as ready has no load waiting for it any more: this watch looks after the new one itself, or it
+		// would stay "loading" for good.
+		start := l.start
+		if wasUp {
+			start = l.startAlone
+		}
+		if err := start(rt, ml, modelPath, restarts, epoch); err != nil {
 			l.mu.Lock()
-			if l.gen == gen {
+			mine := l.gen == gen
+			if mine {
 				l.again, l.againErr, l.lastErr = false, err, err.Error()
 			}
 			l.mu.Unlock()
+			if mine && wasUp && !errors.Is(err, errSuperseded) {
+				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, err.Error())
+				l.n.pushHeartbeat()
+			}
 		}
 		return
 	}
@@ -1184,31 +1195,39 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if replaced {
 		return
 	}
-	if err := l.start(rt, ml, modelPath, restarts+1, epoch); err == nil {
-		// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
-		// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
-		if err := l.waitReady(epoch, readyLimit); errors.Is(err, errReadyTimeout) {
+	_ = l.startAlone(rt, ml, modelPath, restarts+1, epoch)
+}
+
+// startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
+// as ready), and stays with it until it answers. The error is that of the start.
+func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
+	if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {
+		return err
+	}
+	// A server that runs but never answers would stay "loading" for good: nothing else looks at it again, and
+	// Unload in the tray refuses a model that is loading. One that ends by itself has its own watch.
+	if err := l.waitReady(epoch, readyLimit); errors.Is(err, errReadyTimeout) {
+		l.mu.Lock()
+		seq := l.seq
+		l.mu.Unlock()
+		if stopped, ok := l.stopOwn(epoch); ok {
+			msg := ml.Name + " was started again after it stopped, and did not answer: " + err.Error()
+			log.Printf("%s", msg)
+			// The stop can take ten seconds. A request that came meanwhile (a load of this same model, say) has
+			// the node now: this failure is not its result, and must not be reported under its name.
 			l.mu.Lock()
-			seq := l.seq
+			mine := l.epoch == stopped && l.seq == seq
+			if mine {
+				l.lastErr = msg
+			}
 			l.mu.Unlock()
-			if stopped, ok := l.stopOwn(epoch); ok {
-				msg := ml.Name + " was started again after it stopped, and did not answer: " + err.Error()
-				log.Printf("%s", msg)
-				// The stop can take ten seconds. A request that came meanwhile (a load of this same model, say) has
-				// the node now: this failure is not its result, and must not be reported under its name.
-				l.mu.Lock()
-				mine := l.epoch == stopped && l.seq == seq
-				if mine {
-					l.lastErr = msg
-				}
-				l.mu.Unlock()
-				if mine {
-					l.n.opStatus("model.load", ml.Name, "failed", 0, 0, msg)
-					l.n.pushHeartbeat()
-				}
+			if mine {
+				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, msg)
+				l.n.pushHeartbeat()
 			}
 		}
 	}
+	return nil
 }
 
 // errLeavingLoad is what start answers on a node that is leaving. It counts as replaced (errSuperseded) for a load
@@ -1285,7 +1304,9 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			if ok {
+			// Ours refuses a request without its key. A program that answers one has the port that ours was to have:
+			// its "ready" is not the model's, and ours is about to end and be started with another port (watch).
+			if ok && !answersAnyone(client, fmt.Sprintf("http://127.0.0.1:%d/props", port)) {
 				l.at("ready:answered")
 				l.mu.Lock()
 				if l.epoch != epoch {
