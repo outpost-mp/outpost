@@ -132,6 +132,7 @@ type genStore struct {
 	turns    map[string]int64 // person -> when they last had a turn (dispatchGens)
 	busy     map[string]bool  // nodes running a picture now
 	prep     map[string]*sync.Mutex
+	noRun    map[string]sdNoRun // node|variant -> stable-diffusion.cpp does not start there (gen_norun.go)
 	kick     chan struct{}
 	saveMu   sync.Mutex     // one meta.json write at a time, so the newest state is always the one left on disk
 	making   sync.WaitGroup // pictures being made; one still writes its record after its status says done
@@ -418,8 +419,14 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 				return err
 			}
 			if err := c.waitNodeOp(ctx, id, "runtime.sd", variant, 30*time.Minute); err != nil {
-				return fmt.Errorf("installing stable-diffusion.cpp on %s: %w", c.nodeLabel(id), err)
+				failed := fmt.Errorf("installing stable-diffusion.cpp on %s: %w", c.nodeLabel(id), err)
+				if saysNotHere(err) {
+					c.noteSDRuns(id, variant, rt.Build, &hello, err)
+					return sdNotHere{failed}
+				}
+				return failed
 			}
+			c.noteSDRuns(id, variant, rt.Build, &hello, nil)
 		}
 	}
 	if !c.nodeHasModel(id, d.Dir()) {
@@ -489,6 +496,7 @@ type GenNode struct {
 	CanRun   bool   `json:"can_run"`
 	Why      string `json:"why,omitempty"` // when it cannot run now
 	VRAM     int64  `json:"vram"`
+	noRun    bool   // stable-diffusion.cpp is known not to start there (gen_norun.go)
 }
 
 // genNodesFramesLocked evaluates every node for a model at a size, for a clip of
@@ -529,6 +537,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 		}
 		gn.Ready = hello.SDRuntime != nil && hello.SDRuntime.Variant == variant && gn.HasModel
 		hb := c.peekLiveLocked(id).hb
+		gn.noRun = c.sdNoRunLocked(id, variant, hello)
 		gn.Paused = hb != nil && hb.Paused
 		gn.Busy = c.gens.busy[id] || (hb != nil && (hb.InferenceBusy != 0 || hb.GPUGame)) || c.pipelines[id] != nil || lenders[id] != ""
 		switch {
@@ -536,12 +545,14 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.Why = "offline"
 		case gn.Fit == fitNo:
 			gn.Why = "the model does not fit in this node's memory at this size"
-		case gn.Paused:
-			gn.Why = "paused"
+		case gn.noRun:
+			gn.Why = "stable-diffusion.cpp does not run on this machine"
 		case !hasFeature(hello.Features, "node.gen"):
 			gn.Why = "update this node's Outpost to make images"
 		case frames > 0 && !hasFeature(hello.Features, "node.video"):
 			gn.Why = "update this node's Outpost to make video"
+		case gn.Paused:
+			gn.Why = "paused"
 		default:
 			gn.CanRun = true
 			if gn.Busy {
@@ -682,11 +693,15 @@ func (c *Controller) dispatchGens() (waiting bool) {
 		it.active, it.again, it.jobID = true, false, ""
 		start = append(start, *next)
 	}
+	hopeless := c.failHopelessLocked()
 	for _, rec := range c.gens.recs {
 		waiting = waiting || slices.ContainsFunc(rec.Items, func(it *GenItem) bool { return it.Status == "queued" })
 	}
 	c.gens.mu.Unlock()
 	c.mu.Unlock()
+	for _, rec := range hopeless {
+		c.saveGen(rec)
+	}
 	for _, t := range start {
 		c.gens.making.Go(func() { c.runGenItem(t.rec, t.it, t.node, t.def) })
 	}
@@ -695,7 +710,8 @@ func (c *Controller) dispatchGens() (waiting bool) {
 
 var errGenCancelled = errors.New("cancelled")
 
-// failGenItem ends a picture. A retryable failure goes back in the queue once.
+// failGenItem ends a picture. A retryable failure goes back in the queue once; one that only says that the program does
+// not run on that node does not count as a try.
 func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err error, retry bool) {
 	c.gens.mu.Lock()
 	delete(c.gens.busy, node)
@@ -709,7 +725,9 @@ func (c *Controller) failGenItem(rec *GenRec, it *GenItem, node string, err erro
 		c.genKick()
 		return
 	}
-	it.Attempts++
+	if !isSDNotHere(err) {
+		it.Attempts++
+	}
 	if retry && it.Attempts < genAttempts {
 		it.Status = "queued"
 		log.Printf("generation %s picture %d: %v; trying again", rec.ID, it.Index, explainErr(err))
@@ -745,7 +763,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		prep = c.gens.prepStub
 	}
 	if err := prep(ctx, gn.ID, def); err != nil {
-		c.failGenItem(rec, it, gn.ID, err, false)
+		c.failGenItem(rec, it, gn.ID, err, isSDNotHere(err) && c.drawsElsewhere(rec, def, gn.ID))
 		return
 	}
 	var args []GenArg
@@ -1015,7 +1033,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 		}
 	}
 	if !any {
-		return nil, fmt.Errorf("no online node can run %s at %dx%d; check Nodes (needs an up-to-date node with enough memory)", def.Label, req.Width, req.Height)
+		return nil, fmt.Errorf("no online node can run %s at %dx%d; check Nodes (%s)", def.Label, req.Width, req.Height, whyNoNode(nodes))
 	}
 	base := rand.Int63n(1 << 40)
 	if req.Seed != nil && *req.Seed >= 0 {
