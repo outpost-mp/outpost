@@ -32,7 +32,7 @@ not reported yet as "changed by hand", and a model a person had loaded again und
 | The node is offline, has not reported since it connected, connected less than 2 minutes ago, or is restarting | Looks again later (a node that restarts loads its last model again by itself, and reports none until then) |
 | A call is running on the node, it is paused, a model is being set up, or its GPU is lent to another program | Looks again later |
 | Something used the node after the task ended and less than 10 minutes ago, or a chat answered with the loaded model less than 10 minutes ago | Looks again later |
-| The loan is from before this run of the controller, which started less than 10 minutes ago | Looks again later (who used the node before the restart is not known) |
+| The controller started less than 10 minutes ago | Looks again later (who used the node before the restart is not known) |
 | The node runs the task's model (or that of an earlier task whose loan this one took over), or none | Puts the previous model back with its old settings, or unloads when it had none |
 | The node reports its previous model, and no load of a task's model was ever sent to it (a download or copy failed first) | Sets the load settings back; nothing is sent |
 | The node reports its previous model after a task's load was sent (stopped, cut off, failed, or a put-back that failed) | Loads the previous model again: a newer load replaces one that waits, and only the node's word that it is loaded ends the loan |
@@ -67,7 +67,7 @@ proof that nothing could arrive; a run started in the instant a put-back finishe
 
 Left: a model unloaded from the node's own tray menu looks like one that crashed, so the previous model is still put back; three
 controller restarts during one slow put-back count as its three tries; an ordinary user's node list shows the id of the task a node is
-on loan to; when two tasks share a node and the later one is set to keep its models, the earlier one's model stays too; a node whose own model
+on loan to; when two tasks share a node, only the later one's "keep the models" choice counts, also when it is the earlier one's model that runs there; a node whose own model
 is reloaded at the end of a task whose load was sent but failed loses that model's warm state once;
 a task whose run never ends after Stop keeps its models; the wording on the card is not on the Nodes page (a node does not show that it is
 on loan). Untested: the real cluster, a real restart in the middle of a put-back, Windows and macOS controllers.

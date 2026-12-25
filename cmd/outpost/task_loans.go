@@ -101,14 +101,22 @@ func (c *Controller) newLoanLocked(id, task, model string) *TaskLoan {
 		ln.Prev = &p
 	case cur != "":
 		ln.Prev = &ModelLoad{Name: cur}
-	case old != nil && (hb == nil || c.modelComingBackLocked(id, time.Now()) != ""):
-		// No model reported, by a node that has not reported at all or has only just connected: it is still loading
-		// the model of its load settings again, and that is what goes back. A node that has been up for a while
+	case old != nil && (hb == nil || c.modelComingBackLocked(id, time.Now()) != "" || c.opUnderWayLocked(id, old.Name)):
+		// No model reported, by a node that has not reported at all, has only just connected, or is at work on the
+		// model of its load settings (checking the file of a big model takes minutes): it is still loading that
+		// model again, and that is what goes back. A node that has been up for a while
 		// and runs nothing had none, whatever its settings say (a load that failed leaves them behind).
 		p := *old
 		ln.Prev = &p
 	}
 	return ln
+}
+
+// opUnderWayLocked reports whether the node's last reported operation is about model and has not ended.
+// c.mu must be held.
+func (c *Controller) opUnderWayLocked(id, model string) bool {
+	op := c.peekLiveLocked(id).op
+	return op != nil && op.Target == model && op.State != "failed" && op.State != "done" && op.State != "ready"
 }
 
 // runs reports whether model is one a task put on the node under this loan or one it took over.
@@ -165,6 +173,12 @@ func (c *Controller) endLoan(id string) {
 		return
 	}
 	ln := *n.LoadPrefs.Loan
+	if !ln.Back && hb.LoadedModel != ln.Model {
+		// An earlier task's model runs, and the load of the task whose loan this is may still be on its way to the
+		// node (stopped while the node checked the file): the loan stays, so that it is seen to.
+		c.mu.Unlock()
+		return
+	}
 	if ln.Back {
 		// A put-back was tried and the task's model is still there: the load settings are the previous model's.
 		// They become this model's; a put-back that waits finds the loan gone.
@@ -508,10 +522,10 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 	if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || placing {
 		return loanWait, "", ""
 	}
-	last := lastCall
-	if ln.Due.Before(c.loanStart) && last.Before(c.loanStart) {
-		last = c.loanStart // owed from before this run of the controller: who used the node before is not known
+	if now.Sub(c.loanStart) < loanQuiet {
+		return loanWait, "", "" // the controller has just started: who used the node before that is not known any more
 	}
+	last := lastCall
 	if !last.Before(ln.Due) && now.Sub(last) < loanQuiet {
 		return loanWait, "", "" // a chat, another task or an API client used it since the task ended
 	}

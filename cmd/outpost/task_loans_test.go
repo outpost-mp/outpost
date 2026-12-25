@@ -325,7 +325,7 @@ func TestLoansAfterARestart(t *testing.T) {
 		}
 		setStatus(tk, "done")
 		r.c.settleSwaps(tk)
-		r.pass(t, time.Now())
+		r.pass(t, start.Add(2*time.Hour))
 		if got := r.ran(); !slices.Equal(got, []string{"n1 own 8192"}) || swapStates(tk) != "restored" {
 			t.Errorf("loads %v, card %q", got, swapStates(tk))
 		}
@@ -583,6 +583,7 @@ func TestLoanVerdicts(t *testing.T) {
 			c.liveLocked("n").lastCall = now.Add(-loanQuiet - time.Second)
 		}, true, false, loanGo, ""},
 		{"owed from before a restart a minute ago", func(c *Controller, ln *TaskLoan) { c.loanStart = now.Add(-30 * time.Second) }, true, false, loanWait, ""},
+		{"the task ended after a restart 3 minutes ago", func(c *Controller, ln *TaskLoan) { ln.Due = now; c.loanStart = now.Add(-3 * time.Minute) }, true, false, loanWait, ""},
 		{"owed from before a restart an hour ago", func(c *Controller, ln *TaskLoan) { ln.Due = now.Add(-2 * time.Hour); c.loanStart = now.Add(-time.Hour) }, true, false, loanGo, ""},
 		{"paused", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.Paused = true }, true, false, loanWait, ""},
 		{"the GPU is lent to another program", func(c *Controller, ln *TaskLoan) { c.liveLocked("n").hb.GPUYielding = true }, true, false, loanWait, ""},
@@ -887,5 +888,54 @@ func TestLoansAreWiredIn(t *testing.T) {
 		if n, m := strings.Count(string(b), `nc.send("model.load"`), strings.Count(string(b), "c.loanSent(id)\n\tif err := nc.send(\"model.load\""); n != m {
 			t.Errorf("%s sends model.load %d times, %d of them after loanSent", file, n, m)
 		}
+	}
+}
+
+// What a later loan must carry over from the one it replaces, and what a put-back must not claim.
+func TestTheLoanKeepsWhatItKnows(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "a", "done")
+	r.task(t, "b", "done")
+	r.borrow(t, "n1", "task-model", "a") // sent
+	r.fail, r.early = errors.New("the download failed"), true
+	if err := r.c.loadForTask(shortCtx(t), "n1", "bigger", "b"); err == nil {
+		t.Fatal("the load worked")
+	}
+	if ln := r.loan("n1"); ln == nil || !ln.Sent {
+		t.Fatalf("the later loan forgot that a task's load went to the node: %+v", ln)
+	}
+	// A put-back of its own model that fails before it is sent: Back is set, and nothing new was sent by it.
+	r.c.mu.Lock()
+	r.c.nodes["n1"].LoadPrefs.Loan.Sent = false
+	r.c.mu.Unlock()
+	r.early = false
+	r.pass(t, time.Now())
+	if ln := r.loan("n1"); ln == nil || !ln.Back || ln.Sent {
+		t.Fatalf("a put-back's own load counts as a task's load sent: %+v", ln)
+	}
+	// A put-back decided on a loan that somebody replaced meanwhile does not load.
+	r.fail = nil
+	stale := *r.loan("n1")
+	r.c.mu.Lock()
+	r.c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "other"} // a person's load
+	r.c.mu.Unlock()
+	ml := ModelLoad{Name: "own", Loan: &stale}
+	before := len(r.ran())
+	if err := r.c.loadWithPrefs(shortCtx(t), "n1", ml, 0); !errors.Is(err, errLoanGone) || len(r.ran()) != before || r.prefs("n1") != "other 0" {
+		t.Errorf("err %v, loads %v, settings %q", err, r.ran()[before:], r.prefs("n1"))
+	}
+}
+
+// A node at work on its own model long after it connected (checking a big file) is not noted as having had none.
+func TestANodeStillCheckingItsOwnModelKeepsItAsBefore(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	r.task(t, "t1", "running")
+	r.c.mu.Lock()
+	r.c.liveLocked("n1").hb = &Heartbeat{recv: time.Now()}
+	r.c.mu.Unlock()
+	r.c.setNodeOp("n1", OpStatus{Op: "model.verify", Target: "own", State: "verifying"})
+	r.borrow(t, "n1", "task-model", "t1")
+	if ln := r.loan("n1"); ln == nil || ln.Prev == nil || ln.Prev.Name != "own" {
+		t.Fatalf("what goes back: %+v", ln)
 	}
 }
