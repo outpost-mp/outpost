@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -30,18 +31,13 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Hostname = cleanHostname(req.Hostname)
 	c.mu.Lock()
-	exp, ok := c.tokens[req.Secret]
-	if ok {
-		delete(c.tokens, req.Secret) // single use
-		if !time.Now().After(exp) {
-			c.usedTok[tokenID(req.Secret)] = usedToken{Node: req.Hostname, At: time.Now()}
-		}
-	}
-	if !ok || time.Now().After(exp) {
+	code, ok := c.joinCodes[req.Secret]
+	if !ok || !code.good(time.Now()) {
 		c.mu.Unlock()
 		writeJSON(w, 403, ErrInfo{Code: "bad_token", Message: "join token is invalid, used or expired; create a new one in the UI"})
 		return
 	}
+	c.joinCodes[req.Secret] = joinCode{Expires: code.Expires, Node: req.Hostname, Used: time.Now()} // single use
 	if old := c.rejoinLocked(req); old != nil {
 		// The node it already was: its record, settings, pools and history stay, and so does its key.
 		c.recordNodeEvent(old.ID, "joined", "Joined again with a new code and kept its identity", "")
@@ -62,9 +58,8 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 	if err := c.nodeKeySaved(n); err != nil {
 		c.mu.Lock()
 		delete(c.nodes, n.ID)
-		c.tokens[req.Secret] = exp // the code can be used again
-		delete(c.usedTok, tokenID(req.Secret))
-		c.saveNodesLocked() // the list that waits to be saved must not hold it either
+		c.joinCodes[req.Secret] = code // it can be used again
+		c.saveNodesLocked()            // the list that waits to be saved must not hold it either
 		c.mu.Unlock()
 		log.Printf("node %s could not join: %v", req.Hostname, err)
 		writeJSON(w, 500, ErrInfo{Code: "not_saved", Message: "the controller could not save the new node: " + err.Error() + ". Free some space on its disk and join again with the same code"})
@@ -677,17 +672,8 @@ func (c *Controller) sweepOnce(now time.Time) {
 	tell := c.sweepOverdueJobsLocked()
 	c.sweepSleepLocked(now)
 	c.sweepOfflineNodes(now)
-	for s, exp := range c.tokens {
-		if now.After(exp) {
-			delete(c.tokens, s)
-		}
-	}
+	maps.DeleteFunc(c.joinCodes, func(_ string, j joinCode) bool { return j.over(now) })
 	c.sweepAuthLocked(now)
-	for id, u := range c.usedTok {
-		if now.Sub(u.At) > 2*joinTokenTTL {
-			delete(c.usedTok, id)
-		}
-	}
 	c.mu.Unlock()
 	for _, f := range tell {
 		go f() // a write to a node may take up to writeStuck

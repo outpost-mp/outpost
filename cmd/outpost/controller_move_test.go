@@ -30,7 +30,7 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 	c.fingerprint = fp
 	join := func(req JoinRequest) JoinResponse {
 		t.Helper()
-		c.tokens[req.Secret] = time.Now().Add(time.Minute)
+		c.joinCodes[req.Secret] = joinCode{Expires: time.Now().Add(time.Minute)}
 		b, _ := json.Marshal(req)
 		w := httptest.NewRecorder()
 		c.handleJoin(w, httptest.NewRequest("POST", "/node/join", bytes.NewReader(b)))
@@ -53,7 +53,7 @@ func TestJoinAgainKeepsTheNode(t *testing.T) {
 	if n := c.nodes[first.NodeID]; !n.ExecEnabled || len(n.Pool) != 1 || n.KeyHash != hashSecret("node", first.NodeKey) {
 		t.Errorf("the node's record changed: %+v", n)
 	}
-	if _, used := c.tokens["two"]; used {
+	if c.joinCodes["two"].good(time.Now()) {
 		t.Error("the code can be used a second time")
 	}
 

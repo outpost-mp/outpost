@@ -485,7 +485,7 @@ func TestReconnectStory(t *testing.T) {
 func TestJoinThatCannotBeSaved(t *testing.T) {
 	c := fuzzNodeController(t)
 	c.nodes = map[string]*NodeRec{}
-	c.tokens["code"] = time.Now().Add(time.Minute)
+	c.joinCodes["code"] = joinCode{Expires: time.Now().Add(time.Minute)}
 	os.MkdirAll(filepath.Join(c.nodesPath(), "in the way"), 0o755)
 	join := func() (int, string) {
 		w := httptest.NewRecorder()
@@ -495,8 +495,8 @@ func TestJoinThatCannotBeSaved(t *testing.T) {
 	if code, text := join(); code != 500 || !strings.Contains(text, "join again with the same code") {
 		t.Fatalf("join: %d %s", code, text)
 	}
-	if len(c.nodes) != 0 || len(c.usedTok) != 0 || c.tokens["code"].IsZero() {
-		t.Fatalf("left %d nodes, used %v, code there %v", len(c.nodes), c.usedTok, !c.tokens["code"].IsZero())
+	if len(c.nodes) != 0 || !c.joinCodes["code"].good(time.Now()) {
+		t.Fatalf("left %d nodes, code %+v", len(c.nodes), c.joinCodes["code"])
 	}
 	os.RemoveAll(c.nodesPath())
 	if code, text := join(); code != 200 || len(c.nodes) != 1 {

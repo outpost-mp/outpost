@@ -18,7 +18,7 @@ func installTestController(t *testing.T) (*Controller, string) {
 	}
 	c.cert, c.fingerprint = cert, fp
 	c.advertise = "https://192.0.2.10:8443"
-	c.tokens = map[string]time.Time{"sekrit": time.Now().Add(time.Hour)}
+	c.joinCodes = map[string]joinCode{"sekrit": {Expires: time.Now().Add(time.Hour)}}
 	c.releases = map[string]*Release{}
 	body := []byte("#!/bin/true\n")
 	c.releases["linux-amd64"] = &Release{Platform: "linux-amd64", SHA256: "abc123", Version: Version}
@@ -74,9 +74,13 @@ func TestInstallEndpoints(t *testing.T) {
 	if w := installGet(c, "/install.sh?t="+tok, "203.0.113.9"); w.Code != 403 {
 		t.Fatalf("public address: %d", w.Code)
 	}
-	c.tokens["sekrit"] = time.Now().Add(-time.Minute)
+	c.joinCodes["sekrit"] = joinCode{Expires: time.Now().Add(-time.Minute)}
 	if w := installGet(c, "/install.sh?t="+tok, "192.168.1.50"); w.Code != 401 {
 		t.Fatalf("expired: %d", w.Code)
+	}
+	c.joinCodes["sekrit"] = joinCode{Expires: time.Now().Add(time.Minute), Used: time.Now()}
+	if w := installGet(c, "/install.sh?t="+tok, "192.168.1.50"); w.Code != 401 {
+		t.Fatalf("used: %d", w.Code)
 	}
 }
 

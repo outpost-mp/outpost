@@ -37,7 +37,7 @@ func TestSweepDoesNotHoldLockWhileClosingDeadNode(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {ID: "n1"}},
 
 		lives: withConns(map[string]*nodeLive{"n1": {lastSeen: time.Now().Add(-time.Hour)}}, map[string]*nodeConn{"n1": {conn: server}}),
-		jobs:  map[string]*JobRec{}, tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}}
+		jobs:  map[string]*JobRec{}, joinCodes: map[string]joinCode{}}
 
 	start := time.Now()
 	c.sweepOnce(time.Now())

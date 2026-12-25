@@ -70,7 +70,7 @@ var controllerFieldGuard = map[string]string{
 	// c.mu.
 	"loanStart": gMu, "catShapes": gMu, "copies": gMu, "fingerprint": gMu, "cert": gMu, "repinAcks": gMu,
 	"admin": gMu, "users": gMu, "nodes": gMu, "lives": gMu, "energy": gMu,
-	"tokens": gMu, "usedTok": gMu, "sessions": gMu,
+	"joinCodes": gMu, "sessions": gMu,
 	"apiTokens": gMu, "loginFails": gMu, "loginBusy": gMu, "jobs": gMu, "jobOrder": gMu, "forgotten": gMu,
 	"releases": gMu, "ghState": gMu, "ghRuns": gMu, "ghRunning": gMu, "ghAllQueued": gMu, "ghWantAll": gMu,
 	"settings": gMu, "settingsSaved": gMu, "models": gMu, "runtimes": gMu,

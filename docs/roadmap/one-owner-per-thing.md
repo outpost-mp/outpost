@@ -1,6 +1,6 @@
 ---
 title: Things that change together are kept together in the controller
-status: In progress (sign-ins and jobs built, join codes next); untested on the real cluster
+status: Built; untested on the real cluster
 size: M
 manual: Nothing to see in the web UI; no behaviour changes. After an update everybody is still signed in; Settings, Account lists each browser once with its address and age; "Sign out everywhere", a password change and disabling an account end the sign-ins they name and no others
 ---
@@ -18,5 +18,8 @@ No lock is added; the records are guarded by the main lock as the fields were.
   (`wait`, `srcs`), set when it is sent and cleared when it ends (`finishJobLocked`), so a job that is over can have
   neither. Only `addJobLocked` and `dropJobLocked` change the list and its order. A command from the Nodes page
   whose node cannot be reached ends the same way as every other job; it was not counted in the node's statistics before.
+- **Join codes.** A code was in `tokens` until used and then, by another key, in `usedTok`. It is one `joinCode`
+  now (`cmd/outpost/joincodes.go`) with when it ends, who used it and when: `good` says whether it still works,
+  `over` whether it can be forgotten. A code cannot be used and still open.
 
 Untested: the real cluster, real Windows and real Macs.

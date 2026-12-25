@@ -118,7 +118,7 @@ func TestJoinWaitsForTheDisk(t *testing.T) {
 	c.nodes = map[string]*NodeRec{}
 	good := c.dataDir
 	c.dataDir = filepath.Join(good, "not-there")
-	c.tokens["code"] = time.Now().Add(time.Minute)
+	c.joinCodes["code"] = joinCode{Expires: time.Now().Add(time.Minute)}
 	join := func() (int, string) {
 		w := httptest.NewRecorder()
 		c.handleJoin(w, httptest.NewRequest("POST", "/node/join", strings.NewReader(`{"secret":"code","hostname":"box"}`)))
