@@ -29,7 +29,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,7 +93,7 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc,
 	d := &watchdog{}
 	d.alive(false)
 	l.mu.Lock()
-	cmd := l.cmd
+	srv := l.srv
 	l.mu.Unlock()
 	watchdogsOut.Add(1)
 	go func() {
@@ -110,13 +109,13 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc,
 			d.tripped.Store(true)
 			log.Printf("watchdog: %s; restarting llama-server", why)
 			cancel()
-			l.killHungCmd(cmd)
+			l.killHungSrv(srv)
 		}
 		for {
 			select {
 			case <-ctx.Done():
 				if d.silent() >= watchdogStopped {
-					l.afterQuietStop(cmd)
+					l.afterQuietStop(srv)
 				}
 				return
 			case <-t.C:
@@ -171,8 +170,8 @@ func (l *llamaMgr) startWatchdog(ctx context.Context, cancel context.CancelFunc,
 
 // afterQuietStop looks at a server whose request was ended while it was silent, and restarts it when it is frozen or
 // stuck, so that the next person's request does not have to find out. One check runs at a time.
-func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
-	if cmd == nil || !l.rechecking.CompareAndSwap(false, true) {
+func (l *llamaMgr) afterQuietStop(srv *child) {
+	if srv == nil || !l.rechecking.CompareAndSwap(false, true) {
 		return
 	}
 	watchdogsOut.Add(1)
@@ -184,7 +183,7 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 		defer probe.stop()
 		for {
 			l.mu.Lock()
-			same := l.cmd == cmd
+			same := l.srv == srv
 			l.mu.Unlock()
 			if !same {
 				return // stopped or replaced
@@ -192,7 +191,7 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 			if !l.healthy() {
 				if dead++; dead >= 4 {
 					log.Printf("watchdog: llama-server failed its health check %d times after a stopped request; restarting it", dead)
-					l.killHungCmd(cmd)
+					l.killHungSrv(srv)
 					return
 				}
 			} else {
@@ -203,7 +202,7 @@ func (l *llamaMgr) afterQuietStop(cmd *exec.Cmd) {
 				}
 				if answered {
 					log.Printf("watchdog: the thread that runs the model has not answered for %s after a stopped request; restarting llama-server", agoWords(watchdogBlocked))
-					l.killHungCmd(cmd)
+					l.killHungSrv(srv)
 					return
 				}
 			}
@@ -314,22 +313,22 @@ func (l *llamaMgr) slotsNow(ctx context.Context) (state int, sign string) {
 // watch() sees an unexpected exit and starts it again (up to 3 times).
 func (l *llamaMgr) killHung() {
 	l.mu.Lock()
-	cmd := l.cmd
+	srv := l.srv
 	l.mu.Unlock()
-	l.killHungCmd(cmd)
+	l.killHungSrv(srv)
 }
 
-// killHungCmd is killHung for the server the caller watched: one that has taken its place since is left alone.
-func (l *llamaMgr) killHungCmd(cmd *exec.Cmd) {
+// killHungSrv is killHung for the server the caller watched: one that has taken its place since is left alone.
+func (l *llamaMgr) killHungSrv(srv *child) {
 	l.mu.Lock()
-	if l.cmd != cmd {
+	if l.srv != srv {
 		l.mu.Unlock()
 		return
 	}
-	l.ready, l.hung = false, cmd != nil
+	l.ready, l.hung = false, srv != nil
 	l.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if srv != nil && srv.cmd.Process != nil {
+		_ = srv.cmd.Process.Kill() // not srv.kill: nobody waits for the end here, watch does
 	}
 	l.n.pushHeartbeat()
 }

@@ -174,18 +174,18 @@ func (n *Node) relockLoaded() {
 		want := n.netLock.Load()
 		l.mu.Lock()
 		switch {
-		case l.cmd == nil && l.loading == 0:
+		case l.srv == nil && l.loading == 0:
 			l.mu.Unlock()
 			return // nothing loaded: the next load (or idle wake) follows the setting
-		case l.cmd != nil && l.ready && l.locked == want && l.loading == 0:
+		case l.srv != nil && l.ready && l.locked == want && l.loading == 0:
 			l.mu.Unlock()
 			return // already matches
-		case l.cmd != nil && l.opts.pooled():
+		case l.srv != nil && l.opts.pooled():
 			name := l.model
 			l.mu.Unlock()
 			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", name)
 			return
-		case l.cmd == nil || !l.ready || l.busy > 0 || l.loading > 0:
+		case l.srv == nil || !l.ready || l.busy > 0 || l.loading > 0:
 			l.mu.Unlock()
 			continue
 		}

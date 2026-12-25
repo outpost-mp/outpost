@@ -70,7 +70,7 @@ func TestServerStartedAgainAfterReadyBecomesReady(t *testing.T) {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		s.llama.mu.Lock()
-		port, ready, running := s.llama.port, s.llama.ready, s.llama.cmd != nil
+		port, ready, running := s.llama.port, s.llama.ready, s.llama.srv != nil
 		s.llama.mu.Unlock()
 		if running && ready && port != taken {
 			break

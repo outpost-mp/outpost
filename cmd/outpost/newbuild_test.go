@@ -233,12 +233,12 @@ func TestNodeReportsACrashAsTheControllerReadsIt(t *testing.T) {
 	s.model("m", "m.gguf")
 	s.llama.load(ModelLoad{Name: "m", GPULayers: "0"})
 	s.llama.mu.Lock()
-	cmd := s.llama.cmd
+	srv := s.llama.srv
 	s.llama.mu.Unlock()
-	if cmd == nil {
+	if srv == nil {
 		t.Fatal("not loaded")
 	}
-	_ = cmd.Process.Signal(syscall.SIGABRT)
+	_ = srv.cmd.Process.Signal(syscall.SIGABRT)
 	waitFor(t, func() bool { s.Node.mu.Lock(); defer s.Node.mu.Unlock(); return s.crashes == 1 })
 	s.Node.mu.Lock()
 	said := s.lastCrash

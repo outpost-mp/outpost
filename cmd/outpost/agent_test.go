@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -424,7 +423,7 @@ func TestLlamaChatToolCalls(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 
 	spec := InferenceSpec{
 		Messages: []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "go"},
@@ -570,7 +569,7 @@ func TestLlamaChatStreamsReasoning(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 	var live string
 	out, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "review"}}}, func(_ bool, s string) { live += s }, nil, nil)
 	if e != nil {

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -112,7 +111,7 @@ func TestLlamaServerGetsEverySetting(t *testing.T) {
 	t.Cleanup(srv.Close)
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	n := newTestPeerNode(t)
-	n.llama.cmd, n.llama.ready, n.llama.model = &exec.Cmd{}, true, "m"
+	n.llama.srv, n.llama.ready, n.llama.model = fakeChild(), true, "m"
 	n.llama.port, _ = strconv.Atoi(port)
 	ask := func(spec InferenceSpec, slot int, prog func(promptProgress)) map[string]any {
 		t.Helper()

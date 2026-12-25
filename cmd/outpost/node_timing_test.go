@@ -65,7 +65,7 @@ func TestServerThatEndsAsItAnswersReadyIsNotReady(t *testing.T) {
 	}
 	l.pause = once("ready:answered", func() {
 		l.mu.Lock()
-		proc := l.cmd.Process
+		proc := l.srv.cmd.Process
 		l.mu.Unlock()
 		// The node starts a server that ended by itself again two seconds later. On a machine that stalls for that
 		// long, the load would find that next server instead of none: it never answers, so the load cannot take it
@@ -77,7 +77,7 @@ func TestServerThatEndsAsItAnswersReadyIsNotReady(t *testing.T) {
 		waitFor(t, func() bool { // until the node has seen it end
 			l.mu.Lock()
 			defer l.mu.Unlock()
-			return l.cmd != nil && l.cmd.Process != proc || l.cmd == nil
+			return l.srv != nil && l.srv.cmd.Process != proc || l.srv == nil
 		})
 	})
 	err := l.waitReady(epoch, 4*time.Second)
@@ -374,7 +374,7 @@ func TestRestartedServerThatNeverAnswersIsGivenUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.mu.Lock()
-	proc := l.cmd.Process
+	proc := l.srv.cmd.Process
 	l.mu.Unlock()
 	proc.Kill() // it ends by itself; the node starts it again
 	waitFor(t, func() bool {
@@ -541,7 +541,7 @@ func TestPortTakenByAnotherModelServer(t *testing.T) {
 	waitUntil(t, "the server on its own port", func() bool {
 		s.llama.mu.Lock()
 		defer s.llama.mu.Unlock()
-		return asked.Load() == 2 && s.llama.cmd != nil
+		return asked.Load() == 2 && s.llama.srv != nil
 	})
 	if err := s.llama.waitReady(e, 20*time.Second); err != nil {
 		t.Fatal(err)

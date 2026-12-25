@@ -110,7 +110,7 @@ func (l *llamaMgr) testPool(ml ModelLoad, op string, epoch int) error {
 	if l.epoch != epoch {
 		return errSuperseded
 	}
-	if l.cmd == nil || !l.ready { // it ended after its last answer
+	if l.srv == nil || !l.ready { // it ended after its last answer
 		return fmt.Errorf("%s: %s", poolTestFailed, firstNonEmpty(l.lastErr, "llama-server ended"))
 	}
 	l.testing = 0
@@ -160,7 +160,7 @@ func (l *llamaMgr) whyNoAnswer(e *ErrInfo) string {
 	}
 	for range 20 {
 		l.mu.Lock()
-		ended, why := l.cmd == nil, l.lastErr
+		ended, why := l.srv == nil, l.lastErr
 		l.mu.Unlock()
 		if ended {
 			return firstNonEmpty(why, e.Message)

@@ -142,8 +142,7 @@ func TestModelServerOutOfMemory(t *testing.T) {
 	kill := func() (pid int) {
 		t.Helper()
 		l.mu.Lock()
-		p := l.cmd.Process
-		exited := l.exited
+		p, exited := l.srv.cmd.Process, l.srv.exited
 		l.mu.Unlock()
 		if b, _ := os.ReadFile("/proc/" + strconv.Itoa(p.Pid) + "/oom_score_adj"); strings.TrimSpace(string(b)) != "500" {
 			t.Errorf("oom_score_adj is %q, so the kernel may end Outpost instead", b)
@@ -158,7 +157,7 @@ func TestModelServerOutOfMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	kill()
-	waitFor(t, func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.cmd == nil })
+	waitFor(t, func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.srv == nil })
 	if err := l.waitReady(e, 5*time.Second); err == nil || err.Error() != noRAMText {
 		t.Fatalf("the load failed with %v", err)
 	}

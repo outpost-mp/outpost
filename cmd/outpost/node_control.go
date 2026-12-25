@@ -415,7 +415,7 @@ func (n *Node) controlStatus() controlStatus {
 	_, st.PausedBy, _ = n.pauseInfo()
 	st.ModelCold = n.llama.coldModel()
 	n.llama.mu.Lock()
-	st.Pooled = n.llama.cmd != nil && n.llama.opts.pooled()
+	st.Pooled = n.llama.srv != nil && n.llama.opts.pooled()
 	n.llama.mu.Unlock()
 	return st
 }

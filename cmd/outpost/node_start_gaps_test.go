@@ -283,13 +283,13 @@ func TestCrashedModelServer(t *testing.T) {
 	s.llama.load(ModelLoad{Name: "m", GPULayers: "0", Ctx: 2048})
 	before := s.started()
 	s.llama.mu.Lock()
-	pid, proc := s.llama.cmd.Process.Pid, s.llama.cmd.Process
+	pid, proc := s.llama.srv.cmd.Process.Pid, s.llama.srv.cmd.Process
 	s.llama.mu.Unlock()
 	proc.Kill()
 	waitFor(t, func() bool {
 		s.llama.mu.Lock()
 		defer s.llama.mu.Unlock()
-		return s.llama.ready && s.llama.cmd != nil && s.llama.cmd.Process.Pid != pid
+		return s.llama.ready && s.llama.srv != nil && s.llama.srv.cmd.Process.Pid != pid
 	})
 	noPort := func(l string) string {
 		f := strings.Fields(l)

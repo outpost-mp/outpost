@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -132,7 +131,7 @@ func TestNodeStreamsInference(t *testing.T) {
 	defer conn.CloseNow()
 	n := &Node{conn: conn}
 	n.llama = newLlamaMgr(n)
-	n.llama.cmd, n.llama.ready, n.llama.port, n.llama.model = &exec.Cmd{}, true, port, "m"
+	n.llama.srv, n.llama.ready, n.llama.port, n.llama.model = fakeChild(), true, port, "m"
 	<-got
 
 	spec, _ := json.Marshal(InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Stream: true})

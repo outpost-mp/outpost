@@ -25,7 +25,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -363,7 +362,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gStart:    "n pause",
 			gOwn:      "rechecking",
 			"yieldMu": "yield",
-			gMu: "newest cmd exited port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
+			gMu: "newest srv port model opts asked ready readyAt hung busy served lastErr logTail gen oomAt noRoom epoch seq acted " +
 				"key fwds idleAfter lastUsed cold kv locked loading checking testing collapses collapsing reloadedAt nonsense again againErr portTries telling",
 		}),
 	},
@@ -503,32 +502,23 @@ func (l *llamaMgr) nameLocked() *int { return l.cmd }
 
 // ---------- structures that keep a child program ----------
 
-// childProgram is one manager that starts a server program and keeps it running.
-type childProgram struct {
-	start string         // the function with the program's Start call, as "Type.name"
-	child bool           // it keeps the program as a child (node_child.go), which asks and waits for it; the rest is empty then
-	once  string         // why asking before the start is enough here; "" = it is asked again after the Start call
-	waits map[string]int // every function that calls Wait on the process, and how often
-}
-
-// nodeChildPrograms lists every structure the Node reaches that holds a child program (a *exec.Cmd field).
+// nodeChildPrograms lists every structure the Node reaches that keeps a server program, with the function that starts it.
 //
 // The rules, from the faults that made them (docs/roadmap/node-timing-bugs.md):
-//   - whatever starts a server program asks n.leavingErr() before the start, and again in the step that makes
-//     the process known to its manager: stopServers sets the flag before it stops that manager, so a process is
+//   - whatever starts a server program asks whether the node is leaving before the start, and again in the step that
+//     makes the process known to its manager: stopServers sets the flag before it stops that manager, so a process is
 //     either known in time to be stopped or not kept at all;
-//   - exec.Cmd.Wait may be called once: a second call never returns. Each manager has one place that waits and
-//     closes a channel; everything else waits for the channel;
+//   - exec.Cmd.Wait may be called once: a second call never returns;
 //   - stopServers stops every one of them before this process is replaced or ends.
 //
-// child (node_child.go) keeps the first two for whoever uses it. The managers move onto it one by one.
-var nodeChildPrograms = map[string]childProgram{
-	"llamaMgr": {start: "llamaMgr.start",
-		waits: map[string]int{"llamaMgr.watch": 1, "llamaMgr.start": 1}}, // start: only for a process that was never made known, so watch never ran for it
-	"vllmMgr":  {start: "vllmMgr.runOnce", child: true},
-	"embedMgr": {start: "embedMgr.ensureOnce", child: true},
-	"sdMgr":    {start: "sdMgr.ensureOnce", child: true},
-	"rpcMgr":   {start: "rpcMgr.launchOnce", child: true},
+// child (node_child.go) keeps the first question and the one Wait for all of them, so what is checked here is that a
+// program is only kept as a child, that keep is asked, and that stopServers forgets nobody.
+var nodeChildPrograms = map[string]string{
+	"llamaMgr": "llamaMgr.start",
+	"vllmMgr":  "vllmMgr.runOnce",
+	"embedMgr": "embedMgr.ensureOnce",
+	"sdMgr":    "sdMgr.ensureOnce",
+	"rpcMgr":   "rpcMgr.launchOnce",
 }
 
 // callsNamed returns the positions of the calls x.name(...) in a function, in source order.
@@ -569,84 +559,51 @@ func cmdWaits(fd *ast.FuncDecl) int {
 }
 
 // childProgramFaults checks the list against the source and returns what is wrong.
-func childProgramFaults(ns *nodeSource, list map[string]childProgram) []string {
+func childProgramFaults(ns *nodeSource, list map[string]string) []string {
 	var bad []string
 	owned := ns.owned()
 	for typ := range owned {
 		for _, f := range ns.structs[typ] {
-			if f.typ == "*exec.Cmd" && typ != "child" || f.typ == "*child" {
-				if _, ok := list[typ]; !ok {
-					bad = append(bad, fmt.Sprintf("%s (%s) keeps a child program in %s and is not in nodeChildPrograms (nodeguard_test.go): "+
-						"add it there, ask n.leavingErr() before its start and again where the process is noted, wait for it in one place, and stop it in stopServers", typ, ns.where[typ], f.name))
-				}
+			if f.typ == "*exec.Cmd" && typ != "child" {
+				bad = append(bad, fmt.Sprintf("%s (%s) keeps a program in %s: keep it as a child (node_child.go), which asks whether the node is leaving, waits for it once and stops it", typ, ns.where[typ], f.name))
+			}
+			if f.typ == "*child" && list[typ] == "" {
+				bad = append(bad, fmt.Sprintf("%s (%s) keeps a child program in %s and is not in nodeChildPrograms (nodeguard_test.go): add it there, and stop it in stopServers", typ, ns.where[typ], f.name))
 			}
 		}
 	}
-	for typ, cp := range list {
+	for typ, name := range list {
 		if !owned[typ] {
 			bad = append(bad, fmt.Sprintf("nodeChildPrograms names %s, which the Node no longer reaches: take it out", typ))
 			continue
 		}
-		start := ns.funcs[cp.start]
+		start := ns.funcs[name]
 		if start == nil {
-			bad = append(bad, fmt.Sprintf("nodeChildPrograms: %s has no function %s", typ, cp.start))
+			bad = append(bad, fmt.Sprintf("nodeChildPrograms: %s has no function %s", typ, name))
 			continue
 		}
-		if cp.child {
-			bad = append(bad, childUserFaults(ns, typ, cp.start, start)...)
-			continue
-		}
-		starts := callsNamed(start, "Start")
-		if len(starts) != 1 {
-			bad = append(bad, fmt.Sprintf("%s: %d Start calls, want the one that starts the program", cp.start, len(starts)))
-			continue
-		}
-		before, after := 0, 0
-		for _, p := range callsNamed(start, "leavingErr") {
-			if p < starts[0] {
-				before++
-			} else {
-				after++
-			}
-		}
-		if before == 0 {
-			bad = append(bad, fmt.Sprintf("%s does not ask n.leavingErr() before it starts the program: a request that arrives while the node is being replaced would start one", cp.start))
-		}
-		if after == 0 && cp.once == "" {
-			bad = append(bad, fmt.Sprintf("%s does not ask n.leavingErr() again after the Start call, in the step that makes the process known: "+
-				"a program started while stopServers ran outlives the node (or say in nodeChildPrograms why once is enough)", cp.start))
-		}
-		if after > 0 && cp.once != "" {
-			bad = append(bad, fmt.Sprintf("nodeChildPrograms says %s asks only before the start, and it asks again after it: take the reason out", cp.start))
-		}
+		bad = append(bad, childUserFaults(name, start)...)
 	}
-	// Wait, in the files of the managers: only where the list says.
-	waits, files := map[string]int{"Node.startChild": 1}, map[string]bool{ns.where["child"]: true}
-	for typ, cp := range list {
+	// Wait, in the files of child and the managers: once, in startChild.
+	files := map[string]bool{ns.where["child"]: true}
+	for typ := range list {
 		files[ns.where[typ]] = true
-		for name, n := range cp.waits {
-			waits[name] = n
-			if ns.funcs[name] == nil {
-				bad = append(bad, fmt.Sprintf("nodeChildPrograms: %s waits in %s, which is gone", typ, name))
-			}
-		}
 	}
 	for name, fd := range ns.funcs {
 		file := ns.fset.Position(fd.Pos()).Filename
-		if !files[file] {
-			continue
+		want := 0
+		if name == "Node.startChild" {
+			want = 1
 		}
-		name = strings.TrimPrefix(name, ".")
-		if got, want := cmdWaits(fd), waits[name]; got != want {
-			bad = append(bad, fmt.Sprintf("%s (%s) calls cmd.Wait() %d times, nodeChildPrograms says %d: exec.Cmd.Wait may be called once for a process, "+
-				"and a second call never returns. Wait for the manager's exited channel instead, or change the list if this is the one place that waits",
-				name, file, got, want))
+		if got := cmdWaits(fd); files[file] && got != want {
+			bad = append(bad, fmt.Sprintf("%s (%s) calls cmd.Wait() %d times, want %d: exec.Cmd.Wait may be called once for a process, "+
+				"and a second call never returns. Wait for the child's exited channel instead", strings.TrimPrefix(name, "."), file, got, want))
 		}
 	}
 	// startChild is called where the list says, and nowhere else.
 	from := map[string]bool{}
-	for _, cp := range list {
-		from[cp.start] = cp.child
+	for _, name := range list {
+		from[name] = true
 	}
 	for name, fd := range ns.funcs {
 		if name != "Node.startChild" && makesChild(fd) {
@@ -760,13 +717,8 @@ func makesChild(fd *ast.FuncDecl) bool {
 
 // childUserFaults checks a manager that keeps its program as a child: the program is started with startChild, in one
 // place, and keep is asked before it is made known.
-func childUserFaults(ns *nodeSource, typ, name string, start *ast.FuncDecl) []string {
+func childUserFaults(name string, start *ast.FuncDecl) []string {
 	var bad []string
-	for _, f := range ns.structs[typ] {
-		if f.typ == "*exec.Cmd" {
-			bad = append(bad, fmt.Sprintf("%s keeps a program in %s beside its child: keep one record of it", typ, f.name))
-		}
-	}
 	if n := len(callsNamed(start, "Start")); n > 0 {
 		bad = append(bad, fmt.Sprintf("%s calls Start beside startChild: a program started that way is asked nothing and waited for by nobody", name))
 	}
@@ -811,103 +763,68 @@ func TestChildProgramsFollowTheRules(t *testing.T) {
 }
 
 func TestChildProgramCheckSeesMistakes(t *testing.T) {
-	const good = `
+	const types = `
 type Node struct { embed *embedMgr; speech *embedMgr; sd *sdMgr }
-type embedMgr struct { n *Node; cmd *exec.Cmd }
-type sdMgr struct { n *Node; cmd *exec.Cmd }
-func (n *Node) leavingErr() error { return nil }
-func (e *embedMgr) stop() {}
-func (m *sdMgr) stop() {}
-func (m *sdMgr) ensure() error {
-	if err := m.n.leavingErr(); err != nil { return err }
-	cmd := exec.Command("x")
-	if err := cmd.Start(); err != nil { return err }
-	if err := m.n.leavingErr(); err != nil { return err }
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-`
-	const ensure = `
-func (e *embedMgr) ensure() error {
-	if err := e.n.leavingErr(); err != nil { return err }
-	cmd := exec.Command("x")
-	if err := cmd.Start(); err != nil { return err }
-	if err := e.n.leavingErr(); err != nil { return err }
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-`
-	const stopAll = `
-func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; n.sd.stop() }
-`
-	const kid = `
-type kidMgr struct { n *Node; srv *child }
+type embedMgr struct { n *Node; srv *child }
+type sdMgr struct { n *Node; srv *child }
 type child struct { n *Node; cmd *exec.Cmd }
 func (n *Node) startChild(cmd *exec.Cmd) (*child, error) {
 	if err := cmd.Start(); err != nil { return nil, err }
 	go func() { _ = cmd.Wait() }()
 	return &child{}, nil
 }
-func (k *kidMgr) stop() {}
-`
-	const kidEnsure = `
-func (k *kidMgr) ensure() error {
-	c, err := k.n.startChild(exec.Command("x"))
+func (e *embedMgr) stop() {}
+func (m *sdMgr) stop() {}
+func (m *sdMgr) ensure() error {
+	c, err := m.n.startChild(exec.Command("x"))
 	if err != nil { return err }
 	if err := c.keep(); err != nil { c.kill(); return err }
-	k.srv = c
+	m.srv = c
 	return nil
 }
 `
-	list := map[string]childProgram{
-		"embedMgr": {start: "embedMgr.ensure", waits: map[string]int{"embedMgr.ensure": 1}},
-		"sdMgr":    {start: "sdMgr.ensure", waits: map[string]int{"sdMgr.ensure": 1}},
-	}
+	const ensure = `
+func (e *embedMgr) ensure() error {
+	c, err := e.n.startChild(exec.Command("x"))
+	if err != nil { return err }
+	if err := c.keep(); err != nil { c.kill(); return err }
+	e.srv = c
+	return nil
+}
+`
+	const stopAll = `
+func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; n.sd.stop() }
+`
+	const good = types + ensure + stopAll
+	list := map[string]string{"embedMgr": "embedMgr.ensure", "sdMgr": "sdMgr.ensure"}
 	for _, x := range []struct{ name, src, want string }{
-		{"all in order", good + ensure + stopAll, ""},
-		{"a manager that is not on the list", good + ensure + stopAll + `type newMgr struct { cmd *exec.Cmd }
+		{"all in order", good, ""},
+		{"a manager the Node does not reach", good + `type newMgr struct { cmd *exec.Cmd }
 type holder struct { m *newMgr }
-type Extra struct{}
-`, ""}, // not reached from the Node: not the node's
-		{"a new manager the Node holds", strings.Replace(good, "sd *sdMgr }", "sd *sdMgr; fresh *freshMgr }\ntype freshMgr struct { cmd *exec.Cmd }", 1) + ensure + stopAll,
-			"freshMgr (f.go) keeps a child program"},
-		{"no question before the start", good + strings.Replace(ensure, "if err := e.n.leavingErr(); err != nil { return err }\n\tcmd := exec.Command", "cmd := exec.Command", 1) + stopAll,
-			"embedMgr.ensure does not ask n.leavingErr() before it starts"},
-		{"no question after the start", good + strings.Replace(ensure, "if err := e.n.leavingErr(); err != nil { return err }\n\tgo func()", "go func()", 1) + stopAll,
-			"embedMgr.ensure does not ask n.leavingErr() again after the Start call"},
-		{"a second Wait", good + ensure + stopAll + `func (e *embedMgr) again(cmd *exec.Cmd) { _ = cmd.Wait() }`,
-			"embedMgr.again (f.go) calls cmd.Wait() 1 times, nodeChildPrograms says 0"},
-		{"a second Wait through the field", good + ensure + stopAll + `func (e *embedMgr) again() { _ = e.cmd.Wait() }`,
-			"embedMgr.again (f.go) calls cmd.Wait() 1 times, nodeChildPrograms says 0"},
-		{"a child, all in order", good + ensure + stopAll + kid + kidEnsure, ""},
-		{"a child that is not asked about", good + ensure + stopAll + kid + strings.Replace(kidEnsure, "if err := c.keep(); err != nil { c.kill(); return err }", "", 1),
-			"kidMgr.ensure does not ask keep() after startChild"},
-		{"a child started elsewhere", good + ensure + stopAll + kid + kidEnsure + `func (k *kidMgr) more() { c, _ := k.n.startChild(nil); k.srv = c }`,
-			"kidMgr.more starts a child and is not in nodeChildPrograms"},
-		{"a child waited for a second time", good + ensure + stopAll + kid + kidEnsure + `func (c *child) again() { _ = c.cmd.Wait() }`,
-			"child.again (f.go) calls cmd.Wait() 1 times, nodeChildPrograms says 0"},
-		{"a program started beside the child", good + ensure + stopAll + kid + strings.Replace(kidEnsure, "k.srv = c", "k.srv = c; cmd := exec.Command(\"y\"); _ = cmd.Start()", 1),
-			"kidMgr.ensure calls Start beside startChild"},
-		{"a child made by hand", good + ensure + stopAll + kid + kidEnsure + `func (k *kidMgr) more() { k.srv = &child{} }`,
-			"kidMgr.more makes a child itself"},
-		{"a child beside a program", good + ensure + stopAll + strings.Replace(kid, "srv *child }", "srv *child; cmd *exec.Cmd }", 1) + kidEnsure,
-			"kidMgr keeps a program in cmd beside its child"},
-		{"stopServers names one and does not stop it", good + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; if n.sd != nil { } }`,
+`, ""},
+		{"a new manager the Node holds", strings.Replace(good, "sd *sdMgr }", "sd *sdMgr; fresh *freshMgr }\ntype freshMgr struct { srv *child }", 1),
+			"freshMgr (f.go) keeps a child program in srv and is not in nodeChildPrograms"},
+		{"a program that is not a child", strings.Replace(good, "sd *sdMgr }", "sd *sdMgr; fresh *freshMgr }\ntype freshMgr struct { cmd *exec.Cmd }", 1),
+			"freshMgr (f.go) keeps a program in cmd"},
+		{"keep is not asked", types + strings.Replace(ensure, "if err := c.keep(); err != nil { c.kill(); return err }", "", 1) + stopAll,
+			"embedMgr.ensure does not ask keep() after startChild"},
+		{"a child started elsewhere", good + `func (e *embedMgr) more() { c, _ := e.n.startChild(nil); e.srv = c }`,
+			"embedMgr.more starts a child and is not in nodeChildPrograms"},
+		{"a program started beside the child", types + strings.Replace(ensure, "e.srv = c", "e.srv = c; cmd := exec.Command(\"y\"); _ = cmd.Start()", 1) + stopAll,
+			"embedMgr.ensure calls Start beside startChild"},
+		{"a child made by hand", good + `func (e *embedMgr) more() { e.srv = &child{} }`, "embedMgr.more makes a child itself"},
+		{"a second Wait", good + `func (e *embedMgr) again(cmd *exec.Cmd) { _ = cmd.Wait() }`, "embedMgr.again (f.go) calls cmd.Wait() 1 times, want 0"},
+		{"a second Wait through the child", good + `func (e *embedMgr) again() { _ = e.srv.cmd.Wait() }`, "embedMgr.again (f.go) calls cmd.Wait() 1 times, want 0"},
+		{"stopServers names one and does not stop it", types + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() }; if n.sd != nil { } }`,
 			"stopServers does not stop n.sd"},
-		{"stopServers leaves one out", good + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() } }`,
+		{"stopServers leaves one out", types + ensure + `func (n *Node) stopServers() { for _, e := range []*embedMgr{n.embed, n.speech} { e.stop() } }`,
 			"stopServers does not stop n.sd"},
-		{"a list of the small servers that is short", good + ensure + stopAll + `func (n *Node) clean() { for _, e := range []*embedMgr{n.embed} { e.stop() } }`,
+		{"a list of the small servers that is short", good + `func (n *Node) clean() { for _, e := range []*embedMgr{n.embed} { e.stop() } }`,
 			"clean lists the small model servers without n.speech"},
-		{"one small server stopped by name, another not", good + ensure + stopAll + `func (n *Node) install() { n.embed.stop() }`,
+		{"one small server stopped by name, another not", good + `func (n *Node) install() { n.embed.stop() }`,
 			"install stops some of the small model servers and not n.speech"},
 	} {
-		list, src := maps.Clone(list), x.src
-		if strings.Contains(src, "kidMgr") {
-			list["kidMgr"] = childProgram{start: "kidMgr.ensure", child: true}
-			src = strings.Replace(src, "sd *sdMgr }", "sd *sdMgr; kid *kidMgr }", 1)
-			src = strings.Replace(src, "n.sd.stop() }\n", "n.sd.stop(); n.kid.stop() }\n", 1)
-		}
-		got := strings.Join(childProgramFaults(nodeSourceOf(t, src), list), "\n")
+		got := strings.Join(childProgramFaults(nodeSourceOf(t, x.src), list), "\n")
 		if (x.want == "") != (got == "") || !strings.Contains(got, x.want) {
 			t.Errorf("%s: the check said %q, want %q", x.name, got, x.want)
 		}

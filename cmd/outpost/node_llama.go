@@ -269,8 +269,7 @@ type llamaMgr struct {
 	n       *Node
 	mu      sync.Mutex
 	newest  string // model named by the newest ticket when it was a load ("" for any other request)
-	cmd     *exec.Cmd
-	exited  chan struct{} // closed by watch once cmd.Wait returns (Wait must run only once)
+	srv     *child // the running llama-server; nil when there is none
 	port    int
 	model   string
 	opts    ModelLoad // what runs, with everything the node added
@@ -338,7 +337,7 @@ func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
 func (l *llamaMgr) draftModel() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cmd != nil || (l.cold != nil && l.cold.Name == l.opts.Name) {
+	if l.srv != nil || (l.cold != nil && l.cold.Name == l.opts.Name) {
 		return l.opts.Draft // also one the node chose itself
 	}
 	if l.cold != nil {
@@ -350,7 +349,7 @@ func (l *llamaMgr) draftModel() string {
 func (l *llamaMgr) loadedModel() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cmd == nil {
+	if l.srv == nil {
 		return ""
 	}
 	return l.model
@@ -359,7 +358,7 @@ func (l *llamaMgr) loadedModel() string {
 func (l *llamaMgr) status() (model string, ready bool, busy int, lastErr string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cmd != nil {
+	if l.srv != nil {
 		model = l.model
 	}
 	return model, l.ready && !l.testingLocked(), l.busy, l.lastErr
@@ -451,6 +450,9 @@ func (l *llamaMgr) stopOwn(epoch int) (int, bool) {
 // staleAll is the ticket value stop() passes: see stopCore.
 const staleAll = -2
 
+// llamaStop is how llama-server is stopped.
+var llamaStop = childStop{ask: 10 * time.Second}
+
 // stopCore stops the process (and, with clearCold, forgets the idle-unloaded model) in one
 // locked step when allowed (nil: always). ticket >= 0 records which request did it; staleAll marks every ticket issued so far stale; -1 changes nothing.
 func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (int, bool) {
@@ -470,8 +472,8 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	if clearCold {
 		l.cold = nil
 	}
-	cmd, exited := l.cmd, l.exited
-	l.cmd, l.exited, l.ready, l.model = nil, nil, false, ""
+	srv := l.srv
+	l.srv, l.ready, l.model = nil, false, ""
 	l.gen++
 	l.epoch++
 	epoch := l.epoch
@@ -481,18 +483,10 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	l.kv = nil // no request can take a slot from here on
 	l.mu.Unlock()
 	stopRPCForwards(fwds)
-	if cmd != nil {
+	if srv != nil {
 		l.n.pushHeartbeat()
-	}
-	if cmd != nil && cmd.Process != nil {
 		l.n.kvBeforeStop(kv, kvSrv) // seal the chats' caches while the server can still write them
-		_ = cmd.Process.Signal(osInterrupt())
-		select {
-		case <-exited:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-			<-exited
-		}
+		srv.stop()
 		l.n.noteGPUStop()
 	}
 	l.n.kvAfterStop(kv)
@@ -874,7 +868,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 func (l *llamaMgr) tookEffect(name string, ticket int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.cmd != nil && l.model == name && l.acted == ticket
+	return l.srv != nil && l.model == name && l.acted == ticket
 }
 
 // startAndWait starts llama-server for a load and waits until it answers.
@@ -1090,26 +1084,25 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second                          // don't hang on output pipes a stray child keeps open
 	locked := l.n.lockEngineNet(cmd, addrPorts(rpcAddrs)...) // it may still reach the pooling helpers
 	oomAt := oomKills()
-	if err := cmd.Start(); err != nil {
+	srv, err := l.n.startChild(cmd, llamaStop)
+	if err != nil {
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)
+		if errors.Is(err, errLeaving) {
+			return errLeavingLoad
+		}
 		return err
 	}
 	endFirstWhenOutOfMemory(cmd.Process.Pid)
-	exited := make(chan struct{})
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.at("start:spawned")
 	l.mu.Lock()
-	// leavingErr again, in the locked step that makes the process known: stopServers sets it before it stops this
-	// manager, so a process is either known in time to be stopped or not kept at all.
-	leaving := l.n.leavingErr()
+	leaving := srv.keep()
 	if l.epoch != epoch || leaving != nil {
 		l.mu.Unlock()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait() // watch has not started for this process, so this is the only Wait
+		srv.kill()
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)
 		if leaving != nil {
@@ -1119,7 +1112,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	l.collapses = 0
 	l.hung, l.nonsense, l.readyAt, l.again, l.againErr = false, false, time.Time{}, false, nil
-	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
+	l.srv, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = srv, port, ml.Name, ml, false, "", tail
 	l.locked = locked
 	l.key = key
 	l.oomAt, l.noRoom = oomAt, false
@@ -1132,7 +1125,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	l.mu.Unlock()
 	stopRPCForwards(oldFwds)
 	l.n.kvAfterStop(oldKV)
-	go l.watch(cmd, exited, gen, epoch, rt, ml, modelPath, restarts)
+	go l.watch(srv, gen, epoch, rt, ml, modelPath, restarts)
 	return nil
 }
 
@@ -1149,13 +1142,13 @@ func crashesBefore(restarts int, ran time.Duration) int {
 }
 
 // watch restarts llama-server if it exits unexpectedly: 3 tries, counted anew after a good run (crashForget).
-func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
-	err := cmd.Wait()
+func (l *llamaMgr) watch(srv *child, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
+	<-srv.exited
+	err := srv.err
 	l.n.noteGPUStop()
-	close(exited)
 	l.mu.Lock()
 	if l.gen != gen { // stopped or replaced on purpose
-		if l.cmd == nil {
+		if l.srv == nil {
 			l.hung = false
 		}
 		l.mu.Unlock()
@@ -1172,7 +1165,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if !l.readyAt.IsZero() { // it did work
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
-	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
+	l.srv, l.ready, l.hung = nil, false, false
 	// Started again at once with another port, by this watch alone, and not as a failure: a load that waits for this
 	// server goes on waiting (waitReady), or it would hold the failure against the settings it is trying.
 	// Also one that counted as ready: then the program that has the port answered in its place.
@@ -1363,7 +1356,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 	deadline := start.Add(timeout)
 	client := &http.Client{Timeout: 3 * time.Second}
 	var own ownCheck // of the process ownOf
-	var ownOf *exec.Cmd
+	var ownOf *child
 	var work loadWatch
 	var still time.Duration
 	for time.Now().Before(deadline) {
@@ -1372,20 +1365,20 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			l.mu.Unlock()
 			return errSuperseded
 		}
-		cmd, tail, port, lastErr := l.cmd, l.logTail, l.port, l.lastErr
-		if cmd != ownOf {
-			own, ownOf, work = ownCheck{}, cmd, loadWatch{}
+		srv, tail, port, lastErr := l.srv, l.logTail, l.port, l.lastErr
+		if srv != ownOf {
+			own, ownOf, work = ownCheck{}, srv, loadWatch{}
 		}
 		again, againErr := l.again, l.againErr
 		l.mu.Unlock()
-		if cmd == nil && againErr != nil { // as it is: a node that is leaving is not a model that does not start
+		if srv == nil && againErr != nil { // as it is: a node that is leaving is not a model that does not start
 			return againErr
 		}
-		if cmd == nil && again { // watch starts it with another port
+		if srv == nil && again { // watch starts it with another port
 			time.Sleep(20 * time.Millisecond)
 			continue
 		}
-		if cmd == nil {
+		if srv == nil {
 			if lastErr == noRAMText {
 				return errors.New(noRAMText)
 			}
@@ -1412,7 +1405,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 					l.mu.Unlock()
 					return errSuperseded
 				}
-				if l.cmd != cmd {
+				if l.srv != srv {
 					// The server that answered has ended since (or ended and was started again): its answer says nothing
 					// about what is there now. Marked ready, a dead server would be reported as a loaded model.
 					l.mu.Unlock()
@@ -1432,7 +1425,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			time.Sleep(time.Second)
 		}
 		// A big model has more time than the plain limit, but only while its server does something with it.
-		if still = work.look(loadProgress(cmd.Process.Pid), time.Now()); still >= readyStuck && time.Since(start) >= min(timeout, readyLimit) {
+		if still = work.look(loadProgress(srv.cmd.Process.Pid), time.Now()); still >= readyStuck && time.Since(start) >= min(timeout, readyLimit) {
 			break
 		}
 	}
@@ -1524,7 +1517,7 @@ func (l *llamaMgr) takeTurn(model string) *ErrInfo {
 // turn (takeTurn), so the model is not unloaded for idleness from under it.
 func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta), st *kvState, slot int) (*InferenceOutput, *ErrInfo) {
 	l.mu.Lock()
-	if l.cmd == nil || !l.ready {
+	if l.srv == nil || !l.ready {
 		noRoom := l.noRoom && l.model != "" // a crash keeps the name, an unload does not
 		l.mu.Unlock()
 		if noRoom {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +47,7 @@ func TestMakeRoomTiersLRUAndProtection(t *testing.T) {
 	age(t, n, "ctl-old", 48*time.Hour)
 	age(t, n, "ctl-new", 2*time.Hour)
 	age(t, n, "hf-old", 100*time.Hour)
-	n.llama.cmd, n.llama.model = &exec.Cmd{}, "loaded"
+	n.llama.srv, n.llama.model = fakeChild(), "loaded"
 	s := dirBytes(filepath.Join(n.modelsDir(), "ctl-old"))
 	fakeDisk(t, n, 5*s+s/2) // free = s/2
 	rp := &Reclaim{Enabled: true, Names: []string{"ctl-old", "ctl-new", "loaded"}, Direct: []string{"hf-old"}}

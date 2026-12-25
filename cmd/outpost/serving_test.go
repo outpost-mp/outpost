@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -152,7 +151,7 @@ func TestLlamaChatProgressAndSchemaFallback(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 	var progs []promptProgress
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "plan"}}, Params: InferenceParams{JSONSchema: planSchema}}
 	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, func(p promptProgress) { progs = append(progs, p) }, nil)
@@ -198,7 +197,7 @@ func TestLlamaChatCachedTokens(t *testing.T) {
 	var port int
 	fmt.Sscanf(srv.URL, "http://127.0.0.1:%d", &port)
 	l := newLlamaMgr(nil)
-	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
+	l.srv, l.ready, l.port, l.model = fakeChild(), true, port, "m"
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}
 	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, func(promptProgress) {}, nil)
 	if e != nil {
