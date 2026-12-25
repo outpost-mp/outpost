@@ -140,7 +140,7 @@ func (n *Node) mcpAllowed() error {
 		return errors.New("this node may not run commands (Allow commands is off)")
 	case mode == sandbox.Off:
 		return errors.New("the command sandbox is off on this node")
-	case paused:
+	case paused || n.restWhy() != "":
 		return errors.New("the node is paused")
 	case leaving:
 		return errors.New("the node is about to restart")

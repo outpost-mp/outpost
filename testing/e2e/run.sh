@@ -24,6 +24,7 @@ export OUTPOST_GITHUB_API=http://127.0.0.1:1
 export OUTPOST_TEST_HF=http://127.0.0.1:18700/hf
 export OUTPOST_TEST_API_SIGN=${OUTPOST_TEST_API_SIGN-3s} # signs of life on the outside APIs come this often, for clientlibs.py
 export OUTPOST_TEST_MCP=$RUN/mcp # stands in for npm and PyPI, filled by mcpprogram.py; the program still runs in a real sealed space
+export OUTPOST_TEST_POWER=$RUN/power.json # stands in for a laptop's battery, written by laptop.py
 export OUTPOST_NO_PYLIBS=1   # the rig never fetches the Excel and Word packages from the Python package index
 
 stop_claude() { # this rig's stub Claude only

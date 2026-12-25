@@ -269,6 +269,8 @@ func (t *trayApp) render(st *controlStatus) {
 		state, word = trayOffline, "blocked by macOS Local Network setting"
 	case !st.Online:
 		state, word = trayOffline, "connecting to controller…"
+	case st.PausedBy == restBattery || st.PausedBy == restHeat:
+		state, word = trayPaused, restWord(st)
 	case st.Paused && st.RunningJobs > 0:
 		state, word = trayPaused, fmt.Sprintf("finishing %s, then paused", countOf(st.RunningJobs, "job"))
 	case st.Paused:
@@ -317,6 +319,18 @@ func (t *trayApp) render(st *controlStatus) {
 			it.Uncheck()
 		}
 	}
+}
+
+// restWord is the status of a laptop that rests (node_rest.go): Accept new work lets it work all the same.
+func restWord(st *controlStatus) string {
+	why := "on battery"
+	if st.PausedBy == restHeat {
+		why = "too hot"
+	}
+	if st.RunningJobs > 0 {
+		return fmt.Sprintf("%s: finishing %s, then paused", why, countOf(st.RunningJobs, "job"))
+	}
+	return why + ": paused (no new work)"
 }
 
 // workMode is which of the three work items is ticked: "ready" (taking work),

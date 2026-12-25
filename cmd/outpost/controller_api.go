@@ -431,7 +431,7 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
 		EngineNetLock: normOwnNet(c.settings.OwnNet) != ownNetOff,
 		SleepAfterS:   int(sleepAfterOf(n) / time.Second),
-		KeepFreeVRAM:  n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle, MCPRun: c.settings.MCPPrograms && !n.Local}
+		KeepFreeVRAM:  n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle, WorkOnBattery: n.WorkOnBattery, MCPRun: c.settings.MCPPrograms && !n.Local}
 }
 
 // pushNodeSettings sends every connected node its settings again.
@@ -475,7 +475,8 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		TaskModels   *bool      `json:"task_models"`       // tasks may switch this node's model (tasks_models.go)
 		KeepFreeVRAM *float64   `json:"keep_free_vram_gb"` // GiB left for other programs; 0 = none (keepfree.go)
 		KeepFreeRAM  *float64   `json:"keep_free_ram_gb"`
-		ModelControl *string    `json:"model_control"` // "auto" or "manual": sets chat_switch and task_models together (placement.go)
+		OnBattery    *bool      `json:"work_on_battery"` // a laptop also takes work on battery (node_rest.go)
+		ModelControl *string    `json:"model_control"`   // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
@@ -573,6 +574,9 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.EngineIdle != nil {
 		n.EngineIdle = *req.EngineIdle
+	}
+	if req.OnBattery != nil {
+		n.WorkOnBattery = *req.OnBattery
 	}
 	if req.YieldGPU != nil {
 		n.YieldGPU = req.YieldGPU

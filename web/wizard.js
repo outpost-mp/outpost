@@ -68,7 +68,7 @@ async function wizShares(first) {
   let r;
   try { r = await api('/api/model-shares'); } catch (e) { return; }
   if (!wiz) return;
-  wiz.shares = r.shares || []; wiz.shareOS = r.os || ''; wiz.shareBase = r.mount_base || '/mnt/outpost'; wiz.shareExe = r.exe || '';
+  wiz.shares = r.shares || []; wiz.shareOS = r.os || ''; wiz.shareBase = r.mount_base || '/mnt/outpost'; wiz.shareExe = r.exe || ''; wiz.shareExeUpdate = r.exe_update || null;
   if (wiz.shareOS === 'windows') wiz.nas.kind = 'dir';
   if (first && !wiz.nas.id && wiz.shares.length) { // set up before: show that folder, and pick it if downloads go there
     const s = wiz.shares.find((x) => x.downloads) || wiz.shares[0];
@@ -98,7 +98,9 @@ function wizNasHTML() {
   const n = wiz.nas, err = n.err ? `<div class="error-msg" role="alert">${esc(n.err)}</div>` : '';
   if (n.id) {
     return `<div class="wz-nas-h"><b>${esc(n.label)}</b><button type="button" class="link-btn" data-wz="nas-change">${n.added ? 'Change' : 'Use another share'}</button></div>
-      ${n.cmd ? `<div><div class="lbl">Paste on the controller's machine. It mounts the share now and after every restart, and asks for your sudo password${n.kind === 'smb' ? ' and the share\'s password' : ''}.</div>
+      ${n.cmd && n.update ? `<div><div class="lbl">${esc(exeUpdateText(n.update))}</div>
+      <div class="codebox"><span id="wz-nas-update" class="clip">${esc(n.update.cmd)}</span><button type="button" data-wz="nas-update-copy">Copy</button></div></div>` : ''}
+      ${n.cmd ? `<div><div class="lbl">${n.update ? 'Then paste' : 'Paste'} on the controller's machine. It mounts the share now and after every restart, and asks for your sudo password${n.kind === 'smb' ? ' and the share\'s password' : ''}.</div>
       <div class="codebox"><span id="wz-nas-cmd" class="clip">${esc(n.cmd)}</span><button type="button" data-wz="nas-copy">Copy</button></div></div>` : ''}
       <div id="wz-nas-live">${wizNasLive()}</div>${err}`;
   }
@@ -159,7 +161,7 @@ async function wizNasMake() {
   wiz.shares = r.shares || [];
   const s = wiz.shares.find((x) => !before.has(x.id));
   if (!s) return fail('The folder could not be added. Try again.');
-  Object.assign(n, { id: s.id, added: true, cmd, label });
+  Object.assign(n, { id: s.id, added: true, cmd, update: wiz.shareExeUpdate, label });
   wizNasRender();
 }
 // A share typed here that never connected is taken off the list again (Skip, Change, or another choice).
@@ -484,7 +486,7 @@ $('wizard').addEventListener('click', async (e) => {
   if (act === 'nas-make') { t.disabled = true; await wizNasMake(); return; }
   if (act === 'nas-change') { await wizNasDrop(); if (!wiz) return; wiz.nas = { ...wiz.nas, id: '', cmd: '', added: false, wait: false, err: '', auto: true, dl: true, test: null, testing: false }; wizNasRender(); return; }
   if (act === 'nas-test') return wizNasTest();
-  if (act === 'nas-copy') { try { await copyText($('wz-nas-cmd').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
+  if (act === 'nas-copy' || act === 'nas-update-copy') { try { await copyText($(act === 'nas-copy' ? 'wz-nas-cmd' : 'wz-nas-update').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
   if (t.dataset.wzKind) { wiz.nas.kind = t.dataset.wzKind; wiz.nas.err = ''; wizNasRender(); return; }
   if (act === 'copy') { try { await copyText($('wz-cmd').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
   if (act === 'users' || act === 'chat') { await wizClose(); location.hash = act === 'users' ? '#/users' : '#/chat'; return; }

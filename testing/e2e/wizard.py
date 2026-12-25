@@ -33,7 +33,9 @@ async def nas(pg, api, share, scheme):
     await pg.fill("#wz-nas-server", "192.0.2.20:/volume1/wiz models"); await pg.fill("#wz-nas-path", "")
     await pg.click("[data-wz=nas-make]")
     cmd = await pg.inner_text("#wz-nas-cmd")
-    check("share mount nfs '192.0.2.20:/volume1/wiz models' --name 'wiz-models'" in cmd, "the command: " + cmd)
+    check("share mount nfs '192.0.2.20:/volume1/wiz models' --name 'wiz-models'" in cmd and cmd.startswith("sudo '/usr/local/bin/outpost' "), "the command: " + cmd)
+    if not os.path.exists("/usr/local/bin/outpost"):
+        check("/usr/local/bin/outpost)" in await pg.inner_text("#wz-nas-update"), "a missing installed program is installed first")
     await pg.wait_for_function("() => /Waiting for the share/.test(document.getElementById('wz-nas-live').textContent)", timeout=15000)
     check(any(s["path"] == "/mnt/outpost/wiz-models" for s in (await (await shares()).json())["shares"]), "the folder was added")
     await pg.screenshot(path=S + "nas-wait-" + scheme + ".png")
