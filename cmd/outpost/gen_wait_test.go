@@ -109,34 +109,68 @@ func crashCluster(t *testing.T) (c *Controller, tried func() int) {
 }
 
 func TestCrashSendsThePictureToAnotherNode(t *testing.T) {
-	for _, worked := range []bool{false, true} {
-		c, tried := crashCluster(t)
-		want := 1
-		if worked { // it made pictures before: the first crash may be an accident
-			want = 2
-			c.gens.settings.Observed = map[string]int64{genObsKey("flux1-schnell-q8", "bad", 512, 512): 1}
+	c, tried := crashCluster(t)
+	for range 2 {
+		rec := waitGen(t, c, askPicture(t, c, 1), "done")
+		if rec.Items[0].Node != "n" {
+			t.Errorf("made on %s", rec.Items[0].Node)
 		}
-		for range 2 {
-			rec := waitGen(t, c, askPicture(t, c, 1), "done")
-			if rec.Items[0].Node != "n" {
-				t.Errorf("made on %s", rec.Items[0].Node)
-			}
-		}
-		if n := tried(); n != want {
-			t.Errorf("worked before %v: the node that crashes was tried %d times, want %d", worked, n, want)
-		}
+	}
+	if n := tried(); n != 1 {
+		t.Errorf("the node that crashes was tried %d times", n)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gens.mu.Lock()
+	defer c.gens.mu.Unlock()
+	h := *c.nodes["bad"].Hello
+	if !c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) || c.sdCrashesLocked("bad", "sdxl-turbo", &h) {
+		t.Error("the mark is for that model")
+	}
+	h.SDRuntime = &RuntimeInfo{Build: "b2", Variant: h.SDRuntime.Variant}
+	if c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) {
+		t.Error("a new build does not end the mark")
+	}
+}
+
+// A request that crashes the program on a node that works must not take that node from everybody.
+func TestOneBadRequestDoesNotRuleOutAGoodNode(t *testing.T) {
+	c := genController(t)
+	h := c.nodes["n"].Hello
+	const m = "wan2.2-5b" // clips count, too
+	c.gens.recs["old"] = &GenRec{ID: "old", Model: m, Items: []*GenItem{{Status: "done", Node: "n"}}}
+	marked := func() bool {
 		c.mu.Lock()
+		defer c.mu.Unlock()
 		c.gens.mu.Lock()
-		h := *c.nodes["bad"].Hello
-		if !c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) || c.sdCrashesLocked("bad", "sdxl-turbo", &h) {
-			t.Error("the mark is for that model")
+		defer c.gens.mu.Unlock()
+		return c.sdCrashesLocked("n", m, h)
+	}
+	for i, tc := range []struct {
+		rec  string
+		want bool
+	}{{"r1", false}, {"r1", false}, {"r2", true}} {
+		if got := c.noteSDCrash("n", &GenRec{ID: tc.rec, Model: m}); got != tc.want || marked() != tc.want {
+			t.Errorf("crash %d with %s: ruled out %v", i+1, tc.rec, got)
 		}
-		h.SDRuntime = &RuntimeInfo{Build: "b2", Variant: h.SDRuntime.Variant}
-		if c.sdCrashesLocked("bad", "flux1-schnell-q8", &h) {
-			t.Error("a new build does not end the mark")
-		}
-		c.gens.mu.Unlock()
-		c.mu.Unlock()
+	}
+	if left := time.Until(c.gens.noRun[sdCrashKey("n", m)].until); left > blockedFor {
+		t.Errorf("for %v", left)
+	}
+}
+
+// While pictures wait for coding tasks they do not wait for a node.
+func TestTasksStopTheWaitForANode(t *testing.T) {
+	c := genController(t)
+	c.gens.settings.PauseForTasks = true
+	c.gens.waits = map[string]time.Time{"n": time.Now().Add(-time.Hour)}
+	c.tasks = map[string]*Task{"t": {ID: "t", Status: "running"}}
+	if !c.anyTaskWorking() {
+		t.Fatal("no task is working")
+	}
+	c.dispatchGens()
+	if len(c.gens.waits) != 0 {
+		t.Error("the clock went on")
 	}
 }
 

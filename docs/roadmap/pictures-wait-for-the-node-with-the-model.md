@@ -16,8 +16,10 @@ for what the first node does in seconds. On one of them the picture program cras
   moves on stays there. After that the picture goes to the best free node, as before.
 - It does not wait for a node on which a game runs, one that lends its memory to a pool, or a paused one: that can take hours.
 - When sd-server crashes on a node, the node says so, and the controller sends it no more pictures of that model, like a
-  node on which the program does not start (`gen_norun.go`). A node that has made pictures of the model before gets a
-  second try. The mark ends with another build, a restart or update of Outpost on that node, or after a day.
+  node on which the program does not start (`gen_norun.go`). The mark ends with another build, a restart or update of
+  Outpost on that node, or after a day.
+- A node that has made pictures of that model is ruled out only when the program crashes for two requests in a row, and
+  for an hour: one crash can be an accident, or the fault of that one request.
 - Memory that ran out is not taken for a crash.
 
 **Found and left.** A node that is offline for a moment (a restart or an update) is not waited for. The crash is only

@@ -660,6 +660,9 @@ func (c *Controller) dispatchGens() (waiting bool) {
 	pause := c.gens.settings.PauseForTasks
 	c.gens.mu.Unlock()
 	if pause && c.anyTaskWorking() {
+		c.gens.mu.Lock()
+		clear(c.gens.waits) // the pictures wait for the tasks now, not for a node
+		c.gens.mu.Unlock()
 		return true // picture work waits for the coding tasks (gen_priority.go)
 	}
 	c.mu.Lock()
@@ -819,7 +822,7 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 		retry := false
 		if res.Error != nil {
 			e, retry = res.Error, res.Error.Retryable
-			if res.Error.Code == sdCrashCode && c.noteSDCrash(gn.ID, def.ID) {
+			if res.Error.Code == sdCrashCode && c.noteSDCrash(gn.ID, rec) {
 				e, retry = sdNotHere{e}, c.drawsElsewhere(rec, def, gn.ID)
 			}
 		}
