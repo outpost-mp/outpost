@@ -43,7 +43,7 @@ func TestANodeIsFilledOnlyWhenNobodyElseHasIt(t *testing.T) {
 		}
 		libModel(c, model, true)
 		tc.do(c, c.nodes["n"], c.lives["n"].hb)
-		p := c.planEmptyNode("", model, false)
+		p, _ := c.planEmptyNode("", model, false)
 		if (p != nil) != tc.want || p != nil && (p.Node != "n" || p.Model != model) {
 			t.Errorf("%s: %+v", tc.name, p)
 		}

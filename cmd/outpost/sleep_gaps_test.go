@@ -74,11 +74,14 @@ func TestWaitForANodeToWake(t *testing.T) {
 	if c.asleepLocked(id) {
 		t.Error("a node that did not wake counts as asleep: calls would wait for it")
 	}
-	c.wakeTryLocked("gone", now)
-	if c.wakeTryLocked(id, now); lv.wakeTry != now || n.WakeFailed || !c.asleepLocked(id) {
+	c.wakeTryLocked("gone", now, true)
+	if c.wakeTryLocked(id, now.Add(-time.Minute), false); !n.WakeFailed || c.asleepLocked(id) {
+		t.Error("a packet for waiting work gives a node that did not wake a fresh try, as only a person may")
+	}
+	if c.wakeTryLocked(id, now, true); lv.wakeTry != now || n.WakeFailed || !c.asleepLocked(id) {
 		t.Fatalf("a new try: since %v, failed %v", lv.wakeTry, n.WakeFailed)
 	}
-	if c.wakeTryLocked(id, now.Add(time.Second)); lv.wakeTry != now {
+	if c.wakeTryLocked(id, now.Add(time.Second), true); lv.wakeTry != now {
 		t.Error("another packet began the wait anew")
 	}
 	if c.sweepSleepLocked(now.Add(wakeGrace)); n.WakeFailed || lv.wakeTry.IsZero() {
@@ -96,11 +99,11 @@ func TestWaitForANodeToWake(t *testing.T) {
 	if c.sweepSleepLocked(now.Add(2 * wakeGrace)); len(c.nodeEventsStore().events[id]) != events {
 		t.Error("reported twice")
 	}
-	c.wakeTryLocked(id, now)
+	c.wakeTryLocked(id, now, true)
 	if c.nodeAwakeLocked(n, now); n.AsleepSince != nil || n.WakeFailed || !lv.wakeTry.IsZero() {
 		t.Error("awake again, and still waited for")
 	}
-	if c.wakeTryLocked(id, now); !lv.wakeTry.IsZero() {
+	if c.wakeTryLocked(id, now, true); !lv.wakeTry.IsZero() {
 		t.Error("a node that is not asleep is waited for")
 	}
 	lv.wakeTry = now // it came back some other way
