@@ -28,7 +28,7 @@ type StashSource struct {
 	StashNam string `json:"stash_name"`
 	Resource string `json:"resource"`
 	Page     int    `json:"page,omitempty"`
-	Index    int    `json:"index"` // what the page opens it by: passageRef
+	Index    int    `json:"index"` // what the page opens it by: passageRef, or snippetRef
 	Snippet  string `json:"snippet"`
 }
 
@@ -40,7 +40,7 @@ func (s *StashSource) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	if s.Index < minPassageRef && s.Snippet != "" {
-		s.Index = passageRef(s.Resource, s.Snippet)
+		s.Index = snippetRef(s.Resource, s.Snippet, s.Page)
 	}
 	return nil
 }
@@ -49,10 +49,21 @@ func (s *StashSource) UnmarshalJSON(b []byte) error {
 const minPassageRef = 1 << 52
 
 // passageRef is a number for a passage that stays the same when the list around it changes: made from the file's name and
-// the start of the text, which the chip shows. It fits a number in JavaScript (53 bits).
-func passageRef(file, snippet string) int {
-	sum := sha256.Sum256([]byte(file + "\x00" + snippet))
-	return minPassageRef | int(binary.BigEndian.Uint64(sum[:8])>>12)
+// the passage's whole text (the rows of one table all begin alike), and in the last 8 bits how many passages of the file
+// before it have the same text. It fits a number in JavaScript (53 bits).
+func passageRef(file, text string, before int) int {
+	return refOf("text", file, text) | min(before, 255)
+}
+
+// snippetRef is the number for a passage of which only the start is known, from an answer of an older version. The last 8
+// bits are its page.
+func snippetRef(file, snippet string, page int) int {
+	return refOf("start", file, snippet) | page&255
+}
+
+func refOf(kind, file, text string) int {
+	sum := sha256.Sum256([]byte(kind + "\x00" + file + "\x00" + text))
+	return minPassageRef | int(binary.BigEndian.Uint64(sum[:8])>>20)<<8
 }
 
 func snippetOf(text string) string { return clip(text, stashSnippetSize) }
@@ -193,8 +204,7 @@ func (c *Controller) withStash(ctx context.Context, ids []string, hist []ChatMes
 		return c.stashName(h.Stash)
 	})
 	for i, h := range given {
-		sn := snippetOf(h.Text)
-		f.sources = append(f.sources, StashSource{N: i + 1, Stash: h.Stash, StashNam: c.stashName(h.Stash), Resource: h.ResName, Page: h.Page, Index: passageRef(h.ResName, sn), Snippet: sn})
+		f.sources = append(f.sources, StashSource{N: i + 1, Stash: h.Stash, StashNam: c.stashName(h.Stash), Resource: h.ResName, Page: h.Page, Index: passageRef(h.ResName, h.Text, h.before), Snippet: snippetOf(h.Text)})
 	}
 	if len(given) == 0 { // no "Searched" line: most of these questions have nothing to do with the documents
 		if chosen {

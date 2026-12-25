@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/ledongthuc/pdf"
 )
@@ -62,14 +64,14 @@ func pdfSpace(c byte) bool {
 func pdfDelim(c byte) bool { return bytes.IndexByte([]byte("()<>[]{}/%"), c) >= 0 }
 
 // cutInlineImages returns page instructions without their inline images, and whether there were any. It goes over the
-// bytes once, and at most twice more for ends of images.
+// bytes once, and at most a few times more for ends of images.
 func cutInlineImages(s []byte) (out []byte, found bool) {
 	if !bytes.Contains(s, []byte("BI")) || !bytes.Contains(s, []byte("ID")) {
 		return s, false
 	}
-	kept := 0      // s up to here is in out, or was cut
-	image := -1    // where the last BI is
-	strict := true // an EI after white space may still be found
+	kept := 0   // s up to here is in out, or was cut
+	image := -1 // where the last BI is
+	spaced := 0 // the last end found with white space before its EI; -1 when there is none further on
 	for i := 0; i < len(s); {
 		switch c := s[i]; {
 		case c == '%':
@@ -111,13 +113,18 @@ func cutInlineImages(s []byte) (out []byte, found bool) {
 			case word == "BI":
 				image = from
 			case word == "ID" && image >= 0 && from-image <= pdfMaxImageHead:
-				end := -1
-				if strict {
-					end = inlineImageEnd(s, i+1, true)
-					strict = end >= 0
-				}
+				end := inlineImageExact(s, i, string(s[image+2:from]))
 				if end < 0 {
-					end = inlineImageEnd(s, i+1, false)
+					if spaced >= 0 && spaced < i+3 { // it is behind; any other is still the next one
+						spaced = inlineImageEnd(s, i+1, true)
+					}
+					end = spaced
+					// Some programs write no white space. The spaced EI is then that of a later image, and what stands between is text.
+					if near := inlineImageEnd(s[:max(end, 0)], i+1, false); end < 0 {
+						end = inlineImageEnd(s, i+1, false)
+					} else if near >= 0 && near < end && hasInlineImage(s[near:end]) {
+						end = near
+					}
 				}
 				if end < 0 { // no end: nothing after it can be told from the picture
 					return append(out, s[kept:]...), found
@@ -152,4 +159,102 @@ func inlineImageEnd(s []byte, from int, spaced bool) int {
 		return i + 2
 	}
 	return -1
+}
+
+// inlineImageExact returns the place after the EI of an image whose settings (head, from BI to ID) say how long its bytes
+// are, or -1 when they do not, or when no EI stands there. at is just after the ID.
+func inlineImageExact(s []byte, at int, head string) int {
+	size := inlineImageSize(head)
+	if size < 0 || at >= len(s) {
+		return -1
+	}
+	starts := []int{at + 1}
+	if s[at] == '\r' && at+1 < len(s) && s[at+1] == '\n' {
+		starts = []int{at + 2, at + 1}
+	}
+	for _, i := range starts {
+		i += size
+		for n := 0; n < 2 && i < len(s) && pdfSpace(s[i]); n++ {
+			i++
+		}
+		if i+2 <= len(s) && s[i] == 'E' && s[i+1] == 'I' && (i+2 == len(s) || pdfSpace(s[i+2]) || pdfDelim(s[i+2])) {
+			return i + 2
+		}
+	}
+	return -1
+}
+
+var pdfApart = strings.NewReplacer("/", " /", "[", " [ ", "]", " ] ")
+
+// inlineImageSize is how many bytes an inline image has, or -1 when its settings do not say: it is compressed and gives no
+// length, or its colours are described elsewhere.
+func inlineImageSize(head string) int {
+	words := strings.Fields(pdfApart.Replace(head))
+	wide, high, bits, parts := -1, -1, -1, -1
+	packed := false
+	for i := 0; i+1 < len(words); i++ {
+		v := words[i+1]
+		if v == "[" && i+2 < len(words) { // of a list the first tells enough
+			v = words[i+2]
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 1<<20 {
+			n = -1
+		}
+		switch words[i] {
+		case "/L", "/Length":
+			if n >= 0 {
+				return n
+			}
+		case "/W", "/Width":
+			wide = n
+		case "/H", "/Height":
+			high = n
+		case "/BPC", "/BitsPerComponent":
+			bits = n
+		case "/IM", "/ImageMask":
+			if v == "true" {
+				bits, parts = 1, 1
+			}
+		case "/F", "/Filter":
+			packed = v != "]" && v != "null"
+		case "/CS", "/ColorSpace":
+			switch v {
+			case "/G", "/DeviceGray", "/I", "/Indexed":
+				parts = 1
+			case "/RGB", "/DeviceRGB":
+				parts = 3
+			case "/CMYK", "/DeviceCMYK":
+				parts = 4
+			}
+		}
+	}
+	if packed || wide < 0 || high < 0 || bits < 0 || bits > 16 || parts < 0 {
+		return -1
+	}
+	return high * ((wide*parts*bits + 7) / 8)
+}
+
+// hasInlineImage says whether page instructions hold a BI and its ID.
+func hasInlineImage(s []byte) bool {
+	image := -1
+	for i := 0; i < len(s); {
+		if pdfSpace(s[i]) || pdfDelim(s[i]) {
+			i++
+			continue
+		}
+		from := i
+		for i < len(s) && !pdfSpace(s[i]) && !pdfDelim(s[i]) {
+			i++
+		}
+		switch string(s[from:min(i, from+3)]) {
+		case "BI":
+			image = from
+		case "ID":
+			if image >= 0 && from-image <= pdfMaxImageHead {
+				return true
+			}
+		}
+	}
+	return false
 }

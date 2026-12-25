@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testHelvetica = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >>"
@@ -209,10 +210,19 @@ func TestCutInlineImages(t *testing.T) {
 		"/BI gs /ID gs":          "/BI gs /ID gs",
 		"BI /W 1 ID never ended": "BI /W 1 ID never ended",
 		"q BI /W 1 ID ( EI Q":    "q   Q",
-		"BI /W 1 ID ( EI":        " ",
-		"BI ID":                  "BI ID",
-		"(BI ID \\":              "(BI ID \\",
-		"<BI ID":                 "<BI ID",
+		// No white space before the EI: the next image's EI is not the end of this one.
+		"BI /W 8 /H 3 /BPC 1 /IM true ID \x01\x02\xffEI Q BT (total 900 EUR) Tj ET BI /W 8 /H 3 /BPC 1 /IM true ID \x01\x02\x00EI Q": "  Q BT (total 900 EUR) Tj ET   Q",
+		"BI /F /RL ID \x01\x02\xffEI Q BT (total 900 EUR) Tj ET BI /F /RL ID \x01\x02\x00EI Q":                                       "  Q BT (total 900 EUR) Tj ET   Q",
+		"BI /F /RL ID xEI Q (one) Tj BI /F /RL ID yEI Q (two) Tj BI /F /RL ID z EI Q":                                                "  Q (one) Tj   Q (two) Tj   Q",
+		// The settings say how long the bytes are, so an EI among them does not end the image.
+		"BI/W 2/H 2/BPC 8/CS/RGB ID a EI Q (b) TEI Q":                      "  Q",
+		"BI /W 10 /H 1 /BPC 8 /CS [/I /RGB 1 <00>] ID\r\na EI Q (b)\nEI Q": "  Q",
+		"BI /F /Fl /L 9 ID a EI Q (b EI Q":                                 "  Q",
+		"BI /W 9 /H 9 /BPC 8 /CS /G ID short EI Q":                         "  Q", // wrong settings: by the look of it
+		"BI /W 1 ID ( EI": " ",
+		"BI ID":           "BI ID",
+		"(BI ID \\":       "(BI ID \\",
+		"<BI ID":          "<BI ID",
 	} {
 		if got, _ := cutInlineImages([]byte(in)); string(got) != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -334,5 +344,28 @@ func TestEmailWithSloppyHeaders(t *testing.T) {
 		"Subject: Report\nAttachments (not read): my report.pdf\n\nHi")
 	if text, _, err := extractDocument("a.eml", []byte("Subject: x\r\nContent-Type: multipart/mixed; name=no boundary\r\n\r\nThe text")); err != nil || !strings.Contains(text, "The text") {
 		t.Errorf("no boundary: %v %q", err, text)
+	}
+}
+
+// Many saves that name one large list without a place in it, and a long content type with many bad parameters, took time
+// that grew with the square of the file.
+func TestHostileDocumentsAreReadInLinearTime(t *testing.T) {
+	s := pptRec(0x0F, 0x03E8, pptRec(0x0F, 0x0FF0, pptEntry(1, "Title")))
+	s = append(s, pptRec(0x0F, pptSlide, pptText8("one"))...)
+	dir, last := uint32(len(s)), uint32(0)
+	s = append(s, pptRec(0, 0x1772, make([]byte, 2<<20))...)
+	for len(s) < 4<<20 {
+		edit := uint32(len(s))
+		s = append(s, pptRec(0, 0x0FF5, le32(0, 0, last, dir, 1, 5, 0))...)
+		last = edit
+	}
+	ppt := pptFile(s, pptRec(0, 0x0FF6, le32(20, 0xE391C05F, last)))
+	eml := []byte("From: ann@example.local\r\nContent-Type: a/" + strings.Repeat("b", 400_000) + "; =x" + strings.Repeat(";a", 40_000) + "\r\n\r\nhello\r\n")
+	for name, d := range map[string][]byte{"a.ppt": ppt, "a.eml": eml} {
+		start := time.Now()
+		_, _, err := extractDocument(name, d)
+		if took := time.Since(start); took > 8*time.Second {
+			t.Errorf("%s: %v (%v)", name, took, err)
+		}
 	}
 }

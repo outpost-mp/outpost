@@ -80,6 +80,7 @@ func (c *Controller) buildConfigExport() (*configExport, error) {
 		return nil, err
 	}
 	stripSecrets(settings)
+	delete(settings, "last_backup") // what happened to this controller's own backup, with its folder: no setting
 	return &configExport{Format: configExportFormat, Outpost: Version, Exported: time.Now().UTC(), Settings: settings, Templates: tpl, NodeLabels: labels}, nil
 }
 

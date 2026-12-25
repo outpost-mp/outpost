@@ -8,6 +8,20 @@ import (
 	"time"
 )
 
+// The last backup's result, with the folder it is in, is this controller's own.
+func TestConfigExportLeavesOutTheLastBackup(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	c.settings = defaultSettings()
+	c.settings.LastBackup = &backupCheck{File: "nightly-one.zip"}
+	e, err := c.buildConfigExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := e.Settings["last_backup"]; ok {
+		t.Errorf("exported: %v", v)
+	}
+}
+
 func TestConfigExportHasNoSecretsAndRoundTrips(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"n1": {ID: "n1", Name: "box", Labels: []string{"gpu"}}}}
 	c.settings.AnthropicKeyEnc = "SECRETKEY"

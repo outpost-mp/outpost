@@ -98,8 +98,9 @@ func mailMediaType(v string) (string, map[string]string) {
 		return kind, params
 	}
 	params = map[string]string{}
+	// Each one is read behind a short type: behind the header's own, a long type with many of them took minutes.
 	for _, one := range strings.Split(v, ";")[1:] {
-		if _, p, err := mime.ParseMediaType(kind + ";" + one); err == nil {
+		if _, p, err := mime.ParseMediaType("a/b;" + one); err == nil {
 			for k, val := range p {
 				params[k] = val
 			}

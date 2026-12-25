@@ -80,12 +80,12 @@ func redact(v any) any {
 			switch {
 			case arg && has:
 				t[i] = name + "=" + removed
-			case secret && isText && !arg:
+			case secret && isText && !strings.HasPrefix(s, "--"): // a key can begin with one "-"
 				t[i] = removed
 			default:
 				t[i] = redact(t[i])
 			}
-			secret = arg && !has
+			secret = arg && !has || isText && diagBearerAlone.MatchString(s)
 		}
 	case string:
 		return withoutAddresses(t)
@@ -94,18 +94,21 @@ func redact(v any) any {
 }
 
 var (
-	diagURL    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
-	diagShare  = regexp.MustCompile(`(^|[\s"'(])(\\\\|//)[^\s\\/"']+`) // \\server\folder or //server/folder
-	diagLookup = regexp.MustCompile(`\blookup [^\s:]+`)                // Go's "dial tcp: lookup NAME on SERVER"
-	diagHost   = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}:\d{1,5}\b`)
-	diagIPv4   = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
-	diagMAC    = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b`)
-	diagIPv6   = regexp.MustCompile(`\w*:[\w:.%]*`) // or anything else with a colon: ParseAddr decides
+	diagBearer      = regexp.MustCompile(`(?i)\b(bearer\s+)[^\s"',;]+`)
+	diagBearerAlone = regexp.MustCompile(`(?i)\bbearer\s*$`) // the token is the next argument
+	diagURL         = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+	diagShare       = regexp.MustCompile(`(^|[\s"'(])(\\\\|//)[^\s\\/"']+`) // \\server\folder or //server/folder
+	diagLookup      = regexp.MustCompile(`\blookup [^\s:]+`)                // Go's "dial tcp: lookup NAME on SERVER"
+	diagHost        = regexp.MustCompile(`\b(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}:\d{1,5}\b`)
+	diagIPv4        = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	diagMAC         = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b`)
+	diagIPv6        = regexp.MustCompile(`\w*:[\w:.%]*`) // or anything else with a colon: ParseAddr decides
 )
 
-// withoutAddresses takes web, network and hardware addresses out of a text: they can stand in any field (a proxy list, the
-// address a node connected from, an error). This machine's own (127.0.0.1, 0.0.0.0) say nothing and stay.
+// withoutAddresses takes web, network and hardware addresses, and the token after "Bearer", out of a text: they can
+// stand in any field (a proxy list, the address a node connected from, an error). This machine's own (127.0.0.1, 0.0.0.0) say nothing and stay.
 func withoutAddresses(s string) string {
+	s = diagBearer.ReplaceAllString(s, "${1}"+removed)
 	s = diagURL.ReplaceAllString(s, removed)
 	s = diagShare.ReplaceAllString(s, "${1}${2}"+removed)
 	s = diagLookup.ReplaceAllString(s, "lookup "+removed)

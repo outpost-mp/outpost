@@ -350,9 +350,13 @@ func TestMCPNodeSaysWhy(t *testing.T) {
 	if s := n.mcpState(); s != "the node is paused" {
 		t.Errorf("%q", s)
 	}
+	n.tell("mcp.start", MCPStart{RunID: "dddddddddddd"})
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "dddddddddddd" || s.Error != "the node is paused" || !s.Busy {
+		t.Errorf("paused: %+v", s)
+	}
 	n.pause.on = false
 	n.tell("mcp.start", MCPStart{RunID: "aaaaaaaaaaaa"})
-	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "aaaaaaaaaaaa" || !strings.Contains(s.Error, "not finished checking") {
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "aaaaaaaaaaaa" || !strings.Contains(s.Error, "not finished checking") || !s.Busy {
 		t.Errorf("before the check is done: %+v", s)
 	}
 	n.mcp.start = func(*sandbox.SealedSpec) (*sandbox.SealedProc, error) { return nil, errors.New("no") }

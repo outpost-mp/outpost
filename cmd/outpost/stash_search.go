@@ -286,6 +286,8 @@ type StashHit struct {
 	Stash string  `json:"stash,omitempty"`
 	Fused float64 `json:"-"` // what the list is ordered by, 0 to 1
 
+	before int // passages of its file before it with the same text (passageRef)
+
 	near  float64 // closeness from which a question is about the stash (nearFor), or 0 for not known
 	mean  float64 // closeness of the question to the passages of its stash on average, or -1 without vectors
 	share float64 // how much of the question its words are, 0 to 1

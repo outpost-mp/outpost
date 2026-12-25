@@ -699,8 +699,10 @@ func TestSourceChipOpensItsOwnPassage(t *testing.T) {
 	was := src
 	was.Index = 1 // what older versions saved: its place in the list
 	b, _ = json.Marshal(was)
-	if json.Unmarshal(b, &old); old != src {
+	if json.Unmarshal(b, &old); old.Index < minPassageRef {
 		t.Errorf("an answer of an older version: %+v", old)
+	} else if s := r.c.stashGet(v.ID); s.findPassageLocked(old.Index) != s.findPassageLocked(src.Index) {
+		t.Errorf("an answer of an older version opens passage %d", s.findPassageLocked(old.Index))
 	}
 	open := func() (int, string) {
 		rec := r.do("GET", "/api/stash/"+v.ID+"/passages/"+strconv.Itoa(src.Index), "")
@@ -793,4 +795,63 @@ func TestFolderNamesAreReadUnderTheirLock(t *testing.T) {
 		_, _ = c.stashCreate("", "N1", "", "")
 	}
 	<-done
+}
+
+// The passages of a table all begin with its first row; each answer still opens its own.
+func TestSourceOfALongTableOpensItsOwnPassage(t *testing.T) {
+	head := "Order number\tCustomer name\tDelivery address\tPostal code\tCity\tCountry\tProduct description\tQuantity ordered\tUnit price\tDiscount\tShipping method\tTracking number\tOrder status\tResponsible employee\tRemarks from customer\tInvoice sent"
+	var b strings.Builder
+	for p := range 3 {
+		fmt.Fprintf(&b, "[page %d]\n%s\n", p+1, head)
+		for i := range 40 {
+			fmt.Fprintf(&b, "%d\tCust%d\tStreet\t1\tCity\tNL\tpump\t2\t3\t4\tpost\tT%d\topen\tAnn\tnone\tyes\n", i, i, p)
+		}
+	}
+	ps := cutPassages("r", "orders.pdf", b.String(), 800, 120)
+	if len(ps) < 6 || snippetOf(ps[0].Text) != snippetOf(ps[1].Text) {
+		t.Fatalf("%d passages, or they do not begin alike", len(ps))
+	}
+	s := &Stash{Resources: []*Resource{{ID: "r", Name: "orders.pdf"}}, idx: &stashIndex{ps: ps}}
+	for i, p := range ps {
+		if got := s.findPassageLocked(passageRef("orders.pdf", p.Text, 0)); got != i {
+			t.Errorf("passage %d opens %d", i, got)
+		}
+	}
+	// Of an answer of an older version only the start and the page are known.
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 1)); got != -1 {
+		t.Errorf("several on that page fit, and %d was taken", got)
+	}
+	s.idx.ps = []Passage{ps[0], ps[len(ps)-1]}
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 3)); got != 1 {
+		t.Errorf("the one on page 3 is 1, not %d", got)
+	}
+	s.idx.ps = s.idx.ps[:1]
+	if got := s.findPassageLocked(snippetRef("orders.pdf", snippetOf(ps[0].Text), 2)); got != 0 {
+		t.Errorf("the only one is 0, not %d", got)
+	}
+	// The same text more than once in a file.
+	s.idx.ps = []Passage{{Res: "r", Text: "Same."}, {Res: "r", Text: "Other."}, {Res: "r", Text: "Same."}}
+	for before, want := range []int{0, 2, 2} {
+		if got := s.findPassageLocked(passageRef("orders.pdf", "Same.", before)); got != want {
+			t.Errorf("repeat %d opens %d, want %d", before, got, want)
+		}
+	}
+}
+
+// What the search says of a passage leads back to it, also when its file holds the same text twice.
+func TestSearchTellsRepeatsApart(t *testing.T) {
+	r := newStashRig(t)
+	v := r.create(`{"name":"M"}`)
+	r.upload(v.ID, "a.txt", "[page 1]\nThe pump warranty lasts twelve months.\n[page 2]\nThe pump warranty lasts twelve months.\n")
+	s := r.c.stashGet(v.ID)
+	r.idle(s)
+	hits, _, err := r.c.stashSearch(t.Context(), []string{v.ID}, "pump warranty months", 5)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("%d hits, %v", len(hits), err)
+	}
+	for _, h := range hits {
+		if got := s.findPassageLocked(passageRef(h.ResName, h.Text, h.before)); got != h.Index {
+			t.Errorf("the hit at %d opens %d", h.Index, got)
+		}
+	}
 }

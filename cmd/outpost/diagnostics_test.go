@@ -37,6 +37,19 @@ func TestRedactRemovesSecrets(t *testing.T) {
 	}
 }
 
+func TestRedactKeysInArguments(t *testing.T) {
+	out := string(redactedJSON(map[string]any{"error": "sent Authorization: Bearer hidden1, refused", "args": []string{"--api-key", "-hidden2", "--ctx", "4096",
+		"--hf-token", "--threads", "8", "--header", "Authorization: Bearer hidden3", "--header", "Authorization:", "Bearer", "hidden4", "--api-key", "-x-token", "hidden5", "--port", "1"}}))
+	if strings.Contains(out, "hidden") {
+		t.Errorf("a key is left in:\n%s", out)
+	}
+	for _, keep := range []string{`"4096"`, `"--threads"`, `"8"`, `"--port"`, ", refused"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("%s was taken out:\n%s", keep, out)
+		}
+	}
+}
+
 // fakeNodeServer plays a node: it answers node.ask over a real WebSocket.
 func fakeNodeServer(t *testing.T, c *Controller, n *Node, answer bool) *nodeConn {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -323,12 +323,26 @@ func TestMemberOpensOnlyAPassageOfTheSearchableFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Resources = []*Resource{{ID: "r", Name: "a.txt"}}
-	s.idx = &stashIndex{ps: []Passage{{Res: "r", N: 1, Text: "The pump is blue."}}}
-	path := fmt.Sprintf("/api/stash/%s/passages/%d", s.ID, passageRef("a.txt", "The pump is blue."))
+	s.idx = &stashIndex{ps: []Passage{{Res: "r", N: 1, Text: "Before it."}, {Res: "r", N: 2, Text: "The pump is blue."}, {Res: "r", N: 3, Text: "After it."}}}
+	path := fmt.Sprintf("/api/stash/%s/passages/%d", s.ID, passageRef("a.txt", "The pump is blue.", 0))
 	for who, want := range map[string]int{"B": 200, "C": 200, "D": 404} {
 		if code, body := call(who, "GET", path, ""); code != want {
 			t.Errorf("%s: %d %s", who, code, body)
 		}
+	}
+	if _, body := call("C", "GET", path, ""); !strings.Contains(body, "pump") || strings.Contains(body, "Before it") || strings.Contains(body, "After it") {
+		t.Errorf("a member is shown more than the passage: %s", body)
+	}
+	if _, body := call("A", "GET", path, ""); !strings.Contains(body, "Before it") || !strings.Contains(body, "After it") {
+		t.Errorf("the owner misses the text around it: %s", body)
+	}
+	for _, n := range []string{"0", "1", "2", "-1", "x", "%31"} { // places in the list would read out the whole folder
+		if code, body := call("C", "GET", "/api/stash/"+s.ID+"/passages/"+n, ""); code != 404 || strings.Contains(body, "pump") {
+			t.Errorf("a member opened place %s: %d %s", n, code, body)
+		}
+	}
+	if code, body := call("A", "GET", "/api/stash/"+s.ID+"/passages/1", ""); code != 200 {
+		t.Errorf("the owner's search opens passages by place: %d %s", code, body)
 	}
 	for _, x := range [][2]string{{"GET", ""}, {"POST", "/resources?name=a.txt"}, {"POST", "/search"}, {"DELETE", ""}} {
 		if code, body := call("C", x[0], "/api/stash/"+s.ID+x[1], ""); code != 404 {

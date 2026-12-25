@@ -1038,6 +1038,9 @@ func pptPersist(f *oleFile, s []byte) map[uint32]uint32 {
 		for len(list) >= 4 { // a first number and a count, then that many places
 			head := le.Uint32(list)
 			list = list[4:]
+			if entries++; entries > 1<<20 { // a head without places counts too: many saves can name one large list
+				return nil
+			}
 			for id, n := head&0xFFFFF, head>>20; n > 0 && len(list) >= 4; id, n = id+1, n-1 {
 				if entries++; entries > 1<<20 {
 					return nil
