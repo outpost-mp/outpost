@@ -212,6 +212,7 @@ type Task struct {
 	thinkCuts map[string]int // per node: calls whose thinking was thrown away at its limit (nodeCall)
 	stallNote time.Time      // time of the stall warning event, so it is not counted as life
 
+	holdsProject bool       // its run has the project's slot (execTask); mu
 	projectWaits int        // runs of it that wait for the project before the attached files go in (placeStart); mu
 	placeMu      sync.Mutex // held while the attached files go into the project; taken with no other lock held
 
@@ -289,6 +290,12 @@ func (t *Task) retire() {
 	t.waitStopped()
 	t.placeMu.Lock()
 	defer t.placeMu.Unlock()
+	if rels, err := t.startFiles(); t.ProjectID != "" && err == nil && len(rels) > 0 && len(readManifest(t.roundDir(0)).Files) > 0 {
+		// A restart cut the placing short and no run went on with it.
+		if err := t.unplace(errTaskDeleted); err != errTaskDeleted {
+			log.Printf("task %s was deleted: %v", t.ID, err)
+		}
+	}
 }
 
 // waitStopped waits, up to retireWait, for the task's goroutine to end.

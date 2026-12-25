@@ -761,3 +761,37 @@ func TestFailureSaysWhenTheProjectIsNotAsItWas(t *testing.T) {
 		t.Errorf("tried again: %q", tk.Error)
 	}
 }
+
+// A restart cut the placing short, and the task is deleted before a run went on with it.
+func TestDeleteAfterARestartDuringThePlacementPutsEverythingBack(t *testing.T) {
+	c, p, tk, _ := placeRig(t, "main.go", "zip", "new.go", "n")
+	was := treeOf(t, p.repoDir())
+	if err := tk.keepStart(t.Context(), []string{"main.go", "new.go"}); err != nil {
+		t.Fatal(err)
+	}
+	writeAt(t, filepath.Join(p.repoDir(), "main.go"), "zip")
+	writeAt(t, filepath.Join(p.repoDir(), "new.go"), "n")
+	c.deleteTaskNow(tk)
+	if now := treeOf(t, p.repoDir()); now != was {
+		t.Errorf("the project was %s and is %s", was, now)
+	}
+	if _, err := os.Stat(tk.dir); !os.IsNotExist(err) {
+		t.Errorf("the task's folder: %v", err)
+	}
+}
+
+// An update must not restart the controller while a finished task still commits and pushes.
+func TestTaskThatStillPushesHoldsAnUpdate(t *testing.T) {
+	c, _, tk, _ := placeRig(t, "main.go", "zip")
+	if c.tasksBusy() {
+		t.Fatal("busy with nothing going on")
+	}
+	tk.setHoldsProject(true)
+	if !c.tasksBusy() {
+		t.Error("the commit and push do not count")
+	}
+	tk.setHoldsProject(false)
+	if c.tasksBusy() {
+		t.Error("still busy afterwards")
+	}
+}

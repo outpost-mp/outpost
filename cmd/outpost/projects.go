@@ -232,7 +232,8 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 		}
 		t.setStatus("running")
 	}
-	defer func() { <-p.slot }()
+	t.setHoldsProject(true)
+	defer func() { t.setHoldsProject(false); <-p.slot }()
 	c.runWithTaskModels(ctx, t)
 	t.mu.Lock()
 	done := t.Status == "done"
@@ -240,6 +241,12 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 	if done && p.GitURL != "" {
 		c.exportRound(t, p)
 	}
+}
+
+func (t *Task) setHoldsProject(on bool) {
+	t.mu.Lock()
+	t.holdsProject = on
+	t.mu.Unlock()
 }
 
 // ---------- HTTP ----------
