@@ -54,3 +54,27 @@ func TestMemoryLimitOfAContainer(t *testing.T) {
 		t.Errorf("a full machine: %v", mi)
 	}
 }
+
+func TestCPULimitOfAContainer(t *testing.T) {
+	for _, c := range []struct {
+		files map[string]string
+		want  int
+	}{
+		{map[string]string{"cpu.max": "50000 100000\n"}, 1},
+		{map[string]string{"cpu.max": "100000 100000\n"}, 1},
+		{map[string]string{"cpu.max": "150000 100000\n"}, 2},
+		{map[string]string{"cpu.max": "max 100000\n"}, 0},
+		{map[string]string{"cpu/cpu.cfs_quota_us": "400000\n", "cpu/cpu.cfs_period_us": "100000\n"}, 4},
+		{map[string]string{"cpu/cpu.cfs_quota_us": "-1\n", "cpu/cpu.cfs_period_us": "100000\n"}, 0},
+		{nil, 0},
+	} {
+		dir := t.TempDir()
+		for name, text := range c.files {
+			os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700)
+			os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600)
+		}
+		if got := cgroupCPUs(dir); got != c.want {
+			t.Errorf("%v: %d, want %d", c.files, got, c.want)
+		}
+	}
+}

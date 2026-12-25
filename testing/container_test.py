@@ -92,14 +92,14 @@ def main():
     st, _ = api("POST", "/api/setup", {"password": "container-test-pw"})
     check("first password", st == 200, st)
     token = api("POST", "/api/tokens", {})[1]["token"]
-    node("--join", token, limits=("--memory", "1g", "--cpus", "2"))
+    node("--join", token, limits=("--memory", "1g", "--cpus", "1"))
     got = until(online)
     check("the node joins", len(got) == 1, docker("logs", "--tail", "10", NODE, ok=False))
     if not got:
         return
     first, h = got[0]["id"], got[0]["hello"]
     check("the node reports its memory limit", h["ram_bytes"] <= 1 << 30, h["ram_bytes"])
-    check("the node reports its CPU limit", h["cpu"]["threads"] <= 2, h["cpu"])
+    check("the node reports its CPU limit", h["cpu"]["threads"] == 1, h["cpu"])
     check("the node says that it is a container", h.get("container") is True)
     api("POST", f"/api/nodes/{first}/settings", {"exec_enabled": True, "sandbox": "strict"})
     layers = until(lambda: next((n["hello"].get("sandbox_layers") for n in online() if n["hello"].get("sandbox") == "strict"), None)) or []

@@ -2,7 +2,7 @@
 title: Container image for Docker and Unraid
 status: Built (this PR); tried in Docker on Linux in the cloud; untested with graphics cards, on Unraid and in Kubernetes
 size: M
-manual: testing/container_test.py runs in the workflow "Container image", nightly and before each image is published
+manual: testing/container_test.py runs in the workflow "Container image test", nightly and before each image is published
 ---
 One image, `ghcr.io/outpost-mp/outpost`, for the controller and for a node (beta), amd64 and arm64. User page: [containers.md](../containers.md). For machines made by a tool there is [first-boot.md](../first-boot.md) with cloud-init files, instead of a Terraform example.
 

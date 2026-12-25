@@ -70,6 +70,9 @@ func (c *Controller) newerOwnReleaseLocked() *Release {
 
 // restartIntoRelease installs rel and restarts the controller into it. It only returns when that failed.
 func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
+	if inContainer() { // before anything is saved, stopped or installed
+		return errors.New("this controller " + msgImageDecides)
+	}
 	if c.restartHook != nil {
 		return c.restartHook(rel)
 	}

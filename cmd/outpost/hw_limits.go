@@ -80,11 +80,39 @@ func capMeminfo(mi map[string]uint64, root string) {
 	mi["SwapTotal"], mi["SwapFree"] = m.swap, 0
 }
 
-// cpuCount is how many CPUs this program may use: those it may run on, less where a container has a CPU limit
-// (which Go reads for GOMAXPROCS).
+// cgroupCPUs is the CPU limit rounded up to whole CPUs, or 0 when there is none.
+func cgroupCPUs(root string) int {
+	read := func(name string) (string, bool) {
+		b, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(string(b)), true
+	}
+	quota, period := "", ""
+	if v, ok := read("cpu.max"); ok {
+		quota, period, _ = strings.Cut(v, " ")
+	} else if v, ok := read("cpu/cpu.cfs_quota_us"); ok {
+		quota = v
+		period, _ = read("cpu/cpu.cfs_period_us")
+	}
+	q, err1 := strconv.Atoi(quota) // "max" and -1: no limit
+	p, err2 := strconv.Atoi(period)
+	if err1 != nil || err2 != nil || q <= 0 || p <= 0 {
+		return 0
+	}
+	return (q-1)/p + 1
+}
+
+// cpuCount is how many CPUs this program may use: those it may run on, less where a container has a CPU limit. Go
+// reads that limit for GOMAXPROCS, but never goes below 2.
 func cpuCount() int {
 	if runtime.GOOS != "linux" {
 		return runtime.NumCPU()
 	}
-	return min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
+	n := min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
+	if l := cgroupCPUs(cgroupRoot); l > 0 {
+		n = min(n, l)
+	}
+	return n
 }

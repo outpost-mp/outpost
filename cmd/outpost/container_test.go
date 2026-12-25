@@ -171,3 +171,20 @@ func TestSameJoinCodeAgain(t *testing.T) {
 		t.Error("a code this node did not join with is taken for one")
 	}
 }
+
+// Automatic install and the restart it leads to leave a controller in a container alone, before anything is stopped.
+func TestAutoInstallLeavesAContainerAlone(t *testing.T) {
+	c := holdRig(t)
+	restarts := 0
+	c.restartHook = func(*Release) error { restarts++; return nil }
+	t.Setenv("OUTPOST_CONTAINER", "1")
+	c.autoInstall()
+	if err := c.restartIntoRelease(c.releases[thisPlatform()], "test"); err == nil || restarts != 0 {
+		t.Fatalf("in a container: %d restarts, %v", restarts, err)
+	}
+	t.Setenv("OUTPOST_CONTAINER", "")
+	c.autoInstall()
+	if restarts != 1 {
+		t.Fatalf("outside a container: %d restarts", restarts)
+	}
+}

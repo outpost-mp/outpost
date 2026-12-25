@@ -17,7 +17,7 @@ Then open `https://192.0.2.10:8443` and choose the admin password.
 
 - **Do that right away.** Whoever opens the page first chooses the password. An ordinary install accepts only visitors from the local network for that step; Docker can make every visitor look like one, so do not open the port to the internet before the password is set.
 - **`--advertise` is needed.** It is the address in every join code, and a container cannot see the address of its machine. Without it the controller stops and says so. If you publish another port (`-p 9443:8443`), name that one: `--advertise https://192.0.2.10:9443`.
-- **Everything is in the volume** at `/var/lib/outpost`: accounts, chats, projects, settings, the certificate, models. Lose it and the nodes no longer know this controller. [Backups](operations.md) work as usual; a backup folder needs a volume of its own (`-v /mnt/backup:/backup`).
+- **Everything is in the volume** at `/var/lib/outpost`: accounts, chats, projects, settings, the certificate, models. Lose it and the nodes no longer know this controller. [Backups](operations.md) work as usual; a backup folder needs a volume of its own (`-v /mnt/backup:/backup`). [Restoring one](#commands-in-the-container) takes a command.
 - Settings an ordinary install has in its service go after `controller`, for example `--setup-allow-from 203.0.113.0/24`.
 
 ## A node
@@ -64,7 +64,7 @@ docker run …                # the same command as before
 
 With Compose: `docker compose pull && docker compose up -d`. Update nodes first and the controller last, as Outpost does by itself elsewhere; a short time on two versions does no harm.
 
-To stay on one version, or to go back, name it: `ghcr.io/outpost-mp/outpost:1.5.18`. There is an image of every stable release since containers were added, none of the branch builds. When a newer image starts on older data, the controller first copies its settings, accounts and node list to `agent/state-before-<version>` in its data folder. If a newer version changed how data is stored, an older image refuses to start and says which files to put back.
+To stay on one version, or to go back, name it: `ghcr.io/outpost-mp/outpost:1.5.18`. Stable releases have an image, from the first one after containers were added; branch builds have none. When a newer image starts on older data, the controller first copies its settings, accounts and node list to `agent/state-before-<version>` in its data folder. If a newer version changed how data is stored, an older image refuses to start and says which files to put back.
 
 Restarting the controller cuts off downloads and copies that are running, so look at the Nodes and Models pages first. The hold that protects them elsewhere cannot work when Docker stops the container.
 
@@ -101,6 +101,13 @@ There is no Helm chart. The image keeps the rules a cluster expects: all state i
 docker logs -f outpost
 docker exec -it outpost outpost reset-password && docker restart outpost
 docker exec outpost-node outpost doctor
+```
+
+Restoring a backup (`backup.opb` in the current folder) into an empty volume, before the controller is started there:
+
+```bash
+docker run -it --rm -v outpost-controller:/var/lib/outpost -v "$PWD:/in:ro" ghcr.io/outpost-mp/outpost:latest \
+  install controller --restore /in/backup.opb --no-service
 ```
 
 Moving an installed controller into a container: stop it for good (`sudo systemctl disable --now outpost-controller`), copy `/var/lib/outpost/controller` into the volume as `controller`, and start the container with the old `--advertise` address. [Moving the controller](moving.md) has the rest.
