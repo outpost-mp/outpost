@@ -179,5 +179,6 @@ func (n *Node) resendHello() {
 	h := n.hello()
 	if n.send("node.hello_update", h) == nil {
 		n.stats.follow(h.gpuDirs)
+		n.tools.told(h.Tools)
 	}
 }
