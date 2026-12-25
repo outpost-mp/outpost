@@ -163,6 +163,9 @@ type JobRec struct {
 	due        int64  // monoNow after which the controller stops waiting for the node's report (jobDueAfter); c.mu
 	item       string // the chat, task, picture or 3D model the job worked for (forget.go)
 	dropped    bool   // that item was deleted while the job ran: the record goes when the job ends
+	// What only a job that has not ended has (finishJobLocked clears both):
+	wait chan *JobResult   // whoever dispatched it waits here for its result; nil when nobody does
+	srcs map[string]string // input path -> file on the controller, for its node to download
 }
 
 type Controller struct {
@@ -224,8 +227,8 @@ type Controller struct {
 	loginFails  map[string][]time.Time
 	loginBusy   map[string]int // sign-ins whose password is being checked, by the same keys (loginTurn)
 	loginWake   wakeup
-	jobs        map[string]*JobRec
-	jobOrder    []string
+	jobs        map[string]*JobRec   // with jobOrder changed only by addJobLocked and dropJobLocked
+	jobOrder    []string             // their ids, oldest first
 	forgotten   map[string]time.Time // ids of deleted items, for jobs that start after the delete (forget.go)
 	releases    map[string]*Release
 	ghState     ghUpdateState
@@ -241,15 +244,13 @@ type Controller struct {
 	settingsSaved []byte                                   // the settings as they were last saved (saveSettingsLocked)
 	admitHook     func(http.ResponseWriter, *http.Request) // nil outside the access table test: see admitted
 	nt            notifier
-	waiters       map[string]chan *JobResult
 	models        map[string]*ModelRec
 	runtimes      map[string]*RuntimeRec
 	rtCache       *runtimeCache
-	cad           *cadStore                    // 3D models (cad.go)
-	gens          *genStore                    // image generation: queue, stored results, settings (controller_images.go)
-	links         linkBook                     // measured speed and delay between nodes (controller_links.go), in memory only
-	pipelines     map[string]*pipeline         // model setups in progress; cancel stops one
-	jobBlobs      map[string]map[string]string // job -> input path -> file on the controller, for nodes to download
+	cad           *cadStore            // 3D models (cad.go)
+	gens          *genStore            // image generation: queue, stored results, settings (controller_images.go)
+	links         linkBook             // measured speed and delay between nodes (controller_links.go), in memory only
+	pipelines     map[string]*pipeline // model setups in progress; cancel stops one
 	tasks         map[string]*Task
 	move          moveState            // notices about a moved controller and the line of its starts (controller_move.go)
 	recovered     recoveredNotes       // damaged state files found at start-up (recovered.go)
@@ -344,7 +345,6 @@ func runController(args []string) error {
 		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]savedSession{}, loginFails: map[string][]time.Time{},
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{},
-		waiters:       map[string]chan *JobResult{},
 		pipelines:     map[string]*pipeline{},
 		resumeWake:    make(chan struct{}, 1),
 	}

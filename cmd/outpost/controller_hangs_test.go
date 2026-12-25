@@ -130,11 +130,11 @@ func TestJobTheNodeNeverReportsIsGivenUp(t *testing.T) {
 		t.Error("the node was not told to stop the job")
 	}
 	c.mu.Lock()
-	status, waiting := job.Status, len(c.waiters)
+	status, waiting := job.Status, job.wait != nil
 	online := c.peekLiveLocked("n").conn != nil
 	c.mu.Unlock()
-	if status != "lost" || waiting != 0 || !online {
-		t.Errorf("job %q, %d waiting, node connected %v; want lost, 0, true", status, waiting, online)
+	if status != "lost" || waiting || !online {
+		t.Errorf("job %q, waiting %v, node connected %v; want lost, false, true", status, waiting, online)
 	}
 
 	// The node's report, should it come after all, changes nothing.

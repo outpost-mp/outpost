@@ -13,8 +13,8 @@ func rolloutRig(t *testing.T) *Controller {
 	rolloutPoll, rolloutBackWait, rolloutCallWait = 10*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	t.Cleanup(func() { rolloutPoll, rolloutBackWait, rolloutCallWait = p, b, w })
 	c := &Controller{dataDir: t.TempDir(), jobs: map[string]*JobRec{},
-		waiters: map[string]chan *JobResult{}, releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
-		nodes: map[string]*NodeRec{}}
+		releases: map[string]*Release{"linux-amd64": {Platform: "linux-amd64", Version: "9.9.9"}},
+		nodes:    map[string]*NodeRec{}}
 	for _, id := range []string{"a", "b", "c"} {
 		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: "linux", Arch: "amd64", AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
 		c.liveLocked(id).conn = fakeNodeServer(t, c, nil, false)

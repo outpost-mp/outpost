@@ -205,7 +205,7 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 
 func newShotController(bin string) *Controller {
 	return &Controller{
-		jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{},
+		jobs: map[string]*JobRec{},
 		nodes: map[string]*NodeRec{"n": {ID: "n", Name: "n", ExecEnabled: true,
 			Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "chromium", Cmd: "chromium", Path: bin}}}}},
 	}

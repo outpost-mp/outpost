@@ -77,8 +77,8 @@ var waitLocks = map[string]bool{
 // waitNever are methods of this package that look like a wait and are not, as "Type.name", with the reason. Their
 // callers are not charged with them.
 var waitNever = map[string]string{
-	"Controller.notifyWaiterLocked": "the waiter's channel has room for one result and is taken off the list before the send",
-	"Task.deliverAnswer":            "the question's channel has room for one answer and is taken off the list before the send",
+	"JobRec.notifyWaiter": "the waiter's channel has room for one result and is taken off the list before the send",
+	"Task.deliverAnswer":  "the question's channel has room for one answer and is taken off the list before the send",
 }
 
 // waitAllow lists findings that were looked at and are safe, as "file.go: Func: holds L and ...".

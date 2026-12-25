@@ -204,7 +204,7 @@ func (c *Controller) effectiveMaxLocked(n *NodeRec) int {
 func (c *Controller) runningLocked(nodeID string) int {
 	k := 0
 	for _, j := range c.jobs {
-		if j.NodeID == nodeID && (j.Status == "dispatched" || j.Status == "running") {
+		if j.NodeID == nodeID && j.active() {
 			k++
 		}
 	}
@@ -215,7 +215,7 @@ func (c *Controller) runningLocked(nodeID string) int {
 func (c *Controller) runningByNodeLocked() map[string]int {
 	out := map[string]int{}
 	for _, j := range c.jobs {
-		if j.Status == "dispatched" || j.Status == "running" {
+		if j.active() {
 			out[j.NodeID]++
 		}
 	}
@@ -707,17 +707,12 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	job.Spec, _ = json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: "allow"}) // typed by the owner: trusted
-	rec := &JobRec{ID: job.JobID, NodeID: id, NodeName: displayName(n), Kind: "exec", Command: req.Command, Status: "dispatched", Created: time.Now()}
-	rec.due = monoNow() + int64(jobDueAfter(job.TimeoutS))
-	c.addJobLocked(rec)
+	rec := c.newJobLocked(id, job, req.Command)
 	c.mu.Unlock()
 
 	if err := nc.send("job.dispatch", job); err != nil {
 		c.mu.Lock()
-		rec.Status = "failed"
-		now := time.Now()
-		rec.Ended = &now
-		rec.Result = &JobResult{JobID: rec.ID, Status: "failed", Error: errf("send_failed", true, "%v", err)}
+		c.finishJobLocked(rec, "failed", errf("send_failed", true, "%v", err))
 		c.mu.Unlock()
 		writeJSON(w, 502, map[string]string{"error": "could not reach node: " + err.Error()})
 		return
@@ -733,20 +728,6 @@ func displayName(n *NodeRec) string {
 		return n.Hello.Hostname
 	}
 	return n.ID
-}
-
-func (c *Controller) addJobLocked(j *JobRec) {
-	c.jobs[j.ID] = j
-	c.jobOrder = append(c.jobOrder, j.ID)
-	for i := 0; i < len(c.jobOrder) && len(c.jobOrder) > maxJobsKept; {
-		old := c.jobs[c.jobOrder[i]]
-		if old != nil && (old.Status == "dispatched" || old.Status == "running") {
-			i++ // a command that runs for days must not keep every job after it, each with up to a megabyte of output
-			continue
-		}
-		delete(c.jobs, c.jobOrder[i])
-		c.jobOrder = slices.Delete(c.jobOrder, i, i+1)
-	}
 }
 
 // handleGetJob answers with one job. The record is live and can carry a megabyte of output, so it is

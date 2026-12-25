@@ -153,9 +153,8 @@ func TestServeJobInput(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "data.bin")
 	os.WriteFile(f, []byte("payload"), 0o644)
 	c := &Controller{
-		nodes:    map[string]*NodeRec{"n1": {ID: "n1", KeyHash: hashSecret("node", "key1")}, "n2": {ID: "n2", KeyHash: hashSecret("node", "key2")}},
-		jobs:     map[string]*JobRec{"job1": {ID: "job1", NodeID: "n1"}},
-		jobBlobs: map[string]map[string]string{"job1": {"assets/data.bin": f}},
+		nodes: map[string]*NodeRec{"n1": {ID: "n1", KeyHash: hashSecret("node", "key1")}, "n2": {ID: "n2", KeyHash: hashSecret("node", "key2")}},
+		jobs:  map[string]*JobRec{"job1": {ID: "job1", NodeID: "n1", srcs: map[string]string{"assets/data.bin": f}}},
 	}
 	get := func(key, job, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/v1/jobs/"+job+"/inputs?path="+url.QueryEscape(path), nil)

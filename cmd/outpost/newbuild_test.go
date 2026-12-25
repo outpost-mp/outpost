@@ -16,7 +16,7 @@ import (
 func (g *loadNode) answersOnlyOn(t *testing.T, crash string, builds ...string) {
 	t.Helper()
 	c := g.c
-	c.waiters, c.jobs = map[string]chan *JobResult{}, map[string]*JobRec{}
+	c.jobs = map[string]*JobRec{}
 	c.nodes[g.id].LoadPrefs = &ModelLoad{Name: "m"}
 	was := newBuildSettle
 	newBuildSettle = 5 * time.Second
@@ -42,7 +42,7 @@ func (g *loadNode) answersOnlyOn(t *testing.T, crash string, builds ...string) {
 		json.Unmarshal(b, &job)
 		c.mu.Lock()
 		on := c.nodes[g.id].Hello.Runtime.Build
-		ch := c.waiters[job.JobID]
+		ch := c.jobs[job.JobID].wait
 		c.mu.Unlock()
 		if slices.Contains(builds, on) {
 			ch <- &JobResult{Status: "succeeded", Output: json.RawMessage(`{"text":"OK"}`)}
