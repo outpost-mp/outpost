@@ -764,6 +764,7 @@
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
           <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
+          <p class="hint">A paid model writes the plan only. Your nodes do the work and the fixes, unless “Whole task” is chosen in the message box.</p>
           <div class="lbl">Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></div>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web</label>
@@ -1086,7 +1087,7 @@
         </div>
         <div class="section-head"><h2>Diagnostics</h2></div>
         <div class="card">
-          <p class="hint">One zip to attach to a bug report: the controller's recent log, versions, node hardware and state, and the event logs of the 20 newest tasks. Keys, tokens, passwords and URLs are removed from the settings in it. Nothing is sent anywhere; the file downloads to this browser.</p>
+          <p class="hint">One zip to attach to a bug report: the controller's recent log, versions, node hardware and state, and the event logs of the 20 newest tasks. Keys, tokens, passwords and URLs are removed from the settings in it. Nothing is sent anywhere; the file downloads to this browser. The logs can still name addresses on your network: look through the zip before you share it.</p>
           <label class="check"><input type="checkbox" id="dg-node" checked> Include node and llama-server logs from online nodes</label>
           <label class="check"><input type="checkbox" id="dg-tray" checked> Include tray logs</label>
           <label class="check"><input type="checkbox" id="dg-prompts"> Include task prompts (they may describe private code)</label>

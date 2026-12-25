@@ -568,7 +568,7 @@ function renderPjPanel(p) {
   const groups = { waiting: [], working: [], idle: [], resolved: [] };
   list.forEach((t) => groups[projectGroup(t)].push(t));
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.updated) - new Date(x.updated)));
-  const got = pjData && pjDataFor === p.id, arts = (got && pjData.artifacts) || [];
+  const got = pjData && pjDataFor === p.id, arts = (got && pjData.artifacts) || [], artsN = Math.max(arts.length, (got && pjData.artifacts_total) || 0); // the newest 200 are sent
   const head = (key, name, n, extra = '') => `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="${key}" aria-expanded="${!pjFolded.has(key)}"><b>${name}</b><span class="pj-n">· ${n}</span><span class="pj-chev" aria-hidden="true">${pjFolded.has(key) ? '›' : '⌄'}</span></button>${extra}</div>`;
   const q = fold(pjQuery.trim());
   const sec = (key, name, extra = '') => {
@@ -592,8 +592,8 @@ function renderPjPanel(p) {
   }
   const shown = arts.slice(0, PJ_ARTS_ROW);
   const up = pjCanEdit(p) ? '<span class="spacer"></span><button class="link-btn" data-act="proj-art-up" title="Upload files or folders to this project, or open the ones already uploaded">Upload…</button>' : '';
-  const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', arts.length, up)}
-      ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
+  const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', artsN, up)}
+      ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${artsN}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll Artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll Artifacts right" tabindex="-1">›</button></div>`}</section>`
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">${got ? '· 0' : ''}</span>${up}</div><p class="pj-none">${got ? `Screenshots, builds, result files, files you upload, pull requests and the project's ${pjIsOwner(p) ? '<button class="link-btn" data-act="proj-stash">searchable files</button>' : 'searchable files'} show here.` : 'Loading…'}</p></section>`;
   const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
@@ -958,7 +958,7 @@ function openPjSettings(id = pageArg, focus) {
 
 function openPjArts() {
   const arts = (pjData && pjData.artifacts) || [];
-  setHTML('pj-arts-body', !pjData ? '<p class="hint">Loading…</p>' : arts.length ? `<div class="pj-arts all">${arts.map(pjArtCard).join('')}</div>` : '<p class="hint">Nothing yet.</p>');
+  setHTML('pj-arts-body', !pjData ? '<p class="hint">Loading…</p>' : arts.length ? `${pjData.artifacts_total > arts.length ? `<p class="hint">The newest ${arts.length} of ${pjData.artifacts_total}.</p>` : ''}<div class="pj-arts all">${arts.map(pjArtCard).join('')}</div>` : '<p class="hint">Nothing yet.</p>');
   openModal('modal-pj-arts');
 }
 

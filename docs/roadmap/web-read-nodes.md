@@ -11,7 +11,7 @@ The scripts behind these pages were read line by line. Fixed:
 - A plain user's page asked for a node's history, which only admins get, when it was opened at that node.
 - The "No node has Go" notice installed on the recommended node when another one was picked and the list was drawn again meanwhile. It keeps the pick.
 - A slow **Attach a model server** answer closed or wrote into the dialog of another node, and emptied the key typed there.
-- A node's recent jobs said "No recent jobs" when the cluster's newest jobs simply ran elsewhere. It says what the list covers, and plain users, who are sent no jobs, do not see the section.
+- A node's recent jobs said "No recent jobs" when the cluster's newest jobs simply ran elsewhere. The controller sends each node's own newest jobs now ([web-read-totals.md](web-read-totals.md)), and plain users, who are sent no jobs, do not see the section.
 - **Load model…** took over the context and extra arguments of a model that is no longer in the library for the model shown in its place. A saved setting of such a model says so.
 - A running **Tune this model** shows again, with **Stop**, after a reload or a look at another node; a result shows for an hour.
 - A node that works but dropped out often in the last days was labelled Failed instead of Ready or Working (its Unreliable badge stays).
