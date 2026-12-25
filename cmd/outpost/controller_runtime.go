@@ -73,6 +73,9 @@ func nodeVariant(h *Hello) (variant, note string) {
 			hasGPU = true
 		}
 	}
+	if v := buildForMissingGPU(h, h.Runtime); v != "" {
+		return v, ""
+	}
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[h.Arch]
 	if arch == "" {
 		return "", "llama.cpp has no build for this kind of processor"

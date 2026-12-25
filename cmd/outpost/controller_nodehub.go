@@ -166,6 +166,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
+	c.noteGPUsLocked(n.ID, n.Hello, &hello)
 	n.Hello = &hello
 	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	c.peekLiveLocked(n.ID).restarts = time.Time{}
@@ -431,6 +432,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			c.noteTroubleLocked(nodeID, &hb)
 			c.noteNewBuildLocked(nodeID, &hb)
+			c.noteGPUUnusedLocked(nodeID, &hb)
 			if !env.TS.IsZero() {
 				c.liveLocked(nodeID).setSkew(time.Until(env.TS))
 			}
@@ -526,6 +528,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope) {
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
+				c.noteGPUsLocked(nodeID, n.Hello, &h)
 				n.Hello = &h
 				c.useStore().holds(nodeID, h.Models)
 				c.saveNodesSoonLocked()
