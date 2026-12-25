@@ -387,10 +387,22 @@ func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ch.stopOpinionsLocked()
+	ch.stopAskLocked()
+	if len(ch.Messages) > 0 && ch.Title == chatTitle(ch.Messages[0].Text) { // named after the first message, not by the owner
+		ch.Title = projectConvTitle
+	}
 	ch.Messages, ch.MemTries = []ChatMsg{}, 0
+	ch.Summary, ch.SumCount, ch.SumKey = "", 0, ""
 	ch.Updated = time.Now()
-	ch.saveLocked()
+	ch.saveAsLocked(keepNoOld)
+	c.dropChatFiles(ch.ID)
 	ch.mu.Unlock()
+	c.mu.Lock()
+	c.dropJobsLocked(ch.ID)
+	c.mu.Unlock()
+	c.dropCaptures(ch.ID)
+	c.recallForget(ch.ID)
+	c.kvForgetChat(ch.ID)
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -551,7 +563,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	pr.fromGit = p.GitURL != ""
 	pr.withArtifacts(p.artifactsDir())
 	pr.artsHeld = isCloudPlanner(planner)
-	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
+	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
 	ws := &webStats{carried: pc.opinion != nil}

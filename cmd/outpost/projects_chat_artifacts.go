@@ -68,11 +68,16 @@ func (pr *projectReads) runArtifactTool(name string, s func(string) string, n fu
 		pr.note(strings.TrimSuffix(noteListedArtifacts+"/"+dir, "/"))
 		files, _, cut := listUploads(pr.arts)
 		var b strings.Builder
-		for _, f := range files {
-			if dir != "" && !strings.HasPrefix(f.Path, dir+"/") {
-				continue
+		list := func(dir string) {
+			for _, f := range files {
+				if dir == "" || strings.HasPrefix(f.Path, dir+"/") {
+					fmt.Fprintf(&b, "%s (%s)\n", f.Path, humanBytes(f.Bytes))
+				}
 			}
-			fmt.Fprintf(&b, "%s (%s)\n", f.Path, humanBytes(f.Bytes))
+		}
+		list(dir)
+		if in, ok := strings.CutPrefix(dir+"/", "Artifacts/"); ok && b.Len() == 0 { // the name the place itself goes by
+			list(strings.TrimSuffix(in, "/"))
 		}
 		if cut {
 			b.WriteString("…(more files than can be listed)\n")

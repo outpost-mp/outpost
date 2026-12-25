@@ -116,7 +116,7 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		return nil
 	}
 	pc.mu.Lock()
-	isProject, pid := pc.ParentID == "" && pc.ProjectID != "", pc.ProjectID
+	isProject, pid, owner := pc.ParentID == "" && pc.ProjectID != "", pc.ProjectID, pc.Owner
 	pc.mu.Unlock()
 	if !isProject {
 		return nil
@@ -124,6 +124,10 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 	in := map[string]bool{}
 	post := &StatusPost{}
 	threadPRs := c.threadTaskPRs(pid)
+	needs := map[string]bool{} // threads with a task that waits for the owner
+	if p := c.getProject(pid); p != nil {
+		needs = c.threadsNeedingOwner(p, owner)
+	}
 	for _, it := range items {
 		in[it.id] = true
 		if it.task != nil {
@@ -134,15 +138,18 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		if th := c.getChat(it.id); th != nil {
 			th.mu.Lock()
 			si.Title = th.Title
-			switch threadStateLocked(th, false) {
+			switch threadStateLocked(th, needs[it.id]) {
 			case "working":
 				si.State = "working"
 			case "waiting on the owner":
 				si.State, si.Line = "needs", lastQuestion(it.text)
+				if needs[it.id] {
+					si.Line = threadTaskWaits
+				}
 			}
 			th.mu.Unlock()
 		}
-		if it.errText != "" {
+		if it.errText != "" && !needs[it.id] {
 			si.State, si.Line = "failed", "Could not answer: "+clip(it.errText, statusLineLen)
 		}
 		si.PRs = addPRs(prLinkRe.FindAllString(it.text, -1), threadPRs[it.id]...)

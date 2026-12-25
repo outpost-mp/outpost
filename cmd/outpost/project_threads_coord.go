@@ -220,40 +220,61 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 }
 
 // queueToThread adds a user message to a thread and answers it. A thread that is busy answering
-// something else gets it when that is done, in the background (the same wait as continueProject).
+// something else gets it when that is done, in the background (waiting as long as continueProject does).
+// Several waiting messages arrive in the order they were sent, each after the answer to the one before.
 func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
-	try := func() bool {
-		th.mu.Lock()
-		if th.deleted { // with its project, or by hand: nothing to deliver to
-			th.mu.Unlock()
-			return true
-		}
-		if th.Busy != "" {
-			th.mu.Unlock()
-			return false
-		}
+	msg.At = time.Now()
+	th.mu.Lock()
+	if th.deleted { // with its project, or by hand: nothing to deliver to
+		th.mu.Unlock()
+		return
+	}
+	th.queued = append(th.queued, msg)
+	if len(th.queued) > 1 { // the one before it is still waiting, and brings this one along
+		th.mu.Unlock()
+		return
+	}
+	th.mu.Unlock()
+	if !c.deliverQueued(th) {
+		go func() {
+			for !c.deliverQueued(th) {
+				time.Sleep(continuePoll)
+			}
+		}()
+	}
+}
+
+// deliverQueued gives a thread that is free its next waiting message. It reports whether none is left to wait for.
+func (c *Controller) deliverQueued(th *Chat) (done bool) {
+	th.mu.Lock()
+	if th.deleted {
+		th.queued = nil
+	}
+	if len(th.queued) == 0 {
+		th.mu.Unlock()
+		return true
+	}
+	msg := th.queued[0]
+	if th.Busy == "" {
+		th.queued = th.queued[1:]
+		done = len(th.queued) == 0
 		msg.At = time.Now()
 		th.Messages = append(th.Messages, msg)
 		c.beginAnswerLocked(th, nil, 0) // unlocks th.mu
-		return true
+		return done
 	}
-	if try() {
-		return
-	}
-	go func() {
-		for i := 0; i < 120; i++ {
-			time.Sleep(3 * time.Second)
-			if try() {
-				return
-			}
-		}
-		// The answer already said it was sent, so say in the project chat that it was not.
-		th.mu.Lock()
-		parent, title := th.ParentID, th.Title
+	if time.Since(msg.At) < continueWait {
 		th.mu.Unlock()
-		log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)
-		c.continueProject(parent, "Not sent: "+title, fmt.Sprintf("The thread %q (%s) was busy the whole time, so this message was not delivered to it:\n\n%s", title, th.ID, msg.Text), msg.Outside)
-	}()
+		return false
+	}
+	th.queued = th.queued[1:]
+	done = len(th.queued) == 0
+	parent, title := th.ParentID, th.Title
+	th.mu.Unlock()
+	// The answer already said it was sent, so say in the project chat that it was not.
+	log.Printf("project chat %s: a message to thread %s was not delivered: the thread stayed busy", parent, th.ID)
+	go c.continueProject(parent, "Not sent: "+title, fmt.Sprintf("The thread %q (%s) was busy the whole time, so this message was not delivered to it:\n\n%s", title, th.ID, msg.Text), msg.Outside)
+	return done
 }
 
 // routedFromProjectChat reports whether the owner's latest own request in a thread (not counting
@@ -291,8 +312,11 @@ type threadReport struct {
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
 // hears about it after threadReportWindow, together with any other thread that finishes meanwhile.
 func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
+	if msg.Error == "stopped" { // the person stopped it: nothing failed, and there is nothing to carry on with
+		return
+	}
 	th.mu.Lock()
-	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside}
+	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside || recentOutsideLocked(th)}
 	parent := th.ParentID
 	th.mu.Unlock()
 	c.addReport(parent, r)
