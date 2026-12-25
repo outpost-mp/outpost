@@ -114,10 +114,8 @@ async function chatServerCommand(name, arg) {
   const text = '/' + name + (arg ? ' ' + arg : '');
   try {
     if (!chatCur) {
-      const body = { text, command: true };
-      if (chatProject) body.project_id = chatProject;
-      if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT;
-      const r = await post('/api/chats', body);
+      const proj = chatProject, drops = chatDrops, r = await post('/api/chats', { text, command: true, ...chatNewOptions() });
+      if (drops === chatDrops) chatAlong = proj + '/' + r.id; // files and a skill picked for the first message are still for it
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id;
       return;
@@ -138,4 +136,4 @@ chatCommand('task', 'One task: questions, plan, progress', (a) => chatServerComm
 chatCommand('files', "A task's files, or one file", (a) => chatServerCommand('files', a), { args: '<task> [path]' });
 chatCommand('start', 'Start a task with the local planner', (a) => chatServerCommand('start', a), { args: '<request>', when: () => !chatProject });
 chatCommand('unload', "Unload a node's model", (a) => chatServerCommand('unload', a), { args: '<node>', admin: true });
-chatCommand('ssh', 'Run a command on a saved SSH server', (a) => chatServerCommand('ssh', a), { args: '<server> <command>', admin: true });
+chatCommand('ssh', 'Run a command on a saved SSH server', (a) => chatServerCommand('ssh', a), { args: '<server> <command>', admin: true, when: () => !chatProject });

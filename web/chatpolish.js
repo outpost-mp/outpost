@@ -13,14 +13,15 @@ function chatRunLine(r) {
 
 // chatExportParts turns the chat into [{who, meta, text, notes[]}] in reading order.
 function chatExportParts() {
-  return (chatCur.messages || []).filter((m) => m.text || (m.images || []).length || (m.docs || []).length).map((m) => {
+  return (chatCur.messages || []).filter((m) => m.text || m.partial || (m.images || []).length || (m.docs || []).length).map((m) => {
     const notes = [];
     if ((m.images || []).length) notes.push(`Attached ${m.images.length} image${m.images.length === 1 ? '' : 's'}`);
     for (const d of m.docs || []) notes.push(`Attached ${d.name}`);
     for (const r of m.runs || []) notes.push(chatRunLine(r));
     if (m.research && (m.research.lanes || []).length) notes.push('Researched: ' + m.research.lanes.map((l) => l.q).join(' · '));
+    if (m.error && !m.text) notes.push(m.error === 'stopped' ? 'Stopped' : 'The answer failed: ' + m.error);
     if (m.role === 'user') return { who: 'You', meta: '', text: m.text || '', notes };
-    return { who: 'Assistant', meta: [m.model, m.node && 'on ' + m.node].filter(Boolean).join(' '), text: m.text || '', notes };
+    return { who: 'Assistant', meta: [m.model, m.node && 'on ' + m.node].filter(Boolean).join(' '), text: m.text || m.partial || '', notes };
   });
 }
 

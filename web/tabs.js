@@ -134,12 +134,13 @@ const BoxKeep = (() => {
     if (!k.v) delete all.boxes[chat];
     write();
   }
+  function add(chat, text) { const k = all.boxes[chat]; all.boxes[chat] = { v: k ? k.v.trimEnd() + ' ' + text : text, send: null }; write(); } // to the draft of a chat that is not open
   function drop() { off = true; clearTimeout(timer); all = { boxes: {} }; box().value = ''; try { sessionStorage.removeItem(KEY); } catch (e) { /* nothing kept */ } }
   function owner(id) { if (whose && whose !== id) { all = { boxes: {} }; box().value = ''; } if (whose !== id) { whose = id; save(); } } // signed in as somebody else
   $('chat-text').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(save, 300); });
   addEventListener('pagehide', save);
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
-  return { save, open, park, sent, take, move, drop, owner, on() { off = false; } };
+  return { save, open, park, sent, add, take, move, drop, owner, on() { off = false; } };
 })();
 
 // ---------- settings changed elsewhere ----------

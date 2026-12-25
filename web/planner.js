@@ -51,8 +51,16 @@ function chatNodeBody() {
 function chatNodeSet(v) {
   const sel = $('chat-node'), has = () => [...sel.options].some((o) => o.value === v);
   if (!has() && chatProject && (v || '').startsWith('cloud:')) sel.add(new Option(pickName(v.slice(6)), v));
+  // A chosen node that is offline or has no model for a moment (a restart, an update) stays the choice, and the button says so.
+  const old = [...sel.options].find((o) => o.value === v && o.dataset.away);
+  if (old) old.remove();
+  if (!has() && v && state) { // "model:<name>" is no entry of its own while only one node has the model
+    const n = nodeById(v), g = state.nodes.filter((x) => x.heartbeat && 'model:' + x.heartbeat.loaded_model === v);
+    if (n || g.length) { const o = new Option(v, v); o.dataset.away = n ? (n.online ? 'no model loaded' : 'offline') : g.some((x) => x.online) ? 'any free node' : 'offline'; sel.add(o); }
+  }
   sel.value = has() ? v : chatProject ? 'planner' : 'auto';
 }
+const chatNodeAway = () => { const o = $('chat-node').selectedOptions[0]; return (o && o.dataset.away) || ''; };
 function pickName(k) {
   if (k === 'auto' || k === 'auto_api') return 'Auto';
   if (k.startsWith('claude:')) return claudeName(k.slice(7));
@@ -67,7 +75,7 @@ function pickButton() {
   const task = pjMode === 'task', c = taskChoice(), k = task ? pickKey(c) : askKey(), paid = pickPaid(k);
   b.classList.toggle('hidden', pjMode === 'research');
   b.classList.toggle('on', paid);
-  const tail = !paid ? '' : task ? (c.after ? 'plans, then local' : 'whole task') : $('chat-node').value === 'planner' ? '' : askOnce ? 'this message' : 'whole chat';
+  const tail = !paid ? (task ? '' : chatNodeAway()) : task ? (c.after ? 'plans, then local' : 'whole task') : $('chat-node').value === 'planner' ? '' : askOnce ? 'this message' : 'whole chat';
   setHTML(b, `<span class="pick-t">${paid ? '' : `<span class="muted">${task ? 'Planner' : 'Model'}</span> `}${esc(pickName(k))}${tail ? ` <span class="muted">${tail}</span>` : ''}</span><span class="muted" aria-hidden="true">▾</span>`);
   b.setAttribute('aria-label', `${task ? 'Who plans' : 'Who answers'}: ${pickName(k)}${tail ? ', ' + tail : ''}`);
 }
