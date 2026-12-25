@@ -373,7 +373,7 @@ var nodeFieldGuards = []fieldGuardSet{
 			gIsLock: "opMu mu wakeMu",
 			gStart:  "n pause",
 			gOwn:    "installing",
-			gMu:     "seq loadSeq cancelLoad cmd exited gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gMu:     "seq loadSeq cancelLoad srv gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",
@@ -525,9 +525,7 @@ type childProgram struct {
 var nodeChildPrograms = map[string]childProgram{
 	"llamaMgr": {start: "llamaMgr.start",
 		waits: map[string]int{"llamaMgr.watch": 1, "llamaMgr.start": 1}}, // start: only for a process that was never made known, so watch never ran for it
-	"vllmMgr": {start: "vllmMgr.runOnce",
-		once:  "stopServers stops this manager with a newer ticket, which ends the wait of the load in progress, and the load then stops the process itself",
-		waits: map[string]int{"vllmMgr.watch": 1}},
+	"vllmMgr":  {start: "vllmMgr.runOnce", child: true},
 	"embedMgr": {start: "embedMgr.ensureOnce", child: true},
 	"sdMgr":    {start: "sdMgr.ensureOnce", child: true},
 	"rpcMgr":   {start: "rpcMgr.launchOnce", child: true},

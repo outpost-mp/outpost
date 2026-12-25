@@ -9,7 +9,7 @@ package main
 // instead of llama-server. One engine holds the GPU at a time: loading a vLLM model unloads the
 // llama.cpp model and the other way round.
 //
-// The process is supervised like llama-server (one Wait, an exited channel), but it is not
+// The process is supervised like llama-server (child, node_child.go), but it is not
 // restarted when it dies: start-up takes minutes and the usual cause is memory, which a restart
 // does not fix. Answers go through the same OpenAI-compatible path as an attached server
 // (engineChat), so there is no reading progress and no chat cache on the node for these models.
@@ -131,8 +131,7 @@ type vllmMgr struct {
 	seq        int                // bumped by every request, in arrival order (begin)
 	loadSeq    int                // the request number of the load that started the current process
 	cancelLoad context.CancelFunc // ends the wait of the load in progress
-	cmd        *exec.Cmd
-	exited     chan struct{}
+	srv        *child             // the running vllm serve; nil when there is none
 	gen        int
 	model      string
 	port       int
@@ -148,7 +147,7 @@ type vllmMgr struct {
 	note       string        // what happened to the last update, for the node's details
 	wakeMu     sync.Mutex
 	forgot     bool   // an explicit load or unload arrived while a wake ran (forget)
-	runVer     string // the vLLM version of the process in cmd
+	runVer     string // the vLLM version of the process in srv
 
 	pause func(point string) // nil outside tests, as llamaMgr.pause
 }
@@ -409,7 +408,7 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 func (v *vllmMgr) pruneOld(current, previous string) {
 	v.mu.Lock()
 	running := ""
-	if v.cmd != nil {
+	if v.srv != nil {
 		running = v.runVer // a model may stay loaded for days: its vLLM is never deleted under it
 	}
 	v.mu.Unlock()
@@ -647,30 +646,25 @@ func (v *vllmMgr) stopIf(ticket int) bool {
 	return v.stopLocked(true) || wasCold
 }
 
+// vllmStop is how vllm serve is stopped: with its workers, which can outlive it. One that is stuck in the kernel (a GPU
+// driver call) must not hold every other load on this node, so the wait for a killed one ends.
+var vllmStop = childStop{ask: 20 * time.Second, group: true, giveUp: 15 * time.Second}
+
 // stopLocked needs opMu. clearErr forgets the last failure too (an unload, or another model's load).
 func (v *vllmMgr) stopLocked(clearErr bool) bool {
 	v.mu.Lock()
-	cmd, exited, had := v.cmd, v.exited, v.model != ""
-	v.cmd, v.exited, v.model, v.ready, v.loadSeq = nil, nil, "", false, 0
+	srv, had := v.srv, v.model != ""
+	v.srv, v.model, v.ready, v.loadSeq = nil, "", false, 0
 	v.gen++
 	if clearErr {
 		v.lastErr = ""
 	}
 	v.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
+	if srv != nil {
 		defer v.n.noteGPUStop()
 		v.n.pushHeartbeat()
-		termProcGroup(cmd)
-		select {
-		case <-exited:
-		case <-time.After(20 * time.Second):
-		}
-		killProcGroup(cmd) // workers that outlived the parent, or everything after the wait
-		select {
-		case <-exited:
-		case <-time.After(15 * time.Second):
-			// Stuck in the kernel (a GPU driver call): do not hold every other load on this node for it.
-			log.Printf("vllm serve (pid %d) did not exit after being killed; going on without it", cmd.Process.Pid)
+		if !srv.stop() {
+			log.Printf("vllm serve (pid %d) did not exit after being killed; going on without it", srv.cmd.Process.Pid)
 		}
 	}
 	return had
@@ -864,7 +858,6 @@ func (v *vllmMgr) runOnce(ml ModelLoad, ticket int, rec vllmInstalled, engineDir
 	cmd.Cancel = nil // not a CommandContext: stopLocked ends it
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), vllmReadyLimit)
 	defer cancel()
 	v.mu.Lock()
@@ -872,30 +865,38 @@ func (v *vllmMgr) runOnce(ml ModelLoad, ticket int, rec vllmInstalled, engineDir
 		v.mu.Unlock()
 		return errSuperseded
 	}
-	if err := n.leavingErr(); err != nil { // stopServers takes a newer ticket to stop this manager, so one look here is enough
-		v.mu.Unlock()
-		return setErr("%v", err)
-	}
 	v.cancelLoad = cancel
 	v.mu.Unlock()
-	if err := cmd.Start(); err != nil {
+	notStarted := func(err error) error {
 		v.mu.Lock()
 		v.cancelLoad = nil
 		v.mu.Unlock()
+		if errors.Is(err, errLeaving) {
+			return setErr("%v", err)
+		}
 		return setErr("vLLM did not start: %v", err)
 	}
+	srv, err := n.startChild(cmd, vllmStop)
+	if err != nil {
+		return notStarted(err)
+	}
 	log.Printf("vllm serve started (pid %d, port %d, vLLM %s): %s", cmd.Process.Pid, port, rec.Version, strings.Join(args, " "))
-	exited := make(chan struct{})
 	v.mu.Lock()
-	v.cmd, v.exited, v.model, v.port, v.key, v.ready, v.lastErr, v.tail = cmd, exited, ml.Name, port, key, false, "", tail
+	if err := srv.keep(); err != nil {
+		v.mu.Unlock()
+		srv.kill()
+		return notStarted(err)
+	}
+	v.srv, v.model, v.port, v.key, v.ready, v.lastErr, v.tail = srv, ml.Name, port, key, false, "", tail
 	v.opts, v.loadSeq = ml, ticket
 	v.gen++
 	gen := v.gen
 	v.mu.Unlock()
-	go v.watch(cmd, exited, gen)
+	noted := make(chan struct{}) // closed once watch has written down how it ended
+	go v.watch(srv, noted, gen)
 	n.opStatus("model.load", ml.Name, "loading", 0, 0, "")
 	n.pushHeartbeat()
-	err = v.waitReady(ctx, exited, port, key)
+	err = v.waitReady(ctx, noted, port, key)
 	v.mu.Lock()
 	v.cancelLoad = nil
 	if err == nil && v.gen != gen {
@@ -948,7 +949,7 @@ func (v *vllmMgr) setIdle(d time.Duration) {
 // node's model (cold) and starts again on the next request for it.
 func (v *vllmMgr) idleCheck(now time.Time) bool {
 	due := func() bool {
-		return v.idleAfter > 0 && v.cmd != nil && v.ready && v.busy == 0 && now.Sub(v.lastUsed) >= v.idleAfter
+		return v.idleAfter > 0 && v.srv != nil && v.ready && v.busy == 0 && now.Sub(v.lastUsed) >= v.idleAfter
 	}
 	v.mu.Lock()
 	ok := due()
@@ -1028,7 +1029,7 @@ func (v *vllmMgr) wake(model string) *ErrInfo {
 	v.load(*ml, vt, lt)
 	v.mu.Lock()
 	ok, why := v.model == ml.Name && v.ready, v.lastErr
-	if !ok && v.cmd == nil && v.cold == nil && v.seq == vt && !v.forgot {
+	if !ok && v.srv == nil && v.cold == nil && v.seq == vt && !v.forgot {
 		v.cold = ml // the start failed (say the GPU was taken meanwhile): still this node's model, tried again on the next request
 	}
 	v.forgot = false
@@ -1057,8 +1058,8 @@ func (n *Node) stopSideServers() {
 
 var errVLLMExited = errors.New("vllm exited")
 
-// waitReady polls /health until vLLM answers, the process exits or ctx ends.
-func (v *vllmMgr) waitReady(ctx context.Context, exited chan struct{}, port int, key string) error {
+// waitReady polls /health until vLLM answers, its end is noted (watch) or ctx ends.
+func (v *vllmMgr) waitReady(ctx context.Context, noted chan struct{}, port int, key string) error {
 	client := engineHTTP(3 * time.Second)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	t := time.NewTicker(vllmPollEvery)
@@ -1073,7 +1074,7 @@ func (v *vllmMgr) waitReady(ctx context.Context, exited chan struct{}, port int,
 			}
 		}
 		select {
-		case <-exited:
+		case <-noted:
 			return errVLLMExited
 		case <-ctx.Done():
 			return ctx.Err()
@@ -1084,16 +1085,18 @@ func (v *vllmMgr) waitReady(ctx context.Context, exited chan struct{}, port int,
 
 var vllmPollEvery = 2 * time.Second
 
-// watch makes the one Wait call for a vllm serve process.
-func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
-	err := cmd.Wait()
+// watch writes down the end of a vllm serve process that nobody stopped, and then closes noted: a load that waits for
+// this process reads lastErr next.
+func (v *vllmMgr) watch(srv *child, noted chan struct{}, gen int) {
+	<-srv.exited
+	err := srv.err
 	v.mu.Lock()
 	mine := v.gen == gen
 	crash, again := "", false
 	if mine { // not stopped on purpose
 		wasUp := v.ready
 		again = !wasUp && vllmPortTaken(v.tail.String()) // run tries another port, or load reports the end of it
-		v.cmd, v.exited, v.ready = nil, nil, false
+		v.srv, v.ready = nil, false
 		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
 		log.Printf("%s: %s", v.model, v.lastErr)
 		if wasUp {
@@ -1103,9 +1106,9 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 		v.gen++
 	}
 	v.mu.Unlock()
-	close(exited)
+	close(noted)
 	if mine {
-		killProcGroup(cmd) // workers the parent left behind still hold GPU memory
+		srv.kill() // workers the parent left behind still hold GPU memory
 		if crash != "" {
 			v.n.noteCrash(crash)
 		}
