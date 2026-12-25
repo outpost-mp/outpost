@@ -106,14 +106,14 @@ func (c *Controller) modelMayServeLocked(need, name string) bool {
 	return c.modelSuitsLocked(need, name)
 }
 
-// servesNeedLocked says whether a loaded model answers a need: it suits it, or it is one of the role's fallbacks.
+// servesNeedLocked says whether a loaded model answers a need: it suits it, or it is the role's chosen model or a fallback.
 // c.mu must be held.
 func (c *Controller) servesNeedLocked(cfg RoleCfg, need, loaded string) bool {
 	if loaded == "" {
 		return false
 	}
-	fallback, _ := c.roleServesLocked(cfg, need, loaded)
-	return fallback || c.modelSuitsLocked(need, loaded)
+	serves, _ := c.roleServesLocked(cfg, need, loaded)
+	return serves || c.modelSuitsLocked(need, loaded)
 }
 
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
