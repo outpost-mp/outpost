@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,16 +33,14 @@ type fileVersion struct {
 	exists  bool
 }
 
-// fileBefore is path as it was before round n changed it (kept copy), or
-// absent if that round added it.
-func (t *Task) fileBefore(path string, round int) fileVersion {
-	dir := t.roundDir(round)
-	m := readManifest(dir)
-	switch m.Files[path] {
+// before is path as it was before the round changed it (kept copy), or absent if that round added it. The round's
+// manifest is read once, in keptRounds, and not for every file.
+func (k keptRound) before(path string) fileVersion {
+	switch k.m.Files[path] {
 	case "added":
 		return fileVersion{}
 	case "modified", "deleted":
-		b, err := os.ReadFile(filepath.Join(dir, "orig", filepath.FromSlash(path)))
+		b, err := os.ReadFile(filepath.Join(k.t.roundDir(k.n), "orig", filepath.FromSlash(path)))
 		if err != nil {
 			return fileVersion{}
 		}
@@ -51,27 +50,26 @@ func (t *Task) fileBefore(path string, round int) fileVersion {
 }
 
 // fileAfter is the content of path after round k: the kept copy of the next
-// round that touched it, or the file now.
+// round that touched it, or the file now. own are the task's kept rounds, ascending.
 // The other tasks of a project change the same files: mates are their kept rounds (matesRounds).
-func (t *Task) fileAfter(path string, k int, nums []int, mates []keptRound) fileVersion {
+func (t *Task) fileAfter(path string, k int, own, mates []keptRound) fileVersion {
 	var at time.Time // when round k or the one before it last changed the file
 	var next *keptRound
-	for _, n := range nums {
-		m := readManifest(t.roundDir(n))
-		if _, ok := m.Files[path]; !ok {
+	for i, r := range own {
+		if _, ok := r.m.Files[path]; !ok {
 			continue
 		}
-		if n > k {
-			next = &keptRound{t, n, m}
+		if r.n > k {
+			next = &own[i]
 			break
 		}
-		at = m.Times[path]
+		at = r.m.Times[path]
 	}
 	if later := changedAfter(mates, path, at); len(later) > 0 && (next == nil || later[0].m.Times[path].Before(next.m.Times[path])) {
 		next = &later[0]
 	}
 	if next != nil {
-		return next.t.fileBefore(path, next.n)
+		return next.before(path)
 	}
 	return t.fileNow(path)
 }
@@ -92,28 +90,27 @@ func (t *Task) fileNow(path string) fileVersion {
 // taskPatch is the diff of one round (round > 0) or of all rounds together.
 // mates are the kept rounds of the other tasks of its project (matesRounds), whose changes are left out.
 func (t *Task) taskPatch(round int, mates ...keptRound) (string, int) {
-	nums := t.roundNumbers()
-	if len(nums) == 0 {
+	own := slices.DeleteFunc(keptRounds(t), func(k keptRound) bool { return k.n == 0 }) // an attached zip is where the task began
+	if len(own) == 0 {
 		return "", 0
 	}
-	first, last := nums[0], nums[len(nums)-1]
+	first, last := own[0].n, own[len(own)-1].n
 	if round > 0 {
 		first, last = round, round
 	}
 	// For each path: its state before the first round in range that touched it.
 	base := map[string]fileVersion{}
 	from, to := map[string]time.Time{}, map[string]time.Time{} // when this task first and last changed it
-	for _, n := range nums {
-		if n < first || n > last {
+	for _, k := range own {
+		if k.n < first || k.n > last {
 			continue
 		}
-		m := readManifest(t.roundDir(n))
-		for p := range m.Files {
+		for p := range k.m.Files {
 			if _, ok := base[p]; !ok {
-				base[p] = t.fileBefore(p, n)
-				from[p] = m.Times[p]
+				base[p] = k.before(p)
+				from[p] = k.m.Times[p]
 			}
-			to[p] = m.Times[p]
+			to[p] = k.m.Times[p]
 		}
 	}
 	paths := make([]string, 0, len(base))
@@ -124,7 +121,7 @@ func (t *Task) taskPatch(round int, mates ...keptRound) (string, int) {
 	var sb strings.Builder
 	files := 0
 	for _, p := range paths {
-		after := t.fileAfter(p, last, nums, mates)
+		after := t.fileAfter(p, last, own, mates)
 		d := unifiedDiff(p, base[p].content, after.content, base[p].exists, after.exists)
 		if d != "" {
 			if mid := changedAfter(mates, p, from[p]); len(mid) > 0 && mid[0].m.Times[p].Before(to[p]) {

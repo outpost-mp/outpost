@@ -34,7 +34,8 @@ and how much (default 5 GB) to keep. The **search box** above the results finds 
 prompt, model, source or exact seed, among everything still kept (up to 500).
 
 **Priority over coding tasks.** A node that is rendering a picture or clip is not given coding calls until it
-finishes (the renderer and llama-server would compete for its memory). *Settings → Images*
+finishes (the renderer and llama-server would compete for its memory). While it still downloads the image model it
+answers chats and coding calls; the picture then waits for the answers being written. *Settings → Images*
 also has *Hold back new images and clips while a coding task is working*, off by default: with it on, nothing
 new starts rendering while any task is planning, writing, testing or fixing; renders already running are
 never interrupted. (The *Allow the image API* tick on the same card was not being saved before; it is now.)

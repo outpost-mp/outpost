@@ -132,6 +132,7 @@ type genStore struct {
 	turn     int64
 	turns    map[string]int64 // person -> when they last had a turn (dispatchGens)
 	busy     map[string]bool  // nodes running a picture now
+	readying map[string]bool  // of those, the ones that still get the program or the model: they answer chats meanwhile
 	prep     map[string]*sync.Mutex
 	noRun    map[string]sdNoRun   // node|variant -> stable-diffusion.cpp does not start there; node|model:id -> it crashed there (gen_norun.go)
 	waits    map[string]time.Time // busy node -> since when pictures wait for it (gen_wait.go)
@@ -815,7 +816,13 @@ func (c *Controller) runGenItem(rec *GenRec, it *GenItem, gn GenNode, def *Image
 	if c.gens.prepStub != nil {
 		prep = c.gens.prepStub
 	}
-	if err := prep(ctx, gn.ID, def); err != nil {
+	c.gens.setReadying(gn.ID, true)
+	err := prep(ctx, gn.ID, def)
+	c.gens.setReadying(gn.ID, false)
+	if err == nil {
+		err = c.genAnswersEnd(ctx, gn.ID)
+	}
+	if err != nil {
 		var lost *sendLost
 		// A node that went away meanwhile (an update restarts it) counts as a try, as when it goes while it draws.
 		c.failGenItem(rec, it, gn.ID, err, errors.Is(err, errNodeAway) || errors.As(err, &lost) || isSDNotHere(err) && c.drawsElsewhere(rec, def, gn.ID))
