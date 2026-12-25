@@ -172,6 +172,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	began         time.Time        // when this run of the controller started (nodesBackWait); set once, before anything reads it
 	vllmUp        vllmUpdates      // newest vLLM version known (controller_vllm.go)
 	nodeGone      [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn          connStore        // outside MCP servers for chat (connectors.go)
@@ -465,6 +466,9 @@ func runController(args []string) error {
 	go c.recallIndexLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
+	c.mu.Lock()
+	c.began = time.Now()
+	c.mu.Unlock()
 	c.lostLoads()          // before a node can connect (load_due.go)
 	c.holdOwnTrialFailed() // before anything can install that version again
 	c.mu.Lock()

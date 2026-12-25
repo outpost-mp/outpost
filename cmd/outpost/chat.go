@@ -1560,12 +1560,16 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 // it had to be loaded back, before treating it as a node with no model.
 const modelBackWait = 2 * time.Minute
 
+// nodesBackWait is how long after its own start the controller expects the nodes it has not heard from yet: a node
+// that lost the controller tries again at least every 15 seconds.
+const nodesBackWait = 20 * time.Second
+
 // errNoNodeOnline is what a chat says at once when no node is connected with a
 // model loaded (nodes that are only busy are waited for instead).
 var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
 
 // modelComingBackLocked is the model a node loads back when it is restarting on purpose, or has just
-// connected again (autoload, or a pool re-forming): its saved load settings name it. "" for any other
+// connected again (autoload, or a pool re-forming), or when the controller itself has only just started: its saved load settings name it. "" for any other
 // node. The caller holds c.mu.
 func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
 	n := c.nodes[id]
@@ -1575,7 +1579,11 @@ func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
 	if c.restartingLocked(id, now) {
 		return n.LoadPrefs.Name
 	}
-	if nc := c.peekLiveLocked(id).conn; nc != nil && now.Sub(nc.since) < modelBackWait {
+	nc := c.peekLiveLocked(id).conn
+	if nc != nil && now.Sub(nc.since) < modelBackWait {
+		return n.LoadPrefs.Name
+	}
+	if nc == nil && c.peekLiveLocked(id).lastSeen.IsZero() && now.Sub(c.began) < nodesBackWait {
 		return n.LoadPrefs.Name
 	}
 	return ""
@@ -1630,7 +1638,7 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 		// last heartbeat before it went shows no model (it stopped llama-server
 		// first), so its saved load settings say whether one comes back.
 		restarting := c.modelComingBackLocked(id, now) != ""
-		if hb == nil || hb.Paused || (hb.LoadedModel == "" && !restarting) {
+		if hb != nil && hb.Paused || (hb == nil || hb.LoadedModel == "") && !restarting {
 			continue
 		}
 		if online := c.peekLiveLocked(id).conn != nil; !online && !restarting {

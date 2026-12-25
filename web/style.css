@@ -1675,7 +1675,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .offer-t { font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
 .offer-h { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .offer-card .mem-sug-acts { flex-wrap: wrap; margin-top: 2px; }
-@media (max-width: 600px) { .mem-row { flex-direction: column; } }
+@media (max-width: 600px) { .mem-row { flex-direction: column; } .mem-row > .mem-edit { width: 100%; } }
 
 /* Nodes page at scale: summary strip, filter bar, update banner, compact cards and rows, offline strip */
 .nsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; }

@@ -253,6 +253,35 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 }
 
+// Right after the controller started no node has connected yet: a chat waits a moment for one that had a model, and not
+// for long for one that is switched off.
+func TestChatWaitsForNodesAfterAControllerStart(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name  string
+		began time.Duration
+		set   func(c *Controller)
+		waits bool
+	}{
+		{"just started", time.Second, func(*Controller) {}, true},
+		{"started a while ago", nodesBackWait + time.Second, func(*Controller) {}, false},
+		{"the node had no model", time.Second, func(c *Controller) { c.nodes["n1"].LoadPrefs = nil }, false},
+		{"the node was here and left", time.Second, func(c *Controller) { c.liveLocked("n1").lastSeen = now }, false},
+		{"connected, no report yet", time.Hour, func(c *Controller) { c.liveLocked("n1").conn = &nodeConn{since: now} }, true},
+	} {
+		c, _ := hubController(t)
+		c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "m"}
+		c.began = now.Add(-tc.began)
+		tc.set(c)
+		if got := c.nodeMayBecomeReady("auto", nil); got != tc.waits {
+			t.Errorf("%s: waits %v, want %v", tc.name, got, tc.waits)
+		}
+		if got := c.nodeMayBecomeReady("auto", func(id string) bool { return c.chatNodeModel(id) == "m" }); got != tc.waits {
+			t.Errorf("%s, by model: waits %v, want %v", tc.name, got, tc.waits)
+		}
+	}
+}
+
 // A node that crashed while its model was ready connects again: until its first
 // new heartbeat it gets no work (it is still loading the model), but a chat
 // waits for it. The old heartbeat used to count as ready.
