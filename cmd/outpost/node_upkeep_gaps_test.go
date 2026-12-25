@@ -21,6 +21,7 @@ func TestRoomAtTheLimit(t *testing.T) {
 	n.workRoot = t.TempDir()
 	fakeDisk(t, n, 1<<40)
 	writeStoredModel(t, n, "old", 1000, true)
+	n.hello() // a refusal sends one, and the first notes the graphics cards in the data folder: not after measuring
 	used := n.measureStorage().Total
 	rp := &Reclaim{Names: []string{"old"}}
 	n.applySettings(NodeSettings{StorageLimit: used + 100, StorageFull: "refuse"})
