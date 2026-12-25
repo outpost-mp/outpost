@@ -76,4 +76,12 @@ The second part's two runs after the second tuning passed 88% of the checks, aga
 
 **A planner's node that crashes** (found by the bad-model tests, 2026-12-24) is waited for, up to 10 minutes, and asked again, up to twice, as in fix rounds; then the task fails with the first error; the error shows no internal code, and an empty answer is called empty when the planner is asked again.
 
+**With JavaScript, on a newer build** (2026-12-25, 1.5.18-dev.493, automatic planner choice, three at a time, a node with Node.js):
+
+- The second part again: 6 of 9 right, 69 of 73 checks, 25 minutes a task. The round before had 4 and 5 right with 61 and 68 checks. That is the best run so far, but one run, and within what chance alone moves.
+- JavaScript and new Python tasks, graded for the first time: 5 of 9 right, 58 of 63 checks, 30 minutes a task. Of the five tasks with JavaScript two were right, of the four Python tasks three. A sixth JavaScript task was right in a run that was cancelled early.
+- Six of the seven wrong tasks passed Outpost's own tests; in the seventh those were skipped. Each of the seven failed only one or two checks. In at least one the plan itself had the wrong line; others are slips in the code, such as a CSV line joined by hand without quotes, and a backup script whose clean-up also matched another backup's files.
+- Fix rounds changed the task's own tests in 5 of the 17 tasks where writing tests is not the task itself. Whether that hid a fault was not checked.
+- The first part was not run again.
+
 **Untested:** Windows and macOS nodes as workers or for grading.
