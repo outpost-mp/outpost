@@ -90,23 +90,18 @@ type Node struct {
 	rpc         *rpcMgr
 	pickPort    func() (int, error) // nil outside tests, which hand out a port that is taken (newPort)
 	sleep       nodeSleep           // sleep when idle (node_sleep.go); its own lock
-	paused      bool                // no new work (tray icon or web UI); kept in <data>/paused
-	pauseMu     sync.Mutex          // held while the pause changes, here and in that file; taken before mu
-	pausedBy    string              // tray | web
-	pausedUntil time.Time           // resume on its own after this (zero: no end)
+	pause       pauseState          // no new work (node_control.go)
+	pauseMu     sync.Mutex          // held while the pause changes, here and in <data>/paused; taken before mu
 	rest        restState           // a laptop on battery or very hot takes no new work (node_rest.go); its own lock
 	games       gameWatch           // the game that runs here (node_games.go); its own lock
-	stoppedJobs map[string]bool     // jobs cancelled by "Pause now" in the tray; reported as retryable
 	online      bool                // connected and welcomed by the controller
-	problem     string              // why connecting fails, when the tray can help (node_lnp.go)
-	lnpAsked    time.Time           // last time the macOS Local Network prompt was requested
 	tools       toolCache
 	mcp         nodeMCP     // MCP servers that run as a program (node_mcp.go); its own lock
 	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
 	peer        peerState
-	artifacts   map[string]string // "<job>/<path>" -> file on disk, served to the controller
-	freedNote   string            // last automatic disk cleanup, shown on the node card
-	freedAt     int64
+	artifacts   map[string]string      // "<job>/<path>" -> file on disk, served to the controller
+	disk        nodeDisk               // what Outpost's folders take, and the storage limit (node_storage.go)
+	down        linkDown               // why there is no connection to the controller, or was none (node_uptime.go)
 	busyModels  map[string]int         // models being written right now; cleanup skips them
 	fetchMu     sync.Mutex             // guards fetchStops
 	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
@@ -120,23 +115,15 @@ type Node struct {
 	kvGoneAll   time.Time       // when it last dropped every one
 	storeMu     sync.Mutex      // guards the package store
 	storeBytes  int64
-	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
-	crashes     int                    // model servers that died on their own (node_uptime.go)
-	lastCrash   string                 // the last of them
-	linkEnd     string                 // how the last connection to the controller ended
-	linkTry     string                 // why it could not be made again
-	storageKick chan struct{}          // asks storageLoop to measure again
-	metalFailed string                 // the Metal build kept failing to start on this Mac (until restart)
-	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
-	keepRAM     atomic.Int64           // RAM likewise
-	netLock     atomic.Bool            // model programs start behind the network lock (node_quiet.go)
-	relocking   atomic.Bool            // a relockLoaded is waiting for a quiet moment
-	storageMax  int64                  // storage limit in bytes from the controller; 0 = none
-	storageFull string                 // "" removes old models at the limit, "refuse" refuses
-	limitNote   string                 // last model copy refused by the limit, shown on the node card
-	roomMu      sync.Mutex             // one room check (and its cleanup) at a time (reserveRoom)
-	pendingRoom map[string]pendingCopy // model copies in progress, by model name
-	limitAt     int64
+	crashes     int           // model servers that died on their own (node_uptime.go)
+	lastCrash   string        // the last of them
+	storageKick chan struct{} // asks storageLoop to measure again
+	metalFailed string        // the Metal build kept failing to start on this Mac (until restart)
+	keepVRAM    atomic.Int64  // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
+	keepRAM     atomic.Int64  // RAM likewise
+	netLock     atomic.Bool   // model programs start behind the network lock (node_quiet.go)
+	relocking   atomic.Bool   // a relockLoaded is waiting for a quiet moment
+	roomMu      sync.Mutex    // one room check (and its cleanup) at a time (reserveRoom)
 
 	gpuStop atomic.Pointer[time.Time] // when a model server last ended (node_freevram.go)
 }
@@ -1002,7 +989,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.llama.setYield(s.YieldGPU)
 	n.keepVRAM.Store(max(s.KeepFreeVRAM, 0))
 	n.keepRAM.Store(max(s.KeepFreeRAM, 0))
-	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
+	n.disk.max, n.disk.full = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	n.restSet(s.WorkOnBattery)
 	netguard.SetOn(s.LocalOnly)
@@ -1046,8 +1033,8 @@ func (n *Node) hello() Hello {
 	hw := detectHardware()
 	n.mu.Lock()
 	execOn := n.execEnabled
-	freedNote, freedAt := n.freedNote, n.freedAt
-	limitNote, limitAt := n.limitNote, n.limitAt
+	freedNote, freedAt := n.disk.freed, n.disk.freedAt
+	limitNote, limitAt := n.disk.refused, n.disk.refusedAt
 	n.mu.Unlock()
 	h := Hello{
 		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.config().NodeID, SawLine: n.sawLine(),
@@ -1161,7 +1148,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.Paused, hb.PausedBy, hb.PausedUntil = n.pauseInfo()
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes
-	hb.Storage = n.storage
+	hb.Storage = n.disk.use
 	hb.ServerCrashes, hb.LastCrash = n.crashes, n.lastCrash
 	n.mu.Unlock()
 	hb.OOMKills = oomKills()

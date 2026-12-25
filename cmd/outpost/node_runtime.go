@@ -96,10 +96,7 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 	// The new build works: only now stop the old server (the controller loads the model
 	// again afterwards) and switch over.
 	n.llama.stop()
-	n.embed.stop()
-	n.speech.stop()
-	n.rerank.stop()
-	n.decide.stop()
+	n.stopSmallServers()
 	rec := runtimeRecord{RuntimeInfo: RuntimeInfo{Build: ri.Build, Variant: ri.Variant}, ServerPath: server}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	noteBuildSums(dest) // node_runtime_verify.go

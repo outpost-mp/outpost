@@ -36,12 +36,12 @@ func TestLocalNetworkBlocked(t *testing.T) {
 func TestNoteConnectErrorClears(t *testing.T) {
 	n := &Node{}
 	n.noteConnectError(errors.New("connection refused"))
-	if n.problem != "" {
-		t.Fatalf("problem = %q for an ordinary failure", n.problem)
+	if n.down.problem != "" {
+		t.Fatalf("problem = %q for an ordinary failure", n.down.problem)
 	}
-	n.problem = problemLocalNetwork
+	n.down.problem = problemLocalNetwork
 	n.clearProblem()
-	if n.problem != "" {
+	if n.down.problem != "" {
 		t.Fatal("clearProblem left the problem set")
 	}
 }

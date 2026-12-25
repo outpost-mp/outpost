@@ -8,6 +8,18 @@ import (
 	"time"
 )
 
+// nodeDisk is what Outpost's folders take on this node, and the limit the controller set. Guarded by Node.mu.
+type nodeDisk struct {
+	use       *StorageUse // the last measurement
+	max       int64       // the storage limit in bytes; 0 = none
+	full      string      // at the limit: "" removes old models, "refuse" refuses
+	refused   string      // last model copy refused by the limit, shown on the node card
+	refusedAt int64
+	coming    map[string]pendingCopy // model copies in progress, by model name
+	freed     string                 // last automatic clean-up, shown on the node card
+	freedAt   int64
+}
+
 // Storage use and the per-node storage limit.
 //
 // The node adds up the folders it owns under its data directory and reports
@@ -81,7 +93,7 @@ func (n *Node) measureStorage() StorageUse {
 func (n *Node) refreshStorage() StorageUse {
 	u := n.measureStorage()
 	n.mu.Lock()
-	n.storage = &u
+	n.disk.use = &u
 	n.mu.Unlock()
 	return u
 }
@@ -128,7 +140,7 @@ func (n *Node) storageLoop() {
 func (n *Node) storageLimit() (int64, string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.storageMax, n.storageFull
+	return n.disk.max, n.disk.full
 }
 
 // makeRoomUnderLimit checks that need more bytes keep Outpost within this
@@ -167,7 +179,7 @@ func (n *Node) makeRoomUnderLimit(need int64, target string, rp *Reclaim) error 
 			target, humanBytes(need), humanBytes(used), humanBytes(limit), why)
 		log.Printf("refused %s: %s", target, msg)
 		n.mu.Lock()
-		n.limitNote, n.limitAt = fmt.Sprintf("Refused %s: needs %s, %s left under the %s limit. Nothing was deleted.",
+		n.disk.refused, n.disk.refusedAt = fmt.Sprintf("Refused %s: needs %s, %s left under the %s limit. Nothing was deleted.",
 			target, humanBytes(need), humanBytes(max(limit-used, 0)), humanBytes(limit)), time.Now().Unix()
 		n.mu.Unlock()
 		n.resendHello()
@@ -196,8 +208,8 @@ type pendingCopy struct {
 // free room and could pass the storage limit, or fill the disk, between them.
 func (n *Node) pendingBytes(except string) int64 {
 	n.mu.Lock()
-	list := make([]pendingCopy, 0, len(n.pendingRoom))
-	for name, p := range n.pendingRoom {
+	list := make([]pendingCopy, 0, len(n.disk.coming))
+	for name, p := range n.disk.coming {
 		if name != except {
 			list = append(list, p)
 		}
@@ -223,14 +235,14 @@ func (n *Node) reserveRoom(need, total int64, target string, rp *Reclaim) (func(
 		return nil, err
 	}
 	n.mu.Lock()
-	if n.pendingRoom == nil {
-		n.pendingRoom = map[string]pendingCopy{}
+	if n.disk.coming == nil {
+		n.disk.coming = map[string]pendingCopy{}
 	}
-	n.pendingRoom[target] = pendingCopy{dir: filepath.Join(n.modelsDir(), target), final: total}
+	n.disk.coming[target] = pendingCopy{dir: filepath.Join(n.modelsDir(), target), final: total}
 	n.mu.Unlock()
 	return func() {
 		n.mu.Lock()
-		delete(n.pendingRoom, target)
+		delete(n.disk.coming, target)
 		n.mu.Unlock()
 	}, nil
 }

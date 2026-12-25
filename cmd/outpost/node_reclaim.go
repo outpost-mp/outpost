@@ -126,7 +126,7 @@ func (n *Node) removeUntil(cands []reclaimCand, enough func(freed int64) bool, t
 	note := fmt.Sprintf("Freed %s by removing %s%s", humanBytes(freed), strings.Join(removed, ", "), why)
 	log.Printf("%s needs %s: %s", target, humanBytes(need), note)
 	n.mu.Lock()
-	n.freedNote, n.freedAt = note, time.Now().Unix()
+	n.disk.freed, n.disk.freedAt = note, time.Now().Unix()
 	n.mu.Unlock()
 	n.resendHello()
 	return freed

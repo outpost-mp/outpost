@@ -69,8 +69,8 @@ func TestMakeRoomTiersLRUAndProtection(t *testing.T) {
 	if exist(n, "hf-old") || !exist(n, "loaded") || !exist(n, "unlisted") {
 		t.Error("tier 2 / protection wrong")
 	}
-	if !strings.Contains(n.freedNote, "hf-old (not on controller") {
-		t.Errorf("note: %q", n.freedNote)
+	if !strings.Contains(n.disk.freed, "hf-old (not on controller") {
+		t.Errorf("note: %q", n.disk.freed)
 	}
 }
 

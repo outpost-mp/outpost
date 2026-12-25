@@ -42,7 +42,7 @@ func (n *Node) protectedModels() map[string]bool {
 		p[m] = true
 	}
 	// Helper servers (embedding, speech, reranker, decision) and the image server hold their model's files open.
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
+	for _, e := range n.smallServers() {
 		if m := e.modelName(); m != "" {
 			p[m] = true
 		}

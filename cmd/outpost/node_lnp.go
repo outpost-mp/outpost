@@ -48,11 +48,11 @@ func (n *Node) noteConnectError(err error) {
 		problem = problemLocalNetwork
 	}
 	n.mu.Lock()
-	prev := n.problem
-	n.problem = problem
-	due := time.Since(n.lnpAsked) > 5*time.Minute
+	prev := n.down.problem
+	n.down.problem = problem
+	due := time.Since(n.down.lnpAsked) > 5*time.Minute
 	if problem != "" && due {
-		n.lnpAsked = time.Now()
+		n.down.lnpAsked = time.Now()
 	}
 	n.mu.Unlock()
 	if problem == "" {
@@ -68,6 +68,6 @@ func (n *Node) noteConnectError(err error) {
 
 func (n *Node) clearProblem() {
 	n.mu.Lock()
-	n.problem = ""
+	n.down.problem = ""
 	n.mu.Unlock()
 }

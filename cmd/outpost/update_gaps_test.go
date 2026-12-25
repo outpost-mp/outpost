@@ -614,7 +614,7 @@ func TestControlServerRoutes(t *testing.T) {
 	again := &JobResult{JobID: "j", Status: "cancelled"}
 	n.markStoppedByPause(again)
 	done := &JobResult{JobID: "j2", Status: "done"}
-	n.stoppedJobs["j2"] = true
+	n.pause.stopped["j2"] = true
 	n.markStoppedByPause(done)
 	if again.Status != "cancelled" || done.Status != "done" {
 		t.Errorf("other ends were changed too: %s, %s", again.Status, done.Status)

@@ -129,7 +129,7 @@ func (n *Node) mcpState() string {
 // mcpAllowed checks the settings that can change while the node runs.
 func (n *Node) mcpAllowed() error {
 	n.mu.Lock()
-	exec, mode, paused, leaving := n.execEnabled, n.sandbox, n.paused, n.updating || n.leaving.Load()
+	exec, mode, paused, leaving := n.execEnabled, n.sandbox, n.pause.on, n.updating || n.leaving.Load()
 	n.mu.Unlock()
 	switch {
 	case !n.mcp.isOn():
