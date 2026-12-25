@@ -248,8 +248,8 @@ func TestSpendingRecord(t *testing.T) {
 	if ts := m.Tasks["e"]; ts == nil || ts.Title != "Untitled one" || ts.In != 321 || ts.Out != 5 || ts.USD != 0.25 || len(tk.Events) != 0 {
 		t.Errorf("%+v %+v", ts, tk.Events)
 	}
-	c.spendMark("e", "Named", false)
-	c.spendMark("a", "", true)
+	c.spendRename("e", "Named")
+	c.spendDeleted("a")
 	// a deleted task keeps its cost and loses its title (deleted means gone)
 	if m.Tasks["e"].Title != "Named" || m.Tasks["e"].Deleted || m.Tasks["a"].Title != "" || !m.Tasks["a"].Deleted {
 		t.Errorf("%+v %+v", m.Tasks["e"], m.Tasks["a"])

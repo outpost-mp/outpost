@@ -1,8 +1,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestControllerHostFromURL(t *testing.T) {
@@ -54,5 +61,125 @@ func TestClusterCheckSkipsCommandOnOpenBuiltinNode(t *testing.T) {
 	}
 	if !strings.Contains(notes, "runs commands only when its sandbox") || strings.Contains(notes, "Sandbox: basic") {
 		t.Fatalf("notes = %q", notes)
+	}
+}
+
+// realNodeConn is a real Node that the controller reaches over a real WebSocket.
+func realNodeConn(t *testing.T, c *Controller, n *Node) *nodeConn {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		n.connMu.Lock()
+		n.conn = ws
+		n.connMu.Unlock()
+		for {
+			_, b, err := ws.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var env Envelope
+			var jd JobDispatch
+			if json.Unmarshal(b, &env) == nil && env.Type == "job.dispatch" && json.Unmarshal(env.Body, &jd) == nil {
+				go n.acceptJob(jd)()
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow() })
+	go func() {
+		for {
+			_, b, err := conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+			var env Envelope
+			if json.Unmarshal(b, &env) == nil {
+				c.handleNodeMessage("n1", &env)
+			}
+		}
+	}()
+	return &nodeConn{conn: conn, addr: "192.0.2.10:5000"}
+}
+
+func checkedRow(c *Controller) *checkRow {
+	c.check.Rows = c.checkRowsInit()
+	c.runClusterCheck()
+	return c.check.Rows[0]
+}
+
+// A paused node refuses the check's model call and command. It is not broken, and "try Sandbox: basic" does not help.
+func TestClusterCheckOfAPausedNode(t *testing.T) {
+	for _, known := range []bool{true, false} { // paused before the check, and just after it read the node's state
+		c := testController(t)
+		c.jobs = map[string]*JobRec{}
+		c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "desk", ExecEnabled: true, Hello: &Hello{OS: "linux", AgentVersion: Version, ModelsFreeBytes: 100 << 30}}}
+		n := testNode(t)
+		n.rpc = &rpcMgr{n: n}
+		n.setPausedBy(true, "web", time.Time{})
+		nc := realNodeConn(t, c, n)
+		paused := &Heartbeat{LoadedModel: "qwen", InferenceRdy: true, Paused: true, PausedBy: "web"}
+		c.mu.Lock()
+		c.liveLocked("n1").conn, c.liveLocked("n1").hb = nc, paused
+		c.mu.Unlock()
+		var row *checkRow
+		if known {
+			row = checkedRow(c)
+		} else {
+			c.check.Rows = c.checkRowsInit()
+			row = c.check.Rows[0]
+			c.checkModel(row, &Heartbeat{LoadedModel: "qwen", InferenceRdy: true})
+			c.checkCommand(row, true, false, Hello{})
+		}
+		for _, s := range []string{"model", "command"} {
+			if st := row.Steps[s]; st.State != "skip" || st.Text != "paused" {
+				t.Errorf("known %v, %s: %+v", known, s, st)
+			}
+		}
+		if len(row.Notes) != 0 {
+			t.Errorf("known %v: %+v", known, row.Notes)
+		}
+	}
+}
+
+func TestClusterCheckWaitsForNoModelThatCannotAnswer(t *testing.T) {
+	c := testController(t)
+	c.jobs = map[string]*JobRec{}
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "desk"}}
+	for _, x := range []struct {
+		hb          Heartbeat
+		state, text string
+	}{
+		{Heartbeat{LoadedModel: "m", GPUYielding: true}, "skip", "GPU in use"},
+		{Heartbeat{LoadedModel: "m"}, "skip", "still loading"},
+		{Heartbeat{LoadedModel: "m", Paused: true, PausedBy: restBattery}, "skip", "on battery"},
+		{Heartbeat{LoadedModel: "m", Paused: true, PausedBy: restHeat}, "skip", "too hot"},
+		{Heartbeat{LoadedModel: "m", LlamaError: "it crashed"}, "fail", ""}, // this one is broken (and here offline)
+	} {
+		row := &checkRow{ID: "n1", Name: "desk", Steps: map[string]checkStep{}}
+		c.checkModel(row, &x.hb)
+		if st := row.Steps["model"]; st.State != x.state || x.text != "" && st.Text != x.text {
+			t.Errorf("%+v: %+v", x.hb, st)
+		}
+	}
+}
+
+func TestClusterCheckReportsAFullDisk(t *testing.T) {
+	c := testController(t)
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "desk", Hello: &Hello{OS: "linux", AgentVersion: Version}}}
+	c.liveLocked("n1").conn = &nodeConn{}
+	c.liveLocked("n1").hb = &Heartbeat{Storage: &StorageUse{DiskFree: 0, DiskTotal: 500 << 30}}
+	if row := checkedRow(c); row.Steps["disk"].State != "warn" || len(row.Notes) != 1 {
+		t.Errorf("full disk: %+v %+v", row.Steps["disk"], row.Notes)
+	}
+	c.liveLocked("n1").hb = &Heartbeat{Storage: &StorageUse{}}
+	if row := checkedRow(c); row.Steps["disk"].State != "skip" {
+		t.Errorf("unknown disk: %+v", row.Steps["disk"])
 	}
 }

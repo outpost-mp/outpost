@@ -106,7 +106,7 @@ func doctorFolder(dir string) []doctorResult {
 	}
 	os.Remove(probe)
 	res := []doctorResult{{"data folder", "ok", dir + " is writable", ""}}
-	if free := diskFree(dir); free > 0 {
+	if free := diskFree(dir); free > 0 || diskTotal(dir) > 0 { // 0 free of a known disk is a full one
 		switch {
 		case free < 2<<30:
 			res = append(res, doctorResult{"free disk", "bad", humanBytes(int64(free)) + " free; models need many GB", "free some space or put the data folder on a bigger disk (--data)"})

@@ -256,3 +256,19 @@ func TestNodeHistLoadsAFileFromBeforeTheSpeedFields(t *testing.T) {
 		t.Fatalf("old point read as %+v", p)
 	}
 }
+
+// An update replaces the process without a stop signal.
+func TestAnUpdateSavesChartsAndElectricity(t *testing.T) {
+	c := testController(t)
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1"}}
+	c.liveLocked("n1").hist = &nodeHist{coarse: []histPoint{{T: 1}}}
+	c.energyLocked().Days["2026-12-25"] = map[string]float64{"n1": 5}
+	c.energyLocked().dirty = true
+	defer controllerClosing.Store(false)
+	c.prepareSwitch("update installed")
+	for _, p := range []string{c.histPath(), c.energyPath()} {
+		if _, err := os.Stat(p); err != nil {
+			t.Error(err)
+		}
+	}
+}

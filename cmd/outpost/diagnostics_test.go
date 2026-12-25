@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -252,4 +253,52 @@ func TestDiagnosticsZipBesideChanges(t *testing.T) {
 	}
 	close(stop)
 	<-done
+}
+
+// People attach the zip to public bug reports: no address in the settings, node and model records, whatever the field.
+func TestDiagnosticsNameNoAddresses(t *testing.T) {
+	c := testController(t)
+	c.settings.GitHubRepo = "https://git.example.local/me/outpost"
+	c.settings.ModelSource = "https://mirror.example.local"
+	c.settings.APICORSOrigins = []string{"https://app.example.local"}
+	c.settings.TrustedProxies = "192.0.2.7/32\n2001:db8::7/128"
+	c.settings.BackupDir = `\\nas.example.local\backup`
+	c.settings.ModelShares = []ModelShare{{ID: "s", Name: "Shared", Path: "//nas.example.local/models"}}
+	c.settings.Instructions, c.settings.ChatInstructions = "Jane's rules", "I am Jane, a lawyer"
+	c.settings.ChatPersonas = []ChatPersona{{ID: "p", Name: "Jane at work", Text: "x"}}
+	load := &ModelLoad{Name: "qwen", ExtraArgs: []string{"--api-key", "sesame1", "--hf-token=sesame2", "--temp", "0.5"}, RPC: []string{"192.0.2.8:50052"},
+		RPCPeers: []RPCPeer{{Addr: "[2001:db8::8]:8444", Token: "sesame3"}}}
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "desk", LastAddr: "192.0.2.9:51000", LoadPrefs: load,
+		Hello: &Hello{AgentVersion: "1.7.3", MACs: []string{"02:00:5e:10:00:01"}, Attach: &AttachInfo{URL: "http://192.0.2.9:8000"},
+			NvidiaDriver: "32.0.15.6094", LinkStory: "dial tcp: lookup ctl.example.local on 192.0.2.1:53: no such host"}}}
+	c.liveLocked("n1").hb = &Heartbeat{RPCEndpoint: "192.0.2.9:50052", LlamaError: "bind 127.0.0.1:8080 std::bad_alloc at 12:30:05, ctl.example.local:8443 and fe80::1%eth0: gone"}
+	c.models = map[string]*ModelRec{"m": {Name: "m", Repo: "acme/m-GGUF", Error: `Get "https://files.example.local/m.gguf": refused`, SourceURLs: []string{"https://files.example.local/m.gguf"}}}
+	var buf bytes.Buffer
+	if err := c.writeDiagnostics(&buf, diagOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	for _, name := range []string{"settings.json", "nodes.json", "models.json"} {
+		f, err := zr.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(f)
+		f.Close()
+		all += string(b)
+	}
+	for _, l := range strings.Split(all, "\n") {
+		if slices.ContainsFunc([]string{"example.local", "Jane", "192.0.2.", "2001:db8", "fe80", "02:00:5e", "sesame"}, func(s string) bool { return strings.Contains(l, s) }) {
+			t.Errorf("in the zip: %s", l)
+		}
+	}
+	for _, s := range []string{"127.0.0.1:8080", "std::bad_alloc", "12:30:05", "32.0.15.6094", "acme/m-GGUF", `"1.7.3"`, "Shared", "0.5", "desk"} {
+		if !strings.Contains(all, s) {
+			t.Errorf("%s is gone from the zip", s)
+		}
+	}
 }

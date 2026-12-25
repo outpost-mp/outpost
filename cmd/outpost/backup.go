@@ -286,11 +286,15 @@ func (c *Controller) runScheduledBackup() error {
 	if len(files) > 0 && !anew {
 		if newest := newestBackup(files, time.Now()); newest != "" {
 			c.mu.Lock()
-			known := c.lastBackup != nil && c.lastBackup.Verified
+			known, saved := c.lastBackup != nil && c.lastBackup.Verified, c.settings.LastBackup
 			c.mu.Unlock()
 			if !known { // after a restart: check the newest copy once, so Settings can say it is good
 				if pass, err := c.decrypt(enc); err == nil && pass != "" {
-					c.checkBackup(newest, pass, nil)
+					without := ""
+					if saved != nil && saved.Verified && saved.File == filepath.Base(newest) {
+						without = saved.Error // reading it back does not show what it was made without
+					}
+					c.checkBackup(newest, pass, without)
 				}
 			}
 			return nil
@@ -344,14 +348,18 @@ func (c *Controller) runScheduledBackup() error {
 		c.backupAnew = false
 	}
 	c.mu.Unlock()
-	c.checkBackup(path, pass, part)
+	without := ""
+	if part != nil {
+		without = part.Error()
+	}
+	c.checkBackup(path, pass, without)
 	return nil
 }
 
 // checkBackup reads back a backup just written and records the result for
-// Settings; a failure is also sent as a notification. part is what the backup was made without (nil: nothing). It is
+// Settings; a failure is also sent as a notification. without says what the backup was made without ("": nothing). It is
 // recorded together with the check: a good result in between made the same problem news again every night.
-func (c *Controller) checkBackup(path, pass string, part *store.IncompleteBackup) {
+func (c *Controller) checkBackup(path, pass, without string) {
 	n, err := verifyBackup(path, pass)
 	bc := &backupCheck{File: filepath.Base(path), At: time.Now(), Files: n, Verified: err == nil}
 	if err != nil {
@@ -359,20 +367,28 @@ func (c *Controller) checkBackup(path, pass string, part *store.IncompleteBackup
 		log.Printf("backup: %s failed its check: %v", path, explainErr(err))
 	} else {
 		log.Printf("backup: %s verified (%d files)", path, n)
-		if part != nil {
-			bc.Error = part.Error()
-			log.Printf("backup: %s: %v", path, part)
+		if without != "" {
+			bc.Error = without
+			log.Printf("backup: %s: %s", path, without)
 		}
 	}
 	c.recordBackup(bc)
 }
 
 // recordBackup keeps the result for Settings and sends a notification when a
-// backup fails, once per distinct failure (the loop retries every hour).
+// backup fails, once per distinct failure (the loop retries every hour), also
+// across a restart: the settings remember the last result.
 func (c *Controller) recordBackup(bc *backupCheck) {
 	c.mu.Lock()
 	prev := c.lastBackup
+	if prev == nil {
+		prev = c.settings.LastBackup
+	}
 	c.lastBackup = bc
+	if old := c.settings.LastBackup; old == nil || old.File != bc.File || old.Verified != bc.Verified || old.Error != bc.Error {
+		c.settings.LastBackup = bc
+		c.saveSettingsKeptLocked()
+	}
 	c.mu.Unlock()
 	if bc.Error != "" && (prev == nil || prev.Error != bc.Error) {
 		what := "The nightly backup"

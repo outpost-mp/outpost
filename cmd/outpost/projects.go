@@ -663,7 +663,7 @@ func (c *Controller) deleteProjectNow(p *Project, tasks []*Task, archive bool) {
 	projectChats.Delete(pc.path)
 	c.removeProjectChats(p.ID)
 	removeForGood(p.dir)
-	c.spendDeleted("projchat_" + p.ID)
+	c.spendDeleted("projchat_"+p.ID, "projdraft_"+p.ID, "prreview_"+p.ID) // each has the project's name in its title
 }
 
 // archiveName is a safe folder name for an archived project.

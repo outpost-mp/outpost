@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -250,5 +251,46 @@ func TestAHiddenCapIsNotNoCap(t *testing.T) {
 	}
 	if v := c.spendViewFor("", time.Now(), ""); v.CapUSD != 30 || v.CapHidden {
 		t.Errorf("an admin's view: cap %v, hidden %v", v.CapUSD, v.CapHidden)
+	}
+}
+
+func TestDeletedProjectAndChatInTheSpendingRecord(t *testing.T) {
+	c := testController(t)
+	p := &Project{Schema: 1, ID: "proj_x", Name: "Garden shed", slot: make(chan struct{}, 1)}
+	p.dir = filepath.Join(c.projectsDir(), p.ID)
+	os.MkdirAll(p.dir, 0o700)
+	c.projects[p.ID] = p
+	c.chats = map[string]*Chat{"chat_1": {ID: "chat_1", dir: c.chatsDir()}}
+	add := func(id, title string) {
+		for range 2 { // so that there is a previous copy of the file as well
+			if err := c.recordSpendFor("claude", id, title, "Claude", &llmResponse{InTokens: 1, OutTokens: 1, CostUSD: 0.1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range []string{"projchat_", "projdraft_", "prreview_"} {
+		add(id+p.ID, p.Name+" · "+id)
+	}
+	add("chat_chat_1", "Chat web search")
+	add("opinion_chat_1", "Second opinion in a chat")
+	add("chat_chat_2", "Chat web search")
+	c.deleteProjectNow(p, nil, false)
+	c.removeChat("chat_1")
+	files, _ := filepath.Glob(filepath.Join(c.dataDir, "spend.json*"))
+	if len(files) == 0 {
+		t.Fatal("no record")
+	}
+	for _, f := range files {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), p.Name) {
+			t.Errorf("the deleted project's name is in %s", filepath.Base(f))
+		}
+	}
+	for _, x := range c.spendViewFor("", time.Now()).Top {
+		if gone := x.ID != "chat_chat_2"; x.Deleted != gone || x.USD == 0 {
+			t.Errorf("%+v", x)
+		}
+		if strings.Contains(x.ID, "chat_chat_") && x.Title != "Chat web search" {
+			t.Errorf("a chat's row lost its name: %+v", x)
+		}
 	}
 }

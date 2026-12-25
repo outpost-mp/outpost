@@ -247,29 +247,39 @@ func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llm
 
 // spendRename and spendDeleted keep the ledger's task titles in step with the sidebar. A deleted task keeps its cost
 // and loses its title: the title is the person's own words, and deleting the task deletes those everywhere.
-func (c *Controller) spendRename(id, title string) { c.spendMark(id, title, false) }
-func (c *Controller) spendDeleted(id string)       { c.spendMark(id, "", true) }
+func (c *Controller) spendRename(id, title string) {
+	if title == "" {
+		return
+	}
+	c.spendMark(func(ts *spendTask) { ts.Title = title }, keepBackup, id)
+}
 
-func (c *Controller) spendMark(id, title string, deleted bool) {
+func (c *Controller) spendDeleted(ids ...string) {
+	// The previous copy holds the title, so it is replaced as well.
+	c.spendMark(func(ts *spendTask) { ts.Deleted, ts.Title = true, "" }, keepNoOld, ids...)
+}
+
+// spendChatDeleted marks what a deleted chat's web searches and second opinions cost, so that the Usage page offers no
+// link to them. Their titles say only what kind of call it was, so they stay.
+func (c *Controller) spendChatDeleted(id string) {
+	c.spendMark(func(ts *spendTask) { ts.Deleted = true }, keepBackup, "chat_"+id, "opinion_"+id)
+}
+
+func (c *Controller) spendMark(change func(*spendTask), how store.Kept, ids ...string) {
 	l := c.spendLedger()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	changed := false
 	for _, m := range l.Months {
-		if ts := m.Tasks[id]; ts != nil {
-			if title != "" {
-				ts.Title = title
+		for _, id := range ids {
+			if ts := m.Tasks[id]; ts != nil {
+				change(ts)
+				changed = true
 			}
-			if deleted {
-				ts.Deleted, ts.Title = true, ""
-			}
-			changed = true
 		}
 	}
-	if changed && deleted {
-		_ = l.saveHowLocked(keepNoOld) // the previous copy holds the title, so it is replaced as well
-	} else if changed {
-		_ = l.saveLocked()
+	if changed {
+		_ = l.saveHowLocked(how)
 	}
 }
 

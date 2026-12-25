@@ -54,6 +54,7 @@ type Settings struct {
 	BackupEnabled       bool           `json:"backup_enabled,omitempty"`
 	BackupDir           string         `json:"backup_dir,omitempty"`
 	BackupPassEnc       string         `json:"backup_pass_enc,omitempty"`
+	LastBackup          *backupCheck   `json:"last_backup,omitempty"`     // the last scheduled backup's result, so that a restart does not report the same problem again (recordBackup)
 	AutoResumeOff       bool           `json:"auto_resume_off,omitempty"` // default is on
 	BestOfN             string         `json:"best_of_n,omitempty"`       // "off", "hard" (default) or "all": extra copies of subtasks on idle nodes, a judge picks one
 	AgentOff            bool           `json:"agent_off,omitempty"`       // fixers and investigators use single-shot requests instead of tools

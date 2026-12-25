@@ -74,3 +74,14 @@ func TestProcStatsClean(t *testing.T) {
 		t.Errorf("out of range after clean: %+v", *p)
 	}
 }
+
+// The sample is what an alert on a full disk goes by.
+func TestMetricsKeepTheDiskSampleOnAFullDisk(t *testing.T) {
+	old := diskFreeNow.get()
+	f := func(string) uint64 { return 0 } // what the system says once only the blocks kept for root are left
+	diskFreeNow.p.Store(&f)
+	defer diskFreeNow.p.Store(&old)
+	if out := testController(t).renderMetrics(); !strings.Contains(out, "outpost_controller_disk_free_bytes 0") {
+		t.Error("no sample")
+	}
+}

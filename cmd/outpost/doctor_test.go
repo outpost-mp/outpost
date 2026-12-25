@@ -79,3 +79,13 @@ func TestDoctorFollowsACertificateHandoff(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorSaysThatTheDiskIsFull(t *testing.T) {
+	old := diskFreeNow.get()
+	f := func(string) uint64 { return 0 } // what the system says once only the blocks kept for root are left
+	diskFreeNow.p.Store(&f)
+	defer diskFreeNow.p.Store(&old)
+	if r := find(doctorFolder(t.TempDir()), "free disk"); r == nil || r.Level != "bad" {
+		t.Errorf("%+v", r)
+	}
+}

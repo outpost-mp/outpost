@@ -167,13 +167,17 @@ func (c *Controller) checkNode(row *checkRow) {
 	default:
 		c.setStep(row, "version", "ok", hello.AgentVersion)
 	}
-	if hello.ModelsFreeBytes == 0 {
+	free, known := hello.ModelsFreeBytes, hello.ModelsFreeBytes > 0
+	if !known && hb != nil && hb.Storage != nil && hb.Storage.DiskTotal > 0 { // 0 is a full disk as well as an unknown one
+		free, known = hb.Storage.DiskFree, true
+	}
+	if !known {
 		c.setStep(row, "disk", "skip", "not reported")
-	} else if hello.ModelsFreeBytes < diskWarnBytes {
-		c.setStep(row, "disk", "warn", humanBytes(int64(hello.ModelsFreeBytes))+" free")
-		c.addNote(row, "warn", fmt.Sprintf("only %s free on the models disk. New models may not fit; delete unused ones on the Models page.", humanBytes(int64(hello.ModelsFreeBytes))), "")
+	} else if free < diskWarnBytes {
+		c.setStep(row, "disk", "warn", humanBytes(int64(free))+" free")
+		c.addNote(row, "warn", fmt.Sprintf("only %s free on the models disk. New models may not fit; delete unused ones on the Models page.", humanBytes(int64(free))), "")
 	} else {
-		c.setStep(row, "disk", "ok", humanBytes(int64(hello.ModelsFreeBytes))+" free")
+		c.setStep(row, "disk", "ok", humanBytes(int64(free))+" free")
 	}
 	switch {
 	case !haveSkew:
@@ -203,9 +207,44 @@ func (c *Controller) checkNode(row *checkRow) {
 	wg.Wait()
 }
 
+// restingNow is why a node that is fine takes no work now, in the few words of a table cell, or "".
+func restingNow(hb *Heartbeat) string {
+	switch {
+	case hb == nil || !hb.Paused:
+		return ""
+	case hb.PausedBy == restBattery:
+		return "on battery"
+	case hb.PausedBy == restHeat:
+		return "too hot"
+	}
+	return "paused"
+}
+
+// modelResting is restingNow for a model call: that also waits while another program has the graphics card.
+func modelResting(hb *Heartbeat) string {
+	if hb != nil && !hb.Paused && hb.GPUYielding {
+		return "GPU in use"
+	}
+	return restingNow(hb)
+}
+
+func (c *Controller) heartbeatOf(id string) *Heartbeat {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.peekLiveLocked(id).hb
+}
+
 func (c *Controller) checkModel(row *checkRow, hb *Heartbeat) {
 	if hb == nil || hb.LoadedModel == "" {
 		c.setStep(row, "model", "skip", "no model loaded")
+		return
+	}
+	if why := modelResting(hb); why != "" {
+		c.setStep(row, "model", "skip", why)
+		return
+	}
+	if !hb.InferenceRdy && hb.LlamaError == "" {
+		c.setStep(row, "model", "skip", "still loading")
 		return
 	}
 	c.setStep(row, "model", "running", "")
@@ -215,6 +254,10 @@ func (c *Controller) checkModel(row *checkRow, hb *Heartbeat) {
 	start := time.Now()
 	out, err := c.runInferenceJob(ctx, row.ID, spec, "Cluster check", 3*time.Minute)
 	if err != nil {
+		if why := modelResting(c.heartbeatOf(row.ID)); why != "" { // since the check began
+			c.setStep(row, "model", "skip", why)
+			return
+		}
 		c.setStep(row, "model", "fail", shortErr(err))
 		c.addNote(row, "bad", "the model call failed: "+err.Error()+". Check the node's logs (Logs button on its card).", "")
 		return
@@ -236,12 +279,20 @@ func (c *Controller) checkCommand(row *checkRow, exec, builtinOpen bool, hello H
 		c.addNote(row, "warn", "the built-in node runs commands only when its sandbox keeps them out of the controller's files (Linux with Landlock, sandbox not off). Tests and builds run on the other nodes.", "")
 		return
 	}
+	if why := restingNow(c.heartbeatOf(row.ID)); why != "" {
+		c.setStep(row, "command", "skip", why)
+		return
+	}
 	c.setStep(row, "command", "running", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Now()
 	out, status, err := c.runExecJob(ctx, row.ID, c.execArgv(row.ID, "echo outpost-check"), nil, "Cluster check", 2*time.Minute)
 	if err != nil || out == nil || out.ExitCode != 0 {
+		if why := restingNow(c.heartbeatOf(row.ID)); why != "" && out == nil { // since the check began
+			c.setStep(row, "command", "skip", why)
+			return
+		}
 		msg := status
 		if err != nil {
 			msg = err.Error()

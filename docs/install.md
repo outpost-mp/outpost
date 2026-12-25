@@ -290,7 +290,7 @@ a 16-token call to its loaded model, an `echo` command (if commands are on; skip
 its file-sharing port, free disk on the models folder (warns under 10 GB), its clock against the controller's
 (warns past 30 s), its version and its llama.cpp build (a node on a different build from the pinned one, or from the one most nodes run, gets a note). Each problem comes with a sentence on what it breaks and, where there is one,
 a command to fix it (for example opening the firewall port or turning on time sync). Offline nodes are listed but
-not tested. The check changes nothing and only the last run is kept, in memory.
+not tested. A node that is paused, on battery or too hot shows that instead of the model call and the command, and one that makes room for a game or is still loading its model shows that instead of the model call. The check changes nothing and only the last run is kept, in memory.
 
 ### Checking a machine with `outpost doctor`
 

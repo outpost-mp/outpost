@@ -101,7 +101,7 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 // are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
 var importedSettingFields = map[string]string{
 	"anthropic_key_enc": "keep", "claude_models": "keep", "claude_models_at": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
-	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
+	"last_backup": "keep", "monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "own_net": "check", "local_node": "check",
 	"wake_for_work": "check", "default_planner": "check", "advisor": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
 	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check", "connector_oauth": "keep", "connector_programs": "keep",
@@ -127,6 +127,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	// This controller's own state, never taken from a file.
 	next.MonthlyCapAsked, next.ModelCopiesAsked, next.PoolingNotice = prev.MonthlyCapAsked, prev.ModelCopiesAsked, prev.PoolingNotice
 	next.GitHubHoldVersion, next.BackupEnabled, next.BackupDir = prev.GitHubHoldVersion, prev.BackupEnabled, prev.BackupDir
+	next.LastBackup = prev.LastBackup
 	next.RunCodeDefault = prev.RunCodeDefault // a person's own switch, never taken from a file
 	next.KeepCalls = prev.KeepCalls           // keeping people's prompts is turned on here by hand, never by a file (callcapture.go)
 	next.InstanceName, next.InstanceAccent = cleanInstanceName(next.InstanceName), cleanInstanceAccent(next.InstanceAccent)
@@ -378,6 +379,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		return 0, 0, 0, fmt.Errorf("settings: %w", err)
 	}
 	fx := c.cleanImportedSettingsLocked(&next, c.settings)
+	capChanged := next.MonthlyCapUSD != c.settings.MonthlyCapUSD
 	c.settings = next
 	c.nt.dropActs()                // an import may change where notifications go: links already sent stop working
 	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
@@ -423,6 +425,9 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	c.nodesSavedNow()
+	if capChanged {
+		c.wakeMonthlyPaused()
+	}
 	if fx.kvChanged {
 		go c.kvForgetAll()
 	}

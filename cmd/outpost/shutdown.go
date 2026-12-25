@@ -46,6 +46,7 @@ func (c *Controller) prepareRestart(why string) {
 	log.Printf("%s: saving tasks before exit", why)
 	c.markDownloadsForResume() // downloads cut off here continue once the controller is back (restart_hold.go)
 	c.flushTasks()
+	c.saveHist() // the charts and the electricity count, otherwise saved every 10 minutes
 	c.stopLocalNode()
 	c.logUnsaved()
 }
