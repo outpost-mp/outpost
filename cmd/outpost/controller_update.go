@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -395,11 +396,55 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 	go func() {
 		time.Sleep(500 * time.Millisecond)
 		c.prepareRestart("rollback")
+		c.dropChatCopies(to)
 		restartInto(target.path, os.Args[1:])
+		noChatCopies.Store(false)
 		controllerClosing.Store(false)
 		c.clearResumeMarks()
 		log.Printf("controller rollback restart failed; still running %s", Version)
 	}()
+}
+
+// chatCopiesSince is the first version that keeps, and deletes, a second copy of each chat.
+const chatCopiesSince = "1.5.16"
+
+// noChatCopies: chats are saved without a second copy, from dropChatCopies until this process is replaced.
+var noChatCopies atomic.Bool
+
+// dropChatCopies deletes the second copies of the chats before a rollback to a version that does not know them. That
+// version would delete a chat and leave its copy: the text stays on the disk, and the next newer version reports a missing
+// chat (lab2, 2026-12-25). A copy whose chat is missing or damaged is left alone. The copies come back as chats are saved.
+func (c *Controller) dropChatCopies(to string) {
+	if compareVersions(to, chatCopiesSince) >= 0 {
+		return
+	}
+	noChatCopies.Store(true) // answers go on until the process is replaced, and each save would bring a copy back
+	copies, _ := filepath.Glob(filepath.Join(c.chatsDir(), "*.json.bak"))
+	n := 0
+	for _, p := range copies {
+		if c.dropChatCopy(p) {
+			n++
+		}
+	}
+	if n > 0 {
+		log.Printf("rollback: deleted the second copies of %s, which %s would leave behind when a chat is deleted", countOf(n, "chat"), to)
+	}
+}
+
+func (c *Controller) dropChatCopy(p string) bool {
+	main := strings.TrimSuffix(p, ".bak")
+	if ch := c.getChat(strings.TrimSuffix(filepath.Base(main), ".json")); ch != nil {
+		ch.mu.Lock() // a save that has begun still writes the copy: let it finish first
+		defer ch.mu.Unlock()
+	}
+	if b, err := os.ReadFile(main); err != nil || !json.Valid(b) {
+		return false
+	}
+	if err := os.Remove(p); err != nil {
+		log.Printf("rollback: %s could not be deleted: %v", c.relPath(p), explainErr(err))
+		return false
+	}
+	return true
 }
 
 func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
