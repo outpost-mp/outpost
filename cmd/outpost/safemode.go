@@ -5,8 +5,9 @@ package main
 // It then starts with auto-resume and schedules switched off and says so in the
 // banner at the top of the web UI, so a bad task file cannot keep it in a
 // crash loop. Start times live in starts.json in the data folder; the file is
-// removed once a start has stayed up for five minutes, and when the controller
-// ends on purpose (prepareRestart): only runs that broke off count.
+// removed once a start has stayed up for five minutes, and before an update or a
+// rollback (prepareSwitch). A stop signal still counts: systemd sends the same one
+// when a model server on this machine ran out of memory (install.go, OOMPolicy).
 
 import (
 	"encoding/json"
@@ -43,6 +44,13 @@ func recordStart(dir string, now time.Time) bool {
 
 // clearStarts forgets the recorded starts; called after a stable run.
 func clearStarts(dir string) { _ = os.Remove(filepath.Join(dir, "starts.json")) }
+
+// prepareSwitch is prepareRestart for an update or a rollback, which somebody asked for: an
+// update, a rollback and another update in five minutes must not look like a crash loop.
+func (c *Controller) prepareSwitch(why string) {
+	c.prepareRestart(why)
+	clearStarts(c.dataDir)
+}
 
 // checkSafeMode is called once at start-up. In safe mode it sets c.safeMode
 // and adds the banner note; either way it schedules the all-clear.

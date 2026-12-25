@@ -183,7 +183,8 @@ the newest version again after the next update or restart.
 
 **Safe mode.** If the controller starts three times within five minutes it comes up with automatic resume
 and scheduled tasks switched off and says so in the banner at the top of the web UI, so one damaged task
-cannot keep it crash-looping. Updates, rollbacks and restarts on purpose do not count. Restart it after fixing the cause (see the controller log) to leave safe mode.
+cannot keep it crash-looping. Updates and rollbacks do not count. Restart it after fixing the cause (see the controller log) to leave safe mode, once
+it has been up for five minutes.
 
 ## Nodes and controllers on different versions
 

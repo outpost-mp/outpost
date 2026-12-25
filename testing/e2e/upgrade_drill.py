@@ -18,7 +18,7 @@
 #
 # Releases come from GitHub (api.github.com, GITHUB_TOKEN used when set) and are cached in testing/e2e/run-drill/cache.
 # State is in testing/e2e/run-drill/<version>/ and is kept after a failure; each run starts it fresh.
-# Needs Linux amd64, Go and Python 3. About 1.5 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
+# Needs Linux amd64, Go and Python 3. About 3 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
 import base64, hashlib, http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -416,7 +416,8 @@ def drill(old, new_bin, new_ver, results):
     out.call("POST", "/api/logout")
     check(cookie, "no session cookie after signing in")
     before = snapshot(a, st)
-    check(before["tasks"][done]["files"], "the finished task has no files")
+    files = before["tasks"][done]["files"]
+    check(files and all(isinstance(h, str) for h in files.values()), f"the finished task's files cannot be read: {files}")
     print(f"  [{old}] checking {len(before['settings'])} settings, {len(before['stored_secrets'])} stored secrets, "
           f"{len(before['chats'])} chats, {len(before['tasks'])} tasks, {len(before.get('users', []))} users, {len(before['apitokens'])} API tokens, "
           f"{len(before.get('/api/ssh-servers', [])) + len(before.get('/api/http-apis', []))} saved servers and APIs", flush=True)
@@ -433,7 +434,7 @@ def drill(old, new_bin, new_ver, results):
         until(f"controller on {want_ver}", on_version, 180)
         # otherwise the browser session from before the restart must still work (sessions.json)
         check(a.raw("GET", "/api/settings")[0] == 200, f"{label}: the session from before the restart was signed out")
-        check("Safe mode" not in open(D + "/ctl.log").read(), f"{label}: a restart on purpose counted as a crash (safe mode)")
+        check("Safe mode" not in open(D + "/ctl.log").read(), f"{label}: an update or a rollback counted as a crash (safe mode)")
         if st["users"]:
             if signed_out_ok and user.raw("GET", "/api/me")[0] == 401:
                 login(user, "drilluser", PW2)
@@ -483,7 +484,7 @@ def drill(old, new_bin, new_ver, results):
     step(f"roll controller back to {old}")
     idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
     time.sleep(2)
-    verify("controller rollback", old, a, newer, signed_out_ok=tuple(int(x) for x in old.split(".")) <= (1, 5, 10))
+    verify("controller rollback", old, a, newer, signed_out_ok=tuple(int(x) for x in old.split("-")[0].split(".")) <= (1, 5, 10))
 
     step(f"update again to {new_ver}")
     idle(a, "the second update"); a.call("POST", "/api/controller/update")
@@ -494,6 +495,8 @@ def drill(old, new_bin, new_ver, results):
     for how, sig in (("stop", signal.SIGTERM), ("kill", signal.SIGKILL)):
         step(f"{how} the controller and start it again")
         idle(a, "the restart"); end(D + "/ctl", sig)
+        try: os.remove(D + "/ctl/starts.json")  # a third start within five minutes is safe mode, as it should be here
+        except FileNotFoundError: pass
         spawn(ctl, D + "/ctl.log", D)
         verify(f"{how} and start", new_ver, a, newer)
     step("ok")

@@ -351,8 +351,8 @@ Windows node found its program blocked or damaged: check the antivirus history o
 be rewritten by an older version. Either install the newer version again, or stop the controller, copy the files from
 that folder over the data folder and start it.
 
-**The banner says safe mode.** The controller started three times within five minutes without having been stopped or updated, so scheduled and resumed tasks
-are off. Fix the cause (see the controller log) and restart it.
+**The banner says safe mode.** The controller started three times within five minutes (updates and rollbacks do not count), so scheduled and resumed tasks
+are off. Fix the cause (see the controller log) and restart it once it has been up for five minutes.
 
 **Windows: the update from the web UI fails.** Defender may be blocking the unsigned program. In an Administrator
 PowerShell: `Add-MpPreference -ExclusionPath 'C:\ProgramData\outpost'`, then update again.

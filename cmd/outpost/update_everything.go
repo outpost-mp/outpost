@@ -70,7 +70,7 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 	if _, err := installRelease(c.releasePath(rel.Platform), c.agentDir(), rel.Version, rel.SHA256); err != nil {
 		return err
 	}
-	c.prepareRestart("update installed")
+	c.prepareSwitch("update installed")
 	relaunch(c.agentDir(), os.Args[1:])
 	controllerClosing.Store(false) // still running: the restart did not happen
 	c.clearResumeMarks()
