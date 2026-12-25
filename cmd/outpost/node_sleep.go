@@ -274,6 +274,8 @@ func (n *Node) goToSleep() {
 	}()
 	defer n.closeForSleep()
 
+	n.waitStopped() // a model unloaded for idleness a moment ago can still be saving its chat caches
+
 	// One last look: something may have started here since the request. The
 	// controller's yes only covers what it knew when it answered; a message it
 	// sent just before (an install, a recheck, a copy) reset the idle clock here
@@ -297,7 +299,6 @@ func (n *Node) goToSleep() {
 		log.Printf("not going to sleep after all: %v", explainErr(err))
 		return
 	}
-	n.waitStopped()   // it can have been unloaded for idleness a moment ago, and still be saving its chat caches
 	n.pushHeartbeat() // the controller keeps this one: it shows the model as unloaded and ready to load back
 	log.Printf("going to sleep; the controller wakes this machine with Wake-on-LAN when it is needed")
 	n.closeForSleep()

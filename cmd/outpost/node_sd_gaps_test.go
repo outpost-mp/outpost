@@ -422,6 +422,9 @@ func TestPictureGivesWayToAVLLMLoadThatIsTakingTheCard(t *testing.T) {
 	if err := n.sd.ensure(context.Background(), spec, filepath.Join(n.modelsDir(), spec.Dir)); !errors.Is(err, errVLLMHolds) || n.sd.running() {
 		t.Errorf("the picture server: %v, running %v", err, n.sd.running())
 	}
+	if _, err := n.tuneModel(TuneArgs{Model: "m"}); err == nil || !strings.Contains(err.Error(), "vLLM") {
+		t.Errorf("a tuning run beside the load: %v", err)
+	}
 	n.vllm.setTaking(false)
 	if err := n.sd.ensure(context.Background(), spec, filepath.Join(n.modelsDir(), spec.Dir)); err != nil {
 		t.Errorf("once the load is over: %v", err)
