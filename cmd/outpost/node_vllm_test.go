@@ -97,6 +97,11 @@ func runFakeVLLM(args []string) {
 	key := os.Getenv("VLLM_API_KEY")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		if key == "" || r.Header.Get("Authorization") != "Bearer "+key {
+			http.Error(w, "no", 401)
+		}
+	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		if key == "" || r.Header.Get("Authorization") != "Bearer "+key {
 			http.Error(w, "no", 401)

@@ -1088,9 +1088,10 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 	err := cmd.Wait()
 	v.mu.Lock()
 	mine := v.gen == gen
-	crash := ""
+	crash, again := "", false
 	if mine { // not stopped on purpose
 		wasUp := v.ready
+		again = !wasUp && vllmPortTaken(v.tail.String()) // run tries another port, or load reports the end of it
 		v.cmd, v.exited, v.ready = nil, nil, false
 		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
 		log.Printf("%s: %s", v.model, v.lastErr)
@@ -1107,7 +1108,9 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 		if crash != "" {
 			v.n.noteCrash(crash)
 		}
-		v.n.pushHeartbeat()
+		if !again {
+			v.n.pushHeartbeat()
+		}
 	}
 }
 

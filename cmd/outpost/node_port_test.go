@@ -44,6 +44,9 @@ func TestSmallServersGoOnWhenTheirPortIsTaken(t *testing.T) {
 		s.model("small", "small.gguf")
 		s.embed = newEmbedMgr(s.Node)
 		t.Cleanup(s.embed.stop)
+		if name == "yes" { // slow to open its port: the other program is asked first
+			s.script("llama-server", `sleep 1; exec "$d/real/llama-server" "$@"`)
+		}
 		asked := takePorts(t, s.Node, h, 2)
 		port, ei := s.embed.ensure(context.Background(), "small")
 		if ei != nil || asked.Load() != 3 {
@@ -134,7 +137,12 @@ func TestRPCServerGoesOnWhenItsPortIsTaken(t *testing.T) {
 		}
 		return true
 	}
-	defer func() { rpcPortFree = look; held.Close() }()
+	defer func() {
+		rpcPortFree = look
+		if held != nil {
+			held.Close()
+		}
+	}()
 	if err := r.launch(bin, rpcConfig{Host: "127.0.0.1", Threads: 1, TLS: true}, 0, r.gen); err != nil {
 		t.Fatal(err)
 	}

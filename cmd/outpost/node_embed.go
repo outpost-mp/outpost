@@ -198,9 +198,12 @@ func (e *embedMgr) ensureOnce(ctx context.Context, model string) (port int, ei *
 		select {
 		case <-exited:
 			e.mu.Lock()
-			e.cmd, e.exited, e.model = nil, nil, ""
+			mine := e.cmd == cmd // else it was stopped on purpose: not started again
+			if mine {
+				e.cmd, e.exited, e.model = nil, nil, ""
+			}
 			e.mu.Unlock()
-			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3)), strings.Contains(tail.String(), portTaken)
+			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3)), mine && strings.Contains(tail.String(), portTaken)
 		case <-ctx.Done():
 			e.stop()
 			return 0, errf("cancelled", true, "cancelled"), false

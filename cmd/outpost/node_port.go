@@ -43,4 +43,7 @@ func answersAnyone(client *http.Client, url string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func vllmPortTaken(out string) bool { return strings.Contains(strings.ToLower(out), portTakenVLLM) }
+// vllmPortTaken looks at the end of what vLLM wrote only: it writes much, and an earlier line is not why it ended.
+func vllmPortTaken(out string) bool {
+	return strings.Contains(strings.ToLower(lastLines(out, 20)), portTakenVLLM)
+}
