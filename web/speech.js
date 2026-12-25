@@ -87,7 +87,7 @@ async function speechAttach(f, host) {
 }
 
 // ---- the microphone button ----
-const speechMic = { st: 'idle', rec: null, stream: null, chunks: [], timer: null, t0: 0 };
+const speechMic = { st: 'idle', rec: null, stream: null, chunks: [], timer: null, t0: 0, left: null }; // left: the chat it was started in, once another one is open (chatLeave)
 function speechMicPaint() {
   const b = $('chat-mic'), t = $('chat-mic-t');
   const recording = speechMic.st === 'rec', working = speechMic.st === 'work';
@@ -111,6 +111,14 @@ function speechInsert(text) {
   const pos = (before + pre + text).length; box.setSelectionRange(pos, pos);
   box.dispatchEvent(new Event('input', { bubbles: true })); box.focus();
 }
+// The words go to the chat they were said in, also when another one was opened before they were ready.
+function speechLand(text) {
+  const to = speechMic.left;
+  if (to === null || to === chatProject + '/' + chatWant) { speechInsert(text); return; }
+  BoxKeep.add(to, text); toast('What you dictated is in the box of the chat you left.', 5000);
+}
+// The button that stops a recording is on the chat and project pages only.
+const speechAway = () => speechMic.left !== null || !['chat', 'project'].includes(page);
 function speechMicStop() { if (speechMic.rec && speechMic.rec.state !== 'inactive') speechMic.rec.stop(); }
 async function speechMicToggle() {
   if (speechMic.st !== 'idle') { if (speechMic.st === 'rec') speechMicStop(); return; } // a second click while the browser asks for the microphone does nothing
@@ -118,11 +126,12 @@ async function speechMicToggle() {
     toast('The microphone needs a secure page (https) and a browser that can record. Open Outpost by its https address and accept its certificate first.', 8000); return;
   }
   let stream;
-  speechMic.st = 'ask'; // set before the prompt so a second click cannot start a second recorder
+  speechMic.left = null; speechMic.st = 'ask'; // set before the prompt so a second click cannot start a second recorder
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) {
     speechMic.st = 'idle';
     toast(e && e.name === 'NotFoundError' ? 'No microphone was found.' : 'The browser did not allow the microphone. Allow it for this page in the address bar and try again.', 7000); return;
   }
+  if (speechAway()) { stream.getTracks().forEach((t) => t.stop()); speechMic.st = 'idle'; return; } // allowed only after leaving
   const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
   let rec;
   try { rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch (e) {
@@ -139,7 +148,7 @@ async function speechMicToggle() {
     try {
       const texts = blob.size ? await speechTranscribe(await speechDecode(blob)) : []; // stopped at once: nothing was recorded
       const text = (texts || []).join(' ').trim();
-      if (text) speechInsert(text); else toast('No speech was heard.', 3500);
+      if (text) speechLand(text); else toast('No speech was heard.', 3500);
     } catch (e) { toast(e.message, 6000); }
     speechMic.st = 'idle'; speechMic.rec = null; speechMicPaint(); speechMicShow();
   };
@@ -150,6 +159,7 @@ async function speechMicToggle() {
   speechMicPaint();
 }
 $('chat-mic').onclick = speechMicToggle;
+window.addEventListener('hashchange', () => setTimeout(() => { if (speechMic.st === 'rec' && speechAway()) speechMicStop(); }, 0));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && speechMic.st === 'rec') { e.preventDefault(); speechMicStop(); } });
 setInterval(speechMicShow, 2000);
 speechMicShow();

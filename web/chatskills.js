@@ -22,18 +22,19 @@ async function userSkillsLoad() {
   }
   if (typeof skillRender === 'function') skillRender();
 }
-function chatUserSkillSet(sk) {
+function chatUserSkillSet(sk, sent) { // sent: its message went out, which can be long after the person went on to type somewhere else
   chatUserSkill = sk ? { id: sk.id, name: sk.name, builtin: false, mine: sk.mine } : null;
   if (sk) { chatSkill = null; skillCardState = null; }
   skillRender();
-  $('chat-text').focus();
+  const at = document.activeElement;
+  if (!sent || !at || at === document.body || at === $('chat-send')) $('chat-text').focus();
 }
 // /name text: a built-in opens its card with the text; another skill is picked and the text is sent with it.
 function skillSlash(sk, arg) {
   const kind = sk.builtin && BUILTIN_SKILL_KIND[sk.name];
   if (kind) { skillSet(kind); $('chat-text').value = arg; return; }
   chatUserSkillSet(sk);
-  if (arg) { $('chat-text').value = arg; chatSend(); }
+  if (arg) { $('chat-text').value = arg; setTimeout(chatSend, 0); } // the send that ran this command ends first
 }
 // The Skills part of the ＋ menu: the image and 3D cards (not in project conversations, which have no such card),
 // then the person's own and shared skills, then Manage skills…. The other built-ins (15 of them) would make the menu
@@ -191,12 +192,12 @@ function cadInstallNote(c) {
   if (rec) return `<div class="sk-note"><b>No node can render 3D yet.</b> ${esc(rec.reason || '')}${failed}</div>`;
   return `<div class="sk-note"><b>No node can render 3D yet.</b> Turn on Allow commands for a node on the <a href="#/nodes">Nodes page</a>, then install OpenSCAD there from this card.${failed}</div>`;
 }
-// While the 3D card waits for a renderer, check again every few seconds so Make it turns on by itself.
+// While the 3D card waits for a renderer or a model, check again every few seconds so Make it turns on by itself.
 let cadWatchTimer = null;
 function cadWatch() {
   clearTimeout(cadWatchTimer);
   const c = skillCardState;
-  if (!c || c.done || c.kind !== 'cad' || !cadInfo || (cadInfo.render_nodes || []).length) return;
+  if (!c || c.done || c.kind !== 'cad' || !cadInfo || ((cadInfo.render_nodes || []).length && (cadInfo.model_nodes || []).length)) return;
   cadWatchTimer = setTimeout(async () => {
     if (skillCardState !== c) return;
     try { cadInfo = await api('/api/cad'); } catch (e) { /* try again next time */ }
@@ -204,20 +205,20 @@ function cadWatch() {
     if (skillCardState === c) skillRender();
   }, 4000);
 }
-async function skillOpenCard(kind, prompt, routed) {
-  skillCardState = { kind, prompt };
+async function skillOpenCard(kind, prompt, routed, typed) { // typed: the person's own words, taken from the box
+  const c = skillCardState = { kind, prompt, typed };
   if (kind === 'cad') {
     const links = /https?:\/\//i.test(prompt);
     Object.assign(skillCardState, { routed: !!routed, links, readLinks: links, mesh: CAD_SITES.test(prompt), lookup: links || cadDevice(prompt) });
   }
   chatSkill = null; $('chat-text').placeholder = ''; if (typeof chatPlaceholder === 'function') chatPlaceholder();
   skillRender();
-  try {
-    if (kind === 'image' && !imgModels) imgModels = (await api('/api/images/models')).models;
-    if (kind === 'cad' && !cadInfo) cadInfo = await api('/api/cad');
-  } catch (e) { /* the card still opens; More settings has the details */ }
-  skillRender();
   const t = $('sk-prompt'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+  try { // read each time: a model may have been loaded since
+    if (kind === 'image') imgModels = (await api('/api/images/models')).models;
+    else cadInfo = await api('/api/cad');
+  } catch (e) { /* the card still opens; More settings has the details */ }
+  if (skillCardState === c) skillRender();
 }
 function skillTake() { // the text goes to the card; the composer is left empty
   const text = $('chat-text').value.trim();
@@ -231,7 +232,7 @@ function skillIntercept(e) {
   e.preventDefault(); e.stopImmediatePropagation();
   const text = skillTake();
   if (!text) { $('chat-text').focus(); return; }
-  skillOpenCard(chatSkill, text);
+  skillOpenCard(chatSkill, text, false, true);
 }
 // A clear 3D request opens the 3D card instead of going to the chat model. Nothing runs until Make it.
 // Not with images or documents attached (the 3D tool can't use them), and not in a chat where
@@ -242,7 +243,7 @@ function cadSendRoute(e) {
   if (chatCur ? cadChatOnly.has(chatCur.id) : cadChatOnlyNew) return;
   if (chatImg.payload().length || chatImg.docs().length) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  skillOpenCard('cad', skillTake(), true);
+  skillOpenCard('cad', skillTake(), true, true);
 }
 $('chat-send').addEventListener('click', skillIntercept, true);
 $('chat-text').addEventListener('keydown', (e) => {
@@ -259,20 +260,22 @@ $('chat-text').closest('.chat-compose').addEventListener('click', (e) => {
   const sug = e.target.closest('[data-sk-sug]');
   if (sug) {
     if (sug.dataset.skSug === 'no') { skillDismissed = $('chat-text').value; skillRender(); return; }
-    skillOpenCard(sug.dataset.skSug, skillTake());
+    skillOpenCard(sug.dataset.skSug, skillTake(), false, true);
   }
 });
 $('chat-skill').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-sk]'); if (!b) return;
   const c = skillCardState; if (!c) return;
   const a = b.dataset.sk;
-  if (a === 'cancel') { skillCardState = null; skillRender(); return; }
+  if (a === 'cancel') { skillCardState = null; skillRender(); if (c.typed && !c.done && c.prompt.trim()) { chatBoxAdd(c.prompt); $('chat-text').focus(); } return; }
   if (a === 'chat') { // put the text back and send it to the chat as normal
     const text = (($('sk-prompt') || {}).value || c.prompt).trim();
     if (chatCur) cadChatOnlyAdd(chatCur.id); else cadChatOnlyNew = true;
     skillCardState = null; skillRender();
-    $('chat-text').value = text;
+    const box = $('chat-text'), kept = box.value;
+    box.value = text;
     chatSend();
+    if (kept.trim()) { box.value = box.value ? box.value + '\n\n' + kept : kept; box.dispatchEvent(new Event('input')); } // typed since the card opened: it stays when the text above it has gone out
     return;
   }
   if (a === 'install') {
@@ -281,7 +284,7 @@ $('chat-skill').addEventListener('click', async (e) => {
     try {
       await post(`/api/nodes/${sel.value}/toolchain`, { tool: 'openscad' });
       c.installing = sel.options[sel.selectedIndex].text.replace(' (recommended)', '');
-    } catch (x) { toast(x.message); }
+    } catch (x) { toast(x.message); b.disabled = false; } // the same HTML is not drawn again
     skillRender();
     return;
   }
@@ -293,13 +296,13 @@ $('chat-skill').addEventListener('click', async (e) => {
     if (c.kind === 'image') {
       const [w, h] = $('sk-size').value.split('x').map(Number);
       await post('/api/images', { model: $('sk-model').value, prompt, width: w, height: h, count: +$('sk-count').value });
-      skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the images</a> to watch it and download the results.' };
+      if (skillCardState === c) skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the images</a> to watch it and download the results.' };
     } else {
       const r = await post('/api/cad', { prompt, node: 'auto', rounds: 4, check: true, read_links: !!(c.links && c.readLinks), lookup: !!c.lookup });
       cadSel = r.model.id; cadDetail = null;
-      skillCardState = { kind: 'cad', done: 'Started', doneNote: 'The model writes the file and a node renders it. <a href="#/cad">Open the 3D page</a> to watch and download it.' };
+      if (skillCardState === c) skillCardState = { kind: 'cad', done: 'Started', doneNote: 'The model writes the file and a node renders it. <a href="#/cad">Open the 3D page</a> to watch and download it.' };
     }
-  } catch (x) { toast(x.message); skillCardState = Object.assign(c, { prompt }); }
+  } catch (x) { toast(x.message); c.prompt = prompt; b.disabled = false; }
   skillRender();
 });
 $('chat-skill').addEventListener('change', (e) => {
@@ -311,7 +314,7 @@ $('chat-skill').addEventListener('change', (e) => {
   if (e.target.id === 'sk-lookup') c.lookup = e.target.checked;
 });
 // Keep the typed prompt when the card draws again (the install check redraws it).
-$('chat-skill').addEventListener('input', (e) => { if (e.target.id === 'sk-prompt' && skillCardState) skillCardState.prompt = e.target.value; });
+$('chat-skill').addEventListener('input', (e) => { if (e.target.id === 'sk-prompt' && skillCardState) { skillCardState.prompt = e.target.value; skillCardState.typed = true; } });
 
 // "Make this in 3D" under an answer to a message about 3D printing that went to the chat.
 function skillAnswerAct(msgs, i) {

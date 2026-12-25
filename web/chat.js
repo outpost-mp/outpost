@@ -14,9 +14,27 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; taskPick = null; } // a paid model picked for a task here stays here
+// Files and a skill picked for the next message, and the card made from it, stay with the chat they were picked in, like the
+// text (BoxKeep). chatAlong names that chat ("project/?" until it is known); chatDrops counts the times they were let go.
+let chatAlong = '/?', chatDrops = 0;
+function chatLeave(to) {
+  const was = chatAlong;
+  chatAlong = to;
+  if (to === was || (was.endsWith('/?') && to.startsWith(was.slice(0, -1)))) return;
+  chatDrops++;
+  if (speechMic.st !== 'idle' && speechMic.left === null) speechMic.left = was;
+  const c = skillCardState, box = $('chat-text');
+  if (c && c.typed && !c.done && c.prompt.trim()) box.value = box.value.trim() ? box.value.trimEnd() + '\n\n' + c.prompt : c.prompt; // back in the box it came from: BoxKeep saves it next
+  skillCardState = chatSkill = chatUserSkill = null;
+  chatImg.clear();
+  $('nt-files').value = ''; $('nt-files').dispatchEvent(new Event('change')); // what Task mode attached
+  skillRender();
+}
+// to is the chat that is opened next; without it, the project page does not know yet which one that will be.
+function chatReset(to = (pageArg || '') + '/?') { chatCur = null; chatFromId = ''; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatSaid = null; chatPromptKey = ''; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; taskPick = null; chatLeave(to); } // a paid model picked for a task here stays here
 async function chatOpen(id) {
-  chatReset(); chatProject = ''; chatWant = id || '';
+  chatReset('/' + (id || '')); chatProject = ''; chatWant = id || ''; chatQueueLeave(chatWant);
+  if (chatNodeAway()) $('chat-node').value = 'auto'; // the last chat waits for its node, another one does not
   pjModeSet('ask', true);
   chatPlaceholder(); BoxKeep.open();
   $('chat-title').textContent = 'New chat';
@@ -27,7 +45,7 @@ async function chatOpen(id) {
 }
 // Open a conversation of a project (id '' is a new one): the same view, with the project's planner as the default model.
 async function chatOpenProject(pid, id) {
-  chatReset(); chatProject = pid; chatWant = id || '';
+  chatReset(pid + '/' + (id || '')); chatProject = pid; chatWant = id || ''; chatQueueLeave(chatWant);
   chatPlaceholder(); BoxKeep.open();
   $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New chat';
   pjModeSet('ask', true);
@@ -162,9 +180,9 @@ function chatPickRender() {
   setHTML('chat-msgs', pjEmptyHead() + pickHTML
     + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {
-      const first = (state ? state.nodes : []).find((n) => n.online);
-      return first ? `<p class="chat-none">No model is loaded yet. <button type="button" class="small primary" data-act="best" data-id="${esc(first.id)}">Set up a model on ${esc(nodeName(first))}</button><br><span class="hint">Outpost suggests the best one that fits that machine; you confirm before anything downloads.</span></p>`
-        : '<p class="chat-none">No node is online yet. <a href="#/nodes">Add one on the Nodes page</a>, then ask.</p>';
+      const first = (state ? state.nodes : []).find((n) => n.online), admin = !!(me && me.role === 'admin');
+      return first && !admin ? '<p class="chat-none">No model is loaded yet. Ask an admin to load one.</p>' : first ? `<p class="chat-none">No model is loaded yet. <button type="button" class="small primary" data-act="best" data-id="${esc(first.id)}">Set up a model on ${esc(nodeName(first))}</button><br><span class="hint">Outpost suggests the best one that fits that machine; you confirm before anything downloads.</span></p>`
+        : !admin ? '<p class="chat-none">No node is online yet. Ask an admin to add one.</p>' : '<p class="chat-none">No node is online yet. <a href="#/nodes">Add one on the Nodes page</a>, then ask.</p>';
     })())));
   if (pjMode === 'task') renderSaved();
 }
@@ -182,7 +200,7 @@ async function chatLoad(id) {
   }
   if (!chatShows(id) || seq < chatLoadShown) return;
   chatLoadShown = seq; clearTimeout(chatAgain); chatLoadBad = false;
-  if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was kept there. It returns when you open that chat.', 5000); }
+  chatQueueLeave(id);
   chatCur = c;
   chatQueueRestore(c);
   if (!c.busy) chatLast = null;
@@ -218,7 +236,7 @@ function chatBoxDone(text, id, made, proj = chatProject) {
   if (text !== undefined && box.value.startsWith(text)) box.value = box.value.slice(text.length).trimStart();
   else if (text === undefined) box.value = '';
   box.style.height = ''; sendIdDone(box);
-  if (made) BoxKeep.move(chatProject + '/' + made);
+  if (made) { BoxKeep.move(chatProject + '/' + made); chatAlong = chatProject + '/' + made; }
   BoxKeep.save();
 }
 const chatSendMore = () => [chatImg.payload().length, ...chatImg.docs().map((d) => d.name)].join('|'); // for sendId
@@ -423,7 +441,7 @@ function chatVer(m) {
   return `<button data-ver="${v - 1}" data-msg="${esc(m.id)}" ${v <= 0 ? 'disabled' : 'data-idle'} aria-label="Previous version">‹</button><span class="ver">${v + 1} / ${n}</span><button data-ver="${v + 1}" data-msg="${esc(m.id)}" ${v >= n - 1 ? 'disabled' : 'data-idle'} aria-label="Next version">›</button>`;
 }
 function chatTryOn(m) {
-  const opts = chatChoices().filter((c) => c.id !== 'research').map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' ? 'Auto' : `${c.t} on ${c.s}`)}</option>`).join('');
+  const opts = chatChoices().filter((c) => c.id !== 'research').map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' ? 'Auto' : c.id === 'planner' ? c.t : `${c.t} on ${c.s}`)}</option>`).join('');
   return `<select data-tryon="${esc(m.id)}" data-idle aria-label="Answer again on another node"><option value="">Try on…</option>${opts}</select>`;
 }
 // Reply (quoted): the next message carries reply_to; the model gets the quoted text, the bubble shows it.
@@ -607,8 +625,10 @@ let chatPromptKey = '', chatPromptAt = 0, chatPromptTimer = 0;
 function chatPromptCard(p) {
   const key = chatCur.id + '|' + p.state + '|' + p.model + '|' + p.deadline_ms + '|' + (p.id || '');
   if (key !== chatPromptKey) {
-    chatPromptKey = key; chatPromptAt = Date.now();
-    if (p.state === 'action' || p.state === 'allow' || p.state === 'ask') srSay(`The chat needs your OK${p.title ? ': ' + p.title : ''}. It waits ${p.seconds} seconds.`);
+    // A chat opened while the card waits: part of its time is gone. A card that came up on this page has all of it, whatever this device's clock says.
+    const gone = p.deadline_ms && !(chatSaid && chatSaid.id === chatCur.id) ? p.seconds * 1000 - (p.deadline_ms - srvNow()) : 0;
+    chatPromptKey = key; chatPromptAt = Date.now() - Math.max(0, gone);
+    if (p.state === 'action' || p.state === 'allow' || p.state === 'ask') srSay(`The chat needs your OK${p.title ? ': ' + p.title : ''}. It waits ${chatPromptLeft(p)} seconds.`);
   }
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
@@ -630,15 +650,17 @@ function chatPromptCard(p) {
   const what = p.auto_go ? `Starting in <span id="chat-prompt-left">${p.seconds}</span> s unless you cancel` : `Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then answering with the loaded model`;
   return `<div class="chat-prompt"><b>${title}</b><div class="tag">Needed for a ${esc(p.need)} message${rm ? '. Removed models are not kept.' : ''}</div>${list}<div class="status">${what}</div><div class="btns"><button class="btn p" data-prompt="go">${rm ? 'Do it now' : 'Download now'}</button>${p.loaded ? `<button class="btn" data-prompt="loaded">Use loaded model instead</button>` : ''}<button class="btn" data-prompt="cancel">Cancel</button></div></div>`;
 }
+const chatPromptLeft = (p) => Math.max(0, p.seconds - Math.floor((Date.now() - chatPromptAt) / 1000));
 function chatPromptTick() {
   clearInterval(chatPromptTimer);
   if (!chatCur || !chatCur.prompt || !['ask', 'allow', 'action'].includes(chatCur.prompt.state)) return;
   const p = chatCur.prompt;
-  chatPromptTimer = setInterval(() => {
+  const show = () => {
     const el = document.getElementById('chat-prompt-left');
     if (!el) { clearInterval(chatPromptTimer); return; }
-    el.textContent = Math.max(0, p.seconds - Math.floor((Date.now() - chatPromptAt) / 1000));
-  }, 500);
+    el.textContent = chatPromptLeft(p);
+  };
+  show(); chatPromptTimer = setInterval(show, 500);
 }
 // A slash command's result (chat_commands.go): a compact card, long lists cut to the first rows.
 function chatCmdCard(m) {
@@ -829,6 +851,17 @@ function chatQueueSave(q) {
     sessionStorage.setItem(chatQueueKey(q.id), raw);
   } catch (e) { /* storage blocked or full: the queue still works in memory */ }
 }
+// Another chat is open: a message queued in the last one waits there.
+function chatQueueLeave(id) {
+  if (!chatQueued || chatQueued.id === id) return;
+  chatQueued = null; toast('The message you had queued in the other chat was kept there. It returns when you open that chat.', 5000);
+}
+// A queued message is back in the box: so are its skill and its quote, and the id under which it may have arrived after all.
+function chatQueueBack(q) {
+  if (q.skill && q.with && !chatUserSkill && !chatSkill) { chatUserSkill = q.with; skillRender(); }
+  if (q.reply_to && !chatReplyTo) chatReplySet(q.reply_to);
+  if (q.once && $('chat-text').value === q.text) $('chat-text')._send = { sig: q.text.trim() + '\n' + chatSendMore(), id: q.once };
+}
 function chatQueueForget(id) { try { sessionStorage.removeItem(chatQueueKey(id)); } catch (e) { /* storage optional */ } }
 // A reload or reopening the chat brings the queued message back: still queued if the answer is running, otherwise
 // its text goes into the box (never sent unasked).
@@ -837,30 +870,31 @@ function chatQueueRestore(c) {
   let q = null;
   try { q = JSON.parse(sessionStorage.getItem(chatQueueKey(c.id)) || 'null'); } catch (e) { q = null; }
   if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
-  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', one: q.one, once: q.once, images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined, reply_to: typeof q.reply_to === 'string' ? q.reply_to : undefined }; return; }
+  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', one: q.one, once: q.once, images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined, with: q.with, reply_to: typeof q.reply_to === 'string' ? q.reply_to : undefined }; return; }
   chatQueueForget(c.id);
   chatBoxAdd(q.text);
-  if (q.once && $('chat-text').value === q.text) $('chat-text')._send = { sig: q.text.trim() + '\n' + chatSendMore(), id: q.once }; // a copy of this tab may have sent it after all
+  chatQueueBack(q); // a copy of this tab may have sent it after all
   toast(`Your queued message was not sent. It is back in the box${q.dropped ? ', without its attachments: add them again' : ''}.`, 5000);
 }
 function chatQueueTake(text, images, docs, once, typed) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
   // once: a duplicated tab has the same queued message; the controller takes it one time (once.go).
-  chatQueued = { id: chatCur.id, once: once || onceId(), text, node: $('chat-node').value, one: chatNodeBody().once, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined, reply_to: chatReplyTo || undefined };
+  chatQueued = { id: chatCur.id, once: once || onceId(), text, node: $('chat-node').value, one: chatNodeBody().once, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined, with: chatUserSkill || undefined, reply_to: chatReplyTo || undefined };
   chatQueueSave(chatQueued);
-  if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null); // the skill goes with the queued message
+  if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null, true); // the skill goes with the queued message
   chatReplySet(''); // and so does the quote
   chatBoxDone(typed); chatImg.clear();
   chatQueueButtons(true);
 }
 function chatQueueButtons(busy) {
   const send = $('chat-send'), has = !!$('chat-text').value.trim() || chatImg.payload().length || chatImg.docs().length;
-  if (busy) { send.textContent = 'Queue'; send.title = 'Send this when the answer ends'; send.disabled = !has || !!chatQueued; }
+  if (busy && pjMode !== 'task') { send.textContent = 'Queue'; send.title = 'Send this when the answer ends'; send.disabled = !has || !!chatQueued; }
   else { send.textContent = pjMode === 'task' ? 'Start task' : pjMode === 'research' ? 'Research' : 'Send'; send.removeAttribute('title'); send.disabled = !!chatSending; }
   const bar = $('chat-queued');
   if (!bar) return;
-  bar.classList.toggle('hidden', !chatQueued);
-  if (chatQueued) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(cut(chatQueued.text, 120))}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
+  const here = chatQueued && chatCur && chatQueued.id === chatCur.id;
+  bar.classList.toggle('hidden', !here);
+  if (here) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(cut(chatQueued.text, 120))}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
 }
 async function chatQueueFlush() {
   const q = chatQueued;
@@ -879,12 +913,13 @@ async function chatQueueFlush() {
     }
     toast('Queued message not sent: ' + e.message, 6000);
     const here = chatCur && chatCur.id === q.id, box = $('chat-text');
-    if (here && !box.value.trim() && !chatImg.payload().length && !chatImg.docs().length && !q.images.length && !q.docs.length) { box.value = q.text; if (q.reply_to) chatReplySet(q.reply_to); chatButtons(); }
+    if (here && !box.value.trim() && !chatImg.payload().length && !chatImg.docs().length && !q.images.length && !q.docs.length) { box.value = q.text; chatQueueBack(q); chatButtons(); }
     else { chatQueueSave(q); if (here && !chatQueued) { chatQueued = q; chatQueueButtons(false); } } // something else is in the box, or it has attachments: it stays queued, and ✕ drops it
   }
   finally { chatQueueSending = false; }
 }
 $('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
+document.addEventListener('click', (e) => { if (e.target.closest('#pj-mode [data-mode]')) chatButtons(); }); // Queue or Start task: the switch has moved by now
 document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { if (chatQueued) chatQueueForget(chatQueued.id); chatQueued = null; chatButtons(); } });
 let chatSending = null; // the send on its way: a second Enter before it is accepted must not send the message twice
 async function chatSend() {
@@ -892,6 +927,18 @@ async function chatSend() {
   const mine = chatSending = {};
   try { await chatSendNow(() => { if (chatSending === mine) chatSending = null; }); }
   finally { if (chatSending === mine) { chatSending = null; chatButtons(); } }
+}
+// What was set for a chat that does not exist yet goes along with the message or command that starts it.
+function chatNewOptions() {
+  const o = {};
+  if (chatPendingInstr !== null) o.instructions = chatPendingInstr;
+  if (chatPendingRun !== null) o.run_code = chatPendingRun;
+  if (chatPendingNet && $('chat-net').dataset.avail) o.net_open = true;
+  if (chatPendingStash.length) o.stashes = chatPendingStash;
+  if (typeof cnPending !== 'undefined' && cnPending.length) o.connectors = cnPending;
+  if (chatProject) o.project_id = chatProject;
+  if (chatProject && EMBED_PARENT) o.parent_id = EMBED_PARENT; // a new thread in the pane
+  return o;
 }
 // accepted is called once the controller has the message: the next one may be sent then.
 async function chatSendNow(accepted) {
@@ -906,28 +953,22 @@ async function chatSendNow(accepted) {
   if (page === 'project' && !chatProject) { toast('The project is still loading, so nothing was sent. Try again in a moment.', 4000); return; }
   if (!chatCur && chatWant) { // the chat on this page has not loaded: never start another one instead
     await chatLoad(chatWant);
-    if (!chatCur) { toast('This chat has not loaded yet, so nothing was sent. Try again in a moment.', 4000); return; }
+    if (!chatCur || chatWant !== from) { toast('This chat has not loaded yet, so nothing was sent. Try again in a moment.', 4000); return; }
     if (chatCur.busy) { chatQueueTake(text, images, docs); return; }
   }
   $('chat-send').disabled = true;
+  const drops = chatDrops, sent = chatImg.mark(); // files added while this message is on its way stay
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = pjMode === 'research' ? 'research' : $('chat-node').value, one = pjMode === 'research' ? undefined : chatNodeBody().once;
   const once = sendId($('chat-text'), chatSendMore());
   try {
     if (!chatCur) {
-      const body = { text, node, once: one, images, docs };
+      const body = { text, node, once: one, images, docs, ...chatNewOptions() };
       if (typeof chatUserSkill !== 'undefined' && chatUserSkill) body.skill = chatUserSkill.id; // a skill picked for this message (chatskills.js)
-      if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
-      if (chatPendingRun !== null) body.run_code = chatPendingRun;
-      if (chatPendingNet && $('chat-net').dataset.avail) body.net_open = true;
-      if (chatPendingStash.length) body.stashes = chatPendingStash;
-      if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
-      if (chatProject) body.project_id = chatProject;
-      if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await postOnce('/api/chats', body, once); accepted();
       if (typeof cadChatOnlyMade === 'function') cadChatOnlyMade(r.id);
-      chatBoxDone(typed, from, r.id, proj); chatImg.clear();
-      if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
+      chatBoxDone(typed, from, r.id, proj);
+      chatImg.drop(sent); if (drops === chatDrops) chatUserSkillSet(null, true); // another chat opened meanwhile has its own
       if (!chatVisible() || (chatWant || '') !== from || chatProject !== proj) { toast('The new chat has started. It is in the list.', 4000); chatListChanged(); return; } // something else was opened meanwhile
       if (chatProject) chatSentAt = srvNow();
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
@@ -937,10 +978,9 @@ async function chatSendNow(accepted) {
     const id = chatCur.id;
     await postOnce(`/api/chats/${id}/messages`, { text, node, once: one, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }, once); accepted();
     chatBoxDone(typed, id, '', proj);
+    chatImg.drop(sent); if (drops === chatDrops) chatUserSkillSet(null, true);
     if (!chatShows(id)) return; // another chat was opened meanwhile: its box, quote and attachments are its own
     chatReplySet('');
-    if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
-    chatImg.clear();
     if (chatProject) chatSentAt = srvNow();
     if (chatProject && (node === 'research' || one)) chatNodeFor = ''; // in a project Research is for one message, and so is a paid model unless it was picked for the whole chat
     await chatLoad(id);
@@ -1070,6 +1110,7 @@ async function chatAct(t) {
   else if ((el = b('edit-send'))) {
     const text = $('chat-edit-text').value.trim();
     if (!text) return;
+    el.disabled = true; // a second click would find the message already changed
     chatEditing = null;
     const id = el.dataset.editSend, chat = chatCur.id;
     if (!await chatDo('edit', { msg_id: id, text, ...chatNodeBody() }) && chatCur && chatCur.id === chat) { chatEditing = id; chatTyped.edit = { id, v: text }; chatRender(); } // refused: the edit stays open

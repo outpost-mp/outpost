@@ -85,6 +85,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
       docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}${d.busy ? ' busy' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n" dir="auto">${esc(d.name)}</span> <span class="muted">${d.busy ? esc(d.busy) : (d.text != null ? d.text.split('\n').length + ' lines · ' : '') + bytes(d.size)}</span>${d.busy && d.progress != null ? `<progress max="100" value="${Math.round((d.progress || 0) * 100)}" aria-label="Transcribing"></progress>` : ''}<button type="button" data-d="${i}" aria-label="${d.busy ? 'Stop and remove' : 'Remove'} ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
+    if (withDocs && chatCur && chatCur.busy) chatButtons(); // a file alone can be queued
   }
   // hold keeps the place of something being read or fetched, so busy() knows of it and a message does not leave without it.
   // Its chip shows only when it takes a while. When it was removed or cleared meanwhile, what was read is dropped.
