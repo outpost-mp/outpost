@@ -75,6 +75,10 @@ func (c *Controller) poolBuildNow(ctx context.Context, main string, members []st
 	failed := c.poolFailed(build)
 	var variants, others []string
 	own, passed := "", false
+	noCUDA := map[string]bool{}
+	for _, m := range members {
+		noCUDA[m] = c.cudaBlocked(m)
+	}
 	c.mu.Lock()
 	shared := c.sharedBuildLocked(members)
 	for id, n := range c.nodes {
@@ -89,7 +93,9 @@ func (c *Controller) poolBuildNow(ctx context.Context, main string, members []st
 		}
 		passed = passed || n.PoolBuild == build
 		if slices.Contains(members, id) && n.Hello != nil {
-			if v, _ := nodeVariant(n.Hello); v != "" && !slices.Contains(variants, v) {
+			h := *n.Hello
+			h.CUDABlocked = noCUDA[id]
+			if v, _ := nodeVariant(&h); v != "" && !slices.Contains(variants, v) {
 				variants = append(variants, v)
 			}
 		}

@@ -52,15 +52,32 @@ func (t *Task) fileBefore(path string, round int) fileVersion {
 
 // fileAfter is the content of path after round k: the kept copy of the next
 // round that touched it, or the file now.
-func (t *Task) fileAfter(path string, k int, nums []int) fileVersion {
+// The other tasks of a project change the same files: mates are their kept rounds (matesRounds).
+func (t *Task) fileAfter(path string, k int, nums []int, mates []keptRound) fileVersion {
+	var at time.Time // when round k or the one before it last changed the file
+	var next *keptRound
 	for _, n := range nums {
-		if n <= k {
+		m := readManifest(t.roundDir(n))
+		if _, ok := m.Files[path]; !ok {
 			continue
 		}
-		if _, ok := readManifest(t.roundDir(n)).Files[path]; ok {
-			return t.fileBefore(path, n)
+		if n > k {
+			next = &keptRound{t, n, m}
+			break
 		}
+		at = m.Times[path]
 	}
+	if later := changedAfter(mates, path, at); len(later) > 0 && (next == nil || later[0].m.Times[path].Before(next.m.Times[path])) {
+		next = &later[0]
+	}
+	if next != nil {
+		return next.t.fileBefore(path, next.n)
+	}
+	return t.fileNow(path)
+}
+
+// fileNow is path as it is in the task's files now.
+func (t *Task) fileNow(path string) fileVersion {
 	p, err := safeJoin(t.repoDir(), path)
 	if err != nil {
 		return fileVersion{}
@@ -73,7 +90,8 @@ func (t *Task) fileAfter(path string, k int, nums []int) fileVersion {
 }
 
 // taskPatch is the diff of one round (round > 0) or of all rounds together.
-func (t *Task) taskPatch(round int) (string, int) {
+// mates are the kept rounds of the other tasks of its project (matesRounds), whose changes are left out.
+func (t *Task) taskPatch(round int, mates ...keptRound) (string, int) {
 	nums := t.roundNumbers()
 	if len(nums) == 0 {
 		return "", 0
@@ -84,14 +102,18 @@ func (t *Task) taskPatch(round int) (string, int) {
 	}
 	// For each path: its state before the first round in range that touched it.
 	base := map[string]fileVersion{}
+	from, to := map[string]time.Time{}, map[string]time.Time{} // when this task first and last changed it
 	for _, n := range nums {
 		if n < first || n > last {
 			continue
 		}
-		for p := range readManifest(t.roundDir(n)).Files {
+		m := readManifest(t.roundDir(n))
+		for p := range m.Files {
 			if _, ok := base[p]; !ok {
 				base[p] = t.fileBefore(p, n)
+				from[p] = m.Times[p]
 			}
+			to[p] = m.Times[p]
 		}
 	}
 	paths := make([]string, 0, len(base))
@@ -102,9 +124,13 @@ func (t *Task) taskPatch(round int) (string, int) {
 	var sb strings.Builder
 	files := 0
 	for _, p := range paths {
-		after := t.fileAfter(p, last, nums)
+		after := t.fileAfter(p, last, nums, mates)
 		d := unifiedDiff(p, base[p].content, after.content, base[p].exists, after.exists)
 		if d != "" {
+			if mid := changedAfter(mates, p, from[p]); len(mid) > 0 && mid[0].m.Times[p].Before(to[p]) {
+				// One diff cannot leave out what happened between two of its own requests. git apply skips this line.
+				fmt.Fprintf(&sb, "# %q also has what another task of the project changed between this task's requests.\n", p)
+			}
 			sb.WriteString(d)
 			files++
 		}
@@ -119,7 +145,7 @@ func (c *Controller) handleTaskPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	round, _ := strconv.Atoi(r.URL.Query().Get("round"))
-	patch, n := t.taskPatch(round)
+	patch, n := t.taskPatch(round, c.matesRounds(t)...)
 	if n == 0 {
 		writeJSON(w, 404, map[string]string{"error": "no changes were kept for this task"})
 		return
@@ -294,7 +320,7 @@ func (c *Controller) handleTaskHandoff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
-	patch, nfiles := t.taskPatch(0)
+	patch, nfiles := t.taskPatch(0, c.matesRounds(t)...)
 	extra := map[string]string{"HANDOFF.md": t.handoffText(nfiles)}
 	if nfiles > 0 {
 		extra["outpost-changes.patch"] = patch

@@ -242,3 +242,13 @@ func TestCapDoesNotPauseAFinishedTask(t *testing.T) {
 		t.Fatalf("own cap: %v, status %q", err, tk.Status)
 	}
 }
+
+func TestAHiddenCapIsNotNoCap(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, settings: Settings{MonthlyCapUSD: 30}}
+	if v := c.spendViewFor("", time.Now(), "u1"); v.CapUSD != 0 || !v.CapHidden {
+		t.Errorf("a person's own view: cap %v, hidden %v", v.CapUSD, v.CapHidden)
+	}
+	if v := c.spendViewFor("", time.Now(), ""); v.CapUSD != 30 || v.CapHidden {
+		t.Errorf("an admin's view: cap %v, hidden %v", v.CapUSD, v.CapHidden)
+	}
+}

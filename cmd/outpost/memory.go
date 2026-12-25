@@ -89,10 +89,7 @@ func (m *memoryStore) forScope(owner, project string) []string {
 func cleanMemory(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	s = strings.Trim(s, `"'“”`)
-	if len(s) > maxMemoryChars {
-		s = strings.ToValidUTF8(s[:maxMemoryChars], "")
-	}
-	return s
+	return clipRunes(s, maxMemoryChars)
 }
 
 func (c *Controller) memoryOn() bool {

@@ -42,7 +42,7 @@ scroll or pinch to zoom, double-click to reset, **Wireframe**), the OpenSCAD fil
 - **Parameters**: the numeric and true/false variables at the top of the file. Change them and press
   **Render with these values** to render again without the model; **Back to the file's values** undoes that.
 - **Ask for changes**: tell the model what to change; it gets the current file, with your parameter values
-  written into it.
+  written into it. If the changed file still does not render after the last round, the model you had stays as it was.
 - **Download STL** (binary STL for the slicer) and **Download .scad** (edit it in OpenSCAD yourself),
   **Use description**, **Keep** and Delete. **Steps** lists what happened in each round.
 

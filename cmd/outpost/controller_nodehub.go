@@ -43,6 +43,7 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 		c.recordNodeEvent(old.ID, "joined", "Joined again with a new code and kept its identity", "")
 		proof := joinProofOf("outpost-kept", old.KeyHash, req.Secret, old.ID, c.fingerprint)
 		c.mu.Unlock()
+		c.awaitRepin(old.ID)
 		log.Printf("node %s (%s) joined again from %s and keeps its identity", old.ID, req.Hostname, r.RemoteAddr)
 		writeJSON(w, 200, JoinResponse{NodeID: old.ID, Kept: true, Proof: proof})
 		return
@@ -65,6 +66,7 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, ErrInfo{Code: "not_saved", Message: "the controller could not save the new node: " + err.Error() + ". Free some space on its disk and join again with the same code"})
 		return
 	}
+	c.awaitRepin(n.ID)
 	log.Printf("node %s (%s) joined from %s", n.ID, req.Hostname, r.RemoteAddr)
 	writeJSON(w, 200, JoinResponse{NodeID: n.ID, NodeKey: key})
 }

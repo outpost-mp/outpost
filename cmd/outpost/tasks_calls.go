@@ -597,12 +597,30 @@ func (c *Controller) nodeLabel(id string) string {
 	return id
 }
 
-// nodeCtx returns the context size a node's model was loaded with.
+// nodeCtx returns the context size a node's model was loaded with. The saved load settings are those of the last load
+// asked for: when that one failed before it reached the node, the model before it still runs, with its own size.
 func (c *Controller) nodeCtx(id string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n := c.nodes[id]; n != nil && n.LoadPrefs != nil && n.LoadPrefs.Ctx > 0 {
-		return n.LoadPrefs.Ctx
+	n := c.nodes[id]
+	if n == nil || n.LoadPrefs == nil {
+		return 8192
+	}
+	ctx, runs := n.LoadPrefs.Ctx, ""
+	if hb := c.peekLiveLocked(id).hb; hb != nil {
+		runs = hb.LoadedModel
+	}
+	if runs != "" && n.LoadPrefs.Name != "" && runs != n.LoadPrefs.Name {
+		ctx = 0
+		if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil && ln.Prev.Name == runs {
+			ctx = ln.Prev.Ctx
+		}
+		if m := c.models[runs]; ctx <= 0 && m != nil {
+			ctx = m.Ctx
+		}
+	}
+	if ctx > 0 {
+		return ctx
 	}
 	return 8192
 }

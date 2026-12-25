@@ -33,6 +33,7 @@ type LoadOption struct {
 	// ExpertsInRAM: a mixture-of-experts model that runs with its experts, or those that do not fit the GPU, in system RAM and the rest in VRAM (the node does that on its own when it loads it).
 	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
 	shape        *ModelShape
+	other        bool  // OnNode, but that copy is of another file under this name (model_other_copy.go)
 	ramOnly      int64 // the part of Need that stays in system RAM on a node with a GPU
 }
 
@@ -89,6 +90,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
+		o.other = o.OnNode && c.otherCopyLocked(id, c.models[o.Name])
 		need := needOf(o.Name, o.Bytes, o.Ctx, o.shape).on(n.Hello)
 		o.Need, o.ramOnly = need.Total, need.RAMOnly
 		o.Fit = fitNo
@@ -98,7 +100,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		opts = append(opts, o)
 	}
 	for _, m := range c.models {
-		if m.Status != "ready" || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
+		if !c.canLoadOnLocked(m, id) || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
 			continue // embedding models are not chat models (embed.go)
 		}
 		if m.Format != "" {
@@ -115,7 +117,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		if e.Embedding || e.Speech || e.Rerank || e.Decision {
 			continue
 		}
-		if m := c.models[e.ID]; m != nil && m.Status != "failed" {
+		if m := c.models[e.ID]; m != nil && (m.Status != "failed" || c.canLoadOnLocked(m, id)) {
 			continue // in the library (or on its way there)
 		}
 		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding && !e.Hidden, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})

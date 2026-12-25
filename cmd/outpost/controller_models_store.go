@@ -273,6 +273,7 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec, known bool) 
 		}
 	} else {
 		m.netTries = 0
+		m.filesChange(files)
 		m.Files, m.BytesTotal, m.BytesDone, m.Status = files, total, 0, "ready"
 		if folder {
 			m.HFFiles = hfFiles
@@ -305,10 +306,34 @@ func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
 	if m.cancel != nil {
 		m.cancel()
 	}
-	m.Storage = "controller"
+	m.Storage, m.WasDirect = "controller", m.Status == "ready" && len(m.Files) > 0
 	c.placeDownloadLocked(m) // into a network folder marked for downloads, if there is one
 	c.startModelWorkLocked(m)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// storeFailedLocked makes a model whose download to the controller came to nothing what it was before: ready, and
+// downloaded by the nodes themselves. m.Files are still those from before. c.mu must be held.
+func (c *Controller) storeFailedLocked(m *ModelRec) {
+	m.WasDirect = false
+	m.Storage, m.Share, m.ShareDir = "direct", "", ""
+	m.Status, m.Error, m.WaitNet, m.netTries = "ready", "", false, 0
+	m.BytesDone, m.BytesTotal = 0, totalBytes(m.Files)
+	c.saveModelLocked(m)
+}
+
+// canLoadOnLocked says whether a model can be loaded on a node: it is ready, or the node has its files and the
+// controller is only fetching a copy of its own (Store on controller, or a retry of that). c.mu must be held.
+func (c *Controller) canLoadOnLocked(m *ModelRec, id string) bool {
+	if m == nil {
+		return false
+	}
+	return m.Status == "ready" || m.filesKnown() && c.nodeHoldsLocked(id, m)
+}
+
+// filesKnown is true for a GGUF model from Hugging Face that was ready before and is being stored on the controller.
+func (m *ModelRec) filesKnown() bool {
+	return m.Storage == "controller" && m.Repo != "" && m.Source == "" && m.Format == "" && len(m.Files) > 0
 }
 
 // handleUnstoreModel deletes a model's files from the controller but keeps it
@@ -357,6 +382,9 @@ func (c *Controller) unstoreModel(name string, rel *ModelRec) error {
 		m.cancel()
 	}
 	m.Storage = "direct"
+	if m.WasDirect { // the download to the controller had not finished
+		c.storeFailedLocked(m)
+	}
 	// Re-resolve: refreshes sizes and checksums. The controller's files go first, as part of that run: the download
 	// that was cancelled has closed its file by then, and a download that "Store on controller" starts again waits
 	// for this run, so it never finds its own new files deleted under it.
@@ -409,10 +437,11 @@ func (c *Controller) pickReleaseNode(m *ModelRec, want string) (id string, pushN
 		if c.peekLiveLocked(nid).conn == nil || n.Hello == nil || (want != "" && nid != want) {
 			continue
 		}
-		for _, h := range n.Hello.Models {
-			if h.Name == m.Name {
-				return nid, false, nil
-			}
+		if c.nodeHoldsLocked(nid, m) {
+			return nid, false, nil
+		}
+		if nodeHasModel(n, m.Name) {
+			continue // another file under this name: the node would take a copy for done
 		}
 		if c.pipelines[nid] != nil || n.Hello.ModelsFreeBytes < need+need/20 {
 			continue
@@ -531,7 +560,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 			fail(err)
 			return
 		}
-		if !c.nodeHasModel(id, name) {
+		if !c.nodeHolds(id, m) {
 			fail(errors.New("the node did not report the model after copying: check its free disk space and logs, then try again"))
 			return
 		}

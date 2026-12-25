@@ -36,3 +36,17 @@ func TestLoadChatsNotesCutOffAnswer(t *testing.T) {
 		}
 	}
 }
+
+// The earlier versions of an answer that was being written again come back whoever wrote the message before it.
+func TestRestartKeepsAReportThatWasWrittenAgain(t *testing.T) {
+	c := chatController(t)
+	os.MkdirAll(c.chatsDir(), 0o700)
+	b, _ := json.Marshal(&Chat{ID: "c1", Busy: "waiting", Messages: []ChatMsg{{ID: "a", Role: "user", Text: "q"}, {ID: "b", Role: "assistant", Text: "Starting research."}},
+		PendingAlts: []ChatAlt{{Msgs: []ChatMsg{{ID: "r", Role: "assistant", Text: "the report"}}}}, PendingVer: 1})
+	os.WriteFile(filepath.Join(c.chatsDir(), "c1.json"), b, 0o600)
+	c.loadChats()
+	ch := c.getChat("c1")
+	if len(ch.Messages) != 3 || ch.Messages[2].Error != chatRestartNote || len(ch.Messages[2].Alts) != 1 || ch.Messages[2].Alts[0].Msgs[0].Text != "the report" {
+		t.Errorf("after the restart: %+v", ch.Messages)
+	}
+}

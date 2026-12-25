@@ -67,9 +67,9 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "no later request changed any files, so there is nothing to put back"})
 		return
 	}
-	restored, err := t.rewindTo(req.Round)
+	restored, err := c.putBack(t, req.Round)
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		writeFilesErr(w, err)
 		return
 	}
 	n := strconv.Itoa(req.Round)

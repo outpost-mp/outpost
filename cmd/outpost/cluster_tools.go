@@ -846,7 +846,7 @@ func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, stri
 		}
 		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel}, ""
 	}
-	p, why := c.planOnNodeFilter(id, n, hb, needGeneral, pk.name, true)
+	p, why := c.planOnNodeFilter(id, n, hb, needGeneral, pk.name, true, true)
 	if p == nil {
 		if strings.Contains(why, "llama.cpp") {
 			return nil, why
@@ -860,6 +860,9 @@ func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, stri
 func loadNote(p *chatLoadPlan, pk *loadPick) string {
 	var parts []string
 	gb := func(b int64) string { return fmt.Sprintf("%.1f GB", float64(b)/1e9) }
+	if p.replaces {
+		parts = append(parts, p.NodeName+" has another file under this name, from a model that was removed from the library. It is deleted first.")
+	}
 	switch {
 	case p.Download && pk.catalog:
 		parts = append(parts, "It is added to the library, and "+p.NodeName+" downloads "+gb(p.Bytes)+" from Hugging Face first.")

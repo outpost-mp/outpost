@@ -281,3 +281,31 @@ func TestRefusedSettingsSaveHasNoSideEffects(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskCapOutOfRangeIsRefused(t *testing.T) {
+	c := testController(t)
+	c.settings = defaultSettings()
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c.handleSaveSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		return w
+	}
+	for _, v := range []string{"0", "-1", "1500"} {
+		if w := post(`{"best_of_n":"off","default_cap_usd":` + v + `}`); w.Code != 400 || !strings.Contains(w.Body.String(), "1000") {
+			t.Errorf("%s: %d %s", v, w.Code, w.Body)
+		}
+	}
+	if c.settings.DefaultCapUSD != 2 || c.settings.BestOfN != "" {
+		t.Errorf("a refused save changed something: cap %v, best of %q", c.settings.DefaultCapUSD, c.settings.BestOfN)
+	}
+	if w := post(`{"best_of_n":"off"}`); w.Code != 200 {
+		t.Errorf("a save without a cap: %d %s", w.Code, w.Body)
+	}
+	if w := post(`{"default_cap_usd":1000}`); w.Code != 200 || c.settings.DefaultCapUSD != 1000 {
+		t.Errorf("1000: %d %s", w.Code, w.Body)
+	}
+	c.settings.DefaultCapUSD = 5000 // from a file edited by hand: the form sends back what it was shown
+	if w := post(`{"default_cap_usd":5000}`); w.Code != 200 {
+		t.Errorf("unchanged: %d %s", w.Code, w.Body)
+	}
+}

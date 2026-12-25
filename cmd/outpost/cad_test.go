@@ -438,3 +438,43 @@ func TestCadQueriesAndRefs(t *testing.T) {
 		t.Errorf("refs %v", r)
 	}
 }
+
+// A change that never renders leaves the model that works, with the values the owner set.
+func TestCadFailedChangeKeepsTheWorkingModel(t *testing.T) {
+	good := "w = 10; // [1:50]\ncube([w, 5, 2]);"
+	ct := newCadTest(t, "```openscad\n"+good+"\n```", "OK")
+	id := ct.call(t, ct.c.handleNewCad, "POST", "/api/cad", "", `{"prompt":"a block","rounds":2}`)["model"].(map[string]any)["id"].(string)
+	if rec := ct.wait(t, id); rec.Status != "done" {
+		t.Fatalf("%+v", rec)
+	}
+	ct.call(t, ct.c.handleCadParams, "POST", "/x", id, `{"values":{"w":"20"}}`)
+	before := ct.wait(t, id)
+	ct.mu.Lock()
+	ct.replies = []string{"```openscad\nz = 1;\nbroken(\n```", "```openscad\nz = 1;\nbroken(again\n```"}
+	ct.mu.Unlock()
+	ct.call(t, ct.c.handleCadAsk, "POST", "/x", id, `{"text":"add a hole"}`)
+	rec := ct.wait(t, id)
+	if rec.Status != "failed" || !strings.Contains(rec.Error, "after 2 rounds") || !strings.Contains(rec.Error, "was kept") {
+		t.Fatalf("%s %q", rec.Status, rec.Error)
+	}
+	if code := ct.c.cadCode(id); code != good {
+		t.Errorf("the file is now %q", code)
+	}
+	if len(rec.Params) != 1 || rec.Params[0].Name != "w" || rec.Overrides["w"] != "20" || rec.Size != before.Size || rec.Version != before.Version {
+		t.Errorf("params %+v, values %v, size %v", rec.Params, rec.Overrides, rec.Size)
+	}
+	// The next change starts from the working file, with those values in it, and they are the file's own afterwards.
+	ct.mu.Lock()
+	ct.replies = []string{"```openscad\nw = 30;\ncube([w, 5, 2]);\n```", "OK"}
+	ct.mu.Unlock()
+	ct.call(t, ct.c.handleCadAsk, "POST", "/x", id, `{"text":"wider"}`)
+	rec = ct.wait(t, id)
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	if ask := ct.seen[len(ct.seen)-2]; !strings.Contains(ask[len(ask)-1].Content, "w = 20;") {
+		t.Errorf("asked with %q", ask[len(ask)-1].Content)
+	}
+	if rec.Status != "done" || len(rec.Overrides) != 0 || rec.Size[0] != 30 {
+		t.Errorf("%s, values %v, size %v", rec.Status, rec.Overrides, rec.Size)
+	}
+}

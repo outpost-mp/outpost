@@ -645,13 +645,16 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		// or the node has not got to it yet (it checks the file first), and after a put-back that failed the same
 		// holds. So the previous model is loaded again: a newer load replaces one that waits, and only the node's
 		// word that the newer one is loaded ends the loan.
+		if ln.Prev != nil && (c.otherCopyLocked(id, c.models[ln.Prev.Name]) || c.otherCopyLocked(id, c.models[ln.Prev.Draft])) {
+			return stays("another file has the name " + ln.Prev.Name + " in the library now, and only a load by hand replaces the node's copy")
+		}
 		if ln.Tries >= loanTries {
 			return loanEnd, fmt.Sprintf("%s did not load after %d tries", back, ln.Tries), fmt.Sprintf("Could not put %s back on %s.", back, name)
 		}
 		if !ln.Tried.IsZero() && now.Sub(ln.Tried) < loanRetry {
 			return loanWait, "", ""
 		}
-		if ln.Prev != nil && c.models[ln.Prev.Name].Status != "ready" {
+		if ln.Prev != nil && !c.canLoadOnLocked(c.models[ln.Prev.Name], id) {
 			return loanWait, "", "" // its download failed or is not done: a load would be refused before it reached the node
 		}
 		return loanGo, "", ""

@@ -298,7 +298,7 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 // userStateKeys are the parts of /api/state a plain user is not sent: releases, update and rollout details, raw jobs,
 // recovery notices and the like. Nodes, models and the placement stay: the cluster is shown read-only.
 var adminStateKeys = []string{"github_updates", "recovered", "notices", "rollout", "update_everything",
-	"controller_update_to", "controller_rollback_to", "controller_container", "controller_image_to", "fingerprint", "advertise", "default_fix_rounds", "default_test_minutes", "settings_rev"}
+	"controller_update_to", "controller_rollback_to", "controller_container", "controller_image_to", "fingerprint", "advertise", "default_fix_rounds", "default_test_minutes", "settings_rev", "node_jobs"}
 
 // stateFor returns the state a viewer may see: everything for admins, a trimmed copy with only their saved tasks for users.
 func (c *Controller) stateFor(u *User, st map[string]any) map[string]any {

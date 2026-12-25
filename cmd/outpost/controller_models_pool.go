@@ -126,6 +126,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		}
 		build = pick()
 	}
+	older := false // build is an older one, tried because a newer build of this variant does not run here
 	for attempt := 0; ; attempt++ {
 		refused = false
 		if on := hello.Runtime.buildOn(variant); on != "" && on == build && c.runtimeBlocked(id, variant, build) == "" {
@@ -153,7 +154,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		if err != nil && variant == "macos-x64-compat-metal" {
 			// No Metal build published for this llama.cpp release yet: use the CPU one.
 			log.Printf("%s: no Metal build of llama.cpp available (%v); using the CPU compatible build", c.nodeLabel(id), err)
-			variant = "macos-x64-compat"
+			variant, older = "macos-x64-compat", false
 			if !explicit {
 				build = pick()
 			}
@@ -174,6 +175,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			}
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
+			older = false
 			if !explicit { // a build that was asked for (a pool's one build, a rollback) stays the build
 				build = pick()
 			}
@@ -209,7 +211,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		}
 		err = c.waitNodeOp(ctx, id, "runtime", variant, 30*time.Minute)
 		if err == nil {
-			if attempt > 0 {
+			if older {
 				c.setRuntimeCeiling(id, variant, rt.Build)
 			}
 			if hello.Runtime != nil && hello.Runtime.Variant == variant && hello.Runtime.Build != rt.Build {
@@ -226,6 +228,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
+			older = false
 			build = pick()
 			continue
 		}
@@ -242,7 +245,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		if cv := compatOf(variant); cv != "" {
 			// The node did not say which glibc it has (an older Outpost); the failure did.
 			log.Printf("%s: llama.cpp %s needs a newer glibc (%v); switching to Outpost's compatible build %s", c.nodeLabel(id), rt.Build, err, cv)
-			variant = cv
+			variant, older = cv, false
 			build = pick()
 			continue
 		}
@@ -258,7 +261,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			return fmt.Errorf("installing llama.cpp on %s: %w. No older llama.cpp release in the recent list runs here; this machine needs a newer OS or a llama.cpp built from source", c.nodeLabel(id), err)
 		}
 		log.Printf("%s: llama.cpp %s does not run (%v); trying %s", c.nodeLabel(id), rt.Build, err, next)
-		build = next
+		build, older = next, true
 	}
 }
 
@@ -347,6 +350,10 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 	pin := c.llamaPin()
 	var variants []string
 	seen := map[string]bool{}
+	noCUDA := map[string]bool{}
+	for _, m := range members {
+		noCUDA[m] = c.cudaBlocked(m)
+	}
 	c.mu.Lock()
 	for _, m := range members {
 		n := c.nodes[m]
@@ -354,7 +361,9 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 			c.mu.Unlock()
 			return "", fmt.Errorf("pool member %s is unknown or never connected: start it once, or leave it out of the pool", m)
 		}
-		v, _ := nodeVariant(n.Hello)
+		h := *n.Hello
+		h.CUDABlocked = noCUDA[m]
+		v, _ := nodeVariant(&h)
 		if v != "" && !seen[v] {
 			seen[v] = true
 			variants = append(variants, v)
@@ -731,7 +740,7 @@ func (c *Controller) poolKeeper() {
 }
 
 // poolKeeperPass is one look of poolKeeper at every pool. last holds when each main node was last started again,
-// tlsWarned the ones already told that a member is too old.
+// tlsWarned the ones already told that a member is too old, or (with "/copy" after the id) that the node has another file.
 func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[string]bool) {
 	var warn [][3]string
 	type job struct {
@@ -773,6 +782,20 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id)
+		other := ""
+		for _, name := range []string{n.LoadPrefs.Name, n.LoadPrefs.Draft} {
+			if other == "" && c.otherCopyLocked(id, c.models[name]) {
+				other = name
+			}
+		}
+		if other != "" { // only a person's load replaces it: said once, not tried again and again
+			if !tlsWarned[id+"/copy"] {
+				tlsWarned[id+"/copy"] = true
+				warn = append(warn, [3]string{id, n.LoadPrefs.Name, otherCopyErr(displayName(n), other).Error()})
+			}
+			continue
+		}
+		delete(tlsWarned, id+"/copy")
 		if stale {
 			c.poolFreshLocked(id) // a member is back: what failed before may work now
 		}

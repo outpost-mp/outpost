@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ChatAlt is another version of a chat from one message on.
@@ -68,8 +70,18 @@ func (ch *Chat) msgIndex(id string) int {
 
 // cutTail removes messages i.. from the chat and returns all versions of the
 // tail that starts at i (the current one at its Ver position) with their
-// Alts cleared, ready to be stored on a new version.
+// Alts cleared, ready to be stored on a new version: at the limit the oldest
+// makes room for it.
 func (ch *Chat) cutTail(i int) []ChatAlt {
+	all := ch.cutVersions(i)
+	if len(all) >= maxChatVersions {
+		all = all[len(all)-maxChatVersions+1:]
+	}
+	return all
+}
+
+// cutVersions is cutTail with every version, for a change that adds none.
+func (ch *Chat) cutVersions(i int) []ChatAlt {
 	tail := append([]ChatMsg(nil), ch.Messages[i:]...)
 	ch.Messages = ch.Messages[:i]
 	others, ver := tail[0].Alts, tail[0].Ver
@@ -78,11 +90,7 @@ func (ch *Chat) cutTail(i int) []ChatAlt {
 	all := make([]ChatAlt, 0, len(others)+1)
 	all = append(all, others[:ver]...)
 	all = append(all, ChatAlt{Msgs: tail})
-	all = append(all, others[ver:]...)
-	if len(all) >= maxChatVersions {
-		all = all[len(all)-maxChatVersions+1:]
-	}
-	return all
+	return append(all, others[ver:]...)
 }
 
 func (c *Controller) chatForChange(w http.ResponseWriter, r *http.Request, req any) *Chat {
@@ -112,7 +120,7 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := strings.TrimSpace(req.Text)
-	if text == "" || len(text) > maxChatMsgChars {
+	if text == "" || utf8.RuneCountInString(text) > maxChatMsgChars {
 		writeJSON(w, 400, map[string]string{"error": "type a message first (at most 32,000 characters)"})
 		return
 	}
@@ -128,9 +136,11 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("message")})
 		return
 	}
-	imgs, docs, replyTo := ch.Messages[i].Images, ch.Messages[i].Docs, ch.Messages[i].ReplyTo
+	old := ch.Messages[i]
 	all := ch.cutTail(i)
-	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: imgs, Docs: docs, ReplyTo: replyTo, At: time.Now(), Alts: all, Ver: len(all)})
+	// The skill picked for it stays, and so does the mark on text from outside: most of the text is still that text.
+	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: old.Images, Docs: old.Docs, ReplyTo: old.ReplyTo,
+		Skill: old.Skill, SkillName: old.SkillName, Outside: old.Outside, At: time.Now(), Alts: all, Ver: len(all)})
 	ch.pickNodeLocked(req.Node, req.Once)
 	c.beginAnswerLocked(ch, nil, 0)
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -161,6 +171,10 @@ func (c *Controller) handleChatRegenerate(w http.ResponseWriter, r *http.Request
 	case i < 1 || ch.Messages[i].Role != "assistant":
 		ch.mu.Unlock()
 		writeJSON(w, 404, map[string]string{"error": gone("answer")})
+		return
+	case ch.Messages[i-1].Role != "user": // a project's research report, which follows the answer that started it
+		ch.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this does not answer a message of yours directly, so it cannot be written again on its own: ask for it again in a new message"})
 		return
 	}
 	var use *opinionUse
@@ -204,10 +218,7 @@ func (c *Controller) handleChatVersion(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": gone("version")})
 		return
 	}
-	all := ch.cutTail(i)
-	if req.Ver >= len(all) { // cutTail may have dropped the oldest; cannot happen below maxChatVersions
-		req.Ver = len(all) - 1
-	}
+	all := ch.cutVersions(i)
 	tail := append([]ChatMsg(nil), all[req.Ver].Msgs...)
 	tail[0].Alts = append(append([]ChatAlt(nil), all[:req.Ver]...), all[req.Ver+1:]...)
 	tail[0].Ver = req.Ver
@@ -246,6 +257,7 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 		if m.Opinion.working() { // it is on its way to the other chat
 			m.Opinion = nil
 		}
+		m.Runs = slices.Clone(m.Runs) // clearing the files of one chat must not reach the other (clearChatRuns)
 		nc.Messages = append(nc.Messages, m)
 		for _, n := range m.Images {
 			copyChatImage(filepath.Join(ch.dir, ch.ID+"-images", n), filepath.Join(nc.dir, nc.ID+"-images", n))
@@ -262,6 +274,7 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	stopCutOffResearch(nc.Messages, "stopped: this research was still running when the chat was branched, and went on in the first chat")
 	ch.mu.Unlock()
 	c.chatMu.Lock()
 	if err := c.chatRoomLocked(nc.Owner, false); err != nil {

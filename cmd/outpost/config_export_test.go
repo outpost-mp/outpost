@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfigExportHasNoSecretsAndRoundTrips(t *testing.T) {
@@ -37,5 +38,81 @@ func TestConfigExportHasNoSecretsAndRoundTrips(t *testing.T) {
 	}
 	if d.settings.AnthropicKeyEnc != "LOCALKEY" || d.settings.Notify.NtfyURL != "https://ntfy.example.local/own" || d.settings.Notify.PublicURL != "https://outpost.example.local" || len(d.nodes["n1"].Labels) != 1 {
 		t.Fatalf("import wrong: %+v", d.settings)
+	}
+}
+
+func importJSON(t *testing.T, c *Controller, js string) error {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(js), &m); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: m}, "")
+	return err
+}
+
+func TestImportTurningPoolingOffDissolvesPools(t *testing.T) {
+	c := testController(t)
+	on := true
+	c.settings.PoolingEnabled = &on
+	c.nodes = map[string]*NodeRec{"m": {ID: "m", Pool: []string{"h"}, LoadPrefs: &ModelLoad{Name: "big"}}, "h": {ID: "h"}}
+	if err := importJSON(t, c, `{"pooling_enabled":false}`); err != nil {
+		t.Fatal(err)
+	}
+	if c.poolingOn() || len(c.nodes["m"].Pool) != 0 {
+		t.Errorf("pooling %v, pool %v", c.poolingOn(), c.nodes["m"].Pool)
+	}
+}
+
+func TestRefusedImportChangesNothing(t *testing.T) {
+	c := testController(t)
+	on := true
+	c.settings.PoolingEnabled = &on
+	c.settings.AutoOrder = []string{"local", "claude", "openrouter"}
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Model: "here"}}
+	c.settings.Notify.Events = map[string]bool{"caps": true}
+	before, _ := json.Marshal(c.settings)
+	if err := importJSON(t, c, `{"pooling_enabled":false,"auto_order":["openrouter"],"roles":[{"role":"general"}],"notify":{"events":{"result":false}},"default_cap_usd":"2"}`); err == nil {
+		t.Fatal("a file with a value of the wrong type was taken")
+	}
+	if after, _ := json.Marshal(c.settings); string(after) != string(before) {
+		t.Errorf("a refused import changed the settings\nfrom %s\nto   %s", before, after)
+	}
+}
+
+func TestImportedLineupIsNotMixedWithTheOneHere(t *testing.T) {
+	c := testController(t)
+	c.settings.AnthropicKeyEnc = "mine"
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Model: "here-coder", Keep: "always", Fallbacks: []string{"fb"}}, {Role: roleGeneral, Model: "here-general"}}
+	if err := importJSON(t, c, `{"roles":[{"role":"general","model":"file-general"},{"role":"coding"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.settings.Roles; len(r) != 2 || r[0].Model != "file-general" || r[0].Keep != "" || r[0].Fallbacks != nil || r[1].Model != "" {
+		t.Errorf("the lineup from the file has parts of the one here: %+v", r)
+	}
+	if c.settings.AnthropicKeyEnc != "mine" {
+		t.Error("the saved key is gone")
+	}
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Model: "here-coder"}}
+	if err := importJSON(t, c, `{"roles":[{"role":"newer-role","model":"x"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.settings.Roles; len(r) != 1 || r[0].Model != "here-coder" {
+		t.Errorf("a refused lineup is in effect: %+v", r)
+	}
+}
+
+func TestImportOfAnotherChannelDropsTheHold(t *testing.T) {
+	c := testController(t)
+	c.settings.GitHubHoldVersion = "1.5.2"
+	c.ghState = ghUpdateState{Latest: "1.5.3", Checked: time.Now()}
+	if err := importJSON(t, c, `{"cleanup_days":3}`); err != nil || c.settings.GitHubHoldVersion != "1.5.2" || c.ghState.Latest == "" {
+		t.Fatalf("an import without a channel changed the updates: %v", err)
+	}
+	if err := importJSON(t, c, `{"github_branch":"dev"}`); err != nil {
+		t.Fatal(err)
+	}
+	if c.settings.GitHubBranch != "dev" || c.settings.GitHubHoldVersion != "" || c.ghState.Latest != "" {
+		t.Errorf("channel %q, hold %q, newest %q", c.settings.GitHubBranch, c.settings.GitHubHoldVersion, c.ghState.Latest)
 	}
 }

@@ -85,14 +85,10 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 	restored := 0
 	if idle {
 		// Put the files back to how they were before the edited request, newest round first.
-		nums := t.roundNumbers()
-		for i := len(nums) - 1; i >= 0 && nums[i] >= old.Round; i-- {
-			n, err := t.undoRound(nums[i])
-			restored += n
-			if err != nil {
-				writeJSON(w, 500, map[string]string{"error": err.Error()})
-				return
-			}
+		var err error
+		if restored, err = c.putBack(t, old.Round-1); err != nil {
+			writeFilesErr(w, err)
+			return
 		}
 	}
 

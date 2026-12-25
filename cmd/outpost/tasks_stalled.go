@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -52,6 +53,12 @@ func lastSign(t *Task, now time.Time) time.Time {
 	return last
 }
 
+// loadingModelsLocked says whether a model is being downloaded or loaded for the task: that takes long without a sign,
+// and prepareTaskModels has its own limit for it. t.mu must be held.
+func (t *Task) loadingModelsLocked() bool {
+	return slices.ContainsFunc(t.ModelSwaps, func(s ModelSwap) bool { return s.State == "loading" })
+}
+
 // checkStalled marks and reports stalled tasks; returns how many it marked.
 func (c *Controller) checkStalled(now time.Time) int {
 	c.mu.Lock()
@@ -63,7 +70,7 @@ func (c *Controller) checkStalled(now time.Time) int {
 	marked := 0
 	for _, t := range list {
 		t.mu.Lock()
-		if !activeStatus(t.Status) || len(t.asks) > 0 { // an agent that asked something waits for the person
+		if !activeStatus(t.Status) || len(t.asks) > 0 || t.loadingModelsLocked() { // an agent that asked something waits for the person
 			t.Stalled = false
 			t.mu.Unlock()
 			continue

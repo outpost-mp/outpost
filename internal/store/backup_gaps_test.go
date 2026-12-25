@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -372,5 +373,36 @@ func TestRestoreCheckStopsBeforeAnythingMoves(t *testing.T) {
 	}
 	if content(empty, "settings.json") != "new" {
 		t.Fatal("not restored")
+	}
+}
+
+// A folder moved to another disk and linked from the data folder is not in the backup, and the backup says so.
+func TestBackupNamesLinksThatLeadAway(t *testing.T) {
+	src, dst, other := t.TempDir(), t.TempDir(), t.TempDir()
+	put(t, "x", src, "settings.json")
+	put(t, "x", src, "projects/p1/a.txt")
+	put(t, "x", other, "c1.json")
+	link := func(to, name string) {
+		if err := os.Symlink(to, filepath.Join(src, filepath.FromSlash(name))); err != nil {
+			t.Skip("no symlinks here")
+		}
+	}
+	link(other, "chats")
+	link(filepath.Join(other, "c1.json"), "projects/p1/away")
+	link(filepath.Join(other, "not-mounted"), "tasks")
+	link("projects", "inside")
+	link(other, "models") // left out of a plain backup anyway
+	var buf bytes.Buffer
+	err := WriteBackup(&buf, src, gapPass, false)
+	var part *IncompleteBackup
+	if !errors.As(err, &part) || len(part.Files) != 0 {
+		t.Fatalf("got %v", err)
+	}
+	slices.Sort(part.Links)
+	if !slices.Equal(part.Links, []string{"chats", "projects/p1/away", "tasks"}) || !strings.Contains(err.Error(), "chats") {
+		t.Errorf("links named: %v (%v)", part.Links, err)
+	}
+	if n, err := RestoreBackup(&buf, dst, gapPass); err != nil || n != 2 || content(dst, "projects/p1/a.txt") != "x" {
+		t.Errorf("restored %d files, %v", n, err)
 	}
 }

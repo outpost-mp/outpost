@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testing/damage_drill.py damages every file of a real controller and node; these are the decisions behind it.
@@ -370,5 +375,59 @@ func TestDamagedBuildIsForgotten(t *testing.T) {
 	}
 	if n.currentRuntime() != nil {
 		t.Error("it still counts as installed")
+	}
+}
+
+// A folder behind a link is missing from every nightly backup: that is told once, and not a reason to keep more copies.
+func TestLinkedFolderIsToldOnceNotEveryNight(t *testing.T) {
+	c := updateController(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(c.dataDir, "elsewhere")); err != nil {
+		t.Skip("no links here:", err)
+	}
+	texts := make(chan string, 20)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		texts <- string(b)
+	}))
+	defer srv.Close()
+	enc, err := c.encrypt("a long passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	c.settings = Settings{BackupEnabled: true, BackupDir: out, BackupPassEnc: enc, Notify: NotifySettings{WebhookURL: srv.URL}}
+	for i := 2; i < 12; i++ {
+		os.WriteFile(filepath.Join(out, "outpost-backup-"+time.Now().Add(-time.Duration(i)*24*time.Hour).Format("20060102-150405")+".opb"), nil, 0o600)
+	}
+	copies := func() []string {
+		fs, _ := filepath.Glob(filepath.Join(out, "outpost-backup-*.opb"))
+		sort.Strings(fs)
+		return fs
+	}
+	for night := 1; night <= 2; night++ {
+		if err := c.runScheduledBackup(); err != nil {
+			t.Fatal(err)
+		}
+		if b := c.lastBackup; b == nil || !b.Verified || !strings.Contains(b.Error, "elsewhere") {
+			t.Fatalf("night %d: %+v", night, b)
+		}
+		fs := copies()
+		if len(fs) != backupKeep {
+			t.Errorf("night %d: %d copies are kept", night, len(fs))
+		}
+		if night == 1 { // a day goes by
+			old := filepath.Join(out, "outpost-backup-"+time.Now().Add(-24*time.Hour).Format("20060102-150405")+".opb")
+			if err := os.Rename(fs[len(fs)-1], old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if s := <-texts; !strings.Contains(s, "elsewhere") {
+		t.Errorf("told %s", s)
+	}
+	select {
+	case s := <-texts:
+		t.Errorf("told again: %s", s)
+	case <-time.After(time.Second):
 	}
 }

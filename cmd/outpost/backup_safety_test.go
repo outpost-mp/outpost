@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSaveStateBeforeUpdateCopiesSmallStateAndKeepsTwo(t *testing.T) {
@@ -105,5 +107,57 @@ func TestBackupDownloadThatFailsIsAborted(t *testing.T) {
 	}()
 	if got != http.ErrAbortHandler {
 		t.Fatalf("a failed backup download ended normally (recovered %v)", got)
+	}
+}
+
+// The copies in the folder open only with the passphrase before: one with the new passphrase is made at once, or a
+// restart in the next hours reports the good copy as damaged.
+func TestNewBackupPassphraseMakesACopyAtOnce(t *testing.T) {
+	c := testController(t)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(c.dataDir, "x.json"), []byte("{}"), 0o600)
+	// Two hours old, so that the new copy gets another name.
+	old := filepath.Join(dir, "outpost-backup-"+time.Now().Add(-2*time.Hour).Format("20060102-150405")+".opb")
+	f, err := os.Create(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeBackup(f, c.dataDir, "first-passphrase", false); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	save := func(pass string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		body, _ := json.Marshal(map[string]any{"enabled": true, "dir": dir, "passphrase": pass})
+		c.handleBackupSchedule(w, httptest.NewRequest("POST", "/api/backup/schedule", bytes.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("save: %d %s", w.Code, w.Body)
+		}
+	}
+	last := func() backupCheck {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.lastBackup == nil {
+			return backupCheck{}
+		}
+		return *c.lastBackup
+	}
+	copies := func() int { l, _ := filepath.Glob(filepath.Join(dir, "*.opb")); return len(l) }
+	save("first-passphrase")
+	waitFor(t, func() bool { return last().Verified })
+	save("first-passphrase") // typed again: nothing to do
+	c.scheduledBackup()
+	if n := copies(); n != 1 {
+		t.Fatalf("%d copies although the newest is 2 hours old and the passphrase is the same", n)
+	}
+	save("second-passphrase")
+	waitFor(t, func() bool { return last().File != filepath.Base(old) })
+	c.mu.Lock()
+	c.lastBackup = nil // a restart
+	c.mu.Unlock()
+	c.scheduledBackup()
+	if b := last(); !b.Verified || b.Error != "" || copies() != 2 {
+		t.Errorf("after a restart: %+v, %d copies", b, copies())
 	}
 }

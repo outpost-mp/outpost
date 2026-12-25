@@ -1,0 +1,196 @@
+package main
+
+// Putting files back in a project (Undo, Rewind, an edited request, running a plan again). The files belong to every
+// task of the project, while the kept copies (tasks_rounds.go) belong to one task: without a look at the other tasks,
+// an undo wrote over what a later one did, also while that one was working.
+
+import (
+	"errors"
+	"net/http"
+	"sort"
+	"time"
+)
+
+// filesHeld says why a task's files cannot be changed now. Nothing was changed.
+type filesHeld struct{ why string }
+
+func (e filesHeld) Error() string { return e.why }
+
+// writeFilesErr answers a request whose file changes failed.
+func writeFilesErr(w http.ResponseWriter, err error) {
+	code := 500
+	if errors.As(err, new(filesHeld)) {
+		code = 409
+	}
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// holdProject takes the project of an idle task for a change to its files, so that no task finds them changed under
+// it. release must be called, before the task is started again: its run takes the project itself.
+func (c *Controller) holdProject(t *Task) (release func(), err error) {
+	p := c.getProject(t.ProjectID)
+	if p == nil {
+		return func() {}, nil
+	}
+	for again := false; ; again = true {
+		select {
+		case p.slot <- struct{}{}:
+			return func() { <-p.slot }, nil
+		default:
+		}
+		if again {
+			break
+		}
+		t.waitStopped() // a task stopped a moment ago holds the project until its last call has ended
+	}
+	if t.running() {
+		return nil, filesHeld{"this task is still finishing (stopping its last step, or pushing its result): try again in a moment"}
+	}
+	return nil, filesHeld{"nothing was changed, because another task of this project is not finished: it is working, or it waits for a person. Try again when it has finished, or stop it"}
+}
+
+// putBack undoes every kept round of the task after round n and returns how many files were put back. It refuses,
+// before anything changes, when that would take another task's work with it.
+func (c *Controller) putBack(t *Task, n int) (int, error) {
+	release, err := c.holdForPutBack(t, n)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return t.rewindTo(n)
+}
+
+// holdForPutBack is holdProject, plus the look for later work of other tasks. With nothing to put back it holds nothing.
+func (c *Controller) holdForPutBack(t *Task, n int) (release func(), err error) {
+	var undo []keptRound
+	for _, k := range keptRounds(t) {
+		if k.n > n && len(k.m.Files) > 0 {
+			undo = append(undo, k)
+		}
+	}
+	if len(undo) == 0 {
+		return func() {}, nil
+	}
+	if release, err = c.holdProject(t); err != nil {
+		return nil, err
+	}
+	if path, by := laterWork(undo, c.matesRounds(t)); by != nil {
+		release()
+		t.mu.Lock()
+		owner := t.Owner
+		t.mu.Unlock()
+		by.mu.Lock()
+		who, title := by.Owner, by.Title
+		by.mu.Unlock()
+		name := "a later task of this project"
+		if title != "" && owns(ownerID(owner), who) { // another person's task keeps its title to itself
+			name += " (" + title + ")"
+		}
+		return nil, filesHeld{"nothing was put back, because " + name + " changed " + path + " after this one, and that work would be lost. Undo it there first, or send a new request that says what to change"}
+	}
+	return release, nil
+}
+
+// keptRound is one round of a task that has a kept copy.
+type keptRound struct {
+	t *Task
+	n int
+	m roundManifest
+}
+
+// keptRounds lists a task's kept rounds, ascending.
+func keptRounds(t *Task) []keptRound {
+	var out []keptRound
+	for _, n := range t.roundNumbers() {
+		out = append(out, keptRound{t, n, readManifest(t.roundDir(n))})
+	}
+	return out
+}
+
+// matesRounds lists the kept rounds of the other tasks in the task's project.
+func (c *Controller) matesRounds(t *Task) []keptRound {
+	if c.getProject(t.ProjectID) == nil {
+		return nil
+	}
+	c.mu.Lock()
+	var mates []*Task
+	for _, o := range c.tasks {
+		if o != t && o.ProjectID == t.ProjectID {
+			mates = append(mates, o)
+		}
+	}
+	c.mu.Unlock()
+	var out []keptRound
+	for _, o := range mates {
+		out = append(out, keptRounds(o)...)
+	}
+	return out
+}
+
+// changedAfter lists the rounds that changed path after at, oldest first. Rounds kept by older versions have no times:
+// they are left out, and a zero at finds nothing.
+func changedAfter(rounds []keptRound, path string, at time.Time) []keptRound {
+	var out []keptRound
+	if at.IsZero() {
+		return nil
+	}
+	for _, k := range rounds {
+		if _, ok := k.m.Files[path]; ok && k.m.Times[path].After(at) {
+			out = append(out, k)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].m.Times[path].Before(out[j].m.Times[path]) })
+	return out
+}
+
+// laterWork finds a file that another task changed after the rounds in undo (ascending, all of one task) did, where
+// putting it back would lose that change.
+func laterWork(undo, mates []keptRound) (path string, by *Task) {
+	if len(mates) == 0 {
+		return "", nil
+	}
+	first := map[string]keptRound{} // the copy that an undo ends with
+	var paths []string
+	for _, k := range undo {
+		for p := range k.m.Files {
+			if _, ok := first[p]; !ok {
+				first[p] = k
+				paths = append(paths, p)
+			}
+		}
+	}
+	sort.Strings(paths)
+	all := append(append([]keptRound(nil), undo...), mates...)
+	for _, p := range paths {
+		k := first[p]
+		now := k.t.fileNow(p)
+		if k.t.fileBefore(p, k.n) == now {
+			continue // it is like that already
+		}
+		if at := k.m.Times[p]; !at.IsZero() {
+			for _, o := range mates {
+				// A round that wrote the file before and again after this one: what it had in between is not kept, so
+				// nothing shows that its last write changed nothing.
+				if o.m.Last[p].After(at) && !o.m.Times[p].After(at) {
+					return p, o.t
+				}
+			}
+		}
+		later := changedAfter(all, p, k.m.Times[p])
+		for i := 0; i < len(later); {
+			j := i + 1
+			for j < len(later) && later[j].t == later[i].t {
+				j++
+			}
+			after := now
+			if j < len(later) {
+				after = later[j].t.fileBefore(p, later[j].n)
+			}
+			if later[i].t != k.t && later[i].t.fileBefore(p, later[i].n) != after { // else it left the file as it found it
+				return p, later[i].t
+			}
+			i = j
+		}
+	}
+	return "", nil
+}

@@ -7,11 +7,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +345,76 @@ func TestSwapTellsConnectedNodesAfterSwitching(t *testing.T) {
 	}
 	if _, extras := splitHandoff(c.cert.Certificate); len(extras) != 2 {
 		t.Fatal("the handoff must stay while a node is still waiting")
+	}
+}
+
+// A code made before a swap carries the old pin. The node that joins with it must be on the waiting list, or it is locked
+// out when the last other node has confirmed.
+func TestJoinWithACodeFromBeforeASwap(t *testing.T) {
+	c, oldFP, addr := tlsTestController(t) // n1 is known and offline
+	c.joinCodes = map[string]joinCode{"s3cret": {Expires: time.Now().Add(time.Hour)}}
+	swapTo(t, c, newTestCert(t))
+	w := httptest.NewRecorder()
+	c.handleJoin(w, httptest.NewRequest("POST", "/v1/node/join", strings.NewReader(`{"secret":"s3cret","hostname":"new"}`)))
+	var jr JoinResponse
+	if json.Unmarshal(w.Body.Bytes(), &jr) != nil || w.Code != 200 {
+		t.Fatalf("join: %d %s", w.Code, w.Body)
+	}
+	if got := c.readPendingRepin(); !slices.Contains(got, jr.NodeID) || !slices.Contains(got, "n1") {
+		t.Errorf("waiting for the new pin: %v, want n1 and %s", got, jr.NodeID)
+	}
+	c.repinDone("n1")
+	if err := dialPinned(t, addr, pinnedTLS(oldFP)); err != nil {
+		t.Errorf("the new node is locked out before it was told the new pin: %v", err)
+	}
+	c.repinDone(jr.NodeID)
+	if err := dialPinned(t, addr, pinnedTLS(oldFP)); err == nil {
+		t.Error("the handoff is still served although nobody waits for it")
+	}
+	// With no handoff there is nothing to wait for.
+	c.awaitRepin(jr.NodeID)
+	if got := c.readPendingRepin(); len(got) != 0 {
+		t.Errorf("waiting without a handoff: %v", got)
+	}
+}
+
+func TestCertificateForAnyHostName(t *testing.T) {
+	for _, host := range []string{"B\u00fcro-PC", "bad\xff", "", "plain"} {
+		cert, _, err := loadOrCreateCertFor(t.TempDir(), host)
+		if err != nil {
+			t.Errorf("%q: %v", host, err)
+			continue
+		}
+		x, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil || slices.Contains(x.DNSNames, host) != (host == "plain" || host == "") {
+			t.Errorf("%q: names %q, %v", host, x.DNSNames, err)
+		}
+	}
+}
+
+// joinsWhileSigning is a key whose signature takes long enough for something to happen meanwhile.
+type joinsWhileSigning struct {
+	crypto.Signer
+	join func()
+}
+
+func (s joinsWhileSigning) Sign(r io.Reader, digest []byte, o crypto.SignerOpts) ([]byte, error) {
+	s.join()
+	return s.Signer.Sign(r, digest, o)
+}
+
+// A node that joins while the old key signs for the new certificate has the old pin, and must be waited for too.
+func TestNodeThatJoinsDuringASwapIsWaitedFor(t *testing.T) {
+	quickRepin(t)
+	c, _, _ := tlsTestController(t)
+	c.cert.PrivateKey = joinsWhileSigning{c.cert.PrivateKey.(crypto.Signer), func() {
+		c.mu.Lock()
+		c.nodes["late"] = &NodeRec{ID: "late"}
+		c.mu.Unlock()
+		c.awaitRepin("late")
+	}}
+	swapTo(t, c, newTestCert(t))
+	if got := c.readPendingRepin(); !slices.Contains(got, "late") || !slices.Contains(got, "n1") {
+		t.Errorf("waiting for the new pin: %v", got)
 	}
 }

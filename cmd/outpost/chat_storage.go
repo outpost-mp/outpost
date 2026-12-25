@@ -82,7 +82,8 @@ func (c *Controller) chatDiskUse(limit int) []chatDisk {
 
 // GET /api/storage/chats
 func (c *Controller) handleStorageChats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"chats": c.chatDiskUse(100)})
+	all := c.chatDiskUse(0)
+	writeJSON(w, 200, map[string]any{"chats": all[:min(len(all), 100)], "chats_total": len(all)})
 }
 
 // clearChatRuns removes the files a chat's code wrote and the links to them. The

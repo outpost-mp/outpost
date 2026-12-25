@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,22 +37,96 @@ func (c *Controller) noteChatNode(chatID, node, model string, prompt int) {
 	}
 }
 
-// acquireChatNode is acquireNodeWhere that first tries the node that answered
-// this chat last (only for Auto or a model choice, never over a pinned node).
+// chatNeedKey carries what the message being answered needs (chatSwitch) to the choice of its node.
+type chatNeedKey struct{}
+
+// needSuits is the test for a node whose loaded model suits the need of the message that ctx answers, on top of want.
+// nil when any model will do.
+func (c *Controller) needSuits(ctx context.Context, want func(string) bool) func(string) bool {
+	need, _ := ctx.Value(chatNeedKey{}).(string)
+	if need == "" || need == needGeneral {
+		return nil
+	}
+	c.mu.Lock()
+	cfg := c.roleCfgLocked(needRole(need))
+	c.mu.Unlock()
+	return func(id string) bool {
+		if want != nil && !want(id) {
+			return false
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.pickedForNeedLocked(cfg, need, c.chatNodeModelLocked(id))
+	}
+}
+
+// pickedForNeedLocked is servesNeedLocked for the choice between nodes. A model that the catalog does not know passes
+// there as a coding model, which only means that none is loaded for the message; it must not win here over a bigger
+// general model. What chatSwitch loads for a coding message always passes: a coding model of the catalog, or the role's
+// chosen model or a fallback. c.mu must be held.
+func (c *Controller) pickedForNeedLocked(cfg RoleCfg, need, loaded string) bool {
+	if need != needCoding {
+		return c.servesNeedLocked(cfg, need, loaded)
+	}
+	if loaded == "" || isAuxName(loaded) {
+		return false
+	}
+	ce := catalogEntry(loaded)
+	return ce != nil && ce.Coding || cfg.Model == loaded || slices.Contains(cfg.Fallbacks, loaded)
+}
+
+// acquireChatNode is acquireNodeWhere that first tries the nodes whose model suits the message, and of
+// those the node that answered this chat last (only for Auto or a model choice, never over a pinned node).
 func (c *Controller) acquireChatNode(ctx context.Context, chatID, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	spot := c.line.join(lineUser(ctx))
 	defer c.leaveLine(spot)
 	if pref == "" || pref == "auto" || strings.HasPrefix(pref, chatModelPref) {
-		if id, ok := c.tryAffinity(ctx, spot, chatID, pref, want); ok {
+		by := time.Now().Add(chatAffinityWait) // one short wait for all of it
+		if suits := c.needSuits(ctx, want); suits != nil {
+			if id, ok := c.trySuited(ctx, spot, chatID, pref, suits, by); ok {
+				return id, nil
+			}
+		}
+		if id, ok := c.tryAffinity(ctx, spot, chatID, pref, want, by); ok {
 			return id, nil
 		}
 	}
 	return c.acquireInLine(ctx, spot, pref, want, noneErr, wait)
 }
 
+// trySuited reserves a ready node that passes suits, the chat's last one first. While all of them are busy it waits
+// until by; with none ready it gives up at once, and any node may answer.
+func (c *Controller) trySuited(ctx context.Context, spot *lineSpot, chatID, pref string, suits func(string) bool, by time.Time) (string, bool) {
+	if id, ok := c.tryAffinity(ctx, spot, chatID, pref, suits, by); ok {
+		return id, true
+	}
+	for {
+		woke := c.nodeWake.wait()
+		ids := slices.DeleteFunc(c.workerNodes(), func(id string) bool { return !suits(id) })
+		if len(ids) == 0 {
+			return "", false
+		}
+		c.wantNodes(spot, ids)
+		for _, id := range ids {
+			if c.takeSlot(spot, id) {
+				return id, true
+			}
+		}
+		if !time.Now().Before(by) {
+			return "", false
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-woke:
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
 // tryAffinity reserves the chat's last node if it is ready with the same
-// model loaded, waiting a few seconds when it is busy and the prompt is big.
-func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pref string, want func(string) bool) (string, bool) {
+// model loaded, waiting until by when it is busy and the prompt is big.
+func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pref string, want func(string) bool, by time.Time) (string, bool) {
 	ch := c.getChat(chatID)
 	if ch == nil {
 		return "", false
@@ -65,11 +140,10 @@ func (c *Controller) tryAffinity(ctx context.Context, spot *lineSpot, chatID, pr
 	if m, ok := strings.CutPrefix(pref, chatModelPref); ok && m != aff.model {
 		return "", false
 	}
-	wait := time.Duration(0)
+	deadline := time.Now()
 	if aff.prompt >= chatAffinityMinTok {
-		wait = chatAffinityWait
+		deadline = by
 	}
-	deadline := time.Now().Add(wait)
 	for {
 		woke := c.nodeWake.wait() // the chat's node finishing its call wakes this at once (releaseNode)
 		if !c.affinityReady(aff) {

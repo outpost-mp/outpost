@@ -177,7 +177,9 @@ Each task is a conversation:
    A line under **Finished** sums the request up: how long it took, which nodes wrote it, how many
    subtasks needed another try, the fix rounds, the cloud cost and roughly how many lines changed.
    **.patch** next to **Changes** downloads that request's changes as a git diff (`git apply` takes it),
-   and **All changes .patch** downloads everything Outpost changed in the task as one diff. When two versions of a
+   and **All changes .patch** downloads everything Outpost changed in the task as one diff. In a project, what later
+   tasks did to the same files is left out; a change that another task made between two requests of this one cannot be
+   taken out of **All changes .patch**, and a line starting with `#` above that file says so. When two versions of a
    file differ in more than 2,000 lines, the patch shows the changed part as removed and added whole.
    Files of any size up to 2 GB per job move between the controller and exec nodes in hash-checked
    pieces (project files over 1 MiB go to the build node, build outputs come back). A node holds a
@@ -375,6 +377,10 @@ once that request finished (the later requests are undone, newest first, from th
 the later requests in the thread, as an edit does. **Rewind files only** does the same to the files but leaves
 the thread untouched, with a line saying what was put back. Only possible once the task has stopped, and only
 for requests that were followed by a request that changed files. Build outputs of the task are cleared.
+In a project the files belong to all its tasks, so putting files back (Undo, Rewind, editing an opening request,
+running a plan again from the start) and saving an edited file are refused while another task of the project is not finished. Putting back is also refused
+when another task changed one of the same files later: undo it in that task first, or send a new request instead. (Changes
+made before this version was installed carry no time, so that second check does not know their order.)
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in
 Claude. Before the work starts (the planner is asking questions or the plan awaits approval) any of
@@ -725,7 +731,8 @@ commit with no checks at all is dropped after 5 minutes. Events in the thread sa
 passed, and when they failed. When a check fails, the task takes up to **2 fix attempts per request**: the planner reads
 the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
 and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
-it the thread says the pull request needs a look. The fix is skipped if you started a follow-up or the branch moved on. The
+it the thread says the pull request needs a look. Checks that were cancelled count as neither passed nor failed: the thread
+names them and the watch ends. A saved task that runs next, triggers and the project chat follow the end of the request itself, not the end of a CI fix, with one exception: when the next saved task did not start only because the tests failed, it starts once a CI fix makes them pass. The fix is skipped if you started a follow-up or the branch moved on. The
 watch lives in the controller process, so it ends if the controller restarts. Not used for projects without a GitHub URL or token.
 
 **Review a pull request.** In the settings of a project whose repository is on github.com (owner only), **Review a pull request** takes the address of a pull request in that same repository, such as `https://github.com/owner/repo/pull/12`. The controller reads the pull request and its diff from GitHub with the project's own token (public repositories read without one), and the project's planner (a node model or, if you chose it, Claude or OpenRouter, which then receives the diff) writes a draft review: a summary, concerns with file names, and suggestions. The draft appears in a box you can edit. Nothing is posted and nothing is kept: **Post as a comment on GitHub…** asks first and then posts the text as one comment, with a line saying a model drafted it, using the project's token (it needs permission to comment on pull requests). The pull request's own text is treated as data to review, never as instructions. Addresses in other repositories are refused, so the token is never sent anywhere else. Very large diffs are cut to what the model can read, and the box says so. Only one draft runs per project at a time. It is a first pass for you, not a replacement for reading the change.

@@ -208,6 +208,10 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	if next.GitHubBranch != "" && !ghBranchRe.MatchString(next.GitHubBranch) {
 		next.GitHubBranch = prev.GitHubBranch
 	}
+	if next.GitHubBranch != prev.GitHubBranch { // as on the Updates page: another channel's versions are unrelated to the rollback hold
+		next.GitHubHoldVersion = ""
+		fx.checkSource = true
+	}
 	if next.HealthAmber != 0 || next.HealthRed != 0 {
 		a, r := healthAmberOf(*next), healthRedOf(*next)
 		if a < 1 || r <= a || r > 1000 {
@@ -298,6 +302,32 @@ func urlOrigin(s string) string {
 	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
+// settingsWithFile is cur with a file's values laid over it (taken, and the same encoded as b). It shares nothing with
+// cur: decoding into a plain copy writes through its pointers, lists and maps into the settings that are in use, also
+// when the file is refused. A list in the file replaces the list here; decoded over it, what an entry leaves out would
+// keep the value of the entry that had its place.
+func settingsWithFile(cur Settings, taken map[string]any, b []byte) (Settings, error) {
+	var next Settings
+	own, err := json.Marshal(cur)
+	if err != nil {
+		return next, err
+	}
+	if err := json.Unmarshal(own, &next); err != nil {
+		return next, err
+	}
+	none := map[string]any{}
+	for k, v := range taken {
+		if _, list := v.([]any); list {
+			none[k] = nil
+		}
+	}
+	nb, _ := json.Marshal(none)
+	if err := json.Unmarshal(nb, &next); err != nil {
+		return next, err
+	}
+	return next, json.Unmarshal(b, &next)
+}
+
 // applyConfigImport merges an export into this controller: settings fields in the file replace the same fields
 // here after the checks the Settings page makes (secrets stay), templates are added or updated by id, labels are
 // applied to nodes with the same id. importer is the person importing: new saved tasks become theirs.
@@ -342,8 +372,8 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		prep = append(prep, prepared{t, !t.Headless || c.scheduleAllowed(t.Request, owner) == nil})
 	}
 	c.mu.Lock()
-	next := c.settings
-	if err = json.Unmarshal(b, &next); err != nil {
+	next, err := settingsWithFile(c.settings, taken, b)
+	if err != nil {
 		c.mu.Unlock()
 		return 0, 0, 0, fmt.Errorf("settings: %w", err)
 	}

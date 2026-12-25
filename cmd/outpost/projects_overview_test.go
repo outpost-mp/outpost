@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -183,5 +184,26 @@ func TestFeedCarriesPullRequest(t *testing.T) {
 	}}
 	if got := tk.feedLocked().PR; got != "https://github.com/example/repo/pull/2" {
 		t.Fatalf("PR = %q", got)
+	}
+}
+
+func TestOverviewSaysHowManyArtifactsThereAre(t *testing.T) {
+	c := testController(t)
+	p := &Project{ID: "proj_a", Name: "a", dir: t.TempDir()}
+	c.projects[p.ID] = p
+	os.MkdirAll(p.artifactsDir(), 0o700)
+	for i := range overviewMaxArtifacts + 3 {
+		os.WriteFile(filepath.Join(p.artifactsDir(), fmt.Sprintf("f%d.txt", i)), []byte("x"), 0o600)
+	}
+	r := httptest.NewRequest("GET", "/api/projects/proj_a/overview", nil)
+	r.SetPathValue("id", p.ID)
+	w := httptest.NewRecorder()
+	c.handleProjectOverview(w, r)
+	var v struct {
+		Artifacts []projectArtifact `json:"artifacts"`
+		Total     int               `json:"artifacts_total"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || len(v.Artifacts) != overviewMaxArtifacts || v.Total != overviewMaxArtifacts+3 {
+		t.Errorf("%v: %d artifacts of %d", err, len(v.Artifacts), v.Total)
 	}
 }

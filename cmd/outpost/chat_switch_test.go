@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -452,4 +453,174 @@ func waitChatQuestion(t *testing.T, c *Controller, id string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("chat %s never asked its question", id)
+}
+
+const (
+	generalModel = "gemma-4-26b-a4b-q4km"
+	coderModel   = "qwen2.5-coder-7b-q4km"
+)
+
+// needRig is a cluster of two: gpu-box with the bigger general model, and coder-box with loaded ("" for none).
+func needRig(t *testing.T, loaded string) (c *Controller, say func(id, text string) (string, ChatMsg)) {
+	c = chatController(t)
+	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "coder-box"}
+	c.lives = hbLives(map[string]*Heartbeat{"n": {LoadedModel: generalModel, InferenceRdy: true}, "n2": {LoadedModel: loaded, InferenceRdy: loaded != ""}})
+	libModel(c, generalModel, false)
+	libModel(c, coderModel, false)
+	specs, mu := &[]InferenceSpec{}, &sync.Mutex{}
+	fakeInferNode(t, c, "n", specs, mu)
+	fakeInferNode(t, c, "n2", specs, mu)
+	m := chatMux(c)
+	return c, func(id, text string) (string, ChatMsg) {
+		t.Helper()
+		body, n := `{"text":"`+text+`"}`, 2
+		if id == "" {
+			var made struct{ ID string }
+			json.Unmarshal(chatDo(m, "POST", "/api/chats", body).Body.Bytes(), &made)
+			id = made.ID
+		} else {
+			n += len(c.getChat(id).Messages)
+			if r := chatDo(m, "POST", "/api/chats/"+id+"/messages", body); r.Code != 200 {
+				t.Fatalf("%d %s", r.Code, r.Body)
+			}
+		}
+		ch := c.getChat(id)
+		waitChatIdle(t, ch, n)
+		return id, ch.msgCopy(n - 1)
+	}
+}
+
+// A message that needs a coding model goes to the node that has one, not to the biggest model or the chat's last node.
+func TestCodingMessageGoesToTheCodingModel(t *testing.T) {
+	c, say := needRig(t, coderModel)
+	if _, m := say("", "fix this bug in main.go"); m.Node != "coder-box" || m.Need != needCoding {
+		t.Errorf("a new chat: need %q answered on %q (%s)", m.Need, m.Node, m.Error)
+	}
+	id, m := say("", "hello")
+	if m.Node != "gpu-box" {
+		t.Fatalf("a general message: %q (%s)", m.Node, m.Error)
+	}
+	if _, m = say(id, "fix this bug in main.go"); m.Node != "coder-box" {
+		t.Errorf("a follow-up: need %q answered on %q", m.Need, m.Node)
+	}
+	// Without a coding model anywhere, the other one answers.
+	c.settings.Placement = placeLoaded
+	c.mu.Lock()
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: generalModel, InferenceRdy: true}
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: generalModel, InferenceRdy: true}
+	c.mu.Unlock()
+	if _, m = say(id, "fix this bug in main.go"); m.Error != "" || m.Text == "" {
+		t.Errorf("no coding model: %+v", m)
+	}
+}
+
+// A model that Auto loads for a message is the one that answers it.
+func TestModelLoadedForAMessageAnswersIt(t *testing.T) {
+	c, say := needRig(t, "")
+	c.nodes["n"].ChatSwitch = bp(false)
+	c.nodes["n2"].ChatSwitch, c.nodes["n2"].Hello = bp(true), bigCPU()
+	c.nodes["n2"].Hello.Models = []ModelInfo{{Name: coderModel, Bytes: catalogEntry(coderModel).Bytes}}
+	c.loadStub = func(_ context.Context, p *chatLoadPlan) error {
+		c.mu.Lock()
+		c.liveLocked(p.Node).hb = &Heartbeat{LoadedModel: p.Model, InferenceRdy: true}
+		c.mu.Unlock()
+		return nil
+	}
+	id, _ := say("", "hello")
+	if _, m := say(id, "fix this bug in main.go"); m.Node != "coder-box" || !strings.HasPrefix(m.Note, "Loaded ") {
+		t.Errorf("answered on %q, note %q", m.Node, m.Note)
+	}
+}
+
+func TestNodeForANeed(t *testing.T) {
+	old := chatAffinityWait
+	defer func() { chatAffinityWait = old }()
+	c, _ := needRig(t, coderModel)
+	ch := &Chat{ID: "c1"}
+	c.chats["c1"] = ch
+	ctx := context.WithValue(t.Context(), chatNeedKey{}, needCoding)
+	get := func(pref string, want func(string) bool) string {
+		t.Helper()
+		id, err := c.acquireChatNode(ctx, "c1", pref, want, nil, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	// The coding model is busy for good: after one short wait the other node answers, also when the chat was last there.
+	chatAffinityWait = 1500 * time.Millisecond
+	c.noteChatNode("c1", "n2", coderModel, 5000)
+	first := get("auto", nil)
+	start := time.Now()
+	second := get("auto", nil)
+	if took := time.Since(start); first != "n2" || second != "n" || took < time.Second || took > testPatience {
+		t.Errorf("%s, then %s after %s", first, second, took)
+	}
+	c.releaseNode(second)
+
+	// It is given up: the message that waits gets it, though the other node was free all along.
+	chatAffinityWait = time.Hour
+	c.noteChatNode("c1", "n", generalModel, 5000) // the chat was there last
+	got := make(chan string)
+	go func() { id, _ := c.acquireChatNode(ctx, "c1", "auto", nil, nil, time.Second); got <- id }()
+	time.Sleep(50 * time.Millisecond)
+	c.releaseNode(first)
+	if id := <-got; id != "n2" {
+		t.Errorf("waited, and got %s", id)
+	}
+
+	// Another idle node with a coding model: no wait at all when this chat has nothing to gain from its last node.
+	c.mu.Lock()
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: coderModel, InferenceRdy: true}
+	c.mu.Unlock()
+	c.noteChatNode("c1", "n2", coderModel, 100)
+	if id := get("auto", nil); id != "n" {
+		t.Errorf("got %s", id)
+	}
+	c.releaseNode("n")
+	c.releaseNode("n2")
+
+	// The node that has dropped out is not asked again, and a pinned node or a role's fallback is respected.
+	if id := get("auto", func(id string) bool { return id != "n2" }); id != "n" {
+		t.Errorf("a node that was ruled out: %s", id)
+	}
+	c.releaseNode("n")
+	c.mu.Lock()
+	c.liveLocked("n").hb = &Heartbeat{LoadedModel: generalModel, InferenceRdy: true}
+	c.liveLocked("n2").hb = &Heartbeat{LoadedModel: generalModel, InferenceRdy: true}
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Model: coderModel, Fallbacks: []string{generalModel}}}
+	c.mu.Unlock()
+	c.noteChatNode("c1", "n2", generalModel, 100)
+	if id := get("auto", nil); id != "n2" {
+		t.Errorf("the role's fallback on the chat's own node: %s", id)
+	}
+	c.releaseNode("n2")
+	if id := get("n", nil); id != "n" {
+		t.Errorf("pinned: %s", id)
+	}
+	c.releaseNode("n")
+}
+
+// A model the catalog does not know counts as a coding model only until a better choice is there: it does not draw coding
+// messages away from a bigger general model, unless a person chose it for coding.
+func TestUnknownModelDoesNotDrawCodingMessages(t *testing.T) {
+	c, say := needRig(t, "my-tiny")
+	c.models["my-tiny"] = &ModelRec{Name: "my-tiny", Status: "ready", BytesTotal: 1 << 20}
+	if _, m := say("", "write a script for a short film"); m.Need != needCoding || m.Node != "gpu-box" {
+		t.Errorf("need %q answered on %q (%s)", m.Need, m.Node, m.Error)
+	}
+	for _, r := range []RoleCfg{{Role: roleCoding, Model: "my-tiny"}, {Role: roleCoding, Model: "gone", Fallbacks: []string{"my-tiny"}}} {
+		c.mu.Lock()
+		c.settings.Roles = []RoleCfg{r}
+		c.mu.Unlock()
+		if _, m := say("", "fix this bug in main.go"); m.Node != "coder-box" {
+			t.Errorf("chosen for coding (%+v), and answered on %q", r, m.Node)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pickedForNeedLocked(RoleCfg{Role: roleCoding, Model: "nomic-embed-text"}, needCoding, "nomic-embed-text") {
+		t.Error("an embedding model was picked")
+	}
 }

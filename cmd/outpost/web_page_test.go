@@ -401,3 +401,51 @@ func TestExcerptUsesItsRoom(t *testing.T) {
 		t.Errorf("%d: %s", len(got), got)
 	}
 }
+
+// An office file behind an address without a file name is read by its content type, by read_page and by Add from link.
+func TestOfficeFilesByContentType(t *testing.T) {
+	const ooxml, odf = "application/vnd.openxmlformats-officedocument.", "application/vnd.oasis.opendocument."
+	odt := testZip(map[string]string{"content.xml": `<office:document-content xmlns:office="o" xmlns:text="t"><office:body><office:text><text:p>Harbour opens in May</text:p></office:text></office:body></office:document-content>`})
+	docx := probeDocx("The offsite is in Bergen")
+	files := map[string]struct {
+		ct   string
+		data []byte
+		want string // "": refused
+		name string // of the document Add from link makes
+	}{
+		"/get/docx":     {ooxml + "wordprocessingml.document", docx, "The offsite is in Bergen", "docx.docx"},
+		"/get/xlsx":     {ooxml + "spreadsheetml.sheet; charset=binary", probeXlsx("Stock", []any{"Hinge", 37}), "Hinge\t37", "xlsx.xlsx"},
+		"/get/pptx":     {ooxml + "presentationml.presentation", testPPTX(), "Quarterly plan", "pptx.pptx"},
+		"/get/odt":      {odf + "text", odt, "Harbour opens in May", "odt.odt"},
+		"/get/doc":      {"application/msword", office97(t, "memo.doc"), "Quarterly memo", "doc.doc"},
+		"/get/xls":      {"application/vnd.ms-excel", office97(t, "stock.xls"), "Hinge\t37", "xls.xls"},
+		"/get/ppt":      {"application/vnd.ms-powerpoint", office97(t, "deck.ppt"), "Roadmap 2027", "ppt.ppt"},
+		"/get/newer":    {"application/msword", docx, "The offsite is in Bergen", "newer.docx"},
+		"/memo.doc":     {"application/octet-stream", office97(t, "memo.doc"), "Quarterly memo", "memo.doc"},
+		"/get/drawing":  {ooxml + "drawing+xml", docx, "", ""},
+		"/get/untyped":  {"application/xml", docx, "", ""},
+		"/get/realxml":  {"application/xml", []byte("<a>plain words</a>"), "plain words", "realxml.txt"},
+		"/get/nonsense": {"application/msword", []byte("not a document"), "", "nonsense.doc"}, // the reader refuses it when it is sent
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", files[r.URL.Path].ct)
+		w.Write(files[r.URL.Path].data)
+	}))
+	defer srv.Close()
+	for p, f := range files {
+		page, err := fetchWebPage(t.Context(), srv.URL+p, true)
+		if f.want == "" && (err == nil || page.Text != "") || f.want != "" && (err != nil || !strings.Contains(page.Text, f.want)) {
+			t.Errorf("%s: %q %v", p, page.Text, err)
+		}
+		name, data, err := fetchURLDoc(t.Context(), srv.URL+p, true, 1<<20)
+		if name != f.name || (err == nil) != (f.name != "") {
+			t.Errorf("%s as a document: %q %v", p, name, err)
+			continue
+		}
+		if err == nil && f.want != "" {
+			if text, _, err := extractDocument(name, data); err != nil || !strings.Contains(text, f.want) {
+				t.Errorf("%s as a document: %q %v", p, text, err)
+			}
+		}
+	}
+}

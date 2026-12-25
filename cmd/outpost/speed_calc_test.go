@@ -76,3 +76,24 @@ func TestEstimateSpeedToolCatalog(t *testing.T) {
 	}
 	t.Log(out)
 }
+
+// The chat's speed tool counts a node's usable memory like the Models page and the loader do.
+func TestEstimateSpeedFitAgreesWithTheModelsPage(t *testing.T) {
+	h := &Hello{OS: "linux", Arch: "amd64", RAMBytes: 64 * tgb, ModelsFreeBytes: 500 * tgb, VulkanAvailable: true, GPUs: []GPUInfo{{Name: "GPU", VRAMBytes: 24 * tgb}}}
+	for _, reserve := range []float64{0, 12} {
+		c := switchCtl(h, "")
+		c.nodes["n"].KeepFreeVRAMGB = reserve
+		c.models["m18"] = &ModelRec{Name: "m18", Label: "m18", Status: "ready", BytesTotal: 18_600_000_000, Ctx: 8192}
+		c.mu.Lock()
+		opts, _ := c.loadOptionsFor("n", 3)
+		c.mu.Unlock()
+		page := false
+		for _, o := range opts {
+			page = page || o.Name == "m18" && o.Fit == fitVRAM
+		}
+		out, _ := c.estimateSpeedTool(map[string]any{"model": "m18", "node": "n", "bandwidth_gbs": 900.0})
+		if page != (reserve == 0) || page != strings.Contains(out, "Fits: ") {
+			t.Errorf("%.0f GB kept free: fits in GPU memory on the page: %v; in chat: %s", reserve, page, out)
+		}
+	}
+}

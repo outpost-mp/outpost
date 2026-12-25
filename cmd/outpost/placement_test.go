@@ -233,3 +233,65 @@ func TestPlacementHTTP(t *testing.T) {
 		t.Errorf("get: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A person's own model, or any chat model, chosen for Coding is loaded for it; the best fit still does not guess.
+func TestOwnModelChosenForCodingIsPlanned(t *testing.T) {
+	general := ""
+	for _, e := range catalogNow() {
+		if !e.Coding && !isAuxName(e.ID) && e.Bytes < 6*gb {
+			general = e.ID
+		}
+	}
+	for _, name := range []string{"my-own", general} {
+		c := switchCtl(bigCPU(), "")
+		c.models[name] = &ModelRec{Name: name, Status: "ready", Storage: "controller", BytesTotal: 5 * gb}
+		c.nodes["n"].Hello.Models = []ModelInfo{{Name: name, Bytes: 5 * gb}}
+		if p, why := c.planChatLoadFor(needCoding, name, false, false); p == nil || p.Model != name {
+			t.Errorf("%s is not planned: %s", name, why)
+		}
+		if p, _ := c.planEmptyNode(needCoding, name, false); p == nil {
+			t.Errorf("%s is not kept ready", name)
+		}
+		if p, _ := c.planChatLoadFor(needCoding, "", false, false); p != nil && p.Model == name {
+			t.Errorf("the best fit for coding took %s", name)
+		}
+		c.mu.Lock()
+		own, _ := c.roleServesLocked(RoleCfg{Role: roleCoding, Model: name}, needCoding, name)
+		c.mu.Unlock()
+		if !own {
+			t.Errorf("%s, once loaded, does not count as serving its role", name)
+		}
+	}
+}
+
+func TestSavePlacementRefusesModelsARoleCannotUse(t *testing.T) {
+	c := switchCtl(bigCPU(), "")
+	c.dataDir = t.TempDir()
+	c.models["plain"] = &ModelRec{Name: "plain", Status: "ready"}
+	save := func(body string) (int, string) {
+		w := httptest.NewRecorder()
+		c.handleSavePlacement(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		return w.Code, w.Body.String()
+	}
+	for body, want := range map[string]int{
+		`{"roles":[{"role":"coding","model":"nomic-embed-text"}]}`:  400,
+		`{"roles":[{"role":"general","model":"qwen3-asr-0.6b"}]}`:   400,
+		`{"roles":[{"role":"vision","model":"plain"}]}`:             400,
+		`{"roles":[{"role":"vision","fallbacks":["plain"]}]}`:       400,
+		`{"roles":[{"role":"coding","fallbacks":["nomic-embed"]}]}`: 400,
+		`{"roles":[{"role":"coding","model":"plain"}]}`:             200,
+	} {
+		if code, b := save(body); code != want {
+			t.Errorf("%s: %d %s", body, code, b)
+		}
+	}
+	// A lineup from before: its other roles can still be changed, and the bad choice can be taken away.
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Model: "nomic-embed-text"}, {Role: roleVision, Model: "gone", Fallbacks: []string{"gone-too"}}}
+	old := `{"role":"coding","model":"nomic-embed-text"},{"role":"vision","model":"gone","fallbacks":["gone-too"]}`
+	if code, b := save(`{"roles":[` + old + `,{"role":"general","model":"plain"}]}`); code != 200 {
+		t.Errorf("the other roles cannot be saved: %d %s", code, b)
+	}
+	if code, b := save(`{"roles":[{"role":"coding"},{"role":"vision"},{"role":"general","model":"plain"}]}`); code != 200 {
+		t.Errorf("%d %s", code, b)
+	}
+}

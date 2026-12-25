@@ -160,7 +160,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		m = &ModelRec{Name: name, Label: name + " (uploaded)", Ctx: 8192, Storage: "controller", Source: "upload", Status: "uploading",
-			Added: time.Now(), BytesTotal: total}
+			Added: time.Now(), BytesTotal: total, CheckCopies: true}
 		for _, f := range files {
 			m.HFFiles = append(m.HFFiles, f.Name)
 			m.Files = append(m.Files, ModelFile{Path: f.Name, Bytes: f.Size})

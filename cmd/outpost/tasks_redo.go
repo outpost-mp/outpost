@@ -141,6 +141,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 	st.Started, st.Ended = nil, nil
 	st.Prefer, st.RedoNote = req.Node, req.Note
 	t.applyRerunCap(req.CapUSD)
+	t.CIFixRun = 0 // as in handleRerunPlan
 	t.Ended, t.Error, t.PausedFrom = nil, "", ""
 	t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
 	t.BuildStatus, t.BuildOutput = "", ""

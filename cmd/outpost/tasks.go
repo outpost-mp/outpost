@@ -147,6 +147,8 @@ type Task struct {
 	FixRounds    int             `json:"fix_rounds"`
 	CIFixes      int             `json:"ci_fixes,omitempty"` // fix attempts made after failing GitHub checks in CIRound (projects_ci.go)
 	CIRound      int             `json:"ci_round,omitempty"`
+	CIFixRun     int             `json:"ci_fix_run,omitempty"` // the round a CI fix runs for, until it ends (firstEnd)
+	ChainHeld    int             `json:"chain_held,omitempty"` // the round whose next saved task did not start only because its tests failed (chains.go)
 	Error        string          `json:"error,omitempty"`
 	ResultBytes  int64           `json:"result_bytes"`
 	Created      time.Time       `json:"created"`

@@ -28,7 +28,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -168,7 +170,7 @@ func (c *Controller) roleServesLocked(cfg RoleCfg, need, loaded string) (serves,
 	if loaded == "" {
 		return false, false
 	}
-	if c.modelSuitsLocked(need, loaded) && (cfg.Model == "" || cfg.Model == loaded) {
+	if cfg.Model == "" && c.modelSuitsLocked(need, loaded) || cfg.Model == loaded && c.modelMayServeLocked(need, loaded) {
 		return true, false
 	}
 	for _, f := range cfg.Fallbacks {
@@ -491,7 +493,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) (best *chatL
 		if c.engineLocked(id) {
 			continue // served by its owner's model server, which may not be up yet, or by vLLM
 		}
-		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
+		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "", false)
 		if p == nil || p.class == 2 {
 			continue // an empty node never needs removals here
 		}
@@ -547,6 +549,34 @@ func (c *Controller) handleGetPlacement(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, 200, v)
 }
 
+// badRoleModelLocked says which model in a lineup a role could never use, or "". The page sends the whole lineup with every
+// change, so a model that is saved for its role already is let through: an old choice must not keep the other roles from
+// being saved. c.mu must be held.
+func (c *Controller) badRoleModelLocked(roles []RoleCfg) string {
+	for _, rc := range roles {
+		saved := c.roleCfgLocked(rc.Role)
+		need := roleNeed(rc.Role)
+		if m := rc.Model; m != "" && m != saved.Model {
+			switch {
+			case need != "" && isAuxName(m):
+				return m + " is not a chat model, so it can't be used for " + strings.ToUpper(rc.Role[:1]) + rc.Role[1:]
+			case need == needVision && !c.modelMayServeLocked(need, m):
+				return m + " can't read images, so it can't be used for Vision"
+			}
+		}
+		for _, f := range rc.Fallbacks {
+			switch {
+			case slices.Contains(saved.Fallbacks, f):
+			case isAuxName(f):
+				return f + " is not a chat model, so it can't be a fallback"
+			case rc.Role == roleVision && !c.modelMayServeLocked(needVision, f):
+				return f + " can't read images, so it can't be a Vision fallback"
+			}
+		}
+	}
+	return ""
+}
+
 func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Mode   *string   `json:"mode"`
@@ -578,26 +608,13 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("a role takes at most %d fallback models", roleMaxFallbacks)})
 			return
 		}
-		for _, f := range rc.Fallbacks {
-			if isAuxName(f) {
-				writeJSON(w, 400, map[string]string{"error": f + " is not a chat model, so it can't be a fallback"})
-				return
-			}
-		}
-		if rc.Role == roleVision {
-			c.mu.Lock()
-			bad := ""
-			for _, f := range rc.Fallbacks {
-				if !c.modelSuitsLocked(needVision, f) {
-					bad = f
-				}
-			}
-			c.mu.Unlock()
-			if bad != "" {
-				writeJSON(w, 400, map[string]string{"error": bad + " can't read images, so it can't be a Vision fallback"})
-				return
-			}
-		}
+	}
+	c.mu.Lock()
+	bad := c.badRoleModelLocked(req.Roles)
+	c.mu.Unlock()
+	if bad != "" {
+		writeJSON(w, 400, map[string]string{"error": bad})
+		return
 	}
 	c.mu.Lock()
 	if req.Mode != nil {

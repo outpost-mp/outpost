@@ -1095,6 +1095,9 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 	from = t.resumeFromLocked(status, from)
 	t.PausedFrom = ""
 	t.AutoResume = false
+	if status == "failed" {
+		t.CIFixRun = 0 // as in handleRerunPlan; an interrupted CI fix goes on as one
+	}
 	if status == "failed" && from == "running" {
 		// Try again: failed subtasks run again instead of staying failed.
 		if n := t.resetFailedSubtasksLocked(); n > 0 {

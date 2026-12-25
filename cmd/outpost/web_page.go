@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -97,6 +98,9 @@ func fetchWebPageMax(ctx context.Context, raw string, allowPrivate bool, pageMax
 	if err != nil {
 		return p, err
 	}
+	if isZip(body) { // "xml" is in the types of many zipped formats
+		return p, fmt.Errorf("not a text page (%s)", firstNonEmpty(ct, "a zip file"))
+	}
 	if err := takeSlot(ctx, webPageSlots); err != nil {
 		return p, err
 	}
@@ -134,10 +138,48 @@ func webDocName(ct string, u *url.URL) string {
 		return "" // a page about report.pdf
 	}
 	switch k := docKind(name); k {
-	case "pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp":
+	case "pdf", "docx", "xlsx", "xlsb", "pptx", "odt", "ods", "odp", "doc", "xls", "ppt":
+		return "page." + k
+	}
+	if k := officeTypes[kind]; k != "" { // an address without a file name: /download?id=7
 		return "page." + k
 	}
 	return ""
+}
+
+// officeTypes are the content types of the office files that have a reader, by kind (docKindExts).
+var officeTypes = map[string]string{
+	"application/msword":            "doc",
+	"application/vnd.ms-excel":      "xls",
+	"application/vnd.ms-powerpoint": "ppt",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   "docx",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.template":   "docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         "xlsx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.template":      "xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+	"application/vnd.openxmlformats-officedocument.presentationml.slideshow":    "pptx",
+	"application/vnd.openxmlformats-officedocument.presentationml.template":     "pptx",
+	"application/vnd.ms-word.document.macroenabled.12":                          "docx",
+	"application/vnd.ms-excel.sheet.macroenabled.12":                            "xlsx",
+	"application/vnd.ms-excel.sheet.binary.macroenabled.12":                     "xlsb",
+	"application/vnd.ms-powerpoint.presentation.macroenabled.12":                "pptx",
+	"application/vnd.oasis.opendocument.text":                                   "odt",
+	"application/vnd.oasis.opendocument.spreadsheet":                            "ods",
+	"application/vnd.oasis.opendocument.presentation":                           "odp",
+}
+
+func isZip(data []byte) bool { return bytes.HasPrefix(data, []byte("PK\x03\x04")) }
+
+// officeName corrects a name that says Office 97-2003 when the file is of the newer, zipped kind: many servers give both
+// the older content type.
+func officeName(name string, data []byte) string {
+	switch path.Ext(name) {
+	case ".doc", ".xls", ".ppt":
+		if isZip(data) {
+			return name + "x"
+		}
+	}
+	return name
 }
 
 func readWebDoc(ctx context.Context, r io.Reader, name string, most int64) (webPage, error) {
@@ -153,7 +195,7 @@ func readWebDoc(ctx context.Context, r io.Reader, name string, most int64) (webP
 		return p, err
 	}
 	defer func() { <-docSlots }()
-	text, info, err := extractDocumentMax(name, data, maxDocBytes, maxDocText)
+	text, info, err := extractDocumentMax(officeName(name, data), data, maxDocBytes, maxDocText)
 	if err != nil {
 		return p, err
 	}

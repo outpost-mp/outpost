@@ -27,6 +27,7 @@ type searchHit struct {
 	Where   string    `json:"where"` // title | prompt | plan | message
 	Snippet string    `json:"snippet,omitempty"`
 	Updated time.Time `json:"updated"`
+	More    int       `json:"more,omitempty"` // on the last one only: how many older matches were left out
 }
 
 type searchField struct{ where, text string }
@@ -177,6 +178,7 @@ func (c *Controller) search(uid, q string) []searchHit {
 	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].Updated.After(hits[j].Updated) })
 	if len(hits) > searchMaxHits {
+		hits[searchMaxHits-1].More = len(hits) - searchMaxHits
 		hits = hits[:searchMaxHits]
 	}
 	return hits

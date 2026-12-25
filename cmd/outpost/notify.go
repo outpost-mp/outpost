@@ -127,7 +127,7 @@ func (c *Controller) forgetNotices(taskID string) {
 	c.nt.recent = slices.DeleteFunc(c.nt.recent, func(n Notification) bool { return n.TaskID == taskID })
 }
 
-// notifyTask sends an event about a task. Safe to call with any lock held.
+// notifyTask sends an event about a task. t.mu must not be held; any other lock may be.
 func (c *Controller) notifyTask(t *Task, event, message string) {
 	t.mu.Lock()
 	id, title := t.ID, t.Title

@@ -64,14 +64,14 @@ func (c *Controller) apiModels() []apiModel {
 // a node is busy or short of disk space right now is not looked at. c.mu must be held.
 func (c *Controller) apiLoadableLocked(name string) bool {
 	m := c.models[name]
-	if placementMode(c.settings) != placeAuto || m == nil || m.Status != "ready" || notChatModel(m) || m.Format != "" {
+	if placementMode(c.settings) != placeAuto || m == nil || m.Status != "ready" && !m.filesKnown() || notChatModel(m) || m.Format != "" {
 		return false
 	}
 	limit := placementAutoBytes(c.settings)
 	need := needOf(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name]))
 	helpers := c.helperNodesLocked()
 	for id, n := range c.nodes {
-		if !c.apiMayLoadOnLocked(id, n, helpers) {
+		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.canLoadOnLocked(m, id) || c.otherCopyLocked(id, m) {
 			continue
 		}
 		vram, ram, buildOK := n.loadableMemory()
@@ -301,14 +301,18 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 		}
 	}
 	m := c.models[model]
+	held := false // a node can load it from its own disk while the controller is still fetching a copy
+	for id := range c.nodes {
+		held = held || c.canLoadOnLocked(m, id)
+	}
 	switch {
 	case m == nil:
 		return refuse(404, "it is not in the library")
 	case notChatModel(m):
 		return refuse(404, "it is not a chat model")
-	case m.Status == "failed":
+	case m.Status == "failed" && !held:
 		return refuse(404, "adding it to the library failed")
-	case m.Status != "ready":
+	case m.Status != "ready" && !held:
 		soonest(retryMost) // a download, mostly
 		return refuse(503, "it is still being added to the library")
 	case m.Format != "":
@@ -323,15 +327,15 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 	// The reason given is the most hopeful one: a node that only has to become free beats one that never fits.
 	why, code := "no online node lets Outpost change its model", 404
 	for id, n := range c.nodes {
-		if !c.apiMayLoadOnLocked(id, n, helpers) {
+		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.canLoadOnLocked(m, id) {
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		p, no := c.planOnNodeFilter(id, n, hb, "", model, true)
+		p, no := c.planOnNodeFilter(id, n, hb, "", model, true, false)
 		switch {
 		case p == nil && code == 404:
 			why = "it does not fit on a node that may change its model"
-			if no == noBuildYet {
+			if no == noBuildYet || no == holdsOther {
 				why = no
 			}
 		case p == nil:

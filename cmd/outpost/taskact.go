@@ -14,7 +14,7 @@ import (
 // taskAct lets one action at a time through for each task, so the second one sees what the first one did.
 
 // taskAct wraps the handlers that change what a task is doing. Task.actMu is taken before every other lock, and only
-// here and in handleActDo; the runs themselves (planTask, execTask) never take it.
+// here, in handleActDo and where a CI fix starts by itself (ciFailed); the runs themselves (planTask, execTask) never take it.
 func (c *Controller) taskAct(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		t := c.getTask(r.PathValue("id"))

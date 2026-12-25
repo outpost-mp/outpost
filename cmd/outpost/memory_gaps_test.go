@@ -104,8 +104,14 @@ func TestMemoryTextIsCutBetweenLetters(t *testing.T) {
 	if got := cleanMemory(strings.Repeat("a", maxMemoryChars)); len(got) != maxMemoryChars {
 		t.Errorf("a fact of just the limit was cut to %d", len(got))
 	}
-	if got := cleanMemory("a" + strings.Repeat("é", 200)); got != "a"+strings.Repeat("é", 149) {
-		t.Errorf("cut inside a letter: %d bytes, %q", len(got), got[len(got)-3:])
+	// The page counts letters, and so does this: a fact of the limit is whole in every alphabet.
+	for _, l := range []string{"é", "ж", "記"} {
+		if got := cleanMemory(strings.Repeat(l, maxMemoryChars+5)); got != strings.Repeat(l, maxMemoryChars) {
+			t.Errorf("%s: %d bytes kept", l, len(got))
+		}
+		if got := clipInstructions(strings.Repeat(l, maxInstructions+5)); got != strings.Repeat(l, maxInstructions) {
+			t.Errorf("instructions in %s: %d bytes kept", l, len(got))
+		}
 	}
 }
 

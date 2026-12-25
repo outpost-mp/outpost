@@ -404,3 +404,26 @@ func TestChangedInstructionsDropOldCopies(t *testing.T) {
 		t.Fatalf("copy %q, own %q", copyCh.Instructions, ownCh.Instructions)
 	}
 }
+
+// An answer that started a task or wrote to a thread is not made again when its card is clicked: it would do so twice.
+func TestSettingOfferDoesNotRepeatWork(t *testing.T) {
+	for name, m := range map[string]ChatMsg{
+		"task":    {Tasks: []string{"t1"}},
+		"thread":  {Threads: []string{"chat_t"}},
+		"sent to": {Threads: []string{"chat_t"}, SentTo: []string{"chat_t"}},
+		"neither": {},
+	} {
+		c := chatController(t)
+		c.lives = hbLives(map[string]*Heartbeat{}) // an answer that is made again ends at once
+		m.ID, m.Role, m.Text, m.Offer = "a", "assistant", "Started:", &SettingOffer{Key: "web_search"}
+		ch := &Chat{ID: "chat_a", Owner: "admin", dir: t.TempDir(), Messages: []ChatMsg{{ID: "u", Role: "user", Text: "Review the parser."}, m}}
+		c.chats[ch.ID] = ch
+		if again := c.chatOfferDone(ch, "a", "web_search", true); again != (name == "neither") {
+			t.Errorf("%s: answered again: %v", name, again)
+		}
+		waitChatIdle(t, ch, 2)
+		if ch.msgCopy(1).Offer != nil {
+			t.Errorf("%s: the card is still there", name)
+		}
+	}
+}

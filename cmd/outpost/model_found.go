@@ -45,6 +45,7 @@ func (c *Controller) controllerStrays() []foundModel {
 	}
 	c.mu.Unlock()
 	var out []foundModel
+	var loose []ModelFile
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() {
@@ -64,10 +65,14 @@ func (c *Controller) controllerStrays() []foundModel {
 			}
 			out = append(out, fm)
 		} else if strings.HasSuffix(strings.ToLower(name), ".gguf") && validName(name) {
-			lib := modelNameFromFile(name)
-			if st, err := e.Info(); err == nil && st.Size() > 0 && !known[lib] {
-				out = append(out, foundModel{Where: "controller", Name: lib, Loose: true, Bytes: st.Size(), Files: []ModelFile{{Path: name, Bytes: st.Size()}}})
+			if st, err := e.Info(); err == nil && st.Size() > 0 {
+				loose = append(loose, ModelFile{Path: name, Bytes: st.Size()})
 			}
+		}
+	}
+	for _, sm := range looseModels(loose) {
+		if lib := modelNameFromFile(strings.ToLower(sm.Files[0].Path)); !known[lib] {
+			out = append(out, foundModel{Where: "controller", Name: lib, Loose: true, Bytes: sm.Bytes, Files: sm.Files})
 		}
 	}
 	return out
@@ -88,6 +93,9 @@ func (c *Controller) foundModels() []foundModel {
 		for _, s := range n.Hello.StrayModels {
 			if c.models[s.Name] != nil {
 				continue // a library model of that name: adopting would mix two different things
+			}
+			if s.Loose && len(looseModels(s.Files)) == 0 {
+				continue // an older node lists each part of a split model by itself, and would take in only one
 			}
 			out = append(out, foundModel{Where: "node", Node: id, NodeName: displayName(n), Name: s.Name, Bytes: s.Bytes, Files: s.Files, Loose: s.Loose})
 		}
@@ -182,13 +190,13 @@ func (c *Controller) adoptOnController(fm *foundModel) string {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err.Error()
 		}
-		if err := os.Rename(filepath.Join(c.modelsStoreDir(), fm.Files[0].Path), filepath.Join(dir, fm.Files[0].Path)); err != nil {
+		if err := moveModelFiles(fm.Files, c.modelsStoreDir(), dir); err != nil {
 			os.Remove(dir)
 			return err.Error()
 		}
 	}
 	m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on disk)", Ctx: 8192, Storage: "controller", Source: "disk", Status: "uploading",
-		Added: time.Now(), BytesTotal: fm.Bytes, Pinned: true, PinnedAt: pinnedNow()}
+		Added: time.Now(), BytesTotal: fm.Bytes, Pinned: true, PinnedAt: pinnedNow(), CheckCopies: true}
 	for _, f := range fm.Files {
 		m.HFFiles = append(m.HFFiles, f.Path)
 		m.Files = append(m.Files, ModelFile{Path: f.Path, Bytes: f.Bytes})

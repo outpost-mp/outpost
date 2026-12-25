@@ -333,7 +333,8 @@ type spendView struct {
 	Days       []spendDayView  `json:"days"`  // one per day of the month
 	Top        []spendTaskView `json:"top"`   // most expensive first, at most 20
 	CapUSD     float64         `json:"cap_usd"`
-	Paused     int             `json:"paused"` // tasks waiting at the monthly cap
+	CapHidden  bool            `json:"cap_hidden,omitempty"` // cap_usd and paused are left out for this person: 0 does not mean that there is no cap
+	Paused     int             `json:"paused"`               // tasks waiting at the monthly cap
 	Current    bool            `json:"current"`
 	Local      LocalMonth      `json:"local"`                  // the cluster's own models this month (localusage.go)
 	Tokens     []tokenUseView  `json:"tokens,omitempty"`       // use per API token, a person's own or everybody's (token_usage.go)
@@ -406,6 +407,7 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 	if len(forUser) > 0 && forUser[0] != "" {
 		// One person's view: their tasks only, with no cap or per-day figures (those are the cluster's).
 		v.Total, v.Claude, v.OpenRouter, v.Calls, v.CapUSD, v.Paused = 0, 0, 0, 0, 0, 0
+		v.CapHidden = true
 		for i := range v.Days {
 			v.Days[i].Claude, v.Days[i].OpenRouter = 0, 0
 		}

@@ -60,8 +60,24 @@ func (c *Controller) setThen(t *Template, then, when string) error {
 // chain if the rules allow it. It never fails the finished task.
 func (c *Controller) chainNext(t *Task) {
 	c.fireTaskEvent(t) // event triggers (triggers.go): every task that ends done or failed passes here
+	c.chainFrom(t, false)
+}
+
+// chainAfterFix is called when a CI fix (projects_ci.go) ended a round once more. If the round's chain was held back by
+// failing tests and nothing else, and they pass now, the chain goes on. Everything else followed the round's first end.
+func (c *Controller) chainAfterFix(t *Task) { c.chainFrom(t, true) }
+
+func (c *Controller) chainFrom(t *Task, afterFix bool) {
 	t.mu.Lock()
-	tplID, owner, status, tests, declined := t.Template, t.Owner, t.Status, t.TestStatus, t.Declined
+	tplID, owner, status, tests, declined, round := t.Template, t.Owner, t.Status, t.TestStatus, t.Declined, t.Round
+	if afterFix && (t.ChainHeld == 0 || t.ChainHeld != round || status != "done" || tests != "passed") {
+		t.mu.Unlock()
+		return
+	}
+	if t.ChainHeld != 0 { // taken off before anything starts, so that a round's chain starts once
+		t.ChainHeld = 0
+		t.saveLocked()
+	}
 	chain := append([]string(nil), t.Chain...)
 	t.mu.Unlock()
 	if tplID == "" || (status != "done" && status != "failed") {
@@ -96,8 +112,16 @@ func (c *Controller) chainNext(t *Task) {
 	if when == "always" {
 		ok = true
 	}
-	if !ok {
-		return // the chain was asked to go on only after a pass; nothing to report
+	if !ok { // the chain was asked to go on only after a pass; nothing to report
+		if status == "done" {
+			t.mu.Lock()
+			if t.Round == round {
+				t.ChainHeld = round
+				t.saveLocked()
+			}
+			t.mu.Unlock()
+		}
+		return
 	}
 	if declined {
 		stop("a command was skipped (not approved) in the previous step")

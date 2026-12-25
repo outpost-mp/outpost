@@ -414,3 +414,30 @@ func TestCutOffText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// With one node there is no "another node", whatever the chat's choice.
+func TestDroppedOutWithNoOtherNodeSaysSo(t *testing.T) {
+	c := chatController(t)
+	specs, mu := &[]InferenceSpec{}, &sync.Mutex{}
+	fakeInferNode(t, c, "n", specs, mu)
+	c.nodeGone = [2]time.Duration{50 * time.Millisecond, 10 * time.Millisecond}
+	release := make(chan struct{})
+	hold := func(InferenceSpec) string {
+		c.mu.Lock()
+		c.liveLocked("n").conn = nil
+		c.mu.Unlock()
+		<-release
+		return ""
+	}
+	old := fakeInferHold.Load()
+	fakeInferHold.Store(&hold)
+	defer fakeInferHold.Store(old)
+	defer close(release)
+	var made struct{ ID string }
+	json.Unmarshal(chatDo(mux2(c), "POST", "/api/chats", `{"text":"hello","node":"model:m"}`).Body.Bytes(), &made)
+	ch := c.getChat(made.ID)
+	waitChatIdle(t, ch, 2)
+	if e := ch.msgCopy(1).Error; strings.Contains(e, "nother node") || !strings.HasPrefix(e, "gpu-box went offline while answering, and then: no ready node has m loaded") {
+		t.Errorf("%q", e)
+	}
+}

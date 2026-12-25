@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -175,6 +176,13 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	keepCertCopy(c.dataDir) // key_copies.go
 	// Every node is waiting for its new pin until it confirms; written before the switch so a crash
 	// right after it still leaves the list (and the handoff) for the nodes to come back to.
+	// Collected anew: a node may have joined since the look above, and awaitRepin saw no handoff served yet.
+	c.mu.Lock()
+	ids = ids[:0]
+	for id := range c.nodes {
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
 	c.writePendingRepin(ids)
 	cert.Certificate = append(cert.Certificate[:len(cert.Certificate):len(cert.Certificate)], extras...)
 	c.mu.Lock()
@@ -248,6 +256,25 @@ func (c *Controller) writePendingRepin(ids []string) {
 	}
 	b, _ := json.Marshal(ids)
 	_ = writeFileAtomic(c.pendingRepinPath(), b, 0o600)
+}
+
+// awaitRepin puts a node that joins while a handoff is served on the waiting list. Its code may be from before the
+// swap: then it saved the old pin, and would be locked out once the last other node has confirmed and the handoff ends.
+func (c *Controller) awaitRepin(nodeID string) {
+	tlsStateMu.Lock()
+	defer tlsStateMu.Unlock()
+	c.mu.Lock()
+	_, extras := splitHandoff(c.cert.Certificate)
+	c.mu.Unlock()
+	if len(extras) == 0 {
+		return
+	}
+	if _, err := os.ReadFile(c.pendingRepinPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return // there and not readable now: writing it would drop the nodes on it
+	}
+	if ids := c.readPendingRepin(); !slices.Contains(ids, nodeID) {
+		c.writePendingRepin(append(ids, nodeID))
+	}
 }
 
 // repinDone takes nodes that saved the new pin (or no longer exist) off the waiting list. When nobody

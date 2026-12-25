@@ -259,6 +259,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	m := c.models[req.Name]
 	n := c.nodes[id]
 	online := c.peekLiveLocked(id).conn != nil
+	loadable := c.canLoadOnLocked(m, id)
 	busy := c.setupHoldsLocked(id)
 	gpuN := 0
 	if n != nil && n.Hello != nil {
@@ -266,7 +267,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	switch {
-	case m == nil || m.Status != "ready":
+	case !loadable:
 		writeJSON(w, 409, map[string]string{"error": "that model is not ready in the library yet: check its download on the Models page"})
 		return
 	case n == nil || !online:
@@ -339,7 +340,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	if hf {
 		ml.Engine = engineVLLM
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), byHandKey{}, true))
 	p := newPipeline(cancel)
 	// The checks above ran in separate locked sections; claim the node in one section that
 	// checks again, so two requests (or a request and the pool keeper) cannot both pass.
@@ -349,7 +350,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	var refused string
 	switch {
-	case c.models[req.Name] == nil || c.models[req.Name].Status != "ready":
+	case !c.canLoadOnLocked(c.models[req.Name], id):
 		refused = "that model is not ready in the library yet: check its download on the Models page"
 	case c.nodes[id] == nil || c.peekLiveLocked(id).conn == nil:
 		refused = msgNodeOffline
@@ -517,15 +518,22 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 	}
 	pr.stage = "files"
 	// 2. model files (and the draft model's, for speculative decoding)
+	if err := c.dropOtherCopy(ctx, id, m); err != nil {
+		return err
+	}
 	if err := c.ensureModelOnNode(ctx, id, m); err != nil {
 		return err
 	}
 	if ml.Draft != "" {
 		c.mu.Lock()
 		dm := c.models[ml.Draft]
+		ok := c.canLoadOnLocked(dm, id)
 		c.mu.Unlock()
-		if dm == nil || dm.Status != "ready" {
+		if !ok {
 			return fmt.Errorf("the draft model %s is not ready in the library: check its download on the Models page, or load without it", ml.Draft)
+		}
+		if err := c.dropOtherCopy(ctx, id, dm); err != nil {
+			return fmt.Errorf("draft model: %w", err)
 		}
 		if err := c.ensureModelOnNode(ctx, id, dm); err != nil {
 			return fmt.Errorf("draft model: %w", err)
@@ -712,7 +720,7 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 		stored = false
 	}
 	c.mu.Unlock()
-	if keep || !stored || !c.nodeHasModel(nodeID, name) {
+	if keep || !stored || !c.nodeHolds(nodeID, m) {
 		return
 	}
 	if err := c.unstoreModel(name, nil); err != nil {

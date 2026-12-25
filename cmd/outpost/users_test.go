@@ -211,3 +211,23 @@ func newReq(method, path string) *http.Request {
 func newRec() *httptest.ResponseRecorder { return httptest.NewRecorder() }
 
 func farFuture() time.Time { return time.Now().Add(24 * time.Hour) }
+
+func TestNoLinkForADisabledAccount(t *testing.T) {
+	c := authTestController(t)
+	u := &User{ID: "u1", Name: "Ann", Role: roleUser, Disabled: true}
+	c.users = append(c.users, u)
+	ask := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/users/u1/invite", nil)
+		r.SetPathValue("id", "u1")
+		w := httptest.NewRecorder()
+		c.handleUserInvite(w, r)
+		return w
+	}
+	if w := ask(); w.Code != 409 || u.InviteHash != "" {
+		t.Errorf("disabled: %d %s", w.Code, w.Body)
+	}
+	u.Disabled = false
+	if w := ask(); w.Code != 200 || u.InviteHash == "" {
+		t.Errorf("enabled: %d %s", w.Code, w.Body)
+	}
+}

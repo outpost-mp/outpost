@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -60,5 +61,21 @@ func TestDoctorFolder(t *testing.T) {
 	os.WriteFile(file, []byte("x"), 0o600)
 	if rs := doctorFolder(filepath.Join(file, "x")); rs[0].Level != "bad" {
 		t.Fatalf("unwritable folder: %+v", rs)
+	}
+}
+
+// A node accepts a certificate that its own vouches for, so doctor must not call that a failure.
+func TestDoctorFollowsACertificateHandoff(t *testing.T) {
+	was, now, other := newTestCert(t), newTestCert(t), newTestCert(t)
+	served := now.cert
+	served.Certificate = append(served.Certificate[:1:1], was.cert.Certificate[0], was.handoffTo(t, now.fp))
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{served}}
+	srv.StartTLS()
+	defer srv.Close()
+	for fp, want := range map[string]string{was.fp: "ok", now.fp: "ok", other.fp: "bad"} {
+		if r := find(doctorController(context.Background(), doctorOpts{Controller: srv.URL, Fingerprint: fp}), "certificate"); r == nil || r.Level != want {
+			t.Errorf("want %s: %+v", want, r)
+		}
 	}
 }

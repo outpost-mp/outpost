@@ -97,6 +97,25 @@ func (c *Controller) modelSuitsLocked(need, name string) bool {
 	return true
 }
 
+// modelMayServeLocked says whether a model that a person chose for a role can do its work. Coding takes any chat model:
+// what the catalog calls a coding model only steers the best fit. c.mu must be held.
+func (c *Controller) modelMayServeLocked(need, name string) bool {
+	if need == needCoding {
+		return !isAuxName(name)
+	}
+	return c.modelSuitsLocked(need, name)
+}
+
+// servesNeedLocked says whether a loaded model answers a need: it suits it, or it is the role's chosen model or a fallback.
+// c.mu must be held.
+func (c *Controller) servesNeedLocked(cfg RoleCfg, need, loaded string) bool {
+	if loaded == "" {
+		return false
+	}
+	serves, _ := c.roleServesLocked(cfg, need, loaded)
+	return serves || c.modelSuitsLocked(need, loaded)
+}
+
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
@@ -266,6 +285,7 @@ type chatLoadPlan struct {
 	Why      string      `json:"-"` // for the placement log
 	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
+	replaces bool        // the node has another file under the model's name, which goes first (only for a load by hand)
 }
 
 // freeForModelsLocked is how much more the node may store: the smaller of the
@@ -323,7 +343,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			why = "chat switched a model on the node that allows it a moment ago"
 			continue
 		}
-		p, w := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
+		p, w := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "", false)
 		if p == nil {
 			why = w
 			continue
@@ -339,21 +359,36 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 }
 
 // planOnNodeFilter plans one node, for one named model (only != "") and,
-// with anyKind, without asking that it suits a need. c.mu must be held.
-func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
+// with anyKind, without asking that it suits a need. byHand: a person named the
+// node, so another file there under the model's name may be replaced. c.mu must be held.
+func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind, byHand bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
 		return nil, noBuildYet
 	}
 	var cands []LoadOption
+	other := false
 	for _, o := range opts {
 		if o.Fit == fitNo || (only != "" && o.Name != only) {
 			continue
 		}
-		if !anyKind && (!c.modelSuitsLocked(need, o.Name) || (need == needCoding && catalogEntry(o.Name) == nil)) {
+		switch {
+		case anyKind:
+		case only != "": // a role's own model
+			if !c.modelMayServeLocked(need, o.Name) {
+				continue
+			}
+		case !c.modelSuitsLocked(need, o.Name), need == needCoding && catalogEntry(o.Name) == nil: // no guessing at unknown models
+			continue
+		}
+		if o.other && !byHand {
+			other = true
 			continue
 		}
 		cands = append(cands, o)
+	}
+	if len(cands) == 0 && other {
+		return nil, holdsOther
 	}
 	if len(cands) == 0 {
 		return nil, fmt.Sprintf("no %s model fits that node", need)
@@ -384,6 +419,9 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 	for _, o := range cands {
 		p := &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: o.Name, Label: firstNonEmpty(o.Label, o.Name), Bytes: o.Bytes, Prev: hb.LoadedModel}
 		switch {
+		case o.other:
+			p.Download, p.class, p.replaces = true, 1, true
+			return p, ""
 		case o.OnNode:
 			return p, ""
 		case o.Bytes <= free:
@@ -512,10 +550,7 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		hb := c.peekLiveLocked(id).hb
-		ok := hb != nil && hb.LoadedModel != "" && c.modelSuitsLocked(need, hb.LoadedModel)
-		if hb != nil && !ok {
-			ok, _ = c.roleServesLocked(cfg, need, hb.LoadedModel) // one of the role's fallbacks is loaded
-		}
+		ok := hb != nil && c.servesNeedLocked(cfg, need, hb.LoadedModel)
 		c.mu.Unlock()
 		if ok {
 			return need, "", nil // a suitable model is loaded: nothing to do

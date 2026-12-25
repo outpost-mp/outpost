@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,5 +73,24 @@ func TestChatStorageAndClearRuns(t *testing.T) {
 	c.handleStorageClearRuns(rec, httptest.NewRequest("POST", "/", strings.NewReader(`{}`)))
 	if rec.Code != 400 {
 		t.Fatalf("empty request: %d", rec.Code)
+	}
+}
+
+func TestChatsBySizeSaysHowManyThereAre(t *testing.T) {
+	c := chatController(t)
+	c.chatMu.Lock()
+	for i := range 103 {
+		id := fmt.Sprint("chat_", i)
+		c.chats[id] = &Chat{ID: id, dir: c.chatsDir()}
+	}
+	c.chatMu.Unlock()
+	w := httptest.NewRecorder()
+	c.handleStorageChats(w, httptest.NewRequest("GET", "/api/storage/chats", nil))
+	var v struct {
+		Chats []chatDisk `json:"chats"`
+		Total int        `json:"chats_total"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || len(v.Chats) != 100 || v.Total != 103 {
+		t.Errorf("%v: %d chats of %d", err, len(v.Chats), v.Total)
 	}
 }
