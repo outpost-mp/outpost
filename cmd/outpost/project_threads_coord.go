@@ -171,6 +171,10 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
 	try := func() bool {
 		th.mu.Lock()
+		if th.deleted { // with its project, or by hand: nothing to deliver to
+			th.mu.Unlock()
+			return true
+		}
 		if th.Busy != "" {
 			th.mu.Unlock()
 			return false

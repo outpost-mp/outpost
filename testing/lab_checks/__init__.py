@@ -163,14 +163,28 @@ class Ctx:
         except urllib.error.HTTPError as e:
             return e.code, e.headers.get("Content-Type", ""), e.read()
 
-    def wait(self, what, test, timeout=180, every=2):
+    def wait(self, what, test, timeout=180, every=2, state=None):
+        """Waits until test() gives something. state() is asked at the end of a wait that got nothing: what was seen instead."""
         end = time.time() + timeout
         while time.time() < end:
             got = test()
             if got:
                 return got
             time.sleep(every)
-        raise AssertionError(f"{what}: not seen within {timeout} s")
+        raise AssertionError(f"{what}: not seen within {timeout} s" + (f"; {state()}" if state else ""))
+
+    def chat_state(self, cid):
+        """What a chat that has not answered is doing, for the message of a failed check."""
+        code, c = self.call("GET", f"/api/chats/{cid}")
+        if code != 200:
+            return f"the chat cannot be read ({code})"
+        busy = {"": "it is not busy", "waiting": f"it waits for a node, {c.get('ahead', 0)} calls before it",
+                "answering": "its answer is still being written", "running": f"it runs code on {c.get('run_on')}"}.get(c.get("busy") or "", c.get("busy"))
+        if c.get("loading"):
+            busy += f", {c['loading']} is loading the model"
+        if c.get("prompt"):
+            busy += f", a card is open ({c['prompt'].get('state')}: {c['prompt'].get('text') or c['prompt'].get('title') or c['prompt'].get('label')})"
+        return f"{busy}; {len(c.get('messages') or [])} messages" + (f"; it looked at: {', '.join(c['reading'])}" if c.get("reading") else "")
 
 
 def load_all():

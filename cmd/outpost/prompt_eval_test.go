@@ -373,6 +373,12 @@ func TestPromptEvalThreadReminder(t *testing.T) {
 			t.Errorf("threadReminder(%q) = %v, want %v", msg, got, want)
 		}
 	}
+	if r := threadReminder("Please review the parser."); !strings.Contains(r, "Brief: Please review the parser.") {
+		t.Errorf("the block is not filled in: %s", r)
+	}
+	if r := threadReminder("Tell the review thread to look into the LICENSE too"); r == "" || strings.Contains(r, "[start thread]") {
+		t.Errorf("a follow-up is shown a start thread block to copy: %s", r)
+	}
 	c := chatController(t)
 	p := &Project{ID: "proj_x", Name: "dice", dir: t.TempDir()}
 	ask := ChatMsg{ID: "m1", Role: "user", Text: "Review the parser module."}
@@ -388,7 +394,7 @@ func TestPromptEvalThreadReminder(t *testing.T) {
 		c.chatMu.Lock()
 		c.chats[tc.ch.ID] = tc.ch
 		c.chatMu.Unlock()
-		if got := strings.Contains(c.newProjectCtx(tc.ch, p).state, "asks for a review or an investigation"); got != tc.want {
+		if got := strings.Contains(c.newProjectCtx(tc.ch, p).state, "asks for a review or an investigation: work for a thread"); got != tc.want {
 			t.Errorf("%s: reminder %v, want %v", name, got, tc.want)
 		}
 	}
