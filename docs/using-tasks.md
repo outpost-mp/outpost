@@ -6,7 +6,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Tasks from a chat
 
-Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. Choosing **Task** shows the task controls under the box: a **Project** choice (in a new chat), starting files through **Attach** in the ＋ menu (a small chip shows how many are attached), a line saying what the planner will use with **Change options** (planner, Claude model, cap, peer review, tests first, mockups first, fix rounds, test limit, node label) and **Save for later**; in an empty chat, a few example tasks and your saved tasks appear too. The old New task page is gone: `#/new` opens Chat in Task mode (`#/new/<project>` opens that project's page). Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved tasks**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
+Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. Choosing **Task** shows the task controls under the box: a **Project** choice (in a new chat), starting files through **Attach** in the ＋ menu (a small chip shows how many are attached), a line saying what the task will use with **Change options** (cap, peer review, tests first, mockups first, fix rounds, test limit, node label) and **Save for later**; in an empty chat, a few example tasks and your saved tasks appear too. The old New task page is gone: `#/new` opens Chat in Task mode (`#/new/<project>` opens that project's page). Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved tasks**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
 
 ## Using the web UI
 
@@ -88,8 +88,9 @@ config file, diagnostics, Run setup again). Settings few people change sit in an
 Each task is a conversation:
 
 1. **You describe the task.** The line under the chat box (in Task mode) says what *Start task* will use (for example
-   "Claude Sonnet 5.5 · cap $2 · peer review on"). **Change options** opens the planner, Claude model,
-   spending cap, peer review, mockups-first, fix-round and test-time-limit controls.
+   "cap $2 · peer review on"). **Change options** opens the spending cap (with a paid planner), peer review, mockups-first, fix-round and test-time-limit controls.
+   The button beside **Ask | Task | Research** says who plans, for example "Planner Auto", and opens the
+   [model picker](#picking-who-plans).
 2. **The planner plans first and shows what it assumed.** When the request leaves open a choice that
    changes the design (language, storage, interface), it picks a sensible default, plans with it and lists
    it in an **Assumed** row on the plan card (chips such as *Storage: SQLite*). Open a chip to pick one of
@@ -547,6 +548,20 @@ files (.zip)**, **Clear project chat…** and **Delete…** (Del). Delete asks w
 the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet; if a folder cannot be moved, nothing is deleted and the project stays as it was) and the project's searchable files stay as an ordinary Artifacts folder named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
 something in them is waiting on you; the pin is stored on the controller, so it shows on every device.
 
+<a id="picking-who-plans"></a>
+- **Picking who plans.** The button in the message box opens one menu: your nodes' models first, then **Paid** (Claude's
+  newest models and OpenRouter, once a key is saved in Settings → API keys), with a rough price beside each Claude model: what one
+  plan, or one answer in Ask, usually costs. The real cost depends on your project. **Show all…** adds older Claude models, each node of a model that is on
+  several, and a search box. A new task starts from the default: the project's planner, else your own, else the cluster's.
+  - **Just the plan** (what a paid model does unless you say otherwise): it writes the plan, and when you approve, a node takes over
+    and writes failed files again, reviews and fixes the tests. Nothing more is paid for, also not by follow-up requests. If no node has a model ready,
+    the task waits for one. Such a plan always waits for your approval.
+  - **Whole task**: the paid model stays on for fixes and reviews too, up to the spending cap.
+  - The plan card says who made the plan and what it cost. **Plan again with…** makes it again with another model, and
+    **Adjust…** has **after the plan**: Auto, one node, or keep the paid model.
+  - In a project's **Ask** a paid model answers **This message** and the chat then returns to its own model, or the **Whole chat**. A task that
+    such an answer starts is planned by that model and built by your nodes. Chats outside a project are answered by your nodes only.
+  - The choice goes back to the default after each task, so a paid model is never left on by accident.
 - **Auto planners.** *Auto (local)* only ever uses a ready node's model. *Auto (local + API)* tries a ready node,
   then Claude, then OpenRouter (each only if it has a key); change the order or untick providers under
   Settings → Tasks → Planner. Schedules refuse it, because they must never spend money.
@@ -613,7 +628,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   A task that only investigated (wrote no files) no longer says "no automated tests". **Untested:** real
   models deciding well what comes next.
   With a paid planner every tool round is a separate call, so an answer that
-  reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter) or any loaded model; **Task** skips the conversation and starts your message
+  reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter), any loaded model, or Claude or OpenRouter for one message; **Task** skips the conversation and starts your message
   as a task at once (the button says **Start task**; **Change options** is under the box); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
   started elsewhere (a schedule, the API) are in the Threads pane.
   With Claude or OpenRouter each answer is one or more small paid calls, on the Usage page as

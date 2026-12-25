@@ -288,7 +288,10 @@ messages contain every word.
 `POST /api/chats/{id}/meta` takes `project_id` to move a chat into a project (`""` takes it out). A project
 chat is answered by the same engine (node picker, Auto, cache reuse, images, Run code) with the project's
 instructions, memory and file tools added, and may start tasks and research. Its node choice can also be
-`planner`, which answers with the project's cloud planner; plain chats refuse that value. `GET /api/chats`
+`planner`, which answers with the project's cloud planner, or `cloud:claude:<model>` and `cloud:openrouter`; plain chats refuse
+these values. With `"once": true` beside `node`, the choice is for that message only. A task (`POST /api/tasks`) with a paid `planner` takes `after_plan`
+(`auto` or `node:<id>`): who takes over once the plan is approved; without it the paid planner stays on for the whole task. `approve` takes it
+too (`same` keeps the paid planner), and `POST /api/tasks/{id}/replan` takes `planner`, `claude_model` and `after_plan`. `GET /api/chats`
 lists chats that are in no project (what the sidebar shows); `?project=<id>` lists one project's
 conversations and `?project=all` every chat. The project's single conversation (`/api/projects/{id}/chat`)
 is kept as a chat of that project and the old endpoint works as before. `POST /api/chats/{id}/task` (`{"text"}`) starts a task in the chat's project from the text and records the message with its task; `POST /api/chats/task` (`{"text", "project_id"}`) does the same in a new conversation. On first start the conversation

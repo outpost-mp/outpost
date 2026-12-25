@@ -90,7 +90,7 @@ function pickRows(o) {
   groups.filter((g) => g.nodes.length > 1).forEach((g) => g.nodes.forEach((n) => local.push({ k: 'node:' + n.id, t: g.name, s: n.s + (n.note !== 'local' ? ' · ' + n.note : ''), more: true })));
   [def, o.sel].forEach((k) => { if (k && k.startsWith('node:') && !local.some((r) => r.k === k)) { const n = nodeById(k.slice(5)); if (n) local.push({ k, t: nodeName(n), s: n.online ? 'no model loaded' : 'offline' }); } });
   if (!paidOff() && !(ask && !chatProject)) {
-    if (state.has_claude_key) claudeList().forEach((m) => paid.push({ k: 'claude:' + m.id, t: m.label, s: pickCost(m, ask), more: !m.newest && claudeList().some((x) => x.newest) }));
+    if (state.has_claude_key) claudeList().filter((m) => !m.gone || 'claude:' + m.id === o.sel).forEach((m) => paid.push({ k: 'claude:' + m.id, t: m.label, s: [pickCost(m, ask), m.gone ? 'no longer offered' : m.retires ? 'retiring' : ''].filter(Boolean).join(' · '), more: !m.newest && claudeList().some((x) => x.newest) }));
     if (orReady()) paid.push({ k: 'openrouter', t: 'OpenRouter: ' + state.openrouter_label, s: '' });
   }
   const keep = (r) => !r.more || o.all || r.k === o.sel || r.k === def;
