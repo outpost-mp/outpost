@@ -300,7 +300,7 @@ var controllerMapKeys = map[string]string{
 	"pipelines": "node", // a model setup under way: cancelled and waited for through its own helpers
 	"repinAcks": "node", // belongs to one certificate swap, made and dropped with it (controller_tls.go)
 
-	"catShapes": "catalog model", "tokens": "join code", "usedTok": "join code", "loginFails": "sign-in key", "loginBusy": "sign-in key",
+	"catShapes": "catalog model", "joinCodes": "join code", "loginFails": "sign-in key", "loginBusy": "sign-in key",
 	"jobs": "job", "forgotten": "deleted item", "releases": "platform", "models": "model", "runtimes": "llama.cpp variant",
 	"tasks": "task", "modelServes": "model", "releasing": "model", "projects": "project", "chats": "chat",
 	"apiLoads": "model", "apiFails": "model", "kvRecs": "chat",

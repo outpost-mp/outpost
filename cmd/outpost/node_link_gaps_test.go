@@ -146,7 +146,7 @@ func savedNode(c *Controller, id string) *NodeRec {
 func TestJoinCodeRules(t *testing.T) {
 	c := fuzzNodeController(t)
 	c.nodes = map[string]*NodeRec{}
-	c.tokens["good"], c.tokens["late"] = time.Now().Add(time.Minute), time.Now().Add(-time.Second)
+	c.joinCodes["good"], c.joinCodes["late"] = joinCode{Expires: time.Now().Add(time.Minute)}, joinCode{Expires: time.Now().Add(-time.Second)}
 	join := func(body string) (int, JoinResponse, string) {
 		w := httptest.NewRecorder()
 		c.handleJoin(w, httptest.NewRequest("POST", "/node/join", strings.NewReader(body)))
@@ -159,16 +159,16 @@ func TestJoinCodeRules(t *testing.T) {
 			t.Errorf("%s: %d %q, %d nodes, want %d and none", body, got, text, len(c.nodes), code)
 		}
 	}
-	if len(c.usedTok) != 0 {
-		t.Errorf("a refused code is shown as used: %v", c.usedTok)
+	if !c.joinCodes["late"].Used.IsZero() || !c.joinCodes["good"].Used.IsZero() || len(c.joinCodes) != 2 {
+		t.Errorf("a refused code is shown as used: %v", c.joinCodes)
 	}
 	code, v, _ := join(`{"secret":"good","hostname":"box\u202e\n"}`)
 	n := c.nodes[v.NodeID]
 	if code != 200 || n == nil || n.Name != "box" || len(v.NodeKey) < 32 || n.KeyHash != hashSecret("node", v.NodeKey) {
 		t.Fatalf("join: %d %+v %+v", code, v, n)
 	}
-	if u := c.usedTok[tokenID("good")]; u.Node != "box" || time.Since(u.At) > time.Minute {
-		t.Errorf("the Add node dialog would not see who joined: %+v", c.usedTok)
+	if u := c.joinCodes["good"]; u.Node != "box" || time.Since(u.Used) > time.Minute {
+		t.Errorf("the Add node dialog would not see who joined: %+v", c.joinCodes)
 	}
 	if got, _, _ := join(`{"secret":"good","hostname":"second"}`); got != 403 || len(c.nodes) != 1 {
 		t.Errorf("a join code worked twice: %d, %d nodes", got, len(c.nodes))
@@ -758,8 +758,8 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 		"61d":  {ID: "61d", NodeID: "away61", Status: "dispatched"},
 		"past": {ID: "past", NodeID: "away61", Status: "succeeded"},
 	}
-	c.tokens["old"], c.tokens["new"] = now.Add(-time.Second), now.Add(time.Second)
-	c.usedTok["old"], c.usedTok["edge"] = usedToken{At: now.Add(-2*joinTokenTTL - time.Second)}, usedToken{At: now.Add(-2 * joinTokenTTL)}
+	c.joinCodes["old"], c.joinCodes["new"] = joinCode{Expires: now.Add(-time.Second)}, joinCode{Expires: now.Add(time.Second)}
+	c.joinCodes["used long ago"], c.joinCodes["used"] = joinCode{Used: now.Add(-2*joinTokenTTL - time.Second)}, joinCode{Used: now.Add(-2 * joinTokenTTL)}
 	c.sessions["gone"] = savedSession{Expires: now.Add(-time.Second)}
 	c.mu.Unlock()
 	c.sweepOnce(now)
@@ -782,8 +782,8 @@ func TestSweepEndsWhatWentQuiet(t *testing.T) {
 	if want := map[string]string{"on": "running", "60": "running", "61": "lost", "61d": "lost", "past": "succeeded"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("jobs %v, want %v", got, want)
 	}
-	if len(c.tokens) != 1 || len(c.usedTok) != 1 || len(c.sessions) != 0 {
-		t.Errorf("left: codes %v, used %v, sessions %v", c.tokens, c.usedTok, c.sessions)
+	if len(c.joinCodes) != 2 || c.joinCodes["new"].Expires.IsZero() || c.joinCodes["used"].Used.IsZero() || len(c.sessions) != 0 {
+		t.Errorf("left: codes %v, sessions %v", c.joinCodes, c.sessions)
 	}
 }
 

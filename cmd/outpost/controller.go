@@ -215,11 +215,10 @@ type Controller struct {
 	setupMu       sync.Mutex     // makes "no password yet" + "set it" one step
 
 	nodes       map[string]*NodeRec
-	lives       map[string]*nodeLive // per node: what is known about it while the controller runs (nodelive.go)
-	energy      *energyLedger        // see energy.go (guarded by mu)
-	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
-	tokens      map[string]time.Time
-	usedTok     map[string]usedToken     // token id -> who used it (so the Add node dialog can move on)
+	lives       map[string]*nodeLive     // per node: what is known about it while the controller runs (nodelive.go)
+	energy      *energyLedger            // see energy.go (guarded by mu)
+	captures    captureStore             // call captures (callcapture.go): memory only, admins only, off unless turned on
+	joinCodes   map[string]joinCode      // by their secret (joincodes.go)
 	sessions    map[sessKey]savedSession // by the hash of the cookie token (sessions.go)
 	apiTokens   []apiToken
 	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
@@ -341,8 +340,8 @@ func runController(args []string) error {
 	}
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
-		nodes:  map[string]*NodeRec{},
-		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]savedSession{}, loginFails: map[string][]time.Time{},
+		nodes:     map[string]*NodeRec{},
+		joinCodes: map[string]joinCode{}, sessions: map[sessKey]savedSession{}, loginFails: map[string][]time.Time{},
 		catShapesKick: make(chan struct{}, 1),
 		jobs:          map[string]*JobRec{},
 		pipelines:     map[string]*pipeline{},

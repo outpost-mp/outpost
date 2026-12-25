@@ -13,6 +13,7 @@ import (
 	"hash/maphash"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -358,13 +359,9 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	exp := time.Now().Add(joinTokenTTL)
 	c.mu.Lock()
 	if req.Replace != "" {
-		for s := range c.tokens {
-			if tokenID(s) == req.Replace {
-				delete(c.tokens, s)
-			}
-		}
+		maps.DeleteFunc(c.joinCodes, func(s string, j joinCode) bool { return j.Used.IsZero() && tokenID(s) == req.Replace })
 	}
-	c.tokens[secret] = exp
+	c.joinCodes[secret] = joinCode{Expires: exp}
 	c.mu.Unlock()
 	tok := encodeJoinToken(c.advertise, c.fingerprintNow(), secret)
 	c.fetchForAddNode()
@@ -389,14 +386,6 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type usedToken struct {
-	Node string
-	At   time.Time
-}
-
-// tokenID names a join token without revealing its secret.
-func tokenID(secret string) string { return hashSecret("token-id", secret)[:16] }
-
 // handleTokenStatus tells the Add node dialog whether its code is still
 // usable, so it can show a fresh one once a node has joined with it.
 func (c *Controller) handleTokenStatus(w http.ResponseWriter, r *http.Request) {
@@ -405,17 +394,18 @@ func (c *Controller) handleTokenStatus(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	busy := c.addNodeFetchingLocked() // the other systems' programs are being fetched
-	if u, ok := c.usedTok[id]; ok {
-		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At, "platforms": plats, "newer": newer, "fetching": busy})
-		return
-	}
-	for s, exp := range c.tokens {
-		if tokenID(s) == id && time.Now().Before(exp) {
-			writeJSON(w, 200, map[string]any{"status": "valid", "expires": exp, "platforms": plats, "newer": newer, "fetching": busy})
-			return
+	out := map[string]any{"status": "expired", "platforms": plats, "newer": newer, "fetching": busy}
+	for s, j := range c.joinCodes {
+		if tokenID(s) != id {
+			continue
+		}
+		if !j.Used.IsZero() {
+			out["status"], out["node"], out["at"] = "used", j.Node, j.Used
+		} else if j.good(time.Now()) {
+			out["status"], out["expires"] = "valid", j.Expires
 		}
 	}
-	writeJSON(w, 200, map[string]any{"status": "expired", "platforms": plats, "newer": newer, "fetching": busy})
+	writeJSON(w, 200, out)
 }
 
 // nodeSettingsLocked is what a node is told: the exec switch, the heartbeat and

@@ -69,7 +69,7 @@ func perfController(t *testing.T) *Controller {
 	clearOps(c)
 	c.pipelines = map[string]*pipeline{}
 	clearReserved(c)
-	c.usedTok, c.tokens = map[string]usedToken{}, map[string]time.Time{}
+	c.joinCodes = map[string]joinCode{}
 	c.resumeWake = make(chan struct{}, 1)
 	c.loadModels()
 	c.loadTasks()

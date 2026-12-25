@@ -33,7 +33,7 @@ func TestAPIErrorsAreConsistent(t *testing.T) {
 	setConns(c, nil)
 	setHB(c, nil)
 	clearLastSeen(c)
-	c.tokens, c.usedTok = map[string]time.Time{}, map[string]usedToken{}
+	c.joinCodes = map[string]joinCode{}
 	c.jobs = map[string]*JobRec{}
 	clearUpdates(c)
 	clearOps(c)

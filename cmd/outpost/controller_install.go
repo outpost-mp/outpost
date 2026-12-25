@@ -56,9 +56,9 @@ func (c *Controller) installAuth(w http.ResponseWriter, r *http.Request) (code s
 		return "", false
 	}
 	c.mu.Lock()
-	exp, valid := c.tokens[jt.Secret]
+	jc, found := c.joinCodes[jt.Secret]
 	c.mu.Unlock()
-	if !valid || time.Now().After(exp) {
+	if !found || !jc.good(time.Now()) {
 		http.Error(w, "this install code has expired or was already used; make a new one in the controller's Add node dialog", http.StatusUnauthorized)
 		return "", false
 	}
