@@ -740,7 +740,7 @@ func (c *Controller) poolKeeper() {
 }
 
 // poolKeeperPass is one look of poolKeeper at every pool. last holds when each main node was last started again,
-// tlsWarned the ones already told that a member is too old.
+// tlsWarned the ones already told that a member is too old, or (with "/copy" after the id) that the node has another file.
 func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[string]bool) {
 	var warn [][3]string
 	type job struct {
@@ -782,6 +782,20 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			continue
 		}
 		delete(tlsWarned, id)
+		other := ""
+		for _, name := range []string{n.LoadPrefs.Name, n.LoadPrefs.Draft} {
+			if other == "" && c.otherCopyLocked(id, c.models[name]) {
+				other = name
+			}
+		}
+		if other != "" { // only a person's load replaces it: said once, not tried again and again
+			if !tlsWarned[id+"/copy"] {
+				tlsWarned[id+"/copy"] = true
+				warn = append(warn, [3]string{id, n.LoadPrefs.Name, otherCopyErr(displayName(n), other).Error()})
+			}
+			continue
+		}
+		delete(tlsWarned, id+"/copy")
 		if stale {
 			c.poolFreshLocked(id) // a member is back: what failed before may work now
 		}

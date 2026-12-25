@@ -177,7 +177,7 @@ func (c *Controller) planCopyLocked(name string, mayDownload bool) *chatLoadPlan
 	var best *chatLoadPlan
 	var bestOpt LoadOption
 	for id, n := range c.nodes {
-		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.idleForCopyLocked(id, n, now) || !c.canLoadOnLocked(m, id) {
+		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.idleForCopyLocked(id, n, now) || !c.canLoadOnLocked(m, id) || c.otherCopyLocked(id, m) {
 			continue
 		}
 		vram, ram, buildOK := n.loadableMemory()

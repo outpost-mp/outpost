@@ -85,7 +85,7 @@ func (c *Controller) bestAllRanked(id string) []LoadOption {
 	}
 	var top []LoadOption
 	for _, o := range opts {
-		if o.Rank > 0 {
+		if o.Rank > 0 && !o.other {
 			top = append(top, o)
 		}
 	}

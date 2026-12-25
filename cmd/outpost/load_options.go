@@ -33,6 +33,7 @@ type LoadOption struct {
 	// ExpertsInRAM: a mixture-of-experts model that runs with its experts, or those that do not fit the GPU, in system RAM and the rest in VRAM (the node does that on its own when it loads it).
 	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
 	shape        *ModelShape
+	other        bool  // OnNode, but that copy is of another file under this name (model_other_copy.go)
 	ramOnly      int64 // the part of Need that stays in system RAM on a node with a GPU
 }
 
@@ -89,6 +90,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
+		o.other = o.OnNode && c.otherCopyLocked(id, c.models[o.Name])
 		need := needOf(o.Name, o.Bytes, o.Ctx, o.shape).on(n.Hello)
 		o.Need, o.ramOnly = need.Total, need.RAMOnly
 		o.Fit = fitNo

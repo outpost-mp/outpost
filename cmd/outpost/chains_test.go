@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func chainTasks(c *Controller, tpl string) []*Task {
@@ -154,5 +156,60 @@ func TestChainStopsAfterTenSteps(t *testing.T) {
 	c.chainNext(tk)
 	if n := len(chainTasks(c, b.ID)); n != 0 {
 		t.Fatalf("the 11th step started: %d", n)
+	}
+}
+
+// A chain that was held back only by failing tests goes on once when a CI fix makes them pass, and the triggers and
+// everything else that followed the round's first end do not come again.
+func TestChainGoesOnWhenACIFixMakesTheTestsPass(t *testing.T) {
+	c, m := headlessMux(t)
+	mk := func(prompt string) Template {
+		rec := send(m, "POST", "/api/templates", `{"request":{"prompt":"`+prompt+`","planner":"node:n"}}`, bearer("full"))
+		var tpl Template
+		json.Unmarshal(rec.Body.Bytes(), &tpl)
+		return tpl
+	}
+	a, b := mk("build"), mk("review")
+	send(m, "POST", "/api/templates/"+a.ID, `{"then":"`+b.ID+`"}`, bearer("full"))
+	c.trig.init() // nothing takes the events off the queue here
+	tk := &Task{ID: "t1", dir: t.TempDir(), Round: 1, Template: a.ID, Plan: &Plan{Title: "x"}}
+	os.MkdirAll(tk.repoDir(), 0o755)
+	c.tasks[tk.ID] = tk
+	end := func(tests string, fix int) {
+		tk.mu.Lock()
+		tk.Status, tk.TestStatus, tk.CIFixRun = "fixing", tests, fix
+		tk.mu.Unlock()
+		c.finishTask(tk)
+	}
+	held := func() int {
+		tk.mu.Lock()
+		defer tk.mu.Unlock()
+		return tk.ChainHeld
+	}
+	end("failing", 0)
+	waitFor(t, func() bool { return held() == 1 && len(c.trig.ch) == 1 })
+	for _, still := range []string{"failing", "skipped"} {
+		end(still, 1)
+		time.Sleep(200 * time.Millisecond) // it would start in the background
+		if n := len(chainTasks(c, b.ID)); n != 0 || held() != 1 {
+			t.Fatalf("a fix that ended with tests %s: started %d times, held %d", still, n, held())
+		}
+	}
+	end("passed", 1)
+	waitFor(t, func() bool { return len(chainTasks(c, b.ID)) == 1 })
+	end("passed", 1)
+	time.Sleep(200 * time.Millisecond)
+	if n, ev := len(chainTasks(c, b.ID)), len(c.trig.ch); n != 1 || ev != 1 || held() != 0 {
+		t.Errorf("the next saved task started %d times, %d events for triggers, held %d", n, ev, held())
+	}
+
+	// The mark is for its own round only.
+	tk.mu.Lock()
+	tk.ChainHeld, tk.Round = 1, 2
+	tk.mu.Unlock()
+	end("passed", 2)
+	time.Sleep(200 * time.Millisecond)
+	if n := len(chainTasks(c, b.ID)); n != 1 {
+		t.Errorf("another round's mark started the next saved task: %d", n)
 	}
 }

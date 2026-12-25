@@ -340,7 +340,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	if hf {
 		ml.Engine = engineVLLM
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), byHandKey{}, true))
 	p := newPipeline(cancel)
 	// The checks above ran in separate locked sections; claim the node in one section that
 	// checks again, so two requests (or a request and the pool keeper) cannot both pass.

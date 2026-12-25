@@ -746,6 +746,7 @@ func TestSettledStatusWhileATrialFails(t *testing.T) {
 			c.rtCache.stMu.Unlock()
 		}
 	}()
+	waitFor(t, func() bool { return len(c.settledStatus().Failed) > 0 }) // on a busy machine the loop below may be over first
 	for i := 0; i < 20000; i++ {
 		c.settledStatus()
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -388,5 +389,32 @@ func TestCertificateForAnyHostName(t *testing.T) {
 		if err != nil || slices.Contains(x.DNSNames, host) != (host == "plain" || host == "") {
 			t.Errorf("%q: names %q, %v", host, x.DNSNames, err)
 		}
+	}
+}
+
+// joinsWhileSigning is a key whose signature takes long enough for something to happen meanwhile.
+type joinsWhileSigning struct {
+	crypto.Signer
+	join func()
+}
+
+func (s joinsWhileSigning) Sign(r io.Reader, digest []byte, o crypto.SignerOpts) ([]byte, error) {
+	s.join()
+	return s.Signer.Sign(r, digest, o)
+}
+
+// A node that joins while the old key signs for the new certificate has the old pin, and must be waited for too.
+func TestNodeThatJoinsDuringASwapIsWaitedFor(t *testing.T) {
+	quickRepin(t)
+	c, _, _ := tlsTestController(t)
+	c.cert.PrivateKey = joinsWhileSigning{c.cert.PrivateKey.(crypto.Signer), func() {
+		c.mu.Lock()
+		c.nodes["late"] = &NodeRec{ID: "late"}
+		c.mu.Unlock()
+		c.awaitRepin("late")
+	}}
+	swapTo(t, c, newTestCert(t))
+	if got := c.readPendingRepin(); !slices.Contains(got, "late") || !slices.Contains(got, "n1") {
+		t.Errorf("waiting for the new pin: %v", got)
 	}
 }

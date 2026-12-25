@@ -29,6 +29,8 @@ type roundManifest struct {
 	// Times says when the round first wrote each file: the tasks of a project change the same files, and this puts
 	// their changes in order (tasks_putback.go). Rounds kept by older versions have none.
 	Times map[string]time.Time `json:"times,omitempty"`
+	// Last says when the round last wrote each file (or removed it): another task may have changed it since Times.
+	Last map[string]time.Time `json:"last,omitempty"`
 }
 
 var errTaskDeleted = errors.New("the task was deleted")
@@ -64,7 +66,7 @@ func readManifest(dir string) roundManifest {
 }
 
 // snapshot keeps the current content of rel the first time the current round
-// writes it.
+// writes it, and notes the time of every write.
 func (t *Task) snapshot(rel string) error {
 	rel = shortRel(rel)
 	t.mu.Lock()
@@ -84,8 +86,13 @@ func (t *Task) snapshot(rel string) error {
 	snapMu.Lock()
 	defer snapMu.Unlock()
 	m := readManifest(dir)
+	now := time.Now()
+	if m.Last == nil {
+		m.Last = map[string]time.Time{}
+	}
+	m.Last[rel] = now
 	if _, done := m.Files[rel]; done {
-		return nil
+		return saveManifest(dir, m)
 	}
 	old, err := os.ReadFile(cur)
 	switch {
@@ -112,7 +119,11 @@ func (t *Task) snapshot(rel string) error {
 	if m.Times == nil {
 		m.Times = map[string]time.Time{}
 	}
-	m.Times[rel] = time.Now()
+	m.Times[rel] = now
+	return saveManifest(dir, m)
+}
+
+func saveManifest(dir string, m roundManifest) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}

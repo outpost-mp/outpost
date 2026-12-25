@@ -71,7 +71,7 @@ func (c *Controller) apiLoadableLocked(name string) bool {
 	need := needOf(m.Name, m.BytesTotal, m.Ctx, pickShape(m.Shape, c.catShapes[m.Name]))
 	helpers := c.helperNodesLocked()
 	for id, n := range c.nodes {
-		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.canLoadOnLocked(m, id) {
+		if !c.apiMayLoadOnLocked(id, n, helpers) || !c.canLoadOnLocked(m, id) || c.otherCopyLocked(id, m) {
 			continue
 		}
 		vram, ram, buildOK := n.loadableMemory()
@@ -331,11 +331,11 @@ func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLo
 			continue
 		}
 		hb := c.peekLiveLocked(id).hb
-		p, no := c.planOnNodeFilter(id, n, hb, "", model, true)
+		p, no := c.planOnNodeFilter(id, n, hb, "", model, true, false)
 		switch {
 		case p == nil && code == 404:
 			why = "it does not fit on a node that may change its model"
-			if no == noBuildYet {
+			if no == noBuildYet || no == holdsOther {
 				why = no
 			}
 		case p == nil:

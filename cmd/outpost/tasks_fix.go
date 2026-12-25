@@ -521,6 +521,8 @@ func (c *Controller) finishTask(t *Task) {
 	if t.firstEnd() {
 		go c.taskFinishedToChat(t)
 		go c.chainNext(t)
+	} else {
+		go c.chainAfterFix(t)
 	}
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"

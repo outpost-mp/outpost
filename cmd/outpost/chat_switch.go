@@ -285,6 +285,7 @@ type chatLoadPlan struct {
 	Why      string      `json:"-"` // for the placement log
 	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
+	replaces bool        // the node has another file under the model's name, which goes first (only for a load by hand)
 }
 
 // freeForModelsLocked is how much more the node may store: the smaller of the
@@ -342,7 +343,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			why = "chat switched a model on the node that allows it a moment ago"
 			continue
 		}
-		p, w := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
+		p, w := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "", false)
 		if p == nil {
 			why = w
 			continue
@@ -358,13 +359,15 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 }
 
 // planOnNodeFilter plans one node, for one named model (only != "") and,
-// with anyKind, without asking that it suits a need. c.mu must be held.
-func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
+// with anyKind, without asking that it suits a need. byHand: a person named the
+// node, so another file there under the model's name may be replaced. c.mu must be held.
+func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind, byHand bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
 		return nil, noBuildYet
 	}
 	var cands []LoadOption
+	other := false
 	for _, o := range opts {
 		if o.Fit == fitNo || (only != "" && o.Name != only) {
 			continue
@@ -378,7 +381,14 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 		case !c.modelSuitsLocked(need, o.Name), need == needCoding && catalogEntry(o.Name) == nil: // no guessing at unknown models
 			continue
 		}
+		if o.other && !byHand {
+			other = true
+			continue
+		}
 		cands = append(cands, o)
+	}
+	if len(cands) == 0 && other {
+		return nil, holdsOther
 	}
 	if len(cands) == 0 {
 		return nil, fmt.Sprintf("no %s model fits that node", need)
@@ -409,6 +419,9 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 	for _, o := range cands {
 		p := &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: o.Name, Label: firstNonEmpty(o.Label, o.Name), Bytes: o.Bytes, Prev: hb.LoadedModel}
 		switch {
+		case o.other:
+			p.Download, p.class, p.replaces = true, 1, true
+			return p, ""
 		case o.OnNode:
 			return p, ""
 		case o.Bytes <= free:

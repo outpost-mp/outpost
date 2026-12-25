@@ -601,3 +601,26 @@ func TestNodeForANeed(t *testing.T) {
 	}
 	c.releaseNode("n")
 }
+
+// A model the catalog does not know counts as a coding model only until a better choice is there: it does not draw coding
+// messages away from a bigger general model, unless a person chose it for coding.
+func TestUnknownModelDoesNotDrawCodingMessages(t *testing.T) {
+	c, say := needRig(t, "my-tiny")
+	c.models["my-tiny"] = &ModelRec{Name: "my-tiny", Status: "ready", BytesTotal: 1 << 20}
+	if _, m := say("", "write a script for a short film"); m.Need != needCoding || m.Node != "gpu-box" {
+		t.Errorf("need %q answered on %q (%s)", m.Need, m.Node, m.Error)
+	}
+	for _, r := range []RoleCfg{{Role: roleCoding, Model: "my-tiny"}, {Role: roleCoding, Model: "gone", Fallbacks: []string{"my-tiny"}}} {
+		c.mu.Lock()
+		c.settings.Roles = []RoleCfg{r}
+		c.mu.Unlock()
+		if _, m := say("", "fix this bug in main.go"); m.Node != "coder-box" {
+			t.Errorf("chosen for coding (%+v), and answered on %q", r, m.Node)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pickedForNeedLocked(RoleCfg{Role: roleCoding, Model: "nomic-embed-text"}, needCoding, "nomic-embed-text") {
+		t.Error("an embedding model was picked")
+	}
+}

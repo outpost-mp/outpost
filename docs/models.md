@@ -36,8 +36,11 @@ stored, nodes that already have it can still load it. If the controller cannot d
 example), the model goes back to being downloaded by the nodes and you get a notification that says why.
 
 **The same name again.** Removing a model from the library leaves the copies on the nodes. When you then add another
-file under that name, a node that still has the old one replaces it at the next load. If the old one is loaded there or
-set to reload, unload it first: the load says so.
+file under that name, a node that still has the old one replaces it when you load the model there yourself (the Load
+button, `/load` in a chat, the command line). If the old one is loaded there or set to reload, unload it first, and if the
+new file would not fit on the node's disk even without it, nothing is deleted: the load says so in both cases. Loads that
+Outpost starts by itself (a chat on Auto, an API request, a role, a task) never delete the old file, because it may be the
+only copy: they use another node, or say that the node has another file under this name.
 
 ## The Models page
 

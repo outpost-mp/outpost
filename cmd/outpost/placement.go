@@ -493,7 +493,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) (best *chatL
 		if c.engineLocked(id) {
 			continue // served by its owner's model server, which may not be up yet, or by vLLM
 		}
-		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
+		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "", false)
 		if p == nil || p.class == 2 {
 			continue // an empty node never needs removals here
 		}

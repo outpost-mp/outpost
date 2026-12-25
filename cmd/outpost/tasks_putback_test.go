@@ -152,12 +152,33 @@ func TestUndoKeepsLaterWorkOfOtherTasks(t *testing.T) {
 			t.Fatalf("%d %q", code, why)
 		}
 	})
+	t.Run("a wrote again after b", func(t *testing.T) { // Try again, Retry and Redo write in the same round
+		c, p, a, b := sharedFiles(t)
+		wrote(t, a, "app.py", "from a\n")
+		wrote(t, b, "app.py", "from b\n")
+		wrote(t, a, "app.py", "from a, newer\n")
+		if code, why := undo(c, "b"); code != 409 || !strings.Contains(why, "Task a") || app(p) != "from a, newer\n" {
+			t.Fatalf("%d %q, app.py %q", code, why, app(p))
+		}
+		if b := a.fileBefore("app.py", 1); b.content != "v0\n" {
+			t.Fatalf("a's kept copy: %q", b.content)
+		}
+	})
+	t.Run("a wrote twice before b", func(t *testing.T) {
+		c, p, a, b := sharedFiles(t)
+		wrote(t, a, "app.py", "from a\n")
+		wrote(t, a, "app.py", "from a, newer\n")
+		wrote(t, b, "app.py", "from b\n")
+		if code, why := undo(c, "b"); code != 200 || app(p) != "from a, newer\n" {
+			t.Fatalf("%d %q, app.py %q", code, why, app(p))
+		}
+	})
 	t.Run("copies without times", func(t *testing.T) { // of an older version: nothing says which came first
 		c, p, a, b := sharedFiles(t)
 		wrote(t, a, "app.py", "from a\n")
 		wrote(t, b, "app.py", "from b\n")
 		m := readManifest(b.roundDir(1))
-		m.Times = nil
+		m.Times, m.Last = nil, nil
 		writeManifest(b.roundDir(1), m)
 		if code, why := undo(c, "a"); code != 200 || app(p) != "v0\n" {
 			t.Fatalf("%d %q", code, why)

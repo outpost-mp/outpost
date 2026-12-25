@@ -56,8 +56,23 @@ func (c *Controller) needSuits(ctx context.Context, want func(string) bool) func
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.servesNeedLocked(cfg, need, c.chatNodeModelLocked(id))
+		return c.pickedForNeedLocked(cfg, need, c.chatNodeModelLocked(id))
 	}
+}
+
+// pickedForNeedLocked is servesNeedLocked for the choice between nodes. A model that the catalog does not know passes
+// there as a coding model, which only means that none is loaded for the message; it must not win here over a bigger
+// general model. What chatSwitch loads for a coding message always passes: a coding model of the catalog, or the role's
+// chosen model or a fallback. c.mu must be held.
+func (c *Controller) pickedForNeedLocked(cfg RoleCfg, need, loaded string) bool {
+	if need != needCoding {
+		return c.servesNeedLocked(cfg, need, loaded)
+	}
+	if loaded == "" || isAuxName(loaded) {
+		return false
+	}
+	ce := catalogEntry(loaded)
+	return ce != nil && ce.Coding || cfg.Model == loaded || slices.Contains(cfg.Fallbacks, loaded)
 }
 
 // acquireChatNode is acquireNodeWhere that first tries the nodes whose model suits the message, and of

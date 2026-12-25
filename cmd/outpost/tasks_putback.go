@@ -167,6 +167,15 @@ func laterWork(undo, mates []keptRound) (path string, by *Task) {
 		if k.t.fileBefore(p, k.n) == now {
 			continue // it is like that already
 		}
+		if at := k.m.Times[p]; !at.IsZero() {
+			for _, o := range mates {
+				// A round that wrote the file before and again after this one: what it had in between is not kept, so
+				// nothing shows that its last write changed nothing.
+				if o.m.Last[p].After(at) && !o.m.Times[p].After(at) {
+					return p, o.t
+				}
+			}
+		}
 		later := changedAfter(all, p, k.m.Times[p])
 		for i := 0; i < len(later); {
 			j := i + 1

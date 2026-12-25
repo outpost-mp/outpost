@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -27,6 +29,29 @@ func removesModels(g *loadNode) {
 			h.Models = slices.DeleteFunc(slices.Clone(h.Models), func(m ModelInfo) bool { return m.Name == mr.Name })
 		})
 	}
+}
+
+// handLoad is runLoad for a load that a person started.
+func handLoad(t *testing.T, c *Controller, ml ModelLoad) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), byHandKey{}, true), testPatience)
+	defer cancel()
+	return c.loadPipeline(ctx, "a", ml)
+}
+
+// otherCopy gives a node a copy of another file under the library's name for a model.
+func otherCopy(c *Controller, node, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.models[name]
+	if m.CheckCopies = true; len(m.Files) == 0 {
+		m.Files = []ModelFile{{Path: name + ".gguf", Bytes: max(m.BytesTotal, 10)}}
+	}
+	n := c.nodes[node]
+	if n.Hello == nil {
+		n.Hello = &Hello{}
+	}
+	n.Hello.Models = []ModelInfo{{Name: name, Bytes: 7, Files: []ModelFile{{Path: "was.gguf", Bytes: 7}}}}
 }
 
 // A model removed and added again under its name with another file: the node's old copy gives way to the new file.
@@ -51,7 +76,7 @@ func TestLoadReplacesACopyOfAnotherFile(t *testing.T) {
 			c.nodes["a"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 700, Files: x.node}}
 			c.models["m"].Files = []ModelFile{{Path: "m.gguf", Bytes: 1000, SHA256: shaNew}}
 			c.models["m"].CheckCopies = x.added
-			if err := runLoad(t, c, ModelLoad{Name: "m"}); err != nil {
+			if err := handLoad(t, c, ModelLoad{Name: "m"}); err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"model.load m"}
@@ -69,7 +94,7 @@ func TestLoadSaysWhenTheOldCopyIsInUse(t *testing.T) {
 	g.answer["model.remove"] = func(json.RawMessage) { g.report("model.remove", "m", "failed", "in use: loaded; unload it first") }
 	c.nodes["a"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 700, Files: []ModelFile{{Path: "m.gguf", Bytes: 700}}}}
 	c.models["m"].CheckCopies = true
-	err := runLoad(t, c, ModelLoad{Name: "m"})
+	err := handLoad(t, c, ModelLoad{Name: "m"})
 	if err == nil || !strings.Contains(err.Error(), "older file called m") || !strings.Contains(err.Error(), "unload it first") {
 		t.Errorf("error %v", err)
 	}
@@ -291,5 +316,177 @@ func TestPartsListedOneByOneByANodeAreNotOffered(t *testing.T) {
 	}
 	if !slices.Equal(names, []string{"one", "whole"}) {
 		t.Errorf("offered %q", names)
+	}
+}
+
+// The other file may be the only copy there is: the Load button replaces it, a load that Outpost starts does not.
+func TestOnlyALoadByHandReplacesAnotherFile(t *testing.T) {
+	c, g := loadFixture(t)
+	removesModels(g)
+	otherCopy(c, "a", "m")
+	c.nodes["a"].LoadPrefs = &ModelLoad{Name: "was"}
+	for what, err := range map[string]error{
+		"a setup started by itself":   runLoad(t, c, ModelLoad{Name: "m"}),
+		"a chat, API or role":         c.loadForTask(t.Context(), "a", "m", ""),
+		"a task":                      c.loadForTask(t.Context(), "a", "m", "t1"),
+		"the draft of another's load": c.loadWithPrefs(t.Context(), "a", ModelLoad{Name: "d", Draft: "m"}, time.Second),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "node-a has another file under the name m") || !strings.Contains(err.Error(), "by hand") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	wantTold(t, "automatic loads", g)
+	c.mu.Lock()
+	op, prefs := c.peekLiveLocked("a").op, c.nodes["a"].LoadPrefs.Name
+	c.mu.Unlock()
+	if op != nil || prefs != "was" { // a failed load shows on the node and is a notification
+		t.Errorf("the node shows %+v, load settings of %s", op, prefs)
+	}
+	if code, b := postTo(c.handleLoadModel, "id", "a", `{"name":"m"}`); code != 200 {
+		t.Fatal(code, b)
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+	wantTold(t, "the Load button", g, "model.remove m", "model.push m", "model.load m")
+}
+
+func TestOldCopyStaysWhenTheNewFileDoesNotFit(t *testing.T) {
+	for _, x := range []struct {
+		what string
+		set  func(c *Controller, n *NodeRec)
+		fits bool
+	}{
+		{"room with the old one gone", func(c *Controller, n *NodeRec) { n.Hello.ModelsFreeBytes = 993 }, true},
+		{"one byte short", func(c *Controller, n *NodeRec) { n.Hello.ModelsFreeBytes = 992 }, false},
+		{"another model may go", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 992
+			n.Hello.Models = append(n.Hello.Models, ModelInfo{Name: "d", Bytes: 100})
+		}, true},
+		{"the other model is loaded", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 992
+			n.Hello.Models = append(n.Hello.Models, ModelInfo{Name: "d", Bytes: 100})
+			c.liveLocked("a").hb = &Heartbeat{LoadedModel: "d"}
+		}, false},
+		{"clean-up is off", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 992
+			n.Hello.Models = append(n.Hello.Models, ModelInfo{Name: "d", Bytes: 100})
+			c.settings.AutoFreeOff = true
+		}, false},
+		{"the room the node keeps", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 1000
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{DiskTotal: 5000}}
+		}, false},
+		{"the storage limit", func(c *Controller, n *NodeRec) {
+			n.Hello.ModelsFreeBytes = 1 << 40
+			n.StorageLimitGB, n.StorageFull = 1, "refuse"
+			c.liveLocked("a").hb = &Heartbeat{Storage: &StorageUse{Total: 1 << 30}}
+		}, false},
+	} {
+		t.Run(x.what, func(t *testing.T) {
+			c, g := loadFixture(t)
+			removesModels(g)
+			otherCopy(c, "a", "m")
+			c.mu.Lock()
+			x.set(c, c.nodes["a"])
+			c.mu.Unlock()
+			err := handLoad(t, c, ModelLoad{Name: "m"})
+			if x.fits {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "nothing was deleted") {
+				t.Errorf("error %v", err)
+			}
+			wantTold(t, x.what, g)
+		})
+	}
+}
+
+// Loads that Outpost plans pass over a node with another file under the model's name, and take one that is fine.
+func TestAutomaticPlansPassOverAnotherFile(t *testing.T) {
+	c, _, loads := byNameMux(t)
+	otherCopy(c, "n", byNameModel)
+	err := c.ensureModelReady(t.Context(), byNameModel, true)
+	if err == nil || loadErrCode(err) != 404 || !strings.Contains(err.Error(), "another file under that model's name") || loads.Load() != 0 {
+		t.Errorf("the API: %v, %d loads", err, loads.Load())
+	}
+	if slices.ContainsFunc(c.apiModels(), func(m apiModel) bool { return m.ID == byNameModel }) {
+		t.Error("offered to API clients, which cannot get it loaded")
+	}
+
+	c = switchCtl(bigCPU(), "")
+	libModel(c, coderModel, false)
+	otherCopy(c, "n", coderModel)
+	if p, why := c.planChatLoadFor(needCoding, coderModel, false, false); p != nil || why != holdsOther {
+		t.Errorf("a chat: %+v %q", p, why)
+	}
+	if p, _ := c.planEmptyNode(needCoding, coderModel, false); p != nil {
+		t.Errorf("a role: %+v", p)
+	}
+	c.mu.Lock()
+	for _, o := range c.bestAllRanked("n") {
+		if o.Name == coderModel {
+			t.Error("Pick best for the whole cluster takes it")
+		}
+	}
+	c.mu.Unlock()
+	pk, _ := c.findLoadModel(coderModel)
+	if p, why := c.planNamedLoad("n", pk); p == nil || !p.Download || !strings.Contains(loadNote(p, pk), "It is deleted first") {
+		t.Errorf("a typed load does not ask about it: %+v %s", p, why)
+	}
+	c.mu.Lock()
+	c.nodes["n2"] = &NodeRec{ID: "n2", Name: "two", ChatSwitch: bp(true), Hello: bigCPU()}
+	c.nodes["n2"].Hello.Runtime = c.nodes["n"].Hello.Runtime
+	c.liveLocked("n2").conn, c.liveLocked("n2").hb = &nodeConn{}, &Heartbeat{}
+	c.mu.Unlock()
+	if p, why := c.planChatLoadFor(needCoding, coderModel, false, false); p == nil || p.Node != "n2" {
+		t.Errorf("the other node: %+v %s", p, why)
+	}
+}
+
+// The pool keeper says it once and does not try again; a task's node keeps the task's model.
+func TestAnotherFileIsNoReasonToTryAgainAndAgain(t *testing.T) {
+	c := gapPool(t)
+	c.models["m"] = &ModelRec{Name: "m", Status: "ready", Storage: "controller"}
+	otherCopy(c, "a", "m")
+	last, warned := map[string]time.Time{}, map[string]bool{}
+	c.poolKeeperPass(last, warned)
+	c.mu.Lock()
+	st := c.opResultLocked("a", "model.load", "m")
+	c.liveLocked("a").op = nil
+	c.liveLocked("a").opFinal = nil
+	c.mu.Unlock()
+	if st == nil || !strings.Contains(st.Error, "another file under the name m") {
+		t.Errorf("said %+v", st)
+	}
+	c.poolKeeperPass(last, warned)
+	c.mu.Lock()
+	st = c.opResultLocked("a", "model.load", "m")
+	c.nodes["a"].Hello.Models = nil
+	c.mu.Unlock()
+	if st != nil || !last["a"].IsZero() {
+		t.Errorf("again: %+v, last try %v", st, last["a"])
+	}
+	c.poolKeeperPass(last, warned)
+	if last["a"].IsZero() {
+		t.Error("not started after the copy was deleted")
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
+
+	c, g := slowNode(t) // its model would be loaded again for its graphics card, hour after hour
+	otherCopy(c, "a", "m")
+	beat(t, c, Heartbeat{LoadedModel: "m", InferenceRdy: true})
+	settled(t, c)
+	wantTold(t, "a card to move to", g)
+
+	r := newLoanRig(t, map[string]string{"n1": "own"})
+	tk := r.task(t, "t1", "running", ModelSwap{Node: "n1", Model: "task-model", Prev: "own", State: "loaded"})
+	r.borrow(t, "n1", "task-model", "t1")
+	otherCopy(r.c, "n1", "own")
+	setStatus(tk, "done")
+	r.pass(t, time.Now())
+	if r.loan("n1") != nil || swapStates(tk) != "kept" || r.prefs("n1") != "task-model 2048" || len(r.ran()) != 1 {
+		t.Errorf("after the task: loan %+v, card %q, node %q, loads %v", r.loan("n1"), swapStates(tk), r.prefs("n1"), r.ran())
 	}
 }

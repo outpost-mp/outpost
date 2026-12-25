@@ -176,6 +176,13 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	keepCertCopy(c.dataDir) // key_copies.go
 	// Every node is waiting for its new pin until it confirms; written before the switch so a crash
 	// right after it still leaves the list (and the handoff) for the nodes to come back to.
+	// Collected anew: a node may have joined since the look above, and awaitRepin saw no handoff served yet.
+	c.mu.Lock()
+	ids = ids[:0]
+	for id := range c.nodes {
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
 	c.writePendingRepin(ids)
 	cert.Certificate = append(cert.Certificate[:len(cert.Certificate):len(cert.Certificate)], extras...)
 	c.mu.Lock()

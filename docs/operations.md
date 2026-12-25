@@ -321,7 +321,7 @@ the older copies still open only with the passphrase they were made with.
 
 **Links in the data folder are not followed.** If you moved a folder such as `chats` or `projects` to another disk and left a symbolic link
 in its place, Outpost works with it, but what is behind the link is not in any backup. The Backup card (after a download, the
-notice at the top of the page) names such links. Move the folder back, or back up the other disk yourself.
+notice at the top of the page) names such links, and you get one *Backup failed* notification about them, not one every night. Move the folder back, or back up the other disk yourself.
 
 ## What deleting removes
 

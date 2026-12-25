@@ -71,6 +71,8 @@ func (c *Controller) noteGPUUnusedLocked(id string, hb *Heartbeat) {
 		return // another model, not up, another engine, or the processor was asked for
 	case hb.IdleUnloaded && !wrongBuild:
 		return // the next question loads it, with the card
+	case c.otherCopyLocked(id, c.models[n.LoadPrefs.Name]) || c.otherCopyLocked(id, c.models[n.LoadPrefs.Draft]):
+		return // the library's file under this name is another one: only a person's load replaces the node's
 	case hb.InferenceBusy > 0 || len(hb.RunningJobs) > 0 || lv.reserved > 0 || hb.Paused || hb.GPUYielding || hb.RPCEndpoint != "" || hb.ImageServer:
 		return // in use: a later report tells
 	case c.pipelines[id] != nil || lv.placing != nil || len(lv.loanBack) > 0 || n.Benching || lv.tune != nil && lv.tune.State == "running":

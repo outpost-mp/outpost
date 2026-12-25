@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -69,19 +70,83 @@ func (c *Controller) nodeHolds(id string, m *ModelRec) bool {
 	return c.nodeHoldsLocked(id, m)
 }
 
+// otherCopyLocked says whether loading m on a node takes the deletion of another file there. That file may be the only
+// copy there is, so only a load that a person started for that node does it (byHandKey). c.mu must be held.
+func (c *Controller) otherCopyLocked(id string, m *ModelRec) bool {
+	if m == nil || storedOn(c.nodes[id], m.Name) == nil || c.nodeHoldsLocked(id, m) {
+		return false
+	}
+	return m.Storage != "direct" || !c.settings.LocalOnly // else it could not be downloaded again: what is there stays
+}
+
+// byHandKey marks the context of a load that a person started for one node (handleLoadModel).
+type byHandKey struct{}
+
+// holdsOther is planOnNodeFilter's reason for a node that automatic loads leave alone (otherCopyLocked).
+const holdsOther = "the node has another file under that model's name (load the model there by hand to replace it, or delete that copy)"
+
+func otherCopyErr(node, model string) error {
+	return fmt.Errorf("%s has another file under the name %s, from a model that was removed from the library. Load %s there by hand to replace it, or delete that copy from the node", node, model, model)
+}
+
+// roomForOtherLocked says why m would not fit on a node once the other file is gone, or "": then that file is deleted for
+// nothing. Free space that is not known is left to the node to judge. c.mu must be held.
+func (c *Controller) roomForOtherLocked(id string, m *ModelRec) string {
+	n := c.nodes[id]
+	if n.Hello.ModelsFreeBytes == 0 {
+		return ""
+	}
+	loaded, keep := "", int64(0)
+	if hb := c.peekLiveLocked(id).hb; hb != nil {
+		loaded = hb.LoadedModel
+		if hb.Storage != nil {
+			keep = int64(min(hb.Storage.DiskTotal/50, 512<<20)) // diskKeep, which the node goes by
+		}
+	}
+	frees := func(on bool) (total int64) { // what the node may remove by itself to make room
+		if on {
+			names, direct, _ := c.reclaimableLocked(n, m.Name)
+			for _, name := range append(names, direct...) {
+				if name != loaded {
+					total += storedOn(n, name).Bytes
+				}
+			}
+		}
+		return total
+	}
+	old, need := storedOn(n, m.Name).Bytes, totalBytes(m.Files)
+	have := int64(n.Hello.ModelsFreeBytes) - keep + old + frees(!c.settings.AutoFreeOff)
+	if room, _, limited := c.storageRoom(id, n); limited {
+		have = min(have, room+old+frees(n.StorageFull != "refuse"))
+	}
+	if need <= have {
+		return ""
+	}
+	return fmt.Sprintf("%s has an older file called %s, and there is no room for the new one even without it (it needs %s, there would be %s): nothing was deleted. Free disk space on the node first", c.nodeLabelLocked(id), m.Name, humanBytes(need), humanBytes(max(have, 0)))
+}
+
 // dropOtherCopy deletes a node's copy of another file under m's name, so that m's own is copied there. A push alone does
 // not do that: a node takes a model it has a manifest for as done.
 func (c *Controller) dropOtherCopy(ctx context.Context, id string, m *ModelRec) error {
 	c.mu.Lock()
-	other := storedOn(c.nodes[id], m.Name) != nil && !c.nodeHoldsLocked(id, m)
-	stuck := m.Storage == "direct" && c.settings.LocalOnly // it could not be downloaded again: what is there stays
+	other := c.otherCopyLocked(id, m)
 	off, share := m.Offline, m.Share
+	full := ""
+	if other {
+		full = c.roomForOtherLocked(id, m)
+	}
 	c.mu.Unlock()
-	if !other || stuck {
+	if !other {
 		return nil
+	}
+	if byHand, _ := ctx.Value(byHandKey{}).(bool); !byHand {
+		return otherCopyErr(c.nodeLabel(id), m.Name)
 	}
 	if off {
 		return fmt.Errorf("%s is kept in the network folder %s, which is not responding; check that the share is mounted on the controller", m.Name, c.shareName(share))
+	}
+	if full != "" {
+		return errors.New(full)
 	}
 	nc, err := c.nodeConnSoon(ctx, id)
 	if err != nil {

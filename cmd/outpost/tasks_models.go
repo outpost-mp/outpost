@@ -167,9 +167,11 @@ func (c *Controller) planTaskModels(t *Task, join bool) (swaps, kept []ModelSwap
 			pc.CurBytes = c.loadedModelBytesLocked(id)
 		}
 		if pc.OptIn && !pc.Busy {
-			opts, _ := c.loadOptionsFor(id, 1)
+			opts, _ := c.loadOptionsFor(id, 3)
+			rank := 0
 			for _, o := range opts {
-				if o.Rank == 1 {
+				if o.Rank > 0 && !o.other && (rank == 0 || o.Rank < rank) {
+					rank = o.Rank
 					pc.Best, pc.BestBytes, pc.OnNode = o.Name, o.Bytes, o.OnNode
 					labels[o.Name] = o.Label
 				}
@@ -402,6 +404,15 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		c.mu.Unlock()
 		cancel()
 		return fmt.Errorf("%s is not ready in the library: check its download on the Models page", ml.Name)
+	case c.otherCopyLocked(id, m) || c.otherCopyLocked(id, c.models[ml.Draft]): // before anything changes on the node or in its record
+		name := ml.Name
+		if !c.otherCopyLocked(id, m) {
+			name = ml.Draft
+		}
+		label := c.nodeLabelLocked(id)
+		c.mu.Unlock()
+		cancel()
+		return otherCopyErr(label, name)
 	}
 	if ml.Ctx <= 0 {
 		ml.Ctx = m.Ctx
