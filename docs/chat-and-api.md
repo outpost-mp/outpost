@@ -1034,7 +1034,7 @@ git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--th
 outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
 outpost ssh                                     # the saved SSH servers (admins)
 outpost ssh web01 -- df -h                      # run a command on a saved SSH server (admins; the controller connects)
-outpost spending [--month 2026-11]              # cloud cost, the cap, local model use, the most expensive tasks
+outpost spending [--month 2026-11]              # cloud cost, the cap, local model use (also per API token), the most expensive tasks
 outpost updates                                 # controller and node versions, what is uploaded and available (changes nothing)
 source <(outpost completion bash)               # tab completion for bash or zsh; PowerShell: outpost completion powershell | Out-String | Invoke-Expression
 ```
@@ -1134,6 +1134,13 @@ this page starts, it fills the ledger from the tasks on disk, counting each task
 it was created (earlier per-call times were never recorded), so days before the update are approximate.
 The ledger keeps 24 months, is part of backups, and is in the controller's time zone.
 The **Local models (free)** and **Local answers** tiles count what your own nodes answered this month (tokens in and out, how many prompt tokens were reused from cache, answers, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 400 days and is also part of backups. It starts empty when you update, so earlier answers are not counted.
+
+**By API token** lists the [API tokens](operations.md#sign-in-security-api-tokens-certificate-and-backups) whose apps used your nodes in the month: answers, tokens in (and how many of them were reused from cache) and tokens out, the most tokens first. Embedding requests and pictures are not answers, so they stand under the token's name. The last row, **Everything else**, is what chats, projects and tasks used, so the rows add up to the tiles. Give each app a token of its own to see it on its own row.
+
+- An app's request counts for its token on every API here, and for the MCP tool `ask_local_model`. A chat or a task that an app starts (`start_chat`, `start_task`, a saved task) goes on by itself and counts as everything else.
+- Admins see all tokens, with their owners when there is more than one. Other people see only their own, without the last row.
+- Only counts are kept, per month for about 13 months, in `local-usage.json`. A revoked token stays listed under its name; when its owner's account is deleted, the name goes and the numbers stay.
+- In the month you update from a version without this table, the last row also holds what tokens used before the update. After a rollback to such a version the counts per token start again.
 - The key is stored encrypted on the controller and never sent to nodes.
 
 **Electricity (estimate)** (admins only, at the bottom of the page). Each node reports the draw of the parts that have a power sensor in its heartbeat: NVIDIA cards (through `nvidia-smi`), AMD and Intel cards that expose it on Linux, and the CPU package through the kernel's RAPL counters on Linux (a node installed as a service is root and can read them). The controller adds up watts times time per node per day and shows the month's kWh and a per-node table. Enter the price of one kWh (in dollars) to see a cost next to it; empty shows kWh only. It is an estimate and a floor: it leaves out the board, memory, disks, fans and the power supply's losses, and nodes with no readable sensor (Macs, Windows without an NVIDIA card, a CPU whose counters are not readable) are named as not measured. There is no per-task figure. The numbers are kept per day for 400 days in `energy.json` and are not part of backups.

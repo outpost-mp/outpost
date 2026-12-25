@@ -53,6 +53,7 @@ function renderSpending() {
     <div class="tile"><span class="tile-k">Cloud tasks</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'} · ${usd(avg)} a task</span></div>
     <div class="tile"><span class="tile-k">Claude · OpenRouter</span><span class="tile-v">${usd(d.claude)}</span><span class="sub">OpenRouter ${usd(d.openrouter)}</span></div>` : ''}`);
   $('sp-cap-card').classList.toggle('hidden', !cloud);
+  setHTML('sp-tokens', tokenUseHTML(d));
 
   const paused = $('sp-paused');
   paused.classList.toggle('hidden', !d.paused || !d.current);
@@ -123,6 +124,33 @@ function localTile(l) {
   return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)}</span></div>
     <div class="tile"><span class="tile-k">Local answers</span><span class="tile-v">${k(l.calls)}</span><span class="sub">${l.calls} answer${l.calls === 1 ? '' : 's'}${l.avg_tps ? ' · ' + l.avg_tps.toFixed(1) + ' tok/s on average' : ''}</span></div>`;
 }
+
+// What each API token's apps used (token_usage.go). The last row is the rest of the local answers, so the rows add up to
+// the tiles; a plain user has no cluster totals and sees only their own tokens.
+const TOKEN_ROWS = 10;
+let spTokensAll = false;
+function tokenUseHTML(d) {
+  const all = d.tokens || [];
+  if (!all.length) return '';
+  const shown = spTokensAll ? all : all.slice(0, TOKEN_ROWS);
+  const owners = new Set(all.map((t) => t.owner_name || '')).size > 1;
+  const sum = (k) => all.reduce((n, t) => n + (t[k] || 0), 0);
+  const count = (n) => (n || 0).toLocaleString();
+  const extra = (t) => [t.embeds ? `${count(t.embeds)} embedding request${t.embeds === 1 ? '' : 's'} (${spendTokens(t.embed_in)} tokens)` : '', t.pictures ? `${count(t.pictures)} picture${t.pictures === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+  const cells = (t) => t.calls ? `<td class="r">${count(t.calls)}</td><td class="r">${spendTokens(t.in)}${t.cached ? `<span class="sub sp-wide"> (${spendTokens(t.cached)} cached)</span>` : ''}</td><td class="r">${spendTokens(t.out)}</td>` : '<td class="r">0</td><td></td><td></td>';
+  const rows = shown.map((t) => `<tr><td>${t.name ? esc(t.name) : '<span class="sub">Token of a deleted account</span>'}${t.revoked && t.name ? ' <span class="sub">(revoked)</span>' : ''}${extra(t) ? `<div class="sub">${extra(t)}</div>` : ''}</td>${owners ? `<td class="sp-wide">${esc(t.owner_name || '')}</td>` : ''}${cells(t)}</tr>`).join('');
+  const l = d.local || {};
+  const left = { calls: l.calls - sum('calls'), in: l.in - sum('in'), cached: l.cached - sum('cached'), out: l.out - sum('out') };
+  const rest = left.calls > 0 ? `<tr class="sp-rest"><td>Everything else<div class="sub">Chats, projects and tasks${d.tokens_since ? ', and all use before the count per token began on ' + esc(dayLabel(d.tokens_since)) : ''}</div></td>${owners ? '<td class="sp-wide"></td>' : ''}${cells(left)}</tr>` : '';
+  const more = all.length - shown.length;
+  return `<div class="section-head"><h2>By API token</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>Name</th>${owners ? '<th class="sp-wide">Owner</th>' : ''}<th class="r">Answers</th><th class="r">Tokens in</th><th class="r">Tokens out</th></tr></thead><tbody>${rows}${rest}</tbody></table></div>
+    ${more > 0 ? `<p class="sp-more"><button type="button" class="small" data-act="sp-tokens-all">Show ${more} more</button></p>` : ''}`;
+}
+function dayLabel(day) { return new Date(day + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' }); }
+$('sp-tokens').addEventListener('click', (e) => {
+  if (e.target.closest('[data-act="sp-tokens-all"]')) { spTokensAll = true; renderSpending(); }
+});
 
 // Electricity estimate (energy.go): only the parts of each node that report power, so it is a floor, not the wall figure.
 function renderEnergy(e, d) {

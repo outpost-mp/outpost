@@ -333,7 +333,7 @@ compressed files) and everything the app still serves; it runs nightly and fails
   also removes it from the second copy of the settings file.
 - **An account**: everything it owns ([Users](users.md)).
 
-**What stays, on purpose.** The audit log (`audit.log`, 5 MB and one older file) keeps its lines: who added or removed which server,
+**What stays, on purpose.** The Usage page keeps the name of a revoked API token beside its counts until its owner's account is deleted. The audit log (`audit.log`, 5 MB and one older file) keeps its lines: who added or removed which server,
 API, connector, token or account, by name, and the commands run on SSH servers. It never holds a chat, a file, a prompt or a secret.
 Backups made earlier (above). A node that was offline when a chat was deleted still has that chat's cache file, which nothing can read
 any more because its key is gone, and deletes it when it is next told to or after 30 days unused. What a model answered may have gone

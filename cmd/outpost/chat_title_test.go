@@ -26,8 +26,8 @@ func TestCleanChatTitle(t *testing.T) {
 }
 
 func TestChatGetsModelTitle(t *testing.T) {
-	autoTitleOff = false
-	t.Cleanup(func() { autoTitleOff = true })
+	autoTitleOff.Store(false)
+	t.Cleanup(func() { autoTitleOff.Store(true) })
 	c := chatController(t)
 	var specs []InferenceSpec
 	var mu sync.Mutex
@@ -58,8 +58,8 @@ func TestChatGetsModelTitle(t *testing.T) {
 
 // A title request that fails is made again after the next answer.
 func TestAutoTitleIsAskedAgainAfterAFailure(t *testing.T) {
-	autoTitleOff = false
-	t.Cleanup(func() { autoTitleOff = true })
+	autoTitleOff.Store(false)
+	t.Cleanup(func() { autoTitleOff.Store(true) })
 	c := chatController(t) // no node is connected, so the call fails
 	ch := &Chat{ID: "chat_t", dir: c.chatsDir(), Title: "Is node02 busy", AutoTitle: true, aff: chatAff{node: "n", model: "m"}}
 	c.maybeAutoTitle(ch, []ChatMessage{{Role: "user", Content: "Is node02 busy"}}, "No.")

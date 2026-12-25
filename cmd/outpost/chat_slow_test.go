@@ -305,9 +305,9 @@ func TestMoreToolsKeepsOnePromptStart(t *testing.T) {
 func TestSlowNodeAsksForAMemoryAfterTheAnswer(t *testing.T) {
 	c, send := slowChat(t, 18)
 	c.settings.MemorySuggestOff = false
-	old := autoTitleOff
-	autoTitleOff = false
-	t.Cleanup(func() { autoTitleOff = old })
+	old := autoTitleOff.Load()
+	autoTitleOff.Store(false)
+	t.Cleanup(func() { autoTitleOff.Store(old) })
 	var order []string // what the node was asked, in order; the fake node takes one request at a time
 	asked, release := make(chan struct{}, 9), make(chan struct{})
 	hold := func(s InferenceSpec) string {

@@ -75,7 +75,11 @@ func TestTryingAModelStopsAndFails(t *testing.T) {
 		c.chats[id] = &Chat{ID: id, Owner: "uB", Updated: now.Add(-time.Duration(i) * time.Minute), Messages: []ChatMsg{{Role: "user", Text: id}, {Role: "assistant", Text: "a"}}}
 	}
 	hold := make(chan struct{})
+	var late atomic.Int32 // questions after the one that was stopped
 	modelNode(t, c, "n", func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		if spec.Messages[1].Content > "q05" {
+			late.Add(1)
+		}
 		switch spec.Messages[1].Content {
 		case "q00":
 			return &InferenceOutput{Text: "part", FinishReason: "length", OutputTokens: 3, TokensPerSec: 8}, nil
@@ -110,6 +114,14 @@ func TestTryingAModelStopsAndFails(t *testing.T) {
 	a, b := v.Items[0].Candidate, v.Items[1].Candidate
 	if len(v.Items) != 5 || v.Node != "gpu-box" || v.Model != "m" || a != (TryoutSide{Model: "m", Status: "done", Text: "part\n\n…(cut off at the length limit)", Tokens: 3, TPS: 8}) || b.Status != "failed" || !strings.Contains(b.Error, "the model broke") || v.Items[4].Candidate.Text != "ok" {
 		t.Errorf("%+v", v)
+	}
+	// Stopping with nobody else in line for the node: the rest is not asked, though the node is free at once.
+	alone := start(`{"node":"n","count":50}`, "sB", 200)
+	waitFor(t, func() bool { return get(alone).Items[5].Candidate.Status == "working" })
+	g.want(t, 200, "DELETE", "/api/tryouts/"+alone, "", "sB")
+	waitFor(t, func() bool { return g.call("GET", "/api/tryouts/"+alone, "", "sB").Code == 404 })
+	if n := late.Load(); n != 0 {
+		t.Errorf("%d questions went to the node after the stop", n)
 	}
 	// Stopping: the rest is not asked, and it is gone once the node is free again.
 	long := start(`{"node":"n","count":50}`, "sB", 200)
