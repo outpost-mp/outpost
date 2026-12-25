@@ -152,6 +152,7 @@ func TestNvidiaPowerIsReadBesideTheHeartbeat(t *testing.T) {
 func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
 	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
 	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
 	s.rt.Variant = "linux-x64-vulkan"
 	s.script("llama-bench", `echo run >> "$d/benched"; echo '[{"n_gen":32,"avg_ts":20}]'`)
 	runs := func() int {
@@ -181,4 +182,8 @@ func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
 			t.Errorf("with a small model: %+v, %d runs (one for the CPU, one for the GPU)", c, runs())
 		}
 	}
+	waitUntil(t, "the node to tell of both results, which saves the cards it has", func() bool {
+		_, n := lastHello(t, sent())
+		return n == 2
+	})
 }
