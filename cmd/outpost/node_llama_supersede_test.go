@@ -41,6 +41,11 @@ func runFakeLlamaServer(args []string) {
 		}
 		w.WriteHeader(200)
 	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) { // as a real one started with a key: not without it
+		if key := os.Getenv("LLAMA_API_KEY"); key != "" && r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(401)
+		}
+	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))

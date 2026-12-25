@@ -34,16 +34,27 @@ func loadOnTakenPort(t *testing.T, s *startNode, other http.Handler) int {
 	return taken
 }
 
-// A program that answers anyone is not ours (ours refuses a request without its key): the load waits for its own
-// server, so it never ends on the other program's port.
+// A program that does not turn away a request without a key is not ours: the load waits for its own server, so it
+// never ends on the other program's port. One says yes to everything, the other knows /health only.
 func TestLoadIsNotReadyOnAnotherProgramsAnswer(t *testing.T) {
-	s := newStartNode(t)
-	taken := loadOnTakenPort(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	s.llama.mu.Lock()
-	port, ready := s.llama.port, s.llama.ready
-	s.llama.mu.Unlock()
-	if port == taken || !ready {
-		t.Errorf("the load ended with port %d (the other program has %d), ready %v", port, taken, ready)
+	for name, other := range map[string]http.HandlerFunc{
+		"yes to all": func(w http.ResponseWriter, r *http.Request) {},
+		"health only": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/health" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStartNode(t)
+			taken := loadOnTakenPort(t, s, other)
+			s.llama.mu.Lock()
+			port, ready := s.llama.port, s.llama.ready
+			s.llama.mu.Unlock()
+			if port == taken || !ready {
+				t.Errorf("the load ended with port %d (the other program has %d), ready %v", port, taken, ready)
+			}
+		})
 	}
 }
 

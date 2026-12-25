@@ -1105,7 +1105,8 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
-	if !l.readyAt.IsZero() {       // it did work
+	seq := l.seq
+	if !l.readyAt.IsZero() { // it did work
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
@@ -1146,8 +1147,9 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 			if mine {
 				l.again, l.againErr, l.lastErr = false, err, err.Error()
 			}
+			asked := l.seq != seq // a newer request has the node: this failure is not its result
 			l.mu.Unlock()
-			if mine && wasUp && !errors.Is(err, errSuperseded) {
+			if mine && wasUp && !asked && !errors.Is(err, errSuperseded) {
 				l.n.opStatus("model.load", ml.Name, "failed", 0, 0, err.Error())
 				l.n.pushHeartbeat()
 			}
@@ -1304,9 +1306,9 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
-			// Ours refuses a request without its key. A program that answers one has the port that ours was to have:
+			// Ours refuses a request without its key. A program that does not has the port that ours was to have:
 			// its "ready" is not the model's, and ours is about to end and be started with another port (watch).
-			if ok && !answersAnyone(client, fmt.Sprintf("http://127.0.0.1:%d/props", port)) {
+			if ok && refusesNoKey(client, fmt.Sprintf("http://127.0.0.1:%d/props", port)) {
 				l.at("ready:answered")
 				l.mu.Lock()
 				if l.epoch != epoch {
