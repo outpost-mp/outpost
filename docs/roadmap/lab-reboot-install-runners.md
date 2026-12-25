@@ -1,6 +1,6 @@
 ---
 title: Reboot survival and clean install on the Windows and macOS lab runners
-status: Built; update passed on both runners, clean install and reboot passed on Windows (2026-12-22); Mac restart not run
+status: Built; update passed on both runners, clean install and reboot passed on Windows (2026-12-22), Mac restart passed (2026-12-25)
 size: M
 stages: update
 manual: The reboot and clean-install stages run only on the Gitea Windows and macOS runners that are also lab nodes (.gitea/workflows/lab-windows.yml, lab-macos.yml); proved by the first runs there
@@ -13,4 +13,6 @@ manual: The reboot and clean-install stages run only on the Gitea Windows and ma
 
 First runs (2026-12-22, nodes 1.5.9-dev.250 to 1.5.11-dev.300, controller 1.5.10-dev.290): `update` passed on both runners (update, roll back, update again); on Windows `install` passed with the original node put back, and `reboot` then `afterreboot` brought the same node back by itself. Two script faults showed and were fixed after: Windows cuts the computer name to 15 characters, so the default node name was not found (`testing/lab_update.py` now matches the cut name when exactly one node fits), and "started before anyone signed in" counted Windows' own display accounts as a sign-in.
 
-Untested: those two fixes on the real runner; model files and model reload on Windows (that node has no models); the Mac `prereboot` and `afterreboot` stages. Not covered: tray, per-user (`--no-service`) node, Mac clean install.
+Mac restart (2026-12-25, 1.6.1-dev.556): the node started 6 seconds after the boot, was offline for 36 seconds and loaded its model again, about 1 hour 40 minutes before anyone signed in; version, 4 model files and settings unchanged.
+
+Untested: model files and model reload on Windows (that node has no models). Not covered: tray, per-user (`--no-service`) node, Mac clean install.
