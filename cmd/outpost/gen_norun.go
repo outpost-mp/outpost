@@ -50,7 +50,7 @@ func (c *Controller) noteSDRuns(id, variant, build string, h *Hello, err error) 
 		return
 	}
 	wait := sdNoRunFor
-	if strings.Contains(err.Error(), "signal: killed") {
+	if m := err.Error(); strings.Contains(m, binaryTooSlow) || strings.Contains(m, "signal: killed") {
 		wait = blockedFor
 	}
 	if c.gens.noRun == nil {
@@ -76,10 +76,13 @@ const genBackSoon = 10 * time.Minute
 // leave out. c.mu and gens.mu must be held.
 func (c *Controller) canDrawLocked(rec *GenRec, def *ImageModelDef, not string) bool {
 	return slices.ContainsFunc(c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames), func(n GenNode) bool {
-		switch {
-		case n.ID == not || n.noRun || n.Fit == fitNo:
+		if n.ID == not || n.noRun || n.Fit == fitNo {
 			return false
-		case !n.Online:
+		}
+		if h := c.nodes[n.ID].Hello; !hasFeature(h.Features, "node.gen") || rec.Frames > 0 && !hasFeature(h.Features, "node.video") {
+			return false // it has to be updated first
+		}
+		if !n.Online {
 			return time.Since(c.peekLiveLocked(n.ID).lastSeen) < genBackSoon
 		}
 		return n.CanRun || n.Paused
@@ -121,12 +124,34 @@ func (c *Controller) failHopelessLocked() (changed []*GenRec) {
 	return changed
 }
 
-// retrySD forgets which nodes the program does not start on when no other node could make the picture: somebody pressed
-// Retry, perhaps after installing what was missing.
+// retrySD forgets which nodes the program does not start on when no other node can make the picture now: somebody
+// pressed Retry, perhaps after installing what was missing.
 func (c *Controller) retrySD(rec *GenRec) {
-	if def := imageModel(rec.Model); def != nil && !c.drawsElsewhere(rec, def, "") {
-		c.gens.mu.Lock()
-		clear(c.gens.noRun)
-		c.gens.mu.Unlock()
+	def := imageModel(rec.Model)
+	if def == nil {
+		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gens.mu.Lock()
+	defer c.gens.mu.Unlock()
+	if !slices.ContainsFunc(c.genNodesFramesLocked(def, rec.Width, rec.Height, rec.Frames), func(n GenNode) bool { return n.CanRun }) {
+		clear(c.gens.noRun)
+	}
+}
+
+// whyNoNode says in a few words why none of nodes can make a picture. A node that only has to be resumed or to come
+// back goes before one that cannot run the program at all.
+func whyNoNode(nodes []GenNode) string {
+	why := "needs an up-to-date node with enough memory"
+	for _, n := range nodes {
+		switch {
+		case n.Fit == fitNo:
+		case n.noRun && n.Online:
+			why = n.Name + ": " + n.Why
+		case !n.noRun && (n.Paused || !n.Online):
+			return n.Name + ": " + n.Why
+		}
+	}
+	return why
 }

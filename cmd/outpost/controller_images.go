@@ -547,12 +547,12 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 			gn.Why = "the model does not fit in this node's memory at this size"
 		case gn.noRun:
 			gn.Why = "stable-diffusion.cpp does not run on this machine"
-		case gn.Paused:
-			gn.Why = "paused"
 		case !hasFeature(hello.Features, "node.gen"):
 			gn.Why = "update this node's Outpost to make images"
 		case frames > 0 && !hasFeature(hello.Features, "node.video"):
 			gn.Why = "update this node's Outpost to make video"
+		case gn.Paused:
+			gn.Why = "paused"
 		default:
 			gn.CanRun = true
 			if gn.Busy {
@@ -1027,17 +1027,13 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	c.gens.mu.Unlock()
 	c.mu.Unlock()
 	any := false
-	why := "needs an up-to-date node with enough memory"
 	for _, n := range nodes {
-		if n.Online && n.noRun {
-			why = n.Name + ": " + n.Why
-		}
 		if n.CanRun && n.Fit != fitNo {
 			any = true
 		}
 	}
 	if !any {
-		return nil, fmt.Errorf("no online node can run %s at %dx%d; check Nodes (%s)", def.Label, req.Width, req.Height, why)
+		return nil, fmt.Errorf("no online node can run %s at %dx%d; check Nodes (%s)", def.Label, req.Width, req.Height, whyNoNode(nodes))
 	}
 	base := rand.Int63n(1 << 40)
 	if req.Seed != nil && *req.Seed >= 0 {

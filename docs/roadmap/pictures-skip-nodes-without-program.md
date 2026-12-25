@@ -14,7 +14,7 @@ failed. The next pictures went the same way, although the failure was known and 
   remembers it and sends no picture there. The picture that found it out goes back in the queue, without counting as a
   try, and waits for a node that can make it.
 - The mark ends with a new build of the program, a restart or update of Outpost on that node, a download of an image
-  model to it that works, or after a day (an hour when the program was killed or took too long to start). It is kept in
+  model to it that works, or after a day (an hour when the program took too long to start). It is kept in
   memory, so a restart of the controller clears it, too.
 - When no other node can make the picture, it fails with the reason, and so do the ones queued behind it. A node that was
   connected in the last 10 minutes still counts as one that can. **Retry** tries the node again.

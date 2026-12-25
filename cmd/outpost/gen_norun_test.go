@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -151,4 +154,57 @@ func TestWhichInstallErrorsAreAboutTheNode(t *testing.T) {
 	if err := c.ensureSDOnNode(context.Background(), "n", imageModel("flux1-schnell-q8")); err == nil || isSDNotHere(err) || len(c.gens.noRun) != 0 {
 		t.Errorf("%v, marks %v", err, c.gens.noRun)
 	}
+}
+
+// A program that was stopped for being slow is another matter than one that cannot run: an hour, not a day.
+func TestSlowProgramIsMarkedForAnHour(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script stands in for the program")
+	}
+	was := binaryCheckWait
+	binaryCheckWait = 50 * time.Millisecond
+	t.Cleanup(func() { binaryCheckWait = was })
+	prog := filepath.Join(t.TempDir(), "sd-server")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\nexec sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	msg := checkSDRuns(prog)
+	c := genController(t)
+	if !saysNotHere(errors.New(msg)) {
+		t.Fatalf("not taken for the node's verdict: %q", msg)
+	}
+	c.noteSDRuns("n", "v", "b1", &Hello{}, errors.New(msg))
+	if left := time.Until(c.gens.noRun["n|v"].until); left > blockedFor {
+		t.Errorf("%q: marked for %v", msg, left)
+	}
+}
+
+// Another node is paused: Retry still tries the one that was put right, and a new picture is refused with what helps.
+func TestRetryAndRefusalWithAPausedNode(t *testing.T) {
+	c, installs := twoGenNodes(t)
+	pause := func() {
+		c.mu.Lock()
+		c.liveLocked("n").hb = &Heartbeat{Paused: true}
+		c.mu.Unlock()
+	}
+	pause()
+	id := askPicture(t, c, 1)
+	waitUntil(t, "the other node to be tried", func() bool { return installs() == 1 })
+	waitGen(t, c, id, "queued")
+	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "a cat", Count: 1}, "ui"); err == nil || !strings.Contains(err.Error(), ": paused") {
+		t.Errorf("a new picture: %v", err)
+	}
+	if code, body := genAsk(t, c, "POST", "/api/images/"+id+"/retry", ""); code != 200 {
+		t.Fatal(code, body)
+	}
+	waitUntil(t, "Retry to try the node again", func() bool { return installs() == 2 })
+	waitGen(t, c, id, "queued")
+	// The paused node cannot make pictures at all: nothing to wait for.
+	c.mu.Lock()
+	h := *c.nodes["n"].Hello
+	h.Features = nil
+	c.nodes["n"].Hello = &h
+	c.mu.Unlock()
+	c.genKick()
+	waitGen(t, c, id, "failed")
 }

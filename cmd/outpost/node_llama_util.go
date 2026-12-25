@@ -136,7 +136,11 @@ const (
 	binaryNotHere = "does not run here"
 	binaryNoLib   = "which this machine does not have"
 	binaryNoStart = "still fails to start after supplying bundled libraries"
+	binaryTooSlow = "it did not answer in time"
 )
+
+// binaryCheckWait is how long a program gets to say its version.
+var binaryCheckWait = 20 * time.Second
 
 // checkBinaryRuns runs `server --version`, supplying bundled libraries the system
 // is missing (written next to the binary; llamaEnv puts that folder on the library
@@ -145,15 +149,19 @@ const (
 func checkBinaryRuns(server, exeName, product, okMarker string) string {
 	dir := filepath.Dir(server)
 	for attempt := 0; attempt < 6; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), binaryCheckWait)
 		cmd := exec.CommandContext(ctx, server, "--version")
 		cmd.Dir = dir
 		cmd.Env = llamaEnv(dir)
 		cmd.WaitDelay = childWaitDelay
 		out, err := cmd.CombinedOutput()
+		slow := ctx.Err() != nil // it was stopped; on Windows that looks like an exit of its own
 		cancel()
 		if err == nil || bytes.Contains(bytes.ToLower(out), []byte(okMarker)) {
 			return ""
+		}
+		if slow {
+			return exeName + " " + binaryNotHere + ": " + binaryTooSlow
 		}
 		if msg := glibcTooOld(string(out), localGlibc()); msg != "" {
 			return msg
