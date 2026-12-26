@@ -407,6 +407,39 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	return nil
 }
 
+// clearUnfinished deletes what is left of an install (or a removal) that ended with the process, up to 18 GB, and tells
+// the controller, which still shows it as going on. runNode calls it once.
+func (v *vllmMgr) clearUnfinished() {
+	left := func() (paths []string) {
+		entries, _ := os.ReadDir(v.root())
+		for _, e := range entries {
+			p := filepath.Join(v.root(), e.Name())
+			if e.IsDir() && vllmVersionRe.MatchString(e.Name()) {
+				if _, err := os.Lstat(filepath.Join(p, "installed.json")); errors.Is(err, os.ErrNotExist) { // written last
+					paths = append(paths, p)
+				}
+			} else if e.Name() == ".uv-cache" {
+				paths = append(paths, p)
+			}
+		}
+		return paths
+	}
+	if len(left()) == 0 || !v.installing.CompareAndSwap(false, true) { // a new install clears up for itself
+		return
+	}
+	defer func() {
+		v.installing.Store(false)
+		v.n.resendHello()
+	}()
+	for _, p := range left() { // again: an install can have ended in between
+		if err := os.RemoveAll(p); err != nil {
+			log.Printf("vllm: %s of an install that was cut off could not be deleted: %v", p, explainErr(err))
+		}
+	}
+	log.Printf("vllm: deleted what an install that was cut off had left")
+	v.n.opStatus("engine", engineVLLM, "failed", 0, 0, "Outpost restarted on this node in the middle of it. What it left was deleted: start it again")
+}
+
 // pruneOld removes every version folder but the two named: the one in use and the one before it.
 func (v *vllmMgr) pruneOld(current, previous string) {
 	v.mu.Lock()

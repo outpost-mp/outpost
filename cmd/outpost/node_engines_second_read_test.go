@@ -1,0 +1,42 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Outpost restarts in the middle of a vLLM install: the half-built version and uv's cache go at the next start, the
+// installed one stays, and the controller hears that the install ended.
+func TestVLLMInstallCutOffByARestart(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	sent := recordNodeSends(t, n)
+	n.vllm.clearUnfinished()
+	time.Sleep(50 * time.Millisecond)
+	if got := statusesOf(sent(), "engine"); len(got) != 0 {
+		t.Errorf("nothing was left, and the controller heard %q", got)
+	}
+	writeAt(t, filepath.Join(n.vllm.root(), "9.9.9", "venv", "lib", "torch.so"), "half")
+	writeAt(t, filepath.Join(n.vllm.root(), ".uv-cache", "wheel"), "half")
+	n.vllm.clearUnfinished()
+	for _, left := range []string{"9.9.9", ".uv-cache"} {
+		if _, err := os.Stat(filepath.Join(n.vllm.root(), left)); err == nil {
+			t.Errorf("%s of the install that was cut off is still there", left)
+		}
+	}
+	if rec, _ := n.vllm.installed(); rec == nil || rec.Version != vllmVersion {
+		t.Errorf("the finished install is gone: %+v", rec)
+	}
+	waitFor(t, func() bool { return len(statusesOf(sent(), "engine")) > 0 })
+	if got := statusesOf(sent(), "engine"); len(got) != 1 || !strings.Contains(got[0], "restarted") {
+		t.Errorf("the controller heard %q", got)
+	}
+	if n.vllm.installing.Load() {
+		t.Error("the node still says that it installs")
+	}
+}

@@ -352,6 +352,7 @@ func runNode(args []string) error {
 	go n.sd.idleLoop(context.Background())
 	go n.ext.loop(context.Background())
 	go n.vllm.idleLoop(context.Background())
+	go n.vllm.clearUnfinished()
 	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
