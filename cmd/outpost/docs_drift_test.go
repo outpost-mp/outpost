@@ -65,7 +65,7 @@ func loadRepoFiles(t *testing.T) *repoFiles {
 			return nil
 		}
 		switch ext {
-		case ".go", ".sh", ".py", ".yml", ".ps1", ".js":
+		case ".go", ".sh", ".py", ".yml", ".yaml", ".ps1", ".js":
 			b, err := os.ReadFile(p)
 			if err == nil {
 				code.Write(b)

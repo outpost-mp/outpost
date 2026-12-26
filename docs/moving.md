@@ -12,8 +12,16 @@ Two things are not in the data folder: the port and the address given to nodes (
 
 **With a backup** (the usual way; any system, any processor type):
 
-1. On the old controller: *Settings → Storage and backup → Download backup*. Then stop it for good: `sudo outpost uninstall controller` (the data stays on its disk), or `sudo systemctl disable --now outpost-controller`.
-2. On the new machine: `sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb`. The restore prints the port and address the old controller had; to keep them add `--listen :PORT` (and `--advertise https://ADDRESS:PORT`, when the new machine answers at the old address).
+1. On the old controller: *Settings → Storage and backup*, type a passphrase and click **Download backup**. Copy the file to the new machine. Then stop it for good: `sudo outpost uninstall controller` (the data stays on its disk), or `sudo systemctl disable --now outpost-controller`.
+2. On the new machine, in the folder with the backup, download Outpost and restore (`arm64` in place of `amd64` on an Arm machine):
+
+   ```bash
+   curl -fsSLO https://github.com/outpost-mp/outpost/releases/latest/download/outpost-linux-amd64
+   chmod +x outpost-linux-amd64
+   sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
+   ```
+
+   It asks for the passphrase. The restore prints the port and address the old controller had; to keep them add `--listen :PORT` (and `--advertise https://ADDRESS:PORT`, when the new machine answers at the old address).
 3. Sign in with the same password. Models show as failed with "click Retry" until they are downloaded again; nodes that hold a model go on using their copy.
 
 On Windows, macOS or a machine without systemd, where the controller is run by hand, `outpost install controller --restore FILE --no-service` only unpacks the backup into the data folder (`--data DIR` for another one); it needs no administrator rights. Then start `outpost controller` as before.
@@ -22,8 +30,8 @@ On Windows, macOS or a machine without systemd, where the controller is run by h
 
 **The address.** When the new machine takes over the old one's address, or the DNS name the nodes were joined with now leads to it, every node is back within seconds, with its settings and pools. When the address or the port is different, the web UI says so at the top after the first start, and each node needs one of these, once:
 
-- `outpost repin --controller https://NEW-ADDRESS:PORT` on the node, as the account the node runs as (on a Linux node that is your own account, so without `sudo`), or with `--data DIR` naming its data folder. The node checks that the controller it trusts answers there, saves the address, and connects, also while it is running. If nothing answers there, or something with another certificate does, nothing is changed.
-- or the **Add node** command again. A node that joins again at the controller it already belongs to stays the node it was: same name, settings, pool and history, no second entry in the list. (Before this version a second join made a new node and left the old one offline in the list.) Node and controller each prove to the other that they are the ones they were; a join code from any other controller makes the node a new node there, as before. A machine cloned together with its node's data folder becomes a new node too when it joins while the original is connected.
+- `outpost repin --controller https://NEW-ADDRESS:PORT` on the node, as the account the node runs as (on a Linux node that is your own account, so without `sudo`), or with `--data DIR` naming its data folder. The node checks that the controller it trusts answers there, saves the address, and connects, also while it is running. If it answers `flag provided but not defined: -controller`, the program in `/usr/local/bin` is from before 1.5.17: updates from the web UI do not replace it. Use the **Add node** command below instead. If nothing answers there, or something with another certificate does, nothing is changed.
+- or the **Add node** command again. A node that joins again at the controller it already belongs to stays the node it was: same name, settings, pool and history, no second entry in the list. Node and controller each prove to the other that they are the ones they were; a join code from any other controller makes the node a new node there, as before. A machine cloned together with its node's data folder becomes a new node too when it joins while the original is connected.
 
 The same goes for a controller that stays where it is and gets a new address or port: change `--listen` or `--advertise` with `sudo outpost install controller --listen … --advertise …`, then point the nodes at it.
 

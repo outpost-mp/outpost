@@ -24,7 +24,7 @@ Then open `https://ADDRESS:8443` and choose the admin password. Do it as soon as
 
 If nodes reach the controller by a name or by another address than the machine's own (a cloud machine's public address is one), add `--advertise https://NAME:8443`.
 
-For one fixed version put `releases/download/v1.5.17` in place of `releases/latest/download`.
+For one fixed version put `releases/download/v1.6.0` in place of `releases/latest/download`.
 
 ## A node
 
@@ -46,7 +46,7 @@ runcmd:
     "./outpost-linux-$a" install node --user admin --join CODE
 ```
 
-- **`--user`** is the account the node runs as, and it must exist: the one your image or the `users:` part of the file makes. Without it the node runs as root, because cloud-init does.
+- **`--user`** is the account the node runs as, and it must exist: the one your image or the `users:` part of the file makes. When it does not, the install stops before it uses the code. Without it the node runs as root, because cloud-init does.
 - **A code works once, for an hour**, and is forgotten when the controller restarts. So make it right before the machine, and make one for each node. There is no code for a whole group of machines.
 - **The code is a secret until it is used.** User data can often be read from inside the machine and in the provider's web page, and Terraform keeps it in its state file. After the node has joined the code is worth nothing.
 - The newest release may be newer than your controller. Update the controller first, or name the controller's version as above.
@@ -56,4 +56,4 @@ runcmd:
 
 `sudo cat /var/log/cloud-init-output.log` has the output of these commands, and `sudo cloud-init status --long` says whether they failed. After the install, the logs are those of any other: see [Troubleshooting](troubleshooting.md).
 
-These files were checked for their form, and the commands in them are those of the ordinary install. They have not been run by a cloud provider or Proxmox.
+Both files were run by cloud-init on Ubuntu 24.04 with release 1.6.0 (in a system container, with the file given locally). They have not been run by a cloud provider or Proxmox.
