@@ -43,6 +43,9 @@ func (c *Controller) loadNodes() error {
 	// where the owner finds out what is wrong.
 	_ = c.loadList("the node list", c.nodesPath(), "Every node waits until the file is back; without a backup, use Add node on each.", decodeList(&list))
 	for _, n := range list {
+		if n.Hello != nil {
+			n.Hello.clean() // saved before a check was added, or edited by hand: as when it arrives
+		}
 		c.nodes[n.ID] = n
 	}
 	return nil

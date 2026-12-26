@@ -217,6 +217,11 @@ func (c *Controller) finishNodeAdopt(fm foundModel) {
 		c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "failed", Error: explainErr(err)})
 		return
 	}
+	c.recordNodeAdopt(fm)
+}
+
+// recordNodeAdopt adds the model a node took in to the library, from what the node now reports.
+func (c *Controller) recordNodeAdopt(fm foundModel) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.nodes[fm.Node]
@@ -224,7 +229,7 @@ func (c *Controller) finishNodeAdopt(fm foundModel) {
 		return
 	}
 	for _, mi := range n.Hello.Models {
-		if mi.Name != fm.Name || len(mi.Files) == 0 {
+		if mi.Name != fm.Name || len(mi.Files) == 0 || !modelFilesInside(mi.Files) {
 			continue
 		}
 		m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on " + displayName(n) + ")", Ctx: 8192, Storage: "direct", Source: "node",

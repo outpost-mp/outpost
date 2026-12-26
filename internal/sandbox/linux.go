@@ -30,6 +30,8 @@ import (
 //	netns     an empty network namespace through a user namespace (strict, network off)
 //	llnet     Landlock TCP rules (kernel 6.7+), used when user namespaces are not allowed
 //	seccomp   deny list for ptrace, mount, bpf, kernel modules, keyrings and the like (strict)
+//	readonly  in the private tree, the folders a command may only read are read-only mounts
+//	modebits  no setuid or setgid bit on files or folders (modebits_linux.go), in every mode
 //	caps      all capabilities dropped, no_new_privs set
 //	rlimit    file size and core dump limits
 const (
@@ -101,16 +103,16 @@ func noAnswer(ctx context.Context, err error) bool {
 
 // runProbe starts one probe helper. unanswered: see noAnswer. A variable for the tests.
 var runProbe = func(arg string, ns uintptr) (ok, unanswered bool) {
-	exe, err := os.Executable()
-	if err != nil {
-		return false, false
+	args := []string{"sandbox-child", arg}
+	if arg == "--probe-root" {
+		args = append(args, mountNSMark())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", arg)
+	cmd := exec.CommandContext(ctx, selfExe, args...) // this very program, as in Wrap: the helper must know the mark
 	cmd.WaitDelay = time.Second
 	setNS(cmd, ns)
-	err = cmd.Run()
+	err := cmd.Run()
 	return err == nil, noAnswer(ctx, err)
 }
 
@@ -186,6 +188,9 @@ func Layers(mode string) []string {
 	if c.Root || c.ABI >= 9 {
 		l = append(l, "sockets")
 	}
+	if c.Root {
+		l = append(l, "readonly") // read-only folders are read-only mounts (not with OUTPOST_SANDBOX_EXTRA_RO=/)
+	}
 	if c.ABI >= 6 {
 		l = append(l, "signals")
 	}
@@ -231,6 +236,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	p.RO = append(p.RO, systemROFound()...)
 	p.Root = c.Root && !showsWholeSystem(p)
 	if p.Root {
+		p.OuterMounts = mountNSMark()
 		p.RW = append(p.RW, "/dev/pts") // its own (see devices); the machine's holds this account's open terminals
 	}
 	if len(cmd.ExtraFiles) > 0 {
@@ -274,7 +280,11 @@ func RunChild(args []string) {
 	}
 	if len(args) > 0 && args[0] == "--probe-root" {
 		runtime.LockOSThread()
-		if err := probeRoot(); err != nil {
+		outer := ""
+		if len(args) > 1 {
+			outer = args[1]
+		}
+		if err := probeRoot(outer); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -355,6 +365,10 @@ func RunChild(args []string) {
 		if err := applyLandlock(p); err != nil {
 			die(125, "landlock: %v", err)
 		}
+	}
+	// Basic mode never needed seccomp filters: on a kernel built without them it goes on as before.
+	if err := applyModeBits(); err != nil && (p.Mode == Strict || !(errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS))) {
+		die(125, "seccomp: %v", err)
 	}
 	if p.Seccomp {
 		if err := applySeccomp(); err != nil {
@@ -575,7 +589,11 @@ func applySeccomp() error {
 	if seccompArch == 0 {
 		return nil
 	}
-	prog := seccompProgram(seccompArch, seccompDeny)
+	return installFilter(seccompProgram(seccompArch, seccompDeny))
+}
+
+// installFilter puts a seccomp program on this thread. no_new_privs must be set.
+func installFilter(prog []sockFilter) error {
 	fprog := struct {
 		n   uint16
 		_   [6]byte

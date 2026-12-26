@@ -64,6 +64,8 @@ type Policy struct {
 	Root     bool     `json:"root"`     // child builds a private file tree (user and mount namespace set up by the parent)
 	LLNet    bool     `json:"llnet"`    // deny TCP bind/connect with Landlock (fallback when no network namespace)
 	Seccomp  bool     `json:"seccomp"`
+	// OuterMounts names the node's own mount namespace. The child builds a private tree only in another one.
+	OuterMounts string `json:"outer_mounts,omitempty"`
 }
 
 func (p *Policy) Encode() ([]byte, error) { return json.Marshal(p) }
