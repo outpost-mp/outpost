@@ -79,7 +79,8 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 		}
 		ch.mu.Unlock()
 	}}
-	hist := []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question}}
+	// the conversation's model wrote the question: its addresses are not the person's
+	hist := []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question, auto: true}}
 	r := c.runResearch(ctx, st, hist, func() {})
 	who := "Research"
 	if r.Node != "" {

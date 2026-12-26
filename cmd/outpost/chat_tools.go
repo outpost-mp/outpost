@@ -157,6 +157,42 @@ func (s *webStats) seedFrom(m ChatMessage) {
 	s.carried = s.carried || m.carried
 }
 
+// personURLsKey holds the addresses the person gave, for answers whose question a model wrote (research lanes).
+type personURLsKey struct{}
+
+// withPersonURLs notes the addresses in the person's own messages of hist for what runs under ctx.
+func withPersonURLs(ctx context.Context, hist []ChatMessage) context.Context {
+	st := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			st.seedFrom(m)
+		}
+	}
+	return context.WithValue(ctx, personURLsKey{}, st.userURLs)
+}
+
+// newWebStats starts an answer's record from its messages: the person's addresses, text nobody typed, and
+// the addresses the person gave elsewhere (withPersonURLs).
+func newWebStats(ctx context.Context, hist []ChatMessage) *webStats {
+	st := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			st.seedFrom(m)
+			st.ask = searchClip(firstNonEmpty(m.typed, m.Content), 1000)
+		}
+	}
+	if given, _ := ctx.Value(personURLsKey{}).(map[string]bool); len(given) > 0 {
+		if st.userURLs == nil {
+			st.userURLs = map[string]bool{}
+		}
+		for k := range given {
+			st.userURLs[k] = true
+		}
+	}
+	st.hadBefore(hist)
+	return st
+}
+
 // hadBefore takes what the conversation already held, so that the note under the answer does not point at it.
 func (s *webStats) hadBefore(hist []ChatMessage) {
 	if s.linkedURLs == nil {
@@ -409,14 +445,7 @@ func dropExtras(msgs []ChatMessage, ui, budget int, extras ...string) {
 }
 
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
-	st := &webStats{}
-	for _, m := range hist {
-		if m.Role == "user" {
-			st.seedFrom(m)
-			st.ask = searchClip(firstNonEmpty(m.typed, m.Content), 1000)
-		}
-	}
-	st.hadBefore(hist)
+	st := newWebStats(ctx, hist)
 	defer func() {
 		if st.tainted() {
 			outsideFrom(ctx).set()
@@ -779,13 +808,8 @@ func chatChars(msgs []ChatMessage) int {
 // latest message, results put in front of the question. room is how many characters the request may have; up to half of it goes
 // to what the first pages say.
 func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage, room int) ([]ChatMessage, *webStats) {
-	st := &webStats{}
-	for _, m := range hist {
-		if m.Role == "user" {
-			st.seedFrom(m)
-		}
-	}
-	st.hadBefore(hist)
+	st := newWebStats(ctx, hist)
+	st.ask = ""
 	q := ""
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {

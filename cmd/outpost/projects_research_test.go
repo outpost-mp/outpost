@@ -105,4 +105,13 @@ func TestResearchReportIsSharedOnlyByThoseWhoMayAddFiles(t *testing.T) {
 			t.Fatalf("%s: not saved: %s", who, note)
 		}
 	}
+	s, _ := c.projectStash(p, false) // let the indexing end before the folder is removed
+	for deadline := time.Now().Add(testPatience); s != nil; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		busy := s.working
+		s.mu.Unlock()
+		if !busy || time.Now().After(deadline) {
+			break
+		}
+	}
 }
