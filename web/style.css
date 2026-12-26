@@ -2940,4 +2940,4 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 /* Beside an open pane the message box puts Model and Send on a row of their own: Send keeps the right edge there too. */
 .chat-bar > #chat-send { margin-left: auto; }
 .sp-cap > .section-head + label { margin-top: 0; }
-@media (max-width: 700px) { .place-t th, .place-t td { padding-left: 6px; padding-right: 6px; } .place-t select { padding: 3px 5px; } }
+@media (max-width: 700px) { .place-t th, .place-t td { padding-left: 3px; padding-right: 3px; } .place-t select { padding: 3px 4px; font-size: 13px; } .place-t .pill { padding-left: 7px; padding-right: 7px; } }
