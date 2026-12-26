@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // echoSocket is a unix socket of the node's account outside the job's folders, like its D-Bus session
@@ -265,5 +266,136 @@ func TestSandboxPrivateRootLinkedWorkspace(t *testing.T) {
 func TestShowsWholeSystem(t *testing.T) {
 	if !showsWholeSystem(&Policy{RO: []string{"/usr", "/"}}) || showsWholeSystem(&Policy{RO: sandboxSystemRO, RW: sandboxDevRW}) {
 		t.Error("only a policy that lists / shows the whole system")
+	}
+}
+
+// A folder a command may only read holds programs of the node's account. Opening them for writing was
+// refused, but their mode bits and times could still be changed.
+func TestSandboxReadOnlyFilesKeepModeAndTimes(t *testing.T) {
+	needLandlock(t)
+	for _, mode := range []string{Basic, Strict} {
+		root := t.TempDir()
+		tools := filepath.Join(root, "toolchains")
+		os.MkdirAll(filepath.Join(tools, "sub"), 0o755)
+		old := time.Unix(1_000_000_000, 0)
+		var progs []string
+		for _, n := range []string{"a", "b", "c"} {
+			p := filepath.Join(tools, "sub", n)
+			if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			os.Chtimes(p, old, old)
+			progs = append(progs, p)
+		}
+		r, _ := runSandboxedIn(t, root, mode, ExecSpec{Argv: []string{"sh", "-c",
+			"chmod 4755 " + progs[0] + "; chmod g+s " + progs[1] + "; chmod 0777 " + progs[2] + "; touch " + progs[2] + "; cat " + progs[0]}}, nil)
+		if r.err != nil || !strings.Contains(r.stdout, "#!/bin/sh") {
+			t.Fatalf("%s: the command could not read its tools: %+v", mode, r)
+		}
+		for i, p := range progs {
+			st, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 && seccompArch != 0 {
+				t.Errorf("%s: mode of read-only program %d is now %v", mode, i, st.Mode())
+			}
+			if sandboxProbe().Root && (st.Mode() != 0o755 || !st.ModTime().Equal(old)) {
+				t.Errorf("%s: read-only program %d changed: mode %v, time %v", mode, i, st.Mode(), st.ModTime())
+			}
+		}
+	}
+}
+
+// Nothing in the job's own folders can be made a program that runs as someone else.
+func TestSandboxNoSetuidFilesInJobFolder(t *testing.T) {
+	needLandlock(t)
+	if seccompArch == 0 {
+		t.Skip("no seccomp filter for this processor")
+	}
+	script := "for f in a b c d e; do cp /bin/sh $f; done; chmod 4755 a; chmod 2755 b; chmod 0750 c && echo plain-ok"
+	if _, err := os.Stat("/usr/bin/python3"); err == nil { // the other calls that set a mode
+		script += `; python3 -c 'import os
+for f, how in (("d", lambda: os.fchmod(os.open("d", os.O_RDONLY), 0o4755)), ("e", lambda: os.chmod("e", 0o6755, follow_symlinks=False))):
+    try:
+        how()
+    except OSError as e:
+        print("refused", f)'`
+	}
+	for _, mode := range []string{Basic, Strict} {
+		r, dir := runSandboxed(t, mode, ExecSpec{Argv: []string{"sh", "-c", script}})
+		if r.err != nil || !strings.Contains(r.stdout, "plain-ok") {
+			t.Fatalf("%s: %+v", mode, r)
+		}
+		for _, f := range []string{"a", "b", "c", "d", "e"} {
+			st, err := os.Stat(filepath.Join(dir, f))
+			if err != nil || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+				t.Errorf("%s: %s: %v %v", mode, f, st.Mode(), err)
+			}
+		}
+		if st, _ := os.Stat(filepath.Join(dir, "c")); st.Mode().Perm() != 0o750 {
+			t.Errorf("%s: a plain mode was not set: %v", mode, st.Mode())
+		}
+	}
+}
+
+func TestMountsUnder(t *testing.T) {
+	info := `36 35 98:0 / / rw,noatime master:1 - ext3 /dev/root rw
+40 36 0:30 /usr /usr rw,nosuid,nodev,relatime - ext4 /dev/sda1 rw
+41 40 0:31 / /usr/lib/x\040y ro,noexec,nosymfollow shared:2 - tmpfs tmpfs rw
+42 36 0:32 / /usrx rw - tmpfs tmpfs rw
+`
+	got := mountsUnder(info, "/usr")
+	if len(got) != 2 || got[0].at != "/usr" || got[0].flags != syscall.MS_NODEV|syscall.MS_RELATIME ||
+		got[1].at != "/usr/lib/x y" || got[1].flags != syscall.MS_NOEXEC|256 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestModeBitsProgramJumpsStayInside(t *testing.T) {
+	if len(modeBitsArchs) == 0 {
+		t.Skip("no table for this processor")
+	}
+	prog := modeBitsProgram(modeBitsArchs)
+	for i, in := range prog {
+		if in.Code&0x07 == 0x05 && (i+1+int(in.Jt) >= len(prog) || i+1+int(in.Jf) >= len(prog)) { // BPF_JMP
+			t.Fatalf("instruction %d jumps past the end", i)
+		}
+	}
+	if last := prog[len(prog)-1]; last.Code != 0x06 {
+		t.Fatal("does not end with a return")
+	}
+}
+
+// A folder the command may write that lies inside one it may only read stays writable.
+func TestSandboxWritableFolderInsideReadOnlyOne(t *testing.T) {
+	needPrivateRoot(t)
+	root := t.TempDir()
+	ro := filepath.Join(root, "extra")
+	rw := filepath.Join(ro, "out")
+	os.MkdirAll(rw, 0o755)
+	os.WriteFile(filepath.Join(ro, "keep"), []byte("x"), 0o644)
+	r, _ := runSandboxedIn(t, root, Basic, ExecSpec{Argv: []string{"sh", "-c",
+		"echo hi > " + rw + "/made && chmod 600 " + rw + "/made && echo wrote; echo no > " + ro + "/keep || echo kept; chmod 600 " + ro + "/keep || echo mode-kept"}},
+		func(in *Input) { in.ExtraRO, in.ExtraRW = []string{ro}, []string{rw} })
+	if r.err != nil || !strings.Contains(r.stdout, "wrote") || !strings.Contains(r.stdout, "kept") || !strings.Contains(r.stdout, "mode-kept") {
+		t.Fatalf("%+v", r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(rw, "made")); string(b) != "hi\n" {
+		t.Fatalf("file in the writable folder: %q", b)
+	}
+}
+
+// The helper that tries the private tree changes the mounts of the process it runs in. Started by hand it
+// must refuse, or it would replace the file tree of the machine it was started on.
+func TestRootHelpersRefuseOutsideAFreshMountNamespace(t *testing.T) {
+	if err := freshMountNS(""); err == nil {
+		t.Error("no mark of the caller's mounts: must refuse")
+	}
+	if err := freshMountNS(mountNSMark()); err == nil {
+		t.Error("the caller's own mounts: must refuse")
+	}
+	if err := freshMountNS("1"); err != nil {
+		t.Errorf("other mounts: %v", err)
 	}
 }

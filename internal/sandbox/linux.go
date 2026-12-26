@@ -30,6 +30,7 @@ import (
 //	netns     an empty network namespace through a user namespace (strict, network off)
 //	llnet     Landlock TCP rules (kernel 6.7+), used when user namespaces are not allowed
 //	seccomp   deny list for ptrace, mount, bpf, kernel modules, keyrings and the like (strict)
+//	modebits  no file can be given the setuid or setgid bit (modebits_linux.go), in every mode
 //	caps      all capabilities dropped, no_new_privs set
 //	rlimit    file size and core dump limits
 const (
@@ -101,13 +102,17 @@ func noAnswer(ctx context.Context, err error) bool {
 
 // runProbe starts one probe helper. unanswered: see noAnswer. A variable for the tests.
 var runProbe = func(arg string, ns uintptr) (ok, unanswered bool) {
+	args := []string{"sandbox-child", arg}
+	if arg == "--probe-root" {
+		args = append(args, mountNSMark())
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", arg)
+	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), args...)
 	cmd.WaitDelay = time.Second
 	setNS(cmd, ns)
 	err = cmd.Run()
@@ -231,6 +236,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	p.RO = append(p.RO, systemROFound()...)
 	p.Root = c.Root && !showsWholeSystem(p)
 	if p.Root {
+		p.OuterMounts = mountNSMark()
 		p.RW = append(p.RW, "/dev/pts") // its own (see devices); the machine's holds this account's open terminals
 	}
 	if len(cmd.ExtraFiles) > 0 {
@@ -274,7 +280,11 @@ func RunChild(args []string) {
 	}
 	if len(args) > 0 && args[0] == "--probe-root" {
 		runtime.LockOSThread()
-		if err := probeRoot(); err != nil {
+		outer := ""
+		if len(args) > 1 {
+			outer = args[1]
+		}
+		if err := probeRoot(outer); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -355,6 +365,9 @@ func RunChild(args []string) {
 		if err := applyLandlock(p); err != nil {
 			die(125, "landlock: %v", err)
 		}
+	}
+	if err := applyModeBits(); err != nil {
+		die(125, "seccomp: %v", err)
 	}
 	if p.Seccomp {
 		if err := applySeccomp(); err != nil {
@@ -575,7 +588,11 @@ func applySeccomp() error {
 	if seccompArch == 0 {
 		return nil
 	}
-	prog := seccompProgram(seccompArch, seccompDeny)
+	return installFilter(seccompProgram(seccompArch, seccompDeny))
+}
+
+// installFilter puts a seccomp program on this thread. no_new_privs must be set.
+func installFilter(prog []sockFilter) error {
 	fprog := struct {
 		n   uint16
 		_   [6]byte
