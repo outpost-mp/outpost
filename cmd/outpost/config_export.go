@@ -43,7 +43,8 @@ func stripSecrets(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, val := range x {
-			if strings.HasSuffix(k, "_enc") || exportedNever[k] {
+			// In any spelling: the decoder that reads the file back matches names without regard to case.
+			if lk := strings.ToLower(k); strings.HasSuffix(lk, "_enc") || exportedNever[lk] {
 				delete(x, k)
 				continue
 			}
@@ -100,6 +101,8 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 // field added later cannot slip through unchecked: TestImportCoversEverySetting fails until it is listed.
 // "check" values go through the same rule the Settings page applies (cleanImportedSettingsLocked); "keep" values
 // are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
+// Where updates and llama.cpp builds come from, and whether they install by themselves, is "keep" too: a
+// file must not be able to point a controller at another source of programs.
 var importedSettingFields = map[string]string{
 	"anthropic_key_enc": "keep", "claude_models": "keep", "claude_models_at": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
 	"last_backup": "keep", "monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
@@ -109,8 +112,8 @@ var importedSettingFields = map[string]string{
 	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "check", "mcp_allow_approve": "check",
 	"memory_off": "check", "keep_model_copies": "check", "setup_wizard": "keep", "model_source": "check", "model_shares": "keep", "model_shares_gone": "keep", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
-	"github_auto_install": "check", "github_check_hours": "check", "github_repo": "check", "update_host_kind": "check", "llama_build": "check",
-	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check", "kv_cache": "check",
+	"github_auto_install": "keep", "github_check_hours": "check", "github_repo": "keep", "update_host_kind": "keep", "llama_build": "check",
+	"llama_repo": "keep", "github_branch": "keep", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check", "kv_cache": "check",
 	"cleanup_days": "check", "cleanup_builds": "check", "placement": "check", "placement_auto_gb": "check", "roles": "check", "notify": "check",
 }
 
@@ -118,7 +121,6 @@ var importedSettingFields = map[string]string{
 type importSideEffects struct {
 	poolingOff  bool
 	localNode   *bool
-	checkSource bool
 	kvChanged   bool // the chat cache setting changed: forget every key (controller_kvcache.go)
 }
 
@@ -131,6 +133,8 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	next.LastBackup = prev.LastBackup
 	next.RunCodeDefault = prev.RunCodeDefault // a person's own switch, never taken from a file
 	next.KeepCalls = prev.KeepCalls           // keeping people's prompts is turned on here by hand, never by a file (callcapture.go)
+	// Where programs come from is set on the Updates and Models pages, never by a file.
+	next.GitHubRepo, next.UpdateHostKind, next.GitHubBranch, next.GitHubAutoInstall, next.LlamaRepo = prev.GitHubRepo, prev.UpdateHostKind, prev.GitHubBranch, prev.GitHubAutoInstall, prev.LlamaRepo
 	next.InstanceName, next.InstanceAccent = cleanInstanceName(next.InstanceName), cleanInstanceAccent(next.InstanceAccent)
 	next.ClaudeModels, next.ClaudeModelsAt = prev.ClaudeModels, prev.ClaudeModelsAt // read with this controller's own key
 	if !next.knowsClaude(next.ClaudeModel) {
@@ -189,30 +193,19 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 			next.Sandbox = prev.Sandbox
 		}
 	}
+	// A file may make the sandbox stricter, never weaker ("" is the default, basic).
+	if rank := func(m string) int { return strings.Index("off basic strict", effectiveSandbox(m, "")) }; rank(next.Sandbox) < rank(prev.Sandbox) {
+		next.Sandbox = prev.Sandbox
+	}
 	if v := strings.TrimSpace(next.LlamaBuild); v == "" || llamaBuildRe.MatchString(v) {
 		next.LlamaBuild = v
 	} else {
 		next.LlamaBuild = prev.LlamaBuild
 	}
-	if v := strings.TrimSpace(next.LlamaRepo); v == "" || llamaRepoRe.MatchString(v) {
-		if v == llamaDefaultRepo {
-			v = ""
-		}
-		next.LlamaRepo = v
-	} else {
-		next.LlamaRepo = prev.LlamaRepo
-	}
 	if next.IdleUnload = strings.TrimSpace(next.IdleUnload); next.IdleUnload != "" {
 		if _, err := parseIdleDuration(next.IdleUnload); err != nil {
 			next.IdleUnload = prev.IdleUnload
 		}
-	}
-	if next.GitHubBranch != "" && !ghBranchRe.MatchString(next.GitHubBranch) {
-		next.GitHubBranch = prev.GitHubBranch
-	}
-	if next.GitHubBranch != prev.GitHubBranch { // as on the Updates page: another channel's versions are unrelated to the rollback hold
-		next.GitHubHoldVersion = ""
-		fx.checkSource = true
 	}
 	if next.HealthAmber != 0 || next.HealthRed != 0 {
 		a, r := healthAmberOf(*next), healthRedOf(*next)
@@ -263,26 +256,6 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 		}
 		if !known {
 			delete(ns.Events, k)
-		}
-	}
-	// The update source: one this controller can parse, and its saved access token never follows it to another server.
-	if next.GitHubRepo != prev.GitHubRepo || next.UpdateHostKind != prev.UpdateHostKind {
-		src, err := parseUpdateSource(next.GitHubRepo, next.UpdateHostKind)
-		if err != nil {
-			next.GitHubRepo, next.UpdateHostKind = prev.GitHubRepo, prev.UpdateHostKind
-		} else {
-			next.GitHubRepo = src.stored()
-			if name, _, _ := strings.Cut(src.Host, ":"); knownHostKinds[name] != "" {
-				next.UpdateHostKind = ""
-			}
-			prevSrc, _ := parseUpdateSource(prev.GitHubRepo, prev.UpdateHostKind)
-			if src.URL() != prevSrc.URL() || next.UpdateHostKind != prev.UpdateHostKind {
-				next.GitHubHoldVersion = "" // another repository: its versions and rollback hold are unrelated
-				fx.checkSource = true
-			}
-			if src.origin() != prevSrc.origin() {
-				next.GitHubTokenEnc = ""
-			}
 		}
 	}
 	// What the Settings handler does after saving.
@@ -341,9 +314,11 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	// "keep" settings are never taken from a file: leave them out before the
 	// file is laid over this controller's settings, so a keep field added to
 	// the table later cannot slip through either.
+	// Only names spelled exactly as in the table: the decoder below would also match "Sandbox" or
+	// "SANDBOX" to a field, past any rule that goes by the name.
 	taken := make(map[string]any, len(e.Settings))
 	for k, v := range e.Settings {
-		if importedSettingFields[k] != "keep" {
+		if importedSettingFields[k] == "check" {
 			taken[k] = v
 		}
 	}
@@ -385,9 +360,6 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.nt.dropActs()                // an import may change where notifications go: links already sent stop working
 	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
 	c.healthLog().setThresholds(healthAmberOf(next), healthRedOf(next))
-	if fx.checkSource {
-		c.ghState = ghUpdateState{}
-	}
 	if err = c.saveSettingsLocked(); err != nil { // before the rest changes: a failed import changes nothing
 		c.mu.Unlock()
 		return

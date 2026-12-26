@@ -423,7 +423,9 @@ you fill it in (set it if you reach the controller by a name or IP different fro
 
 - **Config file** (Settings → Storage and backup → Config file): downloads settings, saved and scheduled tasks and node labels as one
   readable JSON file with no keys, tokens or passwords. Import merges a file back in and keeps the secrets
-  already on that controller. It is not a backup: tasks, models and node keys are not in it.
+  already on that controller. An import never changes where updates and llama.cpp builds come from or whether they
+  install by themselves (set those on each controller), and it can make the command sandbox stricter but not weaker.
+  It is not a backup: tasks, models and node keys are not in it.
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
   model file again and compares it with the checksum recorded at download. A damaged or missing file raises a
   banner and a *model download/load failed* notification; **Retry** on the Models page downloads it again.
