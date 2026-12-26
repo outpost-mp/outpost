@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -205,8 +206,11 @@ type PlaceEvent struct {
 	Model    string    `json:"model"`
 	Label    string    `json:"label,omitempty"`
 	Prev     string    `json:"prev,omitempty"` // the model replaced by a load, for Undo
-	Why      string    `json:"why"`            // "for a chat message", `for task "x"`, "kept ready", "unused for 30 min" ...
-	Undone   bool      `json:"undone,omitempty"`
+	Why      string    `json:"why"`            // "for a chat message", "for {task}", "kept ready", "unused for 30 min" ...
+	// Task is the task a change was made for. Its title is not kept in the log, which everyone reads: where Why
+	// says {task}, the owner and admins are shown the title and others "a task" (placeEventsFor).
+	Task   string `json:"task,omitempty"`
+	Undone bool   `json:"undone,omitempty"`
 }
 
 type placementState struct {
@@ -255,6 +259,35 @@ func (c *Controller) placeEvents() []PlaceEvent {
 	out := make([]PlaceEvent, len(c.place.events)) // never nil: the page reads .length
 	for i, e := range c.place.events {
 		out[len(out)-1-i] = e
+	}
+	return out
+}
+
+// savedTaskTitle matches a title that a version before the Task field wrote into the log.
+var savedTaskTitle = regexp.MustCompile(`task ".*"`)
+
+// placeEventsFor is the log as u may read it.
+func (c *Controller) placeEventsFor(u *User) []PlaceEvent {
+	out := c.placeEvents() // a copy: the saved log keeps {task}
+	for i := range out {
+		e := &out[i]
+		name := "a task"
+		if e.Task != "" {
+			if t := c.getTask(e.Task); t != nil {
+				t.mu.Lock()
+				title, owner := t.Title, t.Owner
+				t.mu.Unlock()
+				if u.Role == roleAdmin || owns(u.ID, owner) {
+					name = fmt.Sprintf("task %q", title)
+				}
+			}
+		} else if u.Role != roleAdmin {
+			e.Why = savedTaskTitle.ReplaceAllString(e.Why, name)
+		}
+		if name == "a task" {
+			e.Task = ""
+		}
+		e.Why = strings.ReplaceAll(e.Why, "{task}", name)
 	}
 	return out
 }
@@ -539,7 +572,7 @@ func (c *Controller) handleGetPlacement(w http.ResponseWriter, r *http.Request) 
 	v := placementView{Mode: placementMode(c.settings), AutoGB: int(placementAutoBytes(c.settings) >> 30),
 		Roles: c.roleStatusLocked(), Manual: c.manualNodesLocked(), Version: 1}
 	c.mu.Unlock()
-	v.Events = c.placeEvents()
+	v.Events = c.placeEventsFor(c.me(r))
 	if v.Manual == nil {
 		v.Manual = []string{}
 	}

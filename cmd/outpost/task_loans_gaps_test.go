@@ -84,7 +84,7 @@ func TestEveryStepOfALoanIsOnDisk(t *testing.T) {
 	if got := savedSwaps(t, tk); got != "restored own, kept" {
 		t.Errorf("the card on disk after the put-back: %q", got)
 	}
-	ev := r.c.placeEvents()
+	ev := r.c.placeEventsFor(&User{ID: adminID, Role: roleAdmin})
 	if len(ev) == 0 || !strings.Contains(ev[len(ev)-1].Why, "demo t1") || ev[len(ev)-1].Model != "own" || ev[len(ev)-1].Node != "n1" {
 		t.Errorf("what the Nodes page says about it: %+v", ev)
 	}
