@@ -31,8 +31,11 @@ node's owner attached). Ending a pool clears every note above, so that no note i
    old to say so is believed by the model's name).
 3. **Failed, nothing runs.** Tried again after 90 seconds, then after twice as long each time, up to an hour.
 4. **Failed, another model answers in its place.** The node went back to what it ran before, or loaded it by itself
-   after a restart. That model stays. The pool is tried once when something changed that was not tried yet.
-5. **Waiting for a person.** Something only a person can solve (a node too old to pool, another copy of the file): said
+   after a restart. That model stays. The pool is tried once when something changed that was not tried yet. One exception: a pool that
+   failed because the main node did not reach a helper (`poolGave.Unreached`) is tried in its turn, as in state 3,
+   because a node that looks for its helpers first loses nothing by a try that fails the same way.
+5. **Waiting for a person.** Something only a person can solve (a node too old to pool, another copy of the file, a model that is
+   neither in the library nor on the main node): said
    once, not tried.
 
 The pool keeper looks at every pool each 15 seconds. What it does at one look is decided by `poolLook.step()` from facts
@@ -54,7 +57,7 @@ something changed; no try without every helper online; the wait after a failure;
 | A helper's connection to the controller drops and comes back, its program ran on | **Nothing** for a pool that is whole: the main node talks to the helper directly, and says so if the helper really is gone. A pool whose last try failed is tried at once |
 | The main node's connection drops and comes back with the model | Nothing |
 | The controller restarts | Nothing for a pool that was whole. A pool that was not whole when it stopped (`PoolDue`) is loaded again, because the new controller cannot know how far it came. The pool keeper takes that note away once it sees the pool answer with every helper online |
-| A helper cannot be reached (a firewall) | New nodes notice before they stop the running model, so the model stays. The pool counts as failed |
+| A helper cannot be reached (a firewall) | New nodes notice before they stop the running model, so the model stays. The pool counts as failed, and is tried in its turn until the way is open |
 | The load fails late | The main node has already stopped its model. The controller asks it to load the earlier one again (`model.back`), after a person's Load too |
 | A new Outpost version, llama.cpp build or node setting | For state 4: one try. During an update of the nodes: not before the update has ended |
 

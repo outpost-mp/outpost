@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,14 +27,16 @@ func TestPoolStep(t *testing.T) {
 		"another model answers, a node is back, same as then": {with(func(l *poolLook) { l.failed, l.rests, l.back = true, true, true }), poolStepForget},
 		"another model answers, something changed":            {with(func(l *poolLook) { l.failed, l.rests, l.changed = true, true, true }), poolStepTry},
 		"another model answers, changed, a helper is away":    {with(func(l *poolLook) { l.failed, l.rests, l.changed, l.all = true, true, true, false }), poolStepLeave},
-		"a helper is away":                              {with(func(l *poolLook) { l.all = false }), poolStepLeave},
-		"a helper is away, and a node came back":        {with(func(l *poolLook) { l.all, l.back = false, true }), poolStepLeave},
-		"tried a moment ago":                            {with(func(l *poolLook) { l.sinceTry = poolRetryFirst - time.Second }), poolStepLeave},
-		"left alone after failures":                     {with(func(l *poolLook) { l.failed, l.untilNext = true, time.Minute }), poolStepLeave},
-		"left alone, and a node came back":              {with(func(l *poolLook) { l.failed, l.untilNext, l.back = true, time.Minute, true }), poolStepTry},
-		"only a person can go on":                       {with(func(l *poolLook) { l.warning = "x" }), poolStepWarn},
-		"only a person can go on, and it is left alone": {with(func(l *poolLook) { l.warning, l.untilNext = "x", time.Minute }), poolStepLeave},
-		"only a person can go on, and it answers":       {with(func(l *poolLook) { l.warning, l.runs = "x", true }), poolStepLeave},
+		"a helper is away":                                    {with(func(l *poolLook) { l.all = false }), poolStepLeave},
+		"a helper is away, and a node came back":              {with(func(l *poolLook) { l.all, l.back = false, true }), poolStepLeave},
+		"tried a moment ago":                                  {with(func(l *poolLook) { l.sinceTry = poolRetryFirst - time.Second }), poolStepLeave},
+		"left alone after failures":                           {with(func(l *poolLook) { l.failed, l.untilNext = true, time.Minute }), poolStepLeave},
+		"left alone, and a node came back":                    {with(func(l *poolLook) { l.failed, l.untilNext, l.back = true, time.Minute, true }), poolStepTry},
+		"only a person can go on":                             {with(func(l *poolLook) { l.warning = "x" }), poolStepWarn},
+		"another model answers, a try does no harm":           {with(func(l *poolLook) { l.failed, l.rests, l.harmless = true, true, true }), poolStepTry},
+		"another model answers, a try does no harm, the wait": {with(func(l *poolLook) { l.failed, l.rests, l.harmless, l.untilNext = true, true, true, time.Minute }), poolStepLeave},
+		"only a person can go on, and it is left alone":       {with(func(l *poolLook) { l.warning, l.untilNext = "x", time.Minute }), poolStepLeave},
+		"only a person can go on, and it answers":             {with(func(l *poolLook) { l.warning, l.runs = "x", true }), poolStepLeave},
 	} {
 		if got := tc.look.step(); got != tc.want {
 			t.Errorf("%s: step %d, want %d", name, got, tc.want)
@@ -159,5 +162,28 @@ func TestHelperBackInTheSameRun(t *testing.T) {
 	c.poolNodeBackLocked("n2", true, false, "")
 	if !stale() {
 		t.Error("a new controller leaves a pool that was not whole")
+	}
+}
+
+// A pool whose model is gone from the library and from the node is not tried: only a person can go on.
+func TestPoolOfADeletedLibraryModel(t *testing.T) {
+	g := newNodeLink(t)
+	c := g.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes["n1"]
+	n.Pool, n.LoadPrefs, n.Hello, c.nodes["n2"].Hello = []string{"n2"}, &ModelLoad{Name: "m"}, gapPoolHello(), gapPoolHello()
+	n.Hello.Models = []ModelInfo{{Name: "m"}}
+	c.liveLocked("n1").conn = &nodeConn{}
+	if l := c.poolLookLocked("n1", time.Time{}, ""); l.warning != "" {
+		t.Errorf("the node has the model: %q", l.warning)
+	}
+	n.Hello.Models = nil
+	if l := c.poolLookLocked("n1", time.Time{}, ""); !strings.Contains(l.warning, "not in the library") || l.step() == poolStepTry {
+		t.Errorf("the model is nowhere: warning %q, step %d", l.warning, l.step())
+	}
+	c.models["m"] = &ModelRec{Name: "m"}
+	if l := c.poolLookLocked("n1", time.Time{}, ""); l.warning != "" {
+		t.Errorf("the library has the model: %q", l.warning)
 	}
 }
