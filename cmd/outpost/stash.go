@@ -107,7 +107,7 @@ func (c *Controller) stashAll() map[string]*Stash {
 			// A restart interrupted indexing: those resources start again with Reindex.
 			for _, r := range s.Resources {
 				if r.Status == resQueued || r.Status == resIndexing {
-					r.Status, r.Error, r.Done = resFailed, "interrupted by a restart; use Re-index to try again", 0
+					r.Status, r.Error, r.Warning, r.Done = resFailed, "interrupted by a restart; use Re-index to try again", "", 0
 				}
 			}
 			c.stash.m[s.ID] = s
@@ -445,11 +445,22 @@ func (c *Controller) stashSaveNew(s *Stash, fresh []*Resource) {
 	_ = s.saveLocked()
 }
 
+// Files wait for a node that is away for a moment (it restarts, rests after a failed job, or is paused): stashLook is the
+// time between two looks, and after stashPatience without a file getting through they are marked failed.
+var (
+	stashPatience = 15 * time.Minute
+	stashLook     = 5 * time.Second
+)
+
+// stashAway says whether err only means that no node can embed right now, so the same file is worth trying again.
+func stashAway(err error) bool { return retryIn(err) > 0 || errors.Is(err, errAllNodesAway) }
+
 // stashWork indexes queued resources one at a time, then returns.
 func (c *Controller) stashWork(s *Stash) {
 	var fresh []*Resource // indexed, but not on disk yet
 	var saved time.Time   // when the index was last written, and how long that took
 	var took time.Duration
+	var stuck time.Time // since when no node could embed; the files share this wait
 	save := func() {
 		start := time.Now()
 		c.stashSaveNew(s, fresh)
@@ -496,6 +507,25 @@ func (c *Controller) stashWork(s *Stash) {
 			}()
 			return c.stashIndexResource(ctx, s, r, saveDue)
 		}()
+		if err == nil {
+			stuck = time.Time{}
+		} else if stashAway(err) && ctx.Err() == nil {
+			if stuck.IsZero() {
+				stuck = time.Now()
+			}
+			if time.Since(stuck) < stashPatience {
+				s.mu.Lock()
+				r.Status, r.Done, r.Warning = resQueued, 0, "Waiting: "+explainErr(err)
+				s.mu.Unlock()
+				saveDue() // the files before it are ready meanwhile
+				select {
+				case <-ctx.Done(): // the file was removed, or the folder deleted
+				case <-time.After(stashLook):
+				}
+				cancel()
+				continue
+			}
+		}
 		cancel()
 		s.mu.Lock()
 		if err != nil {
@@ -503,6 +533,9 @@ func (c *Controller) stashWork(s *Stash) {
 			// them only when it has the new ones): dropping them here emptied
 			// the search in memory while passages.json still held them.
 			r.Status, r.Error = resFailed, explainErr(err)
+			if strings.HasPrefix(r.Warning, "Waiting: ") {
+				r.Warning = ""
+			}
 			s.Updated = time.Now()
 			_ = s.saveLocked()
 		} else {
@@ -634,7 +667,7 @@ func (c *Controller) stashRemoveResource(s *Stash, id string) bool {
 		if r.ID != id {
 			continue
 		}
-		if r.Status == resIndexing && s.curRes == id && s.cancel != nil {
+		if s.curRes == id && s.cancel != nil { // being indexed, or waiting for a node
 			s.cancel()
 		}
 		s.Resources = append(s.Resources[:i], s.Resources[i+1:]...)

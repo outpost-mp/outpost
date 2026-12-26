@@ -103,6 +103,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	old := false                  // a node was left out because its Outpost is too old for this job
 	resting := false              // a node was left out only because a job on it just failed
 	var rested time.Duration      // and the first of those is back after this
+	var off []string              // nodes left out only because they take no work now, and why
 	full, fullHas := false, false // a node was left out only because its memory is taken now; it has the model
 	now := time.Now()
 	c.mu.Lock()
@@ -113,10 +114,19 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		n := c.nodes[id]
 		online = online || n != nil
 		hb := c.peekLiveLocked(id).hb
-		if n == nil || n.Hello == nil || n.Hello.Runtime == nil || (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
+		if n == nil || n.Hello == nil || n.Hello.Runtime == nil {
 			continue
 		}
-		if until := c.peekLiveLocked(id).cooldown; !until.IsZero() && now.Before(until) {
+		why := ""
+		switch {
+		case hb != nil && hb.Paused:
+			why = "is paused"
+		case !n.Hours.open(now):
+			why = "is outside its working hours"
+		case c.pipelines[id] != nil:
+			why = "is busy with a pooled model"
+		}
+		if until := c.peekLiveLocked(id).cooldown; why == "" && !until.IsZero() && now.Before(until) {
 			if left := until.Sub(now); !resting || left < rested {
 				rested = left
 			}
@@ -128,6 +138,10 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			continue
 		}
 		if feature == "job.decide" && !decideNodeOK(n.Hello, m.Name) { // decide.go: llama.cpp build and RAM
+			continue
+		}
+		if why != "" {
+			off = append(off, c.nodeLabelLocked(id)+" "+why)
 			continue
 		}
 		has := false
@@ -151,6 +165,10 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	}
 	if len(cands) == 0 && resting && feature == "" {
 		return "", &askAgainErr{errors.New("the nodes that could do this are resting after a job that just failed: try again in a minute"), max(rested, time.Second)}
+	}
+	if len(cands) == 0 && len(off) > 0 {
+		sort.Strings(off)
+		return "", &askAgainErr{errors.New("no node takes this work right now: " + strings.Join(off, ", ")), retryMost}
 	}
 	if len(cands) == 0 {
 		if feature != "" {
