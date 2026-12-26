@@ -22,5 +22,10 @@ plan to result, read why something failed, add and update a node, change a setti
 - Projects say **Needs you** like the rest of the UI; a failed model load is told once; Send keeps the right edge beside an open pane.
 
 Found and left: the project list is sorted by name, not by last use; job names carry the planner's ids ("Writing t3", made by
-the controller). Two layout changes (the model first in a node's details, one heading row for a task in a project) wait for
-the owner's choice.
+the controller).
+
+Two layout changes the owner chose from a mockup on 2026-12-26 followed in a second PR:
+
+- **A node's details** open with the model, its whole name and its buttons, then a failed load; the meters follow, and the charts
+  fold into one line that stays as it was left (`histFold` in `web/nodes.js`).
+- **A task in a project's pane** has one heading row, as beside a plain chat: ‹ goes back to the threads.
