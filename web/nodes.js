@@ -569,34 +569,34 @@ function nodeCard(n, simple) {
       ${engineLine(n, false)}`;
   const modelBox = n.lending_to ? `<div class="model-box">
       <div class="row"><span class="dot ${hb && hb.rpc_endpoint ? 'on' : 'busy'}"></span><span class="grow">Lending memory to <b>${esc(n.lending_to)}</b>${hb && hb.rpc_endpoint ? '' : ' · starting'}</span></div>
-      <div class="sub wrap u15">Its RAM${(h.gpus || []).length ? ' and VRAM' : ''} hold part of ${esc(n.lending_to)}'s model. Unload that model to get this node back.</div>
       ${opView(n, true)}
+      <div class="sub wrap u15">Its RAM${(h.gpus || []).length ? ' and VRAM' : ''} hold part of ${esc(n.lending_to)}'s model. Unload that model to get this node back.</div>
     </div>` : hb && hb.engine && hb.engine_managed ? `<div class="model-box">
       <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow"><b>${esc(loaded)}</b> · ${hb.idle_unloaded ? '<span title="Stopped after sitting idle to free the GPU. It starts again on the next request, which takes a few minutes with vLLM.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}</span>
         <button class="small" data-act="load" data-id="${n.id}">Change…</button><button class="small" data-act="unload" data-id="${n.id}">Unload</button></div>
+      ${opView(n, true)}
       ${engineLine(n, true)}
       ${vllmSet}
       <div class="sub wrap u15">While a vLLM model is loaded it holds this node's GPU memory, so llama.cpp models cannot load here. Not on vLLM: memory pooling with other nodes and chat caches kept on the node.</div>
       ${hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
-      ${opView(n, true)}
     </div>` : hb && hb.engine ? `<div class="model-box">
       <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${ready ? (hb.inference_busy ? 'working' : 'ready') : 'not answering'}` : '<span class="muted">Waiting for the attached server</span>'}</span>
         ${attachBtns(n)}</div>
-      <div class="muted small">Served by ${esc(hb.engine)}, a model server attached to this node${h.attach ? ` at <span class="mono">${esc(h.attach.url)}</span>${h.attach.has_key ? ' (key set)' : ''}` : ''}. Outpost cannot load, change or unload models here. ${h.attach && h.attach.remote ? 'It was set up on the node for a server on another machine: to go back to llama.cpp, run <code>outpost engine detach</code> on the node.' : canAttach(n) ? 'Detach to go back to llama.cpp.' : 'To go back to llama.cpp, run <code>outpost engine detach</code> on the node.'}</div>
       ${opView(n, true)}
+      <div class="muted small">Served by ${esc(hb.engine)}, a model server attached to this node${h.attach ? ` at <span class="mono">${esc(h.attach.url)}</span>${h.attach.has_key ? ' (key set)' : ''}` : ''}. Outpost cannot load, change or unload models here. ${h.attach && h.attach.remote ? 'It was set up on the node for a server on another machine: to go back to llama.cpp, run <code>outpost engine detach</code> on the node.' : canAttach(n) ? 'Detach to go back to llama.cpp.' : 'To go back to llama.cpp, run <code>outpost engine detach</code> on the node.'}</div>
     </div>` : `<div class="model-box">
       <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? (hb.gpu_game ? '<span title="Unloaded because a game is running on this machine. It loads again a minute after the game ends.">game running</span>' : '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>') : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
+      ${opView(n, true)}
+      ${hb && hb.llama_error && !ready && !toldTwice ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${recRow(n, loaded)}
       ${h.freed_note && srvNow() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
       ${llamaSet}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
       ${engineSet}
-      ${hb && hb.llama_error && !ready && !toldTwice ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
-      ${opView(n, true)}
     </div>`;
   const paneTop = `${typedExeNote(n.exe_update, "this node's")}
     <div class="sub">${esc(cpu.model || 'CPU')} · ${(cpu.sockets || 1) > 1 ? cpu.sockets + ' sockets · ' : ''}${cpu.cores || '?'}C/${cpu.threads || '?'}T</div>
@@ -604,10 +604,11 @@ function nodeCard(n, simple) {
     <div class="metric"><span class="k">RAM</span>${bar(ramPct)}<span class="v">${hb ? bytes(hb.ram_used_bytes) + '/' + bytes(hb.ram_total_bytes) : '—'}</span></div>
     ${gpus}
     ${igpuLines(h)}
-    ${histBox(n)}
+    ${simple ? histFold(n) : histBox(n)}
     ${paused ? `<div class="note ${restWhy(n) ? '' : 'warn '}u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">${restWhy(n) ? 'Work anyway' : 'Resume'}</button>` : ''}</div>` : ''}${n.online && hb && hb.battery && hb.battery.bypass && !paused ? `<div class="note u17 nv-note">${esc(bypassText(hb.battery))}</div>` : ''}
     <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
-  if (simple) return `<div class="card">${paneTop}${modelBox}</div>`;
+  // The model comes first: what runs here, why it failed and the buttons for it are what the details are opened for.
+  if (simple) return `<div class="card">${modelBox}${paneTop}</div>`;
   return `<div class="card">
     <div class="node-top"><span class="dot ${n.online ? 'on' : ''}"></span><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span><span class="tag">${n.local ? 'this controller · ' : ''}${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(os)}</span></div>
 ${paneTop}
@@ -724,6 +725,19 @@ function spark(pts, key, h) {
 })();
 function histLast(pts, key) { for (let i = pts.length - 1; i >= 0; i--) if (pts[i][key] >= 0) return pts[i][key]; return -1; }
 const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' || key === 'ft' ? v.toFixed(1) + HIST_SERIES[key].unit : Math.round(v) + HIST_SERIES[key].unit;
+// The charts are one line in the details until they are opened; the choice is kept in the browser.
+let histOpen = false;
+try { histOpen = localStorage.getItem('outpost.nodeCharts') === '1'; } catch (e) { /* storage blocked */ }
+function histFold(n) {
+  const box = histBox(n);
+  return box && `<details class="hist-fold" data-keep="charts" ${histOpen ? 'open' : ''}><summary>Charts <span class="muted">· last hour, 24 hours, 7 or 90 days</span></summary>${box}</details>`;
+}
+document.addEventListener('click', (e) => {
+  const s = e.target.closest && e.target.closest('.hist-fold > summary');
+  if (!s) return;
+  histOpen = !s.parentElement.open; // the click has not opened or closed it yet
+  try { localStorage.setItem('outpost.nodeCharts', histOpen ? '1' : ''); } catch (x) { /* storage blocked */ }
+});
 // Full node card: every series the node reports, with its range over the hour.
 function histBox(n) {
   const pts = nodeHist[n.id] || [];

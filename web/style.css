@@ -2941,3 +2941,15 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .chat-bar > #chat-send { margin-left: auto; }
 .sp-cap > .section-head + label { margin-top: 0; }
 @media (max-width: 700px) { .place-t th, .place-t td { padding-left: 3px; padding-right: 3px; } .place-t select { padding: 3px 4px; font-size: 13px; } .place-t .pill { padding-left: 7px; padding-right: 7px; } }
+/* Node details: the model first with its whole name on its own line; the charts fold into one line. */
+.nd-body > .card > .model-box { margin: 0 0 12px; }
+.nd-body .model-box .row > .grow { flex: 1 1 calc(100% - 24px); white-space: normal; overflow-wrap: anywhere; }
+.hist-fold { margin: 8px 0; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.hist-fold > summary { cursor: pointer; }
+.hist-fold > .hist-box { margin-bottom: 0; border-top: 0; }
+/* A task in a project's pane has one heading row, as beside a chat: back on its left, open as a page and close on its right. */
+.pj-panel:has(> .page-task.in-pane:not(.hidden)) > .pj-panel-h { position: absolute; top: 0; left: 0; right: 0; z-index: 2; padding: 9px 8px 0; border: 0; background: none; pointer-events: none; }
+.pj-panel:has(> .page-task.in-pane:not(.hidden)) > .pj-panel-h > * { pointer-events: auto; }
+.pj-panel > .page-task.in-pane .task-bar { padding-left: 48px; padding-right: 76px; min-height: 47px; }
+.pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back-w { display: none; }
+.pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back { margin-left: 0; min-width: 30px; }
