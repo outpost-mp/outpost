@@ -24,12 +24,33 @@ func runOf(id string) Hello {
 	return h
 }
 
+// A machine that is switched off in the middle of an update comes back on the version it had.
+func TestUpdateCutOffByARestartIsShown(t *testing.T) {
+	g := newNodeLink(t)
+	g.connect("k1", runOf("run1"))
+	// Only the link broke: the same run still downloads.
+	if u := updateAfter(g, &UpdateStatus{Version: "9.9.9", State: "downloading", Updated: time.Now()}, runOf("run1")); u.State != "downloading" {
+		t.Fatalf("after a lost connection: %+v", u)
+	}
+	u := updateAfter(g, &UpdateStatus{Version: "9.9.9", State: "downloading", Updated: time.Now()}, runOf("run2"))
+	if u.State != "failed" || u.Version != "9.9.9" || !strings.Contains(u.Error, "still runs v"+Version) {
+		t.Fatalf("after the machine was switched off during the download: %+v", u)
+	}
+	g.eventually("the history says so", g.hasEvent("n1", "update_failed", "Update to 9.9.9 failed"))
+	if n := ownerTold(t, g.c, "update_failed"); !strings.Contains(n.Message, "still runs v"+Version) {
+		t.Fatalf("told: %+v", n)
+	}
+}
+
 // A rollback that did not happen must not turn into "updated" because the node's version is higher than the one asked for.
 func TestRefusedRollbackIsNotShownAsDone(t *testing.T) {
 	g := newNodeLink(t)
 	g.connect("k1", runOf("run1"))
 	if u := updateAfter(g, &UpdateStatus{Version: "0.1.0", State: "failed", Error: "refused", Updated: time.Now()}, runOf("run1")); u.State != "failed" || u.Error != "refused" {
 		t.Fatalf("a refused rollback after a reconnect: %+v", u)
+	}
+	if u := updateAfter(g, &UpdateStatus{Version: "0.1.0", State: "sent", Updated: time.Now()}, runOf("run2")); u.State != "failed" || !strings.Contains(u.Error, "still runs v"+Version) {
+		t.Fatalf("a rollback cut off by a restart: %+v", u)
 	}
 	h := runOf("run3")
 	h.AgentVersion = "0.1.0"

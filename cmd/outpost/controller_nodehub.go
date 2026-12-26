@@ -198,6 +198,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.liveLocked(n.ID).update = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
+	cutOff := c.updateCutOffLocked(n, &hello, sameRun)
 	trialNote := ""
 	if toldTrial {
 		// The node says it in every hello of its run. Counted again, it stopped a later update that was under way
@@ -208,8 +209,8 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	} else {
 		trialNote = c.trialFailedLocked(n, hello.TrialFailed)
 	}
-	if trialNote != "" && !c.updateNoteDueLocked(n.ID, time.Now()) {
-		trialNote = ""
+	if (trialNote != "" || cutOff != "") && !c.updateNoteDueLocked(n.ID, time.Now()) {
+		trialNote, cutOff = "", ""
 	}
 	mail := hello.RunID != "" && slices.Contains(hello.Features, linkFeature)
 	var got int64
@@ -277,6 +278,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	c.clearRepin(n.ID)
 	if trialNote != "" {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
+	}
+	if cutOff != "" {
+		go c.deliverNotification("update_failed", "Update failed", cutOff, "")
 	}
 
 	var readErr error
@@ -768,6 +772,22 @@ func updateArrived(was, is, version string) bool {
 		return is != was
 	}
 	return compareVersions(is, version) >= 0
+}
+
+// updateCutOffLocked ends an update or rollback that a node was busy with when it was switched off or restarted: it is
+// back in a new run on another version than the one asked for, and nobody goes on with it. Without this the update just
+// vanished from the page after ten minutes, and an update of all nodes waited for the node in vain. A node that says
+// itself why it went back is left to trialFailedLocked. Returns the line to notify with.
+func (c *Controller) updateCutOffLocked(n *NodeRec, hello *Hello, sameRun bool) string {
+	u := c.peekLiveLocked(n.ID).update
+	if u == nil || u.State == "done" || u.State == "failed" || hello.RunID == "" || sameRun || hello.TrialFailed != "" {
+		return ""
+	}
+	msg := "The machine or its node restarted before this was finished. It still runs v" + hello.AgentVersion + "; start it again."
+	c.liveLocked(n.ID).update = &UpdateStatus{Version: u.Version, State: "failed", Error: msg, Updated: time.Now()}
+	c.recordNodeEvent(n.ID, "update_failed", "Update to "+u.Version+" failed", msg)
+	log.Printf("node %s: the switch to %s was cut off by a restart", nodeInLog(displayName(n), n.ID), u.Version)
+	return displayName(n) + " could not switch to v" + u.Version + ": " + msg
 }
 
 // showTrialFailedLocked puts such a report on the Updates page. Both results are empty when it is not a report.
