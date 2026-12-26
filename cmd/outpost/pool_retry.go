@@ -125,6 +125,18 @@ func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	return fmt.Sprintf(" (tried again by itself in about %d minutes, unless another model runs on the node then; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 }
 
+// loadBackAfterTry has the main node load the model again that its own try of the pool took down, if it did: the node
+// knows which one, and does nothing while a model runs there. An older node ignores it. It is part of the try (ctx), so a
+// load or an unload that takes the node over waits until this is sent (waitPipeline), and wins.
+func (c *Controller) loadBackAfterTry(ctx context.Context, main string) {
+	c.mu.Lock()
+	nc := c.peekLiveLocked(main).conn
+	c.mu.Unlock()
+	if nc != nil && ctx.Err() == nil {
+		_ = nc.send("model.back", struct{}{})
+	}
+}
+
 // poolFreshLocked forgets a pool's failures: it loaded, a person loads it, or one of its nodes is back.
 func (c *Controller) poolFreshLocked(main string) {
 	c.peekLiveLocked(main).poolFails = 0

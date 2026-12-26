@@ -926,6 +926,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.vllm.wake("")
 				n.pushHeartbeat()
 			}()
+		case "model.back":
+			ticket := nextTicket() // in arrival order, here
+			go n.loadBack(ticket)
 		case "model.unload":
 			n.vllm.forget()
 			ticket := n.beginBoth()

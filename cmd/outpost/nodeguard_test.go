@@ -871,6 +871,7 @@ var readerQuick = map[string]string{
 	"n.sleepTouch":      "notes the time under the sleep state's lock",
 	"n.sleepRefused":    "notes the time under the sleep state's lock",
 	"n.acceptJob":       "makes the job known under n.mu; the job runs beside the reader",
+	"nextTicket":        "counts up",
 	"n.cancelJob":       "calls the job's cancel under n.mu",
 	"n.applySettings":   "sets fields under n.mu; what takes long is started beside it",
 	"n.closeCacheScope": "a rename under n.mu; the delete runs beside it",
