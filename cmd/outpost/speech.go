@@ -203,7 +203,7 @@ func (c *Controller) handleSpeechTranscribe(w http.ResponseWriter, r *http.Reque
 		code := 502
 		var ei *ErrInfo
 		switch {
-		case errors.Is(err, errNoSpeech) || errors.Is(err, errAllNodesAway) || strings.Contains(err.Error(), "no online node"):
+		case errors.Is(err, errNoSpeech) || errors.Is(err, errAllNodesAway) || retryIn(err) > 0 || strings.Contains(err.Error(), "no online node"):
 			code = 503
 		case errors.Is(err, context.Canceled):
 			return // the browser went away

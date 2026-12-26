@@ -87,11 +87,11 @@ func (c *Controller) anyVisionNode(pref string) bool {
 // visionNodeComing reports whether a node that is not ready this moment (it restarts, rests or sleeps) has a vision model
 // for pref. The answer waits for it like a message without a picture does (acquireInLine), so it is no reason to refuse.
 func (c *Controller) visionNodeComing(pref string) bool {
-	want := c.chatNodeVision
+	of, want := pref, c.chatNodeVision
 	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
-		pref, want = "auto", func(id string) bool { return c.chatNodeModel(id) == model && c.chatNodeVision(id) }
+		of, want = "auto", func(id string) bool { return c.chatNodeModel(id) == model && c.chatNodeVision(id) }
 	}
-	return c.nodeMayBecomeReady(pref, want) || c.wakeSleepersFor(pref, want)
+	return c.nodeMayBecomeReady(of, want) || c.wakeSleepersFor(pref, want)
 }
 
 func (c *Controller) handleChatImage(w http.ResponseWriter, r *http.Request) {

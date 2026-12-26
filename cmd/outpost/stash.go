@@ -455,6 +455,15 @@ var (
 // stashAway says whether err only means that no node can embed right now, so the same file is worth trying again.
 func stashAway(err error) bool { return retryIn(err) > 0 || errors.Is(err, errAllNodesAway) }
 
+// embedReady says why nothing can embed right now; nil when a node can.
+func (c *Controller) embedReady() error {
+	m, err := c.embedModel("")
+	if err == nil {
+		_, err = c.embedNode(m)
+	}
+	return err
+}
+
 // stashWork indexes queued resources one at a time, then returns.
 func (c *Controller) stashWork(s *Stash) {
 	var fresh []*Resource // indexed, but not on disk yet
@@ -518,9 +527,13 @@ func (c *Controller) stashWork(s *Stash) {
 				r.Status, r.Done, r.Warning = resQueued, 0, "Waiting: "+explainErr(err)
 				s.mu.Unlock()
 				saveDue() // the files before it are ready meanwhile
-				select {
-				case <-ctx.Done(): // the file was removed, or the folder deleted
-				case <-time.After(stashLook):
+				for again := true; again; {
+					select {
+					case <-ctx.Done(): // the file was removed, or the folder deleted
+					case <-time.After(stashLook):
+					}
+					// Only the node is looked for: the file itself may take a while to read.
+					again = ctx.Err() == nil && time.Since(stuck) < stashPatience && stashAway(c.embedReady())
 				}
 				cancel()
 				continue

@@ -629,6 +629,10 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		code := 507
 		if errors.Is(err, errChatBusy) {
 			code = 409
+		} else {
+			ch.mu.Lock()
+			ch.needOverride = "" // it was for this message
+			ch.mu.Unlock()
 		}
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
