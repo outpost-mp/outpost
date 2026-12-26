@@ -167,6 +167,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
+	toldTrial := false
+	if n.Hello != nil {
+		toldTrial = sameRun && n.Hello.TrialFailed == hello.TrialFailed
+	}
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	c.noteGPUsLocked(n.ID, n.Hello, &hello)
 	n.Hello = &hello
@@ -194,7 +198,16 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.liveLocked(n.ID).update = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
-	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
+	trialNote := ""
+	if toldTrial {
+		// The node says it in every hello of its run. Counted again, it stopped a later update that was under way
+		// and put back a hold the owner had lifted. Only a restarted controller has to show it once more.
+		if c.peekLiveLocked(n.ID).update == nil {
+			c.showTrialFailedLocked(n.ID, hello.TrialFailed)
+		}
+	} else {
+		trialNote = c.trialFailedLocked(n, hello.TrialFailed)
+	}
 	if trialNote != "" && !c.updateNoteDueLocked(n.ID, time.Now()) {
 		trialNote = ""
 	}
@@ -733,13 +746,11 @@ func (c *Controller) updateNoteDueLocked(id string, now time.Time) bool {
 // and that version is held so an automatic install does not send it again.
 // report is "<failed version>\n<message>". Returns the line to notify with.
 func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
-	failedVer, msg, ok := strings.Cut(report, "\n")
-	if !ok || msg == "" || failedVer == "" {
+	sent := c.peekLiveLocked(n.ID).update // what the controller last sent this node, if this run of it sent anything
+	failedVer, msg := c.showTrialFailedLocked(n.ID, report)
+	if msg == "" {
 		return ""
 	}
-	msg = clipBytes(msg, 300)
-	sent := c.peekLiveLocked(n.ID).update // what the controller last sent this node, if this run of it sent anything
-	c.liveLocked(n.ID).update = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
 	// A node cannot hold back a version nobody has sent: only the controller's own or an older one, or the version this
 	// controller sent to this very node. Nodes update before the controller, so the version a first node tried and left
 	// is newer than the controller's, and without the second case it was sent again at every automatic check.
@@ -748,6 +759,17 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	}
 	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)
 	return displayName(n) + ": " + msg
+}
+
+// showTrialFailedLocked puts such a report on the Updates page. Both results are empty when it is not a report.
+func (c *Controller) showTrialFailedLocked(id, report string) (version, msg string) {
+	version, msg, _ = strings.Cut(report, "\n")
+	if version == "" || msg == "" {
+		return "", ""
+	}
+	msg = clipBytes(msg, 300)
+	c.liveLocked(id).update = &UpdateStatus{Version: version, State: "failed", Error: msg, Updated: time.Now()}
+	return version, msg
 }
 
 // autoNodeName is the name Outpost gives a node whose machine is called host:
