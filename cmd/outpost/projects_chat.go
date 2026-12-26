@@ -566,7 +566,8 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
-	ws := &webStats{carried: pc.opinion != nil}
+	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
+	ws := &webStats{carried: pc.opinion != nil, prior: chatOutside(pc.conv)}
 	for _, m := range hist {
 		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
@@ -633,6 +634,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
+	}
+	if ws.tainted() || pr.outside {
+		outsideFrom(ctx).set() // the answer is saved with the mark, so the next turns still ask first
 	}
 	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))

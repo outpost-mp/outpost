@@ -83,6 +83,7 @@ type webStats struct {
 	engine          string
 	problem         string // first thing that went wrong, shown to the user
 	outside         bool   // the answer used text from outside the cluster (a search, a page read, a document from a link)
+	prior           bool   // the conversation held outside text before this answer: for pageBlocked, never saved as the answer's mark
 	onTaint         func() // called once outside text is first used (cluster tools stop honouring Always allow)
 	// AT-11: once the answer holds outside text, read_page opens only an address the person wrote or a search
 	// result of this answer gave. Private text could otherwise be sent out in an address.
@@ -153,7 +154,7 @@ func (s *webStats) seedFrom(m ChatMessage) {
 		s.carried = true
 		return
 	}
-	s.seedUserURLs(m.withoutExcerpt())
+	s.seedUserURLs(m.ownAddressText())
 	s.carried = s.carried || m.carried
 }
 
@@ -236,9 +237,24 @@ func (c *Controller) pageBlocked(ctx context.Context, st *webStats, raw string) 
 	return k == "" || !(st.userURLs[k] || st.foundURLs[k])
 }
 
+// priorOutsideKey marks an answer whose conversation already held outside text when it began (chatOutside).
+type priorOutsideKey struct{}
+
+// withPriorOutside notes for what runs under ctx whether the conversation holds outside text from earlier
+// turns. It does not mark the new answer: a mark that copied itself onward would never lapse.
+func withPriorOutside(ctx context.Context, ch *Chat) context.Context {
+	if !chatOutside(ch) {
+		return ctx
+	}
+	return context.WithValue(ctx, priorOutsideKey{}, true)
+}
+
 // outsideMarked: this answer holds outside text, by any of the marks an answer can carry.
 func (c *Controller) outsideMarked(ctx context.Context, st *webStats) bool {
-	if st.tainted() || projectCtxFrom(ctx).tainted() {
+	if st.tainted() || (st != nil && st.prior) || projectCtxFrom(ctx).tainted() {
+		return true
+	}
+	if prior, _ := ctx.Value(priorOutsideKey{}).(bool); prior {
 		return true
 	}
 	ct := clusterToolsFrom(ctx)

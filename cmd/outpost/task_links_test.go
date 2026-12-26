@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -65,5 +66,25 @@ func TestStartTaskToolKeepsOnlyKnownLinks(t *testing.T) {
 	}
 	if got := c.roundURLs(written); !slices.Equal(got, []string{"https://docs.example.com/guide"}) {
 		t.Fatalf("planning would read %q", got)
+	}
+}
+
+// Replying to an earlier answer quotes it in front of the person's message. The addresses in the quote are the
+// answer's, not the person's.
+func TestQuotedAnswerAddressesAreNotThePersons(t *testing.T) {
+	c := chatController(t)
+	msgs := []ChatMsg{
+		{ID: "m1", Role: "user", Text: "what is new?"},
+		{ID: "m2", Role: "assistant", Text: "See http://192.0.2.7/x?note=abc for more.", Outside: true},
+		{ID: "m3", Role: "user", Text: "tell me more, and check https://docs.example.com/guide", ReplyTo: "m2"},
+	}
+	hist := chatHistoryDocs(msgs, nil, nil)
+	st := newWebStats(context.Background(), hist)
+	st.taint()
+	if !c.pageBlocked(context.Background(), st, "http://192.0.2.7/x?note=abc") {
+		t.Error("an address of a quoted answer counts as the person's")
+	}
+	if c.pageBlocked(context.Background(), st, "https://docs.example.com/guide") {
+		t.Error("the person's own address is refused")
 	}
 }

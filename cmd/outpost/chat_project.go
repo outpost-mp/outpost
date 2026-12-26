@@ -46,6 +46,9 @@ func chatFromProjectMsg(m ProjectChatMsg) ChatMsg {
 }
 
 func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
+	if m.Role == "user" && m.Auto == "" && m.From != "" {
+		m.Auto = m.From // the project conversation sent it into this thread: not the person's words or addresses
+	}
 	return ProjectChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, Time: m.At, Tasks: m.Tasks, Who: m.Node, Error: m.Error, Cost: m.Cost,
 		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
 }

@@ -768,6 +768,9 @@ type ChatMessage struct {
 	// auto: a user message the person did not write: Outpost's report of a finished task, or a brief or report
 	// from another conversation of the project. Its addresses are not the person's. Never sent.
 	auto bool
+	// quote is the earlier message of the chat that Content starts with when the person used Reply (quoteReply).
+	// Its addresses are that message's, not this one's. Never sent on its own.
+	quote string
 	// excerpt is the part of Content that Outpost brought back from the conversation's older messages (chat_summary.go).
 	// Its addresses are not counted as the person's: it may quote an answer or a page. Never sent on its own.
 	// excerptRoom is what the history was cut for: the most the excerpt could have taken, so that the cut does not move with it.
@@ -784,6 +787,16 @@ func (m ChatMessage) withoutExcerpt() string {
 		if added != "" {
 			t = strings.Replace(t, added, "", 1)
 		}
+	}
+	return t
+}
+
+// ownAddressText is the message for the count of the person's own addresses: without what Outpost brought back
+// and without the earlier message a reply quotes.
+func (m ChatMessage) ownAddressText() string {
+	t := m.withoutExcerpt()
+	if m.quote != "" {
+		t = strings.Replace(t, m.quote, "", 1)
 	}
 	return t
 }

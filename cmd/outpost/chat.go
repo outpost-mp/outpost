@@ -857,6 +857,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	}
 	go func() {
 		defer cancel()
+		ctx = withPriorOutside(ctx, ch)                                           // for answers without the cluster tools, which take it from the chat themselves
 		direct := proj != nil && !cloud && pref != chatResearch && len(alts) == 0 // may skip the chat model (project_route_direct.go)
 		alone := false                                                            // and needs no pick for it
 		var status ChatMsg                                                        // a question about the threads that Outpost answers itself, also for a cloud planner (project_status_ask.go)
@@ -1026,7 +1027,8 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			text = "Describe this image."
 		}
 		typed := text
-		text = quoteReply(msgs, m.ReplyTo) + text
+		quote := quoteReply(msgs, m.ReplyTo)
+		text = quote + text
 		codeDoc := false
 		for _, d := range m.Docs {
 			codeDoc = codeDoc || needCodeDocRe.MatchString(d.Name)
@@ -1035,7 +1037,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != "")})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != "")})
 		if m.Role == "user" && len(m.Tasks) > 0 {
 			// The message was run as a task, not answered: say so, so the turns still alternate.
 			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})

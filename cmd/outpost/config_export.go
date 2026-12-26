@@ -119,9 +119,9 @@ var importedSettingFields = map[string]string{
 
 // importSideEffects is what must happen after the lock is released, as the Settings handler does it.
 type importSideEffects struct {
-	poolingOff  bool
-	localNode   *bool
-	kvChanged   bool // the chat cache setting changed: forget every key (controller_kvcache.go)
+	poolingOff bool
+	localNode  *bool
+	kvChanged  bool // the chat cache setting changed: forget every key (controller_kvcache.go)
 }
 
 // cleanImportedSettingsLocked puts next (this controller's settings with the file's values laid over them)
