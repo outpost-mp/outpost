@@ -46,6 +46,19 @@ func TestCLIHelp(t *testing.T) {
 	}
 }
 
+func TestHelpForTheOtherCommands(t *testing.T) {
+	for args, want := range map[string]string{"install": "install controller --restore", "install node": "--join TOKEN", "repin": "the controller has a new address", "version": "outpost version"} {
+		var out, errOut bytes.Buffer
+		if code := runHelp(strings.Fields(args), &out, &errOut); code != cliOK || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "outpost hwinfo") || strings.Contains(out.String(), "foreground") {
+			t.Errorf("outpost help %s: exit %d %s\n%s", args, code, errOut.String(), out.String())
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := runHelp([]string{"nosuch"}, &out, &errOut); code != 2 || out.Len() > 0 {
+		t.Errorf("outpost help nosuch: exit %d %q", code, out.String())
+	}
+}
+
 // Every command and subcommand has its lines in the help, and every line in the help is a command.
 func TestCLIHelpCoversEveryCommand(t *testing.T) {
 	for cmd, subs := range cliCommands {

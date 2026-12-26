@@ -58,10 +58,15 @@ exit codes: 0 done, 1 failed, 2 needs a person (questions or plan approval) or t
 `
 
 // cliHelpLines are the lines of cliHelpText for a command ("task", "task run"), all of them for "".
-func cliHelpLines(name string) string {
+func cliHelpLines(name string) string { return helpLines(cliHelpText, name) }
+
+func helpLines(text, name string) string {
 	var b strings.Builder
 	keep := false
-	for _, ln := range strings.SplitAfter(cliHelpText, "\n") {
+	for _, ln := range strings.SplitAfter(text, "\n") {
+		if strings.TrimSpace(ln) == "" || ln[0] != ' ' {
+			keep = false
+		}
 		if rest, ok := strings.CutPrefix(ln, "  outpost "); ok {
 			keep = name == "" || cliHelpNames(rest, name)
 		}
@@ -110,6 +115,12 @@ func cliExample(name string) string {
 func runHelp(args []string, out, errOut io.Writer) int {
 	name := strings.Join(args, " ")
 	if cliHelpLines(name) == "" {
+		var all strings.Builder
+		usageTo(&all) // install, node, doctor and the others that are not for a controller elsewhere
+		if own := helpLines(all.String(), name); own != "" {
+			fmt.Fprintf(out, "usage:\n%s", own)
+			return cliOK
+		}
 		if len(args) > 1 {
 			if _, ok := cliCommands[args[0]]; ok {
 				return cliUnknown(args[0], args[1], errOut)
