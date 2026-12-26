@@ -68,11 +68,15 @@ type orderWish struct {
 	kind  string // "load", "unload", "lend", "" (nothing is known)
 	model string
 	pool  []string
+	known bool   // prev is what the node ran before this load
+	prev  string // autoload.json then: the only other model the node may run when the load failed
 }
 
 type orderWorld struct {
 	t       *testing.T
 	seed    int64
+	quit    chan struct{} // closed when the test ends
+	rested  bool          // the next load starts from a cluster at rest, so what the node ran before is known
 	rng     *rand.Rand
 	dir     string
 	c       *Controller
@@ -81,8 +85,8 @@ type orderWorld struct {
 	last    map[string]time.Time
 	warned  map[string]bool
 	pooling bool
-	calm    bool          // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
-	clock   time.Duration // how far poolNow is ahead
+	calm    bool         // nothing is wrong with the nodes in this order: pools load, and stay up until something stops them
+	clock   atomic.Int64 // how far poolNow is ahead, as a time.Duration
 
 	mu      sync.Mutex
 	nodes   map[string]*orderNode
@@ -119,7 +123,7 @@ func (w *orderWorld) fail(format string, a ...any) {
 			if n.LoadPrefs != nil {
 				prefs = n.LoadPrefs.Name
 			}
-			lv := w.c.peekLiveLocked(id)
+			lv := w.c.liveLocked(id)
 			state = append(state, fmt.Sprintf("record %s: pool=%v prefs=%q due=%v gave=%v fails=%d stale=%v online=%v", id, n.Pool, prefs, n.PoolDue, n.PoolGave != nil, lv.poolFails, !lv.poolStale.IsZero(), lv.conn != nil))
 		}
 	}
@@ -156,14 +160,13 @@ func (w *orderWorld) serve() {
 }
 
 func newOrderWorld(t *testing.T, seed int64, ids ...string) *orderWorld {
-	w := &orderWorld{t: t, seed: seed, rng: rand.New(rand.NewSource(seed)), dir: t.TempDir(), pooling: true, last: map[string]time.Time{}, warned: map[string]bool{},
+	w := &orderWorld{t: t, seed: seed, quit: make(chan struct{}), rng: rand.New(rand.NewSource(seed)), dir: t.TempDir(), pooling: true, last: map[string]time.Time{}, warned: map[string]bool{},
 		nodes: map[string]*orderNode{}, ids: ids, wish: map[string]orderWish{}, deleted: map[string]bool{}, unheard: map[string]bool{}}
 	w.c = w.newController()
 	for _, id := range ids {
 		n := &orderNode{w: w, id: id, key: "key-" + id, version: orderNew, disk: map[string]bool{"m": true, "x": true}, inbox: make(chan orderMsg, 256)}
 		w.nodes[id] = n
 		go n.work()
-		t.Cleanup(func() { close(n.inbox) })
 		w.c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, KeyHash: hashSecret("node", n.key)}
 	}
 	w.c.mu.Lock()
@@ -172,6 +175,7 @@ func newOrderWorld(t *testing.T, seed int64, ids ...string) *orderWorld {
 	w.serve()
 	t.Cleanup(func() {
 		w.stopController()
+		close(w.quit)
 	})
 	for _, id := range ids {
 		w.connect(id, true)
@@ -185,10 +189,10 @@ func (n *orderNode) old() bool { return n.version == orderOld }
 
 func (n *orderNode) helloLocked() Hello {
 	h := *gapPoolHello()
-	h.Protocol, h.Hostname, h.AgentVersion, h.RunID = []int{ProtocolVersion}, "node-"+n.id, n.version, n.id+"-"+strconv.Itoa(n.run)
-	h.Features = []string{linkFeature}
-	if !n.old() {
-		h.Features = append(h.Features, featSaysPooled)
+	h.Protocol, h.Hostname, h.AgentVersion = []int{ProtocolVersion}, "node-"+n.id, n.version
+	h.Features = nil
+	if !n.old() { // an old node does not say which run of its program it is, and its reports are not numbered
+		h.RunID, h.Features = n.id+"-"+strconv.Itoa(n.run), []string{linkFeature, featSaysPooled}
 	}
 	if n.loaded != "" && n.err == "" {
 		h.LoadedModel = n.loaded
@@ -266,10 +270,15 @@ func (w *orderWorld) reachesLocked(token string) bool {
 
 // work does what the controller asks, one message after the other in the order they came, as a node's tickets see to.
 func (n *orderNode) work() {
-	for m := range n.inbox {
-		n.handle(m.env, m.run)
-		n.w.moves.Add(1)
-		n.w.busy.Add(-1)
+	for {
+		select {
+		case m := <-n.inbox:
+			n.handle(m.env, m.run)
+			n.w.moves.Add(1)
+			n.w.busy.Add(-1)
+		case <-n.w.quit:
+			return
+		}
 	}
 }
 
@@ -554,7 +563,7 @@ func (w *orderWorld) restartController() {
 	}
 	w.c.mu.Lock()
 	for id, p := range w.c.pipelines {
-		if p.byHand && len(w.c.nodes[id].Pool) == 0 {
+		if rec := w.c.nodes[id]; p.byHand && rec != nil && len(rec.Pool) == 0 {
 			w.wish[id] = orderWish{} // a load without a pool that a restart cuts off is not done again: the Nodes page says so (load_due.go)
 		}
 	}
@@ -596,13 +605,27 @@ func (w *orderWorld) rest() {
 
 // pass moves the clock on and lets the pool keeper look once.
 func (w *orderWorld) pass(d time.Duration) {
-	w.clock += d
+	w.clock.Add(int64(d))
+	sent := time.Now()
 	w.mu.Lock()
 	for _, id := range w.ids {
 		w.nodes[id].heartbeatLocked()
 	}
 	w.mu.Unlock()
-	time.Sleep(2 * time.Millisecond)
+	// The pool keeper looks once the controller has read those reports, however slow this machine is.
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		w.c.mu.Lock()
+		read := true
+		for _, lv := range w.c.lives {
+			if lv.conn != nil && (lv.hb == nil || lv.hb.recv.Before(sent)) {
+				read = false
+			}
+		}
+		w.c.mu.Unlock()
+		if read {
+			break
+		}
+	}
 	w.c.poolKeeperPass(w.last, w.warned)
 	w.moves.Add(1)
 }
@@ -657,6 +680,10 @@ func (w *orderWorld) freed(helpers, keep []string) {
 // load is a person's Load of a model on a node, alone or with a pool. It says whether the controller took it.
 func (w *orderWorld) load(id, model string, pool []string) bool {
 	was := w.helpersOf(id)
+	w.mu.Lock()
+	prev := w.nodes[id].saved
+	w.mu.Unlock()
+	defer func() { w.rested = false }()
 	b, _ := json.Marshal(map[string]any{"name": model, "pool": pool})
 	w.c.mu.Lock()
 	own := w.c.pipelines[id] != nil && !w.c.pipelines[id].auto // a person's own setup runs there
@@ -669,7 +696,7 @@ func (w *orderWorld) load(id, model string, pool []string) bool {
 	if code == 200 {
 		w.mu.Lock()
 		w.freed(was, pool)
-		w.wish[id] = orderWish{kind: "load", model: model, pool: pool}
+		w.wish[id] = orderWish{kind: "load", model: model, pool: pool, known: w.rested, prev: prev}
 		for _, h := range pool {
 			w.wish[h] = orderWish{kind: "lend"}
 		}
@@ -788,6 +815,10 @@ func (w *orderWorld) event() {
 			if h != id && len(pool) < 2 && w.rng.Intn(3) == 0 {
 				pool = append(pool, h)
 			}
+		}
+		if w.rng.Intn(2) == 0 {
+			w.rest()
+			w.rested = true
 		}
 		w.load(id, model, pool)
 	case k < 32: // a person unloads
@@ -930,7 +961,10 @@ func (w *orderWorld) quiet() func(what string) {
 		return func(string) {}
 	}
 	w.settle(4)
-	downs := map[string]int{}
+	downs, pools := map[string]int{}, map[string][]string{}
+	for _, id := range w.ids {
+		pools[id] = w.helpersOf(id)
+	}
 	w.mu.Lock()
 	for id, n := range w.nodes {
 		downs[id] = n.downs
@@ -940,10 +974,19 @@ func (w *orderWorld) quiet() func(what string) {
 	return func(what string) {
 		w.t.Helper()
 		w.settle(3)
+		// A helper too old to say that its program ran on is taken to have started anew, and its pool is loaded again.
+		oldHelper := map[string]bool{}
+		for _, id := range w.ids {
+			for _, h := range append(w.helpersOf(id), pools[id]...) {
+				w.mu.Lock()
+				oldHelper[id] = oldHelper[id] || w.nodes[h].old()
+				w.mu.Unlock()
+			}
+		}
 		w.mu.Lock()
 		var bad []string
 		for _, id := range w.ids {
-			if n := w.nodes[id]; n.downs != downs[id] {
+			if n := w.nodes[id]; n.downs != downs[id] && !oldHelper[id] {
 				bad = append(bad, id)
 			}
 		}
@@ -1058,7 +1101,7 @@ func (w *orderWorld) check(healed bool) {
 			if r.prefs != ws.model || !slices.Equal(r.pool, ws.pool) {
 				bad = append(bad, fmt.Sprintf("a person loaded %s with %v on %s; the record says %q with %v", ws.model, ws.pool, id, r.prefs, r.pool))
 			}
-			before := n.loaded == n.saved // what ran before a load that failed
+			before := n.loaded == n.saved && (!ws.known || n.loaded == ws.prev) // what ran before a load that failed
 			if answers && n.loaded != ws.model && !before {
 				bad = append(bad, fmt.Sprintf("a person loaded %s on %s, and it runs %s", ws.model, id, n.loaded))
 			}
@@ -1139,12 +1182,17 @@ func (w *orderWorld) heal() {
 	for _, id := range down {
 		w.connect(id, true)
 	}
+	on := true
+	w.pooling = true
+	w.c.mu.Lock()
+	w.c.settings.PoolingEnabled = &on
+	w.c.mu.Unlock()
 	w.say("everything is put in order")
 }
 
 func runPoolOrder(t *testing.T, seed int64, events int) {
 	w := newOrderWorld(t, seed, "a", "b", "c", "d", "e")
-	poolNow = func() time.Time { return time.Now().Add(w.clock) }
+	poolNow = func() time.Time { return time.Now().Add(time.Duration(w.clock.Load())) }
 	if seed%2 == 1 {
 		w.slow.Store(int64(20 * time.Millisecond))
 	}
@@ -1172,7 +1220,9 @@ func TestPoolOrders(t *testing.T) {
 	llamaReleases(t, nil, "b200")
 	orders, events := 15, 40
 	if s := os.Getenv("OUTPOST_POOL_ORDERS"); s != "" {
-		orders, _ = strconv.Atoi(s)
+		if orders, _ = strconv.Atoi(s); orders < 1 {
+			t.Fatalf("OUTPOST_POOL_ORDERS=%q is not a number of orders", s)
+		}
 	}
 	seeds := make([]int64, 0, orders)
 	if s := os.Getenv("OUTPOST_POOL_SEED"); s != "" {

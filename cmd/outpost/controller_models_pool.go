@@ -765,8 +765,14 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		}
 		look := c.poolLookLocked(id, last[id], settled)
 		step := look.step() // the rules are there (pool_rules.go); what follows only does what it says
-		if key := id + "/" + look.warning; step != poolStepWarn || !tlsWarned[key] {
+		if key := id + "/" + look.warning; look.warning == "" || !tlsWarned[key] {
 			maps.DeleteFunc(tlsWarned, func(k string, _ bool) bool { return strings.HasPrefix(k, id+"/") }) // what was said before is solved, or another thing is in the way now
+		}
+		if hb := c.peekLiveLocked(id).hb; n.PoolDue && look.runs && look.all && !look.back && hb != nil && hb.InferenceRdy {
+			// Whole after all: a load that ended while a helper's connection was away left the note standing, and the
+			// next restart of the controller would have loaded a working pool again for it.
+			n.PoolDue = false
+			c.saveNodesSoonLocked()
 		}
 		switch step {
 		case poolStepLeave:

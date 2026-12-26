@@ -49,9 +49,9 @@ func TestPoolEndsWithItsNotes(t *testing.T) {
 	defer c.mu.Unlock()
 	clean := func(what string) {
 		t.Helper()
-		n, lv := c.nodes["n1"], c.peekLiveLocked("n1")
-		if n.PoolGave != nil || lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() || !lv.poolBack.IsZero() {
-			t.Errorf("%s: notes of the old pool are left: gave %v, fails %d, next %v, stale %v, back %v", what, n.PoolGave, lv.poolFails, lv.poolNext, lv.poolStale, lv.poolBack)
+		n, lv := c.nodes["n1"], c.liveLocked("n1")
+		if n.PoolGave != nil || lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() {
+			t.Errorf("%s: notes of the old pool are left: gave %v, fails %d, next %v, stale %v", what, n.PoolGave, lv.poolFails, lv.poolNext, lv.poolStale)
 		}
 	}
 	note := func() {
@@ -122,5 +122,42 @@ func TestPlainCopyOfAPoolsModel(t *testing.T) {
 		if got, want := c.poolAnswersLocked("n1"), tc.hb.LoadedModel == "m" && !tc.plain; got != want {
 			t.Errorf("%s: the pool answers: %v", name, got)
 		}
+	}
+}
+
+// A helper that is back while its program ran on leaves a whole pool alone, and is the reason to try a failed one at once.
+func TestHelperBackInTheSameRun(t *testing.T) {
+	g := newNodeLink(t)
+	c := g.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes["n1"]
+	n.Pool, n.LoadPrefs = []string{"n2"}, &ModelLoad{Name: "m"}
+	stale := func() bool {
+		defer func() { c.liveLocked("n1").poolStale = time.Time{} }()
+		return !c.liveLocked("n1").poolStale.IsZero()
+	}
+	c.poolNodeBackLocked("n2", true, true, "")
+	if stale() {
+		t.Error("a whole pool is to be loaded again because a helper's connection dropped")
+	}
+	n.PoolGave = &poolGave{}
+	c.poolNodeBackLocked("n2", true, true, "")
+	if !stale() {
+		t.Error("a pool that failed is not tried when its helper is back")
+	}
+	n.PoolGave = nil
+	c.poolNodeBackLocked("n2", false, true, "")
+	if !stale() {
+		t.Error("a helper whose program started anew: the pool is not loaded again")
+	}
+	c.poolNodeBackLocked("n2", true, false, "")
+	if stale() {
+		t.Error("a new controller loads a whole pool again")
+	}
+	n.PoolDue = true
+	c.poolNodeBackLocked("n2", true, false, "")
+	if !stale() {
+		t.Error("a new controller leaves a pool that was not whole")
 	}
 }

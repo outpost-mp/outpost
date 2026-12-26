@@ -51,9 +51,9 @@ something changed; no try without every helper online; the wait after a failure;
 | A node is removed from the cluster | A helper: the pool goes on without it, or ends when it was the last. The main node: the helpers are freed |
 | A helper's program restarts (also an update, a rollback, a reboot) | It stopped lending, so the main node's model ended: the pool is loaded again when everyone is online |
 | The main node's program restarts | It comes back without the pool (a pool's tokens are never saved on a node): loaded again. If it loads another model by itself, state 4 |
-| A helper's connection to the controller drops and comes back, its program ran on | **Nothing.** The main node talks to the helper directly. If the helper really is gone, the main node says so |
+| A helper's connection to the controller drops and comes back, its program ran on | **Nothing** for a pool that is whole: the main node talks to the helper directly, and says so if the helper really is gone. A pool whose last try failed is tried at once |
 | The main node's connection drops and comes back with the model | Nothing |
-| The controller restarts | Nothing for a pool that was whole. A pool that was not whole when it stopped (`PoolDue`) is loaded again, because the new controller cannot know how far it came |
+| The controller restarts | Nothing for a pool that was whole. A pool that was not whole when it stopped (`PoolDue`) is loaded again, because the new controller cannot know how far it came. The pool keeper takes that note away once it sees the pool answer with every helper online |
 | A helper cannot be reached (a firewall) | New nodes notice before they stop the running model, so the model stays. The pool counts as failed |
 | The load fails late | The main node has already stopped its model. The controller asks it to load the earlier one again (`model.back`), after a person's Load too |
 | A new Outpost version, llama.cpp build or node setting | For state 4: one try. During an update of the nodes: not before the update has ended |
@@ -85,7 +85,7 @@ reports and `LoadedPooled`. A failure prints its seed and the events.
 ```sh
 go test ./cmd/outpost -run TestPoolOrders                          # the 15 orders every run plays, about a minute
 OUTPOST_POOL_ORDERS=500 go test ./cmd/outpost -run TestPoolOrders -timeout 60m
-OUTPOST_POOL_SEED=1007 go test ./cmd/outpost -run TestPoolOrders   # one order again
+OUTPOST_POOL_SEED=1007 go test ./cmd/outpost -run TestPoolOrders   # one order again (the events repeat, their timing only roughly)
 ```
 
 It does not cover llama.cpp build changes, updates of the nodes in waves, a model deleted from the library, vLLM, or

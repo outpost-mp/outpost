@@ -81,8 +81,8 @@ const featSaysPooled = "hb.pooled"
 
 // poolAnswersLocked says whether the pooled model of main answers there or is starting, by the node's last report.
 func (c *Controller) poolAnswersLocked(main string) bool {
-	n, lv := c.nodes[main], c.peekLiveLocked(main)
-	return n != nil && n.LoadPrefs != nil && lv.conn != nil && lv.hb != nil && lv.hb.LoadedModel == n.LoadPrefs.Name && (lv.hb.InferenceRdy || lv.hb.LlamaError == "") &&
+	n, hb, online := c.nodes[main], c.peekLiveLocked(main).hb, c.peekLiveLocked(main).conn != nil
+	return n != nil && n.LoadPrefs != nil && online && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") &&
 		!c.plainCopyLocked(main)
 }
 
@@ -99,18 +99,18 @@ func (c *Controller) plainCopyLocked(main string) bool {
 // poolLookLocked gathers the facts for one look at the pool of main. tried is when the pool keeper last tried it,
 // settled is from settledBuilds.
 func (c *Controller) poolLookLocked(main string, tried time.Time, settled string) poolLook {
-	n, lv := c.nodes[main], c.peekLiveLocked(main)
-	now := poolNow()
+	n, now := c.nodes[main], poolNow()
+	stale, next, hb, since := c.peekLiveLocked(main).poolStale, c.peekLiveLocked(main).poolNext, c.peekLiveLocked(main).hb, c.peekLiveLocked(main).conn.since
 	l := poolLook{
 		runs:      c.poolAnswersLocked(main),
 		rests:     c.poolRestsLocked(main),
 		failed:    n.PoolGave != nil,
-		back:      !lv.poolStale.IsZero() && lv.poolStale.After(tried),
+		back:      !stale.IsZero() && stale.After(tried),
 		all:       !slices.ContainsFunc(n.Pool, func(h string) bool { return c.peekLiveLocked(h).conn == nil }),
 		sinceTry:  now.Sub(tried),
-		untilNext: lv.poolNext.Sub(now),
+		untilNext: next.Sub(now),
 	}
-	if since := lv.conn.since; time.Since(since) < 30*time.Second && (lv.hb == nil || lv.hb.recv.Before(since)) {
+	if time.Since(since) < 30*time.Second && (hb == nil || hb.recv.Before(since)) {
 		l.justBack = true
 	}
 	if l.rests {
@@ -155,8 +155,10 @@ func (c *Controller) poolEndsLocked(main string) (helpers []string) {
 	}
 	helpers, n.Pool = n.Pool, nil
 	n.PoolDue, n.PoolGave = false, nil
-	if lv := c.peekLiveLocked(main); lv.poolFails != 0 || !lv.poolNext.IsZero() || !lv.poolStale.IsZero() || !lv.poolBack.IsZero() {
-		lv.poolFails, lv.poolNext, lv.poolStale, lv.poolBack = 0, time.Time{}, time.Time{}, time.Time{}
+	// (poolBack stays: it limits how often this node's pools go back to an earlier llama.cpp build, whichever pool.)
+	if c.peekLiveLocked(main).poolFails != 0 || !c.peekLiveLocked(main).poolNext.IsZero() || !c.peekLiveLocked(main).poolStale.IsZero() {
+		lv := c.liveLocked(main)
+		lv.poolFails, lv.poolNext, lv.poolStale = 0, time.Time{}, time.Time{}
 	}
 	return helpers
 }
@@ -179,7 +181,8 @@ func (c *Controller) poolNodeBackLocked(id string, sameRun, seenBefore bool, loa
 	}
 	// Not the same run: also a node too old to say which run it is. A new controller cannot tell what happened while
 	// the last one was away from a pool that was not whole then (PoolDue), so that one is loaded again too.
-	if !sameRun || !seenBefore && c.nodes[main].PoolDue {
+	// A pool whose last try failed is not whole either: there the helper that is back is the reason to try at once.
+	if m := c.nodes[main]; !sameRun || !seenBefore && m.PoolDue || m.PoolGave != nil {
 		c.liveLocked(main).poolStale = poolNow()
 	}
 }
