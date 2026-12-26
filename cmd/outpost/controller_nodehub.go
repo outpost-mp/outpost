@@ -186,17 +186,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		hb.InferenceRdy = false
 		c.liveLocked(n.ID).hb = &hb
 	}
-	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
-		c.liveLocked(n.ID).poolStale = time.Now() // a pooled main node came back: re-form now
-	}
-	if main := c.lendingToLocked(n.ID); main != "" && (seenBefore || !sameRun || c.nodes[main].PoolDue) {
-		// A helper came back: the main node's llama-server lost its connection
-		// to it and must be started again (the pool keeper does that). Not when it
-		// is the controller that was away and the helper's program ran on: the two
-		// nodes are connected to each other directly, and loading a large pooled
-		// model again after every controller restart takes many minutes.
-		c.liveLocked(main).poolStale = time.Now()
-	}
+	c.poolNodeBackLocked(n.ID, sameRun, seenBefore, hello.LoadedModel) // pool_rules.go
 	// Only on the switch to "done": its time marks when the update finished
 	// (the card's "updated" tag and plannedRestartLocked go by it), so a later
 	// ordinary reconnect must not move it.
@@ -489,8 +479,8 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 			if n := c.nodes[nodeID]; hb.Engine != "" && !hb.EngineManaged && n != nil && (len(n.Pool) > 0 || n.LoadPrefs != nil) {
 				// Its owner attached a model server: the model Outpost kept loaded there is gone, so
 				// forget it and let the helpers of its pool, if it had one, stop lending.
-				pool := n.Pool
-				n.LoadPrefs, n.Pool = nil, nil
+				pool := c.poolEndsLocked(nodeID)
+				n.LoadPrefs = nil
 				c.saveNodesLocked()
 				if len(pool) > 0 {
 					go c.releaseHelpers(pool, nil) // takes c.mu itself

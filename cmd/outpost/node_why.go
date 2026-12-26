@@ -124,10 +124,6 @@ func (c *Controller) markDropLocked(id string, nc *nodeConn, reason string, now 
 	if nc.drop != nil {
 		return
 	}
-	if main := c.lendingToLocked(id); main != "" && !controllerClosing.Load() && !c.nodes[main].PoolDue {
-		c.nodes[main].PoolDue = true // a helper is gone while the controller runs: its pool needs a new start (poolLoaded)
-		c.saveNodesSoonLocked()
-	}
 	d := &nodeDrop{reason: reason, at: now}
 	hb := c.peekLiveLocked(id).hb
 	switch reason {

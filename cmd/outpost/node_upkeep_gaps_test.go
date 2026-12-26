@@ -324,16 +324,13 @@ func TestWhyANodeDroppedOut(t *testing.T) {
 	if strings.Contains(nc.drop.text, "memory") || !nc.drop.at.Equal(now) {
 		t.Errorf("not full, never seen: %+v", nc.drop)
 	}
-	// The helper of a pool: its main node must load again, also after the controller restarted.
+	// The helper of a pool: that its connection dropped says nothing about the pool. Whether it must be loaded again
+	// shows when the helper is back (poolNodeBackLocked): only when its program started anew.
 	c = fuzzNodeController(t)
 	c.nodes = map[string]*NodeRec{"main": {ID: "main", Pool: []string{"n"}}, "n": {ID: "n"}}
 	c.markDropLocked("n", &nodeConn{}, dropClosed, now)
-	c.flushState()
-	if !c.nodes["main"].PoolDue {
-		t.Error("the pool is not set up again")
-	}
-	if s := savedNode(c, "main"); s == nil || !s.PoolDue {
-		t.Error("the pool is not set up again when the controller restarts first")
+	if c.nodes["main"].PoolDue {
+		t.Error("a helper's lost connection marked its pool as one to set up again")
 	}
 	if nodeInLog("", "n1") != "n1" || nodeInLog("n1", "n1") != "n1" || nodeInLog("box", "n1") != "box (n1)" {
 		t.Error("a node's name in the log")

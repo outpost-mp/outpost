@@ -177,7 +177,7 @@ func (c *Controller) poolGoesBack(ctx context.Context, id string, ml ModelLoad, 
 	}
 	c.mu.Lock()
 	n := c.nodes[id]
-	ok := n != nil && len(n.Pool) > 0 && time.Since(c.peekLiveLocked(id).poolBack) > poolBackEvery &&
+	ok := n != nil && len(n.Pool) > 0 && poolNow().Sub(c.peekLiveLocked(id).poolBack) > poolBackEvery &&
 		c.peekLiveLocked(id).poolStale.IsZero() // a member came back meanwhile: the pool keeper loads it again anyway
 	if ok {
 		for _, m := range append([]string{id}, n.Pool...) {
@@ -197,7 +197,7 @@ func (c *Controller) poolGoesBack(ctx context.Context, id string, ml ModelLoad, 
 		if ctx.Err() == nil {
 			log.Printf("the pool of %s did not load %s on llama.cpp %s either: %v", label, ml.Name, pr.good, explainErr(err))
 			c.mu.Lock()
-			c.liveLocked(id).poolBack = time.Now()
+			c.liveLocked(id).poolBack = poolNow()
 			c.mu.Unlock()
 		}
 		return first
