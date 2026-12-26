@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,5 +186,39 @@ func TestSkippedGPUCheckRunsOnceItCan(t *testing.T) {
 	waitUntil(t, "the node to tell of both results, which saves the cards it has", func() bool {
 		_, n := lastHello(t, sent())
 		return n == 2
+	})
+}
+
+// Re-check on the node's page promises a new timing at the next load. The timings kept for the choice between Vulkan and CUDA
+// answered in its place.
+func TestRecheckTimesTheCardAgain(t *testing.T) {
+	fakeDRM(t, []map[string]string{{"vendor": "0x1002", "mem_info_vram_total": "17179869184"}})
+	s := newStartNode(t)
+	sent := recordNodeSends(t, s.Node)
+	s.rt.Variant = "linux-x64-vulkan"
+	s.script("llama-bench", `echo '[{"n_gen":32,"avg_ts":'$(cat "$d/speed$4")'}]'`) // -m model -ngl N
+	s.write("speed0", "20")
+	s.write("speed99", "5")
+	s.model("little", "little.gguf")
+	s.manifest("little", ModelFile{Path: "little.gguf", Bytes: 9 << 30})
+	s.recordGPUTrial(detectHardware().checkGPUs(), GPUTrial{Variant: "win-x64-cuda", GPUTPS: 70, CPUTPS: 10})
+	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || !c.Slower || c.GPUTPS != 5 {
+		t.Fatalf("the card is slow: %+v", c)
+	}
+	s.write("speed99", "100") // a better driver
+	b, _ := json.Marshal(s.rt)
+	if err := os.WriteFile(filepath.Join(s.llamaDir(), "current.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.clearGPUCheck()
+	if c := s.ensureGPUCheck(s.rt, "little", false); c == nil || c.Slower || c.GPUTPS != 100 {
+		t.Errorf("after Re-check: %+v", c)
+	}
+	if trialFor(s.gpuTrials(detectHardware().checkGPUs()), "win-x64-cuda") == nil {
+		t.Error("the timing of the other build is gone: the node would fetch that build again")
+	}
+	waitUntil(t, "the node to tell of its results", func() bool {
+		_, n := lastHello(t, sent())
+		return n == 3
 	})
 }

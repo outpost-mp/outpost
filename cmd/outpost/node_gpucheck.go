@@ -78,6 +78,9 @@ func (n *Node) currentGPUCheck(gpus []GPUInfo) *GPUCheck {
 // clearGPUCheck forgets the result, so the next load checks again.
 func (n *Node) clearGPUCheck() {
 	_ = os.Remove(n.gpuCheckFile())
+	if rt := n.currentRuntime(); rt != nil {
+		n.dropGPUTrial(rt.Variant) // it would answer in place of a new timing
+	}
 	n.clearSpecVerdicts()
 	n.clearMoeVerdicts()
 	go n.resendHello()

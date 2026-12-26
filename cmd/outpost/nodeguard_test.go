@@ -877,7 +877,7 @@ var readerQuick = map[string]string{
 	"n.closeCacheScope": "a rename under n.mu; the delete runs beside it",
 	"n.kvDrop":          "notes the ids; the files are removed beside it",
 	"n.cancelTune":      "calls a cancel",
-	"n.clearGPUCheck":   "removes three small files",
+	"n.clearGPUCheck":   "removes three small files and rewrites one",
 	"n.opBegin":         "counts an operation under n.mu",
 	"n.peerGrant":       "notes a token",
 	"n.stopFetch":       "calls a cancel",
