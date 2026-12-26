@@ -183,7 +183,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this node cannot run vLLM: " + ei.Why})
 		return
-	case ei.Installing || (op != nil && op.Op == "engine" && op.State == "preparing"):
+	case ei.Installing || (op != nil && op.Op == "engine" && op.State == "preparing" && op.conn == nc): // on an earlier connection it was lost with that, or the hello since then says Installing
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "vLLM is already being installed on this node"})
 		return

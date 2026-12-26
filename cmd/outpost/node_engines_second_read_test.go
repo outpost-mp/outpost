@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,36 @@ func TestAPictureReportsItsOwnMemory(t *testing.T) {
 	if fit, _ := genFit(sdxl, 512, 512, 0, small, 16<<30, 32<<30); fit != fitVRAM {
 		t.Errorf("a picture of 512 pixels on a card with 16 GB is now %q", fit)
 	}
+}
+
+// The message that asks for the install can be lost with its connection. The next click must not be turned away with
+// "already being installed" for as long as the controller runs.
+func TestVLLMInstallCanBeAskedForAgainAfterALostConnection(t *testing.T) {
+	c := bestAllCtl()
+	c.nodes["a"].Hello.Arch = "riscv64" // no uv for it: the request ends there, without a download
+	c.nodes["a"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Eligible: true}}
+	post := func() (int, string) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/nodes/a/engine", strings.NewReader(`{"engine":"vllm"}`))
+		r.SetPathValue("id", "a")
+		c.handleInstallEngine(w, r)
+		return w.Code, w.Body.String()
+	}
+	c.setNodeOp("a", OpStatus{Op: "engine", Target: engineVLLM, State: "preparing"})
+	if code, said := post(); code != 409 {
+		t.Errorf("a second click on the same connection: %d %s", code, said)
+	}
+	c.mu.Lock()
+	c.liveLocked("a").conn = &nodeConn{} // the node is back, and its hello says nothing of an install
+	c.mu.Unlock()
+	if code, said := post(); code != 202 {
+		t.Errorf("after the node came back: %d %s", code, said)
+	}
+	waitFor(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.peekLiveLocked("a").op.State == "failed"
+	})
 }
 
 func genOut(t *testing.T, res JobResult) (out GenOutput) {
