@@ -3,15 +3,20 @@
 package sandbox
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // echoSocket is a unix socket of the node's account outside the job's folders, like its D-Bus session
@@ -57,6 +62,9 @@ func inode(fi os.FileInfo) uint64 { return fi.Sys().(*syscall.Stat_t).Ino }
 func needPrivateRoot(t *testing.T) {
 	t.Helper()
 	if !sandboxProbe().Root {
+		if os.Getenv("OUTPOST_TEST_SEALED") != "" { // testing/sealed.sh: the machine was set up for it
+			t.Fatal("no private file tree here, although the machine allows user namespaces")
+		}
 		t.Skip("this machine does not allow a private file tree (user namespaces are blocked)")
 	}
 }
@@ -284,6 +292,7 @@ func TestSandboxReadOnlyFilesKeepModeAndTimes(t *testing.T) {
 			if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
+			os.Chmod(p, 0o755) // whatever the umask
 			os.Chtimes(p, old, old)
 			progs = append(progs, p)
 		}
@@ -314,12 +323,15 @@ func TestSandboxNoSetuidFilesInJobFolder(t *testing.T) {
 		t.Skip("no seccomp filter for this processor")
 	}
 	script := "for f in a b c d e; do cp /bin/sh $f; done; chmod 4755 a; chmod 2755 b; chmod 0750 c && echo plain-ok"
-	if _, err := os.Stat("/usr/bin/python3"); err == nil { // the other calls that set a mode
+	withPython := false
+	if _, err := os.Stat("/usr/bin/python3"); err == nil { // the other calls that set a mode, and a file made with one
+		withPython = true
 		script += `; python3 -c 'import os
-for f, how in (("d", lambda: os.fchmod(os.open("d", os.O_RDONLY), 0o4755)), ("e", lambda: os.chmod("e", 0o6755, follow_symlinks=False))):
+def made(): os.close(os.open("f", os.O_CREAT | os.O_WRONLY, 0o2640))
+for f, how in (("d", lambda: os.fchmod(os.open("d", os.O_RDONLY), 0o4755)), ("e", lambda: os.chmod("e", 0o6755)), ("f", made)):
     try:
         how()
-    except OSError as e:
+    except PermissionError:
         print("refused", f)'`
 	}
 	for _, mode := range []string{Basic, Strict} {
@@ -327,14 +339,21 @@ for f, how in (("d", lambda: os.fchmod(os.open("d", os.O_RDONLY), 0o4755)), ("e"
 		if r.err != nil || !strings.Contains(r.stdout, "plain-ok") {
 			t.Fatalf("%s: %+v", mode, r)
 		}
+		if withPython && !(strings.Contains(r.stdout, "refused d") && strings.Contains(r.stdout, "refused e") && strings.Contains(r.stdout, "refused f")) {
+			t.Errorf("%s: not every way was refused: %+v", mode, r)
+		}
 		for _, f := range []string{"a", "b", "c", "d", "e"} {
-			st, err := os.Stat(filepath.Join(dir, f))
-			if err != nil || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
-				t.Errorf("%s: %s: %v %v", mode, f, st.Mode(), err)
+			if st, err := os.Stat(filepath.Join(dir, f)); err != nil {
+				t.Errorf("%s: %s: %v", mode, f, err)
+			} else if st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+				t.Errorf("%s: %s: %v", mode, f, st.Mode())
 			}
 		}
-		if st, _ := os.Stat(filepath.Join(dir, "c")); st.Mode().Perm() != 0o750 {
-			t.Errorf("%s: a plain mode was not set: %v", mode, st.Mode())
+		if _, err := os.Stat(filepath.Join(dir, "f")); err == nil {
+			t.Errorf("%s: a file was made with a special bit", mode)
+		}
+		if st, err := os.Stat(filepath.Join(dir, "c")); err != nil || st.Mode().Perm() != 0o750 {
+			t.Errorf("%s: a plain mode was not set: %v", mode, err)
 		}
 	}
 }
@@ -344,26 +363,120 @@ func TestMountsUnder(t *testing.T) {
 40 36 0:30 /usr /usr rw,nosuid,nodev,relatime - ext4 /dev/sda1 rw
 41 40 0:31 / /usr/lib/x\040y ro,noexec,nosymfollow shared:2 - tmpfs tmpfs rw
 42 36 0:32 / /usrx rw - tmpfs tmpfs rw
+43 40 0:33 / /usr/auto rw,relatime - autofs systemd-1 rw
+44 43 0:34 / /usr/auto rw,nosuid,nodev,noexec - binfmt_misc binfmt_misc rw
 `
 	got := mountsUnder(info, "/usr")
+	if len(got) == 3 && got[2].at == "/usr/auto" && got[2].flags == syscall.MS_RELATIME|syscall.MS_NODEV|syscall.MS_NOEXEC {
+		got = got[:2] // two mounts on one place: one entry, with the options of both
+	} else {
+		t.Fatalf("two mounts on one place: %+v", got)
+	}
 	if len(got) != 2 || got[0].at != "/usr" || got[0].flags != syscall.MS_NODEV|syscall.MS_RELATIME ||
 		got[1].at != "/usr/lib/x y" || got[1].flags != syscall.MS_NOEXEC|256 {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestModeBitsProgramJumpsStayInside(t *testing.T) {
-	if len(modeBitsArchs) == 0 {
-		t.Skip("no table for this processor")
+// runFilter runs a seccomp program on one call, as the kernel would.
+func runFilter(t *testing.T, prog []sockFilter, arch, nr uint32, args ...uint64) uint32 {
+	t.Helper()
+	data := make([]byte, 64)
+	binary.LittleEndian.PutUint32(data[0:], nr)
+	binary.LittleEndian.PutUint32(data[4:], arch)
+	for i, a := range args {
+		binary.LittleEndian.PutUint64(data[16+8*i:], a)
 	}
-	prog := modeBitsProgram(modeBitsArchs)
-	for i, in := range prog {
-		if in.Code&0x07 == 0x05 && (i+1+int(in.Jt) >= len(prog) || i+1+int(in.Jf) >= len(prog)) { // BPF_JMP
-			t.Fatalf("instruction %d jumps past the end", i)
+	var acc uint32
+	for pc := 0; pc < len(prog); pc++ {
+		switch in := prog[pc]; in.Code {
+		case bpfLdAbs:
+			acc = binary.LittleEndian.Uint32(data[in.K:])
+		case bpfJeq:
+			if acc == in.K {
+				pc += int(in.Jt)
+			} else {
+				pc += int(in.Jf)
+			}
+		case bpfJset:
+			if acc&in.K != 0 {
+				pc += int(in.Jt)
+			} else {
+				pc += int(in.Jf)
+			}
+		case bpfRet:
+			return in.K
+		default:
+			t.Fatalf("instruction %d: unknown code %#x", pc, in.Code)
 		}
 	}
-	if last := prog[len(prog)-1]; last.Code != 0x06 {
-		t.Fatal("does not end with a return")
+	t.Fatal("ran past the end of the program")
+	return 0
+}
+
+func TestModeBitsFilter(t *testing.T) {
+	const junk = 0xffff_ffff_0000_0000 // the high half of an argument is not looked at
+	for name, archs := range map[string][]modeArch{"amd64": modeBitsAMD64, "arm64": modeBitsARM64} {
+		prog := modeBitsProgram(archs)
+		if len(prog) > 4096 {
+			t.Fatalf("%s: program too long", name)
+		}
+		for _, a := range archs {
+			for _, c := range a.calls {
+				args := func(mode, flags uint64) []uint64 {
+					out := make([]uint64, 6)
+					if c.flags >= 0 {
+						out[c.flags] = flags
+					}
+					out[c.mode] = mode | junk
+					return out
+				}
+				what := fmt.Sprintf("%s arch %#x call %d", name, a.arch, c.nr)
+				if c.mode < 0 {
+					if got := runFilter(t, prog, a.arch, c.nr); got != retENOSYS {
+						t.Errorf("%s: %#x", what, got)
+					}
+					continue
+				}
+				for mode, want := range map[uint64]uint32{0o4755: retEPERM, 0o2755: retEPERM, 0o6000: retEPERM, 0o755: retAllow, 0o1777: retAllow, 0o100644: retAllow} {
+					if got := runFilter(t, prog, a.arch, c.nr, args(mode, 0x40|0x80000)...); got != want { // O_CREAT|O_CLOEXEC
+						t.Errorf("%s mode %o: %#x, want %#x", what, mode, got, want)
+					}
+				}
+				if c.flags >= 0 {
+					if got := runFilter(t, prog, a.arch, c.nr, args(0o4755, 0x80000)...); got != retAllow {
+						t.Errorf("%s: an open that makes no file was refused for what stood in its unused mode", what)
+					}
+					if got := runFilter(t, prog, a.arch, c.nr, args(0o4755, 0x410000)...); got != retEPERM { // O_TMPFILE
+						t.Errorf("%s: a nameless file with special bits passed", what)
+					}
+				}
+			}
+			for _, nr := range []uint32{0, 1, 3, 59, 221, 9999} { // calls that are in no table
+				known := slices.ContainsFunc(a.calls, func(c modeCall) bool { return c.nr == nr })
+				if got := runFilter(t, prog, a.arch, nr, 0o4755, 0o4755, 0o4755, 0o4755); !known && got != retAllow {
+					t.Errorf("%s arch %#x: call %d refused: %#x", name, a.arch, nr, got)
+				}
+			}
+			if a.x32 {
+				if got := runFilter(t, prog, a.arch, 0x40000000|90, 0, 0o755); got != retEPERM {
+					t.Errorf("%s: an x32 call passed: %#x", name, got)
+				}
+			}
+		}
+		if got := runFilter(t, prog, 0xC00000F3, 90, 0, 0o4755); got != retAllow { // riscv64: not looked at
+			t.Errorf("%s: a program of another processor type was refused: %#x", name, got)
+		}
+	}
+	// The numbers, against the kernel's tables for this build.
+	want := map[string][]uint32{
+		"amd64": {unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2, unix.SYS_OPENAT, unix.SYS_MKNODAT, unix.SYS_OPENAT2, unix.SYS_IO_URING_SETUP},
+		"arm64": {unix.SYS_FCHMOD, unix.SYS_FCHMODAT, unix.SYS_FCHMODAT2, unix.SYS_OPENAT, unix.SYS_MKNODAT, unix.SYS_OPENAT2, unix.SYS_IO_URING_SETUP},
+	}[runtime.GOARCH]
+	for _, nr := range want {
+		if !slices.ContainsFunc(modeBitsArchs[0].calls, func(c modeCall) bool { return c.nr == nr }) {
+			t.Errorf("call %d is missing from this processor's table", nr)
+		}
 	}
 }
 
@@ -375,14 +488,48 @@ func TestSandboxWritableFolderInsideReadOnlyOne(t *testing.T) {
 	rw := filepath.Join(ro, "out")
 	os.MkdirAll(rw, 0o755)
 	os.WriteFile(filepath.Join(ro, "keep"), []byte("x"), 0o644)
+	os.Chmod(filepath.Join(ro, "keep"), 0o644)
 	r, _ := runSandboxedIn(t, root, Basic, ExecSpec{Argv: []string{"sh", "-c",
-		"echo hi > " + rw + "/made && chmod 600 " + rw + "/made && echo wrote; echo no > " + ro + "/keep || echo kept; chmod 600 " + ro + "/keep || echo mode-kept"}},
+		"echo hi > " + rw + "/made && chmod 600 " + rw + "/made && echo wrote; echo no > " + ro + "/keep; chmod 600 " + ro + "/keep; true"}},
 		func(in *Input) { in.ExtraRO, in.ExtraRW = []string{ro}, []string{rw} })
-	if r.err != nil || !strings.Contains(r.stdout, "wrote") || !strings.Contains(r.stdout, "kept") || !strings.Contains(r.stdout, "mode-kept") {
+	if r.err != nil || !strings.Contains(r.stdout, "wrote") {
 		t.Fatalf("%+v", r)
 	}
 	if b, _ := os.ReadFile(filepath.Join(rw, "made")); string(b) != "hi\n" {
 		t.Fatalf("file in the writable folder: %q", b)
+	}
+	b, _ := os.ReadFile(filepath.Join(ro, "keep"))
+	if st, err := os.Stat(filepath.Join(ro, "keep")); err != nil || string(b) != "x" || st.Mode() != 0o644 {
+		t.Fatalf("file in the read-only folder: %q %v %v", b, st.Mode(), err)
+	}
+}
+
+// Read-only folders listed in any order, one inside the other, still give a tree, and all of it is read-only.
+func TestSandboxReadOnlyFolderListedAfterOneInsideIt(t *testing.T) {
+	needPrivateRoot(t)
+	root := t.TempDir()
+	outer := filepath.Join(root, "extra")
+	inner := filepath.Join(outer, "sub")
+	os.MkdirAll(inner, 0o755)
+	for _, f := range []string{filepath.Join(outer, "a"), filepath.Join(inner, "b")} {
+		os.WriteFile(f, []byte("x"), 0o644)
+		os.Chmod(f, 0o644)
+	}
+	for _, order := range [][]string{{inner, outer}, {outer, inner}, {"/etc"}} {
+		r, _ := runSandboxedIn(t, root, Basic, ExecSpec{Argv: []string{"sh", "-c",
+			"cat " + outer + "/a " + inner + "/b; chmod 600 " + outer + "/a " + inner + "/b; cat /etc/hosts >/dev/null && echo hosts-ok"}},
+			func(in *Input) { in.ExtraRO = order })
+		if r.err != nil || r.exit != 0 || !strings.Contains(r.stdout, "hosts-ok") {
+			t.Fatalf("%v: %+v", order, r)
+		}
+		if order[0] != "/etc" && !strings.Contains(r.stdout, "xx") {
+			t.Errorf("%v: could not read both files: %+v", order, r)
+		}
+		for _, f := range []string{filepath.Join(outer, "a"), filepath.Join(inner, "b")} {
+			if st, _ := os.Stat(f); st.Mode() != 0o644 {
+				t.Errorf("%v: %s is now %v", order, f, st.Mode())
+			}
+		}
 	}
 }
 
@@ -395,7 +542,11 @@ func TestRootHelpersRefuseOutsideAFreshMountNamespace(t *testing.T) {
 	if err := freshMountNS(mountNSMark()); err == nil {
 		t.Error("the caller's own mounts: must refuse")
 	}
-	if err := freshMountNS("1"); err != nil {
-		t.Errorf("other mounts: %v", err)
+	// Another mark alone is not enough: this test process has the machine's whole range of user ids, which
+	// the helper never has when the node starts it. (With one id only, as inside the helper, it would pass.)
+	if b, _ := os.ReadFile("/proc/self/uid_map"); len(strings.Fields(string(b))) == 3 && strings.Fields(string(b))[2] != "1" {
+		if err := freshMountNS("1"); err == nil {
+			t.Error("a made-up mark outside a user namespace of one id: must refuse")
+		}
 	}
 }

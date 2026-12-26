@@ -406,7 +406,7 @@ func (c *Controller) loadModels() {
 			// Never written by Outpost itself since the file lists are checked as they arrive. The record
 			// stays listed, without its files, so it can be removed on the Models page.
 			log.Printf("model %s: its saved file list leads outside its folder; not used", m.Name)
-			m.Files, m.HFFiles, m.Status = nil, nil, "failed"
+			m.Files, m.HFFiles, m.Status, m.WaitNet, m.Repo = nil, nil, "failed", false, "" // nothing left that Retry could work from
 			m.Error = "the saved file list of this model is damaged; remove the model and add it again"
 		}
 		resume := m.ResumeOnStart

@@ -30,7 +30,8 @@ import (
 //	netns     an empty network namespace through a user namespace (strict, network off)
 //	llnet     Landlock TCP rules (kernel 6.7+), used when user namespaces are not allowed
 //	seccomp   deny list for ptrace, mount, bpf, kernel modules, keyrings and the like (strict)
-//	modebits  no file can be given the setuid or setgid bit (modebits_linux.go), in every mode
+//	readonly  in the private tree, the folders a command may only read are read-only mounts
+//	modebits  no setuid or setgid bit on files or folders (modebits_linux.go), in every mode
 //	caps      all capabilities dropped, no_new_privs set
 //	rlimit    file size and core dump limits
 const (
@@ -106,16 +107,12 @@ var runProbe = func(arg string, ns uintptr) (ok, unanswered bool) {
 	if arg == "--probe-root" {
 		args = append(args, mountNSMark())
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return false, false
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), args...)
+	cmd := exec.CommandContext(ctx, selfExe, args...) // this very program, as in Wrap: the helper must know the mark
 	cmd.WaitDelay = time.Second
 	setNS(cmd, ns)
-	err = cmd.Run()
+	err := cmd.Run()
 	return err == nil, noAnswer(ctx, err)
 }
 
@@ -190,6 +187,9 @@ func Layers(mode string) []string {
 	}
 	if c.Root || c.ABI >= 9 {
 		l = append(l, "sockets")
+	}
+	if c.Root {
+		l = append(l, "readonly") // read-only folders are read-only mounts (not with OUTPOST_SANDBOX_EXTRA_RO=/)
 	}
 	if c.ABI >= 6 {
 		l = append(l, "signals")
@@ -366,7 +366,8 @@ func RunChild(args []string) {
 			die(125, "landlock: %v", err)
 		}
 	}
-	if err := applyModeBits(); err != nil {
+	// Basic mode never needed seccomp filters: on a kernel built without them it goes on as before.
+	if err := applyModeBits(); err != nil && (p.Mode == Strict || !(errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS))) {
 		die(125, "seccomp: %v", err)
 	}
 	if p.Seccomp {
