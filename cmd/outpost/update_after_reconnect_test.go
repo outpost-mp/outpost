@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -88,5 +90,43 @@ func TestFailedTrialIsReportedOnce(t *testing.T) {
 	defer g.c.mu.Unlock()
 	if u := g.c.peekLiveLocked("n1").update; u == nil || u.State != "failed" || g.c.settings.GitHubHoldVersion != "" {
 		t.Fatalf("after a controller restart: %+v, hold %q", u, g.c.settings.GitHubHoldVersion)
+	}
+}
+
+// An update or rollback that could not be sent leaves the node as it was, not "requested" for ten minutes.
+func TestUnsentUpdateIsNotLeftRequested(t *testing.T) {
+	g := newNodeLink(t)
+	h := runOf("run1")
+	h.OS, h.Arch, h.RollbackTo = "linux", "amd64", "0.1.0"
+	g.connect("k1", h)
+	c := g.c
+	c.mu.Lock()
+	c.releases = map[string]*Release{"linux-amd64": {Version: "9.9.9", Platform: "linux-amd64", SHA256: "aa", Bytes: 1}}
+	before := &UpdateStatus{Version: "9.9.9", State: "failed", Error: "no room", Updated: time.Now()}
+	live := c.liveLocked("n1")
+	live.update = before
+	nc := live.conn
+	c.mu.Unlock()
+	nc.conn.CloseNow() // the machine has just gone and the controller has not noticed yet
+	g.eventually("the handler ends", func(*Controller) bool { return g.ended.Load() == 1 })
+	c.mu.Lock()
+	c.liveLocked("n1").conn = nc
+	c.mu.Unlock()
+	if err := c.startNodeUpdate("n1"); err == nil {
+		t.Fatal("sent over a closed connection")
+	}
+	state := func() *UpdateStatus { c.mu.Lock(); defer c.mu.Unlock(); return c.peekLiveLocked("n1").update }
+	if u := state(); u != before {
+		t.Errorf("after an update that was not sent: %+v", u)
+	}
+	c.mu.Lock()
+	c.liveLocked("n1").conn, c.liveLocked("n1").update = nc, before
+	c.mu.Unlock()
+	r := httptest.NewRequest("POST", "/", nil)
+	r.SetPathValue("id", "n1")
+	w := httptest.NewRecorder()
+	c.handleRollbackNode(w, r)
+	if u := state(); w.Code != http.StatusBadGateway || u != before {
+		t.Errorf("after a rollback that was not sent: %d %+v", w.Code, u)
 	}
 }
