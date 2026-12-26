@@ -907,3 +907,21 @@ func TestKVSlowSaveIsMeasuredAgain(t *testing.T) {
 		t.Error("a quick save again, and still refused")
 	}
 }
+
+// Stop in the middle of a first answer, or an answer cut off while it was still thinking, reports no token counts. The chat
+// has been read all the same, and its cache is worth keeping when another chat takes the slot.
+func TestKVKeepsAChatThatWasStoppedWhileItAnswered(t *testing.T) {
+	for name, out := range map[string]*InferenceOutput{"stopped": nil, "thinking cut off": {FinishReason: "think_limit"}} {
+		t.Run(name, func(t *testing.T) {
+			n, f := kvNode(t, 1)
+			a := kvRef(0xa1)
+			st, slot := n.llama.kvAcquire(context.Background(), a)
+			f.set(slot, "a long document")
+			n.llama.kvRelease(st, slot, out, promptProgress{Total: 9000, Processed: 9000, TimeMs: 60000})
+			turn(t, n, f, kvRef(0xb2), "b", 5000)
+			if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
+				t.Errorf("the chat has to be read from the start again: %v (%s)", err, f.called())
+			}
+		})
+	}
+}

@@ -678,8 +678,11 @@ func (l *llamaMgr) kvRelease(st *kvState, slot int, out *InferenceOutput, prog p
 		return
 	}
 	s.dirty = true // the request ran, or was cut off part way: either way the slot changed
-	if out != nil {
+	// An answer that was stopped or cut off has no counts of its own; what it had read by then is on the slot.
+	if out != nil && out.PromptTokens > 0 {
 		s.tokens = out.PromptTokens + out.OutputTokens
+	} else if prog.Processed > 0 {
+		s.tokens = prog.Processed
 	}
 }
 
