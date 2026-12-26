@@ -170,6 +170,10 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 	want, same := make([]int, len(seps)), []bool{true, true, true}
 	n, quoted, some := 0, false, false
 	count := make([]int, len(seps))
+	// decimals: every comma so far stands between two digits, one to a column of the other separators (1,5;2,5).
+	decimals, inCol := true, false
+	head := data[:min(len(data), 256<<10)]
+	digit := func(i int) bool { return i >= 0 && i < len(head) && head[i] >= '0' && head[i] <= '9' }
 	end := func() {
 		if !some {
 			return
@@ -181,9 +185,9 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 			same[i] = same[i] && count[i] == want[i] && count[i] > 0
 			count[i] = 0
 		}
-		n, some = n+1, false
+		n, some, inCol = n+1, false, false
 	}
-	for _, b := range data[:min(len(data), 256<<10)] {
+	for at, b := range head {
 		switch {
 		case b == '"':
 			quoted = !quoted
@@ -194,6 +198,9 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 			some = some || b != '\r'
 			if i := bytes.IndexByte(seps, b); i >= 0 {
 				count[i]++
+				comma := b == ','
+				decimals = decimals && !(comma && (inCol || !digit(at-1) || !digit(at+1)))
+				inCol = comma
 			}
 		}
 		if n >= lines {
@@ -205,7 +212,7 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 	}
 	best := -1
 	for i := range seps {
-		if same[i] && want[i] > 0 && (best < 0 || want[i] > want[best]) {
+		if same[i] && want[i] > 0 && (best < 0 || want[i] > want[best] && !(seps[i] == ',' && decimals)) {
 			best = i
 		}
 	}

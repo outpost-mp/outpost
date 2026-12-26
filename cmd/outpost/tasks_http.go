@@ -303,10 +303,16 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	first := TaskMessage{Role: "user", Kind: "text", Text: t.Prompt, Images: imgNames}
 	if opt.Written {
 		first.LimitURLs = true
+		var unread []string
 		for _, u := range extractURLs(t.Prompt) {
 			if opt.Known != nil && opt.Known(pageKey(u)) {
 				first.AskURLs = append(first.AskURLs, u)
+			} else {
+				unread = append(unread, u)
 			}
+		}
+		if len(unread) > 0 {
+			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "Links in the request that you did not give yourself are not opened for planning: " + strings.Join(unread, ", ") + ". To have one read, send it as a message in this task."})
 		}
 	}
 	t.addMsgLocked(first)

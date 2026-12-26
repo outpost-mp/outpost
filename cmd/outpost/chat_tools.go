@@ -151,11 +151,52 @@ func (s *webStats) seedUserURLs(texts ...string) {
 // it brings text nobody typed (an attachment, or a message Outpost or another conversation wrote).
 func (s *webStats) seedFrom(m ChatMessage) {
 	if m.auto {
-		s.carried = true
+		s.seedAuto(m.ownURLs)
 		return
 	}
 	s.seedUserURLs(m.ownAddressText())
 	s.carried = s.carried || m.carried
+}
+
+// seedAuto takes a user message the person did not write. own are the addresses in it that they gave elsewhere.
+func (s *webStats) seedAuto(own []string) {
+	s.carried = true
+	if s.userURLs == nil {
+		s.userURLs = map[string]bool{}
+	}
+	for _, k := range own {
+		s.userURLs[k] = true
+	}
+}
+
+// urlKeysIn are the addresses in a text as the person's are kept (seedUserURLs).
+func urlKeysIn(text string) map[string]bool {
+	st := &webStats{}
+	st.seedUserURLs(text)
+	return st.userURLs
+}
+
+// ownURLsIn are the addresses in text, which ch is about to send to a thread, that the person typed in ch
+// themselves. An address that only the model or a report wrote is left out. The caller holds ch.mu.
+func (ch *Chat) ownURLsIn(text string) []string {
+	in := urlKeysIn(text)
+	if len(in) == 0 {
+		return nil
+	}
+	typed := &webStats{}
+	for _, m := range ch.Messages {
+		if m.Role == "user" && m.Auto == "" && m.From == "" {
+			typed.seedUserURLs(m.Text)
+		}
+	}
+	var own []string
+	for k := range in {
+		if typed.userURLs[k] {
+			own = append(own, k)
+		}
+	}
+	slices.Sort(own)
+	return own
 }
 
 // personURLsKey holds the addresses the person gave, for answers whose question a model wrote (research lanes).
@@ -412,7 +453,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 			if !c.outsideMarked(ctx, st) {
 				return "Error: this conversation holds a document, picture or project file that nobody typed here, so only an address the person wrote or attached, or one from this answer's search results, can be opened. Use web_search to find the page, or ask the person to paste the address."
 			}
-			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
+			return "Error: this conversation already holds text from outside, so only an address the person wrote or one from this answer's own search results can be opened. Use web_search to find the page again, or ask the person to paste the address."
 		}
 		if c.pageBlocked(ctx, st, "") {
 			// A marked answer opens the address in the form that was compared: nothing rides along in a
