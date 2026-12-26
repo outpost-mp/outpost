@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -485,6 +486,11 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 		clean := filepath.Clean(filepath.FromSlash(h.Name))
 		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return n, fmt.Errorf("unsafe path in backup: %s", h.Name)
+		}
+		// What no backup holds (backupNever) is not taken from a file that claims to be one: the controller
+		// starts programs from there. In any spelling of capitals, for disks that do not tell them apart.
+		if top, _, _ := strings.Cut(clean, string(filepath.Separator)); slices.ContainsFunc(backupNever, func(n string) bool { return strings.EqualFold(n, top) }) {
+			continue
 		}
 		dst := filepath.Join(dir, clean)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
