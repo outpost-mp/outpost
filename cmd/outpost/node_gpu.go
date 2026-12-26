@@ -5,6 +5,7 @@ import (
 	"log"
 	"slices"
 	"sync/atomic"
+	"time"
 )
 
 // Who has this node's memory and graphics card. The chat model (llama-server), vLLM, the picture server, lending to a
@@ -112,6 +113,28 @@ func (n *Node) takeGPU(who gpuUser, ticket int) (epoch int, err error) {
 	}
 	n.saveAutoload(nil)
 	return 0, nil
+}
+
+// answerPatience is how long a load waits for the running model to finish answering before it is refused. An answer that
+// a person sees as complete is followed by saving the chat's cache and by short requests of the controller's own (the
+// chat's title), and for those seconds the node still counts as answering.
+var answerPatience = 20 * time.Second
+
+// waitAnswered waits until no chat model answers, at most until end, and says whether none does. It ends early when the
+// load that waits is over: something newer was asked for.
+func (n *Node) waitAnswered(end time.Time, over func() bool) bool {
+	for {
+		n.llama.mu.Lock()
+		busy := n.llama.busy
+		n.llama.mu.Unlock()
+		if busy == 0 && n.vllm.busyNow() == 0 {
+			return true
+		}
+		if !time.Now().Before(end) || over() {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // waitStopped waits for a chat model that somebody else is stopping right now: it counts as unloaded from the first

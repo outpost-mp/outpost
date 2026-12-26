@@ -845,6 +845,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			if err != nil {
 				log.Printf("the pooled model on %s did not start again: %v%s", c.nodeLabel(j.id), explainErr(err), again)
 				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: explainErr(err) + again})
+				c.loadBackAfterTry(j.ctx, j.id)
 			}
 		}(j)
 	}

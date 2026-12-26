@@ -58,8 +58,8 @@ func (p RPCPeer) label() string { return cmp.Or(p.Name, p.Addr) }
 var helperPatience = 12 * time.Second
 
 // reachHelpers makes sure that this node reaches every helper, before llama-server is started and goes on without it.
-// It ends early when epoch is over.
-func (l *llamaMgr) reachHelpers(peers []RPCPeer, epoch int) error {
+// It ends early when the load that asks is over.
+func (l *llamaMgr) reachHelpers(peers []RPCPeer, over func() bool) error {
 	errs := make([]error, len(peers))
 	var wg sync.WaitGroup
 	for i, p := range peers {
@@ -68,10 +68,7 @@ func (l *llamaMgr) reachHelpers(peers []RPCPeer, epoch int) error {
 				if errs[i] = reachHelper(p); errs[i] == nil || time.Now().After(end) {
 					return
 				}
-				l.mu.Lock()
-				over := l.epoch != epoch
-				l.mu.Unlock()
-				if over {
+				if over() {
 					return
 				}
 			}

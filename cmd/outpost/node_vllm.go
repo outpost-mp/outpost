@@ -781,6 +781,8 @@ func (v *vllmMgr) stopWhen(allowed func() bool, clearErr bool) bool {
 func (v *vllmMgr) load(ml ModelLoad, ticket int) {
 	const op = "model.load"
 	n := v.n
+	// Before opMu: an unload must not have to wait for this.
+	n.waitAnswered(time.Now().Add(answerPatience), func() bool { return !v.newest(ticket) || n.llama.actedSince(ticket) })
 	v.opMu.Lock()
 	defer v.opMu.Unlock()
 	defer v.cameToNothing(ticket)
