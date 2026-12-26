@@ -58,7 +58,11 @@ def wait_answer(x, cid, before, approve=(), timeout=ANSWER_TIMEOUT):
             st = p.get("state")
             if st == "action":
                 act = "yes" if p.get("kind") in approve else "no"
-                code, _ = x.call("POST", f"/api/chats/{cid}/prompt", {"action": act, "id": p.get("id")})
+                # A yes must come from a person who is signed in: an API token may only say no.
+                ask = x.person if act == "yes" else x.call
+                code, res = ask("POST", f"/api/chats/{cid}/prompt", {"action": act, "id": p.get("id")})
+                if code == 403:
+                    raise AssertionError(f"the card {p.get('kind')} refused {act}: {str(res)[:200]}")
                 if code == 200:
                     x.lab.say("info", f"  answered card {p.get('kind')} ({p.get('title', '')[:60]}): {act}")
                     answered.add(key)

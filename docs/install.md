@@ -358,7 +358,8 @@ desktop get no icon. Untested on a real desktop.
 On macOS the same menu appears in the menu bar. `install node` adds a per-user LaunchAgent for the user
 who ran sudo (`io.outpost.tray`, logs in `~/Library/Logs/Outpost/tray.log`) that starts it at login; run
 `/usr/local/bin/outpost tray --data "/Library/Application Support/outpost/node" &` from Terminal to start
-it by hand. There is no cgo in Outpost's builds, so the item is drawn by a small
+it by hand. After an update or a rollback of the node a running item changes to the same version by itself, as the Linux
+tray icon does. There is no cgo in Outpost's builds, so the item is drawn by a small
 script run through `/usr/bin/osascript` (AppKit via the JavaScript-for-Automation bridge) that the
 binary embeds. The node hands its control file to that user, so the item works although the node runs
 as root. **Start Outpost** there starts the system service and macOS asks for an administrator
