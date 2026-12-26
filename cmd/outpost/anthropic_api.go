@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,20 +34,17 @@ func antError(w http.ResponseWriter, status int, typ, msg string) {
 }
 
 type antBlock struct {
-	Type   string `json:"type"`
-	Text   string `json:"text,omitempty"`
-	Source *struct {
-		Type      string `json:"type"`
-		MediaType string `json:"media_type"`
-		Data      string `json:"data"`
-		URL       string `json:"url"`
-	} `json:"source,omitempty"`
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	Source    *antSource      `json:"source,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"` // tool_result: string or blocks
 	IsError   bool            `json:"is_error,omitempty"`
+	Title     string          `json:"title,omitempty"`   // document, search_result
+	Context   string          `json:"context,omitempty"` // document
 }
 
 type antMessage struct {
@@ -158,6 +156,9 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 		case "none":
 			tc = "none"
 		case "tool":
+			if !slices.ContainsFunc(spec.Tools, func(d ToolDef) bool { return d.Function.Name == req.ToolChoice.Name }) {
+				break // a server tool, left out above: the model server refuses a choice it was not given
+			}
 			tc = map[string]any{"type": "function", "function": map[string]string{"name": req.ToolChoice.Name}}
 		}
 		if tc != nil {
@@ -184,8 +185,11 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 					}
 					out := antText(inner)
 					for _, in := range inner {
-						if in.Type == "image" {
+						switch in.Type {
+						case "image":
 							out = strings.TrimPrefix(out+"\n"+toolImageNote, "\n")
+						case "document", "search_result":
+							out = strings.TrimPrefix(out+"\n"+antDoc(in), "\n")
 						}
 					}
 					if b.IsError {
@@ -194,6 +198,8 @@ func (req *antRequest) spec() (InferenceSpec, error) {
 					spec.Messages = append(spec.Messages, ChatMessage{Role: "tool", ToolCallID: b.ToolUseID, Content: out})
 				case "text":
 					texts = append(texts, b.Text)
+				case "document", "search_result":
+					texts = append(texts, antDoc(b))
 				case "image":
 					if b.Source == nil || b.Source.Type != "base64" || !strings.HasPrefix(b.Source.MediaType, "image/") {
 						return spec, fmt.Errorf("messages.%d: images must be base64 sources", i)

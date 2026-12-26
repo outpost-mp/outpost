@@ -11,6 +11,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,8 +23,10 @@ type WorkHours struct {
 }
 
 func parseHM(s string) (int, error) {
-	var h, m int
-	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d:%d", &h, &m); err != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+	hs, ms, _ := strings.Cut(strings.TrimSpace(s), ":")
+	h, err1 := strconv.Atoi(hs)
+	m, err2 := strconv.Atoi(ms) // all of it: "7:30 PM" was taken for half past seven in the morning
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
 		return 0, fmt.Errorf("%q is not a time: write it like 22:00", s)
 	}
 	return h*60 + m, nil

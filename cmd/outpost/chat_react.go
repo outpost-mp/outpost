@@ -67,6 +67,9 @@ func (c *Controller) handleChatReact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := &ch.Messages[i]
+	if m.SuggestRule && m.Suggest == m.ReactNote && note != m.ReactNote {
+		m.Suggest, m.SuggestRule = "", false // the offer to remember it was about the note as it was
+	}
 	m.React, m.ReactNote = req.React, note
 	if note != "" && m.Suggest == "" && c.memorySuggestOn() {
 		m.Suggest, m.SuggestRule = note, true

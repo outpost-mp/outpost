@@ -215,6 +215,10 @@ func (m v1Message) toChat() (ChatMessage, error) {
 		ImageURL struct {
 			URL string `json:"url"`
 		} `json:"image_url"`
+		File struct {
+			Name string `json:"filename"`
+			Data string `json:"file_data"`
+		} `json:"file"`
 	}
 	if err := json.Unmarshal(m.Content, &parts); err != nil {
 		return out, errors.New("content must be a string or a list of parts")
@@ -229,6 +233,13 @@ func (m v1Message) toChat() (ChatMessage, error) {
 				return out, errors.New("images must be sent as data: URIs")
 			}
 			out.Images = append(out.Images, p.ImageURL.URL)
+		case "file":
+			if sb.Len() > 0 {
+				sb.WriteString("\n\n")
+			}
+			sb.WriteString(apiDoc(p.File.Name, "", p.File.Data) + "\n\n")
+		case "input_audio":
+			return out, errAPIAudio
 		}
 	}
 	out.Content = sb.String()
