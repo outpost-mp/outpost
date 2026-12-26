@@ -60,7 +60,7 @@ remembered per browser. Dragging needs a pointer; on a phone use the menu. A lon
 **Search and filters.** The box above the list searches tasks and chats. Titles match as you type; a
 moment later the controller also looks through every task's prompt, plan and conversation and every chat's
 messages, and those rows show a short snippet of where the words were found. Every word must appear somewhere
-(in any order, any case). The filter icon inside the box opens three lists (Esc or a click elsewhere closes them and keeps the choices): status (*Needs you*, *Running*, *Done*, *Failed*,
+(in any order, any case); each result has its date, and Enter opens the first one. The filter icon inside the box opens three lists (Esc or a click elsewhere closes them and keeps the choices): status (*Needs you*, *Running*, *Done*, *Failed*,
 *Resolved*), project (or *No project*) and last activity (24 hours, 7 days, 30 days, or older). The button
 shows how many are set, the list shows how many items match, and **Clear filters** (or Esc in the search box)
 brings everything back. Filters work in both views. They are not remembered after a reload, so nothing stays
@@ -156,7 +156,7 @@ Each task is a conversation:
    cancelled Claude or OpenRouter call is not added to the cost meter (the provider may still
    bill the tokens it had written). Notes sent while it waits at the spending cap reach it the
    same way once the cap is raised.
-5. **The result card** lists the files, the test outcome, and a **Download .zip** button. If the
+5. **The result card** lists the files, the test outcome, and has **Download .zip** and **Show changes** buttons. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example
    `dist/*`), the build runs on a node that allows commands after the tests pass and its outputs appear on the card.
    Click one to open it in the file browser (under **Build outputs**), or download them one by one, as
@@ -402,7 +402,7 @@ stays in the thread, dimmed, and the new one is marked *edited*. On a finished, 
 *Re-run plan* (or *Save and re-run* after editing) puts back the files the last run wrote and runs the
 plan again from the start as a new request, without planning again; the earlier run stays above. Files you changed by hand since that run are put back too, and the note in the thread says so. *Retry
 failed subtasks* keeps finished subtasks and their files and runs only the failed ones (and the tests)
-again. *Try again* on a failed task does the same for a task that stopped mid-run: failed subtasks go back
+again; on a task that failed, *Try again* on the failure's card takes its place. *Try again* does the same for a task that stopped mid-run: failed subtasks go back
 to pending and run again, finished ones are kept. If planning failed, it plans your newest request again, also a change you had asked for to a plan that was waiting. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
 cap. Design-variant (mockup) plans cannot be edited.
 
@@ -546,8 +546,8 @@ project* and start when the first finishes. A project can store defaults (test c
 Tasks without a project work as before, and existing tasks stay as they were. There is no Inbox page any more (removed 2026-11-30; the server still lists a virtual `inbox` project, the web UI ignores it, and old `#/inbox` and `#/projects/inbox` links go to Chat). A task with no project shows in the sidebar list like any other task and opens on its own page (`#/tasks/<id>/full`), or beside the chat that started it. In Task mode the **Project** choice starts as the project you came from, else none. On a finished unfiled task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files. Deleting a
 project deletes its tasks too (see the project menu below).
 
-**The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name, optionally **What do you want to work on?** (saved as the project's instructions) and optionally **Context**: files or folders dropped in or chosen by hand, which are uploaded to the project once it is made (if that or saving the instructions fails, the project is still made and the message says what is missing); **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**Settings…** in the project's menu), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
+**The Projects page** shows one card per project with its counts (needs you, working, idle,
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Needs you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name, optionally **What do you want to work on?** (saved as the project's instructions) and optionally **Context**: files or folders dropped in or chosen by hand, which are uploaded to the project once it is made (if that or saving the instructions fails, the project is still made and the message says what is missing); **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**Settings…** in the project's menu), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the

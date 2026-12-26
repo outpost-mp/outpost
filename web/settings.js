@@ -39,7 +39,7 @@ async function loadPrefs() {
   if (!state) state = await api('/api/state').catch(() => null);
   const unsaved = SaveBar.unsaved(); // as in loadSettings
   const raw = p.cluster_default_planner || 'auto', cl = shownPlanner(raw);
-  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Auto (local)' : cl === 'auto_api' ? 'Auto (local + API)' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
+  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Auto (local)' : cl === 'auto_api' ? 'Auto (local + API)' : cl.startsWith('node:') ? 'a node' : ({ claude: 'Claude', openrouter: 'OpenRouter' }[cl] || cl))})</option>` + (state ? plannerOptions(p.default_planner) : '');
   $('pref-chat').value = p.chat_instructions || '';
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';

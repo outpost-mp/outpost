@@ -8,7 +8,7 @@ function benchLine(n, loaded, ready) {
   const b = n.bench && n.bench.model === loaded ? n.bench : null;
   const f = n.bench_fail && n.bench_fail.model === loaded ? n.bench_fail : null;
   const label = b || f ? 'Re-run' : 'Run';
-  const rerun = n.benching ? '' : ready ? ` · <a href="#" data-act="benchmark" data-id="${n.id}" title="Measure this node's speed again">${label} benchmark</a>`
+  const rerun = n.benching ? '' : ready ? ` <span class="nowrap">· <a href="#" data-act="benchmark" data-id="${n.id}" title="Measure this node's speed again">${label} benchmark</a></span>`
     : ` · <span class="muted" title="The benchmark can run once the model has finished loading">${label} benchmark (model loading…)</span>`;
   let txt;
   if (n.benching) txt = 'Benchmarking…';
@@ -43,6 +43,8 @@ function nodeUpdChip(n, full) {
   else if (u && u.state === 'done' && recent) { t = '✓ updated'; cls = ' run'; }
   else if (n.update_to) { t = running ? 'waits' : full ? '↑ v' + n.update_to : '↑ update'; }
   if (!t) return { chip: '', bar: '' };
+  // In the details of a node that is ready for it, the chip is the button that updates it.
+  if (full && !cls && !running && n.update_to && n.online && !n.running_jobs && me.role === 'admin') return { chip: `<button type="button" class="upd-chip" data-act="node-update" data-id="${n.id}" title="Update this node to v${esc(n.update_to)}">${esc(t)} · Update</button>`, bar: '' };
   return { chip: `<span class="upd-chip${cls}" title="${u && u.state === 'failed' ? esc(u.error || '') : n.update_to ? 'Update to v' + esc(n.update_to) + ' available' : ''}">${esc(t)}</span>`, bar: pct == null ? '' : `<div class="upd-cardprog">${bar(pct, 'good')}</div>` };
 }
 let nodeDrawer = null; // node whose details panel is open over the List view
@@ -131,7 +133,7 @@ function nodeRow(n, dense) {
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
     return `<div class="nv-row dn nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
       <span class="dn-first">${nkBox(n)}<span class="dot ${f.dot}"></span></span><b class="nv-ell" title="${esc(nodeName(n))}"><span class="dn-name">${/data-act="node-detail"/.test(act) ? esc(nodeName(n)) : `<button type="button" class="row-btn" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer">${esc(nodeName(n))}</button>`}</span>${uc.chip}</b>
-      <span class="nv-ell muted dn-sys">${esc(h.os || '?')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}</span>
+      <span class="nv-ell muted dn-sys">${esc(h.os ? sysName(h.os, '', true) : '?')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}</span>
       <span class="nv-ell">${model}${chip}</span>
       ${n.online ? `<span class="dn-bars"><span>CPU${bar(f.cpu)}</span><span>RAM${bar(f.ram)}</span><span>${f.vram != null ? 'VRAM' + bar(f.vram) : ''}</span></span>` : '<span class="dn-bars"></span>'}
       <span class="r dn-tps">${f.tps != null ? Math.round(f.tps) + ' tok/s' : '<span class="muted">—</span>'}</span>
@@ -142,7 +144,7 @@ function nodeRow(n, dense) {
   const action = fixIssue ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>`
     : n.online && !n.lending_to ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${f.loaded ? 'Change…' : 'Load model…'}</button>` : '';
   return `<div class="nv-row nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
-    <div class="nv-c1">${nkBox(n)}<span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(h.os ? h.os + ' ' + h.arch : 'unknown')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}</div>${labelChips(n)}</div></div>
+    <div class="nv-c1">${nkBox(n)}<span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}</div>${labelChips(n)}</div></div>
     <div class="nv-min"><div class="nv-ell">${f.model}</div><div class="sub nv-sub nv-wrap">${sub}</div></div>
     <div>${n.online ? `<div class="nv-bars"><span>CPU</span>${bar(f.cpu)}<span>RAM</span>${bar(f.ram)}${f.vram != null ? `<span>VRAM</span>${bar(f.vram)}` : ''}${f.disk ? `<span title="${esc(f.disk.text)}">DISK</span><span title="${esc(f.disk.text)}">${bar(f.disk.pct, f.disk.full ? 'hot' : '')}</span>` : ''}</div>` : `<span class="sub">${n.asleep_since ? (n.waking || n.wake_failed ? asleepWord(n) : 'Asleep since ' + ago(n.asleep_since)) : n.last_seen ? 'Last seen ' + ago(n.last_seen) : 'Never connected'}</span>`}</div>
     <div class="r">${nvTps(f, true)}</div>
@@ -226,7 +228,7 @@ function clusterSummary(nodes) {
     ${cell(`${jobs} / ${slots}`, 'jobs running')}
     ${cell(speed ? `${Math.round(speed).toLocaleString()} tok/s` : '—', 'cluster speed', 'sum of loaded models')}
     ${cell(nG ? bytes(vTot - vUsed) : '—', nG ? `free VRAM · ${nG} GPU${nG > 1 ? 's' : ''}` : 'no GPUs', nG ? `of ${bytes(vTot)}` : '')}
-    ${cell(att.length, 'need attention', att.map(([n, f]) => `${nodeName(n)}: ${attWhy(n, f)}`).join(' · '), att.length ? 'w' : '')}
+    ${cell(att.length, att.length === 1 ? 'needs attention' : 'need attention', att.map(([n, f]) => `${nodeName(n)}: ${attWhy(n, f)}`).join(' · '), att.length ? 'w' : '')}
   </div>`;
 }
 // The filter bar sits above #nodes (outside what renderNodes redraws), so typing in it keeps focus.
@@ -303,7 +305,7 @@ function renderNodeDrawer(shown) {
   const at = order.indexOf(n.id), prev = order[at - 1], next = order[at + 1];
   const nav = (id, label, txt) => `<button class="small" data-act="node-drawer-go" data-id="${id || ''}" ${id ? '' : 'disabled'} title="${label}" aria-label="${label}">${txt}</button>`;
   setHTML(d, `<div class="nd-head"><span class="dot ${f.dot}"></span><div class="nv-min nv-grow"><div class="nd-title"><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span>${n.local ? '<span class="tag">this controller</span>' : ''}${uc.chip}<span class="nv-pill nv-p-${cls}"><i></i>${st}</span></div>
-      <div class="sub nv-ell">${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(h.os ? h.os + '/' + h.arch : 'unknown')}${shown.length > 1 && at >= 0 ? ` · ${at + 1} of ${order.length}` : ''}</div></div>
+      <div class="sub nv-ell">${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(sysName(h.os, h.arch))}${shown.length > 1 && at >= 0 ? ` · ${at + 1} of ${order.length}` : ''}</div></div>
       ${order.length > 1 ? nav(prev, 'Previous node', '‹') + nav(next, 'Next node', '›') : ''}
       <button class="small nd-x" data-act="node-drawer-close" title="Close (Esc)" aria-label="Close node details">✕</button></div>
     <div class="nd-body">${nodePanel(n)}${nodeJobs(n)}</div>`);
@@ -534,7 +536,7 @@ async function detachEngine(id) {
 // without the settings lines, which live in the All settings window.
 function nodeCard(n, simple) {
   const h = n.hello || {}, hb = n.online ? n.heartbeat : null, cpu = h.cpu || {};
-  const os = h.os ? `${h.os}/${h.arch}` : 'unknown';
+  const os = sysName(h.os, h.arch);
   const ramPct = hb && hb.ram_total_bytes ? (100 * hb.ram_used_bytes / hb.ram_total_bytes) : 0;
   const gpus = (h.gpus || []).map((g, i) => {
     const used = hb && hb.vram_used_bytes ? hb.vram_used_bytes[i] : 0;
@@ -549,6 +551,9 @@ function nodeCard(n, simple) {
   const stored = (h.models || []);
   const inUse = new Set([loaded, n.load_prefs && n.load_prefs.name].filter(Boolean));
   const needsVulkan = h.os === 'linux' && ((h.gpus || []).some((g) => g.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available;
+  // A failed load is told once, by opView, which also names the step and counts the tries.
+  const lastFail = ((state.ops || {})[n.id] || {}).last_failure;
+  const toldTwice = !!(lastFail && lastFail.error && hb && hb.llama_error && (srvNow() - new Date(lastFail.at)) < 3600000 && (lastFail.error.includes(hb.llama_error) || hb.llama_error.includes(lastFail.error)));
   // The settings lines below showed in the old full card only; the details panel (simple) moves them to All settings.
   const vllmSet = simple ? '' : `      <div class="sub u15" title="vLLM takes minutes to start again, so a vLLM model stays loaded unless you turn this on. The wait is the same as for llama.cpp models on this node.">Unloads when idle: ${n.engine_idle ? `${esc(n.idle_unload_effective || '1h')} · <a href="#" data-act="idle" data-id="${n.id}">change</a> · ` : 'off for vLLM · '}<a href="#" data-act="engine-idle" data-id="${n.id}" data-on="${n.engine_idle ? '' : '1'}">${n.engine_idle ? 'turn off' : 'turn on'}</a></div>
       ${keepFreeLine(n, h)}`;
@@ -588,7 +593,7 @@ function nodeCard(n, simple) {
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
       ${engineSet}
-      ${hb && hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
+      ${hb && hb.llama_error && !ready && !toldTwice ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
       ${opView(n, true)}
@@ -731,7 +736,7 @@ function histBox(n) {
     const vs = pts.map((p) => p[k]).filter((v) => v >= 0);
     return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}${histFmt(k, Math.min(...vs)) === histFmt(k, Math.max(...vs)) ? '' : `<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span>`}</span></div>`;
   }).join('');
-  return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} ${lead} · latest, then the range</div>${rows}</div>`;
+  return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub" title="Each row shows the value now, then the lowest and highest of the range">${sw} ${lead}</div>${rows}</div>`;
 }
 
 // Pause from the web UI (node_control.go applyPause). Older nodes only pause from their tray icon.

@@ -98,7 +98,7 @@ function nsetRows(n) {
   const cpu = h.cpu || {};
   add({ sec: 'identity', key: 'name', label: 'Name', val: `<b>${esc(nodeName(n))}</b>`, act: nsetLink(n, 'rename', 'Rename') });
   add({ sec: 'identity', key: 'labels', label: 'Labels', hint: 'Used to pick nodes for work and to filter the list.', val: (n.labels || []).length ? n.labels.map((l) => `<span class="label-chip">${esc(l)}</span>`).join(' ') : '<span class="muted">None</span>', act: nsetLink(n, 'labels', 'Edit') });
-  add({ sec: 'identity', key: 'machine', label: 'Machine', val: `${esc(cpu.model || 'CPU')} · ${cpu.cores || '?'}C/${cpu.threads || '?'}T · ${esc(h.os ? h.os + '/' + h.arch : 'unknown')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}` });
+  add({ sec: 'identity', key: 'machine', label: 'Machine', val: `${esc(cpu.model || 'CPU')} · ${cpu.cores || '?'}C/${cpu.threads || '?'}T · ${esc(sysName(h.os, h.arch))}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}` });
   add({ sec: 'identity', key: 'remove', label: 'Remove this node', hint: 'Forgets the node. To add it again, run the install command on it.', val: '', act: `<button class="small danger" data-act="remove" data-id="${n.id}">Remove…</button>` });
   return rows;
 }
