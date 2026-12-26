@@ -445,6 +445,7 @@ func TestModelThatCannotBeReadIsKept(t *testing.T) {
 // one. The load looked for running requests when it began and found none; it must look again in the step that stops
 // the server. Before, it stopped the server and the request was cut off in the middle of its answer.
 func TestRequestThatBeginsWhileALoadChecksIsNotCutOff(t *testing.T) {
+	impatient(t)
 	s := newStartNode(t)
 	sent := recordNodeSends(t, s.Node)
 	s.model("m", "m.gguf")

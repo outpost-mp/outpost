@@ -52,6 +52,28 @@ func (n *Node) savedAutoload() *ModelLoad {
 }
 
 func (n *Node) autoload() {
+	n.autoloadAs(nextTicket())
+}
+
+// loadBack loads the model again that ran before a pool was tried in its place and failed (model.back): with the pool
+// not there, the node would be left without a model. What is asked for after its ticket was taken wins.
+func (n *Node) loadBack(ticket int) {
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		n.llama.mu.Lock()
+		empty, loading := n.llama.srv == nil && n.llama.cold == nil, n.llama.loading > 0
+		n.llama.mu.Unlock()
+		if !empty || n.vllm.active() || n.llama.actedSince(ticket) || time.Now().After(end) {
+			return
+		}
+		if !loading { // the failed load reports first and ends then
+			break
+		}
+	}
+	n.autoloadAs(ticket)
+}
+
+// autoloadAs loads the saved model, if there is one, for the request that holds ticket.
+func (n *Node) autoloadAs(ticket int) {
 	if n.ext.attached() {
 		log.Printf("autoload: skipped, a model server is attached (outpost engine status)")
 		return
@@ -68,8 +90,10 @@ func (n *Node) autoload() {
 		if _, err := n.modelManifest(ml.Name); err != nil {
 			return
 		}
-		log.Printf("reloading %s on vLLM (it was loaded before this restart)", ml.Name)
-		n.vllm.load(ml, n.beginBoth())
+		log.Printf("reloading %s on vLLM (it was loaded before)", ml.Name)
+		n.vllm.arrived(ticket)
+		n.llama.arrived(ticket, "")
+		n.vllm.load(ml, ticket)
 		return
 	}
 	if ml.Engine != "" || n.currentRuntime() == nil {
@@ -81,8 +105,9 @@ func (n *Node) autoload() {
 	if _, err := n.modelManifest(ml.Name); err != nil {
 		return
 	}
-	log.Printf("reloading %s (it was loaded before this restart)", ml.Name)
-	n.llama.load(ml)
+	log.Printf("reloading %s (it was loaded before)", ml.Name)
+	n.llama.arrived(ticket, ml.Name)
+	n.llama.loadAt(ml, ticket)
 }
 
 // missingLibRe matches the dynamic loader's message for a missing library.

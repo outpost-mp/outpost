@@ -22,7 +22,8 @@ services:
     volumes: ["node:/var/lib/outpost"]
     restart: unless-stopped
     # Lets the sandbox around the node's commands close their network (docs/containers.md, "Commands on the node").
-    # The file is container/seccomp.json of the repository; put it beside this one.
+    # Download it beside this file first:
+    # curl -fsSLO https://raw.githubusercontent.com/outpost-mp/outpost/main/container/seccomp.json
     # security_opt: ["seccomp=./seccomp.json"]
     # AMD or Intel graphics card:
     # devices: ["/dev/dri:/dev/dri"]

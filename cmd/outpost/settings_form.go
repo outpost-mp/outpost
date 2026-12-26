@@ -429,10 +429,21 @@ func (s *settingsChange) accessLocked() error {
 		s.then = append(s.then, func() { go c.mcpSwitched(on) })
 	}
 	if req.TrustedProxies != nil {
-		_, kept := parseProxyList(*req.TrustedProxies)
+		_, kept, bad := parseProxyList(*req.TrustedProxies)
+		if len(bad) > 0 {
+			return fmt.Errorf("%q is not an address or a range: write each proxy like 192.0.2.10 or 192.0.2.0/24", bad[0])
+		}
 		set.TrustedProxies = strings.Join(kept, "\n")
 	}
 	if req.CORSOrigins != nil {
+		for _, o := range *req.CORSOrigins {
+			if strings.TrimSpace(o) != "" && len(normCORSOrigins([]string{o})) == 0 {
+				return fmt.Errorf("%q is not a web address without a path: write each origin like https://app.example.local or http://192.0.2.10:3000", o)
+			}
+		}
+		if len(*req.CORSOrigins) > maxCORSOrigins {
+			return fmt.Errorf("at most %d origins can be saved", maxCORSOrigins)
+		}
 		set.APICORSOrigins = normCORSOrigins(*req.CORSOrigins)
 	}
 	if req.InstanceName != nil {

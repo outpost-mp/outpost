@@ -457,6 +457,13 @@ func (l *llamaMgr) actedSince(ticket int) bool {
 	return ticket <= l.acted
 }
 
+// epochOver reports whether something else has stopped or replaced the server since epoch.
+func (l *llamaMgr) epochOver(epoch int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.epoch != epoch
+}
+
 // stopUnlessBusy is stop, except while a request is being answered: then it does nothing and reports false. The look and
 // the stop are one locked step.
 func (l *llamaMgr) stopUnlessBusy() bool {
@@ -585,10 +592,15 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 		return true
 	}
 	defer l.n.markModelBusy(ml.Name)() // between the stop of the old server and the start of this one it is no server's model
-	l.mu.Lock()
-	busy := l.busy
-	l.mu.Unlock()
-	if busy > 0 || l.n.vllm.busyNow() > 0 {
+	over := func() bool { return l.actedSince(want) }
+	patience := answerPatience
+	if waiting {
+		patience = 0
+	}
+	if !l.n.waitAnswered(time.Now().Add(patience), over) {
+		if over() {
+			return false
+		}
 		fail("%v", errAnswering)
 		return true
 	}
@@ -610,9 +622,22 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	blind := ml.GPUFailed || len(detectHardware().GPUs) == 0
 	l.at("load:checked")
-	var ok bool                              // is this still the newest request?
+	var ok bool // is this still the newest request?
+	if ml.pooled() {
+		// Asked here as well as right before the start: a pool that cannot form leaves the model that runs now alone.
+		if err := l.reachHelpers(ml.RPCPeers, over); err != nil {
+			if over() {
+				return false
+			}
+			fail("%v", err)
+			return true
+		}
+	}
 	epoch, err := l.n.takeGPU(gpuChat, want) // only now: a load that failed a check above has not touched what runs
-	if errors.Is(err, errLoadReplaced) {
+	for end := time.Now().Add(patience); errors.Is(err, errAnswering) && l.n.waitAnswered(end, over) && time.Now().Before(end); {
+		epoch, err = l.n.takeGPU(gpuChat, want) // a request had begun since the look above
+	}
+	if errors.Is(err, errLoadReplaced) || errors.Is(err, errAnswering) && over() {
 		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
 		return false
 	}
@@ -755,7 +780,7 @@ func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit // not LoadNone: taking only that away has its own retry below
 	if ml.pooled() {
-		if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
+		if err := l.reachHelpers(ml.RPCPeers, func() bool { return l.epochOver(epoch) }); err != nil {
 			l.forgetProof(rt, ml)
 			if _, ok := l.stopOwn(epoch); !ok {
 				return false
@@ -1317,7 +1342,7 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
 // as ready), and stays with it until it answers. The error is that of the start.
 func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
-	if err := l.reachHelpers(ml.RPCPeers, epoch); err != nil {
+	if err := l.reachHelpers(ml.RPCPeers, func() bool { return l.epochOver(epoch) }); err != nil {
 		return err
 	}
 	if err := l.start(rt, ml, modelPath, restarts, epoch); err != nil {

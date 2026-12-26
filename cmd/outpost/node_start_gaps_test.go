@@ -206,6 +206,7 @@ func TestLoadGivesLlamaTheRightFiles(t *testing.T) {
 
 // A load must not take the model away from someone, and one that is refused leaves what runs alone.
 func TestLoadRefusedLeavesTheRunningModel(t *testing.T) {
+	impatient(t)
 	s := newStartNode(t)
 	s.model("m", "m.gguf")
 	s.model("other", "other.gguf")

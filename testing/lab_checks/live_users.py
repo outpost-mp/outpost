@@ -48,8 +48,8 @@ class _LabAs:
 class UserCtx(Ctx):
     """A Ctx whose calls are the plain account's. Cleanups, run state and the admin sign-in stay the run's own."""
 
-    def __init__(self, root, token, uid):
-        self.root, self.uid = root, uid
+    def __init__(self, root, token, uid, session):
+        self.root, self.uid, self.person = root, uid, session
         self.lab, self.state, self.run_id, self.name = _LabAs(root.lab, token), root.state, root.run_id, root.name
         self._cleanups = root._cleanups
 
@@ -106,7 +106,7 @@ def as_user(x):
     assert code == 200, f"setting {USER}'s password through the invite link returned {code}"
     code, tok = session("POST", "/api/apitokens", {"name": x.name})
     assert code == 200 and (tok or {}).get("token"), f"making {USER}'s API token returned {code}"
-    u = UserCtx(x, tok["token"], uid)
+    u = UserCtx(x, tok["token"], uid, session)
 
     def revoke():  # API tokens are managed from a signed-in session only: the account's own, kept until here
         session("DELETE", f"/api/apitokens/{tok['id']}", {})

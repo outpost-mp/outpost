@@ -6,6 +6,8 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Updating
 
+**In short:** when a new version is out, the update bar at the top of the **Nodes** page says so. Click **Update everything** and confirm. The nodes go first, the controller last, and the page reloads by itself. A version that does not work is rolled back, and **Details** on the bar has **Roll back** for each machine. In a container, [pull the new image](containers.md#updating-and-going-back) instead. The rest of this section is how it works and what you can change.
+
 Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the update bar on the Nodes page. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9).
 
 **From GitHub, GitLab or Gitea (on by default).** The controller checks the update repository's latest release (this project's GitHub repository unless you set another, see below) every 6 hours
@@ -238,7 +240,7 @@ made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Cha
 
 **Away from home.** Reach the controller over a VPN rather than forwarding its port: see [Using your cluster away from home](remote-access.md).
 
-**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. Have the proxy pass the address people typed, as `Host` or as `X-Forwarded-Host`: a browser too old to send `Sec-Fetch-Site` is checked by its `Origin` header against those, and its sign-in and saves are refused (403, "this request came from another web page") when neither matches. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
+**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. An entry that is neither an address nor a range is refused with a message. Have the proxy pass the address people typed, as `Host` or as `X-Forwarded-Host`: a browser too old to send `Sec-Fetch-Site` is checked by its `Origin` header against those, and its sign-in and saves are refused (403, "this request came from another web page") when neither matches. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
 
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
 images only from the controller itself, no inline code), `X-Frame-Options: SAMEORIGIN` (no other site can show Outpost in a frame),
@@ -266,15 +268,19 @@ passphrase with PBKDF2) holding everything in the controller's data folder: acco
 Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
 projects, Artifacts (documents and indexes), groups, templates, memory, generated pictures and 3D models.
 Downloads that can be fetched again (models, llama.cpp builds, toolchains, releases) are left out unless you tick
-the box; program copies and the built-in node's own folder are never included. (Before this was fixed, chats,
-groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine, download Outpost
-([Install](install.md)) and run it from where you saved it, with the backup file next to it:
+the box; program copies and the built-in node's own folder are never included. The passphrase cannot be recovered. On a fresh Linux machine, in the folder with the
+backup file (`arm64` in place of `amd64` on an Arm machine):
 
 ```sh
+curl -fsSLO https://github.com/outpost-mp/outpost/releases/latest/download/outpost-linux-amd64
+chmod +x outpost-linux-amd64
 sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 ```
 
 (On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
+
+Add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup, or on Windows, macOS and machines without systemd, where it needs no administrator rights; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
+prompt.
 
 **A backup holds what was there when it was made, also what you deleted since.** Deleting a chat, a project or an account does not reach
 into backups: a downloaded `.opb` file holds it until you delete the file, and a nightly copy until seven newer ones have replaced it
@@ -286,8 +292,7 @@ for good, also delete the backups made while it existed, or make a new one and r
 damage and names the last file it could read. Accounts, keys, the certificate, nodes and settings come first in a backup, then chats, projects and tasks,
 so a cut-off one usually still brings back the cluster itself. A backup made before this version has them in alphabetical order.
 
-(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup, or on Windows, macOS and machines without systemd, where it needs no administrator rights; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
-prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
+The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
 first, and whatever was there (including files that were deleted after the backup) is moved to
 `.before-restore-<time>/` inside the data folder, not deleted; remove it once you are happy. A normal backup keeps

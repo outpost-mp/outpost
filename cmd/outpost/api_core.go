@@ -279,12 +279,15 @@ func apiCutCalls(out *InferenceOutput) {
 	out.ToolCalls = whole
 }
 
-// normCORSOrigins keeps http(s) origins only, without paths, at most 20.
+const maxCORSOrigins = 20
+
+// normCORSOrigins keeps http(s) origins only, without paths, at most maxCORSOrigins.
 func normCORSOrigins(in []string) []string {
 	var out []string
 	for _, o := range in {
 		o = strings.TrimRight(strings.TrimSpace(o), "/")
-		if (strings.HasPrefix(o, "http://") || strings.HasPrefix(o, "https://")) && !strings.Contains(strings.SplitN(o, "://", 2)[1], "/") && len(out) < 20 {
+		scheme, host, _ := strings.Cut(o, "://")
+		if (scheme == "http" || scheme == "https") && host != "" && !strings.Contains(host, "/") && len(out) < maxCORSOrigins {
 			out = append(out, o)
 		}
 	}

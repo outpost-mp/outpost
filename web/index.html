@@ -1069,7 +1069,7 @@
         </div>
         <div class="section-head"><h2>Backup</h2></div>
         <div class="card">
-          <p class="hint">One encrypted file with settings, the Claude key, node keys, the HTTPS certificate and all tasks. Restore on a fresh machine with <code>outpost install controller --restore FILE</code>. Keep the passphrase safe: it cannot be recovered. A backup still holds what you delete afterwards: a chat, project or account you delete stays in older backups until you remove those files, and in the nightly copies until newer ones replace them.</p>
+          <p class="hint">One encrypted file with all chats, projects, tasks, accounts and settings, the saved keys, node keys and the HTTPS certificate. Restore on a fresh machine with <code>outpost install controller --restore FILE</code>. Keep the passphrase safe: it cannot be recovered. A backup still holds what you delete afterwards: a chat, project or account you delete stays in older backups until you remove those files, and in the nightly copies until newer ones replace them.</p>
           <label for="bk-pass">Passphrase (8+ characters)</label><input id="bk-pass" type="password" autocomplete="new-password">
           <label class="check"><input type="checkbox" id="bk-large"> Include models, runtimes and releases (large)</label>
           <div class="modal-foot"><button class="primary" id="bk-download">Download backup</button></div>
@@ -1222,7 +1222,7 @@
     <details class="u6"><summary class="hint">Other ways: copy the binary yourself, or run over SSH</summary>
     <label for="ssh-target">Run over SSH from this computer (optional, for example admin@192.0.2.11)</label>
     <input id="ssh-target" placeholder="user@host" autocomplete="off">
-    <label>Linux (with <code>outpost-linux-amd64</code> already in the node's home folder) <a id="dl-linux" class="dl-bin" data-plat="linux-amd64" href="#" download>Download</a></label>
+    <label>Linux (with <code>outpost-linux-amd64</code> already in the node's home folder; on an Arm machine, with <code>arm64</code> for <code>amd64</code> also in the command) <a id="dl-linux" class="dl-bin" data-plat="linux-amd64" href="#" download>Download</a> <a id="dl-linux-arm" class="dl-bin" data-plat="linux-arm64" href="#" download>Download (Arm)</a></label>
     <div class="codebox"><span id="cmd-linux"></span><button data-copy="cmd-linux">Copy</button></div>
     <label>Windows (<b>Administrator</b> PowerShell in the folder with <code>outpost-windows-amd64.exe</code>; installs the Outpost Node service, which starts at boot with nobody signed in) <a id="dl-win" class="dl-bin" data-plat="windows-amd64" href="#" download>Download</a></label>
     <div class="codebox"><span id="cmd-win"></span><button data-copy="cmd-win">Copy</button></div>

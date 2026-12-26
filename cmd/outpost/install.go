@@ -64,6 +64,18 @@ func runInstall(args []string) error {
 	return installNode(args[1:])
 }
 
+// uninstalledText says what "outpost uninstall" left on a Linux machine: unit is the service file it removed.
+func uninstalledText(role, unit string) string {
+	dir := ""
+	if a, ok := execStartArgs(unit); ok {
+		dir = unitDataDir(a)
+	}
+	if dir == "" { // the service was removed before, or edited by hand
+		return fmt.Sprintf("Removed the outpost-%s service. Its data folder was kept.", role)
+	}
+	return fmt.Sprintf("Removed the outpost-%s service. Its data folder %s and the program %s were kept; delete them by hand if you do not need them any more.", role, dir, installedBinary)
+}
+
 func runUninstall(args []string) error {
 	if len(args) == 0 || (args[0] != "controller" && args[0] != "node") {
 		return errors.New("usage: outpost uninstall controller|node")
@@ -78,13 +90,14 @@ func runUninstall(args []string) error {
 		return err
 	}
 	role := args[0]
-	account := unitUser(readUnit(role)) // before the unit goes
+	unit := readUnit(role) // before the unit goes
+	account := unitUser(unit)
 	_ = exec.Command("systemctl", "disable", "--now", "outpost-"+role).Run()
 	if err := os.Remove(unitPath(role)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	_ = exec.Command("systemctl", "daemon-reload").Run()
-	fmt.Printf("Removed the outpost-%s service. Its data directory was kept.\n", role)
+	fmt.Println(uninstalledText(role, unit))
 	if role == "node" {
 		if account == "" { // the service was removed before
 			account = os.Getenv("SUDO_USER")
@@ -451,7 +464,7 @@ func installNode(args []string) error {
 	}
 	u, err := user.Lookup(*userName)
 	if err != nil {
-		return fmt.Errorf("user %q: %w", *userName, err)
+		return fmt.Errorf("the node cannot run as %q (%w): make that account first, or name another one with --user", *userName, err)
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)

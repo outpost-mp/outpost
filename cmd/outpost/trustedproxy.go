@@ -15,12 +15,13 @@ import (
 var trustedProxies atomic.Pointer[[]*net.IPNet]
 
 // parseProxyList reads addresses and CIDR ranges separated by commas, spaces or new lines; entries that
-// are neither are dropped.
-func parseProxyList(s string) (nets []*net.IPNet, kept []string) {
+// are neither are left out of kept and named in bad.
+func parseProxyList(s string) (nets []*net.IPNet, kept, bad []string) {
 	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == ';' }) {
 		if !strings.Contains(f, "/") {
 			ip := net.ParseIP(f)
 			if ip == nil {
+				bad = append(bad, f)
 				continue
 			}
 			bits := 128
@@ -32,14 +33,16 @@ func parseProxyList(s string) (nets []*net.IPNet, kept []string) {
 		if _, n, err := net.ParseCIDR(f); err == nil {
 			nets = append(nets, n)
 			kept = append(kept, f)
+		} else {
+			bad = append(bad, f)
 		}
 	}
-	return nets, kept
+	return nets, kept, bad
 }
 
 // setTrustedProxies installs the list from settings and returns it cleaned up, one entry per line.
 func setTrustedProxies(s string) string {
-	nets, kept := parseProxyList(s)
+	nets, kept, _ := parseProxyList(s)
 	trustedProxies.Store(&nets)
 	return strings.Join(kept, "\n")
 }
