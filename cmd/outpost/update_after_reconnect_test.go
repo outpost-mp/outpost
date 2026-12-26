@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -21,6 +22,20 @@ func runOf(id string) Hello {
 	h := helloNow()
 	h.RunID = id
 	return h
+}
+
+// A rollback that did not happen must not turn into "updated" because the node's version is higher than the one asked for.
+func TestRefusedRollbackIsNotShownAsDone(t *testing.T) {
+	g := newNodeLink(t)
+	g.connect("k1", runOf("run1"))
+	if u := updateAfter(g, &UpdateStatus{Version: "0.1.0", State: "failed", Error: "refused", Updated: time.Now()}, runOf("run1")); u.State != "failed" || u.Error != "refused" {
+		t.Fatalf("a refused rollback after a reconnect: %+v", u)
+	}
+	h := runOf("run3")
+	h.AgentVersion = "0.1.0"
+	if u := updateAfter(g, &UpdateStatus{Version: "0.1.0", State: "restarting", Updated: time.Now()}, h); u.State != "done" || u.Version != "0.1.0" {
+		t.Fatalf("a rollback that worked: %+v", u)
+	}
 }
 
 // A node says in every hello of its run that it went back from a version. Only the first one is news.

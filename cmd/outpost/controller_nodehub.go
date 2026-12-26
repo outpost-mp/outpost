@@ -167,9 +167,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sameRun := n.Hello != nil && hello.RunID != "" && n.Hello.RunID == hello.RunID
-	toldTrial := false
+	was, toldTrial := "", false
 	if n.Hello != nil {
-		toldTrial = sameRun && n.Hello.TrialFailed == hello.TrialFailed
+		was, toldTrial = n.Hello.AgentVersion, sameRun && n.Hello.TrialFailed == hello.TrialFailed
 	}
 	seenBefore := !c.peekLiveLocked(n.ID).lastSeen.IsZero()
 	c.noteGPUsLocked(n.ID, n.Hello, &hello)
@@ -194,7 +194,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// Only on the switch to "done": its time marks when the update finished
 	// (the card's "updated" tag and plannedRestartLocked go by it), so a later
 	// ordinary reconnect must not move it.
-	if u := c.peekLiveLocked(n.ID).update; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
+	if u := c.peekLiveLocked(n.ID).update; u != nil && u.State != "done" && updateArrived(was, hello.AgentVersion, u.Version) {
 		c.liveLocked(n.ID).update = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
@@ -759,6 +759,15 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	}
 	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)
 	return displayName(n) + ": " + msg
+}
+
+// updateArrived reports whether a node that ran was and now runs is did what the switch to version asked of it. After a
+// rollback that did not happen the node is still higher than the version asked for, which is not "updated".
+func updateArrived(was, is, version string) bool {
+	if was != "" && compareVersions(version, was) < 0 {
+		return is != was
+	}
+	return compareVersions(is, version) >= 0
 }
 
 // showTrialFailedLocked puts such a report on the Updates page. Both results are empty when it is not a report.
