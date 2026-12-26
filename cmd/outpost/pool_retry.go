@@ -93,7 +93,7 @@ func (c *Controller) poolMayWorkLocked(main, settled string) bool {
 func (c *Controller) poolRestsLocked(main string) bool {
 	n, hb := c.nodes[main], c.peekLiveLocked(main).hb
 	return n != nil && len(n.Pool) > 0 && n.PoolGave != nil && n.LoadPrefs != nil && c.poolingOnLocked() && c.peekLiveLocked(main).conn != nil && hb != nil &&
-		hb.LoadedModel != "" && hb.LoadedModel != n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "")
+		hb.LoadedModel != "" && (hb.LoadedModel != n.LoadPrefs.Name || c.plainCopyLocked(main)) && (hb.InferenceRdy || hb.LlamaError == "")
 }
 
 // poolTried notes how a try to load a node's pool ended. After a failure it returns what to add to the error: when

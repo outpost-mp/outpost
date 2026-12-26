@@ -1159,6 +1159,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.Workspaces = wsCount
 	chat := n.llama.look()
 	hb.LoadedModel, hb.InferenceBusy, hb.LlamaError = chat.model, chat.busy, chat.lastErr
+	hb.LoadedPooled = chat.pooled
 	hb.LoadedWithoutGPU = chat.model != "" && chat.blind && n.gpus.have()
 	hb.IdleUnloaded = chat.state == llamaCold // still this node's model, available, but cold
 	hb.InferenceRdy = chat.state == llamaReady || hb.IdleUnloaded

@@ -330,6 +330,7 @@ type Heartbeat struct {
 	GPUGame           bool        `json:"gpu_game,omitempty"`            // with GPUYielding: that program is a game (node_games.go)
 	Battery           *LaptopInfo `json:"battery,omitempty"`             // only from laptops
 	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
+	LoadedPooled      bool        `json:"loaded_pooled,omitempty"`       // LoadedModel runs with the memory of helpers (nodes with featSaysPooled say so)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	LoadedWithoutGPU  bool        `json:"loaded_without_gpu,omitempty"`  // LoadedModel was loaded while no graphics card was found, and there is one now (node_gpulook.go)
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
@@ -864,4 +865,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", linkFeature, featInputsPack}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run", linkFeature, featInputsPack, featSaysPooled}, kvFeatures()...)

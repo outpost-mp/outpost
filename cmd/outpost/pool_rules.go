@@ -76,10 +76,24 @@ func (l poolLook) step() poolStep {
 	return poolStepTry
 }
 
+// featSaysPooled is the node feature "my reports say whether the model I run uses helpers" (Heartbeat.LoadedPooled).
+const featSaysPooled = "hb.pooled"
+
 // poolAnswersLocked says whether the pooled model of main answers there or is starting, by the node's last report.
 func (c *Controller) poolAnswersLocked(main string) bool {
 	n, lv := c.nodes[main], c.peekLiveLocked(main)
-	return n != nil && n.LoadPrefs != nil && lv.conn != nil && lv.hb != nil && lv.hb.LoadedModel == n.LoadPrefs.Name && (lv.hb.InferenceRdy || lv.hb.LlamaError == "")
+	return n != nil && n.LoadPrefs != nil && lv.conn != nil && lv.hb != nil && lv.hb.LoadedModel == n.LoadPrefs.Name && (lv.hb.InferenceRdy || lv.hb.LlamaError == "") &&
+		!c.plainCopyLocked(main)
+}
+
+// plainCopyLocked says whether main runs the model of its pool without the pool: a person ran the model alone, loaded
+// it again with helpers, that failed, and the node went back to what it ran before. By name alone that looked like the
+// pool at work, which then was never tried again, and was loaded over the answering model whenever a node came back.
+// A node too old to say it is taken to run the pool, as before.
+func (c *Controller) plainCopyLocked(main string) bool {
+	n, hb := c.nodes[main], c.peekLiveLocked(main).hb
+	return n != nil && len(n.Pool) > 0 && n.LoadPrefs != nil && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && !hb.LoadedPooled &&
+		n.Hello != nil && slices.Contains(n.Hello.Features, featSaysPooled)
 }
 
 // poolLookLocked gathers the facts for one look at the pool of main. tried is when the pool keeper last tried it,

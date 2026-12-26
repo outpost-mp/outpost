@@ -349,6 +349,12 @@ what costs memory: page loads, chats, five uploads of an Outpost program, a back
 `go build -o /tmp/outpost ./cmd/outpost && sudo python3 testing/small_machine.py /tmp/outpost`; it also takes a size in MB and a
 data folder made with `OUTPOST_YEARS_DIR` (`OUTPOST_YEARS_PART=5` makes a fifth, about one year).
 
+## Random orders of what happens to a pool
+`TestPoolOrders` (`cmd/outpost/pool_orders_test.go`) plays random orders of loads, unloads, restarts, dropped connections, firewalls and
+controller restarts against a controller with five stand-in nodes and checks the rules of [docs/pool-rules.md](../docs/pool-rules.md) at every
+rest. Every `go test` runs 15 orders (about a minute); `OUTPOST_POOL_ORDERS=500 go test ./cmd/outpost -run TestPoolOrders -timeout 60m` runs more, and
+`OUTPOST_POOL_SEED=<seed>` repeats the one a failure names. Run a few hundred after changing pool code.
+
 ## Crashes and power cuts
 `testing/crash_drill.py` starts a controller and two nodes of its own, keeps them busy, kills one or all of them at random moments
 (half of them right after an answer that confirmed something), starts them again and compares everything with a ledger of what was confirmed.

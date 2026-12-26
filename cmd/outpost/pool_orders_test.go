@@ -72,6 +72,7 @@ type orderWish struct {
 
 type orderWorld struct {
 	t       *testing.T
+	seed    int64
 	rng     *rand.Rand
 	dir     string
 	c       *Controller
@@ -155,7 +156,7 @@ func (w *orderWorld) serve() {
 }
 
 func newOrderWorld(t *testing.T, seed int64, ids ...string) *orderWorld {
-	w := &orderWorld{t: t, rng: rand.New(rand.NewSource(seed)), dir: t.TempDir(), pooling: true, last: map[string]time.Time{}, warned: map[string]bool{},
+	w := &orderWorld{t: t, seed: seed, rng: rand.New(rand.NewSource(seed)), dir: t.TempDir(), pooling: true, last: map[string]time.Time{}, warned: map[string]bool{},
 		nodes: map[string]*orderNode{}, ids: ids, wish: map[string]orderWish{}, deleted: map[string]bool{}, unheard: map[string]bool{}}
 	w.c = w.newController()
 	for _, id := range ids {
@@ -186,6 +187,9 @@ func (n *orderNode) helloLocked() Hello {
 	h := *gapPoolHello()
 	h.Protocol, h.Hostname, h.AgentVersion, h.RunID = []int{ProtocolVersion}, "node-"+n.id, n.version, n.id+"-"+strconv.Itoa(n.run)
 	h.Features = []string{linkFeature}
+	if !n.old() {
+		h.Features = append(h.Features, featSaysPooled)
+	}
 	if n.loaded != "" && n.err == "" {
 		h.LoadedModel = n.loaded
 	}
@@ -208,7 +212,7 @@ func (n *orderNode) sendLocked(typ string, body any) {
 }
 
 func (n *orderNode) heartbeatLocked() {
-	hb := Heartbeat{LoadedModel: n.loaded, InferenceRdy: n.loaded != "" && n.err == "", LlamaError: n.err}
+	hb := Heartbeat{LoadedModel: n.loaded, InferenceRdy: n.loaded != "" && n.err == "", LlamaError: n.err, LoadedPooled: n.loaded != "" && len(n.peers) > 0 && !n.old()}
 	if n.lending != "" {
 		hb.RPCEndpoint = "127.0.0.1:50052"
 	}
@@ -616,6 +620,11 @@ func (w *orderWorld) settle(rounds int) {
 func (w *orderWorld) pick() string { return w.ids[w.rng.Intn(len(w.ids))] }
 
 func (w *orderWorld) request(method, path string, vals map[string]string, body string, h func(http.ResponseWriter, *http.Request)) int {
+	code, _ := w.requestSaid(method, path, vals, body, h)
+	return code
+}
+
+func (w *orderWorld) requestSaid(method, path string, vals map[string]string, body string, h func(http.ResponseWriter, *http.Request)) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	for k, v := range vals {
 		req.SetPathValue(k, v)
@@ -623,7 +632,7 @@ func (w *orderWorld) request(method, path string, vals map[string]string, body s
 	rec := httptest.NewRecorder()
 	h(rec, req)
 	w.moves.Add(1)
-	return rec.Code
+	return rec.Code, rec.Body.String()
 }
 
 // helpersOf is the pool that the controller's record of a node names.
@@ -642,6 +651,118 @@ func (w *orderWorld) freed(helpers, keep []string) {
 		if !slices.Contains(keep, h) && w.wish[h].kind == "lend" {
 			w.wish[h] = orderWish{} // it may never have begun to lend, and then it still runs its own model
 		}
+	}
+}
+
+// load is a person's Load of a model on a node, alone or with a pool. It says whether the controller took it.
+func (w *orderWorld) load(id, model string, pool []string) bool {
+	was := w.helpersOf(id)
+	b, _ := json.Marshal(map[string]any{"name": model, "pool": pool})
+	w.c.mu.Lock()
+	own := w.c.pipelines[id] != nil && !w.c.pipelines[id].auto // a person's own setup runs there
+	w.c.mu.Unlock()
+	code, said := w.requestSaid("POST", "/load", map[string]string{"id": id}, string(b), w.c.handleLoadModel)
+	w.say("load %s on %s with %v: %d", model, id, pool, code)
+	if code != 200 && !own && strings.Contains(said, "already setting up a model") {
+		w.fail("a person's load on %s was refused because of a setup that no person started: %s", id, said)
+	}
+	if code == 200 {
+		w.mu.Lock()
+		w.freed(was, pool)
+		w.wish[id] = orderWish{kind: "load", model: model, pool: pool}
+		for _, h := range pool {
+			w.wish[h] = orderWish{kind: "lend"}
+		}
+		delete(w.deleted, id+"/"+model)
+		w.mu.Unlock()
+	}
+	return code == 200
+}
+
+// remove is a person's Delete of a model from a node.
+func (w *orderWorld) remove(id, model string) {
+	w.mu.Lock()
+	n := w.nodes[id]
+	w.mu.Unlock()
+	w.rest() // what the node has loaded at this moment decides whether it deletes
+	w.mu.Lock()
+	held := n.loaded == model || !n.up
+	w.mu.Unlock()
+	was := w.helpersOf(id)
+	code := w.request("DELETE", "/model", map[string]string{"id": id, "name": model}, "", w.c.handleRemoveNodeModel)
+	w.say("delete %s from %s: %d (in use or offline: %v)", model, id, code, held)
+	w.rest()
+	if code == 200 && !held {
+		w.mu.Lock()
+		w.deleted[id+"/"+model] = true
+		if ws := w.wish[id]; ws.kind == "load" && ws.model == model {
+			w.wish[id] = orderWish{}
+			if len(w.helpersOf(id)) == 0 {
+				w.freed(was, nil)
+			}
+		}
+		w.mu.Unlock()
+	}
+}
+
+// set changes what is wrong with a node: a firewall in front of it, or pooled loads that fail late on it.
+func (w *orderWorld) set(id string, blocked, late bool) {
+	w.mu.Lock()
+	n := w.nodes[id]
+	if blocked && !n.blocked {
+		w.lostLocked(n.lending, false)
+	}
+	n.blocked, n.late = blocked, late
+	w.mu.Unlock()
+	w.say("%s blocked: %v, pooled loads fail late: %v", id, blocked, late)
+}
+
+// again stops a node's program and starts it.
+func (w *orderWorld) again(id string) {
+	w.mu.Lock()
+	w.stopLocked(w.nodes[id])
+	w.mu.Unlock()
+	w.connect(id, true)
+	w.say("%s starts again", id)
+}
+
+// opening plays the start of an order by the book: the cases that the earlier fixes were made for, which random
+// events alone reach too seldom. The random events go on from where it ends.
+func (w *orderWorld) opening(kind int64) {
+	w.t.Helper()
+	switch kind {
+	case 2: // A pool that fails late, on a node that ran another model: the node gets that model back, whoever tried.
+		w.load("a", "x", nil)
+		w.rest()
+		w.set("a", false, true)
+		w.load("a", "m", []string{"b"})
+		w.rest()
+		w.left("after a person's pooled load that failed late")
+		w.again("b") // something changed, so the pool keeper tries once
+		w.settle(2)
+		w.left("after the pool keeper's try that failed late")
+		w.check(false) // and with nothing new, the model that answers in the pool's place is left alone
+	case 3: // A person loads while the pool keeper's own try is under way: the person wins.
+		w.set("b", true, false)
+		w.load("a", "m", []string{"b"})
+		w.settle(1)
+		w.set("b", false, false)
+		w.slow.Store(int64(20 * time.Millisecond))
+		w.pass(3 * time.Hour)
+		if !w.load("a", "x", nil) {
+			w.fail("a person's load during the pool keeper's try was not taken")
+		}
+		if w.seed%2 == 0 {
+			w.slow.Store(0)
+		}
+		w.check(false)
+	case 4: // A person deletes the model of a pool that fails: the pool ends, and nothing brings the model back.
+		w.set("b", true, false)
+		w.load("a", "m", []string{"b"})
+		w.settle(1)
+		w.remove("a", "m")
+		w.set("b", false, false)
+		w.check(false)
 	}
 }
 
@@ -668,20 +789,7 @@ func (w *orderWorld) event() {
 				pool = append(pool, h)
 			}
 		}
-		was := w.helpersOf(id)
-		b, _ := json.Marshal(map[string]any{"name": model, "pool": pool})
-		code := w.request("POST", "/load", map[string]string{"id": id}, string(b), w.c.handleLoadModel)
-		w.say("load %s on %s with %v: %d", model, id, pool, code)
-		if code == 200 {
-			w.mu.Lock()
-			w.freed(was, pool)
-			w.wish[id] = orderWish{kind: "load", model: model, pool: pool}
-			for _, h := range pool {
-				w.wish[h] = orderWish{kind: "lend"}
-			}
-			delete(w.deleted, id+"/"+model)
-			w.mu.Unlock()
-		}
+		w.load(id, model, pool)
 	case k < 32: // a person unloads
 		was := w.helpersOf(id)
 		code := w.request("POST", "/unload", map[string]string{"id": id}, "", w.c.handleUnloadModel)
@@ -699,25 +807,7 @@ func (w *orderWorld) event() {
 		w.mu.Unlock()
 	case k < 38: // a person deletes a model from a node
 		model := []string{"m", "x"}[w.rng.Intn(2)]
-		w.rest() // what the node has loaded at this moment decides whether it deletes
-		w.mu.Lock()
-		held := n.loaded == model || !n.up
-		w.mu.Unlock()
-		was := w.helpersOf(id)
-		code := w.request("DELETE", "/model", map[string]string{"id": id, "name": model}, "", w.c.handleRemoveNodeModel)
-		w.say("delete %s from %s: %d (in use or offline: %v)", model, id, code, held)
-		w.rest()
-		if code == 200 && !held {
-			w.mu.Lock()
-			w.deleted[id+"/"+model] = true
-			if ws := w.wish[id]; ws.kind == "load" && ws.model == model {
-				w.wish[id] = orderWish{}
-				if len(w.helpersOf(id)) == 0 {
-					w.freed(was, nil)
-				}
-			}
-			w.mu.Unlock()
-		}
+		w.remove(id, model)
 	case k < 48: // a node's program stops, or starts again
 		if up {
 			w.mu.Lock()
@@ -867,6 +957,8 @@ func (w *orderWorld) quiet() func(what string) {
 // check looks at the cluster at rest. healed: nothing is wrong with any node any more, so every pool must be up.
 func (w *orderWorld) check(healed bool) {
 	w.t.Helper()
+	w.rest()
+	w.left("at the first rest") // before the pool keeper has looked again: it must not be needed for this
 	w.settle(4)
 	type seen struct{ loads, downs int }
 	before := map[string]seen{}
@@ -876,6 +968,7 @@ func (w *orderWorld) check(healed bool) {
 	}
 	w.mu.Unlock()
 	w.settle(2)
+	w.rare()
 
 	c := w.c
 	c.mu.Lock()
@@ -944,10 +1037,6 @@ func (w *orderWorld) check(healed bool) {
 				bad = append(bad, fmt.Sprintf("%s answers with %d helpers, its pool has %d", id, len(n.peers), len(r.pool)))
 			}
 		}
-		// A retry never leaves a node without the model it ran before.
-		if !n.old() && n.saved != "" && n.disk[n.saved] && !answers {
-			bad = append(bad, fmt.Sprintf("%s ran %s before and is left without a model", id, n.saved))
-		}
 		// With nothing new, a model that answers is not taken down.
 		if n.downs != before[id].downs {
 			bad = append(bad, fmt.Sprintf("a model that answered on %s was taken down %d times while nothing changed", id, n.downs-before[id].downs))
@@ -992,6 +1081,49 @@ func (w *orderWorld) check(healed bool) {
 	}
 }
 
+// left fails when a node is without the model it ran before: a pool that was tried in its place and failed must give
+// it back, whoever tried it.
+func (w *orderWorld) left(when string) {
+	w.t.Helper()
+	w.mu.Lock()
+	var bad []string
+	for _, id := range w.ids {
+		n := w.nodes[id]
+		if n.up && !n.old() && n.saved != "" && n.disk[n.saved] && !(n.loaded != "" && n.err == "") {
+			bad = append(bad, fmt.Sprintf("%s ran %s before and is left without a model", id, n.saved))
+		}
+	}
+	w.mu.Unlock()
+	if len(bad) > 0 {
+		w.fail("%s: %s", when, strings.Join(bad, "; "))
+	}
+}
+
+// rare fails when a pool that has failed for hours is tried more than once in ten minutes in which nothing happens.
+func (w *orderWorld) rare() {
+	w.t.Helper()
+	tries := map[string]int{}
+	for range 40 {
+		was := map[string]time.Time{}
+		for id, at := range w.last {
+			was[id] = at
+		}
+		w.pass(15 * time.Second)
+		for id, at := range w.last {
+			if !at.Equal(was[id]) {
+				tries[id]++
+			}
+		}
+	}
+	w.rest()
+	for id, n := range tries {
+		if n > 1 {
+			w.fail("the pool of %s was tried %d times in ten minutes, after hours of failing", id, n)
+		}
+	}
+	w.left("after the pool keeper's tries")
+}
+
 // heal ends everything that is wrong with the nodes.
 func (w *orderWorld) heal() {
 	w.mu.Lock()
@@ -1017,6 +1149,7 @@ func runPoolOrder(t *testing.T, seed int64, events int) {
 		w.slow.Store(int64(20 * time.Millisecond))
 	}
 	w.calm = seed%4 < 2
+	w.opening(seed % 5)
 	for i := 0; i < events; i++ {
 		w.event()
 		switch w.rng.Intn(6) {
@@ -1024,6 +1157,7 @@ func runPoolOrder(t *testing.T, seed int64, events int) {
 			w.check(false)
 		case 1, 2:
 			w.rest()
+			w.left("at a rest")
 		}
 	}
 	w.check(false)
@@ -1036,7 +1170,7 @@ func TestPoolOrders(t *testing.T) {
 	nodeAwayMax = 150 * time.Millisecond
 	t.Cleanup(func() { nodeAwayMax, poolNow = wasAway, wasNow })
 	llamaReleases(t, nil, "b200")
-	orders, events := 40, 40
+	orders, events := 15, 40
 	if s := os.Getenv("OUTPOST_POOL_ORDERS"); s != "" {
 		orders, _ = strconv.Atoi(s)
 	}
