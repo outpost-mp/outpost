@@ -594,11 +594,20 @@ per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
 before exposing it. Not tested against Hermes or the real cluster.
 
+### Documents in API requests
+
+A document sent in a request is turned into text on the controller, with the same reader as a document added to a chat, and
+put where it stood in the message: `file` parts with `file_data` on `/v1/chat/completions`, `input_file` with `file_data` on `/v1/responses`, and
+`document` blocks (`base64`, `text` or `content` sources) and `search_result` blocks on `/v1/messages`, also inside a `tool_result`. PDF, Word, Excel,
+PowerPoint, OpenDocument, text and the other kinds a chat reads work; the pictures and the layout in them are not seen. A document given by
+file id or web address, or one that cannot be read, is replaced by a short note that says why, so the model can tell you. Citations are not made.
+Sound (`input_audio`) is refused.
+
 ### Embeddings
 
 `POST /v1/embeddings` works like OpenAI's: `{"model": "auto", "input": "text" or ["text", ...]}` returns one
 vector per input, scaled to length 1, with `usage`. `encoding_format` may be `float` (default) or `base64`
-(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
+(what the OpenAI Python client asks for). Up to 2,048 inputs per call and 32,000 characters each. `dimensions` works with models
 trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
 numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
 embedding models with `"capabilities": ["embedding"]`. While no node is online the answer is 503 and says so.
@@ -623,7 +632,9 @@ with the embedding model above and indexed. Files are cut at headings, paragraph
 that goes on in the next passage repeats its first row, so a number keeps the name of its column. The file's name and the headings a passage stands
 under are searched with it and shown to the model. Lines repeated at the top or bottom of every page are left out. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders (a project's own does not count). While many files are being indexed the index is saved every now and then,
-not after each one, so a file shows as *indexing* for a moment longer and becomes *ready* once it is on disk.
+not after each one, so a file shows as *indexing* for a moment longer and becomes *ready* once it is on disk. When no node can embed right now
+(it is offline, restarting, paused or resting after a failed job), the files show *Waiting* with the reason and carry on by themselves; after 15 minutes
+without such a node they are marked failed, and *Re-index* tries them again.
 
 Where things live: the original files, the passages and the vectors are all on the **controller**
 (`data/stash/<id>/`). A node is only sent the passage text to embed, in memory, and sends vectors back; it
@@ -675,7 +686,7 @@ Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`),
 `temperature`, `top_p`, `top_k`, structured output (`output_config.format`), `thinking: {"type": "disabled"}`,
 `system` messages inside the conversation (they join the system prompt) and streaming (Anthropic's server-sent events) are translated to the same
 inference call as the OpenAI API. Message threads are refused in the way the libraries' tool runners expect, so they send the whole
-conversation instead. An image inside a `tool_result` is replaced by a short note. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
+conversation instead. An image inside a `tool_result` is replaced by a short note. [Documents](#documents-in-api-requests) are read as text. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry after the time in its [`Retry-After` header](#when-the-cluster-is-busy). Node.js tools such as Claude Code
@@ -698,6 +709,7 @@ back to the model; `reasoning.effort` `none` or `minimal` asks a thinking model 
 as a failed turn. Hosted tools (web search, file search, computer use, code interpreter, shell) and input items with
 nothing a local model can use (hosted tool calls, compaction markers) are skipped, images given by web address or
 file id and images in a tool's output are replaced by a short note, and there is no `GET` or `DELETE` of a stored response.
+[Documents](#documents-in-api-requests) (`input_file` with `file_data`) are read as text.
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict

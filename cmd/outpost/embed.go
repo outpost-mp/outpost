@@ -19,7 +19,7 @@ import (
 const (
 	embedBatchTexts = 32    // texts per job
 	embedBatchChars = 60000 // characters per job
-	embedMaxTexts   = 512   // one call
+	embedMaxTexts   = 2048  // one call
 	embedMaxChars   = 32000 // one text (about 8k tokens; a text over the model's window is refused by it)
 	embedJobTimeout = 12 * time.Minute
 )

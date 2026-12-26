@@ -88,6 +88,8 @@ func respText(raw json.RawMessage) (string, []string, error) {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
 		ImageURL string `json:"image_url"`
+		FileName string `json:"filename"`
+		FileData string `json:"file_data"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return "", nil, errors.New("content must be a string or a list of parts")
@@ -103,6 +105,10 @@ func respText(raw json.RawMessage) (string, []string, error) {
 				continue
 			}
 			imgs = append(imgs, p.ImageURL)
+		case "input_file":
+			texts = append(texts, apiDoc(p.FileName, "", p.FileData))
+		case "input_audio":
+			return "", nil, errAPIAudio
 		}
 	}
 	return strings.Join(texts, "\n"), imgs, nil
