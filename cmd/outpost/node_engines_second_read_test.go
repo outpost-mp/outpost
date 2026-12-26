@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -120,6 +121,39 @@ func TestVLLMInstallCanBeAskedForAgainAfterALostConnection(t *testing.T) {
 		defer c.mu.Unlock()
 		return c.peekLiveLocked("a").op.State == "failed"
 	})
+}
+
+// A new llama.cpp build or a vLLM load stops the small servers, also in the middle of a request. The request is made
+// again on a new server: else one such moment fails a whole document, or the transcript of an hour of audio.
+func TestSmallServerStoppedUnderARequest(t *testing.T) {
+	for _, speech := range []bool{false, true} {
+		s := newStartNode(t)
+		s.model("small", "small.gguf", "mmproj-small.gguf")
+		s.embed, s.speech = newEmbedMgr(s.Node), newSpeechMgr(s.Node)
+		t.Cleanup(s.stopSmallServers)
+		dir := t.TempDir()
+		t.Setenv("OUTPOST_FAKE_ASKED", dir)
+		ended := make(chan *ErrInfo, 1)
+		go func() {
+			var ei *ErrInfo
+			if speech {
+				_, ei = s.speech.transcribe(context.Background(), "small", "QUJD")
+			} else {
+				_, ei = s.embed.embed(context.Background(), "small", []string{"a barn"})
+			}
+			ended <- ei
+		}()
+		waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "asked")); return err == nil })
+		s.stopSmallServers()
+		select {
+		case ei := <-ended:
+			if ei != nil {
+				t.Errorf("speech %v: %v", speech, ei)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("speech %v: no end", speech)
+		}
+	}
 }
 
 func genOut(t *testing.T, res JobResult) (out GenOutput) {

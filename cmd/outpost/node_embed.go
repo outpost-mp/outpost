@@ -261,13 +261,29 @@ func (e *embedMgr) idleLoop() {
 	}
 }
 
+// askTwice asks a small server again when it went away without an answer: a new llama.cpp build or a vLLM load stops
+// these servers whatever they do, and one can crash. Once more only: a request can be what it crashes on.
+func askTwice[T any](ctx context.Context, what string, ask func() (out T, ei *ErrInfo, lost bool)) (T, *ErrInfo) {
+	out, ei, lost := ask()
+	if lost && ctx.Err() == nil {
+		log.Printf("the %s server went away during a request; asking a new one", what)
+		out, ei, _ = ask()
+	}
+	return out, ei
+}
+
 // embed turns texts into vectors with the named model.
 func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*EmbedOutput, *ErrInfo) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
+	return askTwice(ctx, e.what(), func() (*EmbedOutput, *ErrInfo, bool) { return e.embedOnce(ctx, model, texts) })
+}
+
+// embedOnce is one try of embed. lost: the server went away without an answer. callMu is held.
+func (e *embedMgr) embedOnce(ctx context.Context, model string, texts []string) (out *EmbedOutput, ei *ErrInfo, lost bool) {
 	port, ei := e.ensure(ctx, model)
 	if ei != nil {
-		return nil, ei
+		return nil, ei, false
 	}
 	body, _ := json.Marshal(map[string]any{"input": texts, "model": model})
 	cctx, cancel := context.WithTimeout(ctx, embedCallMax)
@@ -282,10 +298,10 @@ func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*Em
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errf("cancelled", true, "cancelled")
+			return nil, errf("cancelled", true, "cancelled"), false
 		}
-		e.stop() // restart on the next try
-		return nil, errf("internal", true, "embedding request failed: %v", err)
+		e.stop()                                                                                   // restart on the next try
+		return nil, errf("internal", true, "embedding request failed: %v", err), cctx.Err() == nil // else it was too slow
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
@@ -297,20 +313,20 @@ func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*Em
 		}
 		_ = json.Unmarshal(raw, &er)
 		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return nil, errf("bad_request", false, "the embedding model refused the text: %s", clip(msg, 300))
+		return nil, errf("bad_request", false, "the embedding model refused the text: %s", clip(msg, 300)), false
 	}
 	vecs, tokens, err := parseEmbeddings(raw, len(texts))
 	if err != nil {
-		return nil, errf("internal", true, "%v", err)
+		return nil, errf("internal", true, "%v", err), false
 	}
 	e.mu.Lock()
 	e.lastUsed = time.Now()
 	e.mu.Unlock()
-	out := &EmbedOutput{Model: model, Vectors: vecs, Tokens: tokens}
+	out = &EmbedOutput{Model: model, Vectors: vecs, Tokens: tokens}
 	if len(vecs) > 0 {
 		out.Dim = len(vecs[0])
 	}
-	return out, nil
+	return out, nil, false
 }
 
 // parseEmbeddings reads llama-server's OpenAI-style /v1/embeddings answer.

@@ -76,7 +76,23 @@ func runFakeLlamaServer(args []string) {
 			w.WriteHeader(401)
 		}
 	})
+	stopped := func(r *http.Request) { // $OUTPOST_FAKE_ASKED names a folder: the first request there gets no answer (node_engines_second_read_test.go)
+		if dir := os.Getenv("OUTPOST_FAKE_ASKED"); dir != "" && os.Mkdir(filepath.Join(dir, "asked"), 0o755) == nil {
+			<-r.Context().Done()
+		}
+	}
+	mux.HandleFunc("/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		stopped(r)
+		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":3}}`)
+	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
+		if slices.Contains(args, "--mmproj") && slices.Contains(args, "--no-mmproj-offload") { // the speech server
+			_, _ = io.Copy(io.Discard, r.Body)
+			stopped(r)
+			io.WriteString(w, `{"choices":[{"message":{"content":"hello"}}]}`)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		// $OUTPOST_FAKE_POOL names a file that says what goes wrong (node_poolcheck_test.go); each question goes on record beside it.
 		if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
