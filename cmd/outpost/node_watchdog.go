@@ -222,6 +222,39 @@ func (l *llamaMgr) healthy() bool {
 	return resp.StatusCode == 200
 }
 
+// computeFailed says whether an error is llama-server's word for a graphics card that did not finish its work.
+func computeFailed(e *ErrInfo) bool {
+	return e != nil && strings.HasSuffix(e.Message, "Compute error.")
+}
+
+// afterComputeError looks at the server after that. A card that was lost (a driver update or reset, a laptop that slept)
+// stays lost for a running llama-server (Vulkan, Metal): it answers /health and fails every request from then on. So it is
+// asked something tiny, and started again when that fails too. When it is answered, the request was too much for the
+// card, and its error stays as it is. slot is the one the request had. A pool is left alone (node_poolcheck.go).
+func (l *llamaMgr) afterComputeError(e *ErrInfo, st *kvState, slot int) *ErrInfo {
+	if !computeFailed(e) {
+		return e
+	}
+	l.mu.Lock()
+	srv, pooled := l.srv, len(l.fwds) > 0
+	l.mu.Unlock()
+	if pooled {
+		return e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), watchdogTick)
+	defer cancel()
+	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Say OK."}}, Params: InferenceParams{MaxTokens: 1}}
+	_, again := l.chatSlot(ctx, spec, func(bool, string) {}, nil, nil, st, slot)
+	if again == nil || again.Code == "inference_failed" && !computeFailed(again) {
+		return e
+	}
+	if computeFailed(again) {
+		log.Printf("watchdog: llama-server fails every request with a compute error (its graphics card was lost, most likely); restarting it")
+		l.killHungSrv(srv)
+	}
+	return errf("inference_unavailable", true, "the model server lost its graphics card in the middle of the answer, so it is being started again")
+}
+
 const (
 	slotsUnknown = iota // no such page, or not one this code can read
 	slotsBlocked        // no answer in time: the working thread is in the middle of something

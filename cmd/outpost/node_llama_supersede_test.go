@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,7 +77,22 @@ func runFakeLlamaServer(args []string) {
 			w.WriteHeader(401)
 		}
 	})
+	var cardLost atomic.Bool
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
+		if os.Getenv("OUTPOST_FAKE_CARD") != "" { // node_lostcard_test.go: as llama.cpp, whose card stays lost for as long as the program runs
+			body, _ := io.ReadAll(r.Body)
+			once := strings.Contains(string(body), "too much once")
+			if strings.Contains(string(body), "lose the card") {
+				cardLost.Store(true)
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"half an\"}}]}\n\ndata: {\"error\":{\"code\":500,\"message\":\"Compute error.\",\"type\":\"server_error\"}}\n\n")
+				return
+			}
+			if once || cardLost.Load() {
+				w.WriteHeader(500)
+				fmt.Fprint(w, `{"error":{"code":500,"message":"Compute error.","type":"server_error"}}`)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		// $OUTPOST_FAKE_POOL names a file that says what goes wrong (node_poolcheck_test.go); each question goes on record beside it.
 		if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
