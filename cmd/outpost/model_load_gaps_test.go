@@ -512,6 +512,8 @@ func TestLoadRequest(t *testing.T) {
 		t.Errorf("tensor split on two GPUs: %d %s", w.Code, w.Body)
 	}
 	waitFor(t, func() bool { return slices.Contains(g.told(), "model.load m") })
+	// The load saves once more after that: wait for its end, or the test's folder is removed under it.
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })
 }
 
 // A folder model goes to vLLM with a context its own config allows and none of llama.cpp's options.
