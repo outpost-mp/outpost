@@ -92,8 +92,8 @@ perf() {
 	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200,1000}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
 	step "controller with years of data (go test -tags perf)"
 	go test -tags perf -count=1 -timeout 10m -run TestControllerWithYearsOfData -v ./cmd/outpost
-	step "a very big Artifacts folder (go test -tags perf)"
-	go test -tags perf -count=1 -timeout 10m -run TestPerfStash -v ./cmd/outpost
+	step "a very big Artifacts folder and a very big project (go test -tags perf)"
+	go test -tags perf -count=1 -timeout 10m -run 'TestPerfStash|TestPerfBigProject' -v ./cmd/outpost
 	step "what an unused cluster uses (testing/idle_use.py)"
 	python3 testing/idle_use.py
 	late # here because the nightly run does "perf": too slow for every pull request

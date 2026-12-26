@@ -102,12 +102,13 @@ func behindLinks(repo, full string) string {
 // It stops at the first that is not.
 func allHidden(ig *ignoreSet, full, p string) (any, all bool) {
 	all = true
+	ignored := ig.each()
 	_ = filepath.WalkDir(full, func(f string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}
 		any = true
-		if !ig.ignored(path.Join(p, relSlash(full, f))) {
+		if !ignored(path.Join(p, relSlash(full, f))) {
 			all = false
 			return fs.SkipAll
 		}
@@ -127,9 +128,9 @@ func agentMayWrite(repo, rel string) string {
 
 // visibleFiles is what an agent sees of the project: its files without the hidden ones, and how many those are.
 func visibleFiles(repo string) (files []repoFile, hidden int) {
-	ig := loadIgnore(repo)
+	ignored := loadIgnore(repo).each()
 	for _, f := range listRepo(repo) {
-		if ig.ignored(f.Path) {
+		if ignored(f.Path) {
 			if !strings.Contains("/"+f.Path, "/node_modules/") { // left out always, and often thousands
 				hidden++
 			}
@@ -142,8 +143,7 @@ func visibleFiles(repo string) (files []repoFile, hidden int) {
 
 // agentSees are those of the project's files paths that an agent may see.
 func agentSees(repo string, paths []string) []string {
-	ig := loadIgnore(repo)
-	return slices.DeleteFunc(slices.Clone(paths), ig.ignored)
+	return slices.DeleteFunc(slices.Clone(paths), loadIgnore(repo).each())
 }
 
 func hiddenNote(n int) string {
