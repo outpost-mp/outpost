@@ -47,3 +47,19 @@ func TestVLLMInstallHasTimeOnASlowLine(t *testing.T) {
 		t.Errorf("an install ends after %v, and 9 GB at 5 Mbit/s take %v", vllmInstallLimit, need)
 	}
 }
+
+// A machine that sleeps when idle stays awake while vLLM is installed: hardly any processor time goes into the download.
+func TestVLLMInstallKeepsTheMachineAwake(t *testing.T) {
+	n := newSleepRig(t).n
+	n.vllm = newVLLMMgr(n)
+	t0 := time.Now()
+	n.sleepSet(10 * time.Minute)
+	n.vllm.installing.Store(true)
+	if n.sleepObserve(&Heartbeat{}, t0.Add(30*time.Minute)) {
+		t.Error("the node asks to sleep in the middle of an install")
+	}
+	n.vllm.installing.Store(false)
+	if n.sleepObserve(&Heartbeat{}, t0.Add(39*time.Minute)) || !n.sleepObserve(&Heartbeat{}, t0.Add(41*time.Minute)) {
+		t.Error("the wait begins when the install has ended")
+	}
+}
