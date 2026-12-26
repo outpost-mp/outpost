@@ -90,15 +90,27 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 		return msg
 	}
 	msg.Note, msg.Outside = r.Note, true // written from web pages
-	name, err := c.saveResearchToStash(p, question, r.Text)
+	var note string
+	msg.Saved, note = c.keepResearchReport(ch.Owner, p, question, r.Text)
+	msg.Note = joinNotes(msg.Note, note)
+	return msg
+}
+
+// keepResearchReport saves a report of uid's conversation to the project's Artifacts, where everyone's chats
+// and tasks in the project find it. Only for people who may add files there (the owner, Can edit): a
+// report is written from web pages, and a person who may only use the project could otherwise put any
+// text in front of the others' chats. Their report stays in their own conversation. note is for the answer.
+func (c *Controller) keepResearchReport(uid string, p *Project, question, report string) (name, note string) {
+	if accessRank[c.projectAccess(uid, p)] < accessRank[shareEdit] {
+		return "", "The report is in this conversation only: adding files to this project's Artifacts takes Can edit."
+	}
+	name, err := c.saveResearchToStash(p, question, report)
 	if err != nil {
 		log.Printf("project research: could not save the report to Artifacts: %v", explainErr(err))
 		// Not an error: the page and the next answers leave out the text of a message that failed.
-		msg.Note = joinNotes(msg.Note, "The report could not be saved to the project's Artifacts: "+explainErr(err))
-		return msg
+		return "", "The report could not be saved to the project's Artifacts: " + explainErr(err)
 	}
-	msg.Saved = name
-	return msg
+	return name, ""
 }
 
 // saveResearchToStash adds the report to the project's Stash, creating it the
