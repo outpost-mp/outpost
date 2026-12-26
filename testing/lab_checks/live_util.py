@@ -61,7 +61,7 @@ def wait_answer(x, cid, before, approve=(), timeout=ANSWER_TIMEOUT):
                 # A yes must come from a person who is signed in: an API token may only say no.
                 ask = x.person if act == "yes" else x.call
                 code, res = ask("POST", f"/api/chats/{cid}/prompt", {"action": act, "id": p.get("id")})
-                if code == 403:
+                if code in (401, 403, 404):  # 404: OUTPOST_LAB_USER is not the person the token belongs to
                     raise AssertionError(f"the card {p.get('kind')} refused {act}: {str(res)[:200]}")
                 if code == 200:
                     x.lab.say("info", f"  answered card {p.get('kind')} ({p.get('title', '')[:60]}): {act}")
