@@ -267,6 +267,7 @@ func TestChatWaitsForNodesAfterAControllerStart(t *testing.T) {
 		{"started a while ago", nodesBackWait + time.Second, func(*Controller) {}, false},
 		{"the node had no model", time.Second, func(c *Controller) { c.nodes["n1"].LoadPrefs = nil }, false},
 		{"the node was here and left", time.Second, func(c *Controller) { c.liveLocked("n1").lastSeen = now }, false},
+		{"the node sleeps and must be woken", time.Second, func(c *Controller) { c.nodes["n1"].AsleepSince = &now }, false},
 		{"connected, no report yet", time.Hour, func(c *Controller) { c.liveLocked("n1").conn = &nodeConn{since: now} }, true},
 	} {
 		c, _ := hubController(t)

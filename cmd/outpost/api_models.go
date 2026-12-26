@@ -43,7 +43,7 @@ func (c *Controller) apiModels() []apiModel {
 		}
 	}
 	for name := range c.models {
-		if !names[name] && (c.modelServedLocked(name, now) || c.apiLoadableLocked(name)) {
+		if !names[name] && (c.modelServedLocked(name, now) || c.modelExpectedLocked(name, now) || c.apiLoadableLocked(name)) {
 			names[name] = true
 		}
 	}
@@ -111,11 +111,13 @@ func notChatModel(m *ModelRec) bool {
 // node does not count: its last heartbeat still names the model, but it cannot
 // answer. Nor does a node setting up a model: it is leaving this one, or loading
 // it, which can take longer than a request waits for a slot (loadingLocked).
+// Nor does a node not heard from since the controller started: it may be
+// switched off (modelExpectedLocked).
 // c.mu must be held.
 func (c *Controller) modelServedLocked(model string, now time.Time) bool {
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
-		if (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil {
+		if (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil || c.notHeardYetLocked(id, now) {
 			continue
 		}
 		if c.modelComingBackLocked(id, now) == model && (hb == nil || hb.LoadedModel == "" || hb.LoadedModel == model) {
@@ -125,6 +127,21 @@ func (c *Controller) modelServedLocked(model string, now time.Time) bool {
 			continue
 		}
 		if hb != nil && hb.LoadedModel == model {
+			return true
+		}
+		// Asleep since before the controller started: its saved load settings say what it wakes up with.
+		if hb == nil && c.asleepLocked(id) && n.LoadPrefs != nil && n.LoadPrefs.Name == model {
+			return true
+		}
+	}
+	return false
+}
+
+// modelExpectedLocked: right after a controller start, a node that has not connected yet may bring the model.
+// c.mu must be held.
+func (c *Controller) modelExpectedLocked(model string, now time.Time) bool {
+	for id, n := range c.nodes {
+		if c.notHeardYetLocked(id, now) && n.Hours.open(now) && c.modelComingBackLocked(id, now) == model {
 			return true
 		}
 	}
@@ -195,6 +212,15 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemo
 		if c.modelServedLocked(model, time.Now()) {
 			c.mu.Unlock()
 			return nil
+		}
+		if c.modelExpectedLocked(model, time.Now()) { // for nodesBackWait at most; then it is loaded elsewhere
+			c.mu.Unlock()
+			select {
+			case <-time.After(500 * time.Millisecond):
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 		if l := c.apiLoads[model]; l != nil {
 			c.mu.Unlock()

@@ -1583,10 +1583,17 @@ func (c *Controller) modelComingBackLocked(id string, now time.Time) string {
 	if nc != nil && now.Sub(nc.since) < modelBackWait {
 		return n.LoadPrefs.Name
 	}
-	if nc == nil && c.peekLiveLocked(id).lastSeen.IsZero() && now.Sub(c.began) < nodesBackWait {
+	if c.notHeardYetLocked(id, now) {
 		return n.LoadPrefs.Name
 	}
 	return ""
+}
+
+// notHeardYetLocked: the controller has only just started and may still hear from this node. A node that sleeps does
+// not come by itself: it is woken for the request (wakeSleepersFor). c.mu must be held.
+func (c *Controller) notHeardYetLocked(id string, now time.Time) bool {
+	return now.Sub(c.began) < nodesBackWait && c.peekLiveLocked(id).conn == nil && c.peekLiveLocked(id).lastSeen.IsZero() &&
+		!c.asleepLocked(id)
 }
 
 // chatNodeModel is the model a chat can count on from a node: the one its heartbeat shows, or, while
