@@ -93,6 +93,7 @@ function nodeFacts(n) {
     if (gap && gap.ignored) issues.push({ lvl: 'warn', short: 'Old version', text: `v${h.agent_version} ignores ${gap.ignored.join('; ')}. ${fixGap}` });
     else if (gap && gap.newer) issues.push({ lvl: 'info', short: 'Newer version', text: `v${h.agent_version}, the controller runs v${state.version}. Update the controller.` });
     else if (gap && !n.update_to) issues.push({ lvl: 'info', short: 'Older version', text: `v${h.agent_version}, the controller runs v${state.version}. ${fixGap}` });
+    if (n.exe_update) issues.push({ lvl: 'info', short: 'Old command', text: `Commands typed on this machine run v${n.exe_update.have}, not v${n.exe_update.want}. Open the node for the command that updates it.` });
     if (n.update_to) issues.push({ lvl: 'info', short: 'Update', text: `Runs v${h.agent_version || '?'}; v${n.update_to} is available.`, act: 'node-update', fix: 'Update' });
   }
   const worst = ['bad', 'warn', 'info', 'off'].find((l) => issues.some((i) => i.lvl === l)) || '';
@@ -592,7 +593,7 @@ function nodeCard(n, simple) {
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
       ${opView(n, true)}
     </div>`;
-  const paneTop = `
+  const paneTop = `${typedExeNote(n.exe_update, "this node's")}
     <div class="sub">${esc(cpu.model || 'CPU')} · ${(cpu.sockets || 1) > 1 ? cpu.sockets + ' sockets · ' : ''}${cpu.cores || '?'}C/${cpu.threads || '?'}T</div>
     <div class="metric"><span class="k">CPU</span>${bar(hb ? hb.cpu_pct : 0)}<span class="v">${hb ? hb.cpu_pct.toFixed(1) + '%' : '—'}</span></div>
     <div class="metric"><span class="k">RAM</span>${bar(ramPct)}<span class="v">${hb ? bytes(hb.ram_used_bytes) + '/' + bytes(hb.ram_total_bytes) : '—'}</span></div>

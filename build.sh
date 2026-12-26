@@ -107,6 +107,8 @@ done
 failed=""
 for p in $PIDS; do wait "$p" || failed=1; done
 [ -z "$failed" ] || die "a platform build failed (see the errors above)"
+# The Nodes page tells old installed programs from newer ones by this text (cmd/outpost/typed_command.go).
+for f in $OUT; do LC_ALL=C grep -q 'OUTPOST_TYPED|[0-9][0-9]*|' "$f" || die "$f does not say that it passes typed commands on"; done
 case " $TARGETS " in *windows-amd64*)
   # Installed copies are replaced by comparing this text (cmd/outpost/launcher_refresh.go).
   LC_ALL=C grep -q 'OUTPOST_LAUNCHER|[0-9][0-9]*|' "$D/bin/outpost-windows-amd64.exe" || die "the Windows program does not say its launcher generation"

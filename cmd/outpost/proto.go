@@ -336,6 +336,7 @@ type Heartbeat struct {
 	OOMKills          uint64      `json:"oom_kills,omitempty"`           // programs the system killed for lack of memory since the machine started (Linux)
 	ServerCrashes     int         `json:"server_crashes,omitempty"`      // model servers that died on their own since this program started
 	LastCrash         string      `json:"last_crash,omitempty"`          // the last of them
+	OldProgram        string      `json:"old_program,omitempty"`         // version of the program typed commands start here, when it is older than the node and cannot say so itself (typed_command.go)
 	Agent             *ProcStats  `json:"agent,omitempty"`               // what the node's own process uses, for GET /metrics (procstats.go); nil from older nodes
 }
 

@@ -1185,6 +1185,9 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	hb.ServerCrashes, hb.LastCrash = n.crashes, n.lastCrash
 	n.mu.Unlock()
 	hb.OOMKills = oomKills()
+	if !n.local { // the controller looks for itself
+		hb.OldProgram = oldTypedProgram()
+	}
 	return hb
 }
 

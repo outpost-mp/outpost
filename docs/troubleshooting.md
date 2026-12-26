@@ -36,7 +36,7 @@ Find what you see, then follow the link.
 | Check one machine | `outpost doctor --controller https://192.0.2.10:8443` on that machine: data folder, disk, whether the controller answers, its certificate, the clock, port 8444, CPU, RAM, GPU and Vulkan. On a Linux node that has joined, run it without `sudo` (or pass `--data ~/.outpost/node`) so it reads the node's own folder |
 | Check every node | **Check cluster** on the Nodes page: a short model call, a command (if allowed), the file-sharing port, disk, clock, version and llama.cpp build of every online node, with a fix for each problem |
 | A clock that is wrong | *Clock off* on the Nodes page names a node; a red line at the top of the page means the controller's own clock ([what it does then](operations.md#where-things-live)) |
-| Version | The Nodes page for each node, the account menu at the bottom of the sidebar for the controller. `outpost version` on a machine shows the program that was installed there, which updates from the web UI leave as it is: it can be older than what runs |
+| Version | The Nodes page for each node, the account menu at the bottom of the sidebar for the controller. `outpost version` on a machine shows the program that was installed there, which can be older than what runs; it then says so ([more](operations.md#commands-you-type-after-an-update)) |
 
 ## Installing the controller
 
@@ -236,7 +236,7 @@ different. If an older backup of the controller was restored, see [Moving the co
 the controller at the address they were joined with. On each node run `outpost repin --controller https://NEW-ADDRESS:PORT`
 (it saves the address only if the controller the node trusts answers there), or the **Add node** command again; the node
 keeps its name, settings and pools either way. If `repin` answers `flag provided but not defined: -controller`, the program
-installed there is older than the running node: use the **Add node** command. [Moving the controller](moving.md) has the rest.
+installed there is older than the running node ([why](operations.md#commands-you-type-after-an-update)): use the **Add node** command. [Moving the controller](moving.md) has the rest.
 
 **A tool or script rejects the certificate.** Either install a certificate it trusts (**Settings → Security and tokens
 → HTTPS certificate**), or tell that one tool to trust the controller's: `NODE_EXTRA_CA_CERTS` for Node-based editors,

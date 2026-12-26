@@ -1040,6 +1040,20 @@ async function copyText(text) {
   ta.remove();
   if (!ok) throw new Error('the browser blocked copying');
 }
+// typedExeNote: the program that typed commands start on a machine (u, from typed_command.go) is so old that it neither
+// says so nor passes them on to the version that runs there. Updates here cannot replace it: only root may.
+function typedExeNote(u, who) {
+  if (!u) return '';
+  const how = u.fetches ? `Paste this on that machine once. It downloads v${esc(u.want)}, checks it and installs it; nothing restarts.${u.want.includes('-') ? ' If it answers 404, that build is no longer on GitHub: update first.' : ''}`
+    : `Put the file <code>${esc(u.file)}</code> of v${esc(u.want)} in your home folder on that machine, then paste this there once.`;
+  return `<div class="note u15">Commands typed on ${who} machine (<code>outpost …</code>) still run v${esc(u.have)}. ${how}
+    <div class="codebox u4"><span>${esc(u.cmd)}</span><button data-copy-cmd="${esc(u.cmd)}">Copy</button></div></div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copy-cmd]');
+  if (!b) return;
+  try { await copyText(b.dataset.copyCmd); toast('Copied'); } catch (x) { toast('Select the command and copy it'); }
+});
 const taskLink = (id) => location.origin + location.pathname + '#/tasks/' + id;
 
 async function renameTask(id, title) {
