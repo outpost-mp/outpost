@@ -603,6 +603,12 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		}
 	}
 	n.touchModel(spec.Dir)
+	n.sd.mu.Lock()
+	output, from := n.sd.tail, int64(0) // of the server that runs, with what earlier pictures needed
+	n.sd.mu.Unlock()
+	if output != nil {
+		from = output.mark()
+	}
 	started := time.Now()
 	if err := n.sd.ensure(ctx, spec, filepath.Join(n.modelsDir(), spec.Dir)); err != nil {
 		if ctx.Err() != nil {
@@ -638,8 +644,11 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 	}
 	out := GenOutput{Seed: spec.Seed, Seconds: time.Since(started).Seconds(), Format: ext}
 	n.sd.mu.Lock()
-	if n.sd.tail != nil {
-		out.ComputeBytes = peakCompute(n.sd.tail.String())
+	if n.sd.tail != output {
+		output, from = n.sd.tail, 0 // a new server was started for this one
+	}
+	if output != nil {
+		out.ComputeBytes = peakCompute(output.since(from))
 	}
 	n.sd.mu.Unlock()
 	res.Output, _ = json.Marshal(out)

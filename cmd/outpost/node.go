@@ -1728,14 +1728,30 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 
 // tailBuf keeps the last tailMax bytes written.
 type tailBuf struct {
-	mu  sync.Mutex
-	buf []byte
+	mu    sync.Mutex
+	buf   []byte
+	wrote int64 // bytes in all, also those that are no longer in buf
+}
+
+// mark is a place in the output, for since.
+func (t *tailBuf) mark() int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.wrote
+}
+
+// since is the output after a mark, as far as it is kept.
+func (t *tailBuf) since(mark int64) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf[max(0, int64(len(t.buf))-(t.wrote-mark)):])
 }
 
 func (t *tailBuf) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
+	t.wrote += int64(len(p))
 	if len(t.buf) > tailMax {
 		t.buf = clipEnd(t.buf, tailMax) // not from the middle of a character
 	}

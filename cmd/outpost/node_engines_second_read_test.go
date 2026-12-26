@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,4 +63,38 @@ func TestVLLMInstallKeepsTheMachineAwake(t *testing.T) {
 	if n.sleepObserve(&Heartbeat{}, t0.Add(39*time.Minute)) || !n.sleepObserve(&Heartbeat{}, t0.Add(41*time.Minute)) {
 		t.Error("the wait begins when the install has ended")
 	}
+}
+
+// A small picture made after a big one on the same server reports its own memory, not the big one's: the controller
+// keeps the figure for that size, and a node that "does not fit" is never asked again.
+func TestAPictureReportsItsOwnMemory(t *testing.T) {
+	n := sdTestNode(t, "b1")
+	made := func(side int) int64 {
+		spec := fluxSpec()
+		spec.Width, spec.Height = side, side
+		res, _ := runGenJob(t, n, spec)
+		if res.Status != "succeeded" {
+			t.Fatalf("%d pixels: %+v %v", side, res, res.Error)
+		}
+		return genOut(t, res).ComputeBytes
+	}
+	if got := made(2048); got != 8192<<20 {
+		t.Fatalf("the big picture: %d MB", got>>20)
+	}
+	small := made(512)
+	if small != 512<<20 {
+		t.Errorf("the small picture after it: %d MB, want 512", small>>20)
+	}
+	sdxl := imageModel("sdxl-turbo")
+	if fit, _ := genFit(sdxl, 512, 512, 0, small, 16<<30, 32<<30); fit != fitVRAM {
+		t.Errorf("a picture of 512 pixels on a card with 16 GB is now %q", fit)
+	}
+}
+
+func genOut(t *testing.T, res JobResult) (out GenOutput) {
+	t.Helper()
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
