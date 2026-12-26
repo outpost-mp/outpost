@@ -1,6 +1,6 @@
 ---
 title: Hardening fixes from the December security read, part 2
-status: Built (this PR); tested on one Linux machine and in Chromium, untested on the real cluster
+status: Built; tested on one Linux machine and in Chromium, Firefox and WebKit, untested on the real cluster
 size: L
 e2e: preview.py
 manual: Mostly covered by unit tests in cmd/outpost, internal/sandbox, internal/store and transfer; no lab check yet
@@ -15,4 +15,6 @@ The rest of the fixes from the December 2026 security read (the first two are in
 - **Live preview.** Peer connections and nested frames are closed in the preview frame (`preview/boot.js`); `testing/e2e/preview.py` tries them.
 - **Smaller ones.** Node-to-node file fetches follow no redirects (`transfer/`); a model name a node reports is kept to the characters of a name; the model log names a task only to its owner and admins; a research report is saved to a project's Artifacts only for people who may add files to it.
 
-Untested: arm64 and 32-bit filter tables on real machines, Firefox and Safari for the preview rules, Windows, macOS, the real cluster.
+The preview rules were tried in Chromium, Firefox 155 and WebKit 26.6 (Playwright builds): 20 ways of reaching a server from a previewed page, none gets out, and HTML, Mermaid and Markdown previews still show.
+
+Untested: arm64 and 32-bit filter tables on real machines, real Safari, Windows, macOS, the real cluster.

@@ -313,7 +313,7 @@ frame it puts in is taken out again at once, and `document.write` adds its text 
 that called it instead of feeding the page being read (a script written that way does not run). A page that needs a frame or a peer connection
 does not work in the preview; download it and open it yourself. Mermaid 12 is bundled in the binary (about 1.7 MB, compressed) and loaded only
 when a diagram is shown. Flowcharts, class, state and ER diagrams are laid out with ELK (Mermaid 12's
-default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** Safari and real phones; tested in Chromium on the local rig (the frame and peer-connection rules in Chromium only, not yet in Firefox).
+default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** real Safari and real phones; tested in Chromium, Firefox and WebKit (Safari's engine) on the local rig, the frame and peer-connection rules too.
 
 **Memory** (Settings → Memory) is a list of short facts, each for everywhere or for one project, added
 to the start of every chat and project conversation ("Prefers Go and plain JavaScript"). Add one by
