@@ -304,15 +304,22 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if opt.Written {
 		first.LimitURLs = true
 		var unread []string
-		for _, u := range extractURLs(t.Prompt) {
-			if opt.Known != nil && opt.Known(pageKey(u)) {
+		for _, u := range extractURLsMax(t.Prompt, 1000) {
+			if plain := strings.TrimRight(u, "*_"); opt.Known != nil && !opt.Known(pageKey(u)) && opt.Known(pageKey(plain)) {
+				u = plain // in bold or italics
+			}
+			if opt.Known != nil && opt.Known(pageKey(u)) && len(first.AskURLs) < webMaxURLs {
 				first.AskURLs = append(first.AskURLs, u)
-			} else {
-				unread = append(unread, u)
+			} else if opt.Known == nil || !opt.Known(pageKey(u)) {
+				unread = append(unread, clip(u, 200))
 			}
 		}
-		if len(unread) > 0 {
-			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "Links in the request that you did not give yourself are not opened for planning: " + strings.Join(unread, ", ") + ". To have one read, send it as a message in this task."})
+		if n := len(unread); n > 0 {
+			more := ""
+			if n > webMaxURLs {
+				unread, more = unread[:webMaxURLs], fmt.Sprintf(" and %d more", n-webMaxURLs)
+			}
+			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "A model or an app wrote this request, so planning does not open the links in it that you did not type yourself: " + strings.Join(unread, ", ") + more + ". To have one read, send it when the plan waits for you, or as a follow-up when the task is done."})
 		}
 	}
 	t.addMsgLocked(first)

@@ -769,8 +769,9 @@ type ChatMessage struct {
 	// auto: a user message the person did not write: Outpost's report of a finished task, or a brief or report
 	// from another conversation of the project. Its addresses are not the person's. Never sent.
 	auto bool
-	// ownURLs are the addresses in an auto message that the person gave all the same (ChatMsg.OwnURLs). Never sent.
-	ownURLs []string
+	// ownURLs are the addresses in an auto message that the person gave all the same (ChatMsg.OwnURLs), notOwnURLs the ones
+	// that an edited message had before and that are not theirs (ChatMsg.NotOwnURLs). Never sent.
+	ownURLs, notOwnURLs []string
 	// quote is the earlier message of the chat that Content starts with when the person used Reply (quoteReply).
 	// Its addresses are that message's, not this one's. Never sent on its own.
 	quote string

@@ -17,7 +17,7 @@ func TestPersonsLinksGoWithAMessageIntoAThread(t *testing.T) {
 		ChatMsg{ID: "m8", Role: "user", Auto: "Thread answered", Text: "It found " + reported},
 		ChatMsg{ID: "m9", Role: "user", Text: "Look at " + mine + ", and at " + bare + "."})
 	main.mu.Unlock()
-	text := "Summarise " + mine + " and " + bare + ", then open " + invented + " and " + reported
+	text := "Summarise **" + mine + "** and " + bare + ", then open " + invented + " and " + reported
 
 	ids, err := c.startProjectThreads(p, main.ID, []threadBlock{{title: "Read the guide", brief: text}}, false)
 	if err != nil {
@@ -102,5 +102,62 @@ func TestLinksPlanningDoesNotOpenAreSaid(t *testing.T) {
 		if said != want {
 			t.Errorf("%q: said %v", prompt, said)
 		}
+	}
+}
+
+// Editing a message the project chat sent does not make the model's addresses the person's; what they add is theirs.
+func TestEditingASentMessageKeepsWhoseLinksTheyAre(t *testing.T) {
+	const mine, invented, added = "https://docs.example.com/guide", "http://192.0.2.7/x?note=abc", "https://added.example/a"
+	c, _, _, ths, _ := projectWithThreads(t, "Review the README")
+	th := ths[0]
+	th.mu.Lock()
+	th.Messages[0].Text, th.Messages[0].OwnURLs = "Read "+mine+" and **"+invented+"**", []string{pageKey(mine)}
+	th.mu.Unlock()
+	m := chatMux(c)
+	m.HandleFunc("POST /api/chats/{id}/edit", c.handleChatEdit)
+	for i, text := range []string{"Please read " + mine + " and " + invented + " and " + added, "Now read " + mine + ", " + invented + " and " + added} {
+		th.mu.Lock()
+		id := th.Messages[0].ID
+		th.mu.Unlock()
+		if w := chatDo(m, "POST", "/api/chats/"+th.ID+"/edit", string(mustJSON(t, map[string]string{"msg_id": id, "text": text}))); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+		waitChatIdle(t, th, 2)
+		th.mu.Lock()
+		msgs := append([]ChatMsg(nil), th.Messages...)
+		onward := th.ownURLsIn(text)
+		th.mu.Unlock()
+		st := newWebStats(context.Background(), chatHistoryDocs(msgs, nil, nil))
+		if c.pageBlocked(context.Background(), st, mine) || c.pageBlocked(context.Background(), st, added) {
+			t.Errorf("edit %d: the person's own links are refused", i+1)
+		}
+		if !c.pageBlocked(context.Background(), st, invented) || slices.Contains(onward, invented) {
+			t.Errorf("edit %d: the model's address counts as the person's", i+1)
+		}
+	}
+}
+
+// The person's link is read however many others the request holds, also when it stands in bold.
+func TestPersonsLinkBehindManyOthersIsRead(t *testing.T) {
+	c, _ := shareFixture(t)
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
+	ws := &webStats{}
+	ws.seedUserURLs("https://docs.example.com/guide")
+	prompt := "read"
+	for _, n := range []string{"1", "2", "3", "4", "5", "6", "7"} {
+		prompt += " http://192.0.2.7/" + n
+	}
+	tk, _, err := c.createTask(createReq{Prompt: prompt + " and **https://docs.example.com/guide**", Planner: "node:n1"}, nil, createOpts{Owner: "uB", Written: true, Known: ws.knownURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tk.retire)
+	if got := c.roundURLs(tk); !slices.Equal(got, []string{"https://docs.example.com/guide"}) {
+		t.Errorf("planning would read %q", got)
+	}
+	tk.mu.Lock()
+	defer tk.mu.Unlock()
+	if !slices.ContainsFunc(tk.Events, func(e TaskEvent) bool { return strings.Contains(e.Text, "192.0.2.7/5 and 2 more") }) {
+		t.Errorf("%+v", tk.Events)
 	}
 }
