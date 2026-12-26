@@ -21,8 +21,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -56,8 +58,8 @@ type cliCommon struct {
 }
 
 func (cc *cliCommon) register(fs *flag.FlagSet) {
-	fs.StringVar(&cc.controller, "controller", os.Getenv("OUTPOST_CONTROLLER"), "controller URL, e.g. https://192.0.2.10:8443 (or OUTPOST_CONTROLLER)")
-	fs.StringVar(&cc.fingerprint, "fingerprint", os.Getenv("OUTPOST_FINGERPRINT"), "controller certificate SHA-256 fingerprint (or OUTPOST_FINGERPRINT)")
+	fs.StringVar(&cc.controller, "controller", os.Getenv("OUTPOST_CONTROLLER"), "the controller's `address`, e.g. https://192.0.2.10:8443 (or OUTPOST_CONTROLLER)")
+	fs.StringVar(&cc.fingerprint, "fingerprint", os.Getenv("OUTPOST_FINGERPRINT"), "the `SHA256` fingerprint of the controller's certificate (or OUTPOST_FINGERPRINT)")
 	fs.BoolVar(&cc.trust, "trust", false, "remember the fingerprint the controller shows (trust on first use)")
 	fs.BoolVar(&cc.asJSON, "json", false, "print the raw JSON")
 }
@@ -116,7 +118,12 @@ func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
 func newCLIClientToken(cc cliCommon, token, from string, out, errOut io.Writer) (*cliClient, int) {
 	base := strings.TrimRight(cc.controller, "/")
 	if base == "" || token == "" {
-		fmt.Fprintf(errOut, "error: set --controller (or OUTPOST_CONTROLLER) and the API token in %s (Settings → Security and tokens)\n", from)
+		if base == "" {
+			fmt.Fprintln(errOut, "error: which controller? Give its address with --controller, or once for all commands: export OUTPOST_CONTROLLER=https://192.0.2.10:8443")
+		}
+		if token == "" {
+			fmt.Fprintf(errOut, "error: no API token: make one in the web UI (Settings → Security and tokens), then: export %s=...\n", from)
+		}
 		return nil, cliConnError
 	}
 	if !strings.Contains(base, "://") {
@@ -198,8 +205,22 @@ func (c *cliClient) explain(err error) error {
 	var hv x509.HostnameError
 	if errors.As(err, &uae) || errors.As(err, &hv) || strings.Contains(err.Error(), "certificate") {
 		if fp, ferr := fetchFingerprint(c.base); ferr == nil {
-			return fmt.Errorf("%v\nthe server at %s shows fingerprint %s. Compare it with Settings → Security and tokens → Advanced in the web UI before you pass --fingerprint %s or --trust", err, c.base, fp, fp)
+			why := ""
+			if !errors.As(err, &uae) { // its name or its dates
+				var ue *url.Error
+				if errors.As(err, &ue) {
+					err = ue.Err
+				}
+				why = fmt.Sprintf("\n(%v)", err)
+			}
+			return fmt.Errorf("this machine does not trust the certificate of %s yet. That is normal the first time: a controller makes its own.\n"+
+				"It shows fingerprint %s\n"+
+				"Compare that with Settings → Security and tokens → Advanced in the web UI. If it is the same, run the command once more with --trust (or pass --fingerprint %s)%s", c.base, fp, fp, why)
 		}
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) { // without it the message starts with: Get "https://192.0.2.10:8443/api/state":
+		return fmt.Errorf("no answer from the controller at %s: %w", c.base, ue.Err)
 	}
 	return err
 }
@@ -231,7 +252,10 @@ func (c *cliClient) getJSON(path string, v any) ([]byte, error) {
 	if code/100 != 2 {
 		return nil, apiError(code, b)
 	}
-	return b, json.Unmarshal(b, v)
+	if err := json.Unmarshal(b, v); err != nil {
+		return nil, cliNetErr{fmt.Errorf("the answer from %s is not Outpost's (%v): check that --controller is the controller's address", c.base, err)}
+	}
+	return b, nil
 }
 
 // cliNetErr is a request that got no answer, and cliAPIErr one that the controller answered with an error.
@@ -247,7 +271,7 @@ type cliAPIErr struct {
 // cliErrCode is the exit code for a request that failed.
 func cliErrCode(err error) int {
 	var api cliAPIErr
-	if errors.As(err, new(cliNetErr)) || errors.As(err, &api) && (api.code == 401 || api.code == 403) {
+	if errors.As(err, new(cliNetErr)) || errors.As(err, &api) && (api.code == 401 || api.code == 403 || api.code >= 502 && api.code <= 504) {
 		return cliConnError
 	}
 	return cliFailed
@@ -263,13 +287,13 @@ func apiErrorText(code int, b []byte) error {
 		if json.Unmarshal(e.Error, &msg) != nil && json.Unmarshal(e.Error, &oai) == nil {
 			msg = oai.Message
 		}
-		if msg != "" {
+		if msg != "" && !(code == 401 && (strings.HasPrefix(msg, "login required") || strings.HasPrefix(msg, "missing or unknown API token"))) {
 			return fmt.Errorf("controller says (%d): %s", code, msg)
 		}
 	}
 	switch {
 	case code == 401:
-		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN, or make a new one under Settings → Security and tokens")
+		return errors.New("the controller refused the token (401): an unknown API token, or a limited one (Chat only, Run saved tasks, ...) where this command needs Full access. Check OUTPOST_TOKEN, or make a new one under Settings → Security and tokens")
 	case code == 403:
 		return errors.New("this token may not do that (403): use one with full access, from an admin account if it changes the cluster")
 	case code == 404:
@@ -285,14 +309,20 @@ func apiErrorText(code int, b []byte) error {
 // runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, ssh, spending, updates, completion) and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
-		return cliUsage(errOut)
+		cliHelp(errOut, "")
+		return 2
+	}
+	if len(args) > 1 && len(cliCommands[args[0]]) > 0 && isHelpWord(args[1]) {
+		cliHelp(out, args[0]) // the group; `outpost task run --help` is for one command
+		return cliOK
 	}
 	switch args[0] {
 	case "status":
 		return cliStatus(args[1:], out, errOut)
 	case "task":
 		if len(args) < 2 {
-			return cliUsage(errOut)
+			cliHelp(errOut, "task")
+			return 2
 		}
 		switch args[1] {
 		case "list":
@@ -310,6 +340,7 @@ func runCLI(args []string, out, errOut io.Writer) int {
 		case "logs":
 			return cliTaskLogs(args[2:], out, errOut)
 		}
+		return cliUnknown("task", args[1], errOut)
 	case "nodes":
 		return cliNodes(args[1:], out, errOut)
 	case "models":
@@ -333,116 +364,67 @@ func runCLI(args []string, out, errOut io.Writer) int {
 	case "launch":
 		return cliLaunch(args[1:], out, errOut)
 	}
-	return cliUsage(errOut)
-}
-
-func cliUsage(w io.Writer) int {
-	fmt.Fprint(w, `usage:
-  outpost status [--json]
-  outpost task list [--all] [--json]
-  outpost task get ID [--files DIR] [--json]
-  outpost task cancel ID
-  outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
-  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait [--approve] [--follow] [--timeout 2h]] [--json]
-  outpost task wait ID [--approve] [--follow] [--timeout 2h]   (attach to a task that is already running; --follow also prints its log)
-  outpost task logs ID [--follow]
-  outpost task answer ID "ANSWER"...  [--note TEXT]   (the planner's questions in order, "-" for no preference; or a worker's question)
-  outpost saved list
-  outpost saved run NAME|ID [--wait] [--follow] [--approve] [--timeout 2h]   (works with a "Run saved tasks" token, by ID)
-  outpost nodes [--wide]
-  outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
-  outpost nodes bench NODE [--wait]
-  outpost nodes pause NODE [--now] [--for 2h]  |  nodes resume|restart|wake NODE
-  outpost models
-  outpost models load MODEL [--node NODE] [--ctx N] [--wait]
-  outpost models unload NODE
-  outpost models catalog [--coding]
-  outpost models add CATALOG_ID | https://.../model.gguf | OWNER/REPO --file F.gguf [--mmproj F.gguf] | OWNER/REPO --vllm  [--name N] [--sha256 HEX] [--store] [--wait]
-  outpost projects [list] | projects get ID --files DIR
-  outpost ask "PROMPT" [--model M] [--system TEXT] [--think] [--timeout 10m]   (piped input is added below the prompt; a "Chat only" token is enough)
-  outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
-  outpost ssh                                     (admins; the saved SSH servers)
-  outpost ssh SERVER [--timeout 60s] -- COMMAND [ARGS...]   (admins; the controller runs it on that server and this exits with its exit code)
-  outpost spending [--month 2026-11]
-  outpost updates                 (versions of the controller and each node; changes nothing)
-  outpost completion bash|zsh|powershell
-  outpost launch claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]
-                                  (the tool with the cluster attached: its MCP tools, or with --local a cluster model;
-                                   token from OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN with --local, else OUTPOST_TOKEN)
-
-common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
-the API token is read from OUTPOST_TOKEN only; loading models and node actions need an admin's Full access token
-NODE is a node's name, ID, or the start of either; MODEL is a library model's name or a part of it
-exit codes: 0 done, 1 failed, 2 needs a person (questions or plan approval), 3 connection or token error, 4 timeout
-`)
+	fmt.Fprintf(errOut, "error: %q is not an outpost command: outpost help lists them\n", args[0])
 	return 2
 }
 
 func cliStatus(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	cc.register(fs)
-	if fs.Parse(args) != nil {
-		return 2
-	}
-	c, code := newCLIClient(cc, out, errOut)
+	_, c, code := cliStart("status", "[--json]", fs, &cc, args, 0, 0, out, errOut)
 	if c == nil {
 		return code
 	}
-	var st struct {
-		Nodes []struct {
-			Name        string `json:"name"`
-			Online      bool   `json:"online"`
-			RunningJobs int    `json:"running_jobs"`
-			Heartbeat   *struct {
-				LoadedModel   string `json:"loaded_model"`
-				InferenceBusy int    `json:"inference_busy"`
-			} `json:"heartbeat"`
-		} `json:"nodes"`
-	}
-	raw, err := c.getJSON("/api/state", &st)
+	st, raw, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	var tasks []taskSummary
 	if _, err := c.getJSON("/api/tasks", &tasks); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		b, _ := json.Marshal(map[string]json.RawMessage{"state": raw, "tasks": cliJSON(tasks)})
 		fmt.Fprintln(out, string(b))
 		return cliOK
 	}
-	fmt.Fprintf(out, "%-20s %-8s %-40s %s\n", "NODE", "STATE", "MODEL", "BUSY")
-	for _, n := range st.Nodes {
-		state, model, busy := "offline", "-", "-"
-		if n.Online {
+	sortNodes(st.Nodes)
+	rows := [][]string{{"NODE", "STATE", "MODEL", "BUSY"}}
+	for i := range st.Nodes {
+		n := &st.Nodes[i]
+		state, model, busy := n.state(), "-", "-"
+		if state == "idle" || state == "busy" || state == "loading" {
 			state = "online"
-			if n.Heartbeat != nil {
-				if n.Heartbeat.LoadedModel != "" {
-					model = n.Heartbeat.LoadedModel
-				}
-				if n.Heartbeat.InferenceBusy+n.RunningJobs > 0 {
-					busy = "yes"
-				} else {
-					busy = "no"
-				}
+		}
+		if n.Online && n.Heartbeat != nil {
+			model = firstNonEmpty(n.Heartbeat.LoadedModel, "-")
+			busy = "no"
+			if n.Heartbeat.InferenceBusy+n.RunningJobs > 0 {
+				busy = "yes"
 			}
 		}
-		fmt.Fprintf(out, "%s %-8s %s %s\n", cliCol(n.Name, 20), state, cliCol(model, 40), busy)
+		rows = append(rows, []string{n.label(), state, model, busy})
 	}
-	active := 0
+	cliTable(out, rows)
+	active, waiting := 0, 0
 	for _, t := range tasks {
 		switch t.Status {
 		case "done", "failed", "cancelled":
 		default:
 			active++
+			if t.NeedsYou {
+				waiting++
+			}
 		}
 	}
-	fmt.Fprintf(out, "\ntasks: %d active, %d total\n", active, len(tasks))
+	you := ""
+	if waiting > 0 {
+		you = fmt.Sprintf(" (%d waiting for you)", waiting)
+	}
+	fmt.Fprintf(out, "\ntasks: %d active%s, %d total\n", active, you, len(tasks))
+	st.nodeTroubles(errOut)
 	return cliOK
 }
 
@@ -495,36 +477,34 @@ func runeColumns(r rune) int {
 func cliTaskList(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("task list", flag.ContinueOnError)
-	fs.SetOutput(errOut)
 	all := fs.Bool("all", false, "show every task, not just the newest 20")
-	cc.register(fs)
-	if fs.Parse(args) != nil {
-		return 2
-	}
-	c, code := newCLIClient(cc, out, errOut)
+	_, c, code := cliStart("task list", "[--all] [--json]", fs, &cc, args, 0, 0, out, errOut)
 	if c == nil {
 		return code
 	}
 	var tasks []taskSummary
-	raw, err := c.getJSON("/api/tasks", &tasks)
-	if err != nil {
+	if _, err := c.getJSON("/api/tasks", &tasks); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
-	if !*all && len(tasks) > 20 {
+	total := len(tasks)
+	if !*all && total > 20 {
 		tasks = tasks[:20]
 	}
 	if cc.asJSON {
-		_ = raw
 		fmt.Fprintln(out, string(cliJSON(tasks)))
 		return cliOK
 	}
+	var rows [][]string // no heading: scripts read this list line by line
 	for _, t := range tasks {
-		tests := t.TestStatus
-		if tests == "" {
-			tests = "-"
-		}
-		fmt.Fprintf(out, "%-24s %-18s tests:%-8s %s\n", t.ID, t.Status, tests, cliClip(t.Title, 60))
+		rows = append(rows, []string{t.ID, t.Status, "tests:" + firstNonEmpty(t.TestStatus, "-"), t.Title})
+	}
+	cliTable(out, rows)
+	switch {
+	case total == 0:
+		fmt.Fprintln(errOut, "no tasks yet: outpost task run \"PROMPT\" starts one")
+	case total > len(tasks):
+		fmt.Fprintf(errOut, "%d older tasks: --all shows them\n", total-len(tasks))
 	}
 	return cliOK
 }
@@ -533,6 +513,7 @@ func cliTaskList(args []string, out, errOut io.Writer) int {
 type cliTaskView struct {
 	ID         string `json:"id"`
 	Title      string `json:"title"`
+	Prompt     string `json:"prompt"`
 	Status     string `json:"status"`
 	Error      string `json:"error"`
 	TestStatus string `json:"test_status"`
@@ -573,46 +554,74 @@ func (t *cliTaskView) pendingAsk() (id, question string, options []string, ok bo
 func cliTaskGet(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("task get", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	files := fs.String("files", "", "unzip the task's files into this folder")
-	cc.register(fs)
-	id, rest := splitPrompt(args)
-	if fs.Parse(rest) != nil || id == "" {
-		fmt.Fprintln(errOut, "usage: outpost task get ID [--files DIR] [--json]")
-		return 2
-	}
-	if cliExtraWords(fs, id, cliOneID, errOut) {
-		return 2
-	}
-	c, code := newCLIClient(cc, out, errOut)
+	files := fs.String("files", "", "unzip the task's files into this `folder`")
+	pos, c, code := cliStart("task get", "ID [--files DIR] [--json]", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
 	}
+	id := pos[0]
 	var t cliTaskView
 	raw, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))
 	} else {
-		fmt.Fprintf(out, "%s\nstatus: %s\ntests:  %s\n", t.Title, t.Status, firstNonEmpty(t.TestStatus, "-"))
+		title, _, _ := strings.Cut(strings.TrimSpace(firstNonEmpty(t.Title, t.Prompt)), "\n") // no title before there is a plan
+		fmt.Fprintf(out, "%s\nstatus: %s\ntests:  %s\n", title, t.Status, firstNonEmpty(t.TestStatus, "-"))
 		if t.Error != "" {
 			fmt.Fprintf(out, "error:  %s\n", t.Error)
 		}
 		if t.Plan != nil && t.Plan.Summary != "" {
 			fmt.Fprintf(out, "plan:   %s\n", t.Plan.Summary)
 		}
+		if next := t.next(id); next != "" {
+			fmt.Fprintf(out, "next:   %s\n", next)
+		}
 	}
 	if *files != "" {
 		if err := c.downloadFiles(id, *files); err != nil {
 			fmt.Fprintln(errOut, "error:", explainErr(err))
-			return cliConnError
+			return cliErrCode(err)
 		}
 		fmt.Fprintf(errOut, "files written to %s\n", *files)
 	}
 	return cliOK
+}
+
+// next is what a task needs from a person, or where to read why it ended; "" while it works or when it is fine.
+func (t *cliTaskView) next(id string) string {
+	if _, q, opts, ok := t.pendingAsk(); ok {
+		return fmt.Sprintf("a worker asks: %s %s\n        outpost task answer %s \"ANSWER\"", q, strings.Join(opts, " / "), id)
+	}
+	switch t.Status {
+	case "awaiting_approval":
+		if t.HoldReason != "" {
+			return "the plan is held for a click: " + t.HoldReason + "\n        read it and approve it in the web UI"
+		}
+		return "read the plan, then: outpost task approve " + id
+	case "awaiting_answers":
+		var b strings.Builder
+		b.WriteString("the planner asks:\n")
+		printQuestions(*t, &b)
+		fmt.Fprintf(&b, "        outpost task answer %s \"ANSWER 1\" \"ANSWER 2\"...", id)
+		return b.String()
+	case "paused_cap":
+		return "it is paused at " + capAdvice(t.CapKind)
+	case "interrupted":
+		if !t.AutoResume {
+			return "resume it in the web UI"
+		}
+	case "failed":
+		return "what happened before: outpost task logs " + id
+	case "done":
+		if t.TestStatus == "failing" {
+			return "what the tests said: outpost task logs " + id
+		}
+	}
+	return ""
 }
 
 // Limits for `task get --files`: the zip is streamed to a temporary file, never held in memory.
@@ -652,6 +661,7 @@ func (c *cliClient) downloadZip(path, dir string) error {
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
+	_ = os.Remove(tmp.Name()) // already now, where an open file can be: Ctrl+C then leaves nothing behind
 	n, err := io.Copy(tmp, io.LimitReader(resp.Body, cliMaxZip+1))
 	if err != nil {
 		return err
@@ -738,23 +748,23 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 func cliTaskRun(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("task run", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	project := fs.String("project", "", "project id")
-	planner := fs.String("planner", "", "planner: node:ID, auto, claude, openrouter (default: your default)")
+	project := fs.String("project", "", "the `project`'s name or ID (default: the Inbox)")
+	planner := fs.String("planner", "", "the `planner`: a node's name or ID, auto, claude or openrouter (default: your default)")
 	var attach multiFlag
-	fs.Var(&attach, "attach", "a file to attach (repeatable)")
+	fs.Var(&attach, "attach", "a `file` to attach (repeatable)")
 	wait := fs.Bool("wait", false, "wait for the task to finish")
 	approve := fs.Bool("approve", false, "with --wait: approve the plan when it is ready")
 	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
 	follow := fs.Bool("follow", false, "with --wait: also print the task's log lines as they come (to stderr)")
-	cc.register(fs)
-	prompt, rest := splitPrompt(args)
-	if fs.Parse(rest) != nil || strings.TrimSpace(prompt) == "" {
-		fmt.Fprintln(errOut, `usage: outpost task run "PROMPT" [flags]`)
-		return 2
+	const usage = `"PROMPT" [--project PROJECT] [--planner NODE|auto|claude|openrouter] [--attach FILE]... [--wait [--approve] [--follow] [--timeout 2h]] [--json]`
+	pos, ok, code := cliParse("task run", usage, fs, &cc, args, 1, 1, out, errOut)
+	if !ok {
+		return code
 	}
-	if cliExtraWords(fs, prompt, "put the whole prompt in quotes", errOut) {
+	prompt := pos[0]
+	if strings.TrimSpace(prompt) == "" {
+		fmt.Fprintln(errOut, "error: the prompt is empty. Nothing was sent.")
 		return 2
 	}
 	if *approve && !*wait {
@@ -768,7 +778,15 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	if c == nil {
 		return code
 	}
-	payload, _ := json.Marshal(createReq{Prompt: prompt, Planner: *planner, Project: *project})
+	plannerID, err := c.plannerNamed(*planner)
+	if err == nil {
+		*project, err = c.projectNamed(*project)
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", explainErr(err))
+		return cliErrCode(err)
+	}
+	payload, _ := json.Marshal(createReq{Prompt: prompt, Planner: plannerID, Project: *project})
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	_ = mw.WriteField("payload", string(payload))
@@ -809,44 +827,105 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
 }
 
-// cliExtraWords refuses what is left of a command line after its prompt or ID. The flags after such a word are not read:
-// "task run fix the bug --wait" started a task called "fix" and did not wait.
-func cliExtraWords(fs *flag.FlagSet, first, advice string, errOut io.Writer) bool {
-	if strings.TrimSpace(strings.Join(fs.Args(), "")) == "" {
-		return false
+// plannerNamed turns a node's name, or the start of it, into the "node:ID" the controller wants. Other words, and what
+// already is one, pass as they are.
+func (c *cliClient) plannerNamed(p string) (string, error) {
+	switch p {
+	case "", "auto", "auto_api", "claude", "openrouter":
+		return p, nil
 	}
-	fmt.Fprintf(errOut, "error: %q after %q is not expected: %s. Nothing was sent.\n", fs.Arg(0), first, advice)
-	return true
+	st, _, err := c.state()
+	if err != nil {
+		return "", err
+	}
+	n, err := findNode(st.Nodes, strings.TrimPrefix(p, "node:"))
+	if err != nil {
+		return "", fmt.Errorf("--planner takes auto, claude, openrouter or a node: %w", err)
+	}
+	return "node:" + n.ID, nil
 }
 
-const cliOneID = "give one task ID at a time"
-
-// splitPrompt takes the first argument that is not a flag (or a flag's value) as the prompt.
-func splitPrompt(args []string) (string, []string) {
-	withValue := map[string]bool{"project": true, "planner": true, "attach": true, "timeout": true, "poll": true,
-		"controller": true, "fingerprint": true, "files": true}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if strings.HasPrefix(a, "-") && len(a) > 1 {
-			name := strings.TrimLeft(a, "-")
-			if !strings.Contains(name, "=") && withValue[name] {
-				i++
-			}
-			continue
-		}
-		return a, append(append([]string{}, args[:i]...), args[i+1:]...)
+// projectNamed turns a project's name into its ID. What is not a name goes on as it was typed, for the controller to judge.
+func (c *cliClient) projectNamed(p string) (string, error) {
+	if p == "" {
+		return "", nil
 	}
-	return "", args
+	var list []struct{ ID, Name string }
+	if _, err := c.getJSON("/api/projects", &list); err != nil {
+		if errors.As(err, new(cliAPIErr)) {
+			return p, nil // the list is only for names
+		}
+		return "", err
+	}
+	var hits []string
+	for _, v := range list {
+		if v.ID == p {
+			return p, nil
+		}
+		if strings.EqualFold(v.Name, strings.TrimSpace(p)) {
+			hits = append(hits, v.ID)
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return p, nil
+	case 1:
+		return hits[0], nil
+	}
+	return "", fmt.Errorf("%d projects are called %q: give the ID of one (%s)", len(hits), p, strings.Join(hits, ", "))
 }
 
 // waitMaxFailures is how many polls in a row may fail before --wait gives up.
 const waitMaxFailures = 5
 
+// cliPatience is how long a wait that already reached the controller goes on without it: long enough for an update, or
+// for its machine to start again. A variable so a test can lower it.
+var cliPatience = 3 * time.Minute
+
+// cliLost counts the polls that failed in a row, and says when to give up.
+type cliLost struct {
+	failures int
+	since    time.Time
+	reached  bool // the controller answered before
+}
+
+func (l *cliLost) ok() { *l = cliLost{reached: true} }
+
+// giveUp notes one more failure. first is true for the first in a row, the one to tell the person about.
+func (l *cliLost) giveUp() (stop, first bool) {
+	l.failures++
+	if l.failures == 1 {
+		l.since = time.Now()
+	}
+	return l.failures >= waitMaxFailures && (!l.reached || time.Since(l.since) >= cliPatience), l.failures == 1
+}
+
+// cliStopNote prints note when Ctrl+C (or a kill) ends the command while it waits, and then ends it the way it would
+// have ended: a shell script stops too. The returned function takes it back.
+func cliStopNote(errOut io.Writer, note string) func() {
+	sig, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-done:
+		case s := <-sig:
+			fmt.Fprintln(errOut, "\n"+note)
+			signal.Reset(s)
+			if p, err := os.FindProcess(os.Getpid()); err == nil && p.Signal(s) == nil {
+				time.Sleep(time.Second)
+			}
+			os.Exit(130)
+		}
+	}()
+	return func() { signal.Stop(sig); close(done) }
+}
+
 // waitTask polls until the task ends or needs a person, and maps the outcome to an exit code.
 func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duration, asJSON bool, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
 	last, approved, noted := "", false, false
-	failures := 0
+	var lost cliLost
+	defer cliStopNote(errOut, fmt.Sprintf("stopped waiting; the task goes on: outpost task wait %s (or outpost task cancel %s)", id, id))()
 	var lastEv *TaskEvent
 	for {
 		var t cliTaskView
@@ -859,16 +938,21 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 		if err != nil {
 			// A dropped connection or a controller restart should not abandon a long task: keep polling through
 			// a few failures in a row. A refused token or a missing task will not get better, so it stops at once.
-			failures++
-			if failures >= waitMaxFailures || code == 401 || code == 403 || code == 404 || time.Now().Add(poll).After(deadline) {
+			stop, first := lost.giveUp()
+			if stop || code == 401 || code == 403 || code == 404 || time.Now().Add(poll).After(deadline) {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
-				return cliConnError
+				return cliConnError // also when the controller answers, with an error: 1 would say that the task failed
 			}
-			fmt.Fprintf(errOut, "%s: could not reach the controller (%v); retrying\n", time.Now().Format("15:04:05"), err)
+			if first {
+				fmt.Fprintf(errOut, "%s: could not reach the controller (%v); retrying\n", time.Now().Format("15:04:05"), err)
+			}
 			time.Sleep(poll)
 			continue
 		}
-		failures = 0
+		if lost.failures > 0 {
+			fmt.Fprintf(errOut, "%s: the controller answers again\n", time.Now().Format("15:04:05"))
+		}
+		lost.ok()
 		if c.follow {
 			var evs []TaskEvent
 			evs, lastEv = newEvents(t.Events, lastEv)
@@ -908,7 +992,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 					return cliFailed
 				}
 			} else if !approve {
-				fmt.Fprintf(errOut, "the plan is ready; approve it in the web UI or run again with --approve (task %s)\n", id)
+				fmt.Fprintf(errOut, "the plan is ready (outpost task get %s shows it). To go on: outpost task wait %s --approve, or approve it in the web UI\n", id, id)
 				return cliNeedsYou
 			}
 		case "paused_cap":
@@ -976,19 +1060,11 @@ func printQuestions(t cliTaskView, w io.Writer) {
 func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("task "+verb, flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	cc.register(fs)
-	id, rest := splitPrompt(args)
-	if fs.Parse(rest) != nil || id == "" {
-		return cliUsage(errOut)
-	}
-	if cliExtraWords(fs, id, cliOneID, errOut) {
-		return 2
-	}
-	c, code := newCLIClient(cc, out, errOut)
+	pos, c, code := cliStart("task "+verb, "ID", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
 	}
+	id := pos[0]
 	b, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/"+verb, strings.NewReader("{}"), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
@@ -999,8 +1075,9 @@ func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
 		return cliNeedsYou
 	}
 	if status/100 != 2 {
-		fmt.Fprintln(errOut, "error:", apiError(status, b))
-		return cliFailed
+		err := apiError(status, b)
+		fmt.Fprintln(errOut, "error:", err)
+		return cliErrCode(err)
 	}
 	fmt.Fprintf(out, "%s: %s sent\n", id, verb)
 	return cliOK

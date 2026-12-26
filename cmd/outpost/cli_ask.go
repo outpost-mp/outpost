@@ -38,8 +38,8 @@ const cliMaxStdin = 1 << 20
 func cliAsk(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
-	model := fs.String("model", "auto", "model name from GET /v1/models, or auto")
-	system := fs.String("system", "", "a system prompt")
+	model := fs.String("model", "auto", "a loaded `model` (outpost models), or auto")
+	system := fs.String("system", "", "a system `prompt`")
 	think := fs.Bool("think", false, "also print a thinking model's reasoning (to stderr)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long")
 	noStdin := fs.Bool("no-stdin", false, "do not read piped input (for scripts whose stdin is a pipe that stays open)")
@@ -79,7 +79,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 		}
 	}
 	if prompt == "" {
-		fs.Usage()
+		fmt.Fprintln(errOut, `usage: outpost ask "PROMPT", or pipe text into outpost ask`)
 		return 2
 	}
 	msgs := []map[string]string{}

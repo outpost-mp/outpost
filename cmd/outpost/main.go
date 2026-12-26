@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -27,7 +28,11 @@ import (
 )
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `Outpost %s — self-hosted AI cluster: controller and node agent
+	usageTo(os.Stderr)
+}
+
+func usageTo(w io.Writer) {
+	fmt.Fprintf(w, `Outpost %s — self-hosted AI cluster: controller and node agent
 
 Set up as a service that starts at boot (Linux, systemd; run with sudo):
   outpost install controller [--listen :8443] [--data DIR] [--advertise URL, optional]
@@ -43,7 +48,9 @@ Run in the foreground:
   outpost node --join TOKEN [--data DIR] [--name NAME]   (first run)
   outpost node [--data DIR]                              (later runs)
 
-  outpost status | task | saved | nodes | models | projects | ask | exec | ssh | spending | updates | completion | launch   (command line client for a controller; "outpost task" alone shows help)
+  outpost status | task | saved | nodes | models | projects | ask | exec | ssh | spending | updates | completion | launch
+                                        (command line client for a controller; "outpost help task" explains one, "outpost help client" all)
+  outpost help [COMMAND]
   outpost version
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
@@ -117,8 +124,17 @@ func main() {
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println(versionString())
+	case "help", "--help", "-h":
+		switch {
+		case len(os.Args) == 2:
+			usageTo(os.Stdout)
+		case os.Args[2] == "client":
+			cliHelp(os.Stdout, "")
+		default:
+			os.Exit(runHelp(os.Args[2:], os.Stdout, os.Stderr))
+		}
 	default:
-		usage()
+		fmt.Fprintf(os.Stderr, "error: %q is not an outpost command: outpost help lists them\n", os.Args[1])
 		os.Exit(2)
 	}
 	if err != nil {

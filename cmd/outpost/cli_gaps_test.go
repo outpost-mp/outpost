@@ -67,6 +67,9 @@ func newCLIRig(t *testing.T, routes map[string]any) *cliRig {
 		writeJSON(w, 200, a)
 	}))
 	t.Cleanup(r.Close)
+	was := cliPatience
+	cliPatience = 0 // TestCLIWaitOutlastsARestart sets its own
+	t.Cleanup(func() { cliPatience = was })
 	home := t.TempDir()
 	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(k, home)
@@ -271,11 +274,6 @@ func TestCLIFailuresAreNeverSuccess(t *testing.T) {
 	}
 	for _, p := range posts {
 		for status, want := range map[int]int{401: cliConnError, 403: cliConnError, 409: cliFailed, 500: cliFailed} {
-			if status == 401 || status == 403 {
-				if p.args[1] == "cancel" { // one exit code for every refusal
-					want = cliFailed
-				}
-			}
 			routes := map[string]any{"POST " + p.path: cliReply{status, `{"error":"not today"}`}}
 			for k, v := range reads {
 				routes[k] = v
@@ -289,12 +287,12 @@ func TestCLIFailuresAreNeverSuccess(t *testing.T) {
 		}
 	}
 
-	// The same with the read before it refused.
+	// The same with the read before it refused: 3 is only for the connection and the token, so not for "no such task".
 	for _, args := range [][]string{{"status"}, {"task", "list"}, {"task", "get", "task_1"}, {"task", "logs", "task_1"}, {"task", "answer", "task_1", "a"},
 		{"saved", "list"}, {"saved", "run", "Nightly"}, {"nodes"}, {"nodes", "logs", "box"}, {"nodes", "pause", "box"}, {"models"}, {"models", "catalog"},
 		{"models", "load", "m"}, {"models", "unload", "box"}, {"projects"}, {"exec", "box", "--", "ls"}, {"ssh"}, {"spending"}, {"updates"}} {
 		r := newCLIRig(t, map[string]any{})
-		if out, _ := r.wantRun(cliConnError, "no such route", args...); out != "" {
+		if out, _ := r.wantRun(cliFailed, "no such route", args...); out != "" {
 			t.Errorf("%v wrote %q as its result", args, out)
 		}
 	}
@@ -426,7 +424,11 @@ func TestCLIRunSendsTheAskAsTyped(t *testing.T) {
 		if err := r.ParseMultipartForm(1 << 20); err == nil {
 			form = r
 		}
-		writeJSON(w, 200, jm{"id": "task_7"})
+		if r.URL.Path == "/api/projects" {
+			writeJSON(w, 200, []jm{})
+			return
+		}
+		writeJSON(w, 200, jm{"id": "task_7", "nodes": []jm{cliNodeJSON("nd_1", "box", nil)}})
 	}))
 	defer srv.Close()
 	t.Setenv("OUTPOST_TOKEN", "tok")
@@ -554,7 +556,7 @@ func TestCLIWaitOnASavedTask(t *testing.T) {
 		}
 	}
 	// By name such a token cannot work, and must say so instead of starting something else.
-	r := newCLIRig(t, map[string]any{})
+	r := newCLIRig(t, map[string]any{"GET /api/templates": cliReply{401, ""}})
 	r.wantRun(cliConnError, "starts with tpl", "saved", "run", "Nightly")
 	list := []jm{{"id": "tpl_1", "name": "Nightly lint"}, {"id": "tpl_2", "name": "Nightly"}, {"id": "tpl_3", "name": "Nightly report"}}
 	r = newCLIRig(t, map[string]any{"GET /api/templates": list, "POST /api/templates/tpl_2/run": jm{"id": "task_9"}})
@@ -761,7 +763,7 @@ func TestCLIExecExitCodes(t *testing.T) {
 		"killed":               {job("succeeded", exit(-1)), cliExecNoCode, "ended without an exit code"},
 		"never started":        {job("failed", jm{"exec_output": jm{"exit_code": -1}, "result": jm{"error": jm{"message": "no such program"}}}), cliExecNoCode, "no such program"},
 		"lost":                 {job("lost", exit(0)), cliExecNoCode, "job lost"},
-		"timed out":            {job("timed_out", exit(0)), cliExecNoCode, "job timed_out"},
+		"timed out":            {job("timed_out", exit(0)), cliExecNoCode, "did not finish in 2s"},
 		"cancelled":            {job("cancelled", exit(0)), cliExecNoCode, "job cancelled"},
 		"failed without a run": {job("failed", fail), cliExecNoCode, "job failed: the node went away"},
 		"no reason":            {job("failed", jm{"result": jm{}}), cliExecNoCode, "job failed"},
@@ -780,7 +782,7 @@ func TestCLIExecExitCodes(t *testing.T) {
 	} {
 		r := newCLIRig(t, map[string]any{"GET /api/jobs/job_1": c.get})
 		var out strings.Builder
-		if code := r.client().followJob("job_1", time.Millisecond, nil, &out, &out); code != c.code || !strings.Contains(out.String(), c.text) {
+		if code := r.client().followJob("job_1", 2*time.Second, time.Millisecond, nil, &out, &out); code != c.code || !strings.Contains(out.String(), c.text) {
 			t.Errorf("%s: exit %d, want %d with %q: %s", name, code, c.code, c.text, out.String())
 		}
 	}
@@ -809,7 +811,7 @@ func TestCLIExecExitCodes(t *testing.T) {
 			return job(c.status, nil)
 		}})
 		var out strings.Builder
-		if code := r.client().followJob("job_1", time.Minute, intr, &out, &out); code != c.code || !strings.Contains(out.String(), c.text) {
+		if code := r.client().followJob("job_1", 2*time.Second, time.Minute, intr, &out, &out); code != c.code || !strings.Contains(out.String(), c.text) {
 			t.Errorf("%s: exit %d, want %d with %q: %s", name, code, c.code, c.text, out.String())
 		}
 		if n := r.calls("POST /api/jobs/job_1/cancel"); n != 1 {

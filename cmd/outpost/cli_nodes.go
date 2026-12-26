@@ -40,16 +40,9 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 // cliStart parses a subcommand's flags and builds the client. It returns the positional arguments; a nil client
 // means the caller returns code.
 func cliStart(name, usage string, fs *flag.FlagSet, cc *cliCommon, args []string, minPos, maxPos int, out, errOut io.Writer) ([]string, *cliClient, int) {
-	fs.SetOutput(errOut)
-	cc.register(fs)
-	fs.Usage = func() { fmt.Fprintf(errOut, "usage: outpost %s %s\n", name, usage); fs.PrintDefaults() }
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return nil, nil, 2
-	}
-	if len(pos) < minPos || (maxPos >= 0 && len(pos) > maxPos) {
-		fs.Usage()
-		return nil, nil, 2
+	pos, ok, code := cliParse(name, usage, fs, cc, args, minPos, maxPos, out, errOut)
+	if !ok {
+		return nil, nil, code
 	}
 	c, code := newCLIClient(*cc, out, errOut)
 	return pos, c, code
@@ -128,6 +121,21 @@ func (n *cliNode) state() string {
 type cliState struct {
 	Version string    `json:"version"`
 	Nodes   []cliNode `json:"nodes"`
+}
+
+func sortNodes(nodes []cliNode) {
+	sort.SliceStable(nodes, func(i, j int) bool {
+		return strings.ToLower(nodes[i].label()) < strings.ToLower(nodes[j].label())
+	})
+}
+
+// nodeTroubles says under a table of nodes why a node is in the state error. It goes to stderr: the table stays a table.
+func (st *cliState) nodeTroubles(errOut io.Writer) {
+	for i := range st.Nodes {
+		if n := &st.Nodes[i]; n.state() == "error" {
+			fmt.Fprintf(errOut, "%s: %s\n", cliLine(n.label()), cliLine(n.Heartbeat.LlamaError))
+		}
+	}
 }
 
 func (c *cliClient) state() (*cliState, json.RawMessage, error) {
@@ -231,12 +239,12 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 		case "pause", "resume", "restart", "wake":
 			return cliNodeAct(args[0], args[1:], out, errOut)
 		default:
-			return cliUsage(errOut)
+			return cliUnknown("nodes", args[0], errOut)
 		}
 	}
 	var cc cliCommon
 	fs := flag.NewFlagSet("nodes", flag.ContinueOnError)
-	wide := fs.Bool("wide", false, "also show node IDs and CPUs")
+	wide := fs.Bool("wide", false, "also show node IDs and CPUs, and shorten nothing")
 	_, c, code := cliStart("nodes", "[--wide] [--json]", fs, &cc, args, 0, 0, out, errOut)
 	if c == nil {
 		return code
@@ -244,7 +252,7 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 	st, raw, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		var v struct {
@@ -254,14 +262,11 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, string(v.Nodes))
 		return cliOK
 	}
-	sort.SliceStable(st.Nodes, func(i, j int) bool {
-		return strings.ToLower(st.Nodes[i].label()) < strings.ToLower(st.Nodes[j].label())
-	})
-	head := fmt.Sprintf("%-18s %-8s %-9s %-14s %-9s %-28s %s", "NODE", "STATE", "VERSION", "PLATFORM", "RAM", "GPU", "MODEL")
+	sortNodes(st.Nodes)
+	rows := [][]string{{"NODE", "STATE", "VERSION", "PLATFORM", "RAM", "GPU", "MODEL"}}
 	if *wide {
-		head = fmt.Sprintf("%-18s %-8s %-9s %-14s %-9s %-28s %-32s  %-30s %s", "NODE", "STATE", "VERSION", "PLATFORM", "RAM", "GPU", "MODEL", "ID", "CPU")
+		rows[0] = append(rows[0], "ID", "CPU")
 	}
-	fmt.Fprintln(out, head)
 	for i := range st.Nodes {
 		n := &st.Nodes[i]
 		ver, plat, ram, gpu, model, cpu := "-", "-", "-", "-", "-", "-"
@@ -282,22 +287,29 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 		} else if n.LendingTo != "" {
 			model = "lending memory to " + n.LendingTo
 		}
-		line := fmt.Sprintf("%s %-8s %-9s %-14s %-9s %-28s %s", cliCol(n.label(), 18), n.state(), cliClip(ver, 9),
-			cliClip(plat, 14), ram, cliClip(gpu, 28), model)
+		row := []string{n.label(), n.state(), ver, plat, ram, gpu, model}
 		if *wide {
-			line = fmt.Sprintf("%s %-8s %-9s %-14s %-9s %-28s %s  %-30s %s", cliCol(n.label(), 18), n.state(), cliClip(ver, 9),
-				cliClip(plat, 14), ram, cliClip(gpu, 28), cliCol(model, 32), n.ID, cpu)
+			row = append(row, n.ID, cpu)
 		}
-		fmt.Fprintln(out, line)
+		rows = append(rows, row)
 	}
+	if *wide {
+		cliTable(struct{ io.Writer }{out}, rows) // not a terminal to cliTable
+	} else {
+		cliTable(out, rows)
+	}
+	if len(st.Nodes) == 0 {
+		fmt.Fprintln(errOut, "no nodes yet: Add node on the Nodes page of the web UI shows the command for a machine")
+	}
+	st.nodeTroubles(errOut)
 	return cliOK
 }
 
 func cliNodeLogs(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("nodes logs", flag.ContinueOnError)
-	source := fs.String("source", "node", "which log: node, llama (the model server) or tray")
-	lines := fs.Int("lines", 200, "how many lines from the end")
+	source := fs.String("source", "node", "`which` log: node, llama (the model server) or tray")
+	lines := fs.Int("lines", 200, "how `many` lines from the end")
 	pos, c, code := cliStart("nodes logs", "NODE [--source node|llama|tray] [--lines 200]", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
@@ -308,10 +320,14 @@ func cliNodeLogs(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "error: --source must be node, llama or tray")
 		return 2
 	}
+	if *lines < 1 {
+		fmt.Fprintln(errOut, "error: --lines must be 1 or more")
+		return 2
+	}
 	st, _, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
@@ -362,7 +378,7 @@ func cliNodeAct(verb string, args []string, out, errOut io.Writer) int {
 	st, _, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
@@ -395,7 +411,7 @@ func cliNodeAct(verb string, args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", path, strings.NewReader(body), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))

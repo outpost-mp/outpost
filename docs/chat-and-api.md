@@ -1013,13 +1013,18 @@ Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the l
 
 The same `outpost` binary is a client for a controller: check the cluster, run tasks and saved tasks, load models and ask the cluster a question from a terminal or a CI job. It uses an API token (Settings → Security and tokens) and adds no server routes, so the controller's own checks decide what each token may do: most commands need **Full access**, loading models and node actions need an admin's Full access token, `saved run` also works with **Run saved tasks**, and `ask` with **Chat only**.
 
+`outpost help` lists everything the program does, `outpost help task` explains one group of commands, and `--help` behind a command (`outpost task run --help`) shows all its flags.
+
+**The first time**, make a token, then trust the controller's certificate. A controller makes its own certificate, so the first command says that it does not know it and shows its fingerprint: compare that with Settings → Security and tokens → Advanced in the web UI, and if it is the same, run the command once more with `--trust`. That is remembered on this machine.
+
 ```sh
 export OUTPOST_TOKEN=...                        # the token; read only from the environment
 export OUTPOST_CONTROLLER=https://192.0.2.10:8443   # https only: the token is never sent over plain http, except to this machine (127.0.0.1, localhost)
-outpost status                                  # nodes (online, model, busy) and how many tasks are active
+outpost status --trust                          # the first time only
+outpost status                                  # nodes (online, model, busy), how many tasks are active and how many wait for you
 outpost task list [--all]                       # your tasks, newest 20 unless --all
-outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
-outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait [--approve] [--timeout 2h]]
+outpost task get TASK_ID [--files DIR]          # status, tests, plan, what it needs from you; --files unzips the task's files into DIR
+outpost task run "Add a --version flag" [--project NAME] [--planner NODE|auto|claude|openrouter] [--attach FILE]... [--wait [--approve] [--timeout 2h]]
 outpost task wait ID [--approve] [--follow]     # attach to a task that is already running (same exit codes as run --wait)
 outpost task logs ID [--follow]                 # the task's event log; -f keeps printing until it ends
 outpost task answer ID "Python" "-"             # the planner's questions in order ("-": you decide), or a worker's question
@@ -1036,10 +1041,10 @@ outpost models load coder --node gpu-box [--ctx 32768] [--wait]
 outpost models unload gpu-box
 outpost models catalog [--coding]               # the built-in catalog: size, minimum RAM, which nodes it fits on
 outpost models add qwen2.5-coder-7b-q4km [--wait]               # a catalog ID
-outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller)
+outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller); --allow-local for one on your own network
 outpost models add owner/repo --file model-Q4_K_M.gguf [--mmproj F] [--store]   # a Hugging Face repo; --vllm for a vLLM folder model
 outpost projects                                # your projects (and the Inbox)
-outpost projects get PROJECT_ID --files DIR     # unzip the project's current files
+outpost projects get PROJECT --files DIR        # unzip the project's current files
 outpost ask "What does EADDRINUSE mean?"        # one answer, streamed; piped input goes below the prompt
 git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--think]
 outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
@@ -1058,13 +1063,17 @@ A NODE is a node's name, its ID, or the start of either (an ambiguous start list
 
 `--follow` on `task run --wait`, `task wait` and `saved run --wait` (Full access token) also prints the task's log lines to stderr as they come, like `task logs -f`. `models add --wait` shows the download every 10% and returns when the model is ready (0), failed (1) or `--timeout` passed (4, default 2 hours; the download continues). `nodes bench --wait` prints the result, or exits 1 when the benchmark fails.
 
-`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings → Security and tokens → Advanced in the web UI before you pass `--fingerprint` or `--trust`.
+`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). `--fingerprint` gives the certificate's fingerprint on the command line instead of `--trust`, for a CI job.
 
-`task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a spending cap that was reached, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+**In scripts.** Results go to stdout; progress, notes and errors go to stderr. `--json` prints the controller's own data. There are no colours. In a terminal a table is made to fit its width and long names end in `…`, except the name or ID in the first column (`outpost nodes --wide` shortens nothing); in a pipe or a file nothing is shortened. `outpost nodes` and `outpost status` say under the table (on stderr) why a node is in the state `error`. A command that was typed wrong exits with 2 and sends nothing.
+
+**Waiting.** Every `--wait` goes on through a controller restart: once it has reached the controller, it keeps trying for 3 minutes before it gives up with exit code 3. Ctrl+C stops only the waiting, and says how to pick it up again; the task, the download or the load goes on.
+
+`task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a spending cap that was reached, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error, or the task cannot be read (it was deleted, or the controller answers with errors), so how it ended is not known; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 `saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
 
-`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled, lost, crashed or killed, or it could not be started). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
+`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled, lost, crashed or killed, or it could not be started). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too, and so does closing the terminal or a pipe whose reader ends (`outpost exec box -- tail -f app.log | head`). The controller keeps a limited amount of output per job, so a very long output is cut with a note.
 
 ### Start a coding tool on the cluster (outpost launch)
 

@@ -15,11 +15,15 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Exit code of `outpost exec` when the job ended without an exit code of its own (lost, timed out, cancelled).
 const cliExecNoCode = 125
+
+// cliNoReader is the exit code when the program that read the output went away: what a shell reports for SIGPIPE.
+const cliNoReader = 141
 
 func cliExec(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
@@ -37,7 +41,7 @@ func cliExec(args []string, out, errOut io.Writer) int {
 	st, _, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
@@ -63,7 +67,7 @@ func cliExec(args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/jobs", strings.NewReader(string(body)), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
@@ -76,11 +80,15 @@ func cliExec(args []string, out, errOut io.Writer) int {
 		JobID string `json:"job_id"`
 	}
 	_ = json.Unmarshal(b, &made)
-	// Ctrl+C cancels the job on the node rather than leaving it running there.
+	// Ctrl+C cancels the job on the node rather than leaving it running there. So do a kill, a closed terminal, and a
+	// reader that goes away (`outpost exec box -- tail -f log | head`): asked for, SIGPIPE does not end this program.
 	intr := make(chan os.Signal, 1)
-	signal.Notify(intr, os.Interrupt)
+	signal.Notify(intr, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(intr)
-	return c.followJob(made.JobID, *poll, intr, out, errOut)
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
+	return c.followJob(made.JobID, *timeout, *poll, intr, out, errOut)
 }
 
 type cliJob struct {
@@ -96,17 +104,25 @@ type cliJob struct {
 }
 
 // followJob prints a job's output as it arrives and returns the command's exit code.
-func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Signal, out, errOut io.Writer) int {
-	next, failures, cancelled, noted := 0, 0, false, false
+func (c *cliClient) followJob(id string, timeout, poll time.Duration, intr <-chan os.Signal, out, errOut io.Writer) int {
+	next, cancelled, noted := 0, false, false
+	var lost cliLost
+	cancel := func() {
+		if b, code, err := c.do("POST", "/api/jobs/"+url.PathEscape(id)+"/cancel", strings.NewReader("{}"), "application/json"); err != nil {
+			fmt.Fprintln(errOut, "cancel failed:", err)
+		} else if code/100 != 2 {
+			fmt.Fprintln(errOut, "cancel failed:", apiError(code, b))
+		}
+	}
 	for {
 		var j cliJob
 		if _, err := c.getJSON("/api/jobs/"+url.PathEscape(id), &j); err != nil {
-			if failures++; failures >= waitMaxFailures {
+			if stop, _ := lost.giveUp(); stop {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
-			failures = 0
+			lost.ok()
 			sort.Slice(j.Chunks, func(a, b int) bool { return j.Chunks[a].Seq < j.Chunks[b].Seq })
 			for _, ch := range j.Chunks {
 				if ch.Seq < next {
@@ -115,8 +131,11 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 				next = ch.Seq + 1
 				if ch.Stream == "stderr" {
 					fmt.Fprint(errOut, ch.Data)
-				} else {
-					fmt.Fprint(out, ch.Data)
+				} else if _, err := fmt.Fprint(out, ch.Data); err != nil {
+					if !cancelled {
+						cancel() // nobody reads the output any more
+					}
+					return cliNoReader
 				}
 			}
 			if j.Trunc && !noted {
@@ -138,7 +157,12 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 				if j.Result != nil && j.Result.Error != nil && j.Result.Error.Message != "" {
 					msg += ": " + j.Result.Error.Message
 				}
-				fmt.Fprintln(errOut, "job", msg)
+				if j.Status == "timed_out" {
+					msg = fmt.Sprintf("stopped: the command did not finish in %s (--timeout gives it longer)", timeout)
+				} else {
+					msg = "job " + msg
+				}
+				fmt.Fprintln(errOut, msg)
 				if j.Status == "succeeded" {
 					return 0
 				}
@@ -153,11 +177,7 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 			}
 			cancelled = true
 			fmt.Fprintln(errOut, "\ncancelling the command on the node (Ctrl+C again to stop waiting)...")
-			if b, code, err := c.do("POST", "/api/jobs/"+url.PathEscape(id)+"/cancel", strings.NewReader("{}"), "application/json"); err != nil {
-				fmt.Fprintln(errOut, "cancel failed:", err)
-			} else if code/100 != 2 {
-				fmt.Fprintln(errOut, "cancel failed:", apiError(code, b))
-			}
+			cancel()
 		case <-time.After(poll):
 		}
 	}
@@ -166,10 +186,14 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 func cliSpending(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("spending", flag.ContinueOnError)
-	month := fs.String("month", "", "a month like 2026-11 (default: this month)")
+	month := fs.String("month", "", "a `month` like 2026-11 (default: this month)")
 	_, c, code := cliStart("spending", "[--month 2026-11] [--json]", fs, &cc, args, 0, 0, out, errOut)
 	if c == nil {
 		return code
+	}
+	if _, err := time.Parse("2006-01", *month); *month != "" && err != nil {
+		fmt.Fprintln(errOut, "error: --month must look like 2026-11") // the controller takes anything else for this month
+		return 2
 	}
 	path := "/api/spending"
 	if *month != "" {
@@ -195,7 +219,7 @@ func cliSpending(args []string, out, errOut io.Writer) int {
 	raw, err := c.getJSON(path, &v)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))
@@ -262,7 +286,7 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 	raw, err := c.getJSON("/api/state", &st)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))
@@ -304,11 +328,10 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 		}
 		fmt.Fprintln(out, "uploaded: "+strings.Join(parts, ", "))
 	}
-	sort.SliceStable(st.Nodes, func(i, j int) bool {
-		return strings.ToLower(st.Nodes[i].label()) < strings.ToLower(st.Nodes[j].label())
-	})
+	sortNodes(st.Nodes)
 	behind := 0
-	fmt.Fprintf(out, "\n%-18s %-8s %-10s %s\n", "NODE", "STATE", "VERSION", "AVAILABLE")
+	fmt.Fprintln(out)
+	rows := [][]string{{"NODE", "STATE", "VERSION", "AVAILABLE"}}
 	for i := range st.Nodes {
 		n := &st.Nodes[i]
 		ver, avail := "-", "-"
@@ -321,8 +344,9 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 		} else if n.ImageTo != "" {
 			avail = n.ImageTo + " (new image)"
 		}
-		fmt.Fprintf(out, "%s %-8s %-10s %s\n", cliCol(n.label(), 18), n.state(), cliClip(ver, 10), avail)
+		rows = append(rows, []string{n.label(), n.state(), ver, avail})
 	}
+	cliTable(out, rows)
 	if behind > 0 {
 		fmt.Fprintf(out, "\n%d node(s) can be updated: Nodes page, update bar\n", behind)
 	}
@@ -345,6 +369,7 @@ var cliCommands = map[string][]string{
 	"completion": {"bash", "zsh", "powershell"},
 	"launch":     {"claude", "codex", "opencode"},
 	"version":    nil,
+	"help":       nil,
 }
 
 func cliCompletion(args []string, out, errOut io.Writer) int {
@@ -352,11 +377,7 @@ func cliCompletion(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "usage: outpost completion bash|zsh|powershell")
 		return 2
 	}
-	var top []string
-	for k := range cliCommands {
-		top = append(top, k)
-	}
-	sort.Strings(top)
+	top := cliGroupNames()
 	var cases strings.Builder
 	for _, k := range top {
 		if subs := cliCommands[k]; len(subs) > 0 {

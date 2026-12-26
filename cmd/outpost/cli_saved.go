@@ -70,7 +70,7 @@ func cliSavedCmd(args []string, out, errOut io.Writer) int {
 	if args[0] == "run" {
 		return cliSavedRun(args[1:], out, errOut)
 	}
-	return cliUsage(errOut)
+	return cliUnknown("saved", args[0], errOut)
 }
 
 func cliSavedList(args []string, out, errOut io.Writer) int {
@@ -84,14 +84,14 @@ func cliSavedList(args []string, out, errOut io.Writer) int {
 	raw, err := c.getJSON("/api/templates", &list)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))
 		return cliOK
 	}
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
-	fmt.Fprintf(out, "%-30s %-36s %-9s %-17s %s\n", "ID", "NAME", "HEADLESS", "NEXT RUN", "LAST RUN")
+	rows := [][]string{{"ID", "NAME", "HEADLESS", "NEXT RUN", "LAST RUN"}}
 	for _, s := range list {
 		next := "-"
 		if s.Paused != nil {
@@ -103,7 +103,11 @@ func cliSavedList(args []string, out, errOut io.Writer) int {
 		if s.LastRun != nil {
 			last = s.LastRun.Local().Format("2006-01-02 15:04") + " " + firstNonEmpty(s.LastStatus, "")
 		}
-		fmt.Fprintf(out, "%-30s %s %-9s %-17s %s\n", s.ID, cliCol(s.Name, 36), map[bool]string{true: "yes", false: "no"}[s.Headless], next, strings.TrimSpace(last))
+		rows = append(rows, []string{s.ID, s.Name, map[bool]string{true: "yes", false: "no"}[s.Headless], next, strings.TrimSpace(last)})
+	}
+	cliTable(out, rows)
+	if len(list) == 0 {
+		fmt.Fprintln(errOut, "no saved tasks yet: save one from a task in the web UI")
 	}
 	return cliOK
 }
@@ -135,13 +139,15 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 	} else if !strings.HasPrefix(id, "tpl") {
 		// A run-only token cannot list saved tasks; it must be given the ID (shown in the web UI and by saved list).
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		fmt.Fprintln(errOut, "a Run saved tasks token cannot look names up: pass the saved task's ID (it starts with tpl)")
-		return cliConnError
+		if cliErrCode(err) == cliConnError && !errors.As(err, new(cliNetErr)) {
+			fmt.Fprintln(errOut, "a Run saved tasks token cannot look names up: pass the saved task's ID (it starts with tpl)")
+		}
+		return cliErrCode(err)
 	}
 	b, status, err := c.do("POST", "/api/templates/"+url.PathEscape(id)+"/run", strings.NewReader("{}"), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
@@ -172,7 +178,9 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 // waitSaved waits on GET /api/templates/{id}/status, the one read a run-only token may make.
 func (c *cliClient) waitSaved(tplID, taskID string, timeout, poll time.Duration, asJSON bool, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
-	last, failures := "", 0
+	last := ""
+	var lost cliLost
+	defer cliStopNote(errOut, fmt.Sprintf("stopped waiting; task %s goes on", taskID))()
 	for {
 		var st struct {
 			Task       string `json:"task"`
@@ -192,15 +200,14 @@ func (c *cliClient) waitSaved(tplID, taskID string, timeout, poll time.Duration,
 			code = 409
 		}
 		if err != nil {
-			failures++
-			if failures >= waitMaxFailures || code == 401 || code == 403 || code == 404 || code == 409 {
+			if stop, _ := lost.giveUp(); stop || code == 401 || code == 403 || code == 404 || code == 409 || time.Now().Add(poll).After(deadline) {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			time.Sleep(poll)
 			continue
 		}
-		failures = 0
+		lost.ok()
 		if st.Status != last {
 			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), st.Status)
 			last = st.Status
@@ -264,7 +271,7 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 		return code
 	}
 	var last *TaskEvent // the newest event printed; the task keeps only its last 400, so an index would stall
-	failures := 0
+	var lost cliLost
 	for {
 		var t struct {
 			Status     string      `json:"status"`
@@ -274,14 +281,15 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 		}
 		_, err := c.getJSON("/api/tasks/"+url.PathEscape(pos[0]), &t)
 		if err != nil {
-			if failures++; !*follow || failures >= waitMaxFailures {
+			var api cliAPIErr
+			if stop, _ := lost.giveUp(); stop || !*follow || errors.As(err, &api) && api.code < 500 {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
-				return cliConnError
+				return cliErrCode(err)
 			}
 			time.Sleep(*poll)
 			continue
 		}
-		failures = 0
+		lost.ok()
 		var evs []TaskEvent
 		evs, last = newEvents(t.Events, last)
 		for _, ev := range evs {
@@ -326,7 +334,7 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	var t cliTaskView
 	if _, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	var path string
 	var body any
@@ -370,7 +378,7 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	rb, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+path, strings.NewReader(string(b)), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, rb))
