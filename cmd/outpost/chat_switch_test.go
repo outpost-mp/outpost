@@ -22,6 +22,13 @@ func TestClassifyNeed(t *testing.T) {
 		"write a haiku about autumn":                  needGeneral,
 		"what is the capital of France":               needGeneral,
 		"summarise this email for me":                 needGeneral,
+		"Let me know what to pack for the class trip, my package returns Friday":  needGeneral,
+		"Which import duties apply when I return a gift? There is one exception.": needGeneral,
+		"write a class in Python for a queue":                                     needCoding,
+		"what does this do?\nlet x = 5":                                           needCoding,
+		"and this?\nclass Dog(Animal):\n  pass":                                   needCoding,
+		"what is wrong here:\nimport os\n":                                        needCoding,
+		"how do I free memory in C++ here":                                        needCoding,
 	} {
 		if got := classifyNeed(user(text)); got != want {
 			t.Errorf("%q: %s, want %s", text, got, want)
@@ -36,6 +43,22 @@ func TestClassifyNeed(t *testing.T) {
 	hist := []ChatMessage{{Role: "user", Content: "fix main.go"}, {Role: "assistant", Content: "ok"}, {Role: "user", Content: "thanks, now a poem"}}
 	if classifyNeed(hist) != needGeneral {
 		t.Errorf("an old coding message still decided the need")
+	}
+}
+
+// Only what was typed says what is needed: an attached letter with "function" in it made a cluster load a coding model. A
+// program among the files still counts.
+func TestClassifyNeedWithDocuments(t *testing.T) {
+	ask := func(name string) string {
+		hist := chatHistoryDocs([]ChatMsg{{ID: "a", Role: "user", Text: "Summarise this", Docs: []DocInfo{{Name: name, Kind: "text"}}}}, nil,
+			func(DocInfo) string { return "The function of the board is to debug the script of the play." })
+		return classifyNeed(hist)
+	}
+	if got := ask("minutes.docx"); got != needGeneral {
+		t.Errorf("a letter: %s", got)
+	}
+	if got := ask("queue.py"); got != needCoding {
+		t.Errorf("a program: %s", got)
 	}
 }
 

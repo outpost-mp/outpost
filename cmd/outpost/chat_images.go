@@ -34,6 +34,9 @@ func (ch *Chat) saveImages(imgs []llmImage) ([]string, error) {
 		raw, _ := base64.StdEncoding.DecodeString(img.B64)
 		name := newID("img") + imageExt[img.Media]
 		if err := writeFileAtomic(filepath.Join(ch.imagesDir(), name), raw, 0o600); err != nil {
+			for _, n := range names { // no message will name them
+				os.Remove(filepath.Join(ch.imagesDir(), n))
+			}
 			return nil, err
 		}
 		names = append(names, name)
@@ -79,6 +82,16 @@ func (c *Controller) anyVisionNode(pref string) bool {
 		}
 	}
 	return false
+}
+
+// visionNodeComing reports whether a node that is not ready this moment (it restarts, rests or sleeps) has a vision model
+// for pref. The answer waits for it like a message without a picture does (acquireInLine), so it is no reason to refuse.
+func (c *Controller) visionNodeComing(pref string) bool {
+	want := c.chatNodeVision
+	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
+		pref, want = "auto", func(id string) bool { return c.chatNodeModel(id) == model && c.chatNodeVision(id) }
+	}
+	return c.nodeMayBecomeReady(pref, want) || c.wakeSleepersFor(pref, want)
 }
 
 func (c *Controller) handleChatImage(w http.ResponseWriter, r *http.Request) {
