@@ -80,6 +80,14 @@ async def main():
         await pg.route("**/api/nodes/*/update*", lambda r: r.fulfill(json={"ok": True}))
         await pg.evaluate("""() => { const n = state.nodes[0]; n.update_to = '9.9.9'; n.update = null; n.running_jobs = 0; state.rollout = null; state.update_everything = null; nodeDrawer = n.id; renderNodes(); }""")
         assert await pg.locator("#node-drawer button.upd-chip[data-act=node-update]").count() == 1, "the update chip in the details is a button"
+        # the model comes first in the details, a failure right under it, and the charts are one line until opened
+        await pg.evaluate("() => { const n = state.nodes[0]; state.ops = { ...state.ops, [n.id]: { op: 'model.load', state: 'failed', target: 'big', updated: new Date().toISOString(), last_failure: { op: 'model.load', at: new Date().toISOString(), count: 1, error: 'out of graphics memory' } } }; renderNodes(); }")
+        y = await pg.evaluate("['.model-box > .row', '.model-box > .note.bad', '.metric', '.hist-fold'].map((s) => { const e = document.querySelector('#node-drawer ' + s); return e ? e.getBoundingClientRect().top : -1; })")
+        assert -1 not in y and y == sorted(y), f"model, failure, meters, charts: {y}"
+        assert not await pg.locator("#node-drawer .hist-box").is_visible(), "the charts start folded"
+        await pg.click("#node-drawer .hist-fold > summary"); await pg.evaluate("renderNodes()")
+        assert await pg.locator("#node-drawer .hist-box").is_visible() and await pg.evaluate("localStorage.getItem('outpost.nodeCharts')") == "1", "opened charts stay open"
+        await pg.click("#node-drawer .hist-fold > summary")
         calls = []
         await pg.route("**/api/nodes/*/load", lambda r: (calls.append(r.request.url), r.fulfill(json={"ok": True}))[1])
         await pg.evaluate("""() => { const n = state.nodes[0]; n.heartbeat = { ...n.heartbeat, loaded_model: 'in-use' };
