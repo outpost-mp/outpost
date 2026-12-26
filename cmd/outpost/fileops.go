@@ -32,6 +32,7 @@ const maxFolderOps = 500
 // not name such a file.
 func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err error) {
 	ig := loadIgnore(repo)
+	ignored := ig.each()
 	filesIn := func(rel string) (files []string, folder bool, err error) {
 		p, err := safeJoinLexical(repo, rel)
 		if err != nil {
@@ -47,7 +48,7 @@ func expandFileOps(repo string, plan *Plan) (ren []PlanRename, del []string, err
 			return nil, true, err
 		}
 		for _, f := range listRepo(p) {
-			if ig.ignored(shortRel(rel) + "/" + f.Path) {
+			if ignored(shortRel(rel) + "/" + f.Path) {
 				return nil, true, fmt.Errorf("the plan cannot delete or rename the whole folder %s: it holds files that are hidden from models (.outpostignore, or node_modules). Name the files in it that should go", shortRel(rel))
 			}
 			files = append(files, f.Path)
@@ -400,7 +401,9 @@ func (t *Task) markDeleted(rel string) {
 	}
 }
 
+// writeManifest saves a manifest that did not come from manifestToWriteLocked. snapMu is held.
 func writeManifest(dir string, m roundManifest) {
+	delete(lastManifests, dir)
 	b, _ := json.Marshal(m)
 	_ = writeFileAtomic(filepath.Join(dir, "manifest.json"), b, 0o644)
 }

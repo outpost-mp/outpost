@@ -181,6 +181,8 @@ func TestIgnoreFileHidesWhatGitDoes(t *testing.T) {
 		}
 		if got, want := hidden(loadIgnore(dir).ignored), strings.TrimSpace(x.want+" "+x.over); got != want {
 			t.Errorf("%q hides %s\nwant %s", x.lines, got, want)
+		} else if again := hidden(loadIgnore(dir).each()); again != want { // what is remembered of the folders
+			t.Errorf("%q hides %s when it goes through the list\nwant %s", x.lines, again, want)
 		}
 		if noGit != nil {
 			continue
