@@ -310,7 +310,7 @@ sandboxed frame with its own policy: the page's scripts run, but it has no cooki
 Outpost's pages or API and cannot load anything from the network (no external scripts, images or
 fonts; inline ones work). The page also gets no peer connections (WebRTC) and no frames of its own: a
 frame it puts in is taken out again at once, and `document.write` adds its text in front of the script
-that called it instead of feeding the page being read. A page that needs a frame or a peer connection
+that called it instead of feeding the page being read (a script written that way does not run). A page that needs a frame or a peer connection
 does not work in the preview; download it and open it yourself. Mermaid 12 is bundled in the binary (about 1.7 MB, compressed) and loaded only
 when a diagram is shown. Flowcharts, class, state and ER diagrams are laid out with ELK (Mermaid 12's
 default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** Safari and real phones; tested in Chromium on the local rig (the frame and peer-connection rules in Chromium only, not yet in Firefox).
@@ -758,7 +758,7 @@ MCP** shows both). The tools:
 | `chat_reply` | The chat's latest answer, or that it is still being written; `wait_seconds` (at most 50) waits for it first |
 | `send_chat` | A follow-up message to that chat (optional `model` to switch) |
 
-`start_task` also takes `model`: the planner then runs on the node that has that model loaded. The tools act as
+`start_task` also takes `model`: the planner then runs on the node that has that model loaded. Web links in a request sent over MCP are not read by the planner (a model wrote it); add the link in the task yourself if the planner should read the page. The tools act as
 the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
 `send_chat` reach only that person's own chats. A model name that matches more than one loaded model is refused with the matches.
 

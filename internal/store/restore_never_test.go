@@ -11,7 +11,7 @@ import (
 // not be able to put programs or keys where the controller starts or uses them.
 func TestRestoreLeavesOutWhatABackupNeverHolds(t *testing.T) {
 	src := t.TempDir()
-	for _, f := range []string{"settings.json", "agent/outpost-linux-amd64", "Agent/other", "local-node/config.json", "git-keys/k", "chats/c1.json"} {
+	for _, f := range []string{"settings.json", "agent/outpost-linux-amd64", "Agent/other", "agent./dot", "agent /blank", "local-node/config.json", "git-keys/k", "chats/c1.json"} {
 		os.MkdirAll(filepath.Dir(filepath.Join(src, f)), 0o700)
 		if err := os.WriteFile(filepath.Join(src, f), []byte("x"), 0o700); err != nil {
 			t.Fatal(err)
@@ -36,7 +36,7 @@ func TestRestoreLeavesOutWhatABackupNeverHolds(t *testing.T) {
 		if err != nil || n != 2 {
 			t.Fatalf("staged %v: restored %d files, %v", staged, n, err)
 		}
-		for _, gone := range []string{"agent", "Agent", "local-node", "git-keys"} {
+		for _, gone := range []string{"agent", "Agent", "agent.", "agent ", "local-node", "git-keys"} {
 			if _, err := os.Lstat(filepath.Join(dst, gone)); err == nil {
 				t.Errorf("staged %v: %s was restored", staged, gone)
 			}

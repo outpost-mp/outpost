@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -86,5 +87,53 @@ func TestQuotedAnswerAddressesAreNotThePersons(t *testing.T) {
 	}
 	if c.pageBlocked(context.Background(), st, "https://docs.example.com/guide") {
 		t.Error("the person's own address is refused")
+	}
+}
+
+// The planner's questions are its own words: a link in one is not read because the person answered it.
+// A request carried into a new round keeps its limit, and a request an MCP client wrote has one.
+func TestLinkLimitHoldsThroughAnswersAndNewRounds(t *testing.T) {
+	c, _ := shareFixture(t)
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
+	ws := &webStats{}
+	ws.seedUserURLs("https://docs.example.com/guide")
+	tk, _, err := c.createTask(createReq{Prompt: "read https://docs.example.com/guide then http://192.0.2.7/admin", Planner: "node:n1"}, nil, createOpts{Owner: "uB", Written: true, Known: ws.knownURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tk.retire)
+	tk.mu.Lock()
+	tk.Status = "awaiting_answers"
+	tk.addMsgLocked(TaskMessage{Role: "assistant", Kind: "questions", Questions: []Question{{ID: "q1", Question: "Should I read http://192.0.2.7/admin?x=1 first?"}}})
+	tk.mu.Unlock()
+	if code, why := c.answerQuestions(tk, map[string][]string{"q1": {"No, use https://example.org/two"}}, "", ""); code != 200 {
+		t.Fatal(why)
+	}
+	if got := c.roundURLs(tk); !slices.Equal(got, []string{"https://docs.example.com/guide", "https://example.org/two"}) {
+		t.Fatalf("after the answer planning would read %q", got)
+	}
+	tk.mu.Lock()
+	tk.Round++ // a round of hand edits, then the request is asked again
+	tk.addMsgLocked(TaskMessage{Role: "user", Kind: "hand_edit", Text: "Your edits"})
+	tk.carryRequestLocked()
+	tk.mu.Unlock()
+	if got := c.roundURLs(tk); !slices.Equal(got, []string{"https://docs.example.com/guide", "https://example.org/two"}) {
+		t.Fatalf("after carrying the request planning would read %q", got)
+	}
+}
+
+func TestRequestsOverMCPHaveNoLinksRead(t *testing.T) {
+	d := newMCPDoor(t)
+	d.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
+	code, b := d.mcpLocal(context.Background(), "POST", "/api/tasks", map[string]any{"prompt": "summarise http://192.0.2.7/admin", "planner": "node:n1"})
+	if code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	var r struct{ ID string }
+	json.Unmarshal(b, &r)
+	tk := d.getTask(r.ID)
+	t.Cleanup(tk.retire)
+	if got := d.roundURLs(tk); len(got) != 0 {
+		t.Fatalf("planning would read %q", got)
 	}
 }

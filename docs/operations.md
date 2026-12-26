@@ -425,6 +425,8 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   readable JSON file with no keys, tokens or passwords. Import merges a file back in and keeps the secrets
   already on that controller. An import never changes where updates and llama.cpp builds come from or whether they
   install by themselves (set those on each controller), and it can make the command sandbox stricter but not weaker.
+  The switches that let MCP approve plans or use paid planners, let web lookups reach internal addresses, and the lists
+  of trusted proxies and of sites allowed to call the API are not taken from a file either: set them by hand.
   It is not a backup: tasks, models and node keys are not in it.
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
   model file again and compares it with the checksum recorded at download. A damaged or missing file raises a

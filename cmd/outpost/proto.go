@@ -797,6 +797,7 @@ func (m ChatMessage) ownAddressText() string {
 	t := m.withoutExcerpt()
 	if m.quote != "" {
 		t = strings.Replace(t, m.quote, "", 1)
+		t = strings.Replace(t, bgDefang(m.quote), "", 1) // as it reads after the notes were added (chatAnswer)
 	}
 	return t
 }

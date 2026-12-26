@@ -159,7 +159,7 @@ func TestReportedModelNameIsAName(t *testing.T) {
 			t.Errorf("reported name kept as %q", got)
 		}
 	}
-	for _, name := range []string{"qwen3-8b-q4_k_m", "Qwen/Qwen3-8B", "model.v2+x@main", "gemma3:4b"} {
+	for _, name := range []string{"qwen3-8b-q4_k_m", "Qwen/Qwen3-8B", "model.v2+x@main", "gemma3:4b", "model(q4)", "a=b", "模型-7b"} {
 		hb := Heartbeat{LoadedModel: name}
 		if hb.clean(); hb.LoadedModel != name {
 			t.Errorf("%q became %q", name, hb.LoadedModel)

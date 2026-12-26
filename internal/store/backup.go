@@ -489,7 +489,8 @@ func RestoreBackup(r io.Reader, dir, pass string) (int, error) {
 		}
 		// What no backup holds (backupNever) is not taken from a file that claims to be one: the controller
 		// starts programs from there. In any spelling of capitals, for disks that do not tell them apart.
-		if top, _, _ := strings.Cut(clean, string(filepath.Separator)); slices.ContainsFunc(backupNever, func(n string) bool { return strings.EqualFold(n, top) }) {
+		// Windows drops dots and blanks at the end of a name.
+		if top, _, _ := strings.Cut(clean, string(filepath.Separator)); slices.ContainsFunc(backupNever, func(n string) bool { return strings.EqualFold(n, strings.TrimRight(top, ". ")) }) {
 			continue
 		}
 		dst := filepath.Join(dir, clean)

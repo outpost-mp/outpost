@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // What a node reports is another machine's word. A node holds a key, but a broken or hostile one can still
@@ -210,6 +211,11 @@ func modelFilesInside(files []ModelFile) bool {
 // characters. The name a node reports is put in front of chat models as it is (cluster_status), so it
 // must not be able to hold a sentence.
 func cleanModelName(s string) string {
+	// A name an attached engine may use (no blanks, quotes or control characters) stays as it is: the node
+	// refuses requests under any other spelling. Anything else is cut down to the characters of a name.
+	if validEngineModel(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return s
+	}
 	var b strings.Builder
 	for _, r := range s {
 		if b.Len() >= 200 {

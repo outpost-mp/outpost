@@ -13,6 +13,6 @@ const sysSocket, sysSendto, sysSendmsg, sysSendmmsg = 41, 44, 46, 307
 // 32-bit programs (AUDIT_ARCH_I386) and their calls that make a socket of any kind: socketcall, socket, io_uring_setup.
 const compatArch = 0x40000003
 
-var compatSocketCalls = []uint32{102, 359, 425}
+var compatSocketCalls = []uint32{102, 345, 359, 369, 370, 425}
 
 var modeBitsArchs = modeBitsAMD64

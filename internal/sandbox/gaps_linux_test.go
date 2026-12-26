@@ -347,8 +347,8 @@ func TestNetLockFilter(t *testing.T) {
 		compatCalls                       []uint32
 	}
 	for name, l := range map[string]lock{
-		"amd64": {0xC000003E, 0x40000003, 41, 44, 46, 307, []uint32{102, 359, 425}},
-		"arm64": {0xC00000B7, 0x40000028, 198, 206, 211, 269, []uint32{281, 425}},
+		"amd64": {0xC000003E, 0x40000003, 41, 44, 46, 307, []uint32{102, 345, 359, 369, 370, 425}},
+		"arm64": {0xC00000B7, 0x40000028, 198, 206, 211, 269, []uint32{281, 290, 296, 374, 425}},
 	} {
 		prog := netLockProgramFor(l.arch, l.socket, l.sendto, l.sendmsg, l.sendmmsg, l.compat, l.compatCalls)
 		const eacces, kill = 0x00050000 | 13, 0x80000000
@@ -378,6 +378,7 @@ func TestNetLockFilter(t *testing.T) {
 			{"32-bit read", l.compat, 3, nil, retAllow},
 			{"32-bit socket", l.compat, l.compatCalls[0], []uint64{2, 2, 0}, retEPERM},
 			{"32-bit io_uring", l.compat, 425, nil, retEPERM},
+			{"32-bit send", l.compat, l.compatCalls[1], []uint64{3, 0, 1, 0x20000000}, retEPERM},
 			{"another processor", 0xC00000F3, 0, nil, kill},
 		} {
 			if got := runFilter(t, prog, tc.arch, tc.nr, tc.args...); got != tc.want {

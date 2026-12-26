@@ -23,7 +23,7 @@ let n = 0; const tell = setInterval(() => { parent.postMessage({pvTest: [t.textC
 </script></body></html>
 ```"""
 # A page that tries to reach a server by ways the frame's policy does not cover: a peer connection of its own,
-# and one made inside a frame it puts in (plain, in a shadow tree, in a shadow tree written as markup).
+# and one made inside a frame it puts in (plain, in a shadow tree, in a cloned one, in one written as markup).
 def reach_page(port):
     go = ("async function go(){ try { const pc = new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:%d'}]}); pc.createDataChannel('x');"
           " await pc.setLocalDescription(await pc.createOffer()); return 'connected' } catch (e) { return 'no' } }" % port)
@@ -35,7 +35,13 @@ def reach_page(port):
 <body><div id=h></div><div><template shadowrootmode="closed">%s</template></div>%s
 <script>
 %s
-h.attachShadow({mode: 'closed'}).innerHTML = %s;
+const inner = %s;
+h.attachShadow({mode: 'closed'}).innerHTML = inner;
+const c = document.createElement('div'); document.body.append(c);
+c.attachShadow({mode: 'open', clonable: true}).innerHTML = inner; document.body.append(c.cloneNode(true));
+Object.prototype.attributeFilter = 1; const d = document.createElement('div'); document.body.append(d);
+try { d.attachShadow({mode: 'open'}); } catch (e) {} delete Object.prototype.attributeFilter;
+setTimeout(() => { if (d.shadowRoot) d.shadowRoot.innerHTML = inner; }, 300);
 go().then((r) => { let n = 0; const tell = setInterval(() => { parent.postMessage({pvReach: r}, '*'); if (++n > 40) clearInterval(tell); }, 250); });
 </script></body></html>
 ```""" % (inner, inner, go, __import__("json").dumps(inner).replace("</", "<\\/"))

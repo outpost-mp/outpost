@@ -664,6 +664,22 @@ func TestMCPServerSteeredPlansWaitForAClick(t *testing.T) {
 	if (&Task{Unattended: true, Round: 1}).approvesItselfLocked() != true || (&Task{Unattended: true, Round: 1, MCPSteered: true}).approvesItselfLocked() {
 		t.Error("a plan shaped over MCP could start on its own (schedule)")
 	}
+	// A call that is refused leaves no mark, and takes none away from a task that has one.
+	tk3 := tabsTask(t, d.Controller, "awaiting_answers")
+	t.Cleanup(tk3.retire)
+	tk3.Messages = append(tk3.Messages, TaskMessage{ID: "m4", Role: "assistant", Kind: "questions", Questions: []Question{{ID: "q1", Question: "Name?"}}})
+	d.tool("answer_task", map[string]any{"task_id": tk3.ID, "answers": map[string]any{"nope": "x"}})
+	tk3.mu.Lock()
+	if tk3.MCPSteered {
+		t.Error("a refused call marked the task")
+	}
+	tk3.mu.Unlock()
+	d.tool("answer_task", map[string]any{"task_id": tk.ID, "answers": map[string]any{"q1": "again"}}) // refused: no longer waiting
+	tk.mu.Lock()
+	if !tk.MCPSteered {
+		t.Error("a refused second call took the mark away")
+	}
+	tk.mu.Unlock()
 	// A message marks it too.
 	tk2 := tabsTask(t, d.Controller, "awaiting_approval")
 	t.Cleanup(tk2.retire)
