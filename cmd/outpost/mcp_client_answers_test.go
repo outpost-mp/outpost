@@ -77,3 +77,17 @@ func TestConnectorAnswersWithAFile(t *testing.T) {
 		t.Errorf("a picture: %q", text)
 	}
 }
+
+// A tool that says something about a session of its own has answered: asking again would do its work twice.
+func TestConnectorToolThatSpeaksOfASession(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"jsonrpc":"2.0","error":{"code":-32000,"message":"Bad Request: No valid session ID provided"},"id":null}`: true,
+		`Invalid session ID`: true,
+		`{"jsonrpc":"2.0","error":{"code":-32602,"message":"Checkout session cs_1 not found"},"id":7}`: false,
+		`{"error":"bad arguments"}`: false,
+	} {
+		if got := mcpLostSession([]byte(body)); got != want {
+			t.Errorf("%s: %v", body, got)
+		}
+	}
+}

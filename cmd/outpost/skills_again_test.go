@@ -32,6 +32,12 @@ func TestSkillChangedInAChatKeepsItsFiles(t *testing.T) {
 	if !v.Outside {
 		t.Error("a kept file came from outside, and the version does not say so")
 	}
+	card = answerCard(t, c, a, "yes")
+	st.run(context.Background(), ct, toolSaveSkill, map[string]any{"name": `"notes"`, "description": "Use when asked.", "instructions": "Newer.", "files": map[string]any{"ref/one.md": "", "ref/two.md": ""}})
+	<-card
+	if files, v, err := c.skillFiles(adminID, x.ID, 0); err != nil || v.N != 3 || len(files) != 1 || !v.Outside {
+		t.Errorf("files taken out: version %+v %v %v", v, files, err)
+	}
 }
 
 // With more skills than fit the prompt, only those that match the message are listed: in any alphabet.

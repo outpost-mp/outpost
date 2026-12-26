@@ -48,13 +48,14 @@ type DocInfo struct {
 	Kind    string `json:"kind"`            // pdf | docx | xlsx | pptx | odt | odp | rtf | epub | zip | csv | text
 	Pages   int    `json:"pages,omitempty"` // PDF pages, XLSX sheets, PPTX/ODP slides, EPUB chapters or files in a zip
 	Words   int    `json:"words"`
-	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
-	Warning string `json:"warning,omitempty"` // e.g. no text layer
-	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
-	Orig    string `json:"orig,omitempty"`    // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
-	Enc     string `json:"enc,omitempty"`     // the text encoding of a file that is not UTF-8 (textenc.go)
-	Sep     string `json:"sep,omitempty"`     // a CSV file whose columns are not separated by commas: semicolon, tab or bar
-	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
+	Cut     bool   `json:"cut,omitempty"`      // the text was longer than maxDocText
+	Warning string `json:"warning,omitempty"`  // e.g. no text layer
+	File    string `json:"file,omitempty"`     // where the text is kept (chat docs)
+	Orig    string `json:"orig,omitempty"`     // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
+	Enc     string `json:"enc,omitempty"`      // the text encoding of a file that is not UTF-8 (textenc.go)
+	Sep     string `json:"sep,omitempty"`      // a CSV file whose columns are not separated by commas: semicolon, tab or bar
+	SepLine bool   `json:"sep_line,omitempty"` // its first line is "sep=;", which is for Excel and is not shown
+	Web     bool   `json:"web,omitempty"`      // fetched from a link: text an outsider may have written
 }
 
 // docKind returns the kind for a file name, or "" when it is not a document.
@@ -180,7 +181,9 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	case "csv":
 		text, info.Enc, err = csvText(name, data)
 		if err == nil {
-			info.Sep = map[byte]string{';': "semicolon", '\t': "tab", '|': "bar"}[csvSepIn(name, data)]
+			var sep byte
+			sep, info.SepLine = csvSepIn(name, data)
+			info.Sep = map[byte]string{';': "semicolon", '\t': "tab", '|': "bar"}[sep]
 		}
 	case "eml":
 		text, err = emlText(data)
@@ -247,6 +250,9 @@ func docBlock(info DocInfo, text string) string {
 		// Shown with tabs between cells, but the file itself (files/ in Run code) keeps its commas (lab run 5:
 		// models read it with sep="\t" and found no columns).
 		head += ", shown here with tabs between cells; the file itself is " + firstNonEmpty(info.Sep, "comma") + "-separated"
+		if info.SepLine {
+			head += " and has one more line at its top (sep=), which code that reads it must skip"
+		}
 	}
 	if info.Enc != "" {
 		head += ", the file itself is encoded in " + info.Enc // code that opens it has to say so

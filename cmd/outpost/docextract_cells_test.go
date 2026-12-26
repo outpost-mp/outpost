@@ -55,7 +55,11 @@ func TestCSVWithOtherSeparators(t *testing.T) {
 		}
 	}
 	text, info, _ := extractDocument("t.csv", []byte("a;b\n1;2\n"))
-	if b := docBlock(info, text); !strings.Contains(b, "semicolon-separated") {
+	if b := docBlock(info, text); !strings.Contains(b, "semicolon-separated") || strings.Contains(b, "must skip") {
+		t.Error(b)
+	}
+	text, info, _ = extractDocument("t.csv", []byte("sep=,\r\na,b\r\n1,2\r\n"))
+	if b := docBlock(info, text); !strings.Contains(b, "comma-separated and has one more line at its top") {
 		t.Error(b)
 	}
 }

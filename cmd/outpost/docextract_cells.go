@@ -118,7 +118,7 @@ func (d xlsxDates) at(i int, val string) string {
 		return val
 	}
 	n, err := strconv.ParseFloat(val, 64)
-	if err != nil || n < 0 || n >= 2958466 { // the end of the year 9999
+	if err != nil || !(n >= 0) || n >= 2958466 { // the end of the year 9999
 		return val
 	}
 	secs := int64(math.Round(n * 86400))
@@ -162,7 +162,7 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 		return '\t', 0
 	}
 	data0 := bytes.TrimPrefix(data, []byte("\uFEFF"))
-	if line, _, _ := bytes.Cut(data0, []byte("\n")); len(line) >= 5 && len(line) <= 6 && strings.EqualFold(string(line[:4]), "sep=") && strings.IndexByte(",;\t|", line[4]) >= 0 {
+	if line, _, _ := bytes.Cut(data0, []byte("\n")); len(bytes.TrimSuffix(line, []byte("\r"))) == 5 && strings.EqualFold(string(line[:4]), "sep=") && strings.IndexByte(",;\t|", line[4]) >= 0 {
 		return line[4], min(len(data), len(data)-len(data0)+len(line)+1)
 	}
 	const lines = 20
@@ -215,11 +215,11 @@ func csvSepOf(name string, data []byte) (sep byte, skip int) {
 	return seps[best], 0
 }
 
-// csvSepIn is csvSepOf for a file as it was uploaded, in any encoding.
-func csvSepIn(name string, data []byte) byte {
+// csvSepIn is csvSepOf for a file as it was uploaded, in any encoding. named says that a first line "sep=;" gives it.
+func csvSepIn(name string, data []byte) (sep byte, named bool) {
 	if text, _, ok := decodeText(data[:min(len(data), 256<<10)], ""); ok {
 		data = []byte(text)
 	}
-	sep, _ := csvSepOf(name, data)
-	return sep
+	sep, skip := csvSepOf(name, data)
+	return sep, skip > 0
 }

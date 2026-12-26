@@ -218,7 +218,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	}
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if resp.StatusCode == 400 && sess != "" && !modern && mcpNoSessionRe.Match(b) {
+		if resp.StatusCode == 400 && sess != "" && !modern && mcpLostSession(b) {
 			return nil, errMCPSessionGone // the protocol says 404, but servers built from the official library's example say 400
 		}
 		if e := readRPCFail(b); e != nil {
@@ -266,6 +266,15 @@ func (e *mcpStatus) Error() string { return "the server answered " + httpSays(e.
 
 // mcpNoSessionRe: "Bad Request: No valid session ID provided", "Invalid session", "Session not found or expired".
 var mcpNoSessionRe = regexp.MustCompile(`(?i)\b(no valid|invalid|unknown|expired) (mcp[- ])?session|\bsession\b[^"]{0,60}\b(not found|expired|invalid|does not exist|not valid)`)
+
+// mcpLostSession says whether a 400 is about the session that was sent. An answer to the request itself carries the request's
+// id: "Checkout session 12 not found" is what a tool says, and that call must not be made a second time.
+func mcpLostSession(body []byte) bool {
+	var rr struct {
+		ID any `json:"id"`
+	}
+	return (json.Unmarshal(body, &rr) != nil || rr.ID == nil) && mcpNoSessionRe.Match(body)
+}
 
 var errMCPSessionGone = errors.New("the server forgot the session: try again")
 

@@ -41,7 +41,7 @@ var skillToolDefs = map[string]agentTool{
 			"name":          str("short name: lower-case letters, digits and dashes, e.g. release-notes"),
 			"description":   str("one or two sentences that say when to use the skill, starting with 'Use when'"),
 			"instructions":  str("the skill's text in Markdown: what to do, step by step, with any rules and an example"),
-			"files":         map[string]any{"type": "object", "description": "optional extra text files, path to content, e.g. {\"examples/one.md\": \"…\"}", "additionalProperties": map[string]any{"type": "string"}},
+			"files":         map[string]any{"type": "object", "description": "optional extra text files, path to content, e.g. {\"examples/one.md\": \"…\"}; files of the skill that are not named stay, an empty text removes one", "additionalProperties": map[string]any{"type": "string"}},
 			"allowed_tools": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": skillToolNames}, "description": "optional: make_image or make_3d_model if the skill makes pictures or 3D models"},
 		})},
 	toolMakeImage: {Name: toolMakeImage, Description: "Starts a picture on one of the person's nodes after they say yes; it appears on the Images page. Use when: a loaded skill says to make the picture. Not for: describing a picture in words.",
@@ -422,7 +422,7 @@ func yamlQuote(s string) string {
 }
 
 func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]any) string {
-	name := strings.ToLower(strings.TrimSpace(argStr(a, "name")))
+	name := strings.ToLower(strings.Trim(argStr(a, "name"), " \t\r\n\"'`")) // some models send it in quotes
 	var tools []string
 	if l, ok := a["allowed_tools"].([]any); ok {
 		for _, t := range l {
@@ -441,24 +441,28 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 	}
 	own := st.c.ownSkillByName(st.uid, name)
 	var kept []string // files of the version before that the call does not mention
-	keptOutside := false
+	keptOutside, unread := false, ""
 	if own != nil {
 		old, v, err := st.c.skillFiles(st.uid, own.ID, 0)
 		if err != nil {
-			return "Error: " + err.Error()
+			unread = "The files of the version before cannot be read, so none of them is kept. "
 		}
 		if _, said := a["allowed_tools"]; !said {
 			files[skillMDName] = buildSkillMD(name, argStr(a, "description"), argStr(a, "instructions"), own.Tools)
+			keptOutside = v.Outside && len(own.Tools) > 0
 		}
 		given := map[string]bool{}
 		for p := range files {
 			if cp, err := cleanSkillPath(p); err == nil {
 				given[cp] = true
 			}
+			if files[p] == "" { // taken out of the skill
+				delete(files, p)
+			}
 		}
 		for _, p := range skillFileList(old) {
 			if p != skillMDName && !given[p] {
-				files[p], kept, keptOutside = old[p], append(kept, p), v.Outside
+				files[p], kept, keptOutside = old[p], append(kept, p), keptOutside || v.Outside
 			}
 		}
 	}
@@ -474,6 +478,7 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 	if len(kept) > 0 {
 		note = "Kept as they are: " + strings.Join(kept, ", ") + ". " + note
 	}
+	note = unread + note
 	if len(warn) > 0 {
 		note += " " + strings.Join(warn, " ")
 	}
