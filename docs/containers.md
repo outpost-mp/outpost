@@ -46,7 +46,7 @@ If the Nodes page says that a card was found without a driver, the container doe
 
 A node runs commands only after you allow it on the Nodes page, as always. Three things are different in a container:
 
-- **The sandbox needs one more option** to give a command its own network and its own view of the files. Docker blocks the system calls for that. Download [`seccomp.json`](https://github.com/outpost-mp/outpost/blob/main/container/seccomp.json) and add `--security-opt seccomp=seccomp.json`. It is Docker's own list with eight more calls. Without it commands are still confined to their folders, and in *strict* with the network off they still cannot open TCP connections, but UDP and local sockets are not closed.
+- **The sandbox needs one more option** to give a command its own network and its own view of the files. Docker blocks the system calls for that. Download the list with `curl -fsSLO https://raw.githubusercontent.com/outpost-mp/outpost/main/container/seccomp.json` and add `--security-opt seccomp=seccomp.json` to the `docker run` line, started from the same folder. It is Docker's own list with eight more calls ([what it holds](../container/seccomp.json)). Without it commands are still confined to their folders, and in *strict* with the network off they still cannot open TCP connections, but UDP and local sockets are not closed.
 - **On Ubuntu and Debian** Docker also puts containers under AppArmor. There, with the option above, a command gets a network of its own, but still sees the local sockets inside the container. Switching AppArmor off for the container did not help on Ubuntu 24.04. A node's details list what its sandbox really enforces: `netns` is the network, `sockets` the rest.
 - **What you install by hand is gone** with the next image. Tools that Outpost installs itself (Go, Node.js, `uv`) go to the volume and stay.
 
@@ -64,13 +64,18 @@ docker run …                # the same command as before
 
 With Compose: `docker compose pull && docker compose up -d`. Update nodes first and the controller last, as Outpost does by itself elsewhere; a short time on two versions does no harm.
 
-To stay on one version, or to go back, name it: `ghcr.io/outpost-mp/outpost:1.5.18`. Stable releases have an image, from the first one after containers were added; branch builds have none. When a newer image starts on older data, the controller first copies its settings, accounts and node list to `agent/state-before-<version>` in its data folder. If a newer version changed how data is stored, an older image refuses to start and says which files to put back.
+To stay on one version, or to go back, name it, without a `v`: `ghcr.io/outpost-mp/outpost:1.6.0`. Every stable release from 1.6.0 on has an image. Older releases and branch builds have none: Docker then says `manifest unknown`. When a newer image starts on older data, the controller first copies its settings, accounts and node list to `agent/state-before-<version>` in its data folder. If a newer version changed how data is stored, an older image refuses to start and says which files to put back.
 
 Restarting the controller cuts off downloads and copies that are running, so look at the Nodes and Models pages first. The hold that protects them elsewhere cannot work when Docker stops the container.
 
 ## Compose
 
-[`container/compose.yaml`](../container/compose.yaml) has both, with the graphics card and sandbox lines to uncomment.
+[`container/compose.yaml`](../container/compose.yaml) has a controller and a node, with the graphics card and sandbox lines to uncomment.
+
+1. In an empty folder: `curl -fsSLO https://raw.githubusercontent.com/outpost-mp/outpost/main/container/compose.yaml`
+2. In the file, put the address or name of this machine in place of `192.0.2.10`.
+3. `docker compose up -d controller`, then open `https://ADDRESS:8443` and choose the admin password.
+4. For a node on the same machine, copy the code from **Add node** and run `OUTPOST_JOIN=CODE docker compose up -d node`. Later starts need no code.
 
 ## Unraid
 
@@ -89,7 +94,7 @@ Add a container (Docker tab, **Add Container**) with these fields. There is no t
 
 ## Not as root
 
-The container runs as root by default, which with Docker's limits is much less than root on the machine. To run it as another account add `--user 1000:1000`. A named volume then works as is; a folder of the machine must belong to that account.
+The container runs as root by default, which with Docker's limits is much less than root on the machine. To run it as another account add `--user 1000:1000` before the image's name. A new named volume then works as is. A folder of the machine must belong to that account (`sudo chown -R 1000:1000 FOLDER`), and so must a volume that was used as root before; otherwise the log says *permission denied*. Use the same `--user` when you restore a backup.
 
 ## Kubernetes
 
@@ -110,7 +115,20 @@ docker run -it --rm -v outpost-controller:/var/lib/outpost -v "$PWD:/in:ro" ghcr
   install controller --restore /in/backup.opb --no-service
 ```
 
+It asks for the backup's passphrase. Then start the controller with the usual command.
+
 Moving an installed controller into a container: stop it for good (`sudo systemctl disable --now outpost-controller`), copy `/var/lib/outpost/controller` into the volume as `controller`, and start the container with the old `--advertise` address. [Moving the controller](moving.md) has the rest.
+
+## Removing it
+
+First remove the node on the **Nodes** page, so that it does not stay in the list. Then, for the containers above:
+
+```bash
+docker rm -f outpost-node && docker volume rm outpost-node
+docker rm -f outpost && docker volume rm outpost-controller   # deletes all chats, projects, accounts and settings for good
+```
+
+With Compose: `docker compose down` keeps the data, `docker compose down -v` deletes it.
 
 ## What is in the image
 

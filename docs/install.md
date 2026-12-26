@@ -376,6 +376,32 @@ Add-MpPreference -ExclusionPath 'C:\ProgramData\outpost'   # installed exe, upda
 Then click **Update** again. `outpost hwinfo` prints the CPU, RAM and GPUs a machine reports, so you
 can check detection without joining.
 
+## Removing Outpost
+
+Uninstalling removes the service and keeps the data, so you can install again later and go on where you were.
+
+**A node.** In the web UI, on the **Nodes** page, open the node's details and click **Remove**, so that it does not stay in the
+list as offline. Then, on the machine:
+
+| Node | Remove the service | Also delete the models, settings and program |
+| --- | --- | --- |
+| Linux | `sudo outpost uninstall node` | `rm -rf ~/.outpost` as the account the node ran as, and `sudo rm /usr/local/bin/outpost` |
+| macOS | `sudo outpost uninstall node` | `sudo rm -rf "/Library/Application Support/outpost" /usr/local/bin/outpost` |
+| Windows (Administrator PowerShell) | `C:\ProgramData\outpost\outpost.exe uninstall node` | `Remove-Item -Recurse C:\ProgramData\outpost`, then `Remove-MpPreference -ExclusionPath C:\ProgramData\outpost` |
+
+**The controller.** Download a backup first if you may want anything back: everything people made is in its data folder.
+
+```bash
+sudo outpost uninstall controller
+sudo rm -rf /var/lib/outpost /usr/local/bin/outpost   # deletes all chats, projects, accounts and settings for good
+```
+
+A node installed with `--data` has its files in that folder instead. Leave `/usr/local/bin/outpost` alone while the other
+role still runs on the machine. The installer's firewall opening stays on Linux: close it with `sudo ufw delete allow 8444/tcp`, or
+`sudo firewall-cmd --permanent --remove-port=8444/tcp && sudo firewall-cmd --reload`. A share that Outpost mounted is undone
+with `sudo outpost share unmount NAME`, before you delete the program. For containers see
+[Removing it](containers.md#removing-it). The Linux commands were tried on Ubuntu; the macOS and Windows ones for deleting the files were not.
+
 ## First run
 
 In order: open the controller's web UI and set the admin password (see above), add a node, load a model on it,

@@ -138,7 +138,7 @@ file-sharing port, disk, clock and version, with a fix for each problem it finds
 
 Use the wizard's **Starter model** step, the **Pick a model for…** button in the empty chat, or **Pick best**
 on a node's row on the **Nodes** page. Each lists the best models that fit that machine, best first, with how
-much it downloads. Pick one and click **Load this model**.
+much it downloads. Pick one and click **Load** (**Load this model** in the **Pick a model for…** window).
 
 **You should see** progress on the node: installing llama.cpp (once per node), downloading the model, then
 "Loading model into memory". A small model takes a few minutes on a normal connection; a 20 GB one longer. When
@@ -162,16 +162,22 @@ Tasks split a programming job across nodes, write the files, run the tests and g
 2. In **Chat**, switch the message box from **Ask** to **Task**, describe what to build, and click **Start task**.
 3. Answer any questions, approve the plan, and download the result when it is done.
 
+Tasks need more from a model than a chat does. A 2B model, the usual pick for a small machine without a GPU, answers
+questions well enough but rarely gets a task right: load the biggest model your machines run at a bearable speed
+([which one](models.md)). Without a GPU, planning alone can take ten minutes or more. The task shows what the model is
+writing under **live output**, and **Stop** ends it.
+
 A local model on your nodes plans for free. To plan with Claude or OpenRouter instead, add a key under
 **Settings → API keys**. More in [Using tasks](using-tasks.md).
 
 ## 9. Before you rely on it
 
-- **Back up.** Settings → Storage and backup: take an encrypted backup and keep it off the controller, or set a
-  nightly copy. See [Updating, security and operations](operations.md).
+- **Back up.** Settings → Storage and backup: type a passphrase, click **Download backup** and keep the file off the
+  controller, or set a nightly copy. Without the passphrase the file cannot be opened. See [Updating, security and operations](operations.md).
 - **Updates.** The update bar on the Nodes page installs new Outpost versions on the controller and nodes, with
   rollback. Settings → Updates can install them by itself.
 - **More people.** Add accounts with a one-time link: [Users and permissions](users.md).
 - **Other tools.** Use the cluster from Open WebUI, editors, scripts or Claude Code through its OpenAI-compatible
   API: [Chat, the API and cloud planners](chat-and-api.md).
+- **Changed your mind?** [Removing Outpost](install.md#removing-outpost) takes it off a machine again.
 - **What is untested.** Read [Known limits](known-limits.md), especially if you run Windows or Mac nodes.
