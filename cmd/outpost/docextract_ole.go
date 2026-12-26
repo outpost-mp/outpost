@@ -698,6 +698,8 @@ func xlsText(data []byte) (string, int, error) {
 	var sheets []sheet
 	var sst []string
 	var bad error
+	var dates xlsxDates
+	formats := map[int]byte{}
 	biffRecords(wb, 0, func(_ int, r biffRec) bool {
 		switch r.typ {
 		case 0x002F: // FILEPASS
@@ -712,6 +714,17 @@ func xlsText(data []byte) (string, int, error) {
 			if len(r.data) >= 8 && r.data[5] == 0 { // worksheets only (not charts or macro sheets)
 				name, _, _ := biffString(r, 6, false, false)
 				sheets = append(sheets, sheet{name, int(le.Uint32(r.data))})
+			}
+		case 0x0022: // DATEMODE
+			dates.from0 = len(r.data) >= 2 && le.Uint16(r.data) == 1
+		case 0x041E: // FORMAT: a number format of this file's own
+			if len(r.data) >= 5 {
+				code, _, _ := biffString(r, 2, true, false)
+				formats[int(le.Uint16(r.data))] = dateFormat(code)
+			}
+		case 0x00E0: // XF: a cell style; the formats come before them
+			if len(r.data) >= 4 {
+				dates.add(int(le.Uint16(r.data[2:])), formats)
 			}
 		case 0x00FC: // SST
 			if len(r.data) < 8 {
@@ -743,6 +756,7 @@ func xlsText(data []byte) (string, int, error) {
 		}
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	}
+	shown := func(d []byte, v string) string { return dates.at(int(le.Uint16(d)), v) } // d begins with the cell's style
 	rk := func(v uint32) string {
 		var x float64
 		if v&2 != 0 {
@@ -816,15 +830,15 @@ func xlsText(data []byte) (string, int, error) {
 				}
 			case 0x0203: // NUMBER
 				if len(d) >= 14 {
-					set(row, col, num(math.Float64frombits(le.Uint64(d[6:]))))
+					set(row, col, shown(d[4:], num(math.Float64frombits(le.Uint64(d[6:])))))
 				}
 			case 0x027E: // RK
 				if len(d) >= 10 {
-					set(row, col, rk(le.Uint32(d[6:])))
+					set(row, col, shown(d[4:], rk(le.Uint32(d[6:]))))
 				}
 			case 0x00BD: // MULRK: several RK cells in a row
 				for k := 0; 4+6*k+6 <= len(d)-2; k++ {
-					set(row, col+k, rk(le.Uint32(d[4+6*k+2:])))
+					set(row, col+k, shown(d[4+6*k:], rk(le.Uint32(d[4+6*k+2:]))))
 				}
 			case 0x0205: // BOOLERR
 				if len(d) >= 8 && d[7] == 0 {
@@ -840,7 +854,7 @@ func xlsText(data []byte) (string, int, error) {
 							set(row, col, map[bool]string{true: "TRUE", false: "FALSE"}[d[8] != 0])
 						}
 					} else {
-						set(row, col, num(math.Float64frombits(le.Uint64(d[6:]))))
+						set(row, col, shown(d[4:], num(math.Float64frombits(le.Uint64(d[6:])))))
 					}
 				}
 			case 0x0207: // STRING: the value of the string formula before it

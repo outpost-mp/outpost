@@ -141,6 +141,25 @@ func TestInstructionsAreClippedAndTrimmed(t *testing.T) {
 	}
 }
 
+// The branch was made without the file, and looked whole until the first chat was gone.
+func TestBranchWhoseFilesCannotBeCopied(t *testing.T) {
+	g := newChatRig(t)
+	src := putChat(g.c, &Chat{ID: "src", Owner: "uB", Messages: []ChatMsg{
+		{ID: "u1", Role: "user", Text: "q", Images: []string{"gone.png"}, Docs: []DocInfo{{Name: "d.pdf", File: "d.txt"}}}}})
+	const branch = `{"msg_id":"u1"}`
+	g.want(t, 200, "POST", "/api/chats/src/branch", branch, "sB") // a file that is no longer there is no reason
+	chats := len(g.c.allChats())
+	if err := os.MkdirAll(filepath.Join(src.docsDir(), "d.txt"), 0o700); err != nil { // cannot be read
+		t.Fatal(err)
+	}
+	if body := g.want(t, 507, "POST", "/api/chats/src/branch", branch, "sB"); !strings.Contains(body, "no branch was made") {
+		t.Error(body)
+	}
+	if n := len(g.c.allChats()); n != chats {
+		t.Errorf("%d chats, had %d", n, chats)
+	}
+}
+
 func TestBranchTakesItsFilesAlong(t *testing.T) {
 	g := newChatRig(t)
 	c := g.c

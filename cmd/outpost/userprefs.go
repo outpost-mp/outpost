@@ -233,9 +233,7 @@ func (c *Controller) dropCopiedChatInstr(uid, old string) {
 	if old == "" {
 		return
 	}
-	c.chatMu.Lock()
-	defer c.chatMu.Unlock()
-	for _, ch := range c.chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		if owns(uid, ch.Owner) && strings.TrimSpace(ch.Instructions) == old {
 			ch.Instructions = ""

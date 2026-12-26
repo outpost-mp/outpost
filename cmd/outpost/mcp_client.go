@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -217,6 +218,9 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	}
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if resp.StatusCode == 400 && sess != "" && !modern && mcpLostSession(b) {
+			return nil, errMCPSessionGone // the protocol says 404, but servers built from the official library's example say 400
+		}
 		if e := readRPCFail(b); e != nil {
 			return nil, e
 		}
@@ -259,6 +263,18 @@ func mcpResult(raw []byte) (json.RawMessage, error) {
 type mcpStatus struct{ code int }
 
 func (e *mcpStatus) Error() string { return "the server answered " + httpSays(e.code) }
+
+// mcpNoSessionRe: "Bad Request: No valid session ID provided", "Invalid session", "Session not found or expired".
+var mcpNoSessionRe = regexp.MustCompile(`(?i)\b(no valid|invalid|unknown|expired) (mcp[- ])?session|\bsession\b[^"]{0,60}\b(not found|expired|invalid|does not exist|not valid)`)
+
+// mcpLostSession says whether a 400 is about the session that was sent. An answer to the request itself carries the request's
+// id: "Checkout session 12 not found" is what a tool says, and that call must not be made a second time.
+func mcpLostSession(body []byte) bool {
+	var rr struct {
+		ID any `json:"id"`
+	}
+	return (json.Unmarshal(body, &rr) != nil || rr.ID == nil) && mcpNoSessionRe.Match(body)
+}
 
 var errMCPSessionGone = errors.New("the server forgot the session: try again")
 
@@ -412,7 +428,8 @@ func (m *mcpClient) listTools(ctx context.Context) ([]mcpToolInfo, error) {
 	return out, nil
 }
 
-// callTool runs a tool and returns its text; images and other content are dropped with a note.
+// callTool runs a tool and returns its text, also that of a file in the answer; images and other content are dropped with
+// a note.
 func (m *mcpClient) callTool(ctx context.Context, t mcpToolInfo, args map[string]any) (string, bool, error) {
 	if args == nil {
 		args = map[string]any{}
@@ -425,23 +442,42 @@ func (m *mcpClient) callTool(ctx context.Context, t mcpToolInfo, args map[string
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
+			// resource (GitHub's server hands over the text of a file this way) and resource_link
+			Resource struct {
+				URI  string  `json:"uri"`
+				Text *string `json:"text"`
+			} `json:"resource"`
+			URI  string `json:"uri"`
+			Name string `json:"name"`
 		} `json:"content"`
-		IsError bool `json:"isError"`
+		Structured json.RawMessage `json:"structuredContent"`
+		IsError    bool            `json:"isError"`
 	}
 	if err := json.Unmarshal(res, &cr); err != nil {
 		return "", false, errors.New("the tool's result could not be read: try again, and tell whoever runs the server if it repeats")
 	}
 	var sb strings.Builder
 	dropped := 0
+	add := func(s string) {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(s)
+	}
 	for _, c := range cr.Content {
-		if c.Type == "text" {
-			if sb.Len() > 0 {
-				sb.WriteString("\n")
-			}
-			sb.WriteString(c.Text)
-		} else {
+		switch {
+		case c.Type == "text":
+			add(c.Text)
+		case c.Type == "resource" && c.Resource.Text != nil:
+			add("[" + c.Resource.URI + "]\n" + *c.Resource.Text)
+		case c.Type == "resource_link":
+			add(strings.TrimSpace("[link] " + c.Name + " " + c.URI))
+		default:
 			dropped++
 		}
+	}
+	if sb.Len() == 0 && len(cr.Structured) > 0 && string(cr.Structured) != "null" { // it should be in the text too, but not every server does that
+		add(string(cr.Structured))
 	}
 	if dropped > 0 {
 		fmt.Fprintf(&sb, "\n[%d non-text part(s) of the result were left out]", dropped)

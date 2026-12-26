@@ -147,8 +147,7 @@ func (c *Controller) ensureMainChat(projectID string) {
 	}
 	var best *Chat
 	var bestAt time.Time
-	c.chatMu.Lock()
-	for _, ch := range c.chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		ok := ch.ProjectID == projectID && ch.ParentID == "" && owns(ch.Owner, p.Owner) // the owner's own, never a member's
 		at := ch.Created
@@ -157,7 +156,6 @@ func (c *Controller) ensureMainChat(projectID string) {
 			best, bestAt = ch, at
 		}
 	}
-	c.chatMu.Unlock()
 	if best != nil {
 		c.claimProjectChat(projectID, best.ID)
 	}

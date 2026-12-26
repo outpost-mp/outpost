@@ -136,15 +136,13 @@ func (c *Controller) handleStorageClearRuns(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		cut := time.Now().Add(-time.Duration(req.Days) * 24 * time.Hour)
-		c.chatMu.Lock()
-		for _, ch := range c.chats {
+		for _, ch := range c.allChats() {
 			ch.mu.Lock()
 			if ch.Updated.Before(cut) {
 				targets = append(targets, ch)
 			}
 			ch.mu.Unlock()
 		}
-		c.chatMu.Unlock()
 	}
 	var freed int64
 	n, skipped := 0, 0

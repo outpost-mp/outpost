@@ -78,8 +78,7 @@ func (c *Controller) tryoutPrompts(uid string, n int) []TryoutItem {
 		item TryoutItem
 	}
 	var picks []pick
-	c.chatMu.Lock()
-	for _, ch := range c.chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		if owns(uid, ch.Owner) && !ch.Archived && ch.ProjectID == "" && len(ch.Connectors) == 0 && !chatRanCode(ch) && len(ch.Stashes) == 0 {
 			if it, ok := lastTurnPair(ch); ok {
@@ -88,7 +87,6 @@ func (c *Controller) tryoutPrompts(uid string, n int) []TryoutItem {
 		}
 		ch.mu.Unlock()
 	}
-	c.chatMu.Unlock()
 	sort.Slice(picks, func(i, j int) bool { return picks[i].at.After(picks[j].at) })
 	var out []TryoutItem
 	for _, p := range picks {

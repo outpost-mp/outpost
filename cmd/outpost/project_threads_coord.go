@@ -116,9 +116,7 @@ func closeToThreadBlocks(text string) string {
 // projectThreads lists the project's threads for one person.
 func (c *Controller) projectThreads(p *Project, uid string) []*Chat {
 	var out []*Chat
-	c.chatMu.Lock()
-	defer c.chatMu.Unlock()
-	for _, ch := range c.chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		ok := ch.ProjectID == p.ID && ch.ParentID != "" && owns(uid, ch.Owner)
 		ch.mu.Unlock()

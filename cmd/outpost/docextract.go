@@ -48,12 +48,14 @@ type DocInfo struct {
 	Kind    string `json:"kind"`            // pdf | docx | xlsx | pptx | odt | odp | rtf | epub | zip | csv | text
 	Pages   int    `json:"pages,omitempty"` // PDF pages, XLSX sheets, PPTX/ODP slides, EPUB chapters or files in a zip
 	Words   int    `json:"words"`
-	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
-	Warning string `json:"warning,omitempty"` // e.g. no text layer
-	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
-	Orig    string `json:"orig,omitempty"`    // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
-	Enc     string `json:"enc,omitempty"`     // the text encoding of a file that is not UTF-8 (textenc.go)
-	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
+	Cut     bool   `json:"cut,omitempty"`      // the text was longer than maxDocText
+	Warning string `json:"warning,omitempty"`  // e.g. no text layer
+	File    string `json:"file,omitempty"`     // where the text is kept (chat docs)
+	Orig    string `json:"orig,omitempty"`     // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
+	Enc     string `json:"enc,omitempty"`      // the text encoding of a file that is not UTF-8 (textenc.go)
+	Sep     string `json:"sep,omitempty"`      // a CSV file whose columns are not separated by commas: semicolon, tab or bar
+	SepLine bool   `json:"sep_line,omitempty"` // its first line is "sep=;", which is for Excel and is not shown
+	Web     bool   `json:"web,omitempty"`      // fetched from a link: text an outsider may have written
 }
 
 // docKind returns the kind for a file name, or "" when it is not a document.
@@ -178,6 +180,11 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, err = gunzipText(name, data, maxText)
 	case "csv":
 		text, info.Enc, err = csvText(name, data)
+		if err == nil {
+			var sep byte
+			sep, info.SepLine = csvSepIn(name, data)
+			info.Sep = map[byte]string{';': "semicolon", '\t': "tab", '|': "bar"}[sep]
+		}
 	case "eml":
 		text, err = emlText(data)
 	case "msg":
@@ -242,7 +249,10 @@ func docBlock(info DocInfo, text string) string {
 	if first, _, _ := strings.Cut(text, "\n"); info.Kind == "csv" && strings.Contains(first, "\t") && !strings.HasSuffix(strings.ToLower(info.Name), ".tsv") {
 		// Shown with tabs between cells, but the file itself (files/ in Run code) keeps its commas (lab run 5:
 		// models read it with sep="\t" and found no columns).
-		head += ", shown here with tabs between cells; the file itself is comma-separated"
+		head += ", shown here with tabs between cells; the file itself is " + firstNonEmpty(info.Sep, "comma") + "-separated"
+		if info.SepLine {
+			head += " and has one more line at its top (sep=), which code that reads it must skip"
+		}
 	}
 	if info.Enc != "" {
 		head += ", the file itself is encoded in " + info.Enc // code that opens it has to say so
@@ -629,6 +639,14 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 			rels[x.ID] = t
 		}
 	}
+	var dates xlsxDates
+	if formula == "" { // two versions are compared by their numbers: a date that is only shown in another way is no loss
+		styles, err := zipPart(zr, "xl/styles.xml")
+		workbook, _ := zipPart(zr, "xl/workbook.xml")
+		if err == nil {
+			dates = xlsxDateStyles(styles, workbook)
+		}
+	}
 	type sheetRef struct{ name, file string }
 	var sheets []sheetRef
 	for i, s := range wb.Sheets {
@@ -673,7 +691,7 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		start := b.Len()
-		if xlsxSheetRows(part, shared, sharedCut, formula, &b, &budget) != nil {
+		if xlsxSheetRows(part, shared, sharedCut, formula, dates, &b, &budget) != nil {
 			if len(part) < maxXMLPartBytes {
 				b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 			} else {
@@ -693,8 +711,9 @@ func xlsxTextWith(data []byte, formula string) (string, int, error) {
 // the whole part into structs took about 100 times its size). It stops when b passes maxDocText or when budget
 // (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
 // read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
-// sharedCut says that shared is only the start of the workbook's list of texts; formula is as in xlsxTextWith.
-func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string, b *bytes.Buffer, budget *int) error {
+// sharedCut says that shared is only the start of the workbook's list of texts; formula is as in xlsxTextWith,
+// and dates says which numbers are dates.
+func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string, dates xlsxDates, b *bytes.Buffer, budget *int) error {
 	const (
 		lvTop = iota
 		lvRoot
@@ -711,7 +730,7 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 	level := lvTop
 	var cells []string
 	col, rowBytes := 0, 0
-	var ref, typ string
+	var ref, typ, style string
 	var val, isT, isR, rT []byte
 	calc := false // the cell holds a formula
 	// add keeps text for the cell being read, up to a little over what the whole document may keep.
@@ -749,13 +768,15 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 				*budget--
 			case level == lvRow && name == "c":
 				level = lvCell
-				ref, typ = "", ""
+				ref, typ, style = "", "", ""
 				for _, a := range t.Attr {
 					switch a.Name.Local {
 					case "r":
 						ref = a.Value
 					case "t":
 						typ = a.Value
+					case "s":
+						style = a.Value
 					}
 				}
 				val, isT, isR, calc = val[:0], isT[:0], isR[:0], false
@@ -828,6 +849,8 @@ func xlsxSheetRows(part []byte, shared []string, sharedCut bool, formula string,
 					v = string(isT) + string(isR)
 				case "b":
 					v = map[string]string{"1": "TRUE", "0": "FALSE"}[string(val)]
+				case "", "n":
+					v = dates.show(style, string(val))
 				default:
 					v = string(val)
 				}
@@ -910,13 +933,12 @@ func csvText(name string, data []byte) (text, enc string, err error) {
 	// commas on one line took over 3 GB. No real table has tens of thousands of columns, so a file with such
 	// a record is handed over as plain text. The limit is kept by the source the reader pulls from, because
 	// only the reader knows where a record ends (quoted fields span lines).
-	src := &csvSource{data: data, sep: ','}
+	sep, skip := csvSepOf(name, data)
+	src := &csvSource{data: data[skip:], sep: sep}
 	r := csv.NewReader(src)
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
-	if strings.HasSuffix(strings.ToLower(name), ".tsv") {
-		r.Comma, src.sep = '\t', '\t'
-	}
+	r.Comma = rune(sep)
 	r.ReuseRecord = true
 	var b strings.Builder
 	for {
