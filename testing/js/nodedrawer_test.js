@@ -13,6 +13,7 @@ const box = {
   state: { nodes: [], rollout: null, update_everything: null },
   $: (id) => (id === 'node-drawer' ? drawer : el()), setHTML: (d, h) => { d.html = h; },
   esc: (s) => String(s), bar: () => '', nodeName: (n) => n.name || n.id,
+  sysName: (os, arch) => `${os} ${arch}`, me: { role: 'admin' },
   nodeFacts: (n) => ({ h: n.hello || {}, dot: 'ok' }), nodeStatus: () => ['online', 'ok'],
 };
 vm.createContext(box);
@@ -29,6 +30,9 @@ A.open('n1');
 try { A.renderNodeDrawer([node]); ok('panel renders', drawer.html.includes('lab-1'), drawer.html.slice(0, 200)); } catch (e) { ok('panel renders', false, e.stack); }
 node.update_to = '0.19.6';
 try { A.renderNodeDrawer([node]); ok('panel shows the update chip', drawer.html.includes('upd-chip'), drawer.html.slice(0, 300)); } catch (e) { ok('panel shows the update chip', false, e.stack); }
+ok('an admin updates the node with the chip', /<button[^>]*upd-chip[^>]*node-update/.test(drawer.html), drawer.html.slice(0, 300));
+box.me.role = 'user'; A.renderNodeDrawer([node]);
+ok('for a plain user the chip only informs', drawer.html.includes('upd-chip') && !drawer.html.includes('node-update'), drawer.html.slice(0, 300));
 A.open(null);
 try { A.renderNodeDrawer([node]); ok('closed panel is empty', drawer.html === ''); } catch (e) { ok('closed panel is empty', false, e.stack); }
 

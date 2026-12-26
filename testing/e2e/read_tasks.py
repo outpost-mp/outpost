@@ -87,9 +87,10 @@ async def view_other_task(pg):
     # Only looked at: the pane of the next task does not hold it, with its Edit button.
     await show(pg, A); await open_file(pg, "README.md", edit=False); await pg.evaluate("closeModal('modal-files')")
     await show(pg, B); await pg.evaluate("taskAction('task-files', null)")
-    left = await pg.inner_text("#fb-title"), await pg.is_visible("#fb-edit")
+    # The list opens with a file of its own task: its links, its Edit button and its text belong to B.
+    await until(pg, "fbPath === 'README.md' && !$('fb-edit').classList.contains('hidden')")
+    assert await pg.evaluate("fbTask") == B and f"/api/tasks/{B}/" in await pg.get_attribute("#fb-dl", "href"), "the pane holds the other task's file"
     await pg.evaluate("closeModal('modal-files')")
-    assert left == ("", False), left
 
 async def edit_guard_save(pg):
     await show(pg, A); await open_file(pg, "other.txt"); await pg.fill("#fb-editor", "saved on leaving\n"); await pg.keyboard.press("Escape")
