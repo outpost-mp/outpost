@@ -96,7 +96,7 @@ func shortlistSkills(list []*Skill, query string) []*Skill {
 	var sc []scored
 	for _, s := range list {
 		n := 0
-		for _, w := range split(s.Name+" "+s.Description) {
+		for _, w := range split(s.Name + " " + s.Description) {
 			if words[w] {
 				n++
 			}

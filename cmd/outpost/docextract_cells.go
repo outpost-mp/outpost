@@ -44,11 +44,7 @@ func xlsxDateStyles(styles, workbook []byte) xlsxDates {
 		own[f.ID] = dateFormat(f.Code)
 	}
 	for _, x := range st.Xfs {
-		k, ok := own[x.Fmt]
-		if !ok {
-			k = builtinDateFormat(x.Fmt)
-		}
-		out.kind = append(out.kind, k)
+		out.add(x.Fmt, own)
 	}
 	return out
 }
@@ -102,7 +98,23 @@ func dateFormat(code string) byte {
 // show writes a cell's number as the date or time it stands for, or as it is.
 func (d xlsxDates) show(style, val string) string {
 	i, err := strconv.Atoi(style)
-	if err != nil || i < 0 || i >= len(d.kind) || d.kind[i] == 0 {
+	if err != nil {
+		return val
+	}
+	return d.at(i, val)
+}
+
+// add notes the next cell style, which shows numbers in the format id; own holds the formats that the file describes itself.
+func (d *xlsxDates) add(id int, own map[int]byte) {
+	k, ok := own[id]
+	if !ok {
+		k = builtinDateFormat(id)
+	}
+	d.kind = append(d.kind, k)
+}
+
+func (d xlsxDates) at(i int, val string) string {
+	if i < 0 || i >= len(d.kind) || d.kind[i] == 0 {
 		return val
 	}
 	n, err := strconv.ParseFloat(val, 64)

@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/binary"
+	"io"
+	"os"
 	"strings"
 	"testing"
 )
@@ -52,5 +57,40 @@ func TestCSVWithOtherSeparators(t *testing.T) {
 	text, info, _ := extractDocument("t.csv", []byte("a;b\n1;2\n"))
 	if b := docBlock(info, text); !strings.Contains(b, "semicolon-separated") {
 		t.Error(b)
+	}
+}
+
+// The same in the two binary kinds of workbook. The .xls was written by a real writer (Python's xlwt); no program that writes
+// .xlsb was at hand, so that one is made here after Microsoft's description.
+func TestExcelDatesInBinaryWorkbooks(t *testing.T) {
+	gz, err := os.ReadFile("testdata/office97-dates.xls.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, _ := gzip.NewReader(bytes.NewReader(gz))
+	xls, _ := io.ReadAll(zr)
+	text, _, err := extractDocument("dates.xls", xls)
+	if want := "2024-03-05\t2024-03-06\t45292\t45292\n2024-03-05 14:30"; err != nil || !strings.HasSuffix(text, want) {
+		t.Errorf("xls: %v %q", err, text)
+	}
+	le := binary.LittleEndian
+	xf := func(id uint16) []byte { return xlsbRec(47, le.AppendUint16([]byte{0, 0}, id)) }
+	styles := xlsbRec(44, append(le.AppendUint16(nil, 164), xlsbWide("yyyy\\-mm\\-dd")...))
+	styles = append(styles, xf(14)...) // a style of the other list, which cells do not name
+	styles = append(styles, xlsbRec(617, nil)...)
+	styles = append(styles, append(xf(0), xf(164)...)...)
+	styles = append(styles, xlsbRec(618, nil)...)
+	cell := func(col, style byte, n uint32) []byte {
+		return xlsbRec(2, le.AppendUint32([]byte{col, 0, 0, 0, style, 0, 0, 0}, n<<2|2))
+	}
+	d := append([]byte{0, 0, 0, 0, 1, 0, 0, 0}, xlsbWide("rId1")...)
+	text, _, err = extractDocument("dates.xlsb", testZip(map[string]string{
+		"xl/workbook.bin":            string(xlsbRec(156, append(d, xlsbWide("S")...))),
+		"xl/_rels/workbook.bin.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.bin"/></Relationships>`,
+		"xl/styles.bin":              string(styles),
+		"xl/worksheets/sheet1.bin":   string(append(append(xlsbRec(0, make([]byte, 17)), cell(0, 0, 45292)...), cell(1, 1, 45292)...)),
+	}))
+	if err != nil || !strings.HasSuffix(text, "45292\t2024-01-01") {
+		t.Errorf("xlsb: %v %q", err, text)
 	}
 }

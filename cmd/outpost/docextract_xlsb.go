@@ -89,7 +89,11 @@ func xlsbText(data []byte) (string, int, error) {
 	}
 	type sheet struct{ name, part string }
 	var sheets []sheet
+	var dates xlsxDates
 	biff12(wb, func(id int, d []byte) bool {
+		if id == 153 && len(d) >= 4 { // BrtWbProp: the first flag says that days count from 1904
+			dates.from0 = d[0]&1 != 0
+		}
 		if id == 156 && len(d) >= 12 { // BrtBundleSh: state, tab id, relationship id, name
 			rel, off, ok := xlsbString(d, 8)
 			if !ok {
@@ -115,6 +119,21 @@ func xlsbText(data []byte) (string, int, error) {
 					return false // later strings read as empty cells
 				}
 				shared = append(shared, cellClean.Replace(s))
+			}
+			return true
+		})
+	}
+	if part, err := zipPart(zr, "xl/styles.bin"); err == nil {
+		formats, cellXfs := map[int]byte{}, false
+		biff12(part, func(id int, d []byte) bool {
+			switch {
+			case id == 44 && len(d) >= 6: // BrtFmt: a number format of this file's own
+				code, _, _ := xlsbString(d, 2)
+				formats[int(binary.LittleEndian.Uint16(d))] = dateFormat(code)
+			case id == 617, id == 618: // BrtBeginCellXFs, BrtEndCellXFs
+				cellXfs = id == 617
+			case id == 47 && cellXfs && len(d) >= 4: // BrtXF: a cell style
+				dates.add(int(binary.LittleEndian.Uint16(d[2:])), formats)
 			}
 			return true
 		})
@@ -177,6 +196,7 @@ func xlsbText(data []byte) (string, int, error) {
 				return true
 			}
 			v := d[8:] // after the column and the style
+			style := int(le.Uint32(d[4:]) & 0xFFFFFF)
 			var s string
 			switch id {
 			case 2: // BrtCellRk
@@ -191,7 +211,7 @@ func xlsbText(data []byte) (string, int, error) {
 					if rk&1 != 0 {
 						x /= 100
 					}
-					s = num(x)
+					s = dates.at(style, num(x))
 				}
 			case 4, 10: // BrtCellBool, BrtFmlaBool
 				if len(v) >= 1 {
@@ -199,7 +219,7 @@ func xlsbText(data []byte) (string, int, error) {
 				}
 			case 5, 9: // BrtCellReal, BrtFmlaNum
 				if len(v) >= 8 {
-					s = num(math.Float64frombits(le.Uint64(v)))
+					s = dates.at(style, num(math.Float64frombits(le.Uint64(v))))
 				}
 			case 6, 8: // BrtCellSt, BrtFmlaString: the text (a formula's saved result)
 				s, _, _ = xlsbString(v, 0)
