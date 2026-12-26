@@ -252,7 +252,7 @@ conversation, a round **↓** button appears above the message box and takes you
 
 **Editing, regenerating and branching.** Under your message, **Edit** changes it and answers again from
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
-**Branch** starts a new chat with the conversation up to that point (its images and instructions come
+**Branch** starts a new chat with the conversation up to that point (its images, files and instructions come
 too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text.

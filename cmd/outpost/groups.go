@@ -383,9 +383,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 
 // chatHasThreads reports whether any chat is a thread of chatID.
 func (c *Controller) chatHasThreads(chatID string) bool {
-	c.chatMu.Lock()
-	defer c.chatMu.Unlock()
-	for _, ch := range c.chats {
+	for _, ch := range c.allChats() {
 		if ch.parentID() == chatID {
 			return true
 		}

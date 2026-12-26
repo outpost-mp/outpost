@@ -309,6 +309,18 @@ func (c *Controller) getChat(id string) *Chat {
 	return c.chats[id]
 }
 
+// allChats is every chat of the moment, for a caller that has to look into them: c.chatMu is not kept while waiting for
+// one chat, which holds its own lock while it is saved, on a slow disk for seconds. Every other chat would wait as well.
+func (c *Controller) allChats() []*Chat {
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	chats := make([]*Chat, 0, len(c.chats))
+	for _, ch := range c.chats {
+		chats = append(chats, ch)
+	}
+	return chats
+}
+
 func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats", c.auth(c.handleListChats))
 	mux.HandleFunc("POST /api/chats", c.auth(c.once(c.handleNewChat)))
@@ -391,16 +403,8 @@ func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
 
 // chatSummariesArch lists the active chats, or with archived the archived ones only.
 func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[string]any {
-	// c.chatMu is not kept while waiting for a chat: one that is being saved to a slow disk would hold up every other
-	// chat, and this runs each second while a page is open.
-	c.chatMu.Lock()
-	chats := make([]*Chat, 0, len(c.chats))
-	for _, ch := range c.chats {
-		chats = append(chats, ch)
-	}
-	c.chatMu.Unlock()
 	out := []map[string]any{}
-	for _, ch := range chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		if !ch.deleted && owns(uid, ch.Owner) && ch.Archived == archived && c.chatInFilter(ch, filter) {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
