@@ -155,7 +155,7 @@ func TestPoolKeeperSaysOnceThatAMemberIsTooOld(t *testing.T) {
 	c.nodes["b"].Hello.Peer = gapPoolHello().Peer
 	c.mu.Unlock()
 	c.poolKeeperPass(last, warned)
-	if last["a"].IsZero() || warned["a"] {
+	if last["a"].IsZero() || len(warned) > 0 {
 		t.Fatal("the pool is not started after the update")
 	}
 	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.pipelines["a"] == nil })

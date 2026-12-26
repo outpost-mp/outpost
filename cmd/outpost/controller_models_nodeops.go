@@ -378,20 +378,12 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.pipelines[id] = p
 	c.liftUndoLocked(id, req.Name)
-	c.poolFreshLocked(id)
-	c.peekLiveLocked(id).poolStale = time.Time{} // this load starts the pool as its nodes are now; left set, the keeper would load it a second time
-	oldPool := n.Pool
-	n.LoadPrefs, n.PoolGave, n.LoadDue = &ml, nil, ""
+	oldPool := c.poolBeginsLocked(id, req.Pool) // this load starts the pool as its nodes are now (pool_rules.go)
+	n.LoadPrefs, n.LoadDue = &ml, ""
 	if len(req.Pool) == 0 {
 		n.LoadDue = ml.Name
 	}
-	n.Pool, n.PoolDue = append([]string(nil), req.Pool...), len(req.Pool) > 0
 	was := c.poolGaveLocked(id, settled, false)
-	for _, h := range req.Pool {
-		if hn := c.nodes[h]; hn != nil {
-			hn.LoadPrefs = nil // a helper lends memory instead of running its own model
-		}
-	}
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	c.endRetry(id, retry, ml.Name, ml.Draft)
@@ -406,6 +398,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err) + again})
+			if len(req.Pool) > 0 {
+				c.loadBackAfterTry(ctx, id) // as after the pool keeper's own try: the node is not left without the model it ran
+			}
 		}
 	}()
 	c.nodesSavedNow()
@@ -776,7 +771,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if n := c.nodes[id]; n != nil {
 		n.LoadPrefs, n.LoadDue = nil, ""
-		pool, n.Pool = n.Pool, nil
+		pool = c.poolEndsLocked(id)
 		c.saveNodesLocked()
 	}
 	c.mu.Unlock()

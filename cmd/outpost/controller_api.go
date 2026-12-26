@@ -634,14 +634,15 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	nc := c.peekLiveLocked(id).conn
 	delete(c.nodes, id)
 	delete(c.lives, id) // everything in its nodeLive record at once
-	for _, other := range c.nodes {
-		kept := other.Pool[:0]
-		for _, h := range other.Pool {
-			if h != id {
-				kept = append(kept, h)
-			}
+	for main, other := range c.nodes {
+		if !slices.Contains(other.Pool, id) {
+			continue
 		}
-		other.Pool = kept
+		if kept := slices.DeleteFunc(slices.Clone(other.Pool), func(h string) bool { return h == id }); len(kept) > 0 {
+			other.Pool = kept
+		} else {
+			c.poolEndsLocked(main) // its last helper is gone: no pool, and no note of one
+		}
 	}
 	// Its other records too. They cannot come back: its messages and its disconnect are ignored
 	// once it is out of c.nodes (handleNodeMessage, handleNodeWS).

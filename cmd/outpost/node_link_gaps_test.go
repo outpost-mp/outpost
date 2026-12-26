@@ -366,8 +366,11 @@ func TestReconnectReformsPools(t *testing.T) {
 	if got := stale(had("r0", false), run, "k2"); got != "n1" {
 		t.Errorf("the helper restarted while the controller was away: %q", got)
 	}
-	if got := stale(had("r1", true), run, "k2"); got != "n1" {
-		t.Errorf("the helper itself was away: %q", got)
+	if got := stale(had("r1", true), run, "k2"); got != "" {
+		t.Errorf("only the helper's connection was away, its program ran on and still lends: %q", got)
+	}
+	if got := stale(had("r0", true), run, "k2"); got != "n1" {
+		t.Errorf("the helper's program started again: %q", got)
 	}
 	due := func(c *Controller) { had("r1", false)(c); c.nodes["n1"].PoolDue = true }
 	if got := stale(due, run, "k2"); got != "n1" {
@@ -913,7 +916,8 @@ func TestControllerHeartbeatPing(t *testing.T) {
 	}
 }
 
-// What a restarted controller must still know: a pool that lost a helper, or was only half set up.
+// What a restarted controller must still know: a pool that was only half set up. A helper that drops out does not make
+// it so: when its program ran on, the pool is whole (TestReconnectReformsPools).
 func TestPoolDueLastsUntilThePoolIsLoaded(t *testing.T) {
 	g := newNodeLink(t)
 	g.c.nodes["n1"].Pool, g.c.nodes["n1"].LoadPrefs = []string{"n2"}, &ModelLoad{Name: "m"}
@@ -927,7 +931,17 @@ func TestPoolDueLastsUntilThePoolIsLoaded(t *testing.T) {
 	clearPoolStale(g.c)
 	g.c.mu.Unlock()
 	l.CloseNow()
-	g.eventually("the lost helper is noted", func(*Controller) bool { return due() })
+	g.eventually("the helper is offline", func(c *Controller) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.peekLiveLocked("n2").conn == nil
+	})
+	if due() {
+		t.Error("a helper that dropped out made the pool one to set up again")
+	}
+	g.c.mu.Lock()
+	g.c.nodes["n1"].PoolDue = true // as a setup that begins (loadPipelineOn)
+	g.c.mu.Unlock()
 	if g.c.poolLoaded("n1", []string{"n2"}, nil); !due() {
 		t.Error("the helper is offline, so the pool is not whole")
 	}

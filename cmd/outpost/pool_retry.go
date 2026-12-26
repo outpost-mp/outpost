@@ -19,6 +19,9 @@ const (
 	poolRetryMost  = time.Hour
 )
 
+// poolNow is the time for everything that decides when a pool is tried again. A test of many orders of events moves it.
+var poolNow = time.Now
+
 // poolRetryWait is how long a pool that failed to load so many times in a row is left alone.
 func poolRetryWait(fails int) time.Duration {
 	d := poolRetryFirst
@@ -121,7 +124,7 @@ func (c *Controller) poolTried(main string, with *poolGave, err error) string {
 	lv := c.liveLocked(main)
 	lv.poolFails++
 	wait := poolRetryWait(lv.poolFails)
-	lv.poolNext = time.Now().Add(wait)
+	lv.poolNext = poolNow().Add(wait)
 	return fmt.Sprintf(" (tried again by itself in about %d minutes, unless another model runs on the node then; load it yourself to try sooner)", int((wait + time.Minute - 1).Minutes()))
 }
 
@@ -189,8 +192,9 @@ func (c *Controller) endPoolOfDeleted(id string, names []string) {
 	if p != nil {
 		p.cancel()
 	}
-	nc, pool, model := lv.conn, n.Pool, n.LoadPrefs.Name
-	n.LoadPrefs, n.Pool = nil, nil
+	nc, model := lv.conn, n.LoadPrefs.Name
+	pool := c.poolEndsLocked(id)
+	n.LoadPrefs = nil
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	log.Printf("%s: the pool of %s ended, because the model was deleted there", c.nodeLabel(id), model)

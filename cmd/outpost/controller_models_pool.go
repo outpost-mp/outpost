@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -741,7 +742,7 @@ func (c *Controller) poolKeeper() {
 }
 
 // poolKeeperPass is one look of poolKeeper at every pool. last holds when each main node was last started again,
-// tlsWarned the ones already told that a member is too old, or (with "/copy" after the id) that the node has another file.
+// tlsWarned the ones that were told why their pool cannot be tried (a member is too old, the node has another file).
 func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[string]bool) {
 	var warn [][3]string
 	type job struct {
@@ -762,66 +763,35 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 		if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.peekLiveLocked(id).conn == nil {
 			continue
 		}
-		hb := c.peekLiveLocked(id).hb
-		stale := !c.peekLiveLocked(id).poolStale.IsZero() && c.peekLiveLocked(id).poolStale.After(last[id])
-		if !stale && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") {
-			continue // running or starting
+		look := c.poolLookLocked(id, last[id], settled)
+		step := look.step() // the rules are there (pool_rules.go); what follows only does what it says
+		if key := id + "/" + look.warning; step != poolStepWarn || !tlsWarned[key] {
+			maps.DeleteFunc(tlsWarned, func(k string, _ bool) bool { return strings.HasPrefix(k, id+"/") }) // what was said before is solved, or another thing is in the way now
 		}
-		all := true
-		for _, h := range n.Pool {
-			if c.peekLiveLocked(h).conn == nil {
-				all = false
-			}
-		}
-		if n.PoolGave != nil {
-			if since := c.peekLiveLocked(id).conn.since; time.Since(since) < 30*time.Second && (hb == nil || hb.recv.Before(since)) {
-				continue // just back: its first report says whether it loads another model by itself
-			}
-			if c.poolRestsLocked(id) && !c.poolMayWorkLocked(id, settled) {
-				if stale { // noted for when that model is gone: then the pool is tried at once
-					c.poolFreshLocked(id)
-					c.peekLiveLocked(id).poolStale = time.Time{}
-				}
-				continue
-			}
-		}
-		if !all || (!stale && (time.Since(last[id]) < poolRetryFirst || time.Now().Before(c.peekLiveLocked(id).poolNext))) {
+		switch step {
+		case poolStepLeave:
 			continue
-		}
-		if old := c.poolTLSBlockerLocked(id, n.Pool); old != "" {
-			// A pool saved before T2-4 with a node too old for TLS: say so once, don't retry.
-			if !tlsWarned[id] {
-				tlsWarned[id] = true
-				warn = append(warn, [3]string{id, n.LoadPrefs.Name, old + " runs an older Outpost that cannot pool memory: update it on the Nodes page first"})
+		case poolStepForget: // noted for when that model is gone: then the pool is tried at once
+			c.poolFreshLocked(id)
+			c.peekLiveLocked(id).poolStale = time.Time{}
+			continue
+		case poolStepWarn:
+			if key := id + "/" + look.warning; !tlsWarned[key] {
+				tlsWarned[key] = true
+				warn = append(warn, [3]string{id, n.LoadPrefs.Name, look.warning})
 			}
 			continue
 		}
-		delete(tlsWarned, id)
-		other := ""
-		for _, name := range []string{n.LoadPrefs.Name, n.LoadPrefs.Draft} {
-			if other == "" && c.otherCopyLocked(id, c.models[name]) {
-				other = name
-			}
-		}
-		if other != "" { // only a person's load replaces it: said once, not tried again and again
-			if !tlsWarned[id+"/copy"] {
-				tlsWarned[id+"/copy"] = true
-				warn = append(warn, [3]string{id, n.LoadPrefs.Name, otherCopyErr(displayName(n), other).Error()})
-			}
-			continue
-		}
-		delete(tlsWarned, id+"/copy")
-		over := c.poolRestsLocked(id)
-		was := c.poolGaveLocked(id, settled, over)
-		if over {
+		was := c.poolGaveLocked(id, settled, look.rests)
+		if look.rests {
 			n.PoolGave = was // before the try: this reason is used up, whatever becomes of it
 			c.saveNodesSoonLocked()
 		}
-		if stale {
+		if look.back {
 			c.poolFreshLocked(id) // a member is back: what failed before may work now
 		}
 		c.peekLiveLocked(id).poolStale = time.Time{}
-		last[id] = time.Now()
+		last[id] = poolNow()
 		ctx, cancel := context.WithCancel(context.Background())
 		p := newPipeline(cancel)
 		p.auto = true
