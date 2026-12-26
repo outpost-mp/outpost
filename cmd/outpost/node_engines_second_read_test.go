@@ -40,3 +40,10 @@ func TestVLLMInstallCutOffByARestart(t *testing.T) {
 		t.Error("the node still says that it installs")
 	}
 }
+
+// About 9 GB have to arrive within the limit, also on a slow line: 5 Mbit/s are 0.6 MB a second.
+func TestVLLMInstallHasTimeOnASlowLine(t *testing.T) {
+	if need := time.Duration(9e9*8/5e6) * time.Second; vllmInstallLimit < need {
+		t.Errorf("an install ends after %v, and 9 GB at 5 Mbit/s take %v", vllmInstallLimit, need)
+	}
+}

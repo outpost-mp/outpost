@@ -54,7 +54,8 @@ const (
 	vllmKVFloor = 2 << 30
 	vllmUsable  = 0.92
 
-	vllmInstallLimit = 90 * time.Minute
+	// vllmInstallLimit is for a slow line: 9 GB in 6 hours are 3.3 Mbit/s. A download that stands still, uv ends itself.
+	vllmInstallLimit = 6 * time.Hour
 	vllmReadyLimit   = 15 * time.Minute
 )
 
