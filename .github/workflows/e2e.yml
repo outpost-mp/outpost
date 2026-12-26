@@ -15,17 +15,20 @@ permissions:
 
 jobs:
   e2e:
-    name: e2e (${{ matrix.ref }}, ${{ matrix.browser }})
+    name: e2e (${{ matrix.ref }}, ${{ matrix.browser }}${{ matrix.part && format(' {0}', matrix.part) }})
     strategy:
       fail-fast: false
       matrix:
-        # Chromium on both branches; Firefox (the owner's main browser) on dev, which nodes follow and main is promoted from
+        # Chromium on both branches; Firefox (the owner's main browser) on dev, which nodes follow and main is promoted from.
+        # Chromium runs every script, about 100 minutes, so two machines share them (E2E_PART in testing/run_all.sh)
         include:
-          - { ref: dev, browser: chromium }
-          - { ref: main, browser: chromium }
+          - { ref: dev, browser: chromium, part: 1/2 }
+          - { ref: dev, browser: chromium, part: 2/2 }
+          - { ref: main, browser: chromium, part: 1/2 }
+          - { ref: main, browser: chromium, part: 2/2 }
           - { ref: dev, browser: firefox }
     runs-on: ubuntu-24.04
-    timeout-minutes: 90   # a run takes 50 to 60 minutes; at 60 it was cut off (2026-12-23)
+    timeout-minutes: 90   # each job takes 50 to 60 minutes; Chromium in one piece was cut off here (2026-12-25)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +45,7 @@ jobs:
       - name: Browser scripts
         env:
           OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
+          E2E_PART: ${{ matrix.part }}   # empty: every script
           E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and chaos.py
         run: sh testing/run_all.sh e2e
       - name: Logs
