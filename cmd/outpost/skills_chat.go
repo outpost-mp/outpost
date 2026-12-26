@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -80,7 +81,10 @@ func shortlistSkills(list []*Skill, query string) []*Skill {
 		return list
 	}
 	words := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(query), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) {
+	split := func(s string) []string { // words of any alphabet
+		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) })
+	}
+	for _, w := range split(query) {
 		if len(w) > 2 {
 			words[w] = true
 		}
@@ -92,7 +96,7 @@ func shortlistSkills(list []*Skill, query string) []*Skill {
 	var sc []scored
 	for _, s := range list {
 		n := 0
-		for _, w := range strings.FieldsFunc(strings.ToLower(s.Name+" "+s.Description), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }) {
+		for _, w := range split(s.Name+" "+s.Description) {
 			if words[w] {
 				n++
 			}
@@ -435,16 +439,41 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 			}
 		}
 	}
+	own := st.c.ownSkillByName(st.uid, name)
+	var kept []string // files of the version before that the call does not mention
+	keptOutside := false
+	if own != nil {
+		old, v, err := st.c.skillFiles(st.uid, own.ID, 0)
+		if err != nil {
+			return "Error: " + err.Error()
+		}
+		if _, said := a["allowed_tools"]; !said {
+			files[skillMDName] = buildSkillMD(name, argStr(a, "description"), argStr(a, "instructions"), own.Tools)
+		}
+		given := map[string]bool{}
+		for p := range files {
+			if cp, err := cleanSkillPath(p); err == nil {
+				given[cp] = true
+			}
+		}
+		for _, p := range skillFileList(old) {
+			if p != skillMDName && !given[p] {
+				files[p], kept, keptOutside = old[p], append(kept, p), v.Outside
+			}
+		}
+	}
 	clean, m, warn, err := checkSkillFiles(files)
 	if err != nil {
 		return "Error: " + err.Error() + ". Fix it and call save_skill again."
 	}
-	own := st.c.ownSkillByName(st.uid, m.Name)
 	title := "Save skill " + m.Name + "?"
 	if own != nil {
 		title = fmt.Sprintf("Update skill %s to version %d?", m.Name, own.current().N+1)
 	}
 	note := "Files: " + strings.Join(skillFileList(clean), ", ") + " · You can change it later on the Skills page."
+	if len(kept) > 0 {
+		note = "Kept as they are: " + strings.Join(kept, ", ") + ". " + note
+	}
 	if len(warn) > 0 {
 		note += " " + strings.Join(warn, " ")
 	}
@@ -470,7 +499,7 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 	if own != nil {
 		id = own.ID
 	}
-	x, _, err := st.c.saveSkillVersion(st.uid, id, clean, src, tainted)
+	x, _, err := st.c.saveSkillVersion(st.uid, id, clean, src, tainted || keptOutside)
 	if err != nil {
 		return "Error: could not save the skill: " + err.Error()
 	}
