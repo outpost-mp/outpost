@@ -73,6 +73,7 @@ fast() {
 	node testing/js/markdown_test.js
 	node testing/js/nodefilter_test.js
 	node testing/js/nodedrawer_test.js
+	node testing/js/api_test.js
 	step "cross-build all platforms"
 	# All five at once (they share the build cache); any failure fails the step.
 	pids=""
