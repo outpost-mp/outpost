@@ -875,11 +875,11 @@ function filesPendingOpen(t) {
   if (p.path) viewFile(p.path, p.art); else openTaskFiles(t);
 }
 // The file list of a task, with one file open already: the one shown last, or else the read-me, a file of the last
-// result, the first one. A phone has no room for both, so there the list comes alone.
+// result, the first one.
 function openTaskFiles(t) {
   renderFiles(t);
   openModal('modal-files');
-  if (fbPath || fbDirty() || innerWidth <= 860) return;
+  if (fbPath || fbDirty()) return;
   const all = (t.files || []).map((f) => f.path).sort((a, b) => a.localeCompare(b));
   const last = (t.messages || []).filter((m) => m.kind === 'result' && !m.superseded).pop();
   const pick = all.find((p) => /^readme(\.\w+)?$/i.test(p)) || ((last && last.files) || []).find((p) => all.includes(p)) || all[0];
@@ -1013,7 +1013,7 @@ async function taskAction(act, el) {
         if (!m) return;
         planEdit = { id: m.id, plan: JSON.parse(JSON.stringify(m.plan)) };
         renderTask(taskDetail);
-        if ($('plan-edit')) { $('plan-edit').scrollIntoView({ block: 'start' }); $('plan-edit').querySelector('.pe-title').focus({ preventScroll: true }); }
+        if ($('plan-edit')) { $('plan-edit').scrollIntoView({ block: 'start' }); if (matchMedia('(hover: hover)').matches) $('plan-edit').querySelector('.pe-title').focus({ preventScroll: true }); } // a phone would open its keyboard over the plan
         readPlanEditor(); planEdit.orig = JSON.stringify(planEdit.plan);   // baseline for the unsaved-changes check
         return;
       }
