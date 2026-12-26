@@ -39,6 +39,10 @@ type TaskMessage struct {
 	// edited text is appended as a new message with Edited set.
 	Edited     bool `json:"edited,omitempty"`
 	Superseded bool `json:"superseded,omitempty"`
+	// LimitURLs: a model wrote this request (the project conversation, a chat's start_task). Planning reads
+	// only AskURLs, the addresses in it that the person gave, set when the task was made (roundURLs).
+	LimitURLs bool     `json:"limit_urls,omitempty"`
+	AskURLs   []string `json:"ask_urls,omitempty"`
 }
 
 type Question struct {
@@ -579,7 +583,12 @@ func (c *Controller) roundURLs(t *Task) []string {
 	defer t.mu.Unlock()
 	var text strings.Builder
 	for _, m := range t.Messages {
-		if m.Round == t.Round && m.Role == "user" && m.Kind != "steer" && !m.Superseded {
+		if m.Round != t.Round || m.Role != "user" || m.Kind == "steer" || m.Superseded {
+			continue
+		}
+		if m.LimitURLs {
+			text.WriteString(strings.Join(m.AskURLs, "\n") + "\n")
+		} else {
 			text.WriteString(m.Text + "\n")
 		}
 	}

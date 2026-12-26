@@ -927,7 +927,11 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			switch {
 			case cloud, routed:
 			case proj != nil:
-				c.applyProjectBlocks(ch, proj, &msg, scope, outFlag.get() || pj.tainted() || chatOutside(ch))
+				sc := scope
+				if pj != nil {
+					sc.known = pj.ws.knownURL
+				}
+				c.applyProjectBlocks(ch, proj, &msg, sc, outFlag.get() || pj.tainted() || chatOutside(ch))
 			default:
 				sc := scope
 				sc.model = msg.Model // a small model gets no tools: no card for a tool feature
