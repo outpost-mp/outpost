@@ -760,7 +760,9 @@ the person the token belongs to: the tasks and chats they start are that person'
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
-and **Let MCP approve plans** (off: plans wait for you in the web UI, and the tool is told to poll). The
+and **Let MCP approve plans** (off: plans wait for you in the web UI, and the tool is told to poll). Once a tool has
+answered a task's questions or sent it a message, that task's plans wait for an approval too, also where they would
+have started on their own (a task from the project conversation, a scheduled task). The
 tools call the same code as the web UI, so caps, project rules and the one-task-per-project queue apply.
 An MCP-only token works on `/mcp` and nothing else; chat-only tokens do not work on `/mcp`.
 

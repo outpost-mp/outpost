@@ -338,7 +338,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	cp := *plan
 	shownBefore := t.planShownLocked() // checked before this plan joins the messages
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &cp, Text: strings.TrimSpace(plan.Note)})
-	if t.Unattended && t.Round == 1 && !t.LinkAnswered {
+	if t.approvesItselfLocked() {
 		now := time.Now()
 		t.Approved = &now
 		t.Status = "running"
@@ -367,6 +367,12 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.logf("info", "Plan ready: %d subtasks. Review it and approve to start.", len(plan.Subtasks))
 }
 
+// approvesItselfLocked says whether the first plan of a task a schedule started is approved without anyone:
+// not once somebody answered or steered it from outside the web UI. t.mu is held.
+func (t *Task) approvesItselfLocked() bool {
+	return t.Unattended && t.Round == 1 && !t.LinkAnswered && !t.MCPSteered
+}
+
 // autoApproveHold says why a plan the project conversation asked for still
 // waits for the owner, or "" when it may start on its own. Writing files into
 // the project is the work the owner asked for; spending money and removing
@@ -379,6 +385,8 @@ func autoApproveHold(t *Task, p *Plan) string {
 		return t.HoldReason
 	case t.LinkAnswered:
 		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
+	case t.MCPSteered:
+		return "a program connected over MCP answered or changed this task, so you approve the plan yourself"
 	case t.AfterPlan != "":
 		return "a paid model made this plan, and your nodes start on it when you approve it"
 	case isCloudPlanner(t.Planner):

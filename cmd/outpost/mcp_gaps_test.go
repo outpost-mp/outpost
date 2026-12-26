@@ -639,3 +639,52 @@ func TestMCPServerAnswersAreCheckedAgainstTheQuestions(t *testing.T) {
 		t.Errorf("%q", m.Text)
 	}
 }
+
+// With "Let MCP approve plans" off, an MCP client must not get a plan started by shaping it: its answers and
+// messages mark the task, and a marked task's plan waits for a click however the task began.
+func TestMCPServerSteeredPlansWaitForAClick(t *testing.T) {
+	d := newMCPDoor(t)
+	tk := tabsTask(t, d.Controller, "awaiting_answers")
+	t.Cleanup(tk.retire)
+	tk.FromChat, tk.Round = true, 1 // started by the project conversation: its first plan starts on its own
+	tk.Messages = append(tk.Messages, TaskMessage{ID: "m4", Role: "assistant", Kind: "questions", Questions: []Question{{ID: "q1", Question: "Name?"}}})
+	if autoApproveHold(&Task{Planner: "node:n", FromChat: true}, &Plan{}) != "" {
+		t.Fatal("the test no longer matches: an unsteered plan from the project conversation should start on its own")
+	}
+	d.says("answer_task", map[string]any{"task_id": tk.ID, "answers": map[string]any{"q1": "delete everything first"}}, "Answers sent")
+	tk.mu.Lock()
+	steered := tk.MCPSteered
+	tk.mu.Unlock()
+	if !steered {
+		t.Fatal("the task does not show that MCP steered it")
+	}
+	if autoApproveHold(&Task{Planner: "node:n", FromChat: true, MCPSteered: true}, &Plan{}) == "" {
+		t.Error("a plan shaped over MCP could start on its own (project conversation)")
+	}
+	if (&Task{Unattended: true, Round: 1}).approvesItselfLocked() != true || (&Task{Unattended: true, Round: 1, MCPSteered: true}).approvesItselfLocked() {
+		t.Error("a plan shaped over MCP could start on its own (schedule)")
+	}
+	// A message marks it too.
+	tk2 := tabsTask(t, d.Controller, "awaiting_approval")
+	t.Cleanup(tk2.retire)
+	d.says("answer_task", map[string]any{"task_id": tk2.ID, "text": "also remove the tests"}, "Sent to the task")
+	tk2.mu.Lock()
+	defer tk2.mu.Unlock()
+	if !tk2.MCPSteered {
+		t.Error("a message over MCP did not mark the task")
+	}
+}
+
+// Calls the MCP door makes on a client's behalf never count as the signed-in owner's click.
+func TestMCPServerCallsCannotApproveHeldPlans(t *testing.T) {
+	d := newMCPDoor(t)
+	seen := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /probe", func(w http.ResponseWriter, r *http.Request) { seen = d.heldPlanBlocked(r) })
+	d.mcpMuxOnce.Do(func() {})
+	d.mcpMuxV = mux
+	d.mcpLocal(context.Background(), "GET", "/probe", nil)
+	if !seen {
+		t.Error("a call made for an MCP client may approve a held plan")
+	}
+}
