@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -41,11 +42,12 @@ func TestLayersSayWhatIsThere(t *testing.T) {
 		{sandboxCaps{}, "env caps rlimit", "env caps rlimit"},
 		{sandboxCaps{ABI: 1, Seccomp: true}, "env caps rlimit landlock-v1", "env caps rlimit landlock-v1 seccomp"},
 		{sandboxCaps{ABI: 3}, "env caps rlimit landlock-v3", "env caps rlimit landlock-v3"},
-		{sandboxCaps{ABI: 4}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4 tcp-rules"},
-		{sandboxCaps{ABI: 6}, "env caps rlimit landlock-v6 signals", "env caps rlimit landlock-v6 signals tcp-rules"},
+		{sandboxCaps{ABI: 4}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4"}, // TCP rules alone do not close the network
+		{sandboxCaps{ABI: 4, Seccomp: true}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4 tcp-rules seccomp"},
+		{sandboxCaps{ABI: 6, Seccomp: true}, "env caps rlimit landlock-v6 signals", "env caps rlimit landlock-v6 signals tcp-rules seccomp"},
 		{sandboxCaps{ABI: 5, UserNetNS: true, Seccomp: true}, "env caps rlimit landlock-v5", "env caps rlimit landlock-v5 netns seccomp"},
-		{sandboxCaps{ABI: 5, Root: true}, "env caps rlimit landlock-v5 sockets readonly", "env caps rlimit landlock-v5 sockets readonly tcp-rules"},
-		{sandboxCaps{ABI: 9}, "env caps rlimit landlock-v9 sockets signals", "env caps rlimit landlock-v9 sockets signals tcp-rules"},
+		{sandboxCaps{ABI: 5, Root: true, Seccomp: true}, "env caps rlimit landlock-v5 sockets readonly", "env caps rlimit landlock-v5 sockets readonly tcp-rules seccomp"},
+		{sandboxCaps{ABI: 9, Seccomp: true}, "env caps rlimit landlock-v9 sockets signals", "env caps rlimit landlock-v9 sockets signals tcp-rules seccomp"},
 	} {
 		withCaps(t, tc.caps)
 		if b, s := strings.Join(Layers(Basic), " "), strings.Join(Layers(Strict), " "); b != tc.basic || s != tc.strict || Layers(Off) != nil {
@@ -249,5 +251,138 @@ func TestLandlockMaskFitsTheKernel(t *testing.T) {
 	}
 	if want := []uint64{0, 1, 3, 3, 7, 7}; !slices.Equal(got, want) || llFSMask(1) != 0x1fff {
 		t.Errorf("bits above 12 per version: %v, want %v", got, want)
+	}
+}
+
+// "Network off" where the machine allows no network namespace rested on rules for plain TCP alone.
+func TestNetworkOffWithoutNamespacesClosesEveryKind(t *testing.T) {
+	c := sandboxProbe()
+	if c.ABI < 4 || !c.Seccomp {
+		t.Skip("needs Landlock 4 (Linux 6.7) and a seccomp filter for this processor")
+	}
+	c.UserNetNS = false
+	withCaps(t, c)
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer udp.Close()
+	got := make(chan string, 16)
+	go func() {
+		b := make([]byte, 64)
+		for {
+			n, _, err := udp.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			got <- "udp " + string(b[:n])
+		}
+	}()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			got <- "tcp"
+			conn.Close()
+		}
+	}()
+	script := fmt.Sprintf(`
+import socket
+def attempt(name, f):
+    try:
+        f()
+        print(name, "went out")
+    except OSError as e:
+        print(name, "closed")
+def udp():
+    socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", %d))
+def other_stream():
+    socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262).connect(("127.0.0.1", %d))
+def send_first():
+    socket.socket(socket.AF_INET, socket.SOCK_STREAM).sendto(b"x", 0x20000000, ("127.0.0.1", %d))
+def own():
+    a, b = socket.socketpair(); a.send(b"x"); b.recv(1)
+attempt("udp", udp); attempt("stream", other_stream); attempt("first", send_first)
+own(); print("own sockets fine")`, udp.LocalAddr().(*net.UDPAddr).Port, ln.Addr().(*net.TCPAddr).Port, ln.Addr().(*net.TCPAddr).Port)
+	for _, tc := range []struct{ mode, network string }{{Strict, ""}, {Basic, "deny"}} {
+		spec := python(t, script)
+		spec.Network = tc.network
+		r, _ := runSandboxed(t, tc.mode, spec)
+		if r.err != nil || !strings.Contains(r.stdout, "own sockets fine") || strings.Contains(r.stdout, "went out") {
+			t.Errorf("%s %q: %+v", tc.mode, tc.network, r)
+		}
+		select {
+		case what := <-got:
+			t.Errorf("%s %q: something arrived outside: %s", tc.mode, tc.network, what)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+func TestNetworkOffNeedsAFilterWithoutNamespaces(t *testing.T) {
+	withCaps(t, sandboxCaps{ABI: 6, Seccomp: false})
+	for _, tc := range []struct{ mode, network string }{{Strict, ""}, {Basic, "deny"}} {
+		p := Build(Input{Mode: tc.mode, Dir: t.TempDir(), Argv: []string{"true"}, Network: tc.network})
+		if err := Wrap(exec.Command("true"), p); err == nil {
+			t.Errorf("%s %q: started without a way to close the network", tc.mode, tc.network)
+		}
+	}
+	p := Build(Input{Mode: Basic, Dir: t.TempDir(), Argv: []string{"true"}})
+	if err := Wrap(exec.Command("true"), p); err != nil {
+		t.Errorf("basic with the network open: %v", err)
+	}
+}
+
+func TestNetLockFilter(t *testing.T) {
+	type lock struct {
+		arch, compat                      uint32
+		socket, sendto, sendmsg, sendmmsg uint32
+		compatCalls                       []uint32
+	}
+	for name, l := range map[string]lock{
+		"amd64": {0xC000003E, 0x40000003, 41, 44, 46, 307, []uint32{102, 359, 425}},
+		"arm64": {0xC00000B7, 0x40000028, 198, 206, 211, 269, []uint32{281, 425}},
+	} {
+		prog := netLockProgramFor(l.arch, l.socket, l.sendto, l.sendmsg, l.sendmmsg, l.compat, l.compatCalls)
+		const eacces, kill = 0x00050000 | 13, 0x80000000
+		for _, tc := range []struct {
+			what string
+			arch uint32
+			nr   uint32
+			args []uint64
+			want uint32
+		}{
+			{"unix socket", l.arch, l.socket, []uint64{1, 1, 0}, retAllow},
+			{"netlink", l.arch, l.socket, []uint64{16, 3, 0}, retAllow},
+			{"tcp", l.arch, l.socket, []uint64{2, 1 | 0x80000, 0}, retAllow},
+			{"tcp6 named", l.arch, l.socket, []uint64{10, 1, 6}, retAllow},
+			{"udp", l.arch, l.socket, []uint64{2, 2, 0}, eacces},
+			{"raw", l.arch, l.socket, []uint64{2, 3, 1}, eacces},
+			{"mptcp", l.arch, l.socket, []uint64{2, 1, 262}, eacces},
+			{"packet", l.arch, l.socket, []uint64{17, 3, 0}, eacces},
+			{"io_uring", l.arch, 425, nil, retEPERM},
+			{"sendto", l.arch, l.sendto, []uint64{3, 0, 1, 0x4000}, retAllow},
+			{"sendto that connects", l.arch, l.sendto, []uint64{3, 0, 1, 0x20000000}, retEPERM},
+			{"sendmsg", l.arch, l.sendmsg, []uint64{3, 0, 0}, retAllow},
+			{"sendmsg that connects", l.arch, l.sendmsg, []uint64{3, 0, 0x20004000}, retEPERM},
+			{"sendmmsg that connects", l.arch, l.sendmmsg, []uint64{3, 0, 1, 0x20000000}, retEPERM},
+			{"read", l.arch, 0, nil, retAllow},
+			{"x32", l.arch, 0x40000000 | 41, []uint64{2, 2, 0}, retEPERM},
+			{"32-bit read", l.compat, 3, nil, retAllow},
+			{"32-bit socket", l.compat, l.compatCalls[0], []uint64{2, 2, 0}, retEPERM},
+			{"32-bit io_uring", l.compat, 425, nil, retEPERM},
+			{"another processor", 0xC00000F3, 0, nil, kill},
+		} {
+			if got := runFilter(t, prog, tc.arch, tc.nr, tc.args...); got != tc.want {
+				t.Errorf("%s: %s: %#x, want %#x", name, tc.what, got, tc.want)
+			}
+		}
 	}
 }

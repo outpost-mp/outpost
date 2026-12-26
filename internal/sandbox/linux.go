@@ -28,7 +28,8 @@ import (
 //	root      a private file tree with only the policy's folders, through a user and mount namespace,
 //	          so the node account's unix sockets are out of reach (root_linux.go)
 //	netns     an empty network namespace through a user namespace (strict, network off)
-//	llnet     Landlock TCP rules (kernel 6.7+), used when user namespaces are not allowed
+//	llnet     Landlock TCP rules (kernel 6.7+) and the socket filter of netlock_linux.go, used when user
+//	          namespaces are not allowed
 //	seccomp   deny list for ptrace, mount, bpf, kernel modules, keyrings and the like (strict)
 //	readonly  in the private tree, the folders a command may only read are read-only mounts
 //	modebits  no setuid or setgid bit on files or folders (modebits_linux.go), in every mode
@@ -197,7 +198,7 @@ func Layers(mode string) []string {
 	if mode == Strict {
 		if c.UserNetNS {
 			l = append(l, "netns")
-		} else if c.ABI >= 4 {
+		} else if c.ABI >= 4 && c.Seccomp && sysSocket != 0 {
 			l = append(l, "tcp-rules")
 		}
 		if c.Seccomp {
@@ -221,7 +222,8 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 			switch {
 			case c.UserNetNS:
 				p.NetNS = true
-			case c.ABI >= 4:
+			case c.ABI >= 4 && c.Seccomp && sysSocket != 0:
+				// Landlock's rules close plain TCP; the socket filter closes the rest (UDP, other stream kinds).
 				p.LLNet = true
 			case p.Mode == Strict:
 				return unavailable("strict sandbox cannot turn the network off here (user namespaces are blocked and the kernel is older than 6.7). Set the node's sandbox to basic or off")
@@ -369,6 +371,14 @@ func RunChild(args []string) {
 	// Basic mode never needed seccomp filters: on a kernel built without them it goes on as before.
 	if err := applyModeBits(); err != nil && (p.Mode == Strict || !(errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS))) {
 		die(125, "seccomp: %v", err)
+	}
+	if p.LLNet {
+		if sysSocket == 0 {
+			die(125, "network off: no socket filter for this processor")
+		}
+		if err := installFilter(netLockProgram()); err != nil {
+			die(125, "network off: %v", err)
+		}
 	}
 	if p.Seccomp {
 		if err := applySeccomp(); err != nil {
