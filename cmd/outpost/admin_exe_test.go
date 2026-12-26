@@ -81,7 +81,8 @@ func TestAdminCommandsNeverUseTheServicesCopy(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"exe":"/usr/local/bin/outpost"`) || strings.Contains(rr.Body.String(), c.dataDir) {
 		t.Fatalf("%d %s", rr.Code, rr.Body)
 	}
-	// Only the services and the tray, which run with the rights of the copy's owner, may switch to a newer copy.
+	// Only the services and the tray, which run with the rights of the copy's owner, may switch to a newer copy, and a
+	// command typed without sudo (typedCommand; TestRootNeverPassesACommandOn).
 	src, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)

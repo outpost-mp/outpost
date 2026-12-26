@@ -26,7 +26,7 @@ type swapRig struct {
 	service string
 }
 
-const oldProgram, newProgram = "old program", "new program OUTPOST_LAUNCHER|1|"
+const oldProgram, newProgram = "old program", "new program OUTPOST_LAUNCHER|2|"
 
 func newSwapRig(t *testing.T) *swapRig {
 	dir := t.TempDir()

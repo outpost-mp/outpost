@@ -70,6 +70,7 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	typedCommand(os.Args[1:]) // the node may run a newer version than this program
 	logToFileFromEnv()
 	netguard.Install() // local-only mode (Settings → Security and tokens): guards http.DefaultTransport
 	var err error

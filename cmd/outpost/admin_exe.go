@@ -14,7 +14,7 @@ import (
 // with sudo is outside the service's confinement. So no admin command starts one, and the UI never names one.
 //
 // The price is that the installed program stays at the version of the last install. adminExeUpdate finds that out and
-// gives the command that brings it up to date.
+// gives the command that brings it up to date. typed_command.go has the rest: what a typed command does then.
 
 // exeUpdate is what the UI shows before an admin command when the installed program must be updated first.
 type exeUpdate struct {
@@ -69,25 +69,42 @@ type versionCache struct {
 	size    int64
 	mod     time.Time
 	version string
+	typed   bool // it knows what to do when it is old (typedInfo)
 }
 
 var installedVersions versionCache
 
 // read returns the Outpost version of the program at path, "" when there is none for this machine.
 func (v *versionCache) read(path string) string {
+	version, _ := v.readTyped(path)
+	return version
+}
+
+// readTyped is read, and whether the program has typedInfo.
+func (v *versionCache) readTyped(path string) (string, bool) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return ""
+		return "", false
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.path == path && v.size == st.Size() && v.mod.Equal(st.ModTime()) {
-		return v.version
+		return v.version, v.typed
 	}
 	platform, version, err := inspectBinary(path)
 	if err != nil || platform != thisPlatform() {
 		version = ""
 	}
-	v.path, v.size, v.mod, v.version = path, st.Size(), st.ModTime(), version
-	return version
+	v.path, v.size, v.mod, v.version, v.typed = path, st.Size(), st.ModTime(), version, version != "" && hasTypedInfo(path)
+	return v.version, v.typed
+}
+
+func hasTypedInfo(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	s, err := findMarker(f, typedInfoRe)
+	return err == nil && s != ""
 }
