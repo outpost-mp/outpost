@@ -32,7 +32,10 @@ import (
 type trayApp struct {
 	dataDir string
 	client  *http.Client
-	service bool // the node runs as a Windows service; the tray never starts it
+	args    []string
+	// followed is the node's version that this program last tried to change to. Only loop uses it.
+	followed string
+	service  bool // the node runs as a Windows service; the tray never starts it
 
 	mu        sync.Mutex
 	last      *controlStatus
@@ -62,7 +65,7 @@ func runTray(args []string) error {
 		return fmt.Errorf("no node config in %s; join first with `outpost install node --join TOKEN` (or --data DIR)", *data)
 	}
 	traySwitchToNewest(*data, args)
-	t := &trayApp{dataDir: *data, service: *service, client: &http.Client{Timeout: 4 * time.Second}}
+	t := &trayApp{dataDir: *data, args: args, service: *service, client: &http.Client{Timeout: 4 * time.Second}}
 	opened := fsf.Arg(0) == trayOpenArg // from the Start menu
 	if opened && *service {
 		if _, err := t.call("GET", "/status"); err != nil { // stopped with Quit; already running is not an error
@@ -211,6 +214,7 @@ func (t *trayApp) loop() {
 			misses++
 		} else {
 			misses = 0
+			t.follow(st.Version)
 		}
 		if st == nil && runtime.GOOS == "windows" && !t.service && (first || (!recent && misses >= 3)) {
 			t.startNode()
@@ -219,6 +223,14 @@ func (t *trayApp) loop() {
 		first = false
 		t.render(st)
 		time.Sleep(3 * time.Second)
+	}
+}
+
+// follow changes to the version the node runs, once for each: it was updated or rolled back while the icon stayed.
+func (t *trayApp) follow(version string) {
+	if version != Version && version != t.followed {
+		t.followed = version
+		trayFollow(t.dataDir, t.args)
 	}
 }
 

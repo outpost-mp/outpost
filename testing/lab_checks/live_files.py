@@ -128,7 +128,7 @@ def edit_code(x):
     assert "+ 1)" not in src, "out/calc.py still has the bug"
     # Model code is never run on the runner. The fix must divide by len(xs), and one of the model's own runs must have
     # run the tests and passed: unittest prints "OK" (to stderr) or "Ran 2 tests", or the run's code used unittest and exited 0.
-    assert re.search(r"/\s*len\(\s*xs\s*\)", src) or "statistics" in src or "mean(" in src, f"out/calc.py does not divide by len(xs): {src[:200]!r}"
+    assert re.search(r"/\s*\(*\s*len\(\s*xs\s*\)(?!\s*[-+])", src) or "statistics" in src or "mean(" in src, f"out/calc.py does not divide by len(xs): {src[:200]!r}"
     runs = a.get("runs") or []
     def passed(r):
         out = (r.get("stdout") or "") + (r.get("stderr") or "")

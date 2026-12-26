@@ -47,3 +47,7 @@ func traySwitchToNewest(dataDir string, args []string) {
 	}
 	os.Exit(0)
 }
+
+// trayFollow does nothing on Windows: a new tray cannot start while this one holds the icon's lock, so the tray changes
+// to the node's version at the next sign-in.
+func trayFollow(string, []string) {}

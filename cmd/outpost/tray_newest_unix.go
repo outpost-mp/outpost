@@ -22,5 +22,9 @@ func traySwitchToNewest(dataDir string, args []string) {
 	execTo(c.path, append([]string{"tray"}, args...))
 }
 
+// trayFollow changes a running tray to the version the node runs now. It used to stay on its own until the next sign-in.
+// The icon's helper (macOS) or its bus connection (Linux) ends with this program's pipes, and the new one makes its own.
+func trayFollow(dataDir string, args []string) { traySwitchToNewest(dataDir, args) }
+
 // startNodeService is only used by the Windows tray (`tray --service`).
 func startNodeService(dataDir string) error { return startNodeProcess(dataDir) }

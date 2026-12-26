@@ -75,6 +75,11 @@ class Ctx:
             raise AssertionError(f"{method} {path} (signed in) returned {code}, expected {want}: {str(res)[:200]}")
         return res
 
+    def person(self, method, path, body=None):
+        """The same account, signed in as in a browser (what an API token may not do). Returns (status, JSON body)."""
+        self.admin("GET", "/api/me")  # signs in (or skips)
+        return self._session(method, path, body)
+
     def admin_raw(self, method, path, body=None, timeout=60, data=None, ctype="application/json"):
         self.admin("GET", "/api/me")  # signs in (or skips)
         import urllib.request, urllib.error
