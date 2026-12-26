@@ -38,7 +38,7 @@ function groupTag(g, last) { return g ? `<span class="gtag gc-${esc(g.color)}"><
 function sideChatHTML(c, tagGroup, snip) {
   const cls = [page === 'chat' && pageArg === c.id ? 'active' : '', ctxChat === c.id ? 'menu-open' : ''].join(' ');
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
-    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
+    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.title || 'New chat') + '\n' + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
       <span class="side-task-text">${sideTitleLine(c.id, `<span class="side-task-title" dir="auto">${esc(c.title)}</span>`)}
       ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
@@ -49,7 +49,7 @@ function groupHeadHTML(g, count, needs, closed) {
   const name = renamingGroupId === g.id
     ? `<input class="side-rename" id="group-rename" value="${esc(g.name)}" maxlength="40" aria-label="New name for this group">`
     : `<span class="gname" dir="auto">${esc(g.name)}</span>`;
-  const badge = needs ? `<span class="gamb" title="${needs} waiting on you">${needs}</span>` : `<span class="gct">${count}</span>`;
+  const badge = needs ? `<span class="gamb" title="${needs} need${needs === 1 ? 's' : ''} you">${needs}</span>` : `<span class="gct">${count}</span>`;
   return `<div class="gsec-h gc-${esc(g.color)}${ctxGroup === g.id ? ' menu-open' : ''}" data-gtoggle="${esc(g.id)}" tabindex="0" role="button" aria-expanded="${!closed}" aria-keyshortcuts="Shift+F10 F2 Delete">
     <span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i>${name}${badge}
     <button class="gmore" data-group-menu="${esc(g.id)}" aria-haspopup="menu" aria-label="Actions for ${esc(g.name)}" title="Actions">⋯</button></div>`;
@@ -111,7 +111,9 @@ function renderSideTasks(force) {
   const pinned = items.filter((i) => i.t && i.t.pinned).sort(byNewest);
   const rest = items.filter((i) => !(i.t && i.t.pinned));
   sideDupWhen = new Map(); // same-title neighbours in the order shown get a time (USE-2)
+  const searching = !!sfQ.trim(); // results are alike in the words looked for: each one gets its time
   const dupMark = (list) => list.forEach((it, i) => {
+    if (searching) { sideDupWhen.set(it.t ? it.t.id : it.c.id, sideWhenText(it.time)); return; }
     const title = (x) => ((x.t ? x.t.title : x.c.title) || '').trim().toLowerCase();
     if (!title(it) || !((list[i - 1] && title(list[i - 1]) === title(it)) || (list[i + 1] && title(list[i + 1]) === title(it)))) return;
     sideDupWhen.set(it.t ? it.t.id : it.c.id, sideWhenText(it.time));
@@ -144,6 +146,7 @@ function renderSideTasks(force) {
   };
   const out = pinHTML + groups.map(sec).join('') + sec(null);
   const head = filtering ? `<p class="side-empty sf-count" role="status">${sfCountText(items.length)}</p>` : '';
+  $('side-tasks').classList.toggle('searching', searching);
   setHTML('side-tasks', head + (out || (filtering ? '' : `<p class="side-empty">Nothing here yet.</p>`)));
 }
 
@@ -233,6 +236,13 @@ function sfClear() {
     sfQ = e.target.value;
     renderSideTasks(true); // titles match at once
     clearTimeout(sfTimer); sfTimer = setTimeout(sfFetch, 250);
+  });
+  // Enter opens the first result, once the box is not in the middle of a word made with an input method.
+  $('sf-q').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || composing(e) || !sfQ.trim()) return;
+    e.preventDefault();
+    const a = document.querySelector('#side-tasks .side-task-link');
+    if (a) a.click();
   });
   $('sf-q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('sf-q').value) { e.preventDefault(); e.stopPropagation(); sfClear(); } });
   $('sf-toggle').addEventListener('click', () => {

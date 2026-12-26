@@ -52,6 +52,10 @@ async def main():
             await pg.wait_for_selector("#pj-panel section.page-task.in-pane #thread .card-msg, #pj-panel section.page-task.in-pane #thread > *")
             assert await pg.locator("#pj-panel #tm-text").is_visible()
             assert not await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-tabs").is_visible()
+            bar, back, close = [await pg.locator(s).bounding_box() for s in (".page-task.in-pane .task-bar", "#pj-pane-back", "#pj-panel-close")]
+            assert all(bar["y"] <= e["y"] and e["y"] + e["height"] <= bar["y"] + bar["height"] for e in (back, close)), f"one heading row for a task in the pane: {bar} {back} {close}"
+            title = await pg.locator(".page-task.in-pane .task-bar h2").bounding_box()
+            assert back["x"] + back["width"] <= title["x"], "the way back does not cover the title"
             assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == "#/tasks/" + tid + "/full"
             w = await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width")
             wrap = await pg.evaluate("document.querySelector('#pj-wrap').getBoundingClientRect().width")

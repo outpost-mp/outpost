@@ -337,6 +337,7 @@ type Heartbeat struct {
 	OOMKills          uint64      `json:"oom_kills,omitempty"`           // programs the system killed for lack of memory since the machine started (Linux)
 	ServerCrashes     int         `json:"server_crashes,omitempty"`      // model servers that died on their own since this program started
 	LastCrash         string      `json:"last_crash,omitempty"`          // the last of them
+	OldProgram        string      `json:"old_program,omitempty"`         // version of the program typed commands start here, when it is older than the node and cannot say so itself (typed_command.go)
 	Agent             *ProcStats  `json:"agent,omitempty"`               // what the node's own process uses, for GET /metrics (procstats.go); nil from older nodes
 }
 
@@ -760,6 +761,8 @@ type ChatMessage struct {
 	// typed is what the person typed, without the documents and the quoted message the content also holds. Only
 	// this may go to a search engine (searchOnce). Never sent; empty when the message was not made from a chat's.
 	typed string
+	// codeDoc: a program is among the attached files (classifyNeed).
+	codeDoc bool
 	// carried: the person attached a document or a picture to this message, or Outpost put passages of their
 	// saved documents with it. Text they brought in but did not type (webStats.carried). Never sent.
 	carried bool

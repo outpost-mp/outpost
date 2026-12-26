@@ -234,7 +234,8 @@ real laptop yet.
 ## A node's details and All settings
 
 Click a node's row on the Nodes page (or its › button) to open its **details panel** on the right. It shows the
-live numbers and charts, the model with Load, Change and Unload, three **quick settings** (Model control,
+model with Load, Change and Unload, why the last load failed if it did, the live numbers, the charts (one line until you
+click **Charts**), three **quick settings** (Model control,
 Allow commands, Pause), a list headed **Changed from the defaults** with *Edit* and *Reset* for each setting
 that differs on this node, the storage bar, recent jobs and the node's history.
 
@@ -280,8 +281,8 @@ desktop widths; on a phone it scrolls sideways.
 
 ## Last-hour charts and GPU temperature
 
-The node's details (click its row on the Nodes page, or its › button) show a *Last hour* box with one row per
-value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
+The node's details (click its row on the Nodes page, or its › button) have a **Charts** line that opens a box with one row per
+value (it stays open or closed as you left it, per browser): the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
 measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 
 The last hour (30-second points) is kept in the controller's memory only. Alongside it the controller keeps **seven days of 5-minute averages** and **90 days of daily averages** per node (about 60 KB a node in all), saved to `nodehist.json` in its data folder every ten minutes and when it stops, so a restart or update keeps them (the last few minutes before a hard crash are lost). Daily points follow UTC days. Nodes keep nothing. `GET /api/node-history?range=1h|24h|7d|90d` returns them; in the node details, the **1h / 24h / 7d / 90d** buttons above the charts switch between the last hour and the saved averages (the hover tooltip then shows the weekday and time, or the date for 90 days).

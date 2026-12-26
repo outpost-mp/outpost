@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -42,6 +43,9 @@ func (c *Controller) loadNodes() error {
 	// where the owner finds out what is wrong.
 	_ = c.loadList("the node list", c.nodesPath(), "Every node waits until the file is back; without a backup, use Add node on each.", decodeList(&list))
 	for _, n := range list {
+		if n.Hello != nil {
+			n.Hello.clean() // saved before a check was added, or edited by hand: as when it arrives
+		}
 		c.nodes[n.ID] = n
 	}
 	return nil
@@ -180,7 +184,8 @@ type nodeView struct {
 	Update      *UpdateStatus `json:"update,omitempty"`
 	Health      string        `json:"health,omitempty"` // amber or red when unreliable this week (node_health.go)
 	HealthNote  string        `json:"health_note,omitempty"`
-	ClockOff    int64         `json:"clock_off,omitempty"` // seconds its clock is ahead (or behind, below 0), when that is worth a word (clockwatch.go)
+	ExeUpdate   *exeUpdate    `json:"exe_update,omitempty"` // the program typed commands start there is old: how to update it (typed_command.go)
+	ClockOff    int64         `json:"clock_off,omitempty"`  // seconds its clock is ahead (or behind, below 0), when that is worth a word (clockwatch.go)
 }
 
 type jobSummary struct {
@@ -267,7 +272,7 @@ func (c *Controller) stateJSON(u *User) []byte {
 // withState builds the state view as u may see it and hands it to encode, under c.mu: the view holds pointers to live records.
 func (c *Controller) withState(u *User, encode func(map[string]any)) {
 	// Read before c.mu is taken: a slow or hung data disk must not hold up everything that waits for c.mu.
-	disk := stateDisk{rollbackTo: previousVersion(c.agentDir()), warning: c.diskWarning()}
+	disk := stateDisk{rollbackTo: previousVersion(c.agentDir()), warning: c.diskWarning(), oldProgram: oldTypedProgram()}
 	snaps := c.templateTaskSnaps() // task locks are never taken under c.mu, so the saved tasks' statuses are read first
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -278,6 +283,7 @@ func (c *Controller) withState(u *User, encode func(map[string]any)) {
 type stateDisk struct {
 	rollbackTo string // the version a rollback would go to
 	warning    string // the disk is low, or saving fails
+	oldProgram string // typed_command.go
 }
 
 // stateViewLocked builds the state view. It holds pointers to live records, so encode it before c.mu is released
@@ -285,6 +291,7 @@ type stateDisk struct {
 func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDisk) map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
 	clockWarning := c.clockWarningLocked(time.Now())
+	publicUpdates := c.updSourceLocked() == defaultSource()
 	lenders, running := c.lendersLocked(), c.runningByNodeLocked()
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: running[id],
@@ -297,6 +304,9 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 			v.LastSeen = &t
 		}
 		v.Heartbeat = c.peekLiveLocked(id).hb
+		if v.Online {
+			v.ExeUpdate = nodeExeUpdate(n.Hello, v.Heartbeat, publicUpdates)
+		}
 		v.OffHours = !n.Hours.open(time.Now())
 		if clockWarning == "" { // else it is the controller's clock that is off
 			v.ClockOff = c.clockOffLocked(id)
@@ -339,9 +349,14 @@ func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap, disk stateDis
 	} else if r := c.newerOwnReleaseLocked(); r != nil {
 		ctlImage = imageVersion(r)
 	}
+	var ctlExe *exeUpdate
+	if disk.oldProgram != "" {
+		ctlExe = exeUpdateFor(disk.oldProgram, Version, runtime.GOOS, runtime.GOARCH, publicUpdates)
+	}
 	return map[string]any{
 		"settings_rev": textRev(c.settingsSaved), // open Settings pages load again when it changes
 		"version":      Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
+		"controller_exe_update":  ctlExe,
 		"controller_rollback_to": disk.rollbackTo,
 		"controller_container":   inContainer(), "controller_image_to": ctlImage, // container.go
 		"fingerprint": c.fingerprint, "advertise": c.advertise,

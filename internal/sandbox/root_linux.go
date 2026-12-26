@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Private file tree. Landlock decides which files a command may open, but before ABI 9 (Linux 7.1) it
@@ -44,11 +47,41 @@ func showsWholeSystem(p *Policy) bool {
 	return false
 }
 
+// mountNSMark names the mount namespace this process is in ("" when the kernel does not say).
+func mountNSMark() string {
+	var st syscall.Stat_t
+	if err := syscall.Stat("/proc/self/ns/mnt", &st); err != nil {
+		return ""
+	}
+	return strconv.FormatUint(st.Ino, 10)
+}
+
+// freshMountNS says whether this process has mounts of its own, apart from those of the process that
+// asked for the private tree. outer is that process's mountNSMark. Building the tree replaces the root of
+// every process that shares the mounts, so started by hand as root, outside a namespace, this code
+// would take the machine's own file tree away.
+func freshMountNS(outer string) error {
+	refuse := errors.New("not in namespaces of its own (this helper is started by the node, never by hand)")
+	if own := mountNSMark(); outer == "" || own == "" || own == outer {
+		return refuse
+	}
+	// The mark can be made up. The node also always starts this helper in a user namespace with exactly one
+	// id (setNS); a shell on a machine or in an ordinary container has a wide range.
+	b, err := os.ReadFile("/proc/self/uid_map")
+	if f := strings.Fields(string(b)); err != nil || len(f) != 3 || f[2] != "1" {
+		return refuse
+	}
+	return nil
+}
+
 // enterPrivateRoot replaces this process's root. It needs a fresh user and mount namespace and
 // CAP_SYS_ADMIN in it, and must run before dropCaps and before Landlock (which forbids mounting).
 // A listed path that cannot be shown is left out and returned in skipped; one odd extra folder should not
 // stop every command on the node.
 func enterPrivateRoot(p *Policy) (skipped []error, err error) {
+	if err := freshMountNS(p.OuterMounts); err != nil {
+		return nil, err
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -78,11 +111,23 @@ func enterPrivateRoot(p *Policy) (skipped []error, err error) {
 	if err := devices(); err != nil {
 		return nil, err
 	}
-	paths := slices.Concat(p.RO, p.RW)
+	// What the command may only read first, each mount made read-only as it is shown: Landlock refuses
+	// opening those files for writing, but has no say over a file's mode, owner or times.
+	ro := slices.Clone(p.RO)
 	if p.Net {
-		paths = append(paths, resolverSockets...)
+		ro = append(ro, resolverSockets...)
 	}
-	for _, d := range paths {
+	t.ro = true
+	for _, d := range ro {
+		if privateDev[d] || d == "/dev" { // the command's own /dev stays; Build refuses it as a writable path too
+			continue
+		}
+		if err := t.show(d); err != nil {
+			skipped = append(skipped, fmt.Errorf("%s: %w", d, err))
+		}
+	}
+	t.ro, t.readOnly, t.shown = false, t.shown, nil
+	for _, d := range p.RW {
 		if privateDev[d] {
 			continue
 		}
@@ -116,11 +161,22 @@ var privateDev = map[string]bool{"/dev/shm": true, "/dev/pts": true, "/dev/ptmx"
 
 // rootTree fills the new root from the old one at oldRoot.
 type rootTree struct {
-	shown []string // real paths bound so far, with everything below them
+	ro       bool     // what is shown now is made read-only
+	shown    []string // real paths bound so far, with everything below them
+	readOnly []string // paths bound earlier and since made read-only; a writable path below one is bound again on top
 }
 
 func (t *rootTree) covered(path string) bool {
-	return slices.ContainsFunc(t.shown, func(s string) bool { return path == s || strings.HasPrefix(path, s+"/") })
+	return under(t.shown, path)
+}
+
+// exists says whether path is already there in the new tree, shown or not yet.
+func (t *rootTree) exists(path string) bool {
+	return under(t.shown, path) || under(t.readOnly, path)
+}
+
+func under(list []string, path string) bool {
+	return slices.ContainsFunc(list, func(s string) bool { return path == s || strings.HasPrefix(path, s+"/") })
 }
 
 // show makes one path of the machine appear at the same place in the new root. Links on the way are
@@ -153,7 +209,7 @@ func (t *rootTree) show(path string) error {
 			if links++; err != nil || links > 40 {
 				return nil
 			}
-			if !t.covered(next) {
+			if !t.exists(next) {
 				if err := os.Symlink(target, next); err != nil && !errors.Is(err, os.ErrExist) {
 					return err
 				}
@@ -170,7 +226,7 @@ func (t *rootTree) show(path string) error {
 			}
 			return t.bind(next, false)
 		}
-		if !t.covered(next) {
+		if !t.exists(next) {
 			if err := os.Mkdir(next, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
@@ -184,7 +240,7 @@ func (t *rootTree) bind(path string, dir bool) error {
 	if path == "/" || t.covered(path) {
 		return nil
 	}
-	if !dir {
+	if !dir && !t.exists(path) {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
 		if err != nil {
 			return err
@@ -194,8 +250,77 @@ func (t *rootTree) bind(path string, dir bool) error {
 	if err := syscall.Mount(oldRoot+path, path, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("show %s: %w", path, err)
 	}
+	if t.ro {
+		if err := readOnlyMounts(path); err != nil {
+			// Not shown at all rather than shown with its modes open to change. The mount just made is the
+			// top one at this path, so this takes away exactly it.
+			if e := syscall.Unmount(path, syscall.MNT_DETACH); e != nil {
+				return fmt.Errorf("read-only %s: %w (and it could not be taken away again: %v)", path, err, e)
+			}
+			return fmt.Errorf("read-only: %w", err)
+		}
+	}
 	t.shown = append(t.shown, path)
 	return nil
+}
+
+// readOnlyMounts makes the mount at path, and every mount below it, read-only and without setuid programs.
+func readOnlyMounts(path string) error {
+	err := unix.MountSetattr(unix.AT_FDCWD, path, unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY | unix.MOUNT_ATTR_NOSUID})
+	if err == nil {
+		return nil
+	}
+	// Before Linux 5.12, or refused by a container's list of system calls: one mount at a time. A mount
+	// that came from the machine keeps the options it had, which the kernel does not let this process drop.
+	b, rerr := os.ReadFile(oldRoot + "/proc/self/mountinfo")
+	if rerr != nil {
+		return err
+	}
+	done := false
+	for _, m := range mountsUnder(string(b), path) {
+		if e := syscall.Mount("", m.at, "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY|syscall.MS_NOSUID|m.flags, ""); e != nil {
+			return fmt.Errorf("%s: %w", m.at, e)
+		}
+		done = done || m.at == path
+	}
+	if !done {
+		return err
+	}
+	return nil
+}
+
+type mountAt struct {
+	at    string
+	flags uintptr // the options a remount must keep
+}
+
+// mountsUnder reads the mounts at and below path from the text of /proc/self/mountinfo.
+func mountsUnder(info, path string) []mountAt {
+	keep := map[string]uintptr{"nodev": syscall.MS_NODEV, "noexec": syscall.MS_NOEXEC, "noatime": syscall.MS_NOATIME,
+		"nodiratime": syscall.MS_NODIRATIME, "relatime": syscall.MS_RELATIME, "nosymfollow": unix.MS_NOSYMFOLLOW}
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	var out []mountAt
+	for _, line := range strings.Split(info, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		m := mountAt{at: unescape.Replace(f[4])}
+		if m.at != path && !strings.HasPrefix(m.at, path+"/") {
+			continue
+		}
+		for _, o := range strings.Split(f[5], ",") {
+			m.flags |= keep[o]
+		}
+		// Two mounts can sit on one place (an automount and what it mounted). A remount by path reaches the
+		// top one only, and the listing does not say which that is: ask for the options of both.
+		if i := slices.IndexFunc(out, func(o mountAt) bool { return o.at == m.at }); i >= 0 {
+			out[i].flags |= m.flags
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // devices adds the parts of /dev that are not plain device files: the usual links, and a /dev/shm and
@@ -226,10 +351,14 @@ func devices() error {
 }
 
 // probeRoot tries the private tree with the parts every policy has.
-func probeRoot() error {
+// outer is the mountNSMark of the process that asks.
+func probeRoot(outer string) error {
+	if err := freshMountNS(outer); err != nil { // before anything is touched
+		return err
+	}
 	if err := os.Chdir("/usr"); err != nil { // started from wherever the node was
 		return err
 	}
-	skipped, err := enterPrivateRoot(&Policy{Dir: "/usr", RO: sandboxSystemRO, RW: sandboxDevRW, Net: true})
+	skipped, err := enterPrivateRoot(&Policy{Dir: "/usr", RO: sandboxSystemRO, RW: sandboxDevRW, Net: true, OuterMounts: outer})
 	return errors.Join(append(skipped, err)...)
 }

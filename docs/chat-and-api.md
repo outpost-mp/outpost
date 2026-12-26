@@ -181,11 +181,11 @@ pages, sheets, slides, chapters or files and word count, and **Text** opens what
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"); text past about
-400,000 characters is cut (the chip says "cut to fit"); comments, and text deleted or moved away while changes were tracked, are left out of Word and OpenDocument files; an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
+400,000 characters is cut (the chip says "cut to fit"); comments, and text deleted or moved away while changes were tracked, are left out of Word and OpenDocument files; dates and times in an Excel workbook (`.xlsx`, `.xlsb`, `.xls`) are written as `2024-03-05 14:30`, other numbers as stored, without their format; a CSV file may have commas, semicolons or tabs between its columns; an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Office 97-2003 files (`.doc`, `.xls`, `.ppt`) are read for their text only:
 Word's text with tables as tab-separated cells and fields as their shown result, Excel cells with numbers as stored
-(a date shows as its serial number, because cell formats are not read) and string and number formula results, and the
+and string and number formula results, and the
 text of each PowerPoint slide, text boxes and tables after the title and the main text (speaker notes after the slides). Files from before Office 97 (Word 6 and 95, Excel 5 and 95) and password-protected ones are refused
 with a message. Tar archives (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`) are read like a `.zip`: a listing, then the text files and up to 10 documents inside (archives inside are listed only; at most 512 MB of an archive is walked, so a huge or bomb archive gets a shortened listing). A single gzip file such as `server.log.gz` or `report.pdf.gz` is read as the file inside (up to 64 MB unpacked). `.rar`, `.7z` and `.xz` archives are refused. Encrypted or password-protected files are untested. A file built to exhaust the controller is refused or cut instead: XML nested more than 512 levels deep stops being read there, a CSV or TSV with a record of more than about 20,000 columns is read as plain text, and a PDF whose pages unpack to more than about 1 GB of memory is refused with a message (PDFs are read in a separate process with that limit and a 30 second limit).
 
@@ -252,7 +252,7 @@ conversation, a round **↓** button appears above the message box and takes you
 
 **Editing, regenerating and branching.** Under your message, **Edit** changes it and answers again from
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
-**Branch** starts a new chat with the conversation up to that point (its images and instructions come
+**Branch** starts a new chat with the conversation up to that point (its images, files and instructions come
 too; a branch of a project conversation is a conversation of the same project, and the chat's connectors come along). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. A research report in a project conversation cannot be regenerated on its own: ask for the research again. **Copy** copies a message's text.
@@ -594,11 +594,20 @@ per-token rate or spend limits. The API is plain HTTPS
 with a self-signed certificate by default; keep it on your LAN, or put a trusted certificate in front
 before exposing it. Not tested against Hermes or the real cluster.
 
+### Documents in API requests
+
+A document sent in a request is turned into text on the controller, with the same reader as a document added to a chat, and
+put where it stood in the message: `file` parts with `file_data` on `/v1/chat/completions`, `input_file` with `file_data` on `/v1/responses`, and
+`document` blocks (`base64`, `text` or `content` sources) and `search_result` blocks on `/v1/messages`, also inside a `tool_result`. PDF, Word, Excel,
+PowerPoint, OpenDocument, text and the other kinds a chat reads work; the pictures and the layout in them are not seen. A document given by
+file id or web address, or one that cannot be read, is replaced by a short note that says why, so the model can tell you. Citations are not made.
+Sound (`input_audio`) is refused.
+
 ### Embeddings
 
 `POST /v1/embeddings` works like OpenAI's: `{"model": "auto", "input": "text" or ["text", ...]}` returns one
 vector per input, scaled to length 1, with `usage`. `encoding_format` may be `float` (default) or `base64`
-(what the OpenAI Python client asks for). Up to 512 inputs per call and 32,000 characters each. `dimensions` works with models
+(what the OpenAI Python client asks for). Up to 2,048 inputs per call and 32,000 characters each. `dimensions` works with models
 trained for shorter vectors (Nomic Embed Text v1.5, Qwen3 Embedding, EmbeddingGemma). Token arrays are refused: they are
 numbers from OpenAI's own tokenizer. LangChain sends them unless you set `check_embedding_ctx_length=False`. A **Chat only** token works here. `GET /v1/models` lists the ready
 embedding models with `"capabilities": ["embedding"]`. While no node is online the answer is 503 and says so.
@@ -623,7 +632,9 @@ with the embedding model above and indexed. Files are cut at headings, paragraph
 that goes on in the next passage repeats its first row, so a number keeps the name of its column. The file's name and the headings a passage stands
 under are searched with it and shown to the model. Lines repeated at the top or bottom of every page are left out. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders (a project's own does not count). While many files are being indexed the index is saved every now and then,
-not after each one, so a file shows as *indexing* for a moment longer and becomes *ready* once it is on disk.
+not after each one, so a file shows as *indexing* for a moment longer and becomes *ready* once it is on disk. When no node can embed right now
+(it is offline, restarting, paused or resting after a failed job), the files show *Waiting* with the reason and carry on by themselves; after 15 minutes
+without such a node they are marked failed, and *Re-index* tries them again.
 
 Where things live: the original files, the passages and the vectors are all on the **controller**
 (`data/stash/<id>/`). A node is only sent the passage text to embed, in memory, and sends vectors back; it
@@ -675,7 +686,7 @@ Text, base64 images, tools (`tool_use` and `tool_result` blocks, `tool_choice`),
 `temperature`, `top_p`, `top_k`, structured output (`output_config.format`), `thinking: {"type": "disabled"}`,
 `system` messages inside the conversation (they join the system prompt) and streaming (Anthropic's server-sent events) are translated to the same
 inference call as the OpenAI API. Message threads are refused in the way the libraries' tool runners expect, so they send the whole
-conversation instead. An image inside a `tool_result` is replaced by a short note. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
+conversation instead. An image inside a `tool_result` is replaced by a short note. [Documents](#documents-in-api-requests) are read as text. An answer stopped by a stop sequence says `end_turn`. `/anthropic/v1/models` lists the models. Thinking text from reasoning models is left out of the reply, server
 tools (Anthropic's web search, code execution and so on) are ignored, and
 `/v1/messages/count_tokens` gives an estimate (about 4 characters per token). When the line for a node has not moved for
 2 minutes the answer is `529 overloaded_error`, which clients retry after the time in its [`Retry-After` header](#when-the-cluster-is-busy). Node.js tools such as Claude Code
@@ -698,6 +709,7 @@ back to the model; `reasoning.effort` `none` or `minimal` asks a thinking model 
 as a failed turn. Hosted tools (web search, file search, computer use, code interpreter, shell) and input items with
 nothing a local model can use (hosted tool calls, compaction markers) are skipped, images given by web address or
 file id and images in a tool's output are replaced by a short note, and there is no `GET` or `DELETE` of a stored response.
+[Documents](#documents-in-api-requests) (`input_file` with `file_data`) are read as text.
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
@@ -1013,13 +1025,18 @@ Typing `/load <model> on <node>`, or simply `load <model> on <node>` (when the l
 
 The same `outpost` binary is a client for a controller: check the cluster, run tasks and saved tasks, load models and ask the cluster a question from a terminal or a CI job. It uses an API token (Settings → Security and tokens) and adds no server routes, so the controller's own checks decide what each token may do: most commands need **Full access**, loading models and node actions need an admin's Full access token, `saved run` also works with **Run saved tasks**, and `ask` with **Chat only**.
 
+`outpost help` lists everything the program does, `outpost help task` explains one group of commands, and `--help` behind a command (`outpost task run --help`) shows all its flags.
+
+**The first time**, make a token, then trust the controller's certificate. A controller makes its own certificate, so the first command says that it does not know it and shows its fingerprint: compare that with Settings → Security and tokens → Advanced in the web UI, and if it is the same, run the command once more with `--trust`. That is remembered on this machine.
+
 ```sh
 export OUTPOST_TOKEN=...                        # the token; read only from the environment
 export OUTPOST_CONTROLLER=https://192.0.2.10:8443   # https only: the token is never sent over plain http, except to this machine (127.0.0.1, localhost)
-outpost status                                  # nodes (online, model, busy) and how many tasks are active
+outpost status --trust                          # the first time only
+outpost status                                  # nodes (online, model, busy), how many tasks are active and how many wait for you
 outpost task list [--all]                       # your tasks, newest 20 unless --all
-outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
-outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait [--approve] [--timeout 2h]]
+outpost task get TASK_ID [--files DIR]          # status, tests, plan, what it needs from you; --files unzips the task's files into DIR
+outpost task run "Add a --version flag" [--project NAME] [--planner NODE|auto|claude|openrouter] [--attach FILE]... [--wait [--approve] [--timeout 2h]]
 outpost task wait ID [--approve] [--follow]     # attach to a task that is already running (same exit codes as run --wait)
 outpost task logs ID [--follow]                 # the task's event log; -f keeps printing until it ends
 outpost task answer ID "Python" "-"             # the planner's questions in order ("-": you decide), or a worker's question
@@ -1036,10 +1053,10 @@ outpost models load coder --node gpu-box [--ctx 32768] [--wait]
 outpost models unload gpu-box
 outpost models catalog [--coding]               # the built-in catalog: size, minimum RAM, which nodes it fits on
 outpost models add qwen2.5-coder-7b-q4km [--wait]               # a catalog ID
-outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller)
+outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller); --allow-local for one on your own network
 outpost models add owner/repo --file model-Q4_K_M.gguf [--mmproj F] [--store]   # a Hugging Face repo; --vllm for a vLLM folder model
 outpost projects                                # your projects (and the Inbox)
-outpost projects get PROJECT_ID --files DIR     # unzip the project's current files
+outpost projects get PROJECT --files DIR        # unzip the project's current files
 outpost ask "What does EADDRINUSE mean?"        # one answer, streamed; piped input goes below the prompt
 git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--think]
 outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
@@ -1058,13 +1075,17 @@ A NODE is a node's name, its ID, or the start of either (an ambiguous start list
 
 `--follow` on `task run --wait`, `task wait` and `saved run --wait` (Full access token) also prints the task's log lines to stderr as they come, like `task logs -f`. `models add --wait` shows the download every 10% and returns when the model is ready (0), failed (1) or `--timeout` passed (4, default 2 hours; the download continues). `nodes bench --wait` prints the result, or exits 1 when the benchmark fails.
 
-`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings → Security and tokens → Advanced in the web UI before you pass `--fingerprint` or `--trust`.
+`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). `--fingerprint` gives the certificate's fingerprint on the command line instead of `--trust`, for a CI job.
 
-`task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a spending cap that was reached, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+**In scripts.** Results go to stdout; progress, notes and errors go to stderr. `--json` prints the controller's own data. There are no colours. In a terminal a table is made to fit its width and long names end in `…`, except the name or ID in the first column (`outpost nodes --wide` shortens nothing); in a pipe or a file nothing is shortened. `outpost nodes` and `outpost status` say under the table (on stderr) why a node is in the state `error`. A command that was typed wrong exits with 2 and sends nothing.
+
+**Waiting.** Every `--wait` goes on through a controller restart: once it has reached the controller, it keeps trying for 3 minutes before it gives up with exit code 3. Ctrl+C stops only the waiting, and says how to pick it up again; the task, the download or the load goes on.
+
+`task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a spending cap that was reached, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error, or the task cannot be read (it was deleted, or the controller answers with errors), so how it ended is not known; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 `saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
 
-`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled, lost, crashed or killed, or it could not be started). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
+`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled, lost, crashed or killed, or it could not be started). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too, and so does closing the terminal or a pipe whose reader ends (`outpost exec box -- tail -f app.log | head`). The controller keeps a limited amount of output per job, so a very long output is cut with a note.
 
 ### Start a coding tool on the cluster (outpost launch)
 

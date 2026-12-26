@@ -112,7 +112,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 		case "add":
 			return cliModelAdd(args[1:], out, errOut)
 		default:
-			return cliUsage(errOut)
+			return cliUnknown("models", args[0], errOut)
 		}
 	}
 	var cc cliCommon
@@ -124,7 +124,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 	models, raw, err := c.models()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		var v struct {
@@ -137,7 +137,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 	st, _, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	on := map[string][]string{}
 	for i := range st.Nodes {
@@ -145,7 +145,7 @@ func cliModels(args []string, out, errOut io.Writer) int {
 			on[n.Heartbeat.LoadedModel] = append(on[n.Heartbeat.LoadedModel], n.label())
 		}
 	}
-	fmt.Fprintf(out, "%-44s %-12s %-9s %-10s %s\n", "MODEL", "STATUS", "SIZE", "KIND", "LOADED ON")
+	rows := [][]string{{"MODEL", "STATUS", "SIZE", "KIND", "LOADED ON"}}
 	for i := range models {
 		m := &models[i]
 		status := m.Status
@@ -157,7 +157,16 @@ func cliModels(args []string, out, errOut io.Writer) int {
 			sort.Strings(l)
 			where = strings.Join(l, ", ")
 		}
-		fmt.Fprintf(out, "%s %-12s %-9s %-10s %s\n", cliCol(m.Name, 44), status, cliSize(uint64(max(m.BytesTotal, 0))), modelKind(m), where)
+		rows = append(rows, []string{m.Name, status, cliSize(uint64(max(m.BytesTotal, 0))), modelKind(m), where})
+	}
+	cliTable(out, rows)
+	for i := range models {
+		if m := &models[i]; m.Status == "failed" && m.Error != "" {
+			fmt.Fprintf(errOut, "%s: %s\n", m.Name, cliLine(m.Error))
+		}
+	}
+	if len(models) == 0 {
+		fmt.Fprintln(errOut, "the library is empty: outpost models catalog lists models to add")
 	}
 	return cliOK
 }
@@ -165,18 +174,22 @@ func cliModels(args []string, out, errOut io.Writer) int {
 func cliModelLoad(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("models load", flag.ContinueOnError)
-	nodeArg := fs.String("node", "", "the node to load it on (needed when more than one node is online)")
-	ctx := fs.Int("ctx", 0, "context size in tokens (default: the size the controller suggests for this node)")
+	nodeArg := fs.String("node", "", "the `node` to load it on (needed when more than one node is online)")
+	ctx := fs.Int("ctx", 0, "context size in `tokens` (default: the size the controller suggests for this node)")
 	wait := fs.Bool("wait", false, "wait until the model answers")
 	timeout := fs.Duration("timeout", 15*time.Minute, "with --wait: stop waiting after this long")
 	pos, c, code := cliStart("models load", "MODEL [--node NODE] [--ctx N] [--wait] [--timeout 15m]", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
 	}
+	if *ctx < 0 {
+		fmt.Fprintln(errOut, "error: --ctx must be a number of tokens, like 32768")
+		return 2
+	}
 	st, raw, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	var node *cliNode
 	if *nodeArg != "" {
@@ -209,7 +222,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	models, _, err := c.models()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	m, err := findModel(models, pos[0])
 	if err != nil {
@@ -260,7 +273,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(node.ID)+"/load", strings.NewReader(string(body)), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
@@ -283,7 +296,9 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, timeout, poll time.Duration, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
 	grace := time.Now().Add(10 * poll)
-	failures, seen := 0, !wasReady
+	seen := !wasReady
+	var lost cliLost
+	defer cliStopNote(errOut, fmt.Sprintf("stopped waiting; %s goes on loading: outpost nodes shows it", model))()
 	for {
 		time.Sleep(poll)
 		var ops struct {
@@ -300,12 +315,12 @@ func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, time
 			_ = json.Unmarshal(raw, &ops)
 		}
 		if err != nil {
-			if failures++; failures >= waitMaxFailures {
+			if stop, _ := lost.giveUp(); stop || time.Now().Add(poll).After(deadline) {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
-			failures = 0
+			lost.ok()
 			if op := ops.Ops[nodeID]; op != nil && op.Target == model && (op.Updated == "" || op.Updated != c.oldOp) {
 				if op.State == "failed" {
 					fmt.Fprintf(errOut, "error: %s failed: %s\n", firstNonEmpty(op.Op, "load"), firstNonEmpty(op.Error, "no reason given"))
@@ -351,7 +366,7 @@ func cliModelUnload(args []string, out, errOut io.Writer) int {
 	st, _, err := c.state()
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
@@ -361,7 +376,7 @@ func cliModelUnload(args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/unload", strings.NewReader("{}"), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))

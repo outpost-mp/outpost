@@ -10,6 +10,7 @@ package main
 // versions inside a stored tail stay with it.
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -252,6 +253,15 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	// thread: ParentID is left empty), an agent's chat (which gets no tools) and
 	// with the same connectors.
 	nc.ProjectID, nc.Agent, nc.Connectors = ch.ProjectID, ch.Agent, append([]string(nil), ch.Connectors...)
+	var copyErr error
+	copyAll := func(from, to string, names ...string) {
+		for _, n := range names {
+			if copyErr != nil || n == "" { // "": it was never kept
+				continue
+			}
+			copyErr = copyChatFile(filepath.Join(from, n), filepath.Join(to, n))
+		}
+	}
 	for _, m := range ch.Messages[:i+1] {
 		m.Alts, m.Ver = nil, 0
 		if m.Opinion.working() { // it is on its way to the other chat
@@ -259,29 +269,32 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 		}
 		m.Runs = slices.Clone(m.Runs) // clearing the files of one chat must not reach the other (clearChatRuns)
 		nc.Messages = append(nc.Messages, m)
-		for _, n := range m.Images {
-			copyChatImage(filepath.Join(ch.dir, ch.ID+"-images", n), filepath.Join(nc.dir, nc.ID+"-images", n))
-		}
+		copyAll(ch.imagesDir(), nc.imagesDir(), m.Images...)
 		for _, d := range m.Docs {
-			copyChatImage(filepath.Join(ch.docsDir(), d.File), filepath.Join(nc.docsDir(), d.File))
-			if d.Orig != "" {
-				copyChatImage(filepath.Join(ch.docsDir(), d.Orig), filepath.Join(nc.docsDir(), d.Orig))
-			}
+			copyAll(ch.docsDir(), nc.docsDir(), d.File, d.Orig)
 		}
 		for _, r := range m.Runs {
 			for _, f := range r.Files {
-				copyChatImage(filepath.Join(ch.runsDir(), f.File), filepath.Join(nc.runsDir(), f.File))
+				copyAll(ch.runsDir(), nc.runsDir(), f.File)
 			}
 		}
 	}
 	stopCutOffResearch(nc.Messages, "stopped: this research was still running when the chat was branched, and went on in the first chat")
 	ch.mu.Unlock()
+	dropFiles := func() {
+		os.RemoveAll(nc.imagesDir())
+		os.RemoveAll(nc.docsDir())
+		os.RemoveAll(nc.runsDir())
+	}
+	if copyErr != nil { // without them the branch would look whole until someone opens a file, perhaps after the first chat is gone
+		dropFiles()
+		writeJSON(w, 507, map[string]string{"error": "the chat's files cannot be copied now, so no branch was made: " + explainErr(copyErr)})
+		return
+	}
 	c.chatMu.Lock()
 	if err := c.chatRoomLocked(nc.Owner, false); err != nil {
 		c.chatMu.Unlock()
-		os.RemoveAll(filepath.Join(nc.dir, nc.ID+"-images"))
-		os.RemoveAll(nc.docsDir())
-		os.RemoveAll(nc.runsDir())
+		dropFiles()
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
@@ -293,14 +306,19 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"id": nc.ID})
 }
 
-func copyChatImage(from, to string) {
+// copyChatFile copies one of a chat's files to its branch. One that is no longer there (cleared runs) is no error.
+func copyChatFile(from, to string) error {
 	b, err := os.ReadFile(from)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
-	if os.MkdirAll(filepath.Dir(to), 0o700) == nil {
-		_ = writeFileAtomic(to, b, 0o600)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
 	}
+	return writeFileAtomic(to, b, 0o600)
 }
 
 // handleChatInstructions sets this chat's instructions. "default": true also makes them the person's own

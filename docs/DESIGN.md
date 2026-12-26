@@ -21,7 +21,7 @@ Some of these rules are enforced by `cmd/outpost/web_terms_test.go` and `error_t
 | **model control** | | Automatic or Manual, in a node's details. |
 | **details** | card (for a node) | Nodes are rows with a details panel, not cards. |
 
-**Needs you** is the term for anything waiting on the person. (The project panels still say "Waiting on you"; use **Needs you** in new UI.)
+**Needs you** is the term for anything waiting on the person. (The same words everywhere, also in projects.)
 
 **Spelling and style.**
 - US English: color, license, gray, canceled in prose (the status word is **Stopped**).

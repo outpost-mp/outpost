@@ -67,6 +67,14 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   list you see when hovering over the node's sandbox badge. Abstract sockets (names without a file, used by some X
   servers) are only closed on Linux 6.12 or newer, or when the command's network is off. Do not put such a node's account in the docker group if the
   machine runs other people's commands.
+- A sandboxed command on Linux cannot set the setuid or setgid bit on a file or folder (`chmod u+s` and `chmod g+s`
+  fail with "Operation not permitted", and so does copying a folder that has the bit with its modes kept). Where
+  *readonly* is in the list you see when hovering over the node's sandbox badge, the folders a command may only read are
+  read-only for it in every way. Where it is missing (no user namespaces, or `OUTPOST_SANDBOX_EXTRA_RO=/`), a command
+  can still change the mode and the times of files that belong to the node's account in those folders; it cannot change
+  what is in them. Run such a node as an account of its own, not as root.
+  Sandboxed commands also get "not supported" from `io_uring` and `openat2`, as on an older kernel; programs fall back to the
+  ordinary calls.
 - On a kernel older than Linux 6.12 a sandboxed command can still stop other programs of the node's account; *signals*
   is then missing from the same list. Where *sockets* is missing, commands that run at the same time can see each
   other's shared memory (`/dev/shm`), and a file a command leaves there on purpose stays until the machine restarts.

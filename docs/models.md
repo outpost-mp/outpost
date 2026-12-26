@@ -87,7 +87,7 @@ online nodes it fits (hover for each node); the per-node detail is in the **Add 
 and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
 button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
 **Load on N nodes it fits** loads it on every online node where it fits fully in VRAM (this replaces
-whatever those nodes had loaded). **Load on…** opens a node picker (fit per node, and which model it
+whatever those nodes had loaded, and asks first when it would). **Load on…** opens a node picker (fit per node, and which model it
 would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
 (nodes download it) and loads it in one step. A **Recommended** tag shows which node a model is the pick for.
 

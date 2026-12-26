@@ -29,7 +29,7 @@ func cliModelCatalog(args []string, out, errOut io.Writer) int {
 	}
 	if _, err := c.getJSON("/api/models", &v); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	have := map[string]bool{}
 	for _, m := range v.Models {
@@ -45,7 +45,7 @@ func cliModelCatalog(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, string(cliJSON(list)))
 		return cliOK
 	}
-	fmt.Fprintf(out, "%-40s %-9s %-8s %-10s %s\n", "ID", "SIZE", "MIN RAM", "IN LIBRARY", "FITS ON")
+	rows := [][]string{{"ID", "SIZE", "MIN RAM", "IN LIBRARY", "FITS ON"}}
 	for _, e := range list {
 		var fits []string
 		for _, f := range v.Fits[e.ID] {
@@ -56,14 +56,15 @@ func cliModelCatalog(args []string, out, errOut io.Writer) int {
 		sort.Strings(fits)
 		where := "-"
 		if len(fits) > 0 {
-			where = cliClip(strings.Join(fits, ", "), 60)
+			where = strings.Join(fits, ", ")
 		}
 		lib := "no"
 		if have[e.ID] {
 			lib = "yes"
 		}
-		fmt.Fprintf(out, "%-40s %-9s %-8s %-10s %s\n", cliClip(e.ID, 40), cliSize(uint64(max(e.Bytes, 0))), fmt.Sprintf("%d GB", e.MinRAMGB), lib, where)
+		rows = append(rows, []string{e.ID, cliSize(uint64(max(e.Bytes, 0))), fmt.Sprintf("%d GB", e.MinRAMGB), lib, where})
 	}
+	cliTable(out, rows)
 	return cliOK
 }
 
@@ -118,7 +119,7 @@ func cliModelAdd(args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", "/api/models", strings.NewReader(string(body)), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
@@ -127,6 +128,9 @@ func cliModelAdd(args []string, out, errOut io.Writer) int {
 		}
 		if status == 400 && req["catalog_id"] != nil {
 			fmt.Fprintln(errOut, "see outpost models catalog for the IDs")
+		}
+		if req["url"] != nil && !*local && strings.Contains(string(b), "local network") {
+			fmt.Fprintln(errOut, "here that is --allow-local")
 		}
 		return cliFailed
 	}
@@ -146,17 +150,19 @@ var cliPauseWait = time.Minute
 // waitModel polls the library until the model is ready or failed, showing download progress now and then.
 func (c *cliClient) waitModel(name string, timeout, poll time.Duration, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
-	failures, lastPct, lastStatus := 0, -1, ""
+	lastPct, lastStatus := -1, ""
+	var lost cliLost
+	defer cliStopNote(errOut, fmt.Sprintf("stopped waiting; the download of %s goes on: outpost models shows it", name))()
 	var paused time.Time // since when
 	for {
 		models, _, err := c.models()
 		if err != nil {
-			if failures++; failures >= waitMaxFailures {
+			if stop, _ := lost.giveUp(); stop || time.Now().Add(poll).After(deadline) {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
-			failures = 0
+			lost.ok()
 			var m *cliModel
 			for i := range models {
 				if models[i].Name == name {
@@ -249,7 +255,7 @@ func cliNodeBench(args []string, out, errOut io.Writer) int {
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/benchmark", strings.NewReader("{}"), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
@@ -271,18 +277,19 @@ func cliNodeBench(args []string, out, errOut io.Writer) int {
 		failedAt = before.BenchFail.At
 	}
 	deadline := time.Now().Add(*timeout)
-	failures := 0
+	var lost cliLost
+	defer cliStopNote(errOut, "stopped waiting; the benchmark goes on, and the Nodes page shows its result")()
 	for time.Now().Before(deadline) {
 		time.Sleep(3 * time.Second)
 		_, s, err := read()
 		if err != nil {
-			if failures++; failures >= waitMaxFailures {
+			if stop, _ := lost.giveUp(); stop {
 				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			continue
 		}
-		failures = 0
+		lost.ok()
 		if s.BenchFail != nil && s.BenchFail.At.After(failedAt) {
 			fmt.Fprintf(errOut, "error: the benchmark failed: %s\n", s.BenchFail.Error)
 			return cliFailed
@@ -307,7 +314,7 @@ func cliProjects(args []string, out, errOut io.Writer) int {
 	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
 		args = args[1:]
 	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		return cliUsage(errOut)
+		return cliUnknown("projects", args[0], errOut)
 	}
 	var cc cliCommon
 	fs := flag.NewFlagSet("projects", flag.ContinueOnError)
@@ -325,16 +332,17 @@ func cliProjects(args []string, out, errOut io.Writer) int {
 	raw, err := c.getJSON("/api/projects", &list)
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if cc.asJSON {
 		fmt.Fprintln(out, string(raw))
 		return cliOK
 	}
-	fmt.Fprintf(out, "%-30s %-32s %-16s %s\n", "ID", "NAME", "PLANNER", "TESTS")
+	rows := [][]string{{"ID", "NAME", "PLANNER", "TESTS"}}
 	for _, p := range list {
-		fmt.Fprintf(out, "%-30s %s %s %s\n", p.ID, cliCol(p.Name, 32), cliCol(firstNonEmpty(p.Planner, "default"), 16), cliClip(firstNonEmpty(p.TestCommand, "-"), 40))
+		rows = append(rows, []string{p.ID, p.Name, firstNonEmpty(p.Planner, "default"), firstNonEmpty(p.TestCommand, "-")})
 	}
+	cliTable(out, rows)
 	return cliOK
 }
 
@@ -342,16 +350,25 @@ func cliProjects(args []string, out, errOut io.Writer) int {
 func cliProjectGet(args []string, out, errOut io.Writer) int {
 	var cc cliCommon
 	fs := flag.NewFlagSet("projects get", flag.ContinueOnError)
-	files := fs.String("files", "", "unzip the project's files into this folder")
-	pos, c, code := cliStart("projects get", "ID --files DIR", fs, &cc, args, 1, 1, out, errOut)
+	files := fs.String("files", "", "unzip the project's files into this `folder`")
+	pos, c, code := cliStart("projects get", "PROJECT --files DIR", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
 	}
 	if *files == "" {
-		fs.Usage()
+		fmt.Fprintf(errOut, "usage: outpost projects get %s --files DIR\n", shellJoin(shellSh, pos[:1]))
 		return 2
 	}
-	if err := c.downloadZip("/api/projects/"+url.PathEscape(pos[0])+"/download", *files); err != nil {
+	id, err := c.projectNamed(pos[0])
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", explainErr(err))
+		return cliErrCode(err)
+	}
+	if id == "inbox" {
+		fmt.Fprintln(errOut, "error: the Inbox holds tasks and has no files of its own: outpost task get ID --files DIR gets a task's")
+		return cliFailed
+	}
+	if err := c.downloadZip("/api/projects/"+url.PathEscape(id)+"/download", *files); err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliErrCode(err)
 	}

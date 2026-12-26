@@ -2,7 +2,10 @@ package main
 
 import (
 	"math"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 )
 
 // What a node reports is another machine's word. A node holds a key, but a broken or hostile one can still
@@ -73,6 +76,9 @@ func (hb *Heartbeat) clean() {
 	hb.PackageStoreBytes = clampI(hb.PackageStoreBytes, 0, maxReportedBytes)
 	hb.OOMKills, hb.ServerCrashes, hb.LastCrash = min(hb.OOMKills, maxReportedCounter), clampI(hb.ServerCrashes, 0, maxReportedCounter), cutText(hb.LastCrash)
 	hb.LoadedModel, hb.LlamaError, hb.Engine, hb.RPCEndpoint, hb.PausedBy = cutText(hb.LoadedModel), cutText(hb.LlamaError), cutText(hb.Engine), cutText(hb.RPCEndpoint), cutText(hb.PausedBy)
+	if !versionNameRe.MatchString(hb.OldProgram) {
+		hb.OldProgram = ""
+	}
 	if b := hb.Battery; b != nil {
 		b.Percent = clampI(b.Percent, -1, 100)
 	}
@@ -94,6 +100,9 @@ func (h *Hello) clean() {
 	h.UptimeS, h.MachineUptimeS = clampI(h.UptimeS, 0, maxReportedUptimeS), clampI(h.MachineUptimeS, 0, maxReportedUptimeS)
 	h.MissingGPUs = h.MissingGPUs[:min(len(h.MissingGPUs), maxReportedGPUs)]
 	h.LinkStory, h.RunID, h.SawLine = cutText(h.LinkStory), cleanText(h.RunID, 64), cleanText(h.SawLine, 64)
+	// A model whose file names do not stay in its folder is not a model this node holds (modelFileInside).
+	h.Models = slices.DeleteFunc(h.Models, func(m ModelInfo) bool { return !modelFilesInside(m.Files) })
+	h.StrayModels = slices.DeleteFunc(h.StrayModels, func(m StrayModel) bool { return !modelFilesInside(m.Files) })
 }
 
 // clean brings the speeds and counts a node measured for one model call into range.
@@ -176,4 +185,22 @@ var nodeBodyLimit = map[string]int{
 func nodeBodyTooBig(typ string, body []byte) bool {
 	limit, ok := nodeBodyLimit[typ]
 	return ok && len(body) > limit
+}
+
+// modelFileInside says whether p, the name of one file of a model, stays inside the model's folder on any
+// system: a relative path with forward slashes and no "..", drive letter, backslash or NUL. A file list
+// comes from another machine (a node's manifest) or from a saved record, and it is joined to a folder on the
+// controller, so every list is checked with this before it is kept, and again where a file is opened.
+func modelFileInside(p string) bool {
+	return p != "" && p != "." && len(p) <= 1024 && !strings.ContainsAny(p, "\\\x00:") && filepath.IsLocal(filepath.FromSlash(p))
+}
+
+// modelFilesInside is modelFileInside for a whole list.
+func modelFilesInside(files []ModelFile) bool {
+	for _, f := range files {
+		if !modelFileInside(f.Path) {
+			return false
+		}
+	}
+	return true
 }

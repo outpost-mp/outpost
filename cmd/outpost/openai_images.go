@@ -129,7 +129,7 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 	if gr.Count == 0 {
 		gr.Count = 1
 	}
-	if req.Size != "" {
+	if req.Size != "" && req.Size != "auto" {
 		ws, hs, ok := strings.Cut(req.Size, "x")
 		wv, e1 := strconv.Atoi(ws)
 		hv, e2 := strconv.Atoi(hs)

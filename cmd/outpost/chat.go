@@ -309,6 +309,18 @@ func (c *Controller) getChat(id string) *Chat {
 	return c.chats[id]
 }
 
+// allChats is every chat of the moment, for a caller that has to look into them: c.chatMu is not kept while waiting for
+// one chat, which holds its own lock while it is saved, on a slow disk for seconds. Every other chat would wait as well.
+func (c *Controller) allChats() []*Chat {
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	chats := make([]*Chat, 0, len(c.chats))
+	for _, ch := range c.chats {
+		chats = append(chats, ch)
+	}
+	return chats
+}
+
 func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats", c.auth(c.handleListChats))
 	mux.HandleFunc("POST /api/chats", c.auth(c.once(c.handleNewChat)))
@@ -391,16 +403,8 @@ func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
 
 // chatSummariesArch lists the active chats, or with archived the archived ones only.
 func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[string]any {
-	// c.chatMu is not kept while waiting for a chat: one that is being saved to a slow disk would hold up every other
-	// chat, and this runs each second while a page is open.
-	c.chatMu.Lock()
-	chats := make([]*Chat, 0, len(c.chats))
-	for _, ch := range c.chats {
-		chats = append(chats, ch)
-	}
-	c.chatMu.Unlock()
 	out := []map[string]any{}
-	for _, ch := range chats {
+	for _, ch := range c.allChats() {
 		ch.mu.Lock()
 		if !ch.deleted && owns(uid, ch.Owner) && ch.Archived == archived && c.chatInFilter(ch, filter) {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
@@ -487,7 +491,8 @@ func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
 	}
 	// Auto may still get a vision model: from a node that allows switching, or, after one question, from a node
 	// that could be allowed to (chatSwitch asks).
-	if !c.anyVisionNode(firstNonEmpty(req.Node, "auto")) && !(firstNonEmpty(req.Node, "auto") == "auto" && (c.anySwitchNode() || c.canOfferSwitch(needVision))) {
+	pref := firstNonEmpty(req.Node, "auto")
+	if !c.anyVisionNode(pref) && !c.visionNodeComing(pref) && !(pref == "auto" && (c.anySwitchNode() || c.canOfferSwitch(needVision))) {
 		return nil, errNoVisionChat
 	}
 	return imgs, nil
@@ -570,8 +575,10 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Command {
 		c.appendCommand(r, ch, req.Text)
-	} else {
-		c.startChatReplySkill(ch, req.Text, imgs, docs, "", sk)
+	} else if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, "", sk, "", false); err != nil {
+		c.removeChat(ch.ID) // it has no message
+		writeJSON(w, 507, map[string]string{"error": err.Error()})
+		return
 	}
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
@@ -622,8 +629,16 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if !c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once) {
-		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
+	if err := c.startChatReplyPicked(ch, req.Text, imgs, docs, req.ReplyTo, sk, req.Node, req.Once); err != nil {
+		code := 507
+		if errors.Is(err, errChatBusy) {
+			code = 409
+		} else {
+			ch.mu.Lock()
+			ch.needOverride = "" // it was for this message
+			ch.mu.Unlock()
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -691,26 +706,31 @@ func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, d
 
 // startChatReplySkill is startChatReplyAll with a skill the person picked for this message (nil for none).
 func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill) bool {
-	return c.startChatReplyPicked(ch, text, imgs, docs, replyTo, sk, "", false)
+	return c.startChatReplyPicked(ch, text, imgs, docs, replyTo, sk, "", false) == nil
 }
+
+var errChatBusy = errors.New("an answer is still being written: wait for it, or press Stop first")
 
 // startChatReplyPicked also takes the picker's choice, under the same lock: an automatic answer that starts just before
 // must not be given a paid model picked for this message. node "" leaves the choice as it is.
-func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool) bool {
+// It returns errChatBusy, or why the pictures could not be saved; then nothing was sent.
+func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill, node string, once bool) error {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
-		return false
+		return errChatBusy
+	}
+	names, err := ch.saveImages(imgs)
+	if err != nil { // a question about a picture that is not there gets an answer about nothing
+		ch.mu.Unlock()
+		log.Printf("chat %s: saving images failed: %v", ch.ID, explainErr(err))
+		return errors.New("the picture could not be saved, so the message was not sent: " + explainErr(err))
 	}
 	if node != "" {
 		ch.pickNodeLocked(node, once)
 	}
 	if replyTo != "" && ch.msgIndex(replyTo) < 0 {
 		replyTo = "" // not a message of this chat
-	}
-	names, err := ch.saveImages(imgs)
-	if err != nil {
-		log.Printf("chat %s: saving images failed: %v", ch.ID, explainErr(err))
 	}
 	id := newID("m")
 	msg := ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()}
@@ -719,7 +739,7 @@ func (c *Controller) startChatReplyPicked(ch *Chat, text string, imgs []llmImage
 	}
 	ch.Messages = append(ch.Messages, msg)
 	c.beginAnswerLocked(ch, nil, 0)
-	return true
+	return nil
 }
 
 // beginAnswerLocked answers the conversation as it stands (its last message is
@@ -1007,13 +1027,15 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		}
 		typed := text
 		text = quoteReply(msgs, m.ReplyTo) + text
+		codeDoc := false
 		for _, d := range m.Docs {
+			codeDoc = codeDoc || needCodeDocRe.MatchString(d.Name)
 			if doc != nil {
 				text += "\n\n" + docBlock(d, doc(d))
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != "")})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != "")})
 		if m.Role == "user" && len(m.Tasks) > 0 {
 			// The message was run as a task, not answered: say so, so the turns still alternate.
 			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})

@@ -44,6 +44,8 @@ func TestLayersSayWhatIsThere(t *testing.T) {
 		{sandboxCaps{ABI: 4}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4 tcp-rules"},
 		{sandboxCaps{ABI: 6}, "env caps rlimit landlock-v6 signals", "env caps rlimit landlock-v6 signals tcp-rules"},
 		{sandboxCaps{ABI: 5, UserNetNS: true, Seccomp: true}, "env caps rlimit landlock-v5", "env caps rlimit landlock-v5 netns seccomp"},
+		{sandboxCaps{ABI: 5, Root: true}, "env caps rlimit landlock-v5 sockets readonly", "env caps rlimit landlock-v5 sockets readonly tcp-rules"},
+		{sandboxCaps{ABI: 9}, "env caps rlimit landlock-v9 sockets signals", "env caps rlimit landlock-v9 sockets signals tcp-rules"},
 	} {
 		withCaps(t, tc.caps)
 		if b, s := strings.Join(Layers(Basic), " "), strings.Join(Layers(Strict), " "); b != tc.basic || s != tc.strict || Layers(Off) != nil {

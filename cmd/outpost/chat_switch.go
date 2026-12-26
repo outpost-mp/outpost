@@ -48,7 +48,11 @@ const (
 )
 
 var (
-	needCodeRe = regexp.MustCompile("(?i)```|\\b(func|def|class|import|package|return|const|let|var|struct|interface|select\\s+.+\\s+from|#include|stack trace|traceback|segfault|compile[rd]?|refactor|unit tests?|regex|goroutine|null pointer|exception|syntax error|bug|debug|function|script|algorithm|api endpoint|dockerfile|git (rebase|merge|commit))\\b|\\.(go|py|js|ts|tsx|jsx|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|sh|sql|html|css|json|ya?ml|toml)\\b")
+	// Words that people also use outside code (class, import, package, return, let, exception) count only where they
+	// look like code: "let me know when the package arrives" made a cluster load a coding model.
+	needCodeRe = regexp.MustCompile("(?i)```|\\b(func|def|struct|select\\s+.+\\s+from|stack trace|traceback|segfault|compile[rd]?|refactor|unit tests?|regex|goroutine|null pointer|syntax error|bug|debug|function|script|algorithm|api endpoint|dockerfile|git (rebase|merge|commit)|python|javascript|typescript|golang|java|kotlin|php|sql|bash|(throws|raises|catch|unhandled) (an? |the )?exception)\\b|#include\\b|\\bc\\+\\+|\\b(let|const|var)\\s+\\w+\\s*(:\\s*\\w+\\s*)?=|\\bclass\\s+\\w+\\s*(\\([\\w., ]*\\)\\s*:|\\{|:\\s*\\n)|\\breturn\\b[^\\n]*;|(?m:^\\s*(import|package)\\s+[\\w.\"']+;?\\s*$)|\\.(go|py|js|ts|tsx|jsx|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|sh|sql|html|css|json|ya?ml|toml)\\b")
+	// A program among the attached files.
+	needCodeDocRe = regexp.MustCompile(`(?i)\.(go|py|js|ts|tsx|jsx|rs|java|kt|c|cc|cpp|h|hpp|cs|rb|php|sh|sql)$`)
 )
 
 // classifyNeed says what the last user message needs: vision when an image is
@@ -61,7 +65,8 @@ func classifyNeed(hist []ChatMessage) string {
 	}
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {
-			if needCodeRe.MatchString(hist[i].Content) {
+			// What was typed: a document, a quoted answer or a page in the message says nothing about the question.
+			if hist[i].codeDoc || needCodeRe.MatchString(firstNonEmpty(hist[i].typed, hist[i].Content)) {
 				return needCoding
 			}
 			break

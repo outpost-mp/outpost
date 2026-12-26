@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -62,4 +64,47 @@ func TestPerfStash(t *testing.T) {
 			t.Errorf("%d passages: a new file takes %v, a search %v", n, add, search)
 		}
 	}
+}
+
+// TestPerfBigProject times what tasks do again and again in a project of many files: listing it with an .outpostignore,
+// and writing files. The limits are about five times what a 4-core cloud machine needs.
+func TestPerfBigProject(t *testing.T) {
+	timed := func(what string, limit time.Duration, f func()) {
+		start := time.Now()
+		f()
+		d := time.Since(start).Round(100 * time.Microsecond)
+		if t.Logf("%-40s %v (limit %v)", what, d, limit); d > limit {
+			t.Errorf("%s took %v, limit %v", what, d, limit)
+		}
+	}
+	tk := &Task{ID: "t", dir: t.TempDir(), Round: 1}
+	timed("a task writes 2,000 new files", 12*time.Second, func() {
+		for i := range 2000 {
+			if err := tk.writeFile(fmt.Sprintf("pkg%d/file%d.go", i%50, i), "package p\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	timed("it writes one of them 200 times", 3*time.Second, func() {
+		for range 200 {
+			if err := tk.writeFile("pkg7/file7.go", "package p\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	repo := t.TempDir()
+	for i := range 20_000 {
+		p := filepath.Join(repo, fmt.Sprintf("pkg%d", i%50), fmt.Sprintf("sub%d", i%7), fmt.Sprintf("file%d.go", i))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules := "*.key\n*.pem\nsecrets/\n/private\nbuild/**\n**/tmp/*.log\npkg9/sub1/\n!pkg9/sub1/file1.go\n*.min.js\n.env*\ndocs/**/draft\n*.bak\n"
+	if err := os.WriteFile(filepath.Join(repo, ignoreFileName), []byte(rules), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	timed("list 20,000 files with 12 ignore rules", 350*time.Millisecond, func() { listFilesText(repo, "") })
 }

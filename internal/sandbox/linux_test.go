@@ -53,7 +53,13 @@ func killProcGroup(cmd *exec.Cmd) {
 
 func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string) {
 	t.Helper()
-	root := t.TempDir()
+	return runSandboxedIn(t, t.TempDir(), mode, spec, nil)
+}
+
+// runSandboxedIn is runSandboxed with the folder that holds the job's folders chosen by the caller, who may
+// also change what the policy is built from.
+func runSandboxedIn(t *testing.T, root, mode string, spec ExecSpec, change func(*Input)) (r sbRun, dir string) {
+	t.Helper()
 	dir = filepath.Join(root, "work", "ws1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -64,8 +70,12 @@ func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string
 	if g, err := exec.LookPath("go"); err == nil {
 		goBin = filepath.Dir(g)
 	}
-	pol := Build(Input{Mode: mode, GoBin: goBin, Dir: dir, ToolDir: filepath.Join(root, "toolchains"), CacheDir: cache,
-		HostEnv: append(os.Environ(), "OUTPOST_SECRET=hunter2"), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+	in := Input{Mode: mode, GoBin: goBin, Dir: dir, ToolDir: filepath.Join(root, "toolchains"), CacheDir: cache,
+		HostEnv: append(os.Environ(), "OUTPOST_SECRET=hunter2"), Argv: spec.Argv, Env: spec.Env, Network: spec.Network}
+	if change != nil {
+		change(&in)
+	}
+	pol := Build(in)
 	cmd := exec.CommandContext(context.Background(), spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = dir
 	setProcGroup(cmd)

@@ -65,6 +65,6 @@
   {"names": ["syslog"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_SYSLOG"]}},
   {"names": ["bpf"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_BPF"]}},
   {"names": ["perf_event_open"], "action": "SCMP_ACT_ALLOW", "includes": {"caps": ["CAP_PERFMON"]}},
-  {"names": ["clone", "clone3", "unshare", "mount", "umount2", "pivot_root", "setns", "sethostname"], "action": "SCMP_ACT_ALLOW"}
+  {"names": ["clone", "clone3", "unshare", "mount", "umount2", "pivot_root", "setns", "sethostname", "mount_setattr"], "action": "SCMP_ACT_ALLOW"}
  ]
 }

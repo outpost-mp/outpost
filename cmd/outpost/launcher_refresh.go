@@ -37,9 +37,10 @@ import (
 )
 
 // launcherInfo is how a program file says its launcher generation. The number goes up by one when something the installed outpost.exe itself does must reach nodes that are
-// only updated from the web UI: the service loop, the tray's switch to the newest version, or `uninstall node`.
+// only updated from the web UI: the service loop, the tray's switch to the newest version, `uninstall node`, or passing
+// typed commands on to the version the node runs (2, typed_command.go).
 // Do not raise it for anything else.
-const launcherInfo = "OUTPOST_LAUNCHER|1|"
+const launcherInfo = "OUTPOST_LAUNCHER|2|"
 
 var launcherInfoRe = regexp.MustCompile(`OUTPOST_LAUNCHER\|([0-9]{1,6})\|`)
 

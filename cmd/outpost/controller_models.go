@@ -402,6 +402,13 @@ func (c *Controller) loadModels() {
 		if m.Storage == "" {
 			m.Storage = "controller"
 		}
+		if !modelFilesInside(m.Files) || slices.ContainsFunc(m.HFFiles, func(p string) bool { return !modelFileInside(p) }) {
+			// Never written by Outpost itself since the file lists are checked as they arrive. The record
+			// stays listed, without its files, so it can be removed on the Models page.
+			log.Printf("model %s: its saved file list leads outside its folder; not used", m.Name)
+			m.Files, m.HFFiles, m.Status, m.WaitNet, m.Repo = nil, nil, "failed", false, "" // nothing left that Retry could work from
+			m.Error = "the saved file list of this model is damaged; remove the model and add it again"
+		}
 		resume := m.ResumeOnStart
 		m.ResumeOnStart = false // the mark is for this start only (markDownloadsForResume)
 		if m.Status == "downloading" && m.Storage != "direct" && resume {
@@ -1160,12 +1167,16 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 503, ErrInfo{Code: "share_offline", Message: "the network folder that holds this model is not responding"})
 		return
 	}
+	if !modelFileInside(f.Path) {
+		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model not available"})
+		return
+	}
 	if share != "" && !shareFileInside(c.shareRoot(share), filepath.Join(dir, f.Path)) {
 		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model file leads outside its network folder"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, filepath.Join(dir, f.Path))
+	http.ServeFile(w, r, filepath.Join(dir, filepath.FromSlash(f.Path)))
 }
 
 // handleHFFiles lists .gguf files in a Hugging Face repo, grouping split parts.

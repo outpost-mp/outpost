@@ -30,7 +30,8 @@ type roundManifest struct {
 	// Times says when the round first wrote each file: the tasks of a project change the same files, and this puts
 	// their changes in order (tasks_putback.go). Rounds kept by older versions have none.
 	Times map[string]time.Time `json:"times,omitempty"`
-	// Last says when the round last wrote each file (or removed it): another task may have changed it since Times.
+	// Last says when the round last wrote a file (or removed it) that it had written before: another task may have
+	// changed it since Times.
 	Last map[string]time.Time `json:"last,omitempty"`
 }
 
@@ -78,11 +79,44 @@ func (t *Task) snapshot(rel string) error {
 	dir := t.roundDir(max(n, 1))
 	snapMu.Lock()
 	defer snapMu.Unlock()
-	m := readManifest(dir)
+	m := manifestToWriteLocked(dir)
 	if err := t.keepLocked(dir, &m, shortRel(rel), time.Now()); err != nil {
 		return err
 	}
-	return saveManifest(dir, m)
+	if err := saveManifest(dir, m); err != nil {
+		return err
+	}
+	if st, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+		if len(lastManifests) >= 8 { // tasks that write at the same time
+			clear(lastManifests)
+		}
+		lastManifests[dir] = savedManifest{m, st}
+	}
+	return nil
+}
+
+// lastManifests are the manifests that snapshot saved last, by folder: a task that writes thousands of files would
+// otherwise read a growing list again for each of them. snapMu guards it, and only snapshot uses it.
+var lastManifests = map[string]savedManifest{}
+
+type savedManifest struct {
+	m    roundManifest
+	file os.FileInfo
+}
+
+// manifestToWriteLocked is readManifest for snapshot, which changes what it gets and saves it. It takes the manifest out
+// of lastManifests, so that nothing is left there when that fails. A file that is not the one snapshot saved (each save
+// makes a new one) is read. snapMu is held.
+func manifestToWriteLocked(dir string) roundManifest {
+	last, ok := lastManifests[dir]
+	delete(lastManifests, dir)
+	if ok {
+		st, err := os.Stat(filepath.Join(dir, "manifest.json"))
+		if err == nil && os.SameFile(st, last.file) && st.ModTime().Equal(last.file.ModTime()) && st.Size() == last.file.Size() {
+			return last.m
+		}
+	}
+	return readManifest(dir)
 }
 
 // keepStart keeps what the files of an attached zip are about to replace, as round 0. After a restart on the way the
@@ -116,11 +150,11 @@ func (t *Task) keepLocked(dir string, m *roundManifest, rel string, now time.Tim
 	if err != nil {
 		return err
 	}
-	if m.Last == nil {
-		m.Last = map[string]time.Time{}
-	}
-	m.Last[rel] = now
 	if _, done := m.Files[rel]; done {
+		if m.Last == nil {
+			m.Last = map[string]time.Time{}
+		}
+		m.Last[rel] = now
 		return nil
 	}
 	old, err := os.ReadFile(cur)
@@ -149,6 +183,7 @@ func (t *Task) keepLocked(dir string, m *roundManifest, rel string, now time.Tim
 		m.Times = map[string]time.Time{}
 	}
 	m.Times[rel] = now
+	delete(m.Last, rel)
 	return nil
 }
 

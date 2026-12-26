@@ -4,7 +4,7 @@
 // same conversation view as the Chat page (chat.js, moved in by pjPlaceChat) with the
 // project's planner as its default model and an Ask | Task | Research switch, and the
 // Threads panel on the right (artifacts, the project's conversations, then its tasks grouped
-// as Waiting on you, Working, Idle and Resolved). #/projects/<id>/chats/<chat> opens one
+// as Needs you, Working, Idle and Resolved). #/projects/<id>/chats/<chat> opens one
 // conversation (#/projects/<id> the most recent). Files and settings open as dialogs.
 
 let pjData = null, pjDataFor = '', pjFetchedAt = 0, pjFetching = false;
@@ -52,10 +52,10 @@ function renderProjects() {
   const cards = shownP.map((p) => {
     const c = projectCounts(p.id);
     const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
-    const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
+    const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} need${c.waiting === 1 ? 's' : ''} you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name" dir="auto">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
+      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'}${p.tasks ? ` · ${p.tasks} task${p.tasks === 1 ? '' : 's'}` : ''}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
       <span class="pj-card-pills">${pills}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
@@ -279,7 +279,7 @@ function pjSteps(t, f) {
   const st = (f && f.steps) || [];
   if (st.length < 2) return '';
   const done = st.filter((x) => x.status === 'done').length;
-  return `<details class="pj-steps" ${WORKING.includes(t.status) ? 'open' : ''}><summary>${done} of ${st.length} steps done</summary><ul>${st.map((x) => `<li>${statusIcon(PJ_STEP_ICON[x.status] || 'queued', x.status)}<span>${esc(x.title)}</span></li>`).join('')}</ul></details>`;
+  return `<details class="pj-steps" ${WORKING.includes(t.status) ? 'open' : ''}><summary>${done ? `${done} of ${st.length} steps done` : `${st.length} steps`}</summary><ul>${st.map((x) => `<li>${statusIcon(PJ_STEP_ICON[x.status] || 'queued', x.status)}<span>${esc(x.title)}</span></li>`).join('')}</ul></details>`;
 }
 function pjTaskLine(t, f) {
   const tone = taskTone(t);
@@ -404,7 +404,7 @@ function pjStrip(subs, cls = 'strip') {
 }
 function pjTaskMeta(t, cnt = true) {
   const bits = [statusWord(t)];
-  if (cnt && t.total && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
+  if (cnt && t.total && t.status !== 'awaiting_approval' && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
   if (t.round > 1) bits.push('request ' + t.round);
   return bits.join(' · ');
 }
@@ -523,7 +523,7 @@ const PJ_CONV_ROWS = 8; // rows before "Show all"
 function pjConvRow(c) {
   const main = !pjIsThread(c);
   const active = main ? chatProject === pageArg && chatWant === c.id : paneChatSide === c.id;
-  const sub = (main ? 'Project chat · ' : '') + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : c.waiting ? 'Waiting on you' : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
+  const sub = (main ? 'Project chat · ' : '') + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : c.waiting ? 'Needs you' : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
   return `<div class="pj-row pj-conv-row g-conv ${main ? 'pj-mainchat' : ''} ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}" ${main ? 'data-main="1"' : ''}>${c.waiting && !c.busy ? statusIcon('needs', 'Waiting on you') : statusIcon(c.busy ? 'chatbusy' : 'chat')}
     <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1" dir="auto">${esc(c.title)}</span><span class="pj-row-m ${c.waiting && !c.busy ? 'needs' : ''}">${sub}</span></a>
     <span class="pj-row-r"><span>${ago(c.updated).replace(' ago', '')}</span><button class="pj-rb pj-conv-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></span></div>`;
@@ -587,7 +587,7 @@ function renderPjPanel(p) {
   if (q) { // a search shows matches in every group, Resolved open, and the conversations that match
     const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => fold(c.title).includes(q));
     const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Threads</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
-    const body = cs + sec('waiting', 'Waiting on you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
+    const body = cs + sec('waiting', 'Needs you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
   const shown = arts.slice(0, PJ_ARTS_ROW);
@@ -599,7 +599,7 @@ function renderPjPanel(p) {
   const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
   return `${artsSec}
     ${pjConvSection(p)}
-    ${sec('waiting', 'Waiting on you')}
+    ${sec('waiting', 'Needs you')}
     ${sec('working', 'Working', groups.working.length > 1 ? '<span class="pj-note" title="One task works at a time; the rest are queued">one at a time</span>' : '')}
     ${sec('idle', 'Idle', groups.idle.some(canResolve) && !pjFolded.has('idle') ? '<span class="spacer"></span><button class="link-btn" data-act="proj-resolve-all">Resolve all</button>' : '')}
     ${none}${list.length ? sec('resolved', 'Resolved') : ''}`;
@@ -1187,7 +1187,7 @@ function renderSidePins() {
     const w = projectCounts(p.id).waiting;
     const cls = [page === 'project' && pageArg === p.id ? 'active' : '', ctxProjId === p.id ? 'menu-open' : ''].join(' ');
     return `<div class="side-pin ${cls}" data-proj="${esc(p.id)}"><a class="side-pin-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete">
-      <span class="side-pin-name" dir="auto">${esc(p.name)}</span>${w ? `<span class="side-pin-n" title="${w} waiting on you">${w}</span>` : ''}</a>
+      <span class="side-pin-name" dir="auto">${esc(p.name)}</span>${w ? `<span class="side-pin-n" title="${w} need${w === 1 ? 's' : ''} you">${w}</span>` : ''}</a>
       <button class="side-task-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join(''));
 }

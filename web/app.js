@@ -128,6 +128,15 @@ function toast(msg, ms = 2600) {
   const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); srSay(msg);
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms);
 }
+// A system by the name people use: sysName('darwin', 'arm64') and sysName('darwin-arm64') are "Mac (Apple Silicon)". The
+// plain case (Linux and Windows on Intel or AMD) needs no processor; short leaves it out everywhere.
+function sysName(os, arch, short) {
+  if (os && !arch && os.includes('-')) [os, arch] = os.split('-');
+  const n = { linux: 'Linux', windows: 'Windows', darwin: short ? 'macOS' : 'Mac' }[os] || os || 'unknown';
+  if (short || !arch) return n;
+  if (os === 'darwin') return n + (arch === 'arm64' ? ' (Apple Silicon)' : ' (Intel)');
+  return n + (arch === 'arm64' ? ' (ARM)' : '');
+}
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function bytes(n) {
   if (!n) return '0 B';
@@ -969,7 +978,7 @@ function sideTaskHTML(t, projectName, tagGroup, snip) {
     ? `<input class="side-rename" id="side-rename" value="${esc(t.title)}" maxlength="120" aria-label="New name for this task">`
     : `<span class="side-task-title" dir="auto">${t.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}${esc(t.title)}</span>`;
   return `<div class="side-task ${cls}" draggable="true" data-task="${esc(t.id)}">
-    <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
+    <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(t.title + '\n' + statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
       ${statusIcon(taskIconKey(t))}
       <span class="side-task-text">${renamingId === t.id ? title : sideTitleLine(t.id, title)}
       ${sideMetaHTML(groupTag(tagGroup, !projectName) + (projectName ? esc(projectName) : ''), t.needs_you)}${snipHTML(snip)}</span></a>
@@ -1040,6 +1049,20 @@ async function copyText(text) {
   ta.remove();
   if (!ok) throw new Error('the browser blocked copying');
 }
+// typedExeNote: the program that typed commands start on a machine (u, from typed_command.go) is so old that it neither
+// says so nor passes them on to the version that runs there. Updates here cannot replace it: only root may.
+function typedExeNote(u, who) {
+  if (!u) return '';
+  const how = u.fetches ? `Paste this on that machine once. It downloads v${esc(u.want)}, checks it and installs it; nothing restarts.${u.want.includes('-') ? ' If it answers 404, that build is no longer on GitHub: update first.' : ''}`
+    : `Put the file <code>${esc(u.file)}</code> of v${esc(u.want)} in your home folder on that machine, then paste this there once.`;
+  return `<div class="note u15">Commands typed on ${who} machine (<code>outpost …</code>) still run v${esc(u.have)}. ${how}
+    <div class="codebox u4"><span>${esc(u.cmd)}</span><button data-copy-cmd="${esc(u.cmd)}">Copy</button></div></div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copy-cmd]');
+  if (!b) return;
+  try { await copyText(b.dataset.copyCmd); toast('Copied'); } catch (x) { toast('Select the command and copy it'); }
+});
 const taskLink = (id) => location.origin + location.pathname + '#/tasks/' + id;
 
 async function renameTask(id, title) {
@@ -1348,8 +1371,10 @@ function renderJobs() {
   setHTML('jobs', !jobs.length ? `<div class="empty">${state.jobs.length ? 'No jobs match.' : 'No jobs yet.'}</div>` :
     `<div class="table-wrap"><table><thead><tr><th>Status</th><th>Node</th><th>What</th><th>Started</th></tr></thead><tbody>${
       jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td>${esc(j.node_name)}</td><td class="cmd"><button type="button" class="row-btn">${esc(j.command)}</button></td><td>${ago(j.created)}</td></tr>`).join('')
-    }</tbody></table></div>${all.length > jobs.length ? `<div class="jobs-more"><button class="small" data-act="jobs-more">Show ${Math.min(JOBS_STEP * 3, all.length - jobs.length)} more</button> <span class="sub">${all.length - jobs.length} not shown</span></div>` : ''}`);
+    }</tbody></table></div>${all.length > jobs.length ? `<div class="jobs-more"><button class="small" data-act="jobs-more">Show ${jobsMoreN(all.length - jobs.length)} more</button>${jobsMoreN(all.length - jobs.length) < all.length - jobs.length ? ` <span class="sub">${all.length - jobs.length} not shown</span>` : ''}</div>` : ''}`);
 }
+// A step at a time, and the rest at once when it is little more than a step.
+const jobsMoreN = (left) => (left <= JOBS_STEP * 4 ? left : JOBS_STEP * 3);
 $('jobs-node').addEventListener('change', () => { jobsNode = $('jobs-node').value; jobsLimit = JOBS_STEP; renderJobs(); });
 $('jobs-status').addEventListener('change', () => { jobsStatus = $('jobs-status').value; jobsLimit = JOBS_STEP; renderJobs(); });
 $('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJobs(); });

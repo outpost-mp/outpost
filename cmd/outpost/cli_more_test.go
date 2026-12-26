@@ -207,7 +207,7 @@ func TestCLINodesListLogsAndActions(t *testing.T) {
 	if code, _, e := s.run(t, "tok", "nodes", "restart", "gpu"); code != cliFailed || !strings.Contains(e, "more than one") {
 		t.Fatalf("ambiguous restart: %d %q", code, e)
 	}
-	if code, _, e := s.run(t, "bad", "nodes"); code != cliConnError || !strings.Contains(e, "login required") {
+	if code, _, e := s.run(t, "bad", "nodes"); code != cliConnError || !strings.Contains(e, "refused the token (401)") {
 		t.Fatalf("bad token: %d %q", code, e)
 	}
 }
@@ -300,7 +300,7 @@ func TestCLIAskStreamsAndReadsStdin(t *testing.T) {
 		t.Fatalf("empty prompt: %d", code)
 	}
 	cliStdinPiped = func() bool { return false }
-	if code, _, e := s.run(t, "bad", "ask", "hi"); code != cliConnError || !strings.Contains(e, "missing or unknown API token") {
+	if code, _, e := s.run(t, "bad", "ask", "hi"); code != cliConnError || !strings.Contains(e, "refused the token (401)") {
 		t.Fatalf("bad token: %d %q", code, e)
 	}
 }

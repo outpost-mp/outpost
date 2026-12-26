@@ -97,6 +97,7 @@ var programStartsDecided = map[string]string{
 	"relaunch_windows.go:runChildLoop":          "the launcher runs its child for as long as the node runs",
 	"relaunch_windows.go:relaunch":              "starts the next version and does not wait for it",
 	"service_windows.go:loop":                   "the service runs its child for as long as the node runs",
+	"typed_command_windows.go:passOn":           "a command a person typed, run by the newer program: it takes as long as that command does",
 	"tray_newest_windows.go:traySwitchToNewest": "starts the newest tray and does not wait for it",
 	"install_windows.go:startTrayDetached":      "starts the tray and does not wait for it",
 	"tray_launch_linux.go:launchTrayNow":        "starts the tray and does not wait for it",
@@ -400,6 +401,7 @@ var droppedReads = map[string]struct {
 }{
 	"admin.go":                  {1, "the password record of versions before accounts; users.json is read by loadUsers"},
 	"agent.go":                  {1, "a project file the agent shows to the model"},
+	"typed_command_unix.go":     {1, "the Mac service's definition: without it there is no installed node"},
 	"node_toolinstall.go":       {1, "apt-get's output, for an error message"},
 	"cad.go":                    {1, "shows a model's code; an empty answer when it is gone"},
 	"chat_run_files.go":         {1, "a file an earlier answer made, handed to a new run: one that is gone is left out"},

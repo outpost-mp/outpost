@@ -1,5 +1,5 @@
-# Threads pane "Waiting on you" marker: a thread whose last answer asks the owner something shows the
-# amber waiting icon and the line "Waiting on you". The stub answers never end with a question, so the
+# Threads pane "Needs you" marker: a thread whose last answer asks the owner something shows the
+# amber waiting icon and the line "Needs you". The stub answers never end with a question, so the
 # list response is edited in the browser (the Go test TestListChatsMarksWaitingThreads covers the
 # server side). Light, dark and phone shots in $OUTPOST_E2E_DIR/shots/waitmark/.
 import asyncio, json, os
@@ -43,7 +43,7 @@ async def main():
                 if await pg.locator(".pj-conv-row .pj-row-m.needs").count() == 1: break
                 await pg.wait_for_timeout(100)
             assert await pg.locator(".pj-conv-row .pj-row-m.needs").count() == 1, "one waiting row"
-            assert "Waiting on you" in await pg.inner_text(".pj-conv-row .pj-row-m.needs")
+            assert "Needs you" in await pg.inner_text(".pj-conv-row .pj-row-m.needs")
             await pg.screenshot(path=OUT + name + ".png")
             await pg.unroute_all(behavior="ignoreErrors")  # a poll still in the route handler must not fail the close (WebKit)
             await ctx.close()

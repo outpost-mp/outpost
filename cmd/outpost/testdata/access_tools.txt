@@ -128,3 +128,4 @@ chat    cli      launch.claude      # an MCP only token for the cluster tools, a
 chat    cli      launch.codex
 chat    cli      launch.opencode
 none    cli      version
+none    cli      help

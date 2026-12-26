@@ -99,6 +99,7 @@ async def main():
                 await pg.wait_for_function("() => [...document.querySelectorAll('#node-drawer .hist-row .k')].some((k) => k.textContent === 'Prompt')", timeout=120000)
             except Exception:
                 pass
+            if not await pg.locator("#node-drawer .hist-fold[open]").count(): await pg.click("#node-drawer .hist-fold > summary")
             rows = await pg.locator("#node-drawer .hist-row .k").all_inner_texts()
             check("First token" in rows and "Prompt" in rows, "1h rows: %s" % rows)
             await pg.screenshot(path=S + "nodes-1h-" + scheme + ".png")

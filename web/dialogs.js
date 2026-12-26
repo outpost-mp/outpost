@@ -3,6 +3,7 @@
 
 // ---------- add node ----------
 let addToken = null;
+let addJoined = ''; // the node that used the last code, for the button beside the note about it
 let addFetching = false; // the controller is downloading the other systems' programs
 function renderAddCmds() {
   if (!addToken) return;
@@ -24,7 +25,8 @@ async function freshAddToken() {
       if (st.status === 'valid' && left > 5 * 60 * 1000) return null;
       if (st.status === 'used') {
         addToken = await post('/api/tokens');
-        return `${st.node || 'A node'} joined with the last code. This is a new one.`;
+        addJoined = st.node || '';
+        return `✓ ${st.node || 'A node'} joined. The code below is a new one, for the next machine.`;
       }
     } catch (e) { if (e.message === SIGNED_OUT) throw e; }
   }
@@ -42,9 +44,9 @@ function addOsRender() {
   const missing = want.filter((p) => !have.includes(p)), np = $('add-noplat');
   const newer = (addToken && addToken.newer) || {}, late = addFetching ? [] : missing.filter((p) => newer[p]), none = missing.filter((p) => !late.includes(p));
   const notes = [];
-  if (none.length) notes.push(`The one-paste command needs each system's program on this controller. Missing: ${none.join(', ')}. ${addFetching ? 'The controller is downloading them; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}`);
+  if (none.length) notes.push(`The one-paste command needs each system's program on this controller. Missing: ${none.map((p) => sysName(p)).join(', ')}. ${addFetching ? 'The controller is downloading them; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}`);
   // A stored program newer than the controller is never handed out (controller_addnode.go).
-  if (late.length) notes.push(`This controller runs ${addToken.version}, but its programs for ${late.map((p) => `${p} (${newer[p]})`).join(', ')} are newer, and a new node must not be newer than its controller. Update the controller on the Nodes page first.`);
+  if (late.length) notes.push(`This controller runs ${addToken.version}, but its programs for ${late.map((p) => `${sysName(p)} (${newer[p]})`).join(', ')} are newer, and a new node must not be newer than its controller. Update the controller on the Nodes page first.`);
   np.textContent = notes.join(' ');
   np.classList.toggle('hidden', !missing.length);
   // Download links for "Other ways": the controller serves each program to a holder of the join code.
@@ -66,6 +68,14 @@ function showAddToken(note) {
   addOsRender();
   const n = $('add-note');
   n.textContent = note || ''; n.classList.toggle('hidden', !note);
+  const nd = note && addJoined && state && state.nodes.find((x) => x.id === addJoined || nodeName(x) === addJoined);
+  if (nd) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'small'; b.id = 'add-open'; b.textContent = 'Load a model on it…';
+    b.onclick = () => { closeModal('modal-add'); location.hash = '#/nodes'; openNodeDrawer(nd.id); };
+    n.append(' ', b);
+  }
+  addJoined = '';
 }
 let addTimer = null;
 async function pollAddToken() {
@@ -399,6 +409,9 @@ document.addEventListener('click', async (e) => {
       case 'catalog-add': await post('/api/models', { catalog_id: id, storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break;
       case 'model-load-fit': {
         const fits = ((models.fits || {})[el.dataset.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
+        // Models that are in use there now would be gone: name them first.
+        const swaps = fits.map((f) => [f, (nodeById(f.node_id) || {}).heartbeat]).filter(([, hb]) => hb && hb.loaded_model && hb.loaded_model !== el.dataset.name);
+        if (swaps.length && !await askConfirm(`Load ${el.dataset.name} on ${fits.map((f) => f.name).join(', ')}? It takes the place of ${swaps.map(([f, hb]) => `${hb.loaded_model} on ${f.name}`).join(', ')}.`, { ok: 'Load' })) break;
         const res = await Promise.allSettled(fits.map((f) => post(`/api/nodes/${f.node_id}/load`, { name: el.dataset.name })));
         const bad = res.filter((r) => r.status === 'rejected').length;
         toast(bad ? `Started on ${countOf(fits.length - bad, 'node')}; ${bad} failed to start` : `Loading on ${fits.map((f) => f.name).join(', ')}; progress shows in each node's details`); break;
@@ -451,7 +464,7 @@ document.addEventListener('click', async (e) => {
         if (!await askConfirm(`Roll ${nodeName(n)} back to v${n.hello.rollback_to}? It restarts on that version and stays there until you update it again.`)) return;
         await post(`/api/nodes/${id}/rollback`); toast('Rolling back'); break;
       }
-      case 'del-release': if (await askConfirm(`Delete the uploaded ${el.dataset.platform} release?`)) await api(`/api/releases/${el.dataset.platform}`, { method: 'DELETE' }); break;
+      case 'del-release': if (await askConfirm(`Delete the uploaded release for ${sysName(el.dataset.platform)}?`)) await api(`/api/releases/${el.dataset.platform}`, { method: 'DELETE' }); break;
       case 'view-file': viewFile(el.dataset.path, !!el.dataset.art); return;
       case 'fb-up-view': fbShowUpload(el.dataset.path); return;
       case 'fb-del': await fbDelete(el); return;
@@ -474,7 +487,7 @@ document.addEventListener('click', async (e) => {
         toast(bad ? `Update sent to ${ids.length - bad}; ${bad} could not start` : `Update sent to ${ids.length}`); break;
       }
       case 'more': { const t = el.previousElementSibling; t.classList.toggle('open'); el.textContent = t.classList.contains('open') ? 'Less' : 'More'; return; }
-      case 'jobs-more': jobsLimit += JOBS_STEP * 3; renderJobs(); return;
+      case 'jobs-more': jobsLimit += parseInt(el.textContent.replace(/\D/g, ''), 10) || JOBS_STEP * 3; renderJobs(); return;
       case 'node-more': nodeMoreRows(el.dataset.key, !e.detail); return;
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;

@@ -32,7 +32,7 @@ that server. Checks and updates from GitHub are in daily use on a real cluster (
 
 **Open pages follow the update.** Every open Outpost page, in any tab or browser, reloads itself once the controller reports a new version, so nobody keeps using the old interface. It waits while you are typing, have unsaved changes or have a dialog open, and reloads as soon as that is over.
 
-**Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name. The button is **Update everything**. It updates one node of each system first and checks it (a model
+**Update everything.** The Nodes page has an update bar under the cluster summary: it says what is available and has one primary button (there is no separate Updates tab any more; old `#/updates` links open Nodes). **Details** on the bar unfolds the controller and machine table, where updates come from, and uploads. A node that can update shows a small chip by its name; in the node's details that chip is a button that updates just this node. The button is **Update everything**. It updates one node of each system first and checks it (a model
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
 the controller included. While it runs, the bar fills with the share of machines finished (the nodes still waiting for their turn and the controller count as not done, and a node that is downloading or installing counts partly), and a light band moves across the filled part so you can see it is alive. Once it passes, the other nodes update in waves ([below](#updating-in-waves)), then the controller restarts last, after the
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
@@ -128,6 +128,23 @@ a model loaded (after a status report from the restarted node says its model is 
 when every first node has passed are the other nodes updated, in waves ([below](#updating-in-waves)). If a first node does not come back, or fails its check, it is rolled
 back to its previous version (the ones that passed stay updated), the rest are left alone, automatic install skips that version from then on,
 and an *Update failed* notification says why. The other nodes get exactly the build that was tested: when a newer one arrives meanwhile, they are left as they are and the line says so; press Update again to test that one first. A line above the table shows how far it got. Automatic install updates the controller only after that: when no node could try the new version (all were busy), or when nodes with the controller's own system are connected and none of them could or already runs it, the controller keeps its version and the next check tries again.
+
+### Commands you type, after an update
+
+`outpost …` in a terminal starts the program that the install put on the machine (`/usr/local/bin/outpost`; `outpost.exe` on Windows). Updates from the web UI put the new version in the service's own folder instead, so that rollback works and the service needs no right to change a program that root runs. What a typed command does when the two differ:
+
+| Machine | Without `sudo` | With `sudo` |
+| --- | --- | --- |
+| Linux node | Runs the version the node runs | Runs the installed program, says that it is old, and prints the one command that updates it |
+| Mac node, or a Linux node that runs as root | Runs the version the node runs | The same: once a new version has connected to the controller, the node replaces the installed program itself |
+| Linux controller | Runs the installed program | Runs the installed program, says that it is old, and prints the command |
+| Windows node (service) | Runs the version the node runs | The same, as administrator |
+| Windows node installed with `--no-service` | As a service node, once you have run the install command again with this release; until then `outpost.exe` stays the version you installed | The same |
+
+- `install`, `uninstall`, `reset-password`, `share` and `version` always run the installed program.
+- A newer copy is used only if nobody but you and root can change it (the file and every folder above it), and never while it is still on trial after an update.
+- A Linux machine that also has the controller installed keeps its installed program, whatever the node runs as: the controller's service starts from the same file.
+- **An installed program from before this change** can neither pass a command on nor say that it is old. The Nodes page then shows **Old command** on that node with the command to paste there once; for the controller it is in the update bar's **Details**. The command downloads that version, checks it against `SHA256SUMS` and installs it; nothing restarts.
 
 ### Updating in waves
 

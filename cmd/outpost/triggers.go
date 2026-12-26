@@ -157,11 +157,13 @@ func (tr Trigger) eventMatches(ev ctlEvent) bool {
 		if tr.Match == "" {
 			return true
 		}
+		match := strings.ToLower(tr.Match) // "*.csv" is meant for REPORT.CSV too
 		for _, p := range ev.Paths {
-			if ok, _ := path.Match(tr.Match, path.Base(p)); ok {
+			p = strings.ToLower(p)
+			if ok, _ := path.Match(match, path.Base(p)); ok {
 				return true
 			}
-			if ok, _ := path.Match(tr.Match, p); ok {
+			if ok, _ := path.Match(match, p); ok {
 				return true
 			}
 		}

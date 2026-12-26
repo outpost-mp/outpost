@@ -291,10 +291,10 @@ func TestE2EScriptsAreRun(t *testing.T) {
 func usageCommands(t *testing.T, r *repoFiles) []string {
 	t.Helper()
 	src := r.read(t, "cmd/outpost/main.go")
-	_, src, ok := strings.Cut(src, "\nfunc usage() {")
+	_, src, ok := strings.Cut(src, "\nfunc usageTo(")
 	text, _, ok2 := strings.Cut(src, "\n}\n")
 	if !ok || !ok2 {
-		t.Fatal("usage() not found in main.go")
+		t.Fatal("usageTo() not found in main.go")
 	}
 	seen := map[string]bool{}
 	for _, m := range regexp.MustCompile(`(?m)^\s+outpost ((?:[a-z-]+ \| )*[a-z-]+)`).FindAllStringSubmatch(text, -1) {
