@@ -128,7 +128,7 @@ function localTile(l) {
   const k = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
   if (!l || !l.calls) return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">0</span><span class="sub">No answers from your nodes this month yet</span></div>`;
   return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)}</span></div>
-    <div class="tile"><span class="tile-k">Local answers</span><span class="tile-v">${k(l.calls)}</span><span class="sub">${l.calls} answer${l.calls === 1 ? '' : 's'}${l.avg_tps ? ' · ' + l.avg_tps.toFixed(1) + ' tok/s on average' : ''}</span></div>`;
+    <div class="tile"><span class="tile-k">Local answers</span><span class="tile-v">${k(l.calls)}</span><span class="sub">${[l.calls >= 1000 ? `${l.calls.toLocaleString()} answers` : '', l.avg_tps ? l.avg_tps.toFixed(1) + ' tok/s on average' : 'from your own nodes'].filter(Boolean).join(' · ')}</span></div>`;
 }
 
 // What each API token's apps used (token_usage.go). The last row is the rest of the local answers, so the rows add up to

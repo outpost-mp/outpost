@@ -521,7 +521,7 @@
     <section data-page="projects" class="hidden">
       <div class="section-head page-head"><h2 aria-level="1">Projects</h2><span class="spacer"></span><button class="primary" data-act="proj-new">＋ New project</button></div>
       <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
-      <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
+      <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Needs you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
     </section>
 
@@ -626,7 +626,7 @@
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
           <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
           <label for="nf-ntfy-token">ntfy access token <span class="muted" id="nf-ntfy-token-state"></span></label><input id="nf-ntfy-token" type="password" autocomplete="off" placeholder="only for protected topics; blank keeps the saved one">
-          <label class="check"><input type="checkbox" id="nf-actions"> Approve and answer from the notification <span class="muted">· adds an Approve or Answer button to ntfy messages. It opens a page that works once, for 2 hours, without signing in. Anyone who can read your ntfy topic could use it, so protect the topic. Needs an https ntfy address and <i>Address used in links</i> filled in. Plans held for a click are never included.</span></label>
+          <label class="check"><input type="checkbox" id="nf-actions"> <span>Approve and answer from the notification <span class="muted">· adds an Approve or Answer button to ntfy messages. It opens a page that works once, for 2 hours, without signing in. Anyone who can read your ntfy topic could use it, so protect the topic. Needs an https ntfy address and <i>Address used in links</i> filled in. Plans held for a click are never included.</span></span></label>
           <label for="nf-webhook">Webhook URL <span class="muted">· JSON POST: Home Assistant, Discord, anything that accepts one</span></label><input id="nf-webhook" placeholder="https://…" autocomplete="off">
           <label for="nf-heartbeat">Heartbeat address <span class="muted">· optional. Outpost requests it every 5 minutes, so a free outside monitor (Healthchecks and similar) can tell you if this controller stops. <span id="nf-heartbeat-state"></span></span></label><input id="nf-heartbeat" placeholder="https://…" autocomplete="off">
           <label for="nf-public">Address used in links <span class="muted">· blank = the address you are using now</span></label><input id="nf-public" placeholder="https://192.0.2.10:8443" autocomplete="off">

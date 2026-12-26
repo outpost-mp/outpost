@@ -2919,3 +2919,25 @@ b:not(.md b), bdi { unicode-bidi: plaintext; }
 /* Mount a share on a phone: the server and path get a line of their own, not 40 pixels beside the button. */
 @media (max-width: 640px) { #set-mount-form { flex-wrap: wrap; } #set-mount-form > input { flex: 1 1 100%; } #set-mount-form > select { flex: 1 1 100%; } }
 #set-advisor-cost { margin-top: 8px; } #set-advisor-cost:empty { display: none; }
+
+/* 2026-12-26: the web UI used for everyday jobs (docs/roadmap/everyday-walk.md) */
+.nowrap { white-space: nowrap; }
+/* Search results: long titles that start alike get a second line, so the words that tell them apart show. */
+#side-tasks.searching .side-task-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+#side-tasks.searching .side-task-line { align-items: flex-start; }
+button.upd-chip { border: 0; cursor: pointer; font-family: inherit; }
+button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); }
+.upd-bar.ok.unsure .ic { color: var(--muted); }
+.pe-deps { border: 0; padding: 0; margin: 8px 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.pe-deps legend { padding: 0; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.pe-deps .pe-dep { display: flex; align-items: baseline; gap: 5px; margin: 0; font-size: 13px; min-width: 0; }
+.pe-deps input { width: auto; }
+#plan-edit { scroll-margin-top: 8px; }
+#add-open { margin-left: 6px; }
+/* The name is cut to its column, and so was its focus ring: the whole row carries it. */
+.nv-row.dn .dn-name .row-btn:focus-visible { outline: none; }
+.nv-row.dn:has(.dn-name .row-btn:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Beside an open pane the message box puts Model and Send on a row of their own: Send keeps the right edge there too. */
+.chat-bar > #chat-send { margin-left: auto; }
+.sp-cap > .section-head + label { margin-top: 0; }
+@media (max-width: 700px) { .place-t th, .place-t td { padding-left: 6px; padding-right: 6px; } .place-t select { padding: 3px 5px; } }

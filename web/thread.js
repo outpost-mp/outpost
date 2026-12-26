@@ -287,10 +287,28 @@ function msgItem(t, m, liveQuestions, livePlan) {
     case 'plan': return { key, cls: 'card-row', html: planCard(t, m, livePlan) };
     case 'result': return { key, cls: 'card-row', html: resultCard(t, m) };
     case 'shots': case 'mockup': return { key, cls: 'card-row', html: shotsCard(t, m, msgs_lastMockup(t) === m.id) };
-    case 'error': return { key, cls: 'card-row', html: `<div class="card-msg bad"><div class="card-head">Something went wrong</div>${errorBody(m.text)}${t.status === 'failed' && m.round === (t.round || 1) ? '<div class="card-actions"><button class="primary" data-act="task-resume">Try again</button><span class="hint">or send a message to change course</span></div>' : ''}</div>` };
+    case 'error': return { key, cls: 'card-row', html: `<div class="card-msg bad"><div class="card-head">Something went wrong</div>${m.id === lastFailure(t) ? failBody(t, m.text) : errorBody(m.text)}${m.id === lastFailure(t) ? '<div class="card-actions"><button class="primary" data-act="task-resume">Try again</button><span class="hint">or send a message to change course</span></div>' : ''}</div>` };
     default: return { key, cls: 'from-planner', html: `<div class="said md">${md(m.text)}</div>` };
   }
 }
+
+// The failure that Try again belongs to: the newest one of a task that is failed now. Older ones only tell what happened.
+function lastFailure(t) {
+  if (t.status !== 'failed') return '';
+  const m = (t.messages || []).filter((x) => x.kind === 'error' && !x.superseded).pop();
+  return m && m.round === (t.round || 1) ? m.id : '';
+}
+// The controller counts the subtasks that failed; this names them, with the reason and what they held up.
+function failBody(t, text) {
+  const bad = (t.subtasks || []).filter((x) => x.status === 'failed');
+  if (!bad.length || !/^(\d+ subtasks? could not be completed|the remaining subtasks depend on)/.test(text || '')) return errorBody(text);
+  const never = (t.subtasks || []).filter((x) => x.status === 'pending').length;
+  return bad.slice(0, 3).map((x) => `<p><b dir="auto">${esc(subTitle(t.plan, x.id))}</b> failed${x.node_name ? ' on ' + esc(x.node_name) : ''}${x.error ? ':' : '.'}</p>${x.error ? errorBody(x.error) : ''}`).join('')
+    + (bad.length > 3 ? `<p>${bad.length - 3} more failed; the list above has each reason.</p>` : '')
+    + (never ? `<p class="card-note">${never === 1 ? '1 subtask was' : never + ' subtasks were'} not started because of this. Finished ones are kept.</p>` : '');
+}
+// A subtask by its title; the ids (t1, s2) are the planner's own.
+const subTitle = (plan, id) => (((plan || {}).subtasks || []).find((x) => x.id === id) || {}).title || id;
 
 // The old branch after an edit: kept in the thread, dimmed and short.
 function supersededItem(t, m) {
@@ -365,7 +383,7 @@ function planEditor(t, m) {
       <button class="msg-tool shown" data-act="task-pe-down" data-i="${i}" title="Move down" aria-label="Move down" ${i < p.subtasks.length - 1 ? '' : 'disabled'}>↓</button>
       <button class="msg-tool shown" data-act="task-pe-del" data-i="${i}" title="Delete subtask" aria-label="Delete subtask">✕</button></div>
       <label class="pe-f"><span>Files (comma separated)</span><input class="pe-s-files" value="${esc((s.files || []).join(', '))}" ${s.kind === 'investigate' ? 'placeholder="none: this subtask investigates"' : ''}></label>
-      <label class="pe-f"><span>Starts after (subtask ids: ${esc(s.id)} is this one)</span><input class="pe-s-deps" value="${esc((s.depends_on || []).join(', '))}" placeholder="For example: s1, s2"></label>
+      ${p.subtasks.length > 1 ? `<fieldset class="pe-f pe-deps"><legend>Starts after</legend>${p.subtasks.map((o, k) => (o.id === s.id ? '' : `<label class="pe-dep"><input type="checkbox" class="pe-s-dep" value="${esc(o.id)}" ${(s.depends_on || []).includes(o.id) ? 'checked' : ''}> ${k + 1}. <span dir="auto">${esc(o.title || 'New subtask')}</span></label>`)).join('')}</fieldset>` : ''}
       <label class="pe-f"><span>Instructions</span><textarea class="pe-s-ins" rows="3">${esc(s.instructions)}</textarea></label></div>`).join('');
   return planEdit.html = `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
     ${inp('pe-title', p.title, 'Title')}<label class="pe-f"><span>Summary</span><textarea class="pe-summary" rows="2">${esc(p.summary)}</textarea></label>
@@ -391,7 +409,7 @@ function planFromEditor() {
   p.artifacts = list(v('pe-arts'));
   p.subtasks = [...root.querySelectorAll('.pe-sub')].map((el, i) => {
     const old = p.subtasks[i] || {}, q = (c) => el.querySelector('.' + c).value;
-    return { ...old, title: q('pe-s-title'), difficulty: q('pe-s-diff'), files: list(q('pe-s-files')), depends_on: list(q('pe-s-deps')), instructions: q('pe-s-ins') };
+    return { ...old, title: q('pe-s-title'), difficulty: q('pe-s-diff'), files: list(q('pe-s-files')), depends_on: [...el.querySelectorAll('.pe-s-dep:checked')].map((c) => c.value), instructions: q('pe-s-ins') };
   });
   return p;
 }
@@ -468,7 +486,7 @@ function planCard(t, m, live) {
   const diffSel = (s) => live && planAdjust === t.id ? `<select class="small" data-diff="${esc(s.id)}" aria-label="Difficulty of ${esc(s.title)}" title="Hard subtasks go to the strongest model; easy ones to the fastest node">${['easy', 'normal', 'hard'].map((d) => `<option value="${d}" ${(s.difficulty || 'normal') === d ? 'selected' : ''}>${d}</option>`).join('')}</select>`
     : (s.difficulty && s.difficulty !== 'normal' ? `<span class="tag">${esc(s.difficulty)}</span>` : '');
   const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title" dir="auto">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? (s.edits ? 'works with tools, may change files' : 'investigates, writes no files') : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
-      <p class="st-ins">${esc(s.instructions)}</p>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map(esc).join(', ')}</p>` : ''}</details></li>`).join('');
+      <p class="st-ins">${esc(s.instructions)}</p>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map((d) => esc(subTitle(p, d))).join(', ')}</p>` : ''}</details></li>`).join('');
   const facts = [p.language ? esc(p.language) : '', p.test_command ? `tests: <code>${esc(p.test_command)}</code>` : 'no automated tests', p.build_command ? `build: <code>${esc(p.build_command)}</code>` : '', p.fallback ? 'one agent task' : `${(p.subtasks || []).length} subtasks`,
     est ? `<span class="plan-est" title="${esc(`From each node's measured speed and the expected size of the files${est.rough ? '; some nodes have no measured speed yet, so this is rough' : ''}. Fix rounds after failing tests are not included.`)}">about ${estMin(est.seconds)} on ${est.nodes} node${est.nodes === 1 ? '' : 's'}${est.seconds - est.write_seconds > 1 ? ` (writing ${estMin(est.write_seconds)}, tests ${estMin(est.seconds - est.write_seconds)})` : ''}${est.rough ? ', rough' : ''}</span>` : ''].filter(Boolean).join(' · ');
   let actions = '';
@@ -496,9 +514,10 @@ function planCard(t, m, live) {
   if (editable && !live) {
     const failedSub = (t.subtasks || []).some((x) => x.status === 'failed');
     const needRetry = failedSub || t.test_status === 'failing' || t.status === 'failed';
-    actions = `<div class="card-actions"><button class="primary" data-act="task-rerun" data-mode="all">Re-run plan</button>
-      ${needRetry ? `<button data-act="task-rerun" data-mode="failed" title="Keep finished subtasks and their files; run the failed ones and the tests again">${failedSub ? 'Retry failed subtasks' : 'Retry tests and fixes'}</button>` : ''}
-      <span class="hint">same plan, no new planning</span></div>`;
+    const tryAgain = !!lastFailure(t); // its card below has the button that goes on from here
+    actions = `<div class="card-actions"><button data-act="task-rerun" data-mode="all">Re-run plan</button>
+      ${needRetry && !tryAgain ? `<button data-act="task-rerun" data-mode="failed" title="Keep finished subtasks and their files; run the failed ones and the tests again">${failedSub ? 'Retry failed subtasks' : 'Retry tests and fixes'}</button>` : ''}
+      <span class="hint">the whole plan again, from the start</span></div>`;
   }
   const pencil = editable ? `<button class="msg-tool shown" data-act="task-pe-open" data-msg="${esc(m.id)}" title="Edit plan" aria-label="Edit plan">${PENCIL}</button>` : '';
   return `<div class="card-msg plan ${live ? 'live' : ''}"><div class="card-head">Plan · ${esc(p.title || '')}${m.edited ? ' <span class="edited-mark inline">edited</span>' : ''}${pencil}</div>
@@ -532,7 +551,7 @@ function progressCard(t) {
     else if (x.status === 'reviewing' || x.status === 'written') who = `${esc(x.node_name || '')} wrote it · ${esc(x.reviewer || 'another node')} is checking`;
     else if (x.status === 'done') who = `${x.by_planner ? 'written by the planner' : esc(x.node_name || '')}${x.reviewer ? ` · checked by ${esc(x.reviewer)}${x.review_fixed ? ', who fixed it' : ''}` : ''}${x.best_of ? ` · best of several: ${esc(x.best_of)}` : ''}`;
     else if (x.status === 'failed') who = esc(x.error || 'failed');
-    else who = s.depends_on && s.depends_on.length ? `waits for ${s.depends_on.map(esc).join(', ')}` : 'waiting for a free node';
+    else who = s.depends_on && s.depends_on.length ? `waits for ${s.depends_on.map((d) => esc(subTitle(plan, d))).join(', ')}` : 'waiting for a free node';
     const lives = liveFor((c) => c.sub === s.id).map(([id, c]) => livePane(c, id, x.status)).join('');
     const idle = ['done', 'failed', 'cancelled'].includes(t.status) && s.kind !== 'investigate' && (x.status === 'done' || x.status === 'failed');
     const redo = idle ? `<button class="small p-redo" data-act="task-redo" data-sub="${esc(s.id)}" title="Write this subtask again on a node you pick, then re-run the tests">Redo…</button>` : '';
@@ -595,21 +614,22 @@ function resultCard(t, m) {
     ${resultActions(t, m, latest)}</div>`;
 }
 
-// One visible action, Download .zip; changes, patches and the coding-assistant hand-off sit under More.
+// Two visible actions, Download .zip and Show changes; patches and the coding-assistant hand-off sit under More.
 function resultActions(t, m, latest) {
   const hasRound = (taskRounds || []).some((r) => r.round === m.round);
   const more = [];
-  if (hasRound) more.push(`<button type="button" data-act="show-changes" data-round="${m.round}">Show changes</button><a href="/api/tasks/${t.id}/patch?round=${m.round}" title="This request's changes as a git diff (git apply)">.patch for this request</a>`);
+  const changes = hasRound ? `<button type="button" data-act="show-changes" data-round="${m.round}">Show changes</button>` : '';
+  if (hasRound) more.push(`<a href="/api/tasks/${t.id}/patch?round=${m.round}" title="This request's changes as a git diff (git apply)">.patch for this request</a>`);
   if (latest) {
     more.push(`<a href="/api/tasks/${t.id}/handoff" title="The files plus HANDOFF.md and instruction files for Claude Code, Codex, Gemini CLI, GitHub Copilot and Cursor">Hand off to a coding assistant</a>`);
     if ((taskRounds || []).length) more.push(`<a href="/api/tasks/${t.id}/patch" title="Every change Outpost made, as one git diff">All changes .patch</a>`);
   }
   const menu = more.length ? `<details class="menu"><summary class="small" aria-label="More ways to get the result">More</summary><div class="menu-list">${more.join('')}</div></details>` : '';
-  if (!latest) return menu ? `<div class="card-actions">${menu}</div>` : '';
+  if (!latest) return menu ? `<div class="card-actions">${changes}${menu}</div>` : '';
   // The tests were skipped because no node allowed commands; now one does, so they can run without writing the files again.
   const tests = t.status === 'done' && t.test_status === 'skipped' && t.plan && t.plan.test_command && t.exec_nodes
     ? '<button type="button" data-act="task-rerun" data-mode="failed" title="Runs the tests on these files, and fixes them if a test fails">Run the tests</button>' : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${tests}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${tests}${changes}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).
@@ -846,13 +866,24 @@ function renderFiles(t) {
 // that is still loading: it opens once that task's details arrive.
 let filesPending = null;
 function filesOpenFor(task, path, art) {
-  if (taskDetail && taskDetail.id === task && curTask() === task) { filesPending = null; if (path) viewFile(path, art); else { renderFiles(taskDetail); openModal('modal-files'); } return; }
+  if (taskDetail && taskDetail.id === task && curTask() === task) { filesPending = null; if (path) viewFile(path, art); else openTaskFiles(taskDetail); return; }
   filesPending = { task, path, art };
 }
 function filesPendingOpen(t) {
   if (!filesPending || filesPending.task !== t.id) return;
   const p = filesPending; filesPending = null;
-  if (p.path) viewFile(p.path, p.art); else { renderFiles(t); openModal('modal-files'); }
+  if (p.path) viewFile(p.path, p.art); else openTaskFiles(t);
+}
+// The file list of a task, with one file open already: the one shown last, or else the read-me, a file of the last
+// result, the first one. A phone has no room for both, so there the list comes alone.
+function openTaskFiles(t) {
+  renderFiles(t);
+  openModal('modal-files');
+  if (fbPath || fbDirty() || innerWidth <= 860) return;
+  const all = (t.files || []).map((f) => f.path).sort((a, b) => a.localeCompare(b));
+  const last = (t.messages || []).filter((m) => m.kind === 'result' && !m.superseded).pop();
+  const pick = all.find((p) => /^readme(\.\w+)?$/i.test(p)) || ((last && last.files) || []).find((p) => all.includes(p)) || all[0];
+  if (pick) viewFile(pick);
 }
 
 let taskRounds = [];
@@ -982,6 +1013,7 @@ async function taskAction(act, el) {
         if (!m) return;
         planEdit = { id: m.id, plan: JSON.parse(JSON.stringify(m.plan)) };
         renderTask(taskDetail);
+        if ($('plan-edit')) { $('plan-edit').scrollIntoView({ block: 'start' }); $('plan-edit').querySelector('.pe-title').focus({ preventScroll: true }); }
         readPlanEditor(); planEdit.orig = JSON.stringify(planEdit.plan);   // baseline for the unsaved-changes check
         return;
       }
@@ -1051,7 +1083,7 @@ async function taskAction(act, el) {
       case 'task-cancel': if (!await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return; await post(`/api/tasks/${id}/cancel`); break;
       case 'task-raise': await post(`/api/tasks/${id}/resume`, { cap_usd: parseFloat($('ta-newcap').value) || 0 }); toast('Continuing'); break;
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
-      case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Resumed'); break;
+      case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Trying again'); break;
       case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); fbTaskGone(id); location.hash = '#/chat'; refresh(); return;
       case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); $('tv-events').scrollTop = $('tv-events').scrollHeight; } return;
       case 'show-changes': showChanges(parseInt(el.dataset.round, 10)); return;
@@ -1061,7 +1093,7 @@ async function taskAction(act, el) {
         await post(`/api/tasks/${id}/rewind`, { round: changesRound, files_only: only }); closeModal('modal-changes'); toast('Rewound'); break;
       }
       case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
-      case 'task-files': if (taskDetail) { renderFiles(taskDetail); openModal('modal-files'); } return;
+      case 'task-files': if (taskDetail) openTaskFiles(taskDetail); return;
     }
   } catch (e) { toast(e.message, 4000); }
   $('thread')._scrolled = false;

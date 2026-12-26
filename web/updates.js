@@ -10,8 +10,9 @@ let updPanel = null; // Details panel: null opens it by itself while an update r
 let updIndiv = false; // per-machine Update buttons are hidden until "Choose individually…"
 let ctlWaiting = false;
 let holdWatched = ''; // the restart (its start time) this page already waits for, so it is waited for once
+const updRunning = () => [state.rollout, state.update_everything].some((x) => x && !x.ended);
 // updNone is what stands in place of a newer version when the controller has none for a node.
-const updNone = (n) => n.image_to ? `v${esc(n.image_to)}, with its new image` : !n.version_gap ? 'up to date' : n.version_gap.newer ? 'newer than the controller' : 'older than the controller, nothing newer stored';
+const updNone = (n) => n.image_to ? `v${esc(n.image_to)}, with its new image` : !n.version_gap ? 'up to date' : n.version_gap.newer ? (updRunning() ? 'updated; the controller follows' : 'newer than the controller') : 'older than the controller, nothing newer stored';
 // A machine in a container gets its version from the image, so it has no Update or Roll back button (container.go).
 const UPD_IMAGE = 'Runs in a container: pull the newer image and start the container again from it';
 function nodeUpdRow(n) {
@@ -29,8 +30,8 @@ function nodeUpdRow(n) {
     const canUpdate = updIndiv && n.update_to && n.online && !busy;
     const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
     return `<tr><td><span class="dot ${n.online ? 'on' : ''}" title="${n.online ? 'service online' : 'offline'}"></span></td><td><b>${esc(nodeName(n))}</b><div class="sub u2">${n.online ? 'online' : n.last_seen ? 'offline · seen ' + ago(n.last_seen) : 'never connected'}</div></td>
-      <td class="hide-ph">${esc(h.os ? h.os + '-' + h.arch : '?')}</td><td>${h.agent_version ? 'v' + esc(h.agent_version) : '?'}</td>
-      <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) ? updNone(n) : 'no release uploaded') + '</span>'}</td>
+      <td class="hide-ph">${esc(h.os ? sysName(h.os, h.arch) : '?')}</td><td>${h.agent_version ? 'v' + esc(h.agent_version) : '?'}</td>
+      <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) || !n.version_gap ? updNone(n) : n.version_gap.newer ? updNone(n) : 'no release stored for ' + esc(sysName(h.os, h.arch))) + '</span>'}</td>
       <td>${prog}</td>
       <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${h.container ? UPD_IMAGE : n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${h.container ? 'By image' : !n.online ? 'Offline' : n.version_gap ? 'No update' : 'Up to date'}</button>` : ''}
         ${h.rollback_to && n.online && !busy ? `<button class="small" data-act="node-rollback" data-id="${n.id}" title="Restart this node on the previous version">Roll back to v${esc(h.rollback_to)}</button>` : ''}</td></tr>`;
@@ -54,7 +55,9 @@ function updGroups(nodes) {
 const updFailShown = new Set();
 function updGroupRows(nodes) {
   const groups = updGroups(nodes);
-  if (!updSeeded && groups.length) { updOpen.add(groups[0][0]); updSeeded = true; }
+  // Opened once by itself: the first group with something to update. With nothing to update every group stays closed.
+  const seed = updSeeded ? null : groups.find((g) => g[1].some((n) => n.update_to));
+  if (seed) { updOpen.add(seed[0]); updSeeded = true; }
   const out = [];
   for (const [key, list] of groups) {
     const busy = list.some(updBusy);
@@ -69,11 +72,11 @@ function updGroupRows(nodes) {
     const odd = list.filter((n) => n.version_gap).length;
     const nodeIds = can.map((n) => n.id).join(',');
     out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}"><td><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span></td><td><b><button type="button" class="row-btn" aria-expanded="${open}">${label}</button></b></td>
-      <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(key)}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
+      <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(sysName(key))}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
       <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : `<span class="muted">${odd ? (list.length === 1 ? updNone(list[0]) : `nothing newer stored, ${odd} on another version`) : 'up to date'}</span>`}</td><td></td>
       <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">${odd ? 'No update' : 'Up to date'}</button>` : ''}</td></tr>`);
     if (!open) continue;
-    const sorted = [...list].sort((a, b) => (!!b.update_to - !!a.update_to) || nodeName(a).localeCompare(nodeName(b), undefined, { numeric: true }));
+    const sorted = [...list].sort((a, b) => (updBusy(b) - updBusy(a)) || (!!b.update_to - !!a.update_to) || nodeName(a).localeCompare(nodeName(b), undefined, { numeric: true }));
     const shown = updAll.has(key) ? sorted : sorted.slice(0, UPD_ROWS);
     shown.forEach((n) => out.push(nodeUpdRow(n)));
     if (shown.length < sorted.length) out.push(`<tr><td></td><td colspan="6"><a href="#" data-act="upd-more" data-key="${esc(key)}">Show ${sorted.length - shown.length} more</a></td></tr>`);
@@ -116,12 +119,12 @@ function renderUpdates() {
   if (!$('upd-panel').classList.contains('hidden')) loadLlamaSettled();
   const rows = [];
   const cu = state.controller_update_to, ci = state.controller_image_to;
-  rows.push(`<tr><td><span class="dot on"></span></td><td><b>Controller</b></td><td class="hide-ph">${esc(state.platform)}</td><td>v${esc(state.version)}</td>
+  rows.push(`<tr><td><span class="dot on"></span></td><td><b>Controller</b></td><td class="hide-ph">${esc(sysName(state.platform))}</td><td>v${esc(state.version)}</td>
     <td>${cu ? 'v' + esc(cu) : `<span class="muted">${ci ? `v${esc(ci)}, with its new image` : 'up to date'}</span>`}</td>
     <td>${ctlUpdating ? `<div class="prog"><span>installing and restarting…</span>${bar(100, 'good')}</div>` : ''}</td>
     <td class="r">${updIndiv && cu && !ctlUpdating ? `<button class="small primary" data-act="ctl-update">Update</button>` : updIndiv && !ctlUpdating ? `<button class="small" disabled title="${state.controller_container ? UPD_IMAGE : 'Nothing newer than what the controller runs'}">${state.controller_container ? 'By image' : 'Up to date'}</button>` : ''}
       ${state.controller_rollback_to && !ctlUpdating ? `<button class="small" data-act="ctl-rollback" title="Restart the controller on the previous version">Roll back to v${esc(state.controller_rollback_to)}</button>` : ''}</td></tr>`);
-  // Many nodes: groups by platform (collapsed except the first and any with work in progress), one line per group.
+  // Many nodes: groups by platform (collapsed except the first with an update and any with work in progress), one line per group.
   const grouped = state.nodes.length >= NODE_FILTER_MIN;
   if (!grouped) for (const n of state.nodes) rows.push(nodeUpdRow(n));
   else rows.push(...updGroupRows(state.nodes));
@@ -136,8 +139,9 @@ function renderUpdates() {
   const holdFailed = hold && hold.state === 'failed' && recent(hold);
   const roText = () => ro.text + (!ro.rest ? '' : ro.state === 'rolling' ? `; ${ro.rest} more follow` : `; ${ro.rest} more wait until the first pass a quick check`);
   // One line for the whole run when Update everything is running or just ended badly, else the node rollout.
-  const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: (roRunning && ueRunning ? roText() : ue.text) + (ueRunning ? '…' : ''), bad: ue.state === 'failed' }
-    : roRunning ? { text: roText() + '…', bad: false }
+  const dots = (s) => s.replace(/[.…]+$/, '') + '…'; // still going on: the controller's own sentences end with a full stop
+  const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: ueRunning ? dots(roRunning ? roText() : ue.text) : ue.text, bad: ue.state === 'failed' }
+    : roRunning ? { text: dots(roText()), bad: false }
     : recent(ro) && ro.state === 'failed' ? { text: `${ro.text} (${ago(ro.ended)})`, bad: true }
     : holdFailed ? { text: `${hold.text} (${ago(hold.ended)})`, bad: true } : null;
   const total = uc.nodes + (uc.ctl ? 1 : 0), working = roRunning || ueRunning || ctlUpdating || holdWaiting;
@@ -165,7 +169,7 @@ function renderUpdates() {
     const hw = holdWaiting ? hold.waiting || [] : [];
     const holdLine = holdWaiting ? `<span class="sub" title="${esc(hw.join('\n'))}">${esc(hw.slice(0, 3).join(' · '))}${hw.length > 3 ? ` · ${hw.length - 3} more` : ''}</span>` : '';
     const holdBtns = holdWaiting ? `<button class="small" data-act="hold-cancel" title="Do not restart the controller now; it keeps running v${esc(state.version)}">Cancel</button><button class="small danger" data-act="hold-now" title="Restart now and cut these transfers off. Downloads to the controller continue by themselves afterwards; uploads and copies to nodes start again from where they stopped the next time.">Restart now</button>` : `<button id="btn-upd-all" disabled>Updating…</button>`;
-    const headText = holdWaiting && !ueRunning ? hold.text + '…' : note ? note.text : ctlUpdating ? 'the controller is installing and restarting…' : '';
+    const headText = holdWaiting && !ueRunning ? dots(hold.text) : note ? note.text : ctlUpdating ? 'the controller is installing and restarting…' : '';
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>Updating${to ? ' to v' + esc(to) : ''}</b>${headText ? ': ' + esc(headText) : ''}${holdLine}<div class="upd-prog">${wbar}</div></span>${det}${holdBtns}</div>`;
   } else if (note && note.bad) {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
@@ -174,10 +178,12 @@ function renderUpdates() {
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button class="small" data-act="gh-check" ${g.busy ? 'disabled' : ''} title="Looks for a newer release now">${g.busy && g.busy.startsWith('checking') ? 'Checking…' : 'Check now'}</button><button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes in small groups, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
     const src = !state.github_updates ? '' : !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
-    const other = state.nodes.filter((n) => n.version_gap).length; // on another version, with nothing stored to change that
+    const gaps = state.nodes.filter((n) => n.version_gap), other = gaps.length; // on another version, with nothing stored to change that
+    const stored = new Set((state.releases || []).map((r) => r.platform));
+    const lack = [...new Set(gaps.filter((n) => !n.version_gap.newer && !(n.hello || {}).container && (n.hello || {}).os && !stored.has(n.hello.os + '-' + n.hello.arch)).map((n) => sysName(n.hello.os, n.hello.arch)))];
     const runs = `<b>v${esc(state.version)}</b>`;
     const image = ci || (state.nodes.find((n) => n.image_to) || {}).image_to; // newer, but only by another container image
-    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">${other ? `The controller runs ${runs}, ${other} node${other === 1 ? '' : 's'} another version` : `Everything runs ${runs}`}${image ? ` · <span title="${UPD_IMAGE}">v${esc(image)} is out: pull the new container image</span>` : ''}${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
+    bar0 = `<div class="upd-bar ok${other || g.error ? ' unsure' : ''}"><span class="ic" aria-hidden="true">${other || g.error ? '•' : '✓'}</span><span class="g">${other ? `The controller runs ${runs}, ${other} node${other === 1 ? '' : 's'} another version${lack.length ? ` (no release stored for ${esc(lack.join(', '))})` : ''}` : `Everything runs ${runs}`}${image ? ` · <span title="${UPD_IMAGE}">v${esc(image)} is out: pull the new container image</span>` : ''}${g.error ? ` · <span title="${esc(g.error)}">the last check for a newer one failed${g.checked && g.checked > '2000' ? ' ' + ago(g.checked) : ''}</span>` : g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
   }
   setHTML('upd-bar', bar0);
   // The shimmer is rebuilt with the banner on each change; resuming at the clock's phase (a negative delay, since inline style attributes are blocked by the CSP) keeps it from restarting.
@@ -191,7 +197,7 @@ function renderUpdates() {
   const rel = state.releases || [];
   $('upl-n').textContent = rel.length ? `· ${rel.length} uploaded` : '';
   setHTML('releases', rel.length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${
-    rel.map((r) => `<tr><td>${esc(r.platform)}</td><td>v${esc(r.version)}</td><td>${bytes(r.bytes)}</td><td class="mono" title="${esc(r.sha256)}">${esc(r.sha256.slice(0, 12))}…</td><td>${ago(r.uploaded)}</td>
+    rel.map((r) => `<tr><td title="${esc(r.platform)}">${esc(sysName(r.platform))}</td><td>v${esc(r.version)}</td><td>${bytes(r.bytes)}</td><td class="mono" title="${esc(r.sha256)}">${esc(r.sha256.slice(0, 12))}…</td><td>${ago(r.uploaded)}</td>
       <td class="r"><button class="small danger" data-act="del-release" data-platform="${esc(r.platform)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '');
 }
 // The branch the person just chose while the save is in flight: renders keep showing it instead of the stale server value.
