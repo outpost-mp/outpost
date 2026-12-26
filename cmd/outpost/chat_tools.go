@@ -150,12 +150,81 @@ func (s *webStats) seedUserURLs(texts ...string) {
 // seedFrom takes one user message of the conversation: its addresses when the person wrote it, and whether
 // it brings text nobody typed (an attachment, or a message Outpost or another conversation wrote).
 func (s *webStats) seedFrom(m ChatMessage) {
-	if m.auto {
+	s.seedMsg(m.ownAddressText(), m.auto, m.ownURLs, m.notOwnURLs)
+	s.carried = s.carried || m.carried
+}
+
+// seedMsg takes the text of one user message. Of one the person did not write (auto) only own, the addresses in it
+// that they gave elsewhere, are theirs; of one they only edited, all but notOwn.
+func (s *webStats) seedMsg(text string, auto bool, own, notOwn []string) {
+	if s.userURLs == nil {
+		s.userURLs = map[string]bool{}
+	}
+	if auto {
 		s.carried = true
+		for _, k := range own {
+			s.userURLs[k] = true
+		}
 		return
 	}
-	s.seedUserURLs(m.ownAddressText())
-	s.carried = s.carried || m.carried
+	s.carried = s.carried || len(notOwn) > 0
+	for k := range urlKeysIn(text) {
+		if !slices.Contains(notOwn, looseEnd(k)) {
+			s.userURLs[k] = true
+		}
+	}
+}
+
+// looseEnd is an address without the marks of bold and italic text that a model writes around it.
+func looseEnd(s string) string { return strings.TrimRight(s, "*_/") }
+
+// urlKeysIn are the addresses in a text as the person's are kept (seedUserURLs).
+func urlKeysIn(text string) map[string]bool {
+	st := &webStats{}
+	st.seedUserURLs(text)
+	return st.userURLs
+}
+
+// seedChatMsg is seedMsg for a saved user message.
+func (s *webStats) seedChatMsg(m ChatMsg) {
+	s.seedMsg(m.Text, m.Auto != "" || m.From != "", m.OwnURLs, m.NotOwnURLs)
+}
+
+// ownURLsIn are the addresses the person gave in ch that occur in text, which ch is about to hand on. An address
+// that only the model or a report wrote is left out. The caller holds ch.mu.
+func (ch *Chat) ownURLsIn(text string) []string {
+	typed := &webStats{}
+	for _, m := range ch.Messages {
+		if m.Role == "user" {
+			typed.seedChatMsg(m)
+		}
+	}
+	in := urlKeysIn(text)
+	var own []string
+	for k := range typed.userURLs {
+		// Looked for in the text too: a model writes **https://...** or a quote mark right behind it. Only what the
+		// person gave is ever added, so an address that merely begins with it stays refused.
+		if _, rest, _ := strings.Cut(k, "://"); in[k] || strings.Contains(text, rest) {
+			own = append(own, k)
+		}
+	}
+	slices.Sort(own)
+	return own
+}
+
+// notOwnURLs are the addresses in a message the person did not write that are not theirs, for when they edit it.
+func (m ChatMsg) notOwnURLs() []string {
+	if m.Auto == "" && m.From == "" {
+		return m.NotOwnURLs
+	}
+	var not []string
+	for k := range urlKeysIn(m.Text) {
+		if k = looseEnd(k); !slices.ContainsFunc(m.OwnURLs, func(o string) bool { return looseEnd(o) == k }) && !slices.Contains(not, k) {
+			not = append(not, k)
+		}
+	}
+	slices.Sort(not)
+	return not
 }
 
 // personURLsKey holds the addresses the person gave, for answers whose question a model wrote (research lanes).
@@ -412,7 +481,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 			if !c.outsideMarked(ctx, st) {
 				return "Error: this conversation holds a document, picture or project file that nobody typed here, so only an address the person wrote or attached, or one from this answer's search results, can be opened. Use web_search to find the page, or ask the person to paste the address."
 			}
-			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
+			return "Error: this conversation already holds text from outside, so only an address the person wrote or one from this answer's own search results can be opened. Use web_search to find the page again, or ask the person to paste the address."
 		}
 		if c.pageBlocked(ctx, st, "") {
 			// A marked answer opens the address in the form that was compared: nothing rides along in a

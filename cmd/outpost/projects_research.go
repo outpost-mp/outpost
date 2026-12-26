@@ -79,8 +79,11 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 		}
 		ch.mu.Unlock()
 	}}
-	// the conversation's model wrote the question: its addresses are not the person's
-	hist := []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question, auto: true}}
+	// the conversation's model wrote the question: of its addresses only those the person gave are theirs
+	ch.mu.Lock()
+	own := ch.ownURLsIn(question)
+	ch.mu.Unlock()
+	hist := []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question, auto: true, ownURLs: own}}
 	r := c.runResearch(ctx, st, hist, func() {})
 	who := "Research"
 	if r.Node != "" {

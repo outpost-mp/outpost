@@ -36,7 +36,9 @@ const urlParens = `\((?:[^\s<>"'\x60()\[\]]|\([^\s<>"'\x60()\[\]]*\))*\)`
 const urlRest = `(?:` + urlParens + `|[^\s<>"'\x60)\]])`
 
 // extractURLs returns the distinct http(s) URLs in text, in order, up to webMaxURLs.
-func extractURLs(text string) []string {
+func extractURLs(text string) []string { return extractURLsMax(text, webMaxURLs) }
+
+func extractURLsMax(text string, most int) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, m := range pageURLRe.FindAllString(text, -1) {
@@ -46,7 +48,7 @@ func extractURLs(text string) []string {
 		}
 		seen[m] = true
 		out = append(out, m)
-		if len(out) == webMaxURLs {
+		if len(out) == most {
 			break
 		}
 	}
