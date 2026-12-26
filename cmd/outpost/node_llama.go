@@ -2100,7 +2100,7 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	}
 }
 
-// restartingNow reports whether this node is restarting (restartSelf).
+// restartingNow reports whether this node is restarting (restartSelf) or ending (quit).
 func (n *Node) restartingNow() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()

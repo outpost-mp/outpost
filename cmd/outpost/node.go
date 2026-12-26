@@ -1477,6 +1477,9 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	finish := func() {
 		releaseWS()
 		n.markStoppedByPause(&res)
+		if res.Status == "cancelled" && n.restartingNow() { // by the node's own end, not by the person: another node can do it
+			res.Status, res.Error = "failed", errf("lost", true, "the node restarted or was stopped in the middle of this job")
+		}
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
 			log.Printf("job %s: could not send result: %v", jd.JobID, explainErr(err))
