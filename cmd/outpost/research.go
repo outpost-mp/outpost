@@ -120,6 +120,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 			break
 		}
 	}
+	ctx = withPersonURLs(ctx, hist)
 	fail := func(err error, stage string) ChatMsg {
 		st.update(func(r *ResearchRun) { r.Stage = stage })
 		msg := ChatMsg{Role: "assistant", Research: st.snapshot()}
@@ -279,6 +280,12 @@ func (c *Controller) withChatNode(ctx context.Context, f func(node string, ctxTo
 	return f(node, c.nodeCtx(node))
 }
 
+// laneHistory is what a lane starts from. The planning model wrote the sub-question, so the addresses in it
+// are not the person's (auto); theirs come with the context (withPersonURLs in runResearch).
+func laneHistory(question, q string) []ChatMessage {
+	return []ChatMessage{{Role: "system", Content: fmt.Sprintf(researchLaneSystem, searchClip(question, 300)) + todayLine()}, {Role: "user", Content: q, auto: true}}
+}
+
 // researchLane answers one sub-question with web tools, or with one search
 // first when the model cannot call tools.
 func (c *Controller) researchLane(ctx context.Context, node string, ctxTok int, question, q string) (string, *webStats, error) {
@@ -286,7 +293,7 @@ func (c *Controller) researchLane(ctx context.Context, node string, ctxTok int, 
 	infer := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 		return c.runInferenceJob(ctx, node, spec, "Research: "+searchClip(q, 60), chatTimeout)
 	}
-	h := []ChatMessage{{Role: "system", Content: fmt.Sprintf(researchLaneSystem, searchClip(question, 300)) + todayLine()}, {Role: "user", Content: q}}
+	h := laneHistory(question, q)
 	c.mu.Lock()
 	model := ""
 	if hb := c.peekLiveLocked(node).hb; hb != nil {

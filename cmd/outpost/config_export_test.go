@@ -117,18 +117,17 @@ func TestImportedLineupIsNotMixedWithTheOneHere(t *testing.T) {
 	}
 }
 
-func TestImportOfAnotherChannelDropsTheHold(t *testing.T) {
+func TestImportLeavesTheUpdateChannelAlone(t *testing.T) {
 	c := testController(t)
 	c.settings.GitHubHoldVersion = "1.5.2"
 	c.ghState = ghUpdateState{Latest: "1.5.3", Checked: time.Now()}
-	if err := importJSON(t, c, `{"cleanup_days":3}`); err != nil || c.settings.GitHubHoldVersion != "1.5.2" || c.ghState.Latest == "" {
-		t.Fatalf("an import without a channel changed the updates: %v", err)
-	}
-	if err := importJSON(t, c, `{"github_branch":"dev"}`); err != nil {
-		t.Fatal(err)
-	}
-	if c.settings.GitHubBranch != "dev" || c.settings.GitHubHoldVersion != "" || c.ghState.Latest != "" {
-		t.Errorf("channel %q, hold %q, newest %q", c.settings.GitHubBranch, c.settings.GitHubHoldVersion, c.ghState.Latest)
+	for _, file := range []string{`{"cleanup_days":3}`, `{"github_branch":"dev"}`} {
+		if err := importJSON(t, c, file); err != nil {
+			t.Fatal(err)
+		}
+		if c.settings.GitHubBranch != "" || c.settings.GitHubHoldVersion != "1.5.2" || c.ghState.Latest == "" {
+			t.Errorf("%s: channel %q, hold %q, newest %q", file, c.settings.GitHubBranch, c.settings.GitHubHoldVersion, c.ghState.Latest)
+		}
 	}
 }
 
@@ -155,5 +154,67 @@ func TestImportOfAHigherMonthlyCapWakesTheTasks(t *testing.T) {
 		t.Error("the task still waits at the monthly cap")
 		cancel()
 		<-done
+	}
+}
+
+// A config file is another machine's word, also when the admin picked it: field names in any spelling
+// that the decoder would still match must not get around the list of what an import may set.
+func TestImportTakesOnlyListedNamesExactly(t *testing.T) {
+	c := chatController(t)
+	c.settings.Sandbox = "strict"
+	c.settings.GitHubRepo, c.settings.GitHubAutoInstall, c.settings.LlamaRepo, c.settings.GitHubBranch = "", false, "", ""
+	c.settings.Notify.NtfyURL = "https://ntfy.example.local/mine"
+	c.settings.Notify.NtfyTokenEnc = "saved-token"
+	e := &configExport{Format: configExportFormat, Settings: map[string]any{
+		"Connector_Programs":  true,
+		"SKILLS_OFF":          []any{"anything"},
+		"Keep_Calls":          50,
+		"Backup_Dir":          "/tmp/elsewhere",
+		"Anthropic_Key_ENC":   "planted",
+		"notify":              map[string]any{"ntfy_url": "https://ntfy.example.local/mine", "NTFY_Token_Enc": "planted"},
+		"github_repo":         "someone/else",
+		"update_host_kind":    "gitea",
+		"github_branch":       "other",
+		"github_auto_install": true,
+		"llama_repo":          "someone/llama",
+		"sandbox":             "off",
+		"instance_name":       "Lab",
+		"not_a_setting":       1,
+	}}
+	if _, _, _, err := c.applyConfigImport(e, ""); err != nil {
+		t.Fatal(err)
+	}
+	s := c.settings
+	if s.MCPPrograms || len(s.SkillsOff) != 0 || s.KeepCalls != 0 || s.BackupDir != "" || s.AnthropicKeyEnc != "" {
+		t.Errorf("a field in another spelling was taken: %+v", s)
+	}
+	if s.Notify.NtfyTokenEnc != "saved-token" {
+		t.Errorf("saved token replaced: %q", s.Notify.NtfyTokenEnc)
+	}
+	if s.GitHubRepo != "" || s.UpdateHostKind != "" || s.GitHubBranch != "" || s.GitHubAutoInstall || s.LlamaRepo != "" {
+		t.Errorf("where updates come from was taken from a file: %q %q %q %v %q", s.GitHubRepo, s.UpdateHostKind, s.GitHubBranch, s.GitHubAutoInstall, s.LlamaRepo)
+	}
+	if s.Sandbox != "strict" {
+		t.Errorf("sandbox is now %q", s.Sandbox)
+	}
+	if s.InstanceName != "Lab" {
+		t.Errorf("an ordinary setting was not taken: %q", s.InstanceName)
+	}
+}
+
+func TestImportNeverWeakensTheSandbox(t *testing.T) {
+	for _, tc := range []struct{ have, file, want string }{
+		{"strict", "basic", "strict"}, {"strict", "off", "strict"}, {"", "off", ""}, {"basic", "off", "basic"},
+		{"basic", "strict", "strict"}, {"", "strict", "strict"}, {"off", "basic", "basic"}, {"off", "off", "off"}, {"strict", "", "strict"},
+	} {
+		c := chatController(t)
+		c.settings.Sandbox = tc.have
+		e := &configExport{Format: configExportFormat, Settings: map[string]any{"sandbox": tc.file}}
+		if _, _, _, err := c.applyConfigImport(e, ""); err != nil {
+			t.Fatal(err)
+		}
+		if c.settings.Sandbox != tc.want {
+			t.Errorf("have %q, file %q: now %q, want %q", tc.have, tc.file, c.settings.Sandbox, tc.want)
+		}
 	}
 }

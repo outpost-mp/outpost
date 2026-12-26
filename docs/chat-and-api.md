@@ -222,7 +222,8 @@ Nothing switches Run code on for you: an attached document or picture can steer 
 **Research.** Pick **Research (across nodes)** in the chat's model box (or its card on a new chat) for a
 question that needs looking up. The strongest free node splits it into 3 to 6 sub-questions; each one runs
 as a lane on whichever node is free (with one node they run one after another), searching the web with
-`web_search` and reading pages with `read_page`, and writes findings with their source URLs. Then a free
+`web_search` and reading pages with `read_page`, and writes findings with their source URLs. A lane opens
+only pages its own search found or addresses you wrote in the question. Then a free
 node writes a Markdown report with a short answer, streamed like any answer. The numbered list of sources under it
 is written by Outpost, not by the model: it holds only pages the lanes found, says which of them were *not opened*
 (known only from the search results), and a finding whose address was in nothing the lane read counts as having no source. While
@@ -307,9 +308,12 @@ while a task works in that project; an existing file with that name is replaced)
 `.html`, `.svg`, `.md` or `.mmd` get a **Preview** button in the file viewer. The preview runs in a
 sandboxed frame with its own policy: the page's scripts run, but it has no cookies, cannot reach
 Outpost's pages or API and cannot load anything from the network (no external scripts, images or
-fonts; inline ones work). Mermaid 12 is bundled in the binary (about 1.7 MB, compressed) and loaded only
+fonts; inline ones work). The page also gets no peer connections (WebRTC) and no frames of its own: a
+frame it puts in is taken out again at once, and `document.write` adds its text in front of the script
+that called it instead of feeding the page being read (a script written that way does not run). A page that needs a frame or a peer connection
+does not work in the preview; download it and open it yourself. Mermaid 12 is bundled in the binary (about 1.7 MB, compressed) and loaded only
 when a diagram is shown. Flowcharts, class, state and ER diagrams are laid out with ELK (Mermaid 12's
-default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** Safari and real phones; tested in Chromium on the local rig.
+default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** Safari and real phones; tested in Chromium on the local rig (the frame and peer-connection rules in Chromium only, not yet in Firefox).
 
 **Memory** (Settings → Memory) is a list of short facts, each for everywhere or for one project, added
 to the start of every chat and project conversation ("Prefers Go and plain JavaScript"). Add one by
@@ -754,13 +758,15 @@ MCP** shows both). The tools:
 | `chat_reply` | The chat's latest answer, or that it is still being written; `wait_seconds` (at most 50) waits for it first |
 | `send_chat` | A follow-up message to that chat (optional `model` to switch) |
 
-`start_task` also takes `model`: the planner then runs on the node that has that model loaded. The tools act as
+`start_task` also takes `model`: the planner then runs on the node that has that model loaded. Web links in a request sent over MCP are not read by the planner (a model wrote it); add the link in the task yourself if the planner should read the page. The tools act as
 the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
 `send_chat` reach only that person's own chats. A model name that matches more than one loaded model is refused with the matches.
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
-and **Let MCP approve plans** (off: plans wait for you in the web UI, and the tool is told to poll). The
+and **Let MCP approve plans** (off: plans wait for you in the web UI, and the tool is told to poll). Once a tool has
+answered a task's questions or sent it a message, that task's plans wait for an approval too, also where they would
+have started on their own (a task from the project conversation, a scheduled task). The
 tools call the same code as the web UI, so caps, project rules and the one-task-per-project queue apply.
 An MCP-only token works on `/mcp` and nothing else; chat-only tokens do not work on `/mcp`.
 

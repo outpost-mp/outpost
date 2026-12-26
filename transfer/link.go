@@ -60,7 +60,7 @@ func MeasureLink(ctx context.Context, addr, fp, token string, bytes int64) (Link
 	}
 	tr := &http.Transport{TLSClientConfig: PinTLS(fp), ForceAttemptHTTP2: false, TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}, DisableCompression: true}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr}
+	client := &http.Client{Transport: tr, CheckRedirect: noRedirect}
 	get := func(n int64) (time.Duration, error) {
 		req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://%s/v1/speed?bytes=%d", addr, n), nil)
 		if err != nil {

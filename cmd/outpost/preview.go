@@ -5,8 +5,11 @@ package main
 // (web/preview.js on the page side, preview/ for the frame). The frame has its
 // own Content-Security-Policy: model-written scripts may run, but the document
 // has an opaque origin (no cookies, no access to the UI or the API) and every
-// network request is blocked, so a page cannot send anything anywhere. The
-// frame's files hold no data, so they are served without signing in.
+// network request is blocked, so a page cannot send anything anywhere. What the
+// policy does not cover (peer connections, and frames inside the page, which
+// begin with the browser's objects again) is closed by preview/boot.js before
+// the page is written. The frame's files hold no data, so they are served
+// without signing in.
 
 import (
 	"bytes"

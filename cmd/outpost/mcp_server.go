@@ -235,6 +235,13 @@ func mcpTools() []map[string]any {
 	}
 }
 
+// mcpCallKey marks a request that mcpLocal makes for an MCP client. It carries no session and no token, so
+// without the mark it would pass for the owner's own click where a held plan is approved (heldPlanBlocked).
+type mcpCallKey struct{}
+
+// viaMCP: mcpLocal made this request for an MCP client.
+func viaMCP(ctx context.Context) bool { return ctx.Value(mcpCallKey{}) != nil }
+
 // mcpLocal calls one of the controller's own handlers in process (no sign-in check).
 // ctx carries the caller (mcpUser); its cancellation is dropped, since a handler may start work that outlives the call.
 func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any) (int, []byte) {
@@ -245,7 +252,7 @@ func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any
 	} else {
 		rd = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, rd).WithContext(context.WithoutCancel(ctx))
+	req := httptest.NewRequest(method, path, rd).WithContext(context.WithValue(context.WithoutCancel(ctx), mcpCallKey{}, true))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	c.mcpMux().ServeHTTP(rec, req)
@@ -358,6 +365,8 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → Security and tokens → MCP allows paid planners is off). Answer it in the web UI: " + c.mcpLink("/tasks/"+id), true
 		}
 		text := argStr(a, "text")
+		// The task is marked where the answer or message is taken (takeTaskMessage, answerQuestions): the plan
+		// that follows waits for a click (Task.MCPSteered).
 		if status == "awaiting_answers" {
 			t.mu.Lock()
 			qs, _ := waitingQuestionsLocked(t)

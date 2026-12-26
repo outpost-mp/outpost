@@ -333,6 +333,9 @@ type fetchState struct {
 	roomMu   sync.Mutex // one question to req.Room at a time
 }
 
+// noRedirect keeps a request at the peer it was sent to: the answer that points elsewhere is the answer.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // Fetch downloads req.ID from the peers into req.Dest.
 func Fetch(ctx context.Context, req Request) (Result, error) {
 	if req.SHA256 == "" || req.Size <= 0 || len(req.Peers) == 0 {
@@ -391,7 +394,7 @@ func Fetch(ctx context.Context, req Request) (Result, error) {
 	resumed := len(st.done) > 0
 	clients := make([]*http.Client, len(req.Peers))
 	for i, p := range req.Peers {
-		clients[i] = &http.Client{Transport: &http.Transport{TLSClientConfig: PinTLS(p.Fingerprint), DisableKeepAlives: false}}
+		clients[i] = &http.Client{Transport: &http.Transport{TLSClientConfig: PinTLS(p.Fingerprint), DisableKeepAlives: false}, CheckRedirect: noRedirect}
 		defer clients[i].CloseIdleConnections() // else the last connections of every copy stay open on both nodes for good
 	}
 	st.hashes = st.chunkHashes(ctx, clients)

@@ -83,6 +83,7 @@ type webStats struct {
 	engine          string
 	problem         string // first thing that went wrong, shown to the user
 	outside         bool   // the answer used text from outside the cluster (a search, a page read, a document from a link)
+	prior           bool   // the conversation held outside text before this answer: for pageBlocked, never saved as the answer's mark
 	onTaint         func() // called once outside text is first used (cluster tools stop honouring Always allow)
 	// AT-11: once the answer holds outside text, read_page opens only an address the person wrote or a search
 	// result of this answer gave. Private text could otherwise be sent out in an address.
@@ -153,8 +154,44 @@ func (s *webStats) seedFrom(m ChatMessage) {
 		s.carried = true
 		return
 	}
-	s.seedUserURLs(m.withoutExcerpt())
+	s.seedUserURLs(m.ownAddressText())
 	s.carried = s.carried || m.carried
+}
+
+// personURLsKey holds the addresses the person gave, for answers whose question a model wrote (research lanes).
+type personURLsKey struct{}
+
+// withPersonURLs notes the addresses in the person's own messages of hist for what runs under ctx.
+func withPersonURLs(ctx context.Context, hist []ChatMessage) context.Context {
+	st := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			st.seedFrom(m)
+		}
+	}
+	return context.WithValue(ctx, personURLsKey{}, st.userURLs)
+}
+
+// newWebStats starts an answer's record from its messages: the person's addresses, text nobody typed, and
+// the addresses the person gave elsewhere (withPersonURLs).
+func newWebStats(ctx context.Context, hist []ChatMessage) *webStats {
+	st := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			st.seedFrom(m)
+			st.ask = searchClip(firstNonEmpty(m.typed, m.Content), 1000)
+		}
+	}
+	if given, _ := ctx.Value(personURLsKey{}).(map[string]bool); len(given) > 0 {
+		if st.userURLs == nil {
+			st.userURLs = map[string]bool{}
+		}
+		for k := range given {
+			st.userURLs[k] = true
+		}
+	}
+	st.hadBefore(hist)
+	return st
 }
 
 // hadBefore takes what the conversation already held, so that the note under the answer does not point at it.
@@ -200,9 +237,24 @@ func (c *Controller) pageBlocked(ctx context.Context, st *webStats, raw string) 
 	return k == "" || !(st.userURLs[k] || st.foundURLs[k])
 }
 
+// priorOutsideKey marks an answer whose conversation already held outside text when it began (chatOutside).
+type priorOutsideKey struct{}
+
+// withPriorOutside notes for what runs under ctx whether the conversation holds outside text from earlier
+// turns. It does not mark the new answer: a mark that copied itself onward would never lapse.
+func withPriorOutside(ctx context.Context, ch *Chat) context.Context {
+	if !chatOutside(ch) {
+		return ctx
+	}
+	return context.WithValue(ctx, priorOutsideKey{}, true)
+}
+
 // outsideMarked: this answer holds outside text, by any of the marks an answer can carry.
 func (c *Controller) outsideMarked(ctx context.Context, st *webStats) bool {
-	if st.tainted() || projectCtxFrom(ctx).tainted() {
+	if st.tainted() || (st != nil && st.prior) || projectCtxFrom(ctx).tainted() {
+		return true
+	}
+	if prior, _ := ctx.Value(priorOutsideKey{}).(bool); prior {
 		return true
 	}
 	ct := clusterToolsFrom(ctx)
@@ -409,14 +461,7 @@ func dropExtras(msgs []ChatMessage, ui, budget int, extras ...string) {
 }
 
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
-	st := &webStats{}
-	for _, m := range hist {
-		if m.Role == "user" {
-			st.seedFrom(m)
-			st.ask = searchClip(firstNonEmpty(m.typed, m.Content), 1000)
-		}
-	}
-	st.hadBefore(hist)
+	st := newWebStats(ctx, hist)
 	defer func() {
 		if st.tainted() {
 			outsideFrom(ctx).set()
@@ -779,13 +824,8 @@ func chatChars(msgs []ChatMessage) int {
 // latest message, results put in front of the question. room is how many characters the request may have; up to half of it goes
 // to what the first pages say.
 func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage, room int) ([]ChatMessage, *webStats) {
-	st := &webStats{}
-	for _, m := range hist {
-		if m.Role == "user" {
-			st.seedFrom(m)
-		}
-	}
-	st.hadBefore(hist)
+	st := newWebStats(ctx, hist)
+	st.ask = ""
 	q := ""
 	for i := len(hist) - 1; i >= 0; i-- {
 		if hist[i].Role == "user" {

@@ -566,7 +566,8 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if pc.conv != nil {
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
-	ws := &webStats{carried: pc.opinion != nil}
+	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
+	ws := &webStats{carried: pc.opinion != nil, prior: chatOutside(pc.conv)}
 	for _, m := range hist {
 		if m.Role == "user" && m.Auto == "" {
 			ws.seedUserURLs(m.Text)
@@ -634,6 +635,10 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
+	if ws.tainted() || pr.outside {
+		outsideFrom(ctx).set() // the answer is saved with the mark, so the next turns still ask first
+	}
+	scope.known = ws.knownURL
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	guardEmptyAnswer(&msg, 0)
 	msg.Who, msg.Cost, msg.Reads, msg.Held = who, cost, pr.Notes, pr.held
@@ -732,7 +737,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		if pk := scope.pick; pk != nil { // the paid model that answered makes the plan, the nodes do the work
 			req.Planner, req.ClaudeModel, req.AfterPlan = pk.planner, pk.model, "auto"
 		}
-		t, _, terr := c.createTask(req, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold})
+		t, _, terr := c.createTask(req, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold, Written: true, Known: scope.known})
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue

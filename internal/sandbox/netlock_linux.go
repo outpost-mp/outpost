@@ -187,7 +187,7 @@ func applyNetLock(connect []int) error {
 	}); e != 0 {
 		return fmt.Errorf("landlock: %v", e)
 	}
-	prog := netLockProgram(seccompArch, sysSocket)
+	prog := netLockProgram()
 	fprog := struct {
 		n   uint16
 		_   [6]byte
@@ -203,9 +203,15 @@ func applyNetLock(connect []int) error {
 	return nil
 }
 
-// netLockProgram is the seccomp filter: socket() only for unix, netlink and TCP sockets, and no
-// io_uring (which can make sockets without the socket call). Everything else is allowed.
-func netLockProgram(arch, sockNr uint32) []sockFilter {
+// netLockProgram is the seccomp filter: socket() only for unix, netlink and TCP sockets, no io_uring
+// (which can make sockets without the socket call), and no send that connects on its own (TCP fast
+// open: Landlock's connect rule did not see it on every kernel). Everything else is allowed. A 32-bit
+// program gets no sockets at all, of any kind; a program for yet another processor type is ended.
+func netLockProgram() []sockFilter {
+	return netLockProgramFor(seccompArch, sysSocket, sysSendto, sysSendmsg, sysSendmmsg, compatArch, compatSocketCalls)
+}
+
+func netLockProgramFor(arch, sockNr, sendto, sendmsg, sendmmsg, compat uint32, compatCalls []uint32) []sockFilter {
 	const (
 		ldAbs   = 0x20 // BPF_LD|BPF_W|BPF_ABS
 		jeq     = 0x15 // BPF_JMP|BPF_JEQ|BPF_K
@@ -217,32 +223,58 @@ func netLockProgram(arch, sockNr uint32) []sockFilter {
 		eacces  = 0x00050000 | 13
 	)
 	const (
-		jset   = 0x45       // BPF_JMP|BPF_JSET|BPF_K
-		x32Bit = 0x40000000 // amd64's x32 calls report the same architecture with this bit in the number
+		jset        = 0x45       // BPF_JMP|BPF_JSET|BPF_K
+		x32Bit      = 0x40000000 // amd64's x32 calls report the same architecture with this bit in the number
+		msgFastOpen = 0x20000000
 	)
-	return []sockFilter{
-		{ldAbs, 0, 0, 4}, // 0: architecture
-		{jeq, 1, 0, arch},
-		{ret, 0, 0, killPrc},
-		{ldAbs, 0, 0, 0},           // 3: syscall number
-		{jset, 0, 1, x32Bit},       // 4: an x32 call would slip past the numbers below
-		{ret, 0, 0, eperm},         // 5
-		{jeq, 0, 1, sysIoUringSet}, // 6
-		{ret, 0, 0, eperm},         // 7
-		{jeq, 1, 0, sockNr},        // 8
-		{ret, 0, 0, allow},         // 9
-		{ldAbs, 0, 0, 16},          // 10: socket(domain, ...)
-		{jeq, 9, 0, afUnix},        // 11 -> 21 allow
-		{jeq, 8, 0, afNetlink},     // 12 -> 21 allow
-		{jeq, 1, 0, afInet},        // 13 -> 15
-		{jeq, 0, 7, afInet6},       // 14: else -> 22 deny
-		{ldAbs, 0, 0, 24},          // 15: socket(.., type, ..)
-		{and, 0, 0, 0xf},           // 16: drop SOCK_NONBLOCK and SOCK_CLOEXEC
-		{jeq, 0, 4, 1},             // 17: SOCK_STREAM, else -> 22 deny
-		{ldAbs, 0, 0, 32},          // 18: socket(.., .., protocol): plain TCP only. Landlock's rules do not
-		{jeq, 1, 0, 0},             // 19: cover MPTCP (262), SCTP (132) or SMC (256) stream sockets. 0 -> 21 allow
-		{jeq, 0, 1, 6},             // 20: IPPROTO_TCP -> 21 allow, else -> 22 deny
-		{ret, 0, 0, allow},         // 21
-		{ret, 0, 0, eacces},        // 22
+	var other []sockFilter // 32-bit programs
+	if compat != 0 {
+		other = []sockFilter{{ldAbs, 0, 0, 0}}
+		for _, nr := range compatCalls {
+			other = append(other, sockFilter{jeq, 0, 1, nr}, sockFilter{ret, 0, 0, eperm})
+		}
+		other = append(other, sockFilter{ret, 0, 0, allow})
 	}
+	prog := []sockFilter{{ldAbs, 0, 0, 4}} // architecture
+	if compat != 0 {
+		prog = append(prog, sockFilter{jeq, uint8(2 + len(other)), 0, arch}, sockFilter{jeq, 1, 0, compat}, sockFilter{ret, 0, 0, killPrc})
+		prog = append(prog, other...)
+	} else {
+		prog = append(prog, sockFilter{jeq, 1, 0, arch}, sockFilter{ret, 0, 0, killPrc})
+	}
+	prog = append(prog,
+		sockFilter{ldAbs, 0, 0, 0},           // syscall number
+		sockFilter{jset, 0, 1, x32Bit},       // an x32 call would slip past the numbers below
+		sockFilter{ret, 0, 0, eperm},         //
+		sockFilter{jeq, 0, 1, sysIoUringSet}, //
+		sockFilter{ret, 0, 0, eperm},         //
+	)
+	for _, send := range []struct {
+		nr   uint32
+		flag uint32 // where the flags are
+	}{{sendto, 16 + 8*3}, {sendmsg, 16 + 8*2}, {sendmmsg, 16 + 8*3}} {
+		prog = append(prog,
+			sockFilter{jeq, 0, 4, send.nr},
+			sockFilter{ldAbs, 0, 0, send.flag},
+			sockFilter{jset, 0, 1, msgFastOpen},
+			sockFilter{ret, 0, 0, eperm},
+			sockFilter{ret, 0, 0, allow})
+	}
+	return append(prog,
+		sockFilter{jeq, 1, 0, sockNr},    // 0
+		sockFilter{ret, 0, 0, allow},     // 1
+		sockFilter{ldAbs, 0, 0, 16},      // 2: socket(domain, ...)
+		sockFilter{jeq, 9, 0, afUnix},    // 3 -> 13 allow
+		sockFilter{jeq, 8, 0, afNetlink}, // 4 -> 13 allow
+		sockFilter{jeq, 1, 0, afInet},    // 5 -> 7
+		sockFilter{jeq, 0, 7, afInet6},   // 6: else -> 14 deny
+		sockFilter{ldAbs, 0, 0, 24},      // 7: socket(.., type, ..)
+		sockFilter{and, 0, 0, 0xf},       // 8: drop SOCK_NONBLOCK and SOCK_CLOEXEC
+		sockFilter{jeq, 0, 4, 1},         // 9: SOCK_STREAM, else -> 14 deny
+		sockFilter{ldAbs, 0, 0, 32},      // 10: socket(.., .., protocol): plain TCP only. Landlock's rules do not
+		sockFilter{jeq, 1, 0, 0},         // 11: cover MPTCP (262), SCTP (132) or SMC (256) stream sockets. 0 -> 13 allow
+		sockFilter{jeq, 0, 1, 6},         // 12: IPPROTO_TCP -> 13 allow, else -> 14 deny
+		sockFilter{ret, 0, 0, allow},     // 13
+		sockFilter{ret, 0, 0, eacces},    // 14
+	)
 }

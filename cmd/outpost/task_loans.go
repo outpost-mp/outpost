@@ -725,11 +725,10 @@ func (c *Controller) loanBack(id string, ln TaskLoan) {
 		return // the task was started again in this moment: the next pass decides anew
 	}
 	name, back := c.nodeLabel(id), orNothing(ln.prevName())
-	title := ln.Task
 	owner := ""
 	if t := c.getTask(ln.Task); t != nil {
 		t.mu.Lock()
-		title, owner = t.Title, t.Owner
+		owner = t.Owner
 		t.mu.Unlock()
 	}
 	ours := func() *NodeRec { // c.mu held: the node, while it still carries this loan
@@ -740,9 +739,9 @@ func (c *Controller) loanBack(id string, ln TaskLoan) {
 	}
 	restored := func() {
 		if ln.Prev == nil {
-			c.recordPlace(PlaceEvent{Node: id, Action: "unload", Model: ln.Model, Why: fmt.Sprintf("task %q ended; the node ran no model before it", title)})
+			c.recordPlace(PlaceEvent{Node: id, Action: "unload", Model: ln.Model, Task: ln.Task, Why: "{task} ended; the node ran no model before it"})
 		} else {
-			c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Why: fmt.Sprintf("task %q ended; put the previous model back", title)})
+			c.recordPlace(PlaceEvent{Node: id, Action: "load", Model: back, Task: ln.Task, Why: "{task} ended; put the previous model back"})
 		}
 		c.noteSwap(&ln, id, "restored", "", "info", fmt.Sprintf("Put %s back on %s.", back, name))
 	}

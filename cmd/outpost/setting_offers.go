@@ -53,6 +53,9 @@ type offerScope struct {
 	pick         *cloudPick // the paid model picked for this answer: it also plans the tasks the answer starts
 	// model answered (when known): a small one gets no chat tools, so cards for tool features are not offered.
 	model string
+	// known says whether the person gave an address, or a search of this answer found it: for the tasks the
+	// answer starts (createOpts.Known). Nil: no address of such a request is read at planning.
+	known func(key string) bool
 }
 
 type offerDef struct {

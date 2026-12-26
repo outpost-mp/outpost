@@ -1,6 +1,6 @@
 # Live preview: an HTML answer and a Mermaid answer show as cards; Open shows them in the
 # sandboxed panel (scripts run, network and cookies blocked), Code, versions, Save to project.
-import asyncio, base64, os
+import asyncio, base64, os, socket
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/preview/"
 os.makedirs(S, exist_ok=True)
@@ -22,6 +22,30 @@ try { document.cookie; ck.textContent = 'COOKIES READABLE'; } catch (e) { ck.tex
 let n = 0; const tell = setInterval(() => { parent.postMessage({pvTest: [t.textContent, net.textContent, ck.textContent]}, '*'); if (++n > 40) clearInterval(tell); }, 250);
 </script></body></html>
 ```"""
+# A page that tries to reach a server by ways the frame's policy does not cover: a peer connection of its own,
+# and one made inside a frame it puts in (plain, in a shadow tree, in a cloned one, in one written as markup).
+def reach_page(port):
+    go = ("async function go(){ try { const pc = new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:%d'}]}); pc.createDataChannel('x');"
+          " await pc.setLocalDescription(await pc.createOffer()); return 'connected' } catch (e) { return 'no' } }" % port)
+    inner = "<iframe srcdoc=\"<script>%s; go()</script>\"></iframe>" % go.replace('"', "&quot;")
+    return """Here:
+```html
+<!doctype html>
+<html><head><title>Reach test</title></head>
+<body><div id=h></div><div><template shadowrootmode="closed">%s</template></div>%s
+<script>
+%s
+const inner = %s;
+h.attachShadow({mode: 'closed'}).innerHTML = inner;
+const c = document.createElement('div'); document.body.append(c);
+c.attachShadow({mode: 'open', clonable: true}).innerHTML = inner; document.body.append(c.cloneNode(true));
+Object.prototype.attributeFilter = 1; const d = document.createElement('div'); document.body.append(d);
+try { d.attachShadow({mode: 'open'}); } catch (e) {} delete Object.prototype.attributeFilter;
+setTimeout(() => { if (d.shadowRoot) d.shadowRoot.innerHTML = inner; }, 300);
+go().then((r) => { let n = 0; const tell = setInterval(() => { parent.postMessage({pvReach: r}, '*'); if (++n > 40) clearInterval(tell); }, 250); });
+</script></body></html>
+```""" % (inner, inner, go, __import__("json").dumps(inner).replace("</", "<\\/"))
+
 DIAGRAM = """```mermaid
 graph LR
   A[Owner] --> B(Controller)
@@ -94,6 +118,25 @@ async def main():
         assert "25:00" in await pg.inner_text("#pv-code")
         await pg.click("#pv-save"); await pg.fill("#pv-save-path", "index.html"); await pg.click("#pv-save-go")
         await pg.wait_for_selector("#toast:has-text('index.html in')")
+        await pg.click("#pv-x")
+        # Nothing leaves the frame by a peer connection, from the page or from a frame inside it.
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("127.0.0.1", 0)); udp.setblocking(False)
+        await pg.evaluate("() => { window.addEventListener('message', (e) => { if (e.data && e.data.pvReach) window.pvReach = e.data.pvReach; }); }")
+        await pg.fill("#chat-text", reach_page(udp.getsockname()[1])); await pg.click("#chat-send"); await idle(pg)
+        await pg.click(".pv-card:has-text('reach-test.html') >> button")
+        reach = ""
+        for _ in range(100):
+            reach = await pg.evaluate("() => window.pvReach || ''")
+            if reach: break
+            await pg.wait_for_timeout(100)
+        await pg.wait_for_timeout(2500)  # time for a frame to load and ask, if one could
+        packets = 0
+        try:
+            while udp.recv(2048): packets += 1
+        except BlockingIOError:
+            pass
+        udp.close()
+        assert reach == "no" and packets == 0, (reach, packets)
         await pg.click("#pv-x")
         # Mermaid, dark.
         await pg.emulate_media(color_scheme="dark")

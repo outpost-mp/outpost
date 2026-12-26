@@ -39,6 +39,10 @@ type TaskMessage struct {
 	// edited text is appended as a new message with Edited set.
 	Edited     bool `json:"edited,omitempty"`
 	Superseded bool `json:"superseded,omitempty"`
+	// LimitURLs: a model wrote this request (the project conversation, a chat's start_task). Planning reads
+	// only AskURLs, the addresses in it that the person gave, set when the task was made (roundURLs).
+	LimitURLs bool     `json:"limit_urls,omitempty"`
+	AskURLs   []string `json:"ask_urls,omitempty"`
 }
 
 type Question struct {
@@ -366,7 +370,7 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for ok := false; !ok; { // again when the run moved on by itself meanwhile (addIfStill)
-		if status, ok = c.takeTaskMessage(t, status, text, imgNames); status == "" {
+		if status, ok = c.takeTaskMessage(t, status, text, imgNames, viaMCP(r.Context())); status == "" {
 			writeJSON(w, 409, map[string]string{"error": "this task cannot take messages right now"})
 			return
 		}
@@ -376,9 +380,22 @@ func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 
 // takeTaskMessage gives a message to a task that is at status. ok is false when the task has moved on meanwhile, to the
 // status returned; "" means that it cannot take messages.
-func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []string) (now string, ok bool) {
+func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []string, mcp ...bool) (now string, ok bool) {
+	// steered: the message came over the MCP server, so the plan it shapes waits for a click (Task.MCPSteered).
+	// Set with the message itself: a call that is refused leaves no mark, and none can take another's away.
+	steered := func() {
+		if len(mcp) > 0 && mcp[0] {
+			t.MCPSteered = true
+		}
+	}
+	marked := func() {
+		t.mu.Lock()
+		steered()
+		t.mu.Unlock()
+	}
 	switch status {
 	case "awaiting_answers":
+		marked()
 		t.addMsg(TaskMessage{Role: "user", Kind: "answers", Text: text, Images: imgNames})
 		c.replan(t, "Planning with your answers.")
 	case "planning":
@@ -386,6 +403,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		// when the answer is in, planTask gives it the note in the same conversation,
 		// or "Send now" interrupts the call (handleSendNow).
 		if now, ok = t.addIfStill(status, func() {
+			steered()
 			t.Queued = append(t.Queued, QueuedNote{ID: fmt.Sprintf("q%d", time.Now().UnixNano()), Text: text, Images: imgNames})
 			t.saveLocked()
 		}); !ok {
@@ -393,10 +411,12 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		}
 		t.logf("info", "Note for the planner: %s", firstLine(text, 200))
 	case "awaiting_approval":
+		marked()
 		t.addMsg(TaskMessage{Role: "user", Kind: "text", Text: text, Images: imgNames})
 		c.replan(t, "Revising the plan.")
 	case "running", "testing", "building", "fixing", "paused_cap":
 		if now, ok = t.addIfStill(status, func() {
+			steered()
 			t.Steering = append(t.Steering, text)
 			t.addMsgLocked(TaskMessage{Role: "user", Kind: "steer", Text: text, Images: imgNames})
 			t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Noted. Subtasks that start from now on, reviews and test fixes follow this."})
@@ -405,6 +425,7 @@ func (c *Controller) takeTaskMessage(t *Task, status, text string, imgNames []st
 		}
 		t.logf("info", "Note from you: %s", firstLine(text, 200))
 	case "done", "failed", "cancelled", "interrupted":
+		marked()
 		c.startFollowUp(t, text, imgNames)
 	default:
 		return "", false
@@ -462,7 +483,7 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": msgAskChanged})
 		return
 	}
-	code, msg := c.answerQuestions(t, req.Answers, req.Note, "")
+	code, msg := c.answerQuestions(t, req.Answers, req.Note, "", viaMCP(r.Context()))
 	if code != 200 {
 		writeJSON(w, code, map[string]string{"error": msg})
 		return
@@ -473,7 +494,7 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 // answerQuestions records the answers to the planner's waiting questions and plans again. onlyAsk, when set,
 // refuses unless the waiting questions still have that fingerprint (notify_actions.go). The answers are
 // recorded and the status moves on under one hold of the lock, so two answers cannot both be taken.
-func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string) (int, string) {
+func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string, mcp ...bool) (int, string) {
 	t.mu.Lock()
 	if t.Status != "awaiting_answers" {
 		t.mu.Unlock()
@@ -484,7 +505,7 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 		t.mu.Unlock()
 		return 409, "the questions changed since this link was made"
 	}
-	var lines []string
+	var lines, own []string // own: the person's part, without the questions the planner wrote
 	for _, q := range qs {
 		a := answers[q.ID]
 		if len(a) == 0 {
@@ -492,9 +513,11 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 			continue
 		}
 		lines = append(lines, q.Question+" → "+strings.Join(a, ", "))
+		own = append(own, a...)
 	}
 	if n := strings.TrimSpace(note); n != "" {
 		lines = append(lines, n)
+		own = append(own, n)
 	}
 	if len(lines) == 0 {
 		t.mu.Unlock()
@@ -503,7 +526,11 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 	if onlyAsk != "" {
 		t.LinkAnswered = true // the plan that follows waits for approval (autoApproveHold)
 	}
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n")})
+	if len(mcp) > 0 && mcp[0] {
+		t.MCPSteered = true
+	}
+	// The questions are the planner's words: only links in what the person chose or wrote are read (roundURLs).
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n"), LimitURLs: true, AskURLs: extractURLs(strings.Join(own, "\n"))})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")
@@ -579,7 +606,12 @@ func (c *Controller) roundURLs(t *Task) []string {
 	defer t.mu.Unlock()
 	var text strings.Builder
 	for _, m := range t.Messages {
-		if m.Round == t.Round && m.Role == "user" && m.Kind != "steer" && !m.Superseded {
+		if m.Round != t.Round || m.Role != "user" || m.Kind == "steer" || m.Superseded {
+			continue
+		}
+		if m.LimitURLs {
+			text.WriteString(strings.Join(m.AskURLs, "\n") + "\n")
+		} else {
 			text.WriteString(m.Text + "\n")
 		}
 	}

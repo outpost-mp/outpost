@@ -406,6 +406,8 @@ func runFilter(t *testing.T, prog []sockFilter, arch, nr uint32, args ...uint64)
 			}
 		case bpfRet:
 			return in.K
+		case 0x54: // BPF_ALU|BPF_AND|BPF_K
+			acc &= in.K
 		default:
 			t.Fatalf("instruction %d: unknown code %#x", pc, in.Code)
 		}

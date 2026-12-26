@@ -215,6 +215,13 @@ func argKey(raw string) string {
 	return pageKey(raw)
 }
 
+// known is the check for the person's addresses as it stands now (setAddresses), or nil.
+func (ct *clusterTools) known() func(string) bool {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	return ct.knownURL
+}
+
 // madeUpAddress returns the first web address in a call's arguments that nobody gave: it is not in the
 // person's messages or attachments, not from this answer's search, and not shown word for word by a connector
 // result of this answer. Such an address may have been put together from text the answer read, with private
@@ -516,8 +523,11 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 			return actionDeclined, false
 		}
 		opt := createOpts{Owner: ct.uid}
-		if !ct.asked && ct.isTainted() { // a typed /start is the person's own text
-			opt.HoldReason = taintedHold
+		if !ct.asked { // a typed /start is the person's own text
+			opt.Written, opt.Known = true, ct.known()
+			if ct.isTainted() {
+				opt.HoldReason = taintedHold
+			}
 		}
 		t, _, err := c.createTask(createReq{Prompt: prompt, Planner: "auto"}, nil, opt)
 		if err != nil {

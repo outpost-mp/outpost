@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // What a node reports is another machine's word. A node holds a key, but a broken or hostile one can still
@@ -75,7 +76,7 @@ func (hb *Heartbeat) clean() {
 	hb.ModelsBytes = clampI(hb.ModelsBytes, 0, maxReportedBytes)
 	hb.PackageStoreBytes = clampI(hb.PackageStoreBytes, 0, maxReportedBytes)
 	hb.OOMKills, hb.ServerCrashes, hb.LastCrash = min(hb.OOMKills, maxReportedCounter), clampI(hb.ServerCrashes, 0, maxReportedCounter), cutText(hb.LastCrash)
-	hb.LoadedModel, hb.LlamaError, hb.Engine, hb.RPCEndpoint, hb.PausedBy = cutText(hb.LoadedModel), cutText(hb.LlamaError), cutText(hb.Engine), cutText(hb.RPCEndpoint), cutText(hb.PausedBy)
+	hb.LoadedModel, hb.LlamaError, hb.Engine, hb.RPCEndpoint, hb.PausedBy = cleanModelName(hb.LoadedModel), cutText(hb.LlamaError), cutText(hb.Engine), cutText(hb.RPCEndpoint), cutText(hb.PausedBy)
 	if !versionNameRe.MatchString(hb.OldProgram) {
 		hb.OldProgram = ""
 	}
@@ -100,6 +101,7 @@ func (h *Hello) clean() {
 	h.UptimeS, h.MachineUptimeS = clampI(h.UptimeS, 0, maxReportedUptimeS), clampI(h.MachineUptimeS, 0, maxReportedUptimeS)
 	h.MissingGPUs = h.MissingGPUs[:min(len(h.MissingGPUs), maxReportedGPUs)]
 	h.LinkStory, h.RunID, h.SawLine = cutText(h.LinkStory), cleanText(h.RunID, 64), cleanText(h.SawLine, 64)
+	h.LoadedModel = cleanModelName(h.LoadedModel)
 	// A model whose file names do not stay in its folder is not a model this node holds (modelFileInside).
 	h.Models = slices.DeleteFunc(h.Models, func(m ModelInfo) bool { return !modelFilesInside(m.Files) })
 	h.StrayModels = slices.DeleteFunc(h.StrayModels, func(m StrayModel) bool { return !modelFilesInside(m.Files) })
@@ -203,4 +205,25 @@ func modelFilesInside(files []ModelFile) bool {
 		}
 	}
 	return true
+}
+
+// cleanModelName keeps what a model's name is made of (letters, digits and . _ - / : + @) and at most 200
+// characters. The name a node reports is put in front of chat models as it is (cluster_status), so it
+// must not be able to hold a sentence.
+func cleanModelName(s string) string {
+	// A name an attached engine may use (no blanks, quotes or control characters) stays as it is: the node
+	// refuses requests under any other spelling. Anything else is cut down to the characters of a name.
+	if validEngineModel(s) && !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len() >= 200 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-/:+@", r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

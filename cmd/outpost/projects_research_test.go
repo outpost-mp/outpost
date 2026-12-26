@@ -88,3 +88,30 @@ func TestProjectResearchStaleAfterRestart(t *testing.T) {
 		t.Fatalf("transcript %s", tr)
 	}
 }
+
+// A research report is written from web pages. It goes into the project's shared Artifacts only for people
+// who may add files there.
+func TestResearchReportIsSharedOnlyByThoseWhoMayAddFiles(t *testing.T) {
+	c, _ := shareFixture(t)
+	p := c.projects["pA"]
+	if name, note := c.keepResearchReport("uB", p, "What did uB look up?", "Report [1]."); name != "" || note == "" {
+		t.Fatalf("a Can use member's report was saved as %q (note %q)", name, note)
+	}
+	if s, _ := c.projectStash(p, false); s != nil && len(s.Resources) != 0 {
+		t.Fatalf("the project's Artifacts hold %+v", s.Resources)
+	}
+	for _, who := range []string{"uC", adminID} {
+		if name, note := c.keepResearchReport(who, p, "Question of "+who, "Report [1]."); name == "" {
+			t.Fatalf("%s: not saved: %s", who, note)
+		}
+	}
+	s, _ := c.projectStash(p, false) // let the indexing end before the folder is removed
+	for deadline := time.Now().Add(testPatience); s != nil; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		busy := s.working
+		s.mu.Unlock()
+		if !busy || time.Now().After(deadline) {
+			break
+		}
+	}
+}

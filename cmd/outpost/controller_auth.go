@@ -59,6 +59,9 @@ type apiToken struct {
 // heldPlanBlocked reports whether this request may NOT approve a plan that is held for a click: it came
 // with an API token (no signed-in browser session) and that token was not given the right when it was made.
 func (c *Controller) heldPlanBlocked(r *http.Request) bool {
+	if r.Context().Value(mcpCallKey{}) != nil {
+		return true // made for an MCP client (mcpLocal): never the owner's click
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it

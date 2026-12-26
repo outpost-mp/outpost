@@ -295,3 +295,30 @@ func TestSavePlacementRefusesModelsARoleCannotUse(t *testing.T) {
 		t.Errorf("%d %s", code, b)
 	}
 }
+
+// The log of model changes is one list for everyone. What a task is called is its owner's.
+func TestPlacementLogNamesATaskOnlyToItsOwner(t *testing.T) {
+	c := chatController(t)
+	c.tasks = map[string]*Task{"t1": {ID: "t1", Title: "Quarterly figures for Dana", Owner: "u-dana"}}
+	c.recordPlace(PlaceEvent{Node: "n", Action: "load", Model: "m", Task: "t1", Why: "for {task}"})
+	c.place.mu.Lock()
+	c.place.events = append(c.place.events, PlaceEvent{ID: "old", Node: "n", Action: "load", Model: "m", Why: `for task "Saved before this version"`})
+	c.place.mu.Unlock()
+	get := func(u *User) string {
+		rr := httptest.NewRecorder()
+		c.handleGetPlacement(rr, httptest.NewRequest("GET", "/api/placement", nil).WithContext(context.WithValue(t.Context(), userKey{}, u)))
+		return rr.Body.String()
+	}
+	for _, u := range []*User{{ID: "u-dana", Role: roleUser}, {ID: "u-admin", Role: roleAdmin}} {
+		if body := get(u); !strings.Contains(body, "Quarterly figures for Dana") {
+			t.Errorf("%s does not see the title: %s", u.ID, body)
+		}
+	}
+	body := get(&User{ID: "u-other", Role: roleUser})
+	if strings.Contains(body, "Quarterly") || strings.Contains(body, "Saved before") || strings.Contains(body, "{task}") || !strings.Contains(body, "for a task") {
+		t.Errorf("another person's view: %s", body)
+	}
+	if strings.Contains(body, `"t1"`) {
+		t.Errorf("another person's view names the task's id: %s", body)
+	}
+}

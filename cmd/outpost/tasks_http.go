@@ -152,7 +152,11 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
-	t, code, err := c.createTask(req, files, createOpts{Owner: c.me(r).ID})
+	opt := createOpts{Owner: c.me(r).ID}
+	if viaMCP(r.Context()) {
+		opt.Written = true // an MCP client's model wrote the request: its links are not read before the plan is approved
+	}
+	t, code, err := c.createTask(req, files, opt)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -170,6 +174,10 @@ type createOpts struct {
 	HoldReason string   // when set, the first plan waits for the owner anyway (Task.HoldReason)
 	ChatID     string   // the conversation that started it
 	Chain      []string // saved tasks already run in this chain (chains.go)
+	// Written: a model wrote the request, not the person. Planning then reads only the addresses in it that
+	// Known accepts (the person's own, or a search result of that answer); with no Known, none.
+	Written bool
+	Known   func(key string) bool
 }
 
 // createTask starts a task from a request; the int is the HTTP status for an error.
@@ -292,7 +300,16 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	}
 	t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "Task created; planning with " + c.plannerLabel(t.Planner, t.ClaudeModel, t.ORModel) + "."})
 	t.mu.Lock()
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: t.Prompt, Images: imgNames})
+	first := TaskMessage{Role: "user", Kind: "text", Text: t.Prompt, Images: imgNames}
+	if opt.Written {
+		first.LimitURLs = true
+		for _, u := range extractURLs(t.Prompt) {
+			if opt.Known != nil && opt.Known(pageKey(u)) {
+				first.AskURLs = append(first.AskURLs, u)
+			}
+		}
+	}
+	t.addMsgLocked(first)
 	t.mu.Unlock()
 	c.mu.Lock()
 	c.tasks[t.ID] = t
@@ -1173,14 +1190,24 @@ func (t *Task) carryRequestLocked() {
 	if from == 0 || from == t.Round {
 		return
 	}
-	var texts, images []string
+	var texts, images, urls []string
+	limit := false
 	for _, m := range t.Messages {
 		if m.Round == from && m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
 			texts, images = append(texts, m.Text), append(images, m.Images...)
+			if m.LimitURLs { // a request a model wrote keeps its limit on which links are read
+				limit, urls = true, append(urls, m.AskURLs...)
+			} else {
+				urls = append(urls, extractURLs(m.Text)...)
+			}
 		}
 	}
 	t.Round++
-	t.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images})
+	carried := TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images}
+	if limit {
+		carried.LimitURLs, carried.AskURLs = true, urls
+	}
+	t.addMsgLocked(carried)
 }
 
 func (c *Controller) startTask(t *Task, fn func(ctx context.Context, t *Task)) {
