@@ -234,6 +234,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		running[id] = true
 	}
 	for _, j := range c.jobs {
+		if j.NodeID == n.ID && j.active() && j.stop {
+			// Stopped while the node was away, or on a link that was dead already: it may not have heard of that.
+			// Ended here, the job is an orphan below when the node still has it, and is cancelled there.
+			c.finishJobLocked(j, "cancelled", nil)
+			continue
+		}
 		if j.NodeID == n.ID && j.active() && !running[j.ID] {
 			why := "%s restarted and no longer had this job"
 			if sameRun {
