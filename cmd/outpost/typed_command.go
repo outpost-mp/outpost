@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strings"
 )
 
 // typedInfo is how a program file says that it does what is described above. The Nodes page asks for an update by hand
@@ -65,7 +64,7 @@ func typedCommand(args []string) {
 	}
 	if kind == typedPass {
 		for _, dir := range installedNodeDirs() {
-			if c, ok := newerCopy(filepath.Join(dir, "agent")); ok {
+			for _, c := range newerCopies(filepath.Join(dir, "agent")) {
 				passOn(c.path, args) // returns only if it did not
 			}
 		}
@@ -79,21 +78,20 @@ func typedCommand(args []string) {
 // end up in a command that somebody pastes with sudo.
 var versionNameRe = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z][0-9A-Za-z.-]{0,40})?$`)
 
-// newerCopy is the version the service whose folder this is runs, when it is newer than this program. It only looks:
-// selectTarget, which the service uses, also tidies. A version that is still on trial is passed over.
-func newerCopy(agentDir string) (agentCopy, bool) {
+// newerCopies are the versions in a service's folder that are newer than this program, newest first; the service runs
+// the first. After a rollback that holds too, because the newer ones are moved out of the folder (prepareRollback). It
+// only looks: selectTarget, which the service uses, also tidies. A version that is still on trial is left out.
+func newerCopies(agentDir string) []agentCopy {
 	var trial updateTrial
-	b, _ := readPlain(trialPath(agentDir), 64<<10) // a command with sudo must not wait on a pipe that somebody put there
+	b, _ := readPlainFile(trialPath(agentDir), 64<<10) // a command with sudo must not wait on a pipe that somebody put there
 	_ = json.Unmarshal(b, &trial)
-	b, _ = readPlain(pinPath(agentDir), 64<<10)
-	pin := strings.TrimSpace(string(b))
-	for _, c := range installedCopies(agentDir) { // newest first
-		if !versionNameRe.MatchString(c.version) || c.version == trial.To || (pin != "" && compareVersions(c.version, pin) != 0) {
-			continue
+	var out []agentCopy
+	for _, c := range installedCopies(agentDir) {
+		if versionNameRe.MatchString(c.version) && c.version != trial.To && compareVersions(c.version, Version) > 0 {
+			out = append(out, c)
 		}
-		return c, compareVersions(c.version, Version) > 0
 	}
-	return agentCopy{}, false
+	return out
 }
 
 // sayOldProgram tells the person who typed a command that this program is older than what runs here.
@@ -103,8 +101,8 @@ func sayOldProgram(w io.Writer) {
 		if dir == "" {
 			return
 		}
-		if c, ok := newerCopy(filepath.Join(dir, "agent")); ok && (best == "" || compareVersions(c.version, best) > 0) {
-			who, best = name, c.version
+		if c := newerCopies(filepath.Join(dir, "agent")); len(c) > 0 && (best == "" || compareVersions(c[0].version, best) > 0) {
+			who, best = name, c[0].version
 		}
 	}
 	for _, d := range installedNodeDirs() {
@@ -148,13 +146,14 @@ func oldTypedProgramAt(path string, cache *versionCache) string {
 }
 
 // nodeExeUpdate is the command for a node that reports an old installed program. What a node says about itself goes
-// into a command that a person pastes with sudo, so only known systems and plain versions pass.
+// into a command that a person pastes with sudo, so only known systems and plain versions pass, and the version it
+// installs is this controller's own: a node must not be able to ask for an old release with known faults.
 func nodeExeUpdate(h *Hello, hb *Heartbeat, public bool) *exeUpdate {
-	if h == nil || hb == nil || hb.OldProgram == "" || !versionNameRe.MatchString(hb.OldProgram) || !versionNameRe.MatchString(h.AgentVersion) {
+	if h == nil || hb == nil || !versionNameRe.MatchString(hb.OldProgram) {
 		return nil
 	}
 	if (h.OS != "linux" && h.OS != "darwin") || (h.Arch != "amd64" && h.Arch != "arm64") {
 		return nil
 	}
-	return exeUpdateFor(hb.OldProgram, h.AgentVersion, h.OS, h.Arch, public)
+	return exeUpdateFor(hb.OldProgram, Version, h.OS, h.Arch, public)
 }

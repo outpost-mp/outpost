@@ -138,7 +138,8 @@ and an *Update failed* notification says why. The other nodes get exactly the bu
 | Linux node | Runs the version the node runs | Runs the installed program, says that it is old, and prints the one command that updates it |
 | Mac node, or a Linux node that runs as root | Runs the version the node runs | The same: once a new version has connected to the controller, the node replaces the installed program itself |
 | Linux controller | Runs the installed program | Runs the installed program, says that it is old, and prints the command |
-| Windows node | Runs the version the node runs | The same, as administrator |
+| Windows node (service) | Runs the version the node runs | The same, as administrator |
+| Windows node installed with `--no-service` | As a service node, once you have run the install command again with this release; until then `outpost.exe` stays the version you installed | The same |
 
 - `install`, `uninstall`, `reset-password`, `share` and `version` always run the installed program.
 - A newer copy is used only if nobody but you and root can change it (the file and every folder above it), and never while it is still on trial after an update.

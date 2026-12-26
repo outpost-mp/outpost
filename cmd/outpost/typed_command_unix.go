@@ -71,23 +71,30 @@ func passOnAs(uid int, path string, args []string) {
 }
 
 // onlyChangedBy reports whether nobody but root and the account uid can change the program at path or put another in
-// its place: the file and every folder above it belong to one of the two and are writable for their owner only. It
-// returns the path without links, which is the one that was checked.
+// its place: the file and every folder above it belong to one of the two and are writable for their owner only. That
+// goes for the path as given and for the one behind its links; otherwise another account's folder could hold a link
+// to any program of root's. It returns the path without links.
 func onlyChangedBy(path string, uid int) (string, bool) {
 	real, err := filepath.EvalSymlinks(path)
-	if err != nil || !filepath.IsAbs(real) {
+	if err != nil || !filepath.IsAbs(path) || !filepath.IsAbs(real) {
 		return "", false
 	}
-	for p := real; ; p = filepath.Dir(p) {
-		st, err := os.Lstat(p)
-		if err != nil || (!ownedBy(st, 0) && !ownedBy(st, uid)) || st.Mode().Perm()&0o022 != 0 {
-			return "", false
-		}
-		if p == real && !st.Mode().IsRegular() || p != real && !st.IsDir() {
-			return "", false
-		}
-		if p == filepath.Dir(p) {
-			return real, true
+	if st, err := os.Lstat(real); err != nil || !st.Mode().IsRegular() {
+		return "", false
+	}
+	for _, p := range []string{filepath.Clean(path), real} {
+		for ; ; p = filepath.Dir(p) {
+			st, err := os.Lstat(p)
+			if err != nil || (!ownedBy(st, 0) && !ownedBy(st, uid)) {
+				return "", false
+			}
+			if st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm()&0o022 != 0 { // a link's own mode means nothing
+				return "", false
+			}
+			if p == filepath.Dir(p) {
+				break
+			}
 		}
 	}
+	return real, true
 }

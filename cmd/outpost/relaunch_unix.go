@@ -21,7 +21,11 @@ func launchNewest(agentDir string, args []string) {
 			execTo(c.path, args)
 		}
 	}
-	ensureSelfCopy(agentDir)
+	// Not while an older version is pinned: then this program only stands in for one that did not start, and a copy
+	// newer than the pin would end that rollback (as in keepRunningVersion).
+	if pin := readPin(agentDir); pin == "" || compareVersions(Version, pin) <= 0 {
+		ensureSelfCopy(agentDir)
+	}
 	adoptInstalledBinary(agentDir)
 }
 

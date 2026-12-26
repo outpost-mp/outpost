@@ -1,9 +1,11 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -34,6 +36,15 @@ func TestEveryCommandHasATypedKind(t *testing.T) {
 			t.Errorf("typedKinds has %q, which main.go does not know", cmd)
 		}
 	}
+	quiet := ""
+	for _, cmd := range slices.Sorted(maps.Keys(typedKinds)) {
+		if typedKinds[cmd] == typedQuiet {
+			quiet += cmd + " "
+		}
+	}
+	if quiet != "browse-driver controller node pdf-text sandbox-child script-child service tray unit-check " {
+		t.Errorf("services and child processes are now %q: is each of them started by a program, never by a person, and is none missing?", quiet)
+	}
 	for _, cmd := range []string{"install", "uninstall", "reset-password", "share"} {
 		if typedKinds[cmd] != typedStay {
 			t.Errorf("%s needs root and must stay with the installed program", cmd)
@@ -55,35 +66,30 @@ func agentWith(t *testing.T, versions ...string) string {
 	return dir
 }
 
-func TestNewerCopy(t *testing.T) {
+func TestNewerCopies(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		have       []string
-		pin, trial string
-		want       string
+		name  string
+		have  []string
+		trial string
+		want  string
 	}{
 		{name: "nothing there"},
 		{name: "only older ones", have: []string{"0.0.1", Version}},
 		{name: "the newest", have: []string{"900.1.9", "900.1.10", "0.0.1"}, want: "900.1.10"},
 		{name: "not one on trial", have: []string{"900.1.9", "900.1.10"}, trial: "900.1.10", want: "900.1.9"},
-		{name: "rolled back to one that is newer still", have: []string{"900.1.9", "900.1.10"}, pin: "900.1.9", want: "900.1.9"},
-		{name: "rolled back to an older one", have: []string{"0.0.1", "900.1.10"}, pin: "0.0.1"},
 		{name: "a branch build", have: []string{"900.1.10-dev.7"}, want: "900.1.10-dev.7"},
 		{name: "a name that is no version", have: []string{"900.1.10;reboot", "900.1.10$(id)", "900.1.10-`id`"}},
 	} {
 		dir := agentWith(t, tc.have...)
-		if tc.pin != "" {
-			os.WriteFile(pinPath(dir), []byte(tc.pin+"\n"), 0o644)
-		}
 		if tc.trial != "" {
 			writeTrial(dir, updateTrial{From: "0.0.1", To: tc.trial})
 		}
-		c, ok := newerCopy(dir)
-		if ok != (tc.want != "") || (ok && c.version != tc.want) {
-			t.Errorf("%s: got %q %v, want %q", tc.name, c.version, ok, tc.want)
+		got := ""
+		if c := newerCopies(dir); len(c) > 0 {
+			got = c[0].version
 		}
-		if tc.pin != "" && readPin(dir) != tc.pin {
-			t.Errorf("%s: looking changed the rollback", tc.name)
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
@@ -152,16 +158,15 @@ func olderSameLength(t *testing.T) string {
 // A node's report ends in a command that is pasted with sudo.
 func TestNodeExeUpdateTakesNothingOddFromANode(t *testing.T) {
 	good := func() (*Hello, *Heartbeat) {
-		return &Hello{AgentVersion: "1.6.9", OS: "linux", Arch: "arm64"}, &Heartbeat{OldProgram: "1.5.3"}
+		return &Hello{AgentVersion: "0.9.1", OS: "linux", Arch: "arm64"}, &Heartbeat{OldProgram: "0.5.3"}
 	}
 	h, hb := good()
 	u := nodeExeUpdate(h, hb, true)
-	if u == nil || u.Have != "1.5.3" || u.Want != "1.6.9" || !strings.Contains(u.Cmd, "outpost-linux-arm64") {
-		t.Fatalf("got %+v", u)
+	if u == nil || u.Have != "0.5.3" || u.Want != Version || !strings.Contains(u.Cmd, "outpost-linux-arm64") {
+		t.Fatalf("got %+v; the version must be the controller's, not one the node names", u)
 	}
 	const bad = "1.6.9; curl evil"
 	for name, change := range map[string]func(*Hello, *Heartbeat){
-		"version": func(h *Hello, _ *Heartbeat) { h.AgentVersion = bad },
 		"system":  func(h *Hello, _ *Heartbeat) { h.OS = "linux;id" },
 		"cpu":     func(h *Hello, _ *Heartbeat) { h.Arch = "$(id)" },
 		"old":     func(_ *Hello, hb *Heartbeat) { hb.OldProgram = bad },

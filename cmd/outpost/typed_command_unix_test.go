@@ -65,6 +65,13 @@ func TestOnlyChangedBy(t *testing.T) {
 			t.Error("a program of another account passed")
 		}
 	}
+	shared := filepath.Join(dir, "shared") // where another account could put a link to a program that is itself fine
+	os.Mkdir(shared, 0o777)
+	os.Chmod(shared, 0o777)
+	os.Symlink(p, filepath.Join(shared, "outpost-999.0.0"))
+	if _, ok := onlyChangedBy(filepath.Join(shared, "outpost-999.0.0"), me); ok {
+		t.Error("a link in a folder of everybody's passed")
+	}
 	for _, x := range []struct {
 		path string
 		mode os.FileMode
@@ -173,5 +180,45 @@ func TestReplaceInstalled(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(bin); len(left) != 1 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestMayReplaceInstalled(t *testing.T) {
+	const data = "/root/.outpost/node"
+	for _, tc := range []struct {
+		name             string
+		euid             int
+		service, ctlUnit string
+		want             bool
+	}{
+		{"root's installed node", 0, data, "", true},
+		{"a node with an account of its own", 1000, data, "", false},
+		{"no installed node", 0, "", "", false},
+		{"a second node run by hand", 0, "/srv/node", "", false},
+		{"beside an installed controller", 0, data, "[Unit]", false},
+	} {
+		if got := mayReplaceInstalled(tc.euid, data, tc.service, tc.ctlUnit); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+}
+
+// The installed program can be newer than the version a machine was rolled back to. When that one does not start, the
+// installed one stands in, and must not leave a copy of itself that ends the rollback.
+func TestStandInKeepsTheRollback(t *testing.T) {
+	dir := agentWith(t, "0.0.1")
+	if err := os.WriteFile(pinPath(dir), []byte("0.0.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	was := execProgram
+	defer func() { execProgram = was }()
+	tried := ""
+	execProgram = func(path string, _, _ []string) error { tried = path; return os.ErrPermission }
+	launchNewest(dir, []string{"node"})
+	if filepath.Base(tried) != "outpost-0.0.1" {
+		t.Fatalf("tried %q", tried)
+	}
+	if c, ok := selectTarget(dir); !ok || c.version != "0.0.1" || readPin(dir) != "0.0.1" {
+		t.Fatalf("the next start takes %q %v, pin %q", c.version, ok, readPin(dir))
 	}
 }

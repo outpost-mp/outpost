@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 )
 
@@ -23,11 +22,8 @@ var installedRefreshOnce sync.Once
 // Rolling back works as before, because the installed program follows the pin whatever its own version is.
 func refreshLauncher(data string) {
 	installedRefreshOnce.Do(func() {
-		if os.Geteuid() != 0 || inContainer() || serviceNodeDir() != filepath.Clean(data) {
-			return // also a second node that somebody runs by hand: it has no business with the installed program
-		}
-		if runtime.GOOS == "linux" && readUnit("controller") != "" {
-			return // its service starts the same file, and would run this version at its next start without a trial
+		if inContainer() || !mayReplaceInstalled(os.Geteuid(), data, serviceNodeDir(), readUnit("controller")) {
+			return
 		}
 		self, err := os.Executable()
 		if err != nil {
@@ -41,6 +37,13 @@ func refreshLauncher(data string) {
 			log.Printf("%s is now version %s too", installedBinary, Version)
 		}
 	})
+}
+
+// mayReplaceInstalled: only root, only for the node that is installed as a service (not a second one that somebody runs
+// by hand), and not where a controller is installed too. The controller's service starts the same file, and would run
+// this version at its next start without a trial.
+func mayReplaceInstalled(euid int, data, serviceDir, controllerUnit string) bool {
+	return euid == 0 && serviceDir != "" && serviceDir == filepath.Clean(data) && controllerUnit == ""
 }
 
 // replaceInstalled puts a copy of the running program self in the place of dst, an older Outpost. owner is the account

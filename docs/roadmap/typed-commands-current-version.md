@@ -20,11 +20,17 @@ program that root runs (admin commands run only from there, the owner's decision
 - **Windows**: `outpost.exe` passes typed commands on. The launcher generation goes to 2, so service nodes replace their
   `outpost.exe` once more. A `--no-service` node needs the install command again.
 - **Older installed programs** can do none of this. The node reports one (`old_program` in the heartbeat; recognised by the
-  missing text `OUTPOST_TYPED|`), and the Nodes page shows the command to paste once. No notice after later updates.
+  missing text `OUTPOST_TYPED|`), and the Nodes page shows the command to paste once. It installs the controller's
+  version, never one the node names. No notice after later updates.
 
-Not changed: signature checks, the trial of a new version, rollback. After a rollback the installed program can be newer
-than what runs; it starts the pinned version as before.
+Not changed: signature checks, the trial of a new version, the versions kept to go back to. After a rollback, also one by
+the update's own check of its first nodes, the installed program on a Mac can be newer than what runs. It starts the
+pinned version as before, and if that does not start it stands in without ending the rollback (`relaunch_unix.go`).
 
 **Limits.** A Linux folder that is writable for the group anywhere on the path (some systems' home folders) counts as
 changeable by others: the installed program then runs and says that it is old. The printed command assumes the public
 releases; the web UI knows about another update repository, the command line does not.
+The versions it names come from files the service's account can write, so that account could make it name another, newer
+published release; the file still comes from the public releases. A controller that somebody runs by hand from
+`/usr/local/bin/outpost` on a Mac with a node starts as the node's version next time. A self-built version has no download
+there: install it by hand.
