@@ -148,6 +148,9 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if len(args) == 0 || launchTools[args[0]] == "" {
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(errOut, "error: launch works with claude, codex or opencode, not %q\n", args[0])
+		}
 		return usage()
 	}
 	tool, rest := args[0], args[1:]
@@ -160,16 +163,15 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	}
 	var cc cliCommon
 	fs := flag.NewFlagSet("launch", flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	cc.register(fs)
 	local := fs.Bool("local", false, "run the tool on a cluster model instead of its own (Claude Code through the Anthropic-style API)")
-	model := fs.String("model", "auto", "with --local: the loaded model to use (outpost models), or auto")
+	model := fs.String("model", "auto", "with --local: the loaded `model` to use (outpost models), or auto")
 	dry := fs.Bool("dry-run", false, "check the token and cluster and print the command and settings, but start nothing")
-	if fs.Parse(rest) != nil {
-		return 2
+	pos, ok, code := cliParse("launch", "claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]", fs, &cc, rest, 0, -1, out, errOut)
+	if !ok {
+		return code
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(errOut, "error: put the tool's own arguments after --, e.g. outpost launch %s -- %s\n", tool, strings.Join(fs.Args(), " "))
+	if len(pos) > 0 {
+		fmt.Fprintf(errOut, "error: put the tool's own arguments after --, e.g. outpost launch %s -- %s\n", tool, strings.Join(pos, " "))
 		return 2
 	}
 	tokVars := []string{"OUTPOST_MCP_TOKEN", "OUTPOST_TOKEN"}

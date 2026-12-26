@@ -27,7 +27,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 		raw, err := c.getJSON("/api/ssh-servers", &list)
 		if err != nil {
 			fmt.Fprintln(errOut, "error:", explainErr(err))
-			return cliConnError
+			return cliErrCode(err)
 		}
 		if cc.asJSON {
 			fmt.Fprintln(out, string(raw))
@@ -50,7 +50,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 		return 0
 	}
 	if len(pos) < 2 {
-		fs.Usage()
+		fmt.Fprintf(errOut, "usage: outpost ssh %s -- COMMAND\n", shellJoin(shellSh, pos[:1]))
 		return 2
 	}
 	if *timeout < time.Second || *timeout > sshMaxTimeout {
@@ -70,7 +70,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 	b, status, err := lc.do("POST", "/api/ssh-servers/"+url.PathEscape(pos[0])+"/run", strings.NewReader(string(body)), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", explainErr(err))
-		return cliConnError
+		return cliErrCode(err)
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))

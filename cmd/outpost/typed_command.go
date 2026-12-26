@@ -50,6 +50,7 @@ var typedKinds = map[string]typedKind{
 	"repin": typedPass, "licenses": typedPass, "catalog-json": typedPass, "hwinfo": typedPass, "engine": typedPass, "doctor": typedPass,
 	"status": typedPass, "task": typedPass, "nodes": typedPass, "models": typedPass, "saved": typedPass, "ask": typedPass, "exec": typedPass,
 	"ssh": typedPass, "spending": typedPass, "updates": typedPass, "completion": typedPass, "projects": typedPass, "launch": typedPass,
+	"help": typedPass, "--help": typedPass, "-h": typedPass,
 }
 
 // typedCommand is called first for every command. It returns when this program is the one to run it.

@@ -178,14 +178,6 @@ func TestCLIUnzipSafe(t *testing.T) {
 	}
 }
 
-func TestSplitPrompt(t *testing.T) {
-	p, rest := splitPrompt([]string{"--project", "p1", "do it", "--wait"})
-	if p != "do it" || strings.Join(rest, " ") != "--project p1 --wait" {
-		t.Fatalf("%q %v", p, rest)
-	}
-}
-
-// A few failed polls in a row (a dropped connection, a controller restart) do not end --wait; a refused token does.
 func TestCLIWaitRetriesFailedPolls(t *testing.T) {
 	t.Setenv("OUTPOST_TOKEN", "tok")
 	var gets int32
