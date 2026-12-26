@@ -90,10 +90,15 @@ async function api(path, opts = {}) {
   const r = await send(path, { headers: { 'Content-Type': 'application/json', ...(had && had.tag ? { 'If-None-Match': had.tag } : {}) }, ...rest });
   noteClock(r);
   if (r.status === 304 && had) return had.body;
-  let body = null;
-  try { body = await r.json(); } catch (e) {}
+  // An answer whose text broke off is no answer: null would pass for one, and the page would fail on it.
+  let body = null, cut = null;
+  try {
+    const t = await r.text();
+    if (t.trim()) body = JSON.parse(t);
+  } catch (e) { if (!(e instanceof SyntaxError) || /json/.test(r.headers.get('Content-Type') || '')) cut = e; }
   if (r.status === 401 && path !== '/api/login') { if (at === signIns) showLogin(); throw new Error(SIGNED_OUT); }
   if (!r.ok) throw Object.assign(new Error(failText(r, body)), { body, status: r.status });
+  if (cut) throw cut.name === 'AbortError' ? cut : new Error(NO_ANSWER);
   if (had) { had.tag = body ? r.headers.get('ETag') : ''; had.body = body; }
   return body;
 }
