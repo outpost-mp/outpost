@@ -49,6 +49,8 @@ var nodeLockKind = map[string]string{
 	"Node.fetchMu":       lockState,
 	"Node.kvDropMu":      lockState,
 	"Node.connMu":        lockSend,
+	"Node.helloMu":       lockTurn, // one hello is built and sent at a time
+	"Node.beatMu":        lockTurn, // one heartbeat is sent at a time
 	"Node.toolMu":        lockTurn, // one toolchain or tool install at a time
 	"Node.verifyMu":      lockTurn, // one model is hashed at a time
 	"Node.kvMu":          lockTurn, // one chat cache file operation at a time
@@ -333,11 +335,12 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "Node",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu",
+			gIsLock: "toolMu specMu moeMu fpMu mu connMu fetchMu verifyMu kvMu kvOnce kvDropMu storeMu roomMu pauseMu helloMu beatMu",
 			// Set before the node connects and not changed after: who it is on disk, and its managers.
 			gStart: "pickPort local dataDir workRoot args storageKick llama sd embed speech ext vllm rerank decide rpc",
 			// A type with its own lock, or an atomic.
-			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus",
+			gOwn:       "tune mail copies stats leaving sleep tools mcp pyLibs peer keepVRAM keepRAM netLock relocking rest games gpuStop gpus beatNo",
+			"beatMu":   "beatSent",
 			"specMu":   "specHelp",
 			"moeMu":    "moeHelp",
 			"fpMu":     "cfg otherCfg",
