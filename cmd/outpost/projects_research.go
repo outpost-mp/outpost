@@ -69,6 +69,14 @@ func (c *Controller) beginProjectResearchLocked(ch *Chat, p *Project, question s
 	}()
 }
 
+// researchHistory is what project research starts from. The conversation's model wrote the question, so of the
+// addresses in it only those the person gave are theirs.
+func (ch *Chat) researchHistory(question string) []ChatMessage {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question, auto: true, ownURLs: ch.ownURLsIn(question)}}
+}
+
 func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Project, id, question string) ChatMsg {
 	st := &researchState{run: ResearchRun{Stage: "planning"}, liveKey: "chat_" + ch.ID, publish: func(r *ResearchRun) {
 		ch.mu.Lock()
@@ -79,11 +87,7 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 		}
 		ch.mu.Unlock()
 	}}
-	// the conversation's model wrote the question: of its addresses only those the person gave are theirs
-	ch.mu.Lock()
-	own := ch.ownURLsIn(question)
-	ch.mu.Unlock()
-	hist := []ChatMessage{{Role: "system", Content: ""}, {Role: "user", Content: question, auto: true, ownURLs: own}}
+	hist := ch.researchHistory(question)
 	r := c.runResearch(ctx, st, hist, func() {})
 	who := "Research"
 	if r.Node != "" {

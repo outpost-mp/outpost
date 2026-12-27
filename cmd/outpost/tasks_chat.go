@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -600,20 +601,37 @@ func sortedCopy(in []string) []string {
 	return out
 }
 
-// roundURLs lists the links in the user's messages for the current round (not steering notes).
+// roundURLs lists the links in the user's messages for the current round (not steering notes), at most webMaxURLs. When
+// there are more, those of the newest messages stay: a link sent while the plan waits is read however many came before it.
 func (c *Controller) roundURLs(t *Task) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var text strings.Builder
+	var urls [][]string
 	for _, m := range t.Messages {
 		if m.Round != t.Round || m.Role != "user" || m.Kind == "steer" || m.Superseded {
 			continue
 		}
 		if m.LimitURLs {
-			text.WriteString(strings.Join(m.AskURLs, "\n") + "\n")
+			urls = append(urls, extractURLs(strings.Join(m.AskURLs, "\n")))
 		} else {
-			text.WriteString(m.Text + "\n")
+			urls = append(urls, extractURLs(m.Text))
 		}
 	}
-	return extractURLs(text.String())
+	return newestURLs(urls)
+}
+
+// newestURLs joins the links of several messages, oldest first, without repeats. Of more than webMaxURLs those of the
+// newest messages stay.
+func newestURLs(byMessage [][]string) []string {
+	var out []string
+	for i := len(byMessage) - 1; i >= 0; i-- {
+		var older []string
+		for _, u := range byMessage[i] {
+			if len(older)+len(out) < webMaxURLs && !slices.Contains(out, u) {
+				older = append(older, u)
+			}
+		}
+		out = append(older, out...)
+	}
+	return out
 }

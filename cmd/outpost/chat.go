@@ -113,6 +113,8 @@ type ChatMsg struct {
 	OwnURLs []string `json:"own_urls,omitempty"`
 	// NotOwnURLs are the addresses that were in such a message before the person edited it and are not theirs (notOwnURLs).
 	NotOwnURLs []string `json:"not_own_urls,omitempty"`
+	// Edited: the person edited such a message, so most of it is still text they did not write (webStats.carried).
+	Edited bool `json:"edited_sent,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).
 	Threads  []string `json:"threads,omitempty"`
 	SentTo   []string `json:"sent_to,omitempty"` // the ones of Threads that were there already and got a message
@@ -1046,7 +1048,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 			}
 		}
 		text += runsSummary(m.Runs)
-		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
+		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i], typed: typed, quote: quote, codeDoc: codeDoc, carried: m.Role == "user" && (len(m.Docs) > 0 || len(m.Images) > 0 || m.notWritten()), auto: m.Role == "user" && (m.Auto != "" || m.From != ""), ownURLs: m.OwnURLs, notOwnURLs: m.NotOwnURLs})
 		if m.Role == "user" && len(m.Tasks) > 0 {
 			// The message was run as a task, not answered: say so, so the turns still alternate.
 			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})

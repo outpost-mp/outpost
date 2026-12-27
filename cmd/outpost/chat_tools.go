@@ -124,25 +124,46 @@ func pageKey(raw string) string {
 }
 
 // bareHostRe finds an address typed without http:// in front (docs.example.com/guide).
-var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
+var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'*_|“‘«\x60\[:=>~])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
+
+// addressForms are an address as it stands in a text and, where they differ, the address without what a sentence puts
+// right behind it: a closing quote mark, an ellipsis, a table's bar, the marks
+// of bold and italic text. Not a backslash: with it the address stands in escaped text, which is a quotation.
+func addressForms(raw string) []string {
+	forms := []string{raw}
+	add := func(u string) {
+		if u != forms[len(forms)-1] {
+			forms = append(forms, u)
+		}
+	}
+	add(strings.TrimSuffix(raw, "**")) // only the marks of bold: an address may itself end in _ or *
+	plain := raw
+	if i := strings.IndexAny(plain, "”’»|…"); i > 0 {
+		plain = plain[:i]
+	}
+	add(strings.TrimRight(plain, "*_~.,;:!?"))
+	return forms
+}
 
 // seedUserURLs records the addresses in the person's own messages and what they attached to them.
 func (s *webStats) seedUserURLs(texts ...string) {
 	if s.userURLs == nil {
 		s.userURLs = map[string]bool{}
 	}
-	for _, t := range texts {
-		for _, m := range pageURLRe.FindAllString(t, -1) {
-			if k := pageKey(m); k != "" {
+	add := func(raw string) {
+		for _, u := range addressForms(raw) {
+			if k := pageKey(u); k != "" {
 				s.userURLs[k] = true
 			}
 		}
+	}
+	for _, t := range texts {
+		for _, m := range pageURLRe.FindAllString(t, -1) {
+			add(m)
+		}
 		for _, m := range bareHostRe.FindAllStringSubmatch(t, -1) {
-			for _, scheme := range []string{"https://", "http://"} {
-				if k := pageKey(scheme + m[2]); k != "" {
-					s.userURLs[k] = true
-				}
-			}
+			add("https://" + m[2])
+			add("http://" + m[2])
 		}
 	}
 }
@@ -167,16 +188,12 @@ func (s *webStats) seedMsg(text string, auto bool, own, notOwn []string) {
 		}
 		return
 	}
-	s.carried = s.carried || len(notOwn) > 0
 	for k := range urlKeysIn(text) {
-		if !slices.Contains(notOwn, looseEnd(k)) {
+		if !slices.Contains(notOwn, k) {
 			s.userURLs[k] = true
 		}
 	}
 }
-
-// looseEnd is an address without the marks of bold and italic text that a model writes around it.
-func looseEnd(s string) string { return strings.TrimRight(s, "*_/") }
 
 // urlKeysIn are the addresses in a text as the person's are kept (seedUserURLs).
 func urlKeysIn(text string) map[string]bool {
@@ -185,31 +202,32 @@ func urlKeysIn(text string) map[string]bool {
 	return st.userURLs
 }
 
-// seedChatMsg is seedMsg for a saved user message.
-func (s *webStats) seedChatMsg(m ChatMsg) {
-	s.seedMsg(m.Text, m.Auto != "" || m.From != "", m.OwnURLs, m.NotOwnURLs)
-}
-
 // ownURLsIn are the addresses the person gave in ch that occur in text, which ch is about to hand on. An address
 // that only the model or a report wrote is left out. The caller holds ch.mu.
 func (ch *Chat) ownURLsIn(text string) []string {
+	in := urlKeysIn(text)
+	if len(in) == 0 {
+		return nil
+	}
 	typed := &webStats{}
 	for _, m := range ch.Messages {
 		if m.Role == "user" {
-			typed.seedChatMsg(m)
+			typed.seedMsg(m.Text, m.Auto != "" || m.From != "", m.OwnURLs, m.NotOwnURLs)
 		}
 	}
-	in := urlKeysIn(text)
 	var own []string
-	for k := range typed.userURLs {
-		// Looked for in the text too: a model writes **https://...** or a quote mark right behind it. Only what the
-		// person gave is ever added, so an address that merely begins with it stays refused.
-		if _, rest, _ := strings.Cut(k, "://"); in[k] || strings.Contains(text, rest) {
+	for k := range in {
+		if typed.userURLs[k] {
 			own = append(own, k)
 		}
 	}
 	slices.Sort(own)
 	return own
+}
+
+// notWritten: the person did not write this user message, or only edited one that they had not written.
+func (m ChatMsg) notWritten() bool {
+	return m.Role == "user" && (m.Auto != "" || m.From != "" || m.Edited || len(m.NotOwnURLs) > 0) // the last: edited before Edited was kept
 }
 
 // notOwnURLs are the addresses in a message the person did not write that are not theirs, for when they edit it.
@@ -219,7 +237,7 @@ func (m ChatMsg) notOwnURLs() []string {
 	}
 	var not []string
 	for k := range urlKeysIn(m.Text) {
-		if k = looseEnd(k); !slices.ContainsFunc(m.OwnURLs, func(o string) bool { return looseEnd(o) == k }) && !slices.Contains(not, k) {
+		if !slices.Contains(m.OwnURLs, k) {
 			not = append(not, k)
 		}
 	}

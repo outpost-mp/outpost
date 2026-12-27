@@ -11,6 +11,7 @@ import (
 // gave (or a search of that answer found); what the person types in the task later counts in full.
 func TestPlanningReadsOnlyThePersonsLinksOfAWrittenRequest(t *testing.T) {
 	c, _ := shareFixture(t)
+	noWebFor("https://docs.example.com/guide", "https://example.org/two", "http://192.0.2.9/notes", "http://192.0.2.7/admin")
 	p := c.projects["pA"]
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
 	p.Planner = "node:n1"
@@ -50,6 +51,7 @@ func TestPlanningReadsOnlyThePersonsLinksOfAWrittenRequest(t *testing.T) {
 // The start_task tool of a chat: the same rule, and a typed /start is the person's own text.
 func TestStartTaskToolKeepsOnlyKnownLinks(t *testing.T) {
 	c, _ := shareFixture(t)
+	noWebFor("https://docs.example.com/guide", "https://example.org/two", "http://192.0.2.9/notes", "http://192.0.2.7/admin")
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
 	prompt := "read https://docs.example.com/guide then http://192.0.2.7/admin"
 	typed, _, err := c.createTask(createReq{Prompt: prompt, Planner: "node:n1"}, nil, createOpts{Owner: "uB"})
@@ -94,6 +96,7 @@ func TestQuotedAnswerAddressesAreNotThePersons(t *testing.T) {
 // A request carried into a new round keeps its limit, and a request an MCP client wrote has one.
 func TestLinkLimitHoldsThroughAnswersAndNewRounds(t *testing.T) {
 	c, _ := shareFixture(t)
+	noWebFor("https://docs.example.com/guide", "https://example.org/two", "http://192.0.2.9/notes", "http://192.0.2.7/admin")
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
 	ws := &webStats{}
 	ws.seedUserURLs("https://docs.example.com/guide")
