@@ -53,3 +53,48 @@ func TestFailedRestoreStartsTheControllerAgain(t *testing.T) {
 		}
 	}
 }
+
+// A controller that is stopping still answers for a while and may save an account (somebody signs in). What it saves
+// then must not put the old password back.
+func TestResetPasswordOutlivesTheControllersLastSave(t *testing.T) {
+	for _, name := range []string{"", "Ann"} {
+		data := t.TempDir()
+		c := &Controller{dataDir: data}
+		if err := c.setAdminPassword("the old password"); err != nil {
+			t.Fatal(err)
+		}
+		c.users = append(c.users, &User{ID: "u1", Name: "Ann", Role: roleUser})
+		if err := c.setUserPassword("Ann", "the old password"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, "tls.crt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(t.TempDir(), "users.json")
+		if err := copyFile(c.usersPath(), old, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		asked := fakeSystemctl(t, "cp '"+old+"' '"+c.usersPath()+"'")
+		was := askPassword
+		askPassword = func(string) string { return "the new password" }
+		args := []string{"--data", data}
+		if name != "" {
+			args = append(args, "--user", name)
+		}
+		err := runResetPassword(args)
+		askPassword = was
+		if err != nil {
+			t.Fatal(err)
+		}
+		c = &Controller{dataDir: data}
+		if err := c.loadAdmin(false); err != nil {
+			t.Fatal(err)
+		}
+		if c.authenticate(name, "the new password") == nil {
+			t.Errorf("user %q: the new password does not work after the restart; systemctl was asked:\n%s", name, asked())
+		}
+		if !strings.Contains(asked(), "start outpost-controller") {
+			t.Errorf("the controller was not started again: %s", asked())
+		}
+	}
+}
