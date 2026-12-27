@@ -120,3 +120,12 @@ jobs:
         run: |
           mkdir -p "$HOME/lab-reboot"
           /usr/bin/python3 testing/lab_reboot.py save "$HOME/lab-reboot/note.json"
+
+      - name: Open, update or close the GitHub issue
+        if: always()
+        env:
+          OUTPOST_GITHUB_ISSUE_TOKEN: ${{ secrets.OUTPOST_GITHUB_ISSUE_TOKEN }}
+          OUTPOST_LAB_JOB: Lab (macOS)
+          OUTPOST_LAB_STATE: ${{ job.status }}
+          OUTPOST_LAB_STAGES: ${{ env.OUTPOST_MAC_STAGES }}
+        run: /usr/bin/python3 testing/lab_issue.py

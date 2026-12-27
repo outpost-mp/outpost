@@ -20,7 +20,7 @@ Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
            account and deletes them; several hours, in parts. Hand-started only: OUTPOST_LAB_TIERS=tasks
            OUTPOST_LAB_ROWS=project-task-grades (more variables: testing/lab_checks/tasks.py).
 Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
-markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
+markdown report to this path), OUTPOST_LAB_FAILED (write the ids of the failed checks to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
 """
 import json
 import os
@@ -155,6 +155,9 @@ def run(lab, state):
     finally:
         for msg in x.cleanup():
             lab.fail(msg)
+    if os.environ.get("OUTPOST_LAB_FAILED"):  # only ids that are in this repository: testing/lab_issue.py puts them in a public issue
+        with open(os.environ["OUTPOST_LAB_FAILED"], "w") as f:
+            f.write(" ".join(c for c, v in results.items() if v[0] == "fail"))
     _report(lab, rows, results, only, tiers)
 
 

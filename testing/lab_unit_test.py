@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import unittest.mock
@@ -27,7 +28,9 @@ import grade_tasks
 import lab_bench
 import lab_datadir
 import lab_install
+import lab_issue
 import lab_pool
+import lab_round
 import lab_soak
 import lab_update
 import runner
@@ -474,6 +477,40 @@ class SoakJudging(unittest.TestCase):
         log = "job failed: exit 1\nhttp: panic serving 192.0.2.1:1: boom\nmodel load failed: out of memory\nall fine\n"
         self.assertEqual(len(lab_soak.bad_log_lines(log)), 2)
 
+    def test_following_releases(self):
+        day, due = 24 * 3600, lab_soak.release_due
+        done = [{"at": 1000, "release": "1.6.4"}, {"at": 2000, "counts": {}}]
+        self.assertEqual(due([], "1.6.4", "", 0), "check")                    # switched on: this version was never checked
+        self.assertEqual(due(done, "1.6.4", "", 1000 + day - 1), "soak")
+        self.assertEqual(due(done, "1.6.4", "", 1000 + day), "rest")
+        self.assertEqual(due(done, "1.6.4", "1.6.5", 1100), "update")          # also in the middle of a soak
+        self.assertEqual(due(done, "1.6.5", "", 1100), "check")                # it installed itself
+        self.assertEqual(due(done, "1.6.3", "", 1100), "soak")                 # a rollback break is no new release
+        failed = done + [{"at": 5000, "tried": "1.6.5", "failures": ["x"]}]
+        self.assertEqual(due(failed, "1.6.4", "1.6.5", 5000 + 3600), "soak")   # not every half hour
+        self.assertEqual(due(failed, "1.6.4", "1.6.5", 5000 + 7 * 3600), "update")
+        self.assertEqual(due(failed, "1.6.4", "1.6.6", 5000 + 3600), "update")
+        red = [{"at": 1000, "release": "1.6.4", "failures": ["x"]}]
+        self.assertEqual([due(red, "1.6.4", "", 1000 + h * 3600) for h in (5, 6)], ["soak", "check"])
+        self.assertEqual(due(red * 4, "1.6.4", "", 1000 + 7 * 3600), "soak")    # not for ever
+        bad = done[:1] + [{"at": 2000, "counts": {}, "failures": ["x"]}]
+        self.assertEqual([due(bad, "1.6.4", "", 1000 + d * day) for d in (1, 2)], ["soak", "rest"])
+
+    def test_a_failed_update_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.dict(os.environ, {"OUTPOST_LAB_RAN": d + "/ran"}), \
+                unittest.mock.patch.object(lab_soak.subprocess, "run") as checks, contextlib.redirect_stdout(io.StringIO()):
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+            st = {"version": "1.6.4", "controller_update_to": "1.6.5", "nodes": []}
+            s.call = lambda *a, **k: (200, st)
+            s.update_all = lambda st: s.fail("refused")
+            self.assertEqual(lab_soak.follow_release(s, d + "/s.jsonl", [], st), 1)
+            checks.assert_not_called()
+            self.assertEqual(lab_soak.load_state(d + "/s.jsonl")[0]["tried"], "1.6.5")
+            self.assertEqual(lab_issue.scope({"OUTPOST_LAB_RAN": d + "/ran"}), ["look", "release"])
+            s.call = lambda *a, **k: (502, {"error": "no route"})
+            s.update_all = None
+            self.assertEqual(lab_soak.follow_release(s, d + "/s.jsonl", [], st), 1)  # not "nothing to do"
+
     def test_only_on_lab2(self):
         for cluster in ("", "main"):
             r = subprocess.run([sys.executable, lab_soak.__file__], env={"PATH": os.environ["PATH"], "OUTPOST_LAB_CLUSTER": cluster}, capture_output=True, text=True)
@@ -485,6 +522,178 @@ class SoakJudging(unittest.TestCase):
             with open(p, "w") as f:
                 f.write('{"at": 1}\n{"at": 2, "cou')
             self.assertEqual(lab_soak.load_state(p), [{"at": 1}])
+
+
+class FakeProxmox:
+    def __init__(self, status="running", result="OK", log=None):
+        self.status, self.result, self.log = status, result, log
+
+    def machines(self):
+        return {i: {"vmid": int(i), "node": "p", "name": "vm" + i, "status": self.status} for i in ("1", "2")}
+
+    def snapshot(self, m, name, description):
+        self.log.append("snapshot")
+        self.text = (name, description)
+        return "UPID"
+
+    def task(self, m, upid):
+        return self.result
+
+
+class RoundLab:
+    """A controller with two nodes that the update brings from 1.0.0 to 1.1.0, one look at a time."""
+    BASE = ""
+
+    def __init__(self, log, forget_model=False, stuck=False):
+        self.log, self.failures, self.looks, self.forget, self.stuck = log, [], None, forget_model, stuck
+
+    def say(self, level, text):
+        pass
+
+    def fail(self, text):
+        self.failures.append(text)
+
+    def call(self, method, path, body=None, timeout=30):
+        if method == "POST":
+            if path == "/api/update-everything":
+                self.log.append("update")
+                self.looks = 0
+            return 200, {}
+        n = self.looks
+        if n is not None:
+            self.looks += 1
+        if n == 2 and not self.stuck:
+            return 0, {"error": "restarting"}
+        new = n is not None and n > 2 and not self.stuck
+        node = lambda i: {"id": i, "name": i, "online": True, "update_to": "" if new else "1.1.0", "hello": {"agent_version": "1.1.0" if new else "1.0.0"},
+                          "heartbeat": {"loaded_model": "" if new and self.forget else "m", "inference_ready": True}}
+        st = {"version": "1.1.0" if new else "1.0.0", "controller_update_to": "" if new else "1.1.0", "nodes": [node("a"), node("b")]}
+        if n is not None and not new:
+            st["update_everything"] = {"state": "failed", "text": "a crashed", "ended": "t"} if self.stuck else {"state": "nodes"}
+            st["rollout"] = {"wave": ["ab"[min(n, 1)]]}
+        return 200, st
+
+
+class MainClusterRound(unittest.TestCase):
+    ENV = {"OUTPOST_LAB_PROXMOX_URL": "https://192.0.2.2:8006", "OUTPOST_LAB_PROXMOX_TOKEN": "a@pve!b=c", "OUTPOST_LAB_PROXMOX_FINGERPRINT": "ab" * 32,
+           "OUTPOST_LAB_SNAPSHOT_VMS": "1, 2", "OUTPOST_LAB_PASSWORD": "x", "OUTPOST_LAB_FETCH_WAIT": "0", "OUTPOST_LAB_CLUSTER": "main"}
+
+    def play(self, env=None, px=None, **kw):
+        log = []
+        lab, px = RoundLab(log, **kw), px or FakeProxmox()
+        px.log = log
+        clock = [1e9]
+        fake = types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s), strftime=time.strftime, gmtime=time.gmtime)
+        with unittest.mock.patch.dict(os.environ, {**self.ENV, **(env or {})}), unittest.mock.patch.object(lab_round, "Proxmox", lambda *a: px), \
+                unittest.mock.patch.object(lab_round, "time", fake), unittest.mock.patch.object(lab_update, "time", fake):
+            return lab_round.Round(lab).run(), lab, log, px
+
+    def test_whole(self):
+        ok, lab, log, px = self.play()
+        self.assertEqual((ok, lab.failures, log), (True, [], ["snapshot", "snapshot", "update"]))
+        self.assertRegex(px.text[0], r"^pre-v1-0-0-\d{4}-\d{4}$")
+        self.assertTrue(px.text[1].endswith("Auto delete enabled"))
+
+    def test_nothing_is_touched_unless_all_is_there(self):
+        for env, px in ([({k: ""}, None) for k in lab_round.NEEDED] + [({"OUTPOST_LAB_CLUSTER": "lab2"}, None),
+                        ({"OUTPOST_LAB_SNAPSHOT_VMS": "1,3"}, None), ({}, FakeProxmox("stopped"))]):
+            ok, lab, log, _ = self.play(env, px)
+            self.assertEqual((ok, len(lab.failures), log), (False, 1, []), env)
+
+    def test_no_update_without_snapshots(self):
+        ok, lab, log, _ = self.play(px=FakeProxmox(result="disk full"))
+        self.assertEqual((ok, "update" in log), (False, False))
+        self.assertIn("disk full", lab.failures[0])
+
+    def test_a_bad_update_fails(self):
+        self.assertIn("does not have m loaded", self.play(forget_model=True)[1].failures[0])
+        self.assertIn("a crashed", self.play(stuck=True)[1].failures[0])
+
+    def test_steps(self):
+        ids = list("abcdefghi")
+        self.assertEqual(lab_round.too_wide([ids[:3], ids[3:6], ids[6:9]], 9, set()), [])
+        self.assertEqual(lab_round.too_wide([ids[:1], ids[1:]], 9, set()), [ids[1:]])
+        self.assertEqual(lab_round.too_wide([ids[:1], ids[1:]], 9, set(ids[1:7])), [])  # a pool goes together
+
+    def test_snapshot_name(self):
+        for v in ("1.6.6-dev.621", "1.6.6-some-long-branch-name.1234"):
+            self.assertRegex(lab_round.snapshot_name(v, 0), r"^[A-Za-z][A-Za-z0-9-]{1,39}$")
+
+    def test_refuses_an_unpinned_or_plain_address(self):
+        for url, fp in (("http://192.0.2.2:8006", "ab" * 32), ("https://192.0.2.2:8006", "ab")):
+            with self.assertRaises(ValueError):
+                lab_round.Proxmox(url, "a@pve!b=c", fp)
+
+    def test_never_on_a_schedule(self):
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(lab_round.__file__), "lab_smoke.py")], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "OUTPOST_LAB_URL": "https://127.0.0.1:1", "OUTPOST_LAB_TOKEN": "x", "OUTPOST_LAB_STAGES": "round", "GITHUB_EVENT_NAME": "schedule"})
+        self.assertEqual((r.returncode, "never run on a schedule" in r.stderr), (2, True))
+
+    def test_runs_alone(self):
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(lab_round.__file__), "lab_smoke.py")], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "OUTPOST_LAB_URL": "https://127.0.0.1:1", "OUTPOST_LAB_TOKEN": "x", "OUTPOST_LAB_STAGES": "round,chaos"})
+        self.assertEqual((r.returncode, "runs alone" in r.stderr), (2, True))
+
+
+class LabIssue(unittest.TestCase):
+    """testing/lab_issue.py against a GitHub that keeps its issues in a list."""
+
+    def setUp(self):
+        self.issues = [{"number": 1, "title": "Lab failure: Lab", "state": "open", "user": "stranger", "body": '<!-- lab-issue: {"open": []} -->'}]
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def github(self, token, method, path, body=None):
+        if path == "/user":
+            return {"login": "me"}
+        if method == "GET":
+            return [i for i in self.issues if i["state"] == "open" and i["user"] == "me"]
+        if path.endswith("/comments"):
+            return {}
+        if method == "POST":
+            self.issues.append({"number": len(self.issues) + 1, "state": "open", "user": "me", **body})
+            return self.issues[-1]
+        i = self.issues[int(path.rsplit("/", 1)[1]) - 1]
+        i.update(body)
+        return i
+
+    def go(self, state, stages="smoke,features", tiers="read", **env):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(lab_issue.main({"OUTPOST_GITHUB_ISSUE_TOKEN": "t", "OUTPOST_LAB_JOB": "Lab", "OUTPOST_LAB_STATE": state, "GITHUB_RUN_NUMBER": "7",
+                                             "OUTPOST_LAB_STAGES": stages, "OUTPOST_LAB_TIERS": tiers, **env}, self.github), 0)
+        return [(i["number"], i["state"]) for i in self.issues[1:]]
+
+    def test_one_issue_until_all_of_it_passed(self):
+        self.assertEqual(self.go("failure"), [(2, "open")])
+        self.assertEqual(self.go("failure"), [(2, "open")])
+        self.assertIn("Failed runs: 2", self.issues[1]["body"])
+        self.assertEqual(self.go("cancelled"), [(2, "open")])
+        self.assertEqual(self.go("success", "smoke"), [(2, "open")])
+        self.assertIn("Not passed since it failed: `features/read`\n", self.issues[1]["body"])
+        self.assertEqual(self.go("success", OUTPOST_LAB_ROWS="26"), [(2, "open")])
+        self.assertEqual(self.go("success", tiers="read,account"), [(2, "closed")])
+        self.assertEqual(self.go("failure"), [(2, "closed"), (3, "open")])
+        self.assertEqual(self.issues[0]["state"], "open")  # someone else's issue with the same title
+
+    def test_a_run_that_did_nothing_closes_nothing(self):
+        ran = os.path.join(self.dir, "ran")
+        for what, state, want in (("release", "failure", "open"), ("", "success", "open"), ("soak", "success", "open"), ("release", "success", "closed")):
+            with open(ran, "w") as f:
+                f.write(what)
+            self.assertEqual(self.go(state, OUTPOST_LAB_RAN=ran), [(2, want)], what)
+
+    def test_nothing_private_gets_in(self):
+        failed = os.path.join(self.dir, "failed")
+        with open(failed, "w") as f:
+            f.write("core.tls 192.0.2.7 https://ctl.example.local:8443 node-7")
+        self.go("failure", "smoke,https://192.0.2.9 secret-node", "read,my.node", OUTPOST_LAB_FAILED=failed, OUTPOST_LAB_ROWS="host.example.local")
+        body = self.issues[1]["body"]
+        self.assertIn("core.tls", body)
+        for word in ("192.0.2", "example.local", "node-7", "secret-node", "my.node"):
+            self.assertNotIn(word, body)
+
+    def test_without_a_token(self):
+        self.assertEqual(self.go("failure", OUTPOST_GITHUB_ISSUE_TOKEN=""), [])
 
 
 class TaskGrades(unittest.TestCase):

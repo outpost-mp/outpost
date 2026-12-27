@@ -43,6 +43,8 @@ Environment:
                          "benchmark" CHANGES the cluster while it runs: loads each node's model a few times and
                          times loads, first words, reading and writing against the committed history
                          (testing/lab_bench.py, which lists its variables); refused on a schedule
+                         "round" CHANGES the whole cluster: snapshots, Update everything, then the stages smoke, inspect and
+                         features with the live checks (testing/lab_round.py, which lists its variables); refused on a schedule
   "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
                          read is the default and is safe on a schedule, write and cluster are refused on a schedule
   OUTPOST_LAB_SKIP_PEER  optional (inspect): node names the runner cannot reach on their sharing port
@@ -276,15 +278,29 @@ def run_uipass():
 
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass", "benchmark", "attack"}
-    if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass, benchmark, attack)", file=sys.stderr)
+    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass", "benchmark", "attack", "round"}
+    if "round" in stages and len(stages) > 1:
+        print("stage round runs alone: it brings its own checks, and nothing else may change the cluster beside it", file=sys.stderr)
         sys.exit(2)
-    if stages & {"update", "pool", "share", "chaos", "benchmark", "attack"} and os.environ.get("GITHUB_EVENT_NAME", "") not in ("", "workflow_dispatch"):
-        print("stages update, pool, share, chaos, benchmark and attack change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
+    if unknown:
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass, benchmark, attack, round)", file=sys.stderr)
+        sys.exit(2)
+    if stages & {"update", "pool", "share", "chaos", "benchmark", "attack", "round"} and os.environ.get("GITHUB_EVENT_NAME", "") not in ("", "workflow_dispatch"):
+        print("stages update, pool, share, chaos, benchmark, attack and round change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
         sys.exit(2)
     pin_certificate()
     state = check_state()
+    the_round = None
+    if "round" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_round
+        the_round = lab_round.Round(sys.modules[__name__])
+        if not the_round.run():
+            the_round.report()
+            report()
+        stages |= lab_round.CHECK_STAGES
+        os.environ["OUTPOST_LAB_TIERS"], os.environ["OUTPOST_LAB_ROWS"] = lab_round.CHECK_TIERS, ""
+        state = check_state()
     if "smoke" in stages:
         check_cluster()
         check_chat()
@@ -322,4 +338,6 @@ if __name__ == "__main__":
         lab_bench.run(sys.modules[__name__], state)
     if "uipass" in stages:
         run_uipass()
+    if the_round:
+        the_round.report()
     report()
