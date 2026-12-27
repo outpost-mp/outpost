@@ -82,7 +82,7 @@ async def main():
             for mode in ("settled", "trial"):
                 STATE["mode"] = mode; await pg.goto(U + "/#/nodes"); await pg.reload(); await pg.wait_for_timeout(1500)
                 await pg.evaluate("llamaFetched = 0; updPanel = true; loadLlamaSettled()"); await pg.wait_for_timeout(500)
-                await pg.locator("#upd-panel, .upd-bar").first.scroll_into_view_if_needed()
+                await pg.evaluate("document.querySelector('#upd-panel, .upd-bar').scrollIntoView({ block: 'nearest' })")   # the bar is drawn anew every second
                 await shot("new-llama-" + mode)
             # Web search card and the Settings notifications heartbeat (labels changed in #525)
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1000)

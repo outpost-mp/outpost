@@ -94,3 +94,21 @@ func TestChatsBySizeSaysHowManyThereAre(t *testing.T) {
 		t.Errorf("%v: %d chats of %d", err, len(v.Chats), v.Total)
 	}
 }
+
+func TestChatsOfOneSizeKeepOneOrder(t *testing.T) {
+	c := chatController(t)
+	c.chatMu.Lock()
+	for _, id := range []string{"chat_2", "chat_5", "chat_1", "chat_4", "chat_3"} {
+		c.chats[id] = &Chat{ID: id, dir: c.chatsDir()}
+	}
+	c.chatMu.Unlock()
+	for range 20 {
+		var got []string
+		for _, d := range c.chatDiskUse(0) {
+			got = append(got, d.ID)
+		}
+		if want := "chat_5 chat_4 chat_3 chat_2 chat_1"; strings.Join(got, " ") != want {
+			t.Fatalf("order %v, want %s", got, want)
+		}
+	}
+}

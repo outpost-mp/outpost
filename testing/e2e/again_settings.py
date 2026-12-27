@@ -366,9 +366,14 @@ async def no_false_alarm(r):
     await pg.select_option("#set-theme", ""); await pg.evaluate("() => Guard.settingsReset()")
     await pg.click("#set-chatkey"); await quiet("changing the key that sends"); await pg.click("#set-chatkey"); await pg.evaluate("() => Guard.settingsReset()")
     await pg.fill("#set-q", "backup"); await quiet("searching the settings"); await pg.fill("#set-q", "")
+    await pg.close()
+    # On a page of its own, where programs are off from the first read and only the save says they are allowed: were they
+    # on already, the click would switch them off and the wait would end before the save was answered.
     st = await r.get("/api/settings")
-    async def allowed(x): await x.fulfill(json={**st, "connector_programs": True})
-    await pg.route("**/api/settings", allowed); await r.section(pg, "conn"); await pg.click("#cp-on"); await until(pg, "cpOn", "programs were not allowed"); await quiet("allowing programs")
+    async def allowed(x): await x.fulfill(json={**st, "connector_programs": x.request.method == "POST"})
+    pg = await r.page("conn", [("**/api/settings", allowed)])
+    await until(pg, "!cpOn && !$('cp-on').checked", "programs are not off at the start")
+    await pg.click("#cp-on"); await until(pg, "cpOn", "programs were not allowed"); await quiet("allowing programs")
     await pg.close()
 
 

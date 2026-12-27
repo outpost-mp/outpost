@@ -13,7 +13,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 FILE = E + "settings-at-start.json"
 SETTINGS = ["instance_name", "instance_accent", "keep_calls", "model_source", "own_net", "auto_order", "agent_mode", "auto_free",
-            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache", "keep_model_copies", "idle_unload", "wake_for_work", "github_auto_install"]
+            "chat_web_search", "connector_oauth", "connector_programs", "local_only", "pooling_enabled", "kv_cache", "keep_model_copies", "idle_unload", "wake_for_work", "github_auto_install"]
 NODE = {"exec_enabled": False, "open_exec": False, "idle_unload": ""}
 # list address -> where the items are in the answer, their id, and the address that deletes one
 ADDED = {"/api/ssh-servers": ("", "id", "/api/ssh-servers/"), "/api/http-apis": ("", "id", "/api/http-apis/"),
@@ -53,6 +53,14 @@ if sys.argv[1] == "save":
 else:
     with open(FILE) as f:
         want = json.load(f)
+    # a node a script made fail is marked shaky or unreliable for a week: later scripts would see its line and its place change
+    for n in call("/api/state")["nodes"]:
+        if n.get("health"):
+            print(f"rigreset: health of {n['id']} reset (was {n['health']})")
+            try:
+                call(f"/api/nodes/{n['id']}/health/reset", {})
+            except urllib.error.HTTPError as e:
+                print(f"rigreset: health not reset: {e.code} {e.read().decode()[:200]}")
     have = now()
     for path, a, b in (("/api/settings", want["settings"], have["settings"]), ("/api/placement", {"mode": want["placement"]}, {"mode": have["placement"]}),
                        (f"/api/nodes/{want['node_id']}/settings", want["node"], have["node"])):

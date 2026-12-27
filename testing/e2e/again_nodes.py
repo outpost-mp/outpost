@@ -195,6 +195,7 @@ async def bulk_number(pg):
     assert [p[2] for p in posts] == [{"target_tps": 8.5}], posts
 
 def fetching(s):
+    s["nodes"][0].pop("health", None)   # scripts before this one can leave the rig's node marked shaky, and that is said first
     s["ops"] = {s["nodes"][0]["id"]: {"op": "model.fetch", "target": "big", "state": "downloading", "bytes_done": GB, "bytes_total": 4 * GB, "updated": "2099-01-01T00:00:00Z"}}
 
 async def row_words(pg):
