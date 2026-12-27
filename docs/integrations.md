@@ -130,9 +130,9 @@ Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `au
 **What to expect**
 
 - **The first answer of a session is the slowest.** Hermes sends about 10,000 tokens of instructions and tool descriptions before your question. Later turns reuse what the model has read.
-- **A small model on a CPU is slow.** On the test machine (4 CPU cores, Qwen3.5 2B) the first answer took over 3 minutes and later tool steps 30 to 60 seconds. One answer may take up to an hour.
-- **Load the model before you start Hermes.** A request that names a model which is not loaded does load it, but with the library's context size. Hermes then refuses it as too small. With `auto` and nothing loaded, Hermes cannot know the size in advance, and the first request can fail.
-- **"Context window … below the minimum 64,000"** means step 1: load the model again with a larger context.
+- **A small model on a CPU is slow.** On the test machine (4 CPU cores, Qwen3.5 2B) the first answer took over 3 minutes and later tool steps 30 to 60 seconds. One answer may take up to an hour. An answer also stops at 4,096 tokens, and Hermes then asks for the rest by itself; the long test answer took 34 minutes to reach that.
+- **Load the model before you start Hermes.** A request that names a model which is not loaded does load it, but with the library's context size. Hermes then refuses it as too small (on screen it may only say "This conversation has grown too long"; `~/.hermes/logs/agent.log` has the reason). With `auto` and nothing loaded, Hermes cannot know the size in advance, and the first request can fail.
+- **"Context window … below the minimum 64,000"** or **"grown too long"** on your first message means step 1: load the model again with a larger context.
 - **Unused models may be changed.** If requests or chats load other models on the same node, check the context again after it comes back.
 
 **Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures.
