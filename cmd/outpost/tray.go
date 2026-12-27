@@ -235,13 +235,15 @@ func (t *trayApp) follow(version string) {
 }
 
 func (t *trayApp) render(st *controlStatus) {
+	t.mu.Lock()
+	starting := time.Since(t.starting) < 30*time.Second
 	key := "stopped"
 	if st != nil {
 		b, _ := json.Marshal(st)
 		key = string(b)
+	} else if starting {
+		key = "starting" // so that "stopped" is drawn again when nothing came of it
 	}
-	t.mu.Lock()
-	starting := time.Since(t.starting) < 30*time.Second
 	same := key == t.shownKey && !starting
 	t.shownKey = key
 	t.mu.Unlock()
