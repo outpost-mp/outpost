@@ -18,7 +18,8 @@
     'Notifications': 'alerts ntfy webhook push discord home assistant',
     'Telegram': 'phone messaging bot chat app alerts notifications approve link account mobile',
     'Discord': 'phone messaging bot chat app alerts notifications approve link account mobile server',
-    'Integrations': 'hermes agent assistant nous install update home assistant smart lights mcp',
+    'Hermes': 'agent assistant nous install update integrations',
+    'Home Assistant': 'smart lights mcp voice integrations',
     'Backup': 'restore export passphrase nightly',
     'Admin password': 'login reset change password',
     'Idle unload': 'unload ram vram timeout memory',
@@ -35,7 +36,8 @@
     kids(sec).forEach((el) => {
       if (el.classList.contains('section-head')) { head = el; return; }
       if (!el.classList.contains('card')) return;
-      const name = head ? head.textContent.trim() : title;
+      const own = el.querySelector(':scope > summary > h3'); // Integrations: each app names its own card
+      const name = head ? head.textContent.trim() : own ? own.textContent.trim() : title;
       const kw = (KW[name] || '').toLowerCase();
       if (head) head.querySelector('h2').dataset.sec = title;
       units.push({
@@ -113,7 +115,7 @@
       units.forEach((u) => {
         if (!u.ok) return;
         const adv = u.card.closest('details.set-adv');
-        [adv, ...u.card.querySelectorAll('details')].forEach((d) => { if (d && !d.open && (d === adv || words.some((x) => d.textContent.toLowerCase().includes(x)))) { d.open = true; d.classList.add('ss-opened'); } });
+        [adv, u.card.matches('details') && u.card, ...u.card.querySelectorAll('details')].forEach((d) => { if (d && !d.open && (d === adv || words.some((x) => d.textContent.toLowerCase().includes(x)))) { d.open = true; d.classList.add('ss-opened'); } });
       });
       units.forEach((u) => { if (u.ok) { mark(u.card, words); if (u.head) mark(u.head, words); } });
       if (canHL && ranges.length) CSS.highlights.set('set-q', new Highlight(...ranges));

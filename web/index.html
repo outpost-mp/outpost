@@ -624,6 +624,7 @@
         <div class="card">
           <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
           <div class="lbl">Events</div>
+          <p class="hint">Telegram and Discord are connected under <a href="#set-integrations" data-goto="integrations">Integrations</a> and use the events selected here.</p>
           <div id="nf-events"></div>
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
           <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
@@ -635,15 +636,13 @@
           <div class="modal-foot"><button id="nf-test">Send test</button><button class="primary" id="nf-save">Save</button></div>
         </div>
         </div>
-        <div class="section-head"><h2>Telegram</h2></div>
-        <div class="card mg-card" id="mg-telegram" data-app="telegram" data-autosave="1"><p class="sub">Loading…</p></div>
-        <div class="section-head"><h2>Discord</h2></div>
-        <div class="card mg-card" id="mg-discord" data-app="discord" data-autosave="1"><p class="sub">Loading…</p></div>
         </section>
         <section class="set-sec" id="set-integrations">
           <h2 class="set-sec-title">Integrations</h2>
           <p class="hint">Other apps that work with Outpost. Each one is off until it is set up here.</p>
           <details class="card ig-card" id="ig-hermes" data-autosave="1" open><summary><h3>Hermes</h3> <span class="pill" id="hz-state"></span></summary><div id="hz-body"><p class="sub">Loading…</p></div></details>
+          <details class="card ig-card mg-card" id="ig-telegram" data-app="telegram" data-autosave="1"><summary><h3>Telegram</h3> <span class="pill" id="mg-state-telegram"></span></summary><div id="mg-telegram"><p class="sub">Loading…</p></div></details>
+          <details class="card ig-card mg-card" id="ig-discord" data-app="discord" data-autosave="1"><summary><h3>Discord</h3> <span class="pill" id="mg-state-discord"></span></summary><div id="mg-discord"><p class="sub">Loading…</p></div></details>
           <details class="card ig-card" id="ig-ha"><summary><h3>Home Assistant</h3></summary>
             <p class="hint">Connects both ways, and either one works alone. Outpost does not install Home Assistant: it runs wherever you already have it.</p>
             <div class="lbl">Home Assistant thinks with your models</div>

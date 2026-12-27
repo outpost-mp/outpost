@@ -133,8 +133,8 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
         await pg.evaluate("post('/api/messaging/discord/bot', {token: ''})")
-        await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=ui]")
-        card = pg.locator("#mg-discord")
+        await pg.goto(U + "/#/settings"); await pg.click("#set-nav [data-sec=integrations]"); await pg.click("#ig-discord > summary")
+        card = pg.locator("#ig-discord")
         shot = lambda n: card.screenshot(path=E + f"chat/discord-{n}.png")
         # 1. a wrong token is refused in words, a right one connects and is never shown again
         await card.locator("input").fill(TOKEN[:-3] + "xyz"); await card.get_by_role("button", name="Connect").click()
@@ -169,11 +169,11 @@ async def main():
         assert all(any(a == i and t - at < 2.5 for a, t in acks) for i, at in waits.items()), "Discord would have said that the button failed"
         # 4. the connection drops; what was written meanwhile is answered after it, once
         n = len(sent); ws = gate["ws"]
-        say("What is a good name for a cat?", live=False)
+        say("What is a good name for a dog?", live=False)
         ws.frame({"op": 7, "d": None})
         a = await until("the answer", lambda: next((m for m in sent[n:] if m.get("content")), None))
         assert a["flags"] == 4 and a["allowed_mentions"] == {"parse": []}, a
-        assert sum("good name for a cat" in c["title"] for c in (await pg.evaluate("api('/api/chats')"))) == 1, "the chat is not in Outpost once"
+        assert sum("good name for a dog" in c["title"] for c in (await pg.evaluate("api('/api/chats')"))) == 1, "the chat is not in Outpost once"
         # 5. narrow and dark, then unlink from the page; the phone gets nothing more
         await pg.set_viewport_size({"width": 390, "height": 800}); await pg.emulate_media(color_scheme="dark")
         assert await pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "Settings is wider than the phone"

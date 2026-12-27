@@ -1,5 +1,5 @@
 'use strict';
-// Messaging apps: Settings → Display and alerts → Telegram and Discord (server side: messaging.go). An admin connects a bot; everyone
+// Messaging apps: Settings → Integrations → Telegram and Discord (server side: messaging.go). An admin connects a bot; everyone
 // links their own account with a code that works once. A bot's token is never sent back to the browser.
 
 let mgApps = [];
@@ -56,6 +56,11 @@ function mgCard(a) {
   return h + `<div class="note warn"><b>What ${esc(a.name)} can see.</b> ${how.sees}</div>`;
 }
 function mgRender() {
+  for (const a of mgApps) { // the state shows on a closed card too
+    const p = $('mg-state-' + a.id); if (!p) continue;
+    const [st, text] = !a.connected ? ['pending', 'Not set up'] : a.error ? ['failed', 'Not connected'] : a.trying ? ['running', 'Connecting…'] : a.me ? ['succeeded', 'On'] : ['pending', 'Not linked'];
+    p.className = 'pill st-' + st; p.textContent = text;
+  }
   for (const a of mgApps) { const c = $('mg-' + a.id); if (c && mgHow[a.id] && (a.connected || !($('mg-tok-' + a.id) || {}).value)) setHTML(c, mgCard(a)); } // a token being typed stays
   clearTimeout(mgTimer);
   if (mgApps.some((a) => a.pending || a.trying) || Date.now() - mgFresh < 20000) mgTimer = setTimeout(mgPoll, 2500);

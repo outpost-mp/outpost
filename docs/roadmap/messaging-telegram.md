@@ -5,7 +5,7 @@ size: L
 release: 1.0
 e2e: messaging.py, leaks.py
 ---
-The owner chose Telegram first, then Discord, and both steps of the plan (2026-12-27). An admin connects a bot of their own under Settings → Display and alerts → Telegram; each person links their account with a single-use code and a confirmation in the browser.
+The owner chose Telegram first, then Discord, and both steps of the plan (2026-12-27). An admin connects a bot of their own under Settings → Integrations → Telegram; each person links their account with a single-use code and a confirmation in the browser.
 
 - **Alerts and answers:** the events selected under Notifications, for the person's own tasks (cluster events for linked admins). Approve or change a plan, answer the planner one question at a time, get a finished task's zip on tap.
 - **Chat and commands:** a plain message is a chat that is also in Outpost; `/task`, `/tasks`, `/status`, `/stop`, `/new`, `/unlink`, `/help`.

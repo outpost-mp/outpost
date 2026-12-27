@@ -236,7 +236,7 @@ func (c *Controller) loadMessaging() {
 	m := &c.msgr
 	path := filepath.Join(c.dataDir, "messaging.json")
 	var st msgState
-	_ = c.loadList("the messaging apps", path, "Connect the bots and link the accounts again under Settings → Display and alerts.", decodeInto(&st))
+	_ = c.loadList("the messaging apps", path, "Connect the bots and link the accounts again under Settings → Integrations.", decodeInto(&st))
 	st.Links = slices.DeleteFunc(st.Links, func(l *msgLink) bool { return l == nil || msgAppName(l.App) == "" || l.Ext == "" })
 	for id, b := range st.Bots {
 		if b == nil || msgAppName(id) == "" {

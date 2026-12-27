@@ -2954,7 +2954,7 @@ button.upd-chip:hover { background: color-mix(in srgb, var(--accent) 24%, var(--
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back-w { display: none; }
 .pj-panel:has(> .page-task.in-pane:not(.hidden)) .pj-back { margin-left: 0; min-width: 30px; }
 
-/* Settings → Display and alerts: messaging apps (messaging.js) */
+/* Settings → Integrations: messaging apps (messaging.js) */
 .mg-row, .mg-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .mg-row > span:first-child, .mg-box > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .mg-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
