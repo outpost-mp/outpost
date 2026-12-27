@@ -127,7 +127,8 @@ func pageKey(raw string) string {
 var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'*_|“‘«\x60\[:=>~])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
 
 // addressForms are an address as it stands in a text and, where they differ, the address without what a sentence puts
-// right behind it: a closing quote mark, an ellipsis, a table's bar, the marks of bold and italic text.
+// right behind it: a closing quote mark, an ellipsis, a table's bar, the marks
+// of bold and italic text. Not a backslash: with it the address stands in escaped text, which is a quotation.
 func addressForms(raw string) []string {
 	forms := []string{raw}
 	add := func(u string) {
@@ -140,7 +141,7 @@ func addressForms(raw string) []string {
 	if i := strings.IndexAny(plain, "”’»|…"); i > 0 {
 		plain = plain[:i]
 	}
-	add(strings.TrimRight(plain, "*_~\\.,;:!?"))
+	add(strings.TrimRight(plain, "*_~.,;:!?"))
 	return forms
 }
 
