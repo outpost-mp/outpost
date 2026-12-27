@@ -117,3 +117,36 @@ func TestNodeWithoutACardStopsLooking(t *testing.T) {
 		t.Error("nothing was found, so nothing should be remembered")
 	}
 }
+
+// A model that was loaded on the card, and whose server is started again while the card is away, runs on the
+// processor. Once the card is back the node says so, and the controller loads the model again.
+func TestAServerStartedAgainWithoutItsCard(t *testing.T) {
+	show, hide := lateGPU(t)
+	show()
+	s, _, _ := loadedStartNode(t)
+	n := s.Node
+	n.gpus.start(n)
+	waitUntil(t, "the first look to end", n.gpus.idle)
+	s.llama.mu.Lock()
+	s.llama.blind = false // loaded with the card
+	epoch := s.llama.epoch
+	s.llama.mu.Unlock()
+	if hb := n.buildHeartbeat(); hb.LoadedWithoutGPU {
+		t.Fatal("the model was loaded with its card")
+	}
+	s.llama.cardLook(epoch)
+	if hb := n.buildHeartbeat(); hb.LoadedWithoutGPU {
+		t.Fatal("the card is there: a server started again uses it")
+	}
+	hide()
+	s.llama.cardLook(epoch) // as startAlone does before it starts the server again
+	if hb := n.buildHeartbeat(); hb.LoadedWithoutGPU {
+		t.Fatal("there is no card yet, so nothing is won by loading the model again")
+	}
+	show()
+	waitUntil(t, "the look to end", n.gpus.idle)
+	if hb := n.buildHeartbeat(); !hb.LoadedWithoutGPU {
+		t.Error("the card is back and the model still runs without it: the heartbeat should say so")
+	}
+	s.llama.cardLook(epoch + 1) // of a server that was replaced meanwhile
+}
