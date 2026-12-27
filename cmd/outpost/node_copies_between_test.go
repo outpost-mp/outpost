@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,5 +107,41 @@ func TestResumedDownloadStopsWhileItReadsWhatIsThere(t *testing.T) {
 		if err != context.Canceled || at == 0 || at > 50<<20 {
 			t.Errorf("%s: %v, first heard of at %s", name, err, humanBytes(at))
 		}
+	}
+}
+
+// Unload during a copy from another node takes the copy's token back, so it fails on the node. That is no failed model.
+func TestGivenUpPeerCopyIsNoFailure(t *testing.T) {
+	c := poolTestController(t)
+	clearOps(c)
+	for _, id := range []string{"a", "s"} {
+		c.nodes[id] = peerNode("m")
+		c.nodes[id].ID = id
+	}
+	gotA := recordingNode(t, c, "a")
+	recordingNode(t, c, "s")
+	m := &ModelRec{Name: "m", Files: []ModelFile{{Path: "a.gguf", Bytes: 5, SHA256: strings.Repeat("ab", 32)}}}
+	fails := func() (n int, shown bool) {
+		c.mu.Lock()
+		c.recordNodeOpLocked("a", OpStatus{Op: "model.push", Target: "m", State: "failed", Error: "download a.gguf: s returned 401 Unauthorized"})
+		op := c.peekLiveLocked("a").op
+		c.mu.Unlock()
+		if op == nil {
+			return 0, false
+		}
+		return op.LastFailure.Count, op.State == "failed"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.copyFromPeers(ctx, "a", m) }()
+	waitFor(t, func() bool { return slices.Contains(gotA(), "model.push") })
+	cancel() // Unload
+	<-done
+	if n, shown := fails(); n != 0 || shown {
+		t.Errorf("the copy that was given up counts as %d failures, shown: %v", n, shown)
+	}
+	c.setNodeOp("a", OpStatus{Op: "model.push", Target: "m", State: "downloading"}) // asked for again
+	if n, shown := fails(); n != 1 || !shown {
+		t.Errorf("a later copy that fails: %d, shown: %v", n, shown)
 	}
 }

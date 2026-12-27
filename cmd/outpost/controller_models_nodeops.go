@@ -36,6 +36,9 @@ type opFailure struct {
 
 func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 	c.mu.Lock()
+	if st.Op == "model.push" && st.State == "downloading" {
+		c.liveLocked(nodeID).gaveUp = "" // asked for again
+	}
 	c.recordNodeOpLocked(nodeID, st)
 	c.mu.Unlock()
 }
@@ -51,6 +54,15 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		c.liveLocked(nodeID).finals()[opKey(st.Op, st.Target)] = st
 		if prev != nil && prev.Op == st.Op && prev.Target == st.Target { // only the card of that same load, so it does not stay on "loading"
 			c.liveLocked(nodeID).op = &nodeOpView{OpStatus: st, Updated: time.Now(), LastFailure: prev.LastFailure}
+		}
+		return
+	}
+	if lv := c.peekLiveLocked(nodeID); st.Op == "model.push" && st.State == "failed" && lv.gaveUp == st.Target && st.Target != "" {
+		// The person unloaded, or loaded something else, while it was copied from other nodes (copyFromPeers).
+		lv.gaveUp = ""
+		lv.finals()[opKey(st.Op, st.Target)] = st
+		if prev != nil && prev.Op == st.Op && prev.Target == st.Target {
+			lv.op = nil
 		}
 		return
 	}
