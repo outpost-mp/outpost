@@ -29,11 +29,39 @@ func sessionKey(token string) sessKey { return sessKey(hashAPIToken(token)) }
 // cookieSession is the key of the session cookie a request carries ("" without one). It says nothing about
 // whether that session exists; see liveSessionLocked.
 func cookieSession(r *http.Request) sessKey {
-	ck, err := r.Cookie("outpost_session")
-	if err != nil {
+	tok, _ := sessionToken(r)
+	if tok == "" {
 		return ""
 	}
-	return sessionKey(ck.Value)
+	return sessionKey(tok)
+}
+
+// The session cookie's name starts with __Host- because cookies ignore the port: a script on another port of this host,
+// such as Hermes's page, could set one of the same name for a longer path, which the browser would then send first.
+// With this name a browser takes it for the path "/" only, where the HttpOnly one stands in the way.
+const (
+	sessionCookie    = "__Host-outpost_session"
+	oldSessionCookie = "outpost_session" // set before 2026-12-27, still accepted alone; handleMe replaces it
+)
+
+// sessionToken is the token a request's cookie carries, and whether it is under the old name.
+func sessionToken(r *http.Request) (tok string, old bool) {
+	if ck, err := r.Cookie(sessionCookie); err == nil {
+		return ck.Value, false
+	}
+	if ck, err := r.Cookie(oldSessionCookie); err == nil {
+		return ck.Value, true
+	}
+	return "", false
+}
+
+func setSessionCookie(w http.ResponseWriter, tok string, lasts time.Duration) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(lasts.Seconds())})
+}
+
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", HttpOnly: true, Secure: true, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: oldSessionCookie, Path: "/", MaxAge: -1})
 }
 
 // liveSessionLocked finds the unexpired session a request's cookie belongs to; must hold c.mu. Whether its

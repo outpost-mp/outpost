@@ -469,7 +469,7 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	c.signInsSavedNow()
 	c.auditAs(who.ID, who.Name, ip, "login", "")
-	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	setSessionCookie(w, tok, sessionTTL)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -481,7 +481,7 @@ func (c *Controller) handleLogout(w http.ResponseWriter, r *http.Request) {
 		c.mu.Unlock()
 		c.signInsSavedNow()
 	}
-	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
+	clearSessionCookie(w)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -520,7 +520,7 @@ func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	c.msgForgetUser(me.ID, "you signed out everywhere")
 	c.signInsSavedNow()
-	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
+	clearSessionCookie(w)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

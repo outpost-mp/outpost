@@ -136,7 +136,7 @@ func TestLogoutEverywhereLeavesOthersSignedIn(t *testing.T) {
 	g := newAccountsRig(t)
 	g.signIn("sB2", "uB")
 	w := g.call("POST", "/api/sessions/logout-all", "", "sB")
-	if ck := w.Result().Cookies(); w.Code != 200 || len(ck) != 1 || ck[0].MaxAge >= 0 || !strings.Contains(w.Body.String(), "true") {
+	if ck := w.Result().Cookies(); w.Code != 200 || len(ck) != 2 || ck[0].MaxAge >= 0 || ck[1].MaxAge >= 0 || !strings.Contains(w.Body.String(), "true") {
 		t.Fatalf("%d %v %s: the browser's cookie should be cleared", w.Code, ck, w.Body)
 	}
 	if got := g.live(); got != "sA sC" {
@@ -150,7 +150,7 @@ func TestLogoutEverywhereLeavesOthersSignedIn(t *testing.T) {
 func TestLogoutEndsThisSession(t *testing.T) {
 	g := newAccountsRig(t)
 	w := g.call("POST", "/api/logout", "", "sB")
-	if ck := w.Result().Cookies(); w.Code != 200 || len(ck) != 1 || ck[0].MaxAge >= 0 || !strings.Contains(w.Body.String(), "true") {
+	if ck := w.Result().Cookies(); w.Code != 200 || len(ck) != 2 || ck[0].MaxAge >= 0 || ck[1].MaxAge >= 0 || !strings.Contains(w.Body.String(), "true") {
 		t.Fatalf("%d %v %s", w.Code, ck, w.Body)
 	}
 	if got := g.live(); got != "sA sC" || len(g.c.sessions) != 2 {

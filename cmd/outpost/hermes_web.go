@@ -7,7 +7,8 @@ package main
 // The page is not Outpost's: a model fills it, and a program in the box can put anything there. So
 //   - it gets another port, which to a browser is another origin: its scripts cannot read Outpost's pages, and
 //     Outpost refuses what they try to change there (crossSiteSessionWrite);
-//   - Hermes never sees a cookie, and cannot set or clear one, because cookies do not know ports;
+//   - Hermes never sees a cookie. Its scripts can set some, because cookies do not know ports, but not the one Outpost
+//     goes by (sessionCookie);
 //   - only Hermes's own page may talk to it: anything that changes something, and every WebSocket, must come from it.
 
 import (
@@ -79,28 +80,28 @@ func (c *Controller) handleHermesWeb(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this request came from another web page", http.StatusForbidden)
 		return
 	}
+	if r.Header.Get("Service-Worker") != "" { // one would stay in the browser for the next account, and after its data is deleted
+		http.Error(w, "no service workers here", http.StatusForbidden)
+		return
+	}
 	u := c.hermesVisitor(r)
 	if u == nil {
+		w.Header().Set("Clear-Site-Data", `"storage"`)
 		c.hermesPage(w, r, http.StatusUnauthorized, "Sign in to Outpost first", "Open Outpost in this browser and sign in. Then open Hermes again.", false)
 		return
 	}
 	h := &c.herm
 	if hermesNavigation(r) {
-		h.mu.Lock()
-		a, err := h.accountLocked(u.ID)
-		if err == nil && time.Since(a.Opened) > time.Minute {
-			a.Opened = time.Now()
-			err = h.saveLocked()
-		}
-		h.mu.Unlock()
-		if err != nil {
-			c.hermesPage(w, r, 500, "Hermes could not be opened", explainErr(err), false)
-			return
-		}
 		if _, err := c.hermesStart(u.ID, true); err != nil {
 			c.hermesPage(w, r, http.StatusServiceUnavailable, "Hermes could not be started", explainErr(err), false)
 			return
 		}
+		h.mu.Lock()
+		if a := h.st.Accounts[u.ID]; a != nil && time.Since(a.Opened) > time.Minute {
+			a.Opened = time.Now()
+			_ = h.saveLocked() // the next visit tries again
+		}
+		h.mu.Unlock()
 	}
 	h.mu.Lock()
 	b := h.boxes[u.ID]

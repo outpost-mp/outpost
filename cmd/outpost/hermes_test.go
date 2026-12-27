@@ -96,7 +96,8 @@ func (s *stubHermes) stop(unit string) error {
 	}
 	return nil
 }
-func (s *stubHermes) active(unit string) bool {
+func (s *stubHermes) active(unit string) (bool, error) { return s.runs(unit), nil }
+func (s *stubHermes) runs(unit string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.units[unit] != nil
@@ -225,6 +226,7 @@ func TestHermesOpensEachPersonTheirOwn(t *testing.T) {
 		{map[string]string{"Origin": "https://ctl.example.local:8443"}, false},
 		{map[string]string{"Origin": "null"}, false},
 		{map[string]string{"Upgrade": "websocket"}, false},
+		{map[string]string{"Service-Worker": "script", "Sec-Fetch-Site": "same-origin"}, false},
 		{map[string]string{"Upgrade": "websocket", "Origin": "https://ctl.example.local:8443"}, false},
 		{map[string]string{"Sec-Fetch-Site": "same-origin", "Accept": "*/*"}, true},
 	} {
@@ -244,7 +246,7 @@ func TestHermesKeepsTheRightOnesRunning(t *testing.T) {
 	}
 	unit := func(id string) string { return hermesUnit(c.herm.st.Accounts[id].N) }
 	c.hermesKeep()
-	if !host.active(unit(adminID)) || !host.active(unit("u1")) || host.active(unit("u2")) {
+	if !host.runs(unit(adminID)) || !host.runs(unit("u1")) || host.runs(unit("u2")) {
 		t.Fatal("not exactly the active accounts' run")
 	}
 	hermesReady(t, c, "u1")
@@ -264,7 +266,7 @@ func TestHermesKeepsTheRightOnesRunning(t *testing.T) {
 
 	c.users[1].Disabled = true
 	c.hermesKeep()
-	if host.active(unit("u1")) || !host.active(unit(adminID)) {
+	if host.runs(unit("u1")) || !host.runs(unit(adminID)) {
 		t.Fatal("a switched-off account's Hermes runs on")
 	}
 	home := hermesHome(c.herm.dir, c.herm.st.Accounts["u1"].N)
@@ -280,7 +282,7 @@ func TestHermesKeepsTheRightOnesRunning(t *testing.T) {
 	}
 	c.herm.st.On = false
 	c.hermesKeep()
-	if host.active(unit(adminID)) {
+	if host.runs(unit(adminID)) {
 		t.Fatal("it runs although Hermes is off")
 	}
 	if _, err := c.hermesStart(adminID, true); err == nil {
@@ -378,17 +380,22 @@ func TestHermesNeedsRoom(t *testing.T) {
 
 func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
 	for _, a := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.9", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "224.0.0.1"} {
-		if hermesMayReach(netip.MustParseAddr(a)) == nil {
+		if hermesMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)) == nil {
 			t.Errorf("%s is let through", a)
 		}
 	}
 	for _, a := range []string{"1.1.1.1", "2606:4700::1111"} {
-		if err := hermesMayReach(netip.MustParseAddr(a)); err != nil {
+		if err := hermesMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)); err != nil {
 			t.Error(err)
 		}
 	}
+	for _, p := range []string{"25", "22", "8006"} {
+		if hermesMayReach(netip.MustParseAddrPort("1.1.1.1:"+p)) == nil {
+			t.Errorf("port %s is let through", p)
+		}
+	}
 	netguard.SetOn(true)
-	if hermesMayReach(netip.MustParseAddr("1.1.1.1")) == nil {
+	if hermesMayReach(netip.MustParseAddrPort("1.1.1.1:443")) == nil {
 		t.Error("local-only mode lets it out")
 	}
 	netguard.SetOn(false)
@@ -442,7 +449,7 @@ func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
 	} else {
 		conn.Close()
 	}
-	hermesMayReach = func(netip.Addr) error { return nil }
+	hermesMayReach = func(netip.AddrPort) error { return nil }
 	defer func() { hermesMayReach = gatePublic }()
 	big := bytes.Repeat([]byte("x"), 300<<10) // more than the request's head may be
 	if code, out := through("POST", site.URL+"/a", big); code != 200 || out != fmt.Sprintf("POST /a %d", len(big)) {
@@ -513,7 +520,7 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := c.herm.st.Version
-	if one == nil || one.Name != "1.0" || !c.herm.st.On || host.active(hermesUnit(0)) || fileExists(hermesHome(c.herm.dir, 0)) {
+	if one == nil || one.Name != "1.0" || !c.herm.st.On || host.runs(hermesUnit(0)) || fileExists(hermesHome(c.herm.dir, 0)) {
 		t.Fatalf("installed: %+v, on %v", one, c.herm.st.On)
 	}
 	c.herm.st.Accounts["u1"] = nil
@@ -652,5 +659,113 @@ func TestHermesEndsWithoutAController(t *testing.T) {
 	case <-gone:
 	case <-time.After(10 * time.Second):
 		t.Fatal("runs on alone")
+	}
+}
+
+// Cookies do not know ports, so a script on Hermes's page can set some that the browser sends to Outpost, first even.
+func TestAnotherPortCannotReplaceTheSession(t *testing.T) {
+	c, _, _, _ := compatMux(t)
+	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u1", Name: "sam", Role: roleUser}}
+	mine, theirs := strings.TrimPrefix(signedIn(c, "u1"), "outpost_session="), strings.TrimPrefix(signedIn(c, adminID), "outpost_session=")
+	who := func(cookie string) string {
+		r := httptest.NewRequest("GET", "/api/me", nil)
+		r.Header.Set("Cookie", cookie)
+		if u := c.identify(r); u != nil {
+			return u.ID
+		}
+		return ""
+	}
+	for _, x := range []string{"outpost_session=" + theirs + "; " + sessionCookie + "=" + mine, "outpost_session=junk; " + sessionCookie + "=" + mine, "outpost_session=" + mine} {
+		if got := who(x); got != "u1" {
+			t.Errorf("%s: %q", x, got)
+		}
+	}
+	// A browser with the old cookie gets the new one.
+	r := httptest.NewRequest("GET", "/api/me", nil)
+	r.Header.Set("Cookie", "outpost_session="+mine)
+	w := httptest.NewRecorder()
+	c.auth(c.handleMe)(w, r)
+	got := map[string]*http.Cookie{}
+	for _, ck := range w.Result().Cookies() {
+		got[ck.Name] = ck
+	}
+	if n, o := got[sessionCookie], got[oldSessionCookie]; n == nil || n.Value != mine || !n.HttpOnly || !n.Secure || n.Path != "/" || n.Domain != "" || n.MaxAge < 60 || o == nil || o.MaxAge >= 0 {
+		t.Errorf("cookies: %v", w.Header())
+	}
+}
+
+// What is in one person's Hermes does not keep the others from an update.
+func TestHermesUpdateIsNotStoppedByOne(t *testing.T) {
+	c, host := hermesFixture(t)
+	c.herm.st.Version = nil
+	set := hermesRegistry(t)
+	set("1.0")
+	if err := c.hermesInstall(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.users = append(c.users, &User{ID: "u3", Name: "lee", Role: roleUser})
+	for _, id := range []string{adminID, "u1", "u3"} {
+		hermesReady(t, c, id)
+	}
+	bad := fmt.Sprintf("/home/%d:", c.herm.st.Accounts["u1"].N)
+	one := c.herm.st.Version.ID
+	host.broken = func(p []string) bool {
+		all := strings.Join(p, " ")
+		return strings.Contains(all, bad) && !strings.Contains(all, one)
+	}
+	set("1.1")
+	if err := c.hermesInstall(context.Background()); err == nil || !strings.Contains(err.Error(), "did not start for 1 account:") {
+		t.Fatal(err)
+	}
+	if c.herm.st.Version.Name != "1.1" || c.herm.st.Bad != "" {
+		t.Fatalf("%+v", c.herm.st)
+	}
+	hermesReady(t, c, adminID)
+	hermesReady(t, c, "u3")
+}
+
+func TestHermesLimits(t *testing.T) {
+	c, host := hermesFixture(t)
+	hermesReady(t, c, "u1")
+	a := c.herm.st.Accounts["u1"]
+	a.Opened = time.Now()
+	// More files than it may have.
+	big, err := os.Create(filepath.Join(hermesHome(c.herm.dir, a.N), "big"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(big.Truncate(hermesMaxHome+1), big.Close()); err != nil {
+		t.Skip("no sparse files here")
+	}
+	c.herm.measure()
+	c.hermesKeep()
+	if host.runs(hermesUnit(a.N)) {
+		t.Error("it runs on")
+	}
+	if _, err := c.hermesStart("u1", true); err == nil || !strings.Contains(err.Error(), "20.0 GB") && !strings.Contains(err.Error(), "20 GB") {
+		t.Errorf("starts again: %v", err)
+	}
+	// Nobody gets a folder that is somebody's, also when state.json was lost.
+	if err := os.Remove(filepath.Join(c.herm.dir, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(c.herm.dir, "state.json.bak"))
+	c.loadHermes()
+	if b, err := c.herm.accountLocked(adminID); err != nil || b.N <= a.N {
+		t.Errorf("%+v %v", b, err)
+	}
+	// A deleted or switched-off account does not start one.
+	c.herm.st.On, c.herm.st.Version = true, &hermesVersion{ID: "v1"}
+	for _, id := range []string{"u2", "nobody"} {
+		if _, err := c.hermesStart(id, true); err == nil || c.herm.st.Accounts[id] != nil {
+			t.Errorf("%s: started", id)
+		}
+	}
+	// Large requests.
+	h := c.hermesAPI(newHermesBox(adminID, 9, "x"), c.herm.st.Version)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/chat/completions", io.LimitReader(zeros{}, hermesAPIBody+1)))
+	if w.Code != 413 {
+		t.Errorf("a large request: %d", w.Code)
 	}
 }

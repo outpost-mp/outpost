@@ -27,5 +27,5 @@ func hermesBecome(uid string) error {
 	if os.Getuid() != n || os.Geteuid() != n || os.Getgid() != n || syscall.Setuid(0) == nil {
 		return errors.New("could not give up root")
 	}
-	return syscall.Exec("/outpost", []string{"/outpost", "hermes-box", uid}, os.Environ())
+	return syscall.Exec("/outpost", []string{"/outpost", "hermes-box", uid}, envNoSecrets(os.Environ()))
 }

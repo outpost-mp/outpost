@@ -14,11 +14,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -36,6 +38,7 @@ import (
 	"time"
 
 	"outpost/internal/gate"
+	"outpost/internal/netguard"
 )
 
 const (
@@ -43,8 +46,11 @@ const (
 	hermesMemory    = "3G"
 	hermesTasks     = 1024
 	hermesStartWait = 5 * time.Minute                   // from the unit's start until the web page answers
+	hermesAPIConns  = 24                                // connections to the models and MCP at once, per account
+	hermesAPIBody   = 8 << 20                           // the largest request there
+	hermesMaxHome   = 20 << 30                          // an account's Hermes that keeps more is stopped
 	hermesNetConns  = 256                               // connections to the internet at once, per account
-	hermesLowDisk   = 1 << 30                           // with less free than this every Hermes is stopped: the controller needs the rest
+	hermesLowDisk   = 2 << 30                           // with less free than this every Hermes is stopped: the controller needs the rest
 	hermesPublicURL = "https://hermes.outpost.internal" // what every Hermes takes for its address, whatever name the person used
 
 	// hermesBoxFormat goes up when a box that an older Outpost started must be started again: other sockets, other rules
@@ -62,7 +68,7 @@ type hermesHost interface {
 	missing() string // why Hermes cannot run here, "" when it can
 	start(unit string, props []string, program ...string) error
 	stop(unit string) error
-	active(unit string) bool
+	active(unit string) (bool, error)
 	lastWords(unit string) string // the end of its log
 	own(path string, uid int) error
 }
@@ -109,16 +115,16 @@ func (s systemdHost) start(unit string, props []string, program ...string) error
 }
 
 func (s systemdHost) stop(unit string) error {
-	if !s.active(unit) {
+	if on, err := s.active(unit); err == nil && !on {
 		return nil
 	}
 	_, err := s.run(90*time.Second, "systemctl", "stop", unit)
 	return err
 }
 
-func (s systemdHost) active(unit string) bool {
-	out, _ := s.run(15*time.Second, "systemctl", "show", "--property=ActiveState", "--value", unit)
-	return out == "active" || out == "activating" || out == "deactivating" || out == "reloading"
+func (s systemdHost) active(unit string) (bool, error) {
+	out, err := s.run(15*time.Second, "systemctl", "show", "--property=ActiveState", "--value", unit)
+	return out == "active" || out == "activating" || out == "deactivating" || out == "reloading", err
 }
 
 func (s systemdHost) lastWords(unit string) string {
@@ -141,7 +147,8 @@ func hermesProps(rootfs, home, box, self string) []string {
 		"RootDirectory=" + rootfs, "MountAPIVFS=yes",
 		"BindPaths=" + home + ":/opt/data",
 		"BindReadOnlyPaths=" + box + ":" + hermesSockets + " " + self + ":/outpost " + filepath.Join(box, "passwd") + ":/etc/passwd " + filepath.Join(box, "group") + ":/etc/group",
-		"ProtectSystem=strict", "ReadWritePaths=/opt/data", "PrivateTmp=yes", "PrivateDevices=yes", "DevicePolicy=closed", "PrivateNetwork=yes", "PrivateIPC=yes",
+		"ProtectSystem=strict", "ReadWritePaths=/opt/data", "PrivateTmp=yes", "PrivateDevices=yes", "TemporaryFileSystem=/dev/shm:size=512M,mode=1777,nosuid,nodev /dev/hugepages:ro", // systemd shares the machine's own
+		"DevicePolicy=closed", "PrivateNetwork=yes", "PrivateIPC=yes",
 		"CapabilityBoundingSet=CAP_SETUID CAP_SETGID", "AmbientCapabilities=", // for hermesBecome, which gives both up
 		"NoNewPrivileges=yes", "RestrictSUIDSGID=yes", "RestrictNamespaces=yes",
 		"ProtectProc=invisible", "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
@@ -306,7 +313,7 @@ func (c *Controller) openBox(b *hermesBox, v *hermesVersion) error {
 		return err
 	}
 	srv := &http.Server{Handler: c.crashGuard(c.hermesAPI(b, v)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-	go func() { _ = srv.Serve(fewConns{api, make(chan struct{}, 64)}) }()
+	go func() { _ = srv.Serve(fewConns{api, make(chan struct{}, hermesAPIConns)}) }()
 	go func() { <-b.quit; srv.Close() }()
 	go b.serveNet(out)
 	go b.takeWeb(web)
@@ -324,6 +331,17 @@ func (c *Controller) hermesAPI(b *hermesBox, v *hermesVersion) http.Handler {
 	mux.HandleFunc("POST /v1/embeddings", c.authAPI(c.handleV1Embeddings))
 	c.mcpRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read whole and in time: a box could otherwise have the controller hold many large requests for good.
+		ctl := http.NewResponseController(w)
+		_ = ctl.SetReadDeadline(time.Now().Add(time.Minute))
+		r.Body = http.MaxBytesReader(w, r.Body, hermesAPIBody)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the request is larger than " + humanBytes(hermesAPIBody) + " or did not arrive in time"})
+			return
+		}
+		_ = ctl.SetReadDeadline(time.Time{})
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		for _, k := range []string{"Authorization", "X-Api-Key", "Cookie", "X-Forwarded-For", "X-Forwarded-Host"} {
 			r.Header.Del(k)
 		}
@@ -396,7 +414,7 @@ func (b *hermesBox) serveNet(ln net.Listener) {
 		if err != nil {
 			return err
 		}
-		return hermesMayReach(ap.Addr())
+		return hermesMayReach(ap)
 	}}).DialContext
 	turns := make(chan struct{}, hermesNetConns)
 	for {
@@ -414,12 +432,20 @@ func (b *hermesBox) serveNet(ln net.Listener) {
 			defer func() { <-turns }()
 			gone := make(chan struct{})
 			defer close(gone)
-			go func() { // everything ends with the box
-				select {
-				case <-b.quit:
-					conn.Close()
-				case <-gone:
+			go func() { // everything ends with the box, and when local-only mode is switched on
+				t := time.NewTicker(5 * time.Second)
+				defer t.Stop()
+				for !netguard.On() {
+					select {
+					case <-t.C:
+						continue
+					case <-b.quit:
+					case <-gone:
+						return
+					}
+					break
 				}
+				conn.Close()
 			}()
 			hermesProxy(conn, dial)
 		}()
@@ -427,7 +453,12 @@ func (b *hermesBox) serveNet(ln net.Listener) {
 }
 
 // hermesMayReach is a variable for the tests, which have only this machine to connect to.
-var hermesMayReach = gate.Public
+var hermesMayReach = func(to netip.AddrPort) error {
+	if !slices.Contains([]uint16{80, 443, 8080, 8443}, to.Port()) {
+		return fmt.Errorf("port %d is not for web pages", to.Port())
+	}
+	return gate.Public(to.Addr())
+}
 
 func hermesProxy(conn net.Conn, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	defer conn.Close()
@@ -520,6 +551,9 @@ func (c *Controller) hermesStart(uid string, now bool) (*hermesBox, error) {
 	h := &c.herm
 	h.turn.Lock()
 	defer h.turn.Unlock()
+	if c.currentUser(uid) == nil {
+		return nil, errors.New("this account is switched off or gone")
+	}
 	h.mu.Lock()
 	if b := h.boxes[uid]; b != nil {
 		b.mu.Lock()
@@ -536,9 +570,13 @@ func (c *Controller) hermesStart(uid string, now bool) (*hermesBox, error) {
 		return nil, errors.New("Hermes is off")
 	}
 	a, err := h.accountLocked(uid)
+	size := h.sizes[uid]
 	h.mu.Unlock()
 	if err != nil {
 		return nil, err
+	}
+	if size > hermesMaxHome {
+		return nil, fmt.Errorf("this Hermes keeps %s of files, more than the %s it may. An admin can delete its data under Settings → Integrations", humanBytes(size), humanBytes(hermesMaxHome))
 	}
 	if diskFree(h.dir) < hermesLowDisk {
 		return nil, errors.New("the controller's disk is nearly full, so Hermes is not started")
@@ -569,8 +607,11 @@ func (c *Controller) launchBox(b *hermesBox, v *hermesVersion) error {
 		return err
 	}
 	unit, mark := hermesUnit(b.n), filepath.Join(hermesBoxDir(h.dir, b.n), "version")
-	runs := h.host.active(unit)
-	if was, _ := os.ReadFile(mark); runs && string(was) != v.ID+" "+hermesBoxFormat {
+	runs, err := h.host.active(unit)
+	if err != nil {
+		return err
+	}
+	if was, err := os.ReadFile(mark); runs && (err != nil || string(was) != v.ID+" "+hermesBoxFormat) {
 		if err := h.host.stop(unit); err != nil {
 			return err
 		}
@@ -609,6 +650,13 @@ func (b *hermesBox) failed(why string) {
 func (c *Controller) watchBox(b *hermesBox) {
 	host, unit, start := c.herm.host, hermesUnit(b.n), time.Now()
 	fail := func(why string) {
+		c.herm.turn.Lock() // the unit may be a successor's by now, which closed this box
+		defer c.herm.turn.Unlock()
+		select {
+		case <-b.quit:
+			return
+		default:
+		}
 		if words := host.lastWords(unit); words != "" {
 			why += ". Its last lines: " + words
 		}
@@ -624,12 +672,8 @@ func (c *Controller) watchBox(b *hermesBox) {
 			return
 		case <-time.After(every):
 		}
-		if !host.active(unit) {
-			select {
-			case <-b.quit: // stopped on purpose
-			default:
-				fail("Hermes stopped by itself")
-			}
+		if on, err := host.active(unit); err == nil && !on {
+			fail("Hermes stopped by itself")
 			return
 		}
 		if state, _ := b.stateNow(); state == "starting" {
@@ -699,6 +743,21 @@ func (c *Controller) hermesLoop() {
 	if len(h.unused()) > 0 && h.begin("Tidying up") {
 		go func() { h.end(c.hermesTidy()) }()
 	}
+	go func() { // a program in a box can fill the disk quickly
+		for range time.Tick(3 * time.Second) {
+			h.mu.Lock()
+			some := len(h.boxes) > 0
+			h.mu.Unlock()
+			if some && diskFree(h.dir) < hermesLowDisk {
+				h.wake.fire()
+			}
+		}
+	}()
+	go func() {
+		for ; ; time.Sleep(5 * time.Minute) {
+			h.measure()
+		}
+	}()
 	for {
 		woke := h.wake.wait()
 		c.hermesKeep()
@@ -711,6 +770,46 @@ func (c *Controller) hermesLoop() {
 	}
 }
 
+// measure notes what each account's home holds: for the page, and for hermesMaxHome.
+func (h *hermes) measure() {
+	h.mu.Lock()
+	homes := map[string]string{}
+	for id, a := range h.st.Accounts {
+		homes[id] = hermesHome(h.dir, a.N)
+	}
+	h.mu.Unlock()
+	for id, home := range homes {
+		n := hermesSize(home)
+		h.mu.Lock()
+		if h.st.Accounts[id] != nil {
+			h.sizes[id] = n
+		}
+		h.mu.Unlock()
+		if n > hermesMaxHome {
+			h.wake.fire()
+		}
+	}
+}
+
+// hermesSize is how much a home holds. One with an absurd number of files counts as too large.
+func hermesSize(home string) (total int64) {
+	files := 0
+	_ = filepath.WalkDir(home, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // gone meanwhile
+		}
+		if files++; files > 3_000_000 {
+			total = hermesMaxHome + 1
+			return fs.SkipAll
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 func (c *Controller) hermesKeep() {
 	h := &c.herm
 	low := diskFree(h.dir) < hermesLowDisk
@@ -718,7 +817,7 @@ func (c *Controller) hermesKeep() {
 	on := h.st.On && h.st.Version != nil && !low
 	want := map[string]bool{}
 	for id, a := range h.st.Accounts {
-		want[id] = on && !a.Opened.IsZero()
+		want[id] = on && !a.Opened.IsZero() && h.sizes[id] <= hermesMaxHome
 	}
 	h.mu.Unlock()
 	for id, run := range want {

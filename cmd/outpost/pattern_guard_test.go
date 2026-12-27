@@ -81,6 +81,7 @@ func calleeName(call *ast.CallExpr) string {
 // programStartsDecided: "file:function" -> why this start needs no time limit, or no wait limit.
 var programStartsDecided = map[string]string{
 	// Servers and helpers that Outpost supervises: started, watched, and stopped by the code that owns them.
+	"hermes_box.go:runHermesBox":                   "Hermes itself, as long as its unit runs: its one Wait is here, and it is stopped with the unit or when the controller stays away",
 	"node_llama.go:start":                          "llama-server: supervised by llamaMgr (watch, stop)",
 	"node_embed.go:ensureOnce":                     "the embedding server: supervised by embedMgr, stopped when idle",
 	"node_rpc.go:launchOnce":                       "rpc-server: supervised by rpcMgr",

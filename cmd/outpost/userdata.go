@@ -31,6 +31,9 @@ func (c *Controller) identify(r *http.Request) *User {
 	if u := c.inAppUserLocked(r); u != nil {
 		return u
 	}
+	if u := c.hermesUserLocked(r); u != nil {
+		return u
+	}
 	if k, found := c.liveSessionLocked(r); found {
 		// As authWith does: a session whose account is gone or disabled counts for nothing, and the
 		// token (if any) is what the handler will go by. The gate must judge the same caller.

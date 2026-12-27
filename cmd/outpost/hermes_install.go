@@ -101,7 +101,7 @@ func (c *Controller) hermesInstall(ctx context.Context) error {
 	if old != nil && old.ID == id {
 		return nil
 	}
-	if need := im.Size()*hermesGrowth + 2*hermesLowDisk; int64(diskFree(c.dataDir)) < need {
+	if need := im.Size()*hermesGrowth + hermesLowDisk; int64(diskFree(c.dataDir)) < need {
 		return fmt.Errorf("Hermes needs %s of free disk on the controller while it is installed, and %s is free", humanBytes(need), humanBytes(int64(diskFree(c.dataDir))))
 	}
 	v, err := c.hermesFetch(ctx, repo, im, id)
@@ -237,10 +237,11 @@ func (c *Controller) hermesBad(id string) {
 	_ = c.herm.saveLocked()
 }
 
-// hermesUse makes v the version every Hermes runs and restarts those that run. It returns the first that does not
-// come up again.
-func (c *Controller) hermesUse(v, prev *hermesVersion) error {
+// hermesUse makes v the version every Hermes runs and restarts those that run. It returns how many of those that were
+// up did not come up again, and why the first did not.
+func (c *Controller) hermesUse(v, prev *hermesVersion) (up, failed int, first, err error) {
 	h := &c.herm
+	h.turn.Lock() // a start under way is seen below, with the version it took
 	h.mu.Lock()
 	was := h.st
 	if h.st.Version == nil {
@@ -250,7 +251,8 @@ func (c *Controller) hermesUse(v, prev *hermesVersion) error {
 	if err := h.saveLocked(); err != nil {
 		h.st.Version, h.st.Prev, h.st.On, h.st.Newer = was.Version, was.Prev, was.On, was.Newer
 		h.mu.Unlock()
-		return err
+		h.turn.Unlock()
+		return 0, 0, nil, err
 	}
 	ran := map[string]bool{} // by account; false: it was not up, so its failing says nothing about v
 	for id, b := range h.boxes {
@@ -259,11 +261,11 @@ func (c *Controller) hermesUse(v, prev *hermesVersion) error {
 		}
 	}
 	h.mu.Unlock()
-	var first error
-	i := 0
-	for id, up := range ran {
-		h.step("Restarting each Hermes", int64(i), int64(len(ran)))
-		i++
+	h.turn.Unlock()
+	done := 0
+	for id, wasUp := range ran {
+		h.step("Restarting each Hermes", int64(done), int64(len(ran)))
+		done++
 		err := c.hermesStop(id)
 		var b *hermesBox
 		if err == nil {
@@ -272,34 +274,47 @@ func (c *Controller) hermesUse(v, prev *hermesVersion) error {
 		if err == nil {
 			err = b.untilReady()
 		}
-		if first == nil && up && h.onNow() && c.currentUser(id) != nil { // else it was switched off meanwhile
-			first = err
+		if !wasUp || !h.onNow() || c.currentUser(id) == nil { // or it was switched off meanwhile
+			continue
+		}
+		up++
+		if err != nil {
+			failed++
+			if first == nil {
+				first = err
+			}
 		}
 	}
-	return first
+	return up, failed, first, nil
 }
 
+// hermesSwitch moves everybody to v, and back to old when most do not start on it. One that does not start alone stays
+// down instead: what is in one person's Hermes must not keep everybody from an update.
 func (c *Controller) hermesSwitch(v, old *hermesVersion) error {
 	h := &c.herm
 	h.mu.Lock()
 	gone := h.st.Prev
 	h.mu.Unlock()
-	if err := c.hermesUse(v, old); err != nil {
-		if old == nil {
-			return err
-		}
-		back := c.hermesUse(old, gone)
+	up, failed, why, err := c.hermesUse(v, old)
+	if err != nil {
+		return err
+	}
+	if failed*2 > up && old != nil {
+		_, _, _, back := c.hermesUse(old, gone)
 		c.hermesBad(v.ID)
 		if back == nil {
 			_ = os.RemoveAll(filepath.Join(hermesVersions(h.dir), v.ID))
 		}
-		go c.deliverNotification("update_failed", "Hermes was not updated", "Hermes "+v.Name+" did not start for everyone, so Outpost went back to "+old.Name+".", "")
-		return errors.Join(fmt.Errorf("Hermes %s did not start for everyone, so Outpost went back to %s: %w", v.Name, old.Name, err), back)
+		go c.deliverNotification("update_failed", "Hermes was not updated", "Hermes "+v.Name+" did not start for most accounts, so Outpost went back to "+old.Name+".", "")
+		return errors.Join(fmt.Errorf("Hermes %s did not start for %s, so Outpost went back to %s: %w", v.Name, countOf(failed, "account"), old.Name, why), back)
 	}
 	h.wake.fire()
 	h.step("Removing the version before last", 0, 0)
 	if err := c.hermesTidy(); err != nil {
 		log.Printf("Hermes: %v", err) // the next update tries again
+	}
+	if failed > 0 {
+		return fmt.Errorf("Hermes is now %s, but it did not start for %s: %w", v.Name, countOf(failed, "account"), why)
 	}
 	return nil
 }

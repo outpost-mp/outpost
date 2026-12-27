@@ -79,8 +79,9 @@ type hermes struct {
 	job     *hermesJob
 	working bool // an installation, update or removal is under way
 	boxes   map[string]*hermesBox
-	webErr  string       // why the web page's port could not be opened
-	web     *http.Server // only the loop uses it
+	sizes   map[string]int64 // what each account's home holds, as last measured (hermesMeasure)
+	webErr  string           // why the web page's port could not be opened
+	web     *http.Server     // only the loop uses it
 	wake    wakeup
 	turn    sync.Mutex // one start or stop of units at a time; taken before mu
 	host    hermesHost // the machine's part, replaced in tests
@@ -101,9 +102,17 @@ func (c *Controller) loadHermes() {
 		}
 		st.LastN = max(st.LastN, a.N)
 	}
+	for _, d := range []string{"home", "box"} { // after a damaged state.json: never somebody else's folder
+		ents, _ := os.ReadDir(filepath.Join(dir, d))
+		for _, e := range ents {
+			if n, err := strconv.Atoi(e.Name()); err == nil {
+				st.LastN = max(st.LastN, n)
+			}
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.dir, h.st, h.boxes = dir, st, map[string]*hermesBox{}
+	h.dir, h.st, h.boxes, h.sizes = dir, st, map[string]*hermesBox{}, map[string]int64{}
 	if h.host == nil {
 		h.host = systemdHost{}
 	}
@@ -204,13 +213,13 @@ func (c *Controller) hermesView(u *User) map[string]any {
 	}
 	accounts := []hermesAccountView{}
 	h.mu.Lock()
-	dir := h.dir
 	out := map[string]any{"on": h.st.On && h.st.Version != nil, "port": hermesPort(), "web_error": h.webErr}
-	homes := map[string]string{}
 	for _, x := range users {
 		v := hermesAccountView{ID: x.ID, Name: x.Name}
 		if a := h.st.Accounts[x.ID]; a != nil {
-			homes[x.ID] = hermesHome(dir, a.N)
+			if u.isAdmin() {
+				v.Bytes = h.sizes[x.ID]
+			}
 			if !a.Opened.IsZero() {
 				t := a.Opened
 				v.Opened, v.State = &t, "stopped"
@@ -239,11 +248,6 @@ func (c *Controller) hermesView(u *User) map[string]any {
 	h.mu.Unlock()
 	if u.isAdmin() {
 		out["free"] = diskFree(c.dataDir)
-		for i := range accounts {
-			if p := homes[accounts[i].ID]; p != "" {
-				accounts[i].Bytes = dirSize(p)
-			}
-		}
 	}
 	slices.SortFunc(accounts, func(a, b hermesAccountView) int { return cmp.Compare(a.Name, b.Name) })
 	out["accounts"] = accounts
@@ -316,14 +320,14 @@ func (c *Controller) handleHermesForget(w http.ResponseWriter, r *http.Request) 
 // hermesForget stops an account's Hermes and deletes everything it kept: its chats, memory, files and settings.
 func (c *Controller) hermesForget(uid string) error {
 	h := &c.herm
+	h.turn.Lock() // no start in between
+	defer h.turn.Unlock()
 	h.mu.Lock()
 	a := h.st.Accounts[uid]
 	h.mu.Unlock()
 	if a == nil {
 		return nil
 	}
-	h.turn.Lock() // no start in between
-	defer h.turn.Unlock()
 	if err := h.stopInTurn(uid); err != nil {
 		return err
 	}
@@ -333,6 +337,7 @@ func (c *Controller) hermesForget(uid string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.st.Accounts, uid)
+	delete(h.sizes, uid)
 	return h.saveLocked()
 }
 
@@ -380,7 +385,7 @@ func (c *Controller) hermesRemove() error {
 		return err
 	}
 	h.step("Removing its files", 0, 0)
-	return errors.Join(c.hermesTidy(), os.RemoveAll(filepath.Join(h.dir, "download")))
+	return errors.Join(c.hermesTidy(), os.RemoveAll(filepath.Join(h.dir, "home")), os.RemoveAll(filepath.Join(h.dir, "box")), os.RemoveAll(filepath.Join(h.dir, "download")))
 }
 
 // begin claims the one place for an installation, update or removal.

@@ -106,5 +106,5 @@ $('side-hermes').addEventListener('click', async (e) => {
   e.preventDefault();
   const has = h.most_ctx ? `The largest one loaded now has ${h.most_ctx.toLocaleString()}.` : 'No model is loaded now.';
   const how = me.role === 'admin' ? `Load a model with a context of ${h.needs_ctx.toLocaleString()} or more on the Models page.` : `Ask an admin to load a model with a context of ${h.needs_ctx.toLocaleString()} or more.`;
-  if (await askShow({ title: 'Hermes needs a model with more context', body: `Hermes needs room for ${h.needs_ctx.toLocaleString()} tokens. ${has} ${how} Until then it opens, but cannot answer.`, yes: 'Open anyway' })) window.open(e.target.closest('a').href, '_blank', 'noopener');
+  if (await askShow({ title: 'Hermes needs a model with more context', body: `Hermes needs room for ${h.needs_ctx.toLocaleString()} tokens. ${has} ${how} Until then it opens, but cannot answer.`, yes: 'Open anyway' })) openTab($('side-hermes').href);
 });
