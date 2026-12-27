@@ -68,6 +68,11 @@ func (c *Controller) apiModelAlias(m string) string {
 	return m
 }
 
+// apiAnswerTimeout is the longest one answer of the outside APIs may take, reading the prompt included. Longer than
+// a chat's (chatTimeout): a chat holds its own length to the node's speed, but a client asks for what it asks for,
+// and an agent such as Hermes repeats a cut-off answer from the start. A client that goes away still ends the job.
+const apiAnswerTimeout = time.Hour
+
 // apiSink takes a streamed answer. All its functions are called from the goroutine that called apiInfer, so they may
 // write to the client. Only delta is required.
 type apiSink struct {
@@ -82,7 +87,7 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 		spec.Params.MaxTokens = min(4096, run.ctxTok/2)
 	}
 	if sink == nil {
-		return c.runInferenceJob(ctx, run.node, spec, label, chatTimeout)
+		return c.runInferenceJob(ctx, run.node, spec, label, apiAnswerTimeout)
 	}
 	spec.StreamTools = sink.tool != nil && len(spec.Tools) > 0
 	key := "api_" + randHex(12)
@@ -97,7 +102,7 @@ func (c *Controller) apiInfer(ctx context.Context, run *apiRun, spec InferenceSp
 	ctx2, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() {
-		out, err := c.runInferenceJobLive(ctx2, run.node, spec, label, chatTimeout, live)
+		out, err := c.runInferenceJobLive(ctx2, run.node, spec, label, apiAnswerTimeout, live)
 		live.End()
 		done <- result{out, err}
 	}()

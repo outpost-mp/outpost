@@ -25,6 +25,7 @@ type apiModel struct {
 	Label  string // empty when the library does not know the model
 	Loaded bool   // ready on a node now ("auto": some model is)
 	Vision bool
+	Ctx    int // the context a request would get it loaded with; 0 when loaded or not known
 	Bytes  int64
 	Added  time.Time
 }
@@ -52,11 +53,32 @@ func (c *Controller) apiModels() []apiModel {
 		am := apiModel{ID: name, Loaded: loaded[name]}
 		if m := c.models[name]; m != nil {
 			am.Label, am.Vision, am.Bytes, am.Added = m.Label, m.hasVision(), m.BytesTotal, m.Added
+			if !am.Loaded {
+				am.Ctx = c.unloadedCtxLocked(name)
+			}
 		}
 		out = append(out, am)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return append([]apiModel{{ID: "auto", Loaded: len(loaded) > 0}}, out...)
+}
+
+// unloadedCtxLocked is the context a model that no node has ready now comes back with: what a node's own saved
+// load says, for a node that is asleep, restarting or lending its place to another model, and else the library's.
+// c.mu must be held.
+func (c *Controller) unloadedCtxLocked(model string) int {
+	own, now := 0, time.Now()
+	for id, n := range c.nodes {
+		if lp := n.LoadPrefs; lp != nil && lp.Name == model && lp.Loan == nil && (c.asleepLocked(id) || c.notHeardYetLocked(id, now)) {
+			own = max(own, lp.Ctx)
+		} else if lp != nil && lp.Loan != nil && lp.Loan.Prev != nil && lp.Loan.Prev.Name == model {
+			own = max(own, lp.Loan.Prev.Ctx)
+		}
+	}
+	if own == 0 {
+		own = c.models[model].Ctx
+	}
+	return own
 }
 
 // apiLoadableLocked reports whether a request naming this library model could
