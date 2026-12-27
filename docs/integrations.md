@@ -174,19 +174,21 @@ outpost launch openclaw --local --trust     # --trust only the first time, for a
 After some seconds it prints a link: open it on the same computer, and OpenClaw's web page is signed in. The link works once, for 10 minutes; the browser stays signed in after that. OpenClaw runs until you press Ctrl+C. Its own setup is not needed: launch gives it the address, the token, the certificate and the context size.
 
 - **Its own folder.** This OpenClaw lives in `outpost/openclaw/` in your user config folder, with its own memory, sessions and workspace. Your `~/.openclaw` is not touched. What you change in its settings stays, except the cluster's address, the model that answers and where the gateway runs, which launch writes again each time.
-- **It asks before it runs a command.** OpenClaw's own default is to run any command without asking. Launch starts a new folder with asking on (`tools.exec.mode` is `ask`), and the question appears as a card in the web page. Reading and writing files does not ask.
+- **It asks before it runs a command you have not allowed yet.** OpenClaw's own default is to run any command without asking. Launch starts a new folder with asking on (`tools.exec.mode` is `ask`), and the question appears as a card in the web page. A few harmless commands, and reading and writing files, do not ask.
 - **A new sign-in link** (another browser, or the first one ran out): leave OpenClaw running, and in a second terminal with the same two variables run `outpost launch openclaw --local -- dashboard`.
 - **In the terminal instead:** `outpost launch openclaw --local -- chat`, with OpenClaw's web page stopped, since one folder runs one OpenClaw. The terminal cannot show the question before a command, so there every command that would need it fails.
 - **Other commands** of OpenClaw go after `--` in the same way.
 
 ### Give it the cluster's tools
 
-With Outpost's [MCP server](chat-and-api.md#outpost-as-an-mcp-server-claude-code-claude-desktop) OpenClaw can also start chats on other models and whole tasks, and fetch their files. The controller picks the node. It needs an admin's **MCP only** token. Add it to the OpenClaw you use, your own or the launched one (put `outpost launch openclaw --local --` in front):
+With Outpost's [MCP server](chat-and-api.md#outpost-as-an-mcp-server-claude-code-claude-desktop) OpenClaw can also start chats on other models and whole tasks, and fetch their files. The controller picks the node. It needs an admin's **MCP only** token. For your own OpenClaw:
 
 ```sh
 export CLUSTER_MCP_KEY=YOUR-MCP-TOKEN      # must also be set whenever OpenClaw starts
 openclaw mcp set outpost '{"url":"https://controller.example.local:8443/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${CLUSTER_MCP_KEY}"}}'
 ```
+
+For the one that launch starts, the same with `outpost launch openclaw --local -- mcp set outpost …` in place of `openclaw mcp set outpost …`.
 
 ### By hand instead
 

@@ -1154,8 +1154,8 @@ machine that already has them (that variable, or `/etc/hermes`).
 
 **OpenClaw** ([setup](integrations.md#openclaw)) gets a folder of its own too, `outpost/openclaw/` in your user config
 folder, because one OpenClaw folder belongs to one running copy; your `~/.openclaw` is not touched. The settings file
-there names the token without holding it. Launch writes the cluster's address and the model into it each time and
-leaves the rest as you set it; a new one starts with OpenClaw asking before it runs a command. With nothing after `--`
+there names the token without holding it, and OpenClaw does not save it either. Launch writes the cluster's address and the model into it each time and
+leaves the rest as you set it; a new one starts with OpenClaw asking before it runs a command you have not allowed yet. With nothing after `--`
 it runs OpenClaw's gateway and prints a one-time sign-in link for its web page (port 19089, this computer only).
 Launch stops when the model's context is under 16,384 tokens and warns under 64,000.
 

@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"syscall"
 	"time"
@@ -52,15 +53,18 @@ var errOpenclawNeedsLocal = errors.New("OpenClaw runs on a cluster model only: o
 
 // openclawUnset would each take the run away from the folder and the settings launch gives it.
 var openclawUnset = []string{"OPENCLAW_PROFILE", "OPENCLAW_HOME", "OPENCLAW_AGENT_DIR", "OPENCLAW_WORKSPACE_DIR",
-	"OPENCLAW_GATEWAY_URL", "OPENCLAW_GATEWAY_PORT", "OPENCLAW_GATEWAY_TOKEN", "OPENCLAW_GATEWAY_PASSWORD"}
+	"OPENCLAW_GATEWAY_URL", "OPENCLAW_GATEWAY_PORT", "OPENCLAW_GATEWAY_TOKEN", "OPENCLAW_GATEWAY_PASSWORD",
+	"OPENCLAW_CONTAINER", "OPENCLAW_LOAD_SHELL_ENV"}
 
-// openclawModel is the provider entry for the cluster. The token is named, not written.
+// openclawModel is the provider entry for the cluster. The token is a reference to the environment, not
+// "${OUTPOST_LAUNCH_TOKEN}": OpenClaw fills such text in and saves the result in its state folder
+// (agents/main/agent/models.json), where it would stay, and win over a newer token.
 func openclawModel(base, model string, ctx int) map[string]any {
 	if ctx <= 0 {
 		ctx = launchMinCtx // unknown until a model is loaded; OpenClaw would assume 200,000
 	}
 	return map[string]any{
-		"baseUrl": base + "/v1", "apiKey": "${" + launchTokenVar + "}", "api": "openai-completions",
+		"baseUrl": base + "/v1", "apiKey": map[string]any{"source": "env", "provider": "default", "id": launchTokenVar}, "api": "openai-completions",
 		"timeoutSeconds": int(apiAnswerTimeout.Seconds()), // a slow node may read the first prompt for minutes
 		"models": []any{map[string]any{
 			"id": model, "name": "Outpost " + model, "input": []string{"text"},
@@ -76,9 +80,11 @@ func openclawModel(base, model string, ctx int) map[string]any {
 func openclawSettings(cfg map[string]any, base, model, workspace string, ctx int) map[string]any {
 	if cfg == nil {
 		cfg = map[string]any{}
-		jsonObj(cfg, "gateway")["port"] = openclawPort
 		jsonObj(cfg, "agents", "defaults")["workspace"] = workspace
 		jsonObj(cfg, "tools", "exec")["mode"] = "ask"
+	}
+	if gw := jsonObj(cfg, "gateway"); gw["port"] == nil {
+		gw["port"] = openclawPort
 	}
 	jsonObj(cfg, "gateway")["mode"] = "local"
 	jsonObj(cfg, "models", "providers")[openclawProvider] = openclawModel(base, model, ctx)
@@ -99,39 +105,49 @@ func jsonObj(m map[string]any, path ...string) map[string]any {
 	return m
 }
 
-// openclawWrite updates the settings file and returns the state folder and the file.
-// Both are per controller, and stay the same from run to run.
-func openclawWrite(base, model string, ctx int) (state, file string, body []byte, err error) {
-	if model == "" {
-		model = "auto"
-	}
+// openclawRun is what launch found out about one run.
+type openclawRun struct {
+	State, File, workspace string // per controller, and the same from run to run
+	Body                   []byte // the settings file as it should be
+	old                    []byte // and as it is
+}
+
+// openclawPrepare works out the settings file and writes nothing.
+func openclawPrepare(base, model string, ctx int) (r openclawRun, err error) {
 	dir, err := launchToolDir("openclaw", base)
 	if err != nil {
-		return "", "", nil, err
+		return r, err
 	}
-	state, file = filepath.Join(dir, "state"), filepath.Join(dir, "openclaw.json")
-	workspace := filepath.Join(dir, "workspace")
-	for _, d := range []string{state, workspace} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return "", "", nil, err
-		}
-	}
+	r = openclawRun{State: filepath.Join(dir, "state"), File: filepath.Join(dir, "openclaw.json"), workspace: filepath.Join(dir, "workspace")}
 	var cfg map[string]any
-	old, err := os.ReadFile(file)
+	r.old, err = os.ReadFile(r.File)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return "", "", nil, err
+		return r, err
 	default:
-		if err := json.Unmarshal(old, &cfg); err != nil || cfg == nil {
-			return "", "", nil, fmt.Errorf("%s is not plain JSON (OpenClaw also reads comments, launch does not): fix it, or move it away to start fresh", file)
+		if err := json.Unmarshal(r.old, &cfg); err != nil || cfg == nil {
+			return r, fmt.Errorf("%s is not plain JSON (OpenClaw also reads comments, launch does not): fix it, or move it away to start fresh", r.File)
 		}
 	}
-	body, err = json.MarshalIndent(openclawSettings(cfg, base, model, workspace, ctx), "", "  ")
-	if err != nil {
-		return "", "", nil, err
+	r.Body, err = json.MarshalIndent(openclawSettings(cfg, base, model, r.workspace, ctx), "", "  ")
+	r.Body = append(r.Body, '\n')
+	return r, err
+}
+
+// save makes the folders and the settings file. A file that already says the same is left alone, because a
+// running gateway writes it too (launch also runs small commands beside it, such as `-- dashboard`).
+func (r openclawRun) save() error {
+	for _, d := range []string{r.State, r.workspace} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
 	}
-	return state, file, body, store.WriteFileAtomic(file, append(body, '\n'), 0o600)
+	var a, b any
+	if json.Unmarshal(r.old, &a) == nil && json.Unmarshal(r.Body, &b) == nil && reflect.DeepEqual(a, b) {
+		return nil
+	}
+	return store.WriteFileAtomic(r.File, r.Body, 0o600)
 }
 
 // openclawGateway goes with a gateway that was just started as cmd: it prints the sign-in link of the web page
@@ -142,10 +158,13 @@ func openclawGateway(cmd *exec.Cmd, settings []byte, errOut io.Writer) func() {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	go func() {
-		select {
-		case <-ctx.Done():
-		case <-term:
-			cmd.Process.Signal(platform.OSInterrupt())
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-term:
+				cmd.Process.Signal(platform.OSInterrupt())
+			}
 		}
 	}()
 	done := make(chan struct{})
@@ -169,7 +188,7 @@ func openclawLink(ctx context.Context, gateway *exec.Cmd, port int) (string, err
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	err := errors.New("its gateway did not answer at " + addr)
-	for end, tries := time.Now().Add(openclawStartWait), 0; time.Now().Before(end) && tries < 3; {
+	for end, tries := time.Now().Add(openclawStartWait), 0; time.Now().Before(end) && tries < 6; {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -183,7 +202,7 @@ func openclawLink(ctx context.Context, gateway *exec.Cmd, port int) (string, err
 		tries++
 		one, cancel := context.WithTimeout(ctx, time.Minute)
 		ask := exec.CommandContext(one, gateway.Path, "dashboard", "--json", "--browser-only")
-		ask.Env = gateway.Env
+		ask.Env, ask.WaitDelay = gateway.Env, 5*time.Second
 		b, runErr := ask.Output()
 		cancel()
 		var r struct {

@@ -11,14 +11,17 @@ import (
 	"testing"
 )
 
-// openclawFileOf reads the settings file a --dry-run names.
-func openclawFileOf(t *testing.T, out string) (map[string]any, string, string) {
+// openclawSaved saves the settings as a launch does and reads the file back.
+func openclawSaved(t *testing.T, base, model string, ctx int) (map[string]any, string, string) {
 	t.Helper()
-	_, rest, ok := strings.Cut(out, "OPENCLAW_CONFIG_PATH=")
-	if !ok {
-		t.Fatalf("no settings file in\n%s", out)
+	r, err := openclawPrepare(base, model, ctx)
+	if err == nil {
+		err = r.save()
 	}
-	file, _, _ := strings.Cut(rest, "\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := r.File
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -44,10 +47,13 @@ func TestLaunchOpenclaw(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("local: %d %s", code, errOut)
 	}
-	cfg, text, file := openclawFileOf(t, out)
+	if r, _ := openclawPrepare(srv.URL, "auto", 65536); r.old != nil {
+		t.Fatal("--dry-run wrote the settings file")
+	}
+	cfg, text, file := openclawSaved(t, srv.URL, "auto", 65536)
 	p := jsonObj(cfg, "models", "providers", openclawProvider)
 	m := p["models"].([]any)[0].(map[string]any)
-	if p["baseUrl"] != srv.URL+"/v1" || p["apiKey"] != "${OUTPOST_LAUNCH_TOKEN}" || m["id"] != "auto" || m["contextWindow"] != float64(65536) ||
+	if p["baseUrl"] != srv.URL+"/v1" || p["apiKey"].(map[string]any)["id"] != launchTokenVar || p["apiKey"].(map[string]any)["source"] != "env" || m["id"] != "auto" || m["contextWindow"] != float64(65536) ||
 		jsonObj(cfg, "agents", "defaults", "model")["primary"] != "outpost-launch/auto" || jsonObj(cfg, "gateway")["mode"] != "local" {
 		t.Fatalf("settings:\n%s", text)
 	}
@@ -60,7 +66,7 @@ func TestLaunchOpenclaw(t *testing.T) {
 	if !strings.Contains(out, "openclaw gateway") && !strings.Contains(out, "openclaw 'gateway'") {
 		t.Fatalf("command:\n%s", out)
 	}
-	for _, want := range []string{"OPENCLAW_STATE_DIR=", "NODE_EXTRA_CA_CERTS=", "unset OPENCLAW_PROFILE", "unset OPENCLAW_GATEWAY_URL"} {
+	for _, want := range []string{"OPENCLAW_STATE_DIR=", "NODE_EXTRA_CA_CERTS=", "OPENCLAW_NO_RESPAWN=1", "unset OPENCLAW_PROFILE", "unset OPENCLAW_CONTAINER", "unset OPENCLAW_GATEWAY_URL"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %s in\n%s", want, out)
 		}
@@ -68,7 +74,8 @@ func TestLaunchOpenclaw(t *testing.T) {
 
 	// What the person changed in OpenClaw stays; only what launch owns is written again.
 	jsonObj(cfg, "tools", "exec")["mode"] = "full"
-	jsonObj(cfg, "channels", "telegram")["enabled"] = true
+	jsonObj(cfg, "channels", "telegram")["botToken"] = "their-secret"
+	delete(jsonObj(cfg, "gateway"), "port")
 	jsonObj(cfg, "agents", "defaults")["model"] = "other/model"
 	b, _ := json.Marshal(cfg)
 	if err := os.WriteFile(file, b, 0o600); err != nil {
@@ -78,8 +85,12 @@ func TestLaunchOpenclaw(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("again: %d %s", code, errOut)
 	}
-	cfg, text, _ = openclawFileOf(t, out)
-	if jsonObj(cfg, "tools", "exec")["mode"] != "full" || jsonObj(cfg, "channels", "telegram")["enabled"] != true ||
+	if strings.Contains(out, "their-secret") {
+		t.Fatalf("--dry-run shows the person's own keys:\n%s", out)
+	}
+	cfg, text, _ = openclawSaved(t, srv.URL, "qwen", 65536)
+	if jsonObj(cfg, "tools", "exec")["mode"] != "full" || jsonObj(cfg, "channels", "telegram")["botToken"] != "their-secret" ||
+		jsonObj(cfg, "gateway")["port"] != float64(openclawPort) ||
 		jsonObj(cfg, "agents", "defaults", "model")["primary"] != "outpost-launch/qwen" {
 		t.Fatalf("settings of the person:\n%s", text)
 	}
@@ -140,8 +151,7 @@ esac
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	args := []string{"launch", "openclaw", "--local", "--controller", srv.URL, "--fingerprint", fpOf(srv)}
-	_, out, _ := runWith(t, append(args, "--dry-run")...)
-	cfg, _, file := openclawFileOf(t, out)
+	cfg, _, file := openclawSaved(t, srv.URL, "auto", 65536)
 	var port int
 	fmt.Sscanf(page.URL, "http://127.0.0.1:%d", &port)
 	jsonObj(cfg, "gateway")["port"] = port

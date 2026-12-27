@@ -167,6 +167,8 @@ func buildLaunchPlan(tool, base string, local bool, model string, extra []string
 		p.Unset = openclawUnset
 		if len(extra) == 0 {
 			p.Args = []string{"gateway"} // the web page; launch prints its sign-in link (openclawLink)
+			// After an update OpenClaw restarts as a program of its own otherwise, which Ctrl+C no longer reaches.
+			p.Env["OPENCLAW_NO_RESPAWN"] = "1"
 		}
 	default:
 		return p, fmt.Errorf("launch works with claude, codex, opencode, hermes or openclaw, not %q", tool)
@@ -274,7 +276,8 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	} else if pemPath != "" && plan.Hermes == nil {
 		launchTrust(tool, pemPath, &plan, errOut)
 	}
-	var hermesFile, openclawFile []byte
+	var hermesFile []byte
+	var claw openclawRun
 	if plan.Hermes != nil {
 		hermesComplete(plan.Hermes, pemPath, localCtx)
 		home, dir, body, err := hermesWrite(c.base, plan.Hermes)
@@ -285,17 +288,21 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		plan.Env["HERMES_HOME"], plan.Env["HERMES_MANAGED_DIR"], hermesFile = home, dir, body
 	}
 	if tool == "openclaw" {
-		state, file, body, err := openclawWrite(c.base, *model, localCtx)
+		claw, err = openclawPrepare(c.base, *model, localCtx)
+		if err == nil && !*dry {
+			err = claw.save()
+		}
 		if err != nil {
 			fmt.Fprintln(errOut, "error: could not write the settings for OpenClaw:", explainErr(err))
 			return cliFailed
 		}
-		plan.Env["OPENCLAW_STATE_DIR"], plan.Env["OPENCLAW_CONFIG_PATH"], openclawFile = state, file, body
+		plan.Env["OPENCLAW_STATE_DIR"], plan.Env["OPENCLAW_CONFIG_PATH"] = claw.State, claw.File
 	}
 	if *dry {
 		printLaunch(out, tool, plan)
-		if openclawFile != nil {
-			fmt.Fprintf(out, "settings file %s:\n%s\n", plan.Env["OPENCLAW_CONFIG_PATH"], openclawFile)
+		if tool == "openclaw" { // only launch's own part: the person may keep keys of other services there
+			own, _ := json.MarshalIndent(openclawSettings(map[string]any{}, c.base, *model, "", localCtx), "", "  ")
+			fmt.Fprintf(out, "settings that launch writes into %s:\n%s\n", claw.File, own)
 		}
 		if hermesFile != nil {
 			fmt.Fprintf(out, "settings file %s:\n%s\n", filepath.Join(plan.Env["HERMES_MANAGED_DIR"], "config.yaml"), hermesFile)
@@ -317,7 +324,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	err = cmd.Start()
 	if err == nil {
 		if tool == "openclaw" && len(extra) == 0 {
-			defer openclawGateway(cmd, openclawFile, errOut)()
+			defer openclawGateway(cmd, claw.Body, errOut)()
 		}
 		err = cmd.Wait()
 	}
