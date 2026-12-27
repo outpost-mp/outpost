@@ -35,6 +35,11 @@ own list of "may this node's model be changed now". This item does for them what
   call (found by the test, about once in 200 orders). `tryReserve` now gives no slot while such a load sets a model up.
 - A role that is kept ready could take a node whose borrowed model had failed to start, which ended the loan: the
   node's own model was gone for good. (Possible with a task's loan before; found by the review of this change.)
+- A node names its old model for some seconds after a load has ended (its reports come every 10 seconds). A request
+  or a task that borrowed the node in those seconds noted the old model as what goes back, and later replaced the
+  model a person had just loaded with it. (Found by the test under the race checker, where everything is slower.) No
+  planner changes a node in those seconds now, and a loan notes the node's settings (`nodeLook.unsure`,
+  `nodeLive.setupEnd`).
 - A node that was paused while a load nobody pressed waited for its calls to end got the model all the same.
 - A borrowed model whose download failed left the node's saved settings on that model until the node had 10 idle
   minutes, and a node set to several slots answered one call at a time meanwhile.

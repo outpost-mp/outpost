@@ -847,6 +847,9 @@ func (c *Controller) endPipeline(id string, p *pipeline) {
 	c.mu.Lock()
 	if c.pipelines[id] == p {
 		delete(c.pipelines, id)
+		if !p.release {
+			c.liveLocked(id).setupEnd = time.Now()
+		}
 		if p.byHand && !controllerClosing.Load() { // while it closes, a load fails because of that
 			c.dropLoadDueLocked(id)
 		}

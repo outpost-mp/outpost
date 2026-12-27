@@ -33,7 +33,7 @@ instead of its own list.
 | `nodeLook` says | Meaning | From |
 | --- | --- | --- |
 | `never()` | Outpost does not change this node's model by itself as it is set up: offline, Model control on Manual, a model server of its owner's or vLLM, part of a memory pool | the node's settings |
-| `wait()` | Not at this moment: paused (by a person, or a laptop on battery or too hot), its card with a game, outside its working hours, a model being set up, a load planned, its own model on the way back, a call that holds a slot there, a picture, a speed test, a call just failed, restarting, just connected and still loading its own model | the node's reports, the controller's notes |
+| `wait()` | Not at this moment: paused (by a person, or a laptop on battery or too hot), its card with a game, outside its working hours, a model being set up, a load planned, its own model on the way back, a setup that ended after its last report (it still names the model from before), a call that holds a slot there, a picture, a speed test, a call just failed, restarting, just connected and still loading its own model | the node's reports, the controller's notes |
 | `soft()` | It may be about to answer, or has only just stopped (the node's own word, up to 10 seconds old; a person is typing in a chat). Only a second copy stays away for that |  the node's reports |
 | `mayLose(use, elsewhere)` | Whether this use may take the model the node runs | the table above |
 

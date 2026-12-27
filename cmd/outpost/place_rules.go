@@ -52,6 +52,7 @@ type nodeLook struct {
 
 	loaded   string // the model it reports
 	idled    bool   // that model was stopped for idleness
+	unsure   bool   // a setup ended here after its last report, which names another model than it was told to load: what it runs is not known until it reports again
 	lent     bool   // what it was last told to load is borrowed (LoadPrefs.Loan): its own model comes back
 	coming   string // it reports none, and this one is on its way back (it has just connected, or restarts)
 	switched bool   // its model was changed for a request less than chatSwitchCool ago
@@ -84,6 +85,7 @@ func (c *Controller) nodeLookLocked(id string, helpers map[string]bool, now time
 		loaded:   hb.LoadedModel,
 		idled:    hb.IdleUnloaded,
 		lent:     n.LoadPrefs != nil && n.LoadPrefs.Loan != nil,
+		unsure:   c.reportIsOldLocked(id),
 	}
 	if l.loaded == "" {
 		l.coming = c.modelComingBackLocked(id, now)
@@ -91,6 +93,18 @@ func (c *Controller) nodeLookLocked(id string, helpers map[string]bool, now time
 		l.switched = now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool
 	}
 	return l
+}
+
+// reportIsOldLocked: a setup ended on the node after its last report, and the report does not name the model the node
+// was told to load. Reports come every 10 seconds, so for that long the node still names the model from before (or
+// none). A load that failed is known by the node's last operation, and then the report is as good as any. c.mu must be held.
+func (c *Controller) reportIsOldLocked(id string) bool {
+	n, hb := c.nodes[id], c.peekLiveLocked(id).hb
+	if n == nil || hb == nil || n.LoadPrefs == nil || n.LoadPrefs.Name == hb.LoadedModel || !hb.recv.Before(c.peekLiveLocked(id).setupEnd) {
+		return false
+	}
+	op := c.peekLiveLocked(id).op
+	return op == nil || op.Target != n.LoadPrefs.Name || op.State != "failed"
 }
 
 // Why a node's model is not changed. The words are for people (an API answer, a chat's note).
@@ -144,7 +158,7 @@ func (l nodeLook) wait() string {
 		return lookYielding
 	case l.closed:
 		return lookClosed
-	case l.setup || l.claimed || l.back:
+	case l.setup || l.claimed || l.back || l.unsure:
 		return lookSetup
 	case l.inUse:
 		return lookInUse

@@ -41,6 +41,7 @@ type nodeLive struct {
 	lastCall   time.Time  // when a call last took a slot on it, or was seen holding one by the loan check (task_loans.go)
 	loanBack   []string   // while its previous model is being put back after a task: the tasks it was on loan to (task_loans.go)
 	hand       int        // how often a person changed its model in this run of the controller (place_rules.go)
+	setupEnd   time.Time  // when a model setup last ended here (endPipeline): a report older than this may still name the model from before
 
 	turnedDown map[string]turnedDown // by model: what the lineup does not load there for now (placement_skip.go)
 

@@ -177,3 +177,25 @@ func TestNoPlannedLoadOnANodeThatRests(t *testing.T) {
 		t.Fatalf("the node's settings changed: %q", p)
 	}
 }
+
+// A node's report can be some seconds older than the end of a load. Until it reports again, what it names is the model
+// from before: no planner changes it, and a loan notes the model it was told to load as what goes back.
+func TestAReportOlderThanTheLastLoad(t *testing.T) {
+	r := newLoanRig(t, map[string]string{"a": "own"})
+	c := r.c
+	c.mu.Lock()
+	c.nodes["a"].Hello = &Hello{}
+	c.nodes["a"].LoadPrefs = &ModelLoad{Name: "bigger", Ctx: 4096} // a person's Load, which has just ended
+	c.liveLocked("a").setupEnd = time.Now().Add(time.Second)       // after the node's last report, which names "own"
+	if l := c.nodeLookLocked("a", nil, time.Now()); !l.unsure || l.wait() == "" {
+		t.Errorf("a planner would change the node now: %+v", l)
+	}
+	if ln := c.newLoanLocked("a", "t1", "task-model"); ln.prevName() != "bigger" {
+		t.Errorf("the loan would put %q back, the person loaded bigger", ln.prevName())
+	}
+	c.liveLocked("a").hb = &Heartbeat{InferenceRdy: true, LoadedModel: "bigger", recv: time.Now().Add(2 * time.Second)}
+	if l := c.nodeLookLocked("a", nil, time.Now()); l.unsure {
+		t.Error("the node has reported since")
+	}
+	c.mu.Unlock()
+}

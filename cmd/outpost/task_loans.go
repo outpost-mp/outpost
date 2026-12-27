@@ -100,6 +100,12 @@ func (c *Controller) newLoanLocked(id, task, model string) *TaskLoan {
 	case old != nil && old.Name == cur && cur != "":
 		p := *old
 		ln.Prev = &p
+	case c.reportIsOldLocked(id):
+		// A setup has ended there since the node last reported, so the model it names is the one from before: its
+		// settings are the newer word. (A person loaded a model, a task took the node seconds later, and the node
+		// went back to the model the person had replaced.)
+		p := *old
+		ln.Prev = &p
 	case cur != "":
 		ln.Prev = &ModelLoad{Name: cur}
 	case old != nil && (hb == nil || c.modelComingBackLocked(id, time.Now()) != "" || c.opUnderWayLocked(id, old.Name)):
