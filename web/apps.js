@@ -11,7 +11,7 @@ const APPS = {
   openclaw: {
     name: 'OpenClaw', what: 'OpenClaw is a personal assistant that runs commands, works on a schedule and can answer you in messaging apps.',
     from: 'about 0.7 GB, from GitHub', disk: 'about 2 GB', room: '5 GB', mem: '1.2 GB', keeps: 'chats, memory, schedules, files and messaging accounts',
-    more: 'Its messaging accounts are set up inside OpenClaw and are its own. They have nothing to do with Outpost\'s Telegram and Discord under Display and alerts.',
+    more: 'Its messaging accounts are set up inside OpenClaw and are its own. They have nothing to do with Outpost\'s Telegram and Discord further down this page.',
   },
 };
 const apps = {}; // by id: what the controller last said
