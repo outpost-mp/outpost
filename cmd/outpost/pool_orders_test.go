@@ -52,6 +52,7 @@ type orderNode struct {
 	blocked bool     // a firewall keeps other nodes from its peer port
 	late    bool     // a pooled model here fails after the running one was stopped
 
+	busy  func() bool      // its model is answering, so it refuses a load; nil: never
 	more  func(*Heartbeat) // place_orders_test.go: what its reports say besides (paused, answering)
 	inbox chan orderMsg
 	mail  [][]byte // reports that wait for a connection, as a node keeps them (link.go)
@@ -315,6 +316,10 @@ func (n *orderNode) handle(env Envelope, run int) {
 		n.loads++
 		if !n.disk[ml.Name] {
 			n.statusLocked("model.load", ml.Name, "failed", "the model's files are not on this node")
+			return
+		}
+		if n.busy != nil && n.loaded != "" && n.busy() {
+			n.statusLocked("model.load", ml.Name, "failed", errAnswering.Error())
 			return
 		}
 		var tokens []string

@@ -571,6 +571,7 @@ func (c *Controller) loadPipelineOn(ctx context.Context, id string, ml ModelLoad
 		return err
 	}
 	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, c.loadWait(ml))
+	loadErr = c.loadPastAnswers(ctx, id, ml, loadErr)
 	if loadErr == nil {
 		if w := c.watchNewBuild(id, ml, fresh); w != nil && fresh != nil {
 			if crash := c.firstAnswer(ctx, id, w); crash != "" && ctx.Err() == nil {

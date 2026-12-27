@@ -25,7 +25,10 @@ node's owner attached). Ending a pool clears every note above, so that no note i
 
 ## The states of a pool
 
-1. **Being set up.** Helpers start lending, then the main node loads. A person's setup refuses a second Load on the same
+1. **Being set up.** Helpers start lending, then the main node loads. A model without helpers that answers on the
+   main node goes on taking questions until the node stops it, whoever started the setup (`setupTakesModelLocked`). A
+   node begins a load only when it answers nothing; a person's Load that finds no such moment is sent once more with
+   new questions kept away (`loadPastAnswers`), because a person's action wins. A person's setup refuses a second Load on the same
    node; the pool keeper's own setup gives way to a person at once (`setupHoldsLocked`).
 2. **Answers.** The main node reports the model, and says that it runs with helpers (`Heartbeat.LoadedPooled`; a node too
    old to say so is believed by the model's name).

@@ -834,6 +834,7 @@ type pipeline struct {
 	byHand  bool          // a person's load, which a restart of the controller cuts off (load_due.go)
 	auto    bool          // the pool keeper started it by itself: it gives way to a person's load
 	gives   bool          // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
+	alone   bool          // a person's pooled load that questions kept from starting: the node gets no new ones until it ends (loadPastAnswers). Guarded by c.mu
 	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
 	once    sync.Once
 }
