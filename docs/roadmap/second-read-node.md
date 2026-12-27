@@ -10,7 +10,7 @@ second try, the restart in the middle, the answer that comes late. The part abou
 
 **Fixed: models and saved chats**
 
-- **"Add to library" on a file still being copied to a node** recorded half of it. The complete file then looked damaged and was deleted. It is refused now, and "Add new models" for network folders waits until a file stops growing.
+- **"Add to library" on a file still being copied to a node** recorded half of it. The complete file then looked damaged and was deleted. It is refused now, also in a pause of the copy (see [add-to-library-paused-copy](add-to-library-paused-copy.md)), and "Add new models" for network folders waits until a file stops growing.
 - **A model found on a node** could end up in no list at all when the connection dropped, or the button was pressed twice, while the node read it.
 - **Pause** left a second request for the same model running, and did nothing while a resumed download read what it already had.
 - A stopped download could be offered as a found model, and the clean-up did not delete it.

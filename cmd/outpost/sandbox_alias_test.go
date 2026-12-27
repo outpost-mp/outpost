@@ -22,6 +22,7 @@ func TestMain(m *testing.M) {
 		return webPage{}, errors.New("tests open no pages of the real web")
 	}
 	diskKeep = func(string) uint64 { return 0 } // tests set tiny disks; diskroom_test.go puts it back
+	strayQuiet = 0                              // tests copy files in and add them at once
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-child" {
 		runSandboxChild(os.Args[2:])
 		return

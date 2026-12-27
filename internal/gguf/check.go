@@ -32,19 +32,8 @@ func Check(r io.Reader, size int64) []string {
 	if h.meta["general.architecture"].str == "" && h.meta["split.no"].num <= 0 {
 		out = append(out, "Its header names no model architecture, so llama.cpp may not know how to run it.")
 	}
-	if size > 0 && h.tensors != nil {
-		align := int64(32)
-		if a := h.meta["general.alignment"]; a.isN && a.num > 0 && a.num <= 1<<20 {
-			align = a.num
-		}
-		start := (h.end + align - 1) / align * align
-		var need int64
-		for _, t := range h.tensors {
-			if !t.approx {
-				need = max(need, start+t.offset+t.bytes)
-			}
-		}
-		if need > size {
+	if size > 0 {
+		if need := h.needBytes(); need > size {
 			out = append(out, fmt.Sprintf("The file is shorter than its header says (%s of %s), so it was probably cut short. Download or copy it again.", sizeText(size), sizeText(need)))
 		}
 	}
@@ -63,6 +52,27 @@ func Check(r io.Reader, size int64) []string {
 		out = append(out, CheckTemplate(name, h.meta[k].str)...)
 	}
 	return out
+}
+
+// needBytes is how long the file must be to hold the tensors its header lists, 0 when that is not known.
+func (h *header) needBytes() (need int64) {
+	align := int64(32)
+	if a := h.meta["general.alignment"]; a.isN && a.num > 0 && a.num <= 1<<20 {
+		align = a.num
+	}
+	start := (h.end + align - 1) / align * align
+	for _, t := range h.tensors {
+		if !t.approx {
+			need = max(need, start+t.offset+t.bytes)
+		}
+	}
+	return need
+}
+
+// CutShort says whether a file of this size is shorter than its header says. False when the header cannot be read.
+func CutShort(r io.Reader, size int64) bool {
+	h, err := readHeader(io.LimitReader(r, maxHeaderBytes), true)
+	return err == nil && h.needBytes() > size
 }
 
 var (
