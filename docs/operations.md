@@ -460,7 +460,7 @@ Two minutes after an update has confined an older install, a check run by system
 
 ## Telegram
 
-**Settings → Display and alerts → Telegram** connects Outpost to a Telegram bot of your own, so your phone gets the alerts and can answer
+**Settings → Integrations → Telegram** connects Outpost to a Telegram bot of your own, so your phone gets the alerts and can answer
 them, also away from home. The controller only connects out to `api.telegram.org`; nothing connects in, so it needs no VPN, open port or
 public address.
 
@@ -500,7 +500,7 @@ Local-only mode stops the bot. Links, codes and their use are in the audit log (
 
 ## Discord
 
-**Settings → Display and alerts → Discord** does the same with a Discord bot of your own. What the phone gets, what it can send, who may link and
+**Settings → Integrations → Discord** does the same with a Discord bot of your own. What the phone gets, what it can send, who may link and
 what ends a link are as under [Telegram](#telegram); both can be connected at once. The controller connects out to `discord.com` and
 `gateway.discord.gg` and keeps that connection open.
 
