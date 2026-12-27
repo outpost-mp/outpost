@@ -1339,9 +1339,27 @@ func (l *llamaMgr) notStarted(name string, gen, epoch, seq int, err error) {
 	l.n.pushHeartbeat() // also when it is not this failure to report: the controller should not count on the model until the next heartbeat
 }
 
+// cardLook looks for the graphics card before a server is started again by itself. A server often ends because its
+// card went away (a driver that restarts, a card that fell off the bus), and the one started in its place then runs on
+// the processor. Only a load noted that (loadWith), so this model stayed on the processor for good: the node goes on
+// looking for the card (node_gpulook.go), and its reports say that the model runs without it once it is back, so the
+// controller loads it again (gpu_unused.go).
+func (l *llamaMgr) cardLook(epoch int) {
+	if len(detectHardware().GPUs) > 0 {
+		return
+	}
+	l.mu.Lock()
+	if l.epoch == epoch {
+		l.blind = true
+	}
+	l.mu.Unlock()
+	l.n.gpus.said(l.n, nil) // no card at this look: look again, and tell the controller when it is back
+}
+
 // startAlone starts the server again when no load waits for it (after a crash, or with another port once it counted
 // as ready), and stays with it until it answers. The error is that of the start.
 func (l *llamaMgr) startAlone(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
+	l.cardLook(epoch)
 	if err := l.reachHelpers(ml.RPCPeers, func() bool { return l.epochOver(epoch) }); err != nil {
 		return err
 	}
