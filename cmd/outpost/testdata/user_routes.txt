@@ -103,6 +103,7 @@ GET /api/tasks/{id}/shot
 GET /api/tasks/{id}/subtasks/{sid}/bestof
 GET /api/templates
 GET /api/templates/{id}/status
+GET /api/tls/authority.crt
 GET /api/tryouts/{id}
 GET /api/users/names
 POST /api/apitokens

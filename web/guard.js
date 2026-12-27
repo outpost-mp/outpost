@@ -79,7 +79,7 @@ const Drafts = (() => {
 
 // ---------- unsaved changes ----------
 const Guard = (() => {
-  const SECRET = new Set(['tls-key', 'set-q', 'set-theme', 'set-chatkey']);   // never counted, never stored: a pasted private key; the search box and what this browser keeps by itself have nothing to save
+  const SECRET = new Set(['tls-key', 'tls-names', 'set-q', 'set-theme', 'set-chatkey']);   // never counted, never stored: a pasted private key; the names for a certificate, which has its own button; the search box and what this browser keeps by itself have nothing to save
   const fieldKey = (el) => el.id || (el.dataset && el.dataset.nf ? 'nf-' + el.dataset.nf : '');
   const trackable = (el) => el.matches('input, textarea, select') && el.type !== 'password' && el.type !== 'file' && el.type !== 'button' && fieldKey(el) && !SECRET.has(el.id);
   const settingsRoot = () => document.querySelector('section[data-page="settings"]');

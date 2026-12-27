@@ -60,6 +60,7 @@ a.tile:hover { border-color: var(--muted); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .card h3 { margin: 0 0 4px; font-size: 15px; }
+.card h3.tls-h { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); } /* the two ways to a certificate, in one card */
 .node-top { display: flex; align-items: center; gap: 10px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; display: inline-block; }
 .dot.on { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }

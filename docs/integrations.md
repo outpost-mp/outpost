@@ -5,7 +5,7 @@ Short recipes for wiring Outpost into tools people already run: Open WebUI, Lite
 **Before you start.**
 - Make an API token under Settings → Security and tokens → API tokens. **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
 - The examples use `https://192.0.2.10:8443` for the controller and `<token>` for the token. Replace them with your own.
-- The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
+- The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. The cleaner fix is a certificate they can check: have Outpost [make one other apps trust](operations.md#a-certificate-other-apps-trust) and add its `outpost-ca.crt` to the tool (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, a mounted CA file), or install a certificate of your own.
 - Use model `auto` unless you want one model; `GET /v1/models` lists the names, and a library model that is not loaded yet is [loaded for the request](chat-and-api.md#models-by-name).
 
 **Open WebUI, LiteLLM and n8n have not been tried against the real tools**; the other recipes say what was tried. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version.
@@ -57,7 +57,7 @@ Home Assistant runs wherever you already have it; Outpost does not install or ho
 
 It can also [hear from Outpost and start saved tasks](#notifications-and-saved-tasks).
 
-**Tried on 2026-12-27** with Home Assistant 2026.12.3 in Docker with its demo devices, one Linux machine, a real llama.cpp and Qwen3.5 2B on 4 CPU cores. Both directions switched lights. **Not tried:** Home Assistant OS, real devices, voice (speech to text and back), a GPU, other models, or installing Additional CA from the Marketplace (its files were copied in by hand).
+**Tried on 2026-12-27** with Home Assistant 2026.12.3 in Docker with its demo devices, one Linux machine, a real llama.cpp and Qwen3.5 2B on 4 CPU cores. Both directions switched lights. **Not tried:** Home Assistant OS, real devices, voice (speech to text and back), a GPU, other models, or installing Additional CA from the Marketplace (its files were copied in by hand). The certificate step below, with Outpost's own authority, was tried the same day with the same Home Assistant: its own certificate check refused the controller before, and accepted it with Additional CA and nothing but the downloaded `outpost-ca.crt` (after the second restart). The lights were not switched again with that certificate.
 
 ### Home Assistant uses your models
 
@@ -65,7 +65,24 @@ This uses Home Assistant's own **llama.cpp** integration (in Home Assistant 2026
 
 **1. Load a model for tools with room to read.** On the **Nodes** page choose **Load model…**, pick a model that is trained for tools and set **Context size** to 16,384 or more. Home Assistant sends its instructions and a description of every action with each request: about 5,700 tokens with six demo lights, and more with more exposed devices.
 
-**2. Give the controller a certificate Home Assistant accepts.** Home Assistant has no "ignore the certificate" switch, so it cannot connect to the certificate Outpost makes for itself. If your controller already has a publicly trusted certificate (for example from Let's Encrypt), skip this step. Otherwise make a small certificate authority of your own. On a machine with OpenSSL 3, with your controller's name and address in place of the examples:
+**2. Give the controller a certificate Home Assistant accepts.** Home Assistant has no "ignore the certificate" switch, so it cannot connect to the certificate Outpost makes for itself. If your controller already has a publicly trusted certificate (for example from Let's Encrypt), skip this step.
+
+- In Outpost, open **Settings → Security and tokens → HTTPS certificate** (under Advanced). Under **A certificate other apps trust**, check that the list holds the name or address Home Assistant will use for the controller, and press **Make a certificate other apps can trust**. Outpost makes a small certificate authority of its own and issues its certificate from it. Nodes take over the new certificate by themselves, and the page loads again and your browser asks once more to accept it. Outpost renews the certificate by itself from then on ([more](operations.md#a-certificate-other-apps-trust)).
+- On the same card, **Download** `outpost-ca.crt`. This is the authority's certificate; it holds nothing secret.
+- In Home Assistant, install **Additional CA** ([hass-additional-ca](https://github.com/Athozs/hass-additional-ca), not part of Home Assistant; from the Marketplace in 2026.11 or newer, through HACS before that). Copy `outpost-ca.crt` to the folder `additional_ca` in your Home Assistant configuration folder, add this to `configuration.yaml` and restart:
+
+  ```yaml
+  additional_ca:
+    outpost: outpost-ca.crt
+  ```
+
+  If the log then says the certificate is missing and Home Assistant needs to be restarted, restart once more.
+
+This has to be done once. A renewed certificate, and one issued again for another name, come from the same authority, so Home Assistant keeps accepting them.
+
+<details><summary>With an authority you make yourself instead</summary>
+
+To keep the authority's key off the controller, make the authority by hand on a machine with OpenSSL 3, with your controller's name and address in place of the examples:
 
 ```sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
@@ -79,18 +96,12 @@ openssl x509 -req -in outpost.csr -CA home-ca.crt -CAkey home-ca.key -CAcreatese
   -days 825 -copy_extensions copy -out outpost.crt
 ```
 
-- In Outpost, **Settings → Security and tokens → HTTPS certificate** (under Advanced): paste `outpost.crt` and `outpost.key`, then **Use this certificate**. Nodes take over the new one by themselves. It ends after 825 days; make and upload a new one before then with the last two commands.
-- Keep `home-ca.key` somewhere safe. Anyone who has it can make certificates that Home Assistant will believe.
-- In Home Assistant, install **Additional CA** ([hass-additional-ca](https://github.com/Athozs/hass-additional-ca), not part of Home Assistant; from the Marketplace in 2026.11 or newer, through HACS before that). Copy `home-ca.crt` to the folder `additional_ca` in your Home Assistant configuration folder, add this to `configuration.yaml` and restart:
 
-  ```yaml
-  additional_ca:
-    home: home-ca.crt
-  ```
+Paste `outpost.crt` followed by `home-ca.crt` as the certificate, and `outpost.key` as the key, under **Your own certificate** on the same card, then **Use this certificate**. Give Additional CA `home-ca.crt` instead of `outpost-ca.crt`. Keep `home-ca.key` somewhere safe: anyone who has it can make certificates that Home Assistant will believe. The certificate ends after 825 days; make and upload a new one before then with the last two commands.
 
-  If the log then says the certificate is missing and Home Assistant needs to be restarted, restart once more.
+</details>
 
-Additional CA does not work with Outpost's own self-signed certificate: that is not a certificate authority, and Home Assistant leaves it out. A Home Assistant that you run in Docker yourself can instead be given the environment variable `REQUESTS_CA_BUNDLE`, pointing at a file with the usual public certificates followed by Outpost's (this was not tried).
+Additional CA does not work with the self-signed certificate a controller starts with: that is not a certificate authority, and Home Assistant leaves it out. A Home Assistant that you run in Docker yourself can instead be given the environment variable `REQUESTS_CA_BUNDLE`, pointing at a file with the usual public certificates followed by Outpost's (this was not tried).
 
 **3. Make a token.** **Settings → Security and tokens**, name it `home-assistant`, choose **Chat only**.
 

@@ -215,6 +215,7 @@ type Controller struct {
 	localNode     *localNodeMgr // built-in node on this machine (controller_localnode.go)
 	fingerprint   string
 	cert          tls.Certificate
+	caRenewTried  time.Time // the last try to renew a certificate issued by the controller's own authority (controller_ca.go)
 	repinAcks     map[string]string
 	admin         adminRecord
 	users         []*User        // users.json (users.go)
@@ -458,6 +459,7 @@ func runController(args []string) error {
 	go c.noteCrashReports()
 	go c.offlineSweeper()
 	go c.clockLoop()
+	go c.caRenewLoop()
 	go c.poolKeeper()
 	go c.loanLoop()
 	go c.backupLoop()
@@ -542,6 +544,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/sessions/logout-all", c.authSession(c.handleLogoutAll))
 	mux.HandleFunc("GET /api/tls", c.authSession(c.handleTLSInfo))
 	mux.HandleFunc("POST /api/tls", c.authSession(c.handleSetTLS))
+	mux.HandleFunc("POST /api/tls/authority", c.authSession(c.handleAuthority))
+	mux.HandleFunc("GET /api/tls/authority.crt", c.authSession(c.handleAuthorityCert))
 	mux.HandleFunc("POST /api/backup", c.authSession(c.handleBackup))
 	mux.HandleFunc("GET /api/config/export", c.authSession(c.handleConfigExport))
 	mux.HandleFunc("POST /api/config/import", c.authSession(c.handleConfigImport))

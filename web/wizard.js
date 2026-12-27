@@ -27,7 +27,7 @@ async function wizOpen(s, again, adv) {
     where: wizWhere(s), nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
     os: /Windows/i.test(navigator.userAgent) ? 'win' : 'unix', cmdId: '',
     local: !!s.local_node, opts: {}, optsBusy: {}, optsRetry: {}, pick: {},
-    ...wizPrivacy(s), tls: null, certOpen: false, pemFor: '',
+    ...wizPrivacy(s), tls: null, certOpen: false, caOpen: false, pemFor: '',
   };
   $('wizard').classList.remove('hidden');
   document.body.classList.add('wiz-on');
@@ -308,7 +308,13 @@ function wizBody() {
           <label for="wz-key-pem">Private key (PEM) <button type="button" class="link-btn" data-wz="certfile" data-for="wz-key-pem">Choose file…</button></label><textarea id="wz-key-pem" rows="3" spellcheck="false"></textarea>
           <input type="file" id="wz-pem-file" accept=".pem,.crt,.cer,.key,text/plain" class="hidden">
           <div class="modal-foot"><button type="button" class="primary" data-wz="cert">Use this certificate</button></div>
-        </details></span></div>
+        </details>
+        ${t && !(t.authority || {}).in_use && !(t.authority || {}).damaged ? `<details class="wz-cert" id="wz-ca"${w.caOpen ? ' open' : ''}><summary class="hint">Make a certificate other apps can trust</summary>
+          <p class="hint u4">For apps such as Home Assistant, which refuse a self-signed certificate. Outpost makes a small certificate authority of its own and issues its certificate from it. You add the authority's file once to the other app, phone or browser, from Settings → Security and tokens later. Your browser asks you once more to accept the certificate when the page next loads.</p>
+          <label for="wz-ca-names">Names and addresses in the certificate</label><textarea id="wz-ca-names" rows="2" spellcheck="false">${esc((t.suggested || []).join(', '))}</textarea>
+          <p class="hint">Everything other apps and browsers type to reach this controller, without <code>https://</code> and without the port. The authority can only vouch for private network addresses, home network names such as <code>.local</code>, and what is listed here.</p>
+          <div class="modal-foot"><button type="button" class="primary" data-wz="ca">Make this certificate</button></div>
+        </details>` : t && (t.authority || {}).in_use ? '<p class="hint u4">Issued by the controller\'s own authority. Its file for other apps is in Settings → Security and tokens.</p>' : ''}</span></div>
       ${wizFoot('Finish')}`;
     }
     default: return wizSummary();
@@ -497,6 +503,19 @@ $('wizard').addEventListener('click', async (e) => {
     } catch (x) { t.disabled = false; toast(x.message, 8000); }
     return;
   }
+  if (act === 'ca') {
+    // The same as Settings → Security and tokens → Advanced → HTTPS certificate (POST /api/tls/authority).
+    const names = $('wz-ca-names').value.split(/[\s,;]+/).filter(Boolean);
+    if (!names.length) { toast('Give at least one name or address'); return; }
+    t.disabled = true;
+    try {
+      const r = await post('/api/tls/authority', { names });
+      toast('Certificate issued', 5000);
+      if (!wiz) return;
+      wiz.tls = r; wiz.caOpen = false; wizRender();
+    } catch (x) { t.disabled = false; toast(x.message, 9000); }
+    return;
+  }
   if (act === 'advanced') {
     // The first setup is over: a reload from here on must not start it again.
     if (!wiz.again) { wiz.again = true; try { await post('/api/settings', { setup_wizard_done: true }); } catch (x) { toast(x.message); } }
@@ -557,7 +576,7 @@ $('wizard').addEventListener('change', async (e) => {
     catch (x) { t.checked = !on; toast(x.message); }
   }
 });
-$('wizard').addEventListener('toggle', (e) => { if (wiz && e.target.id === 'wz-cert') wiz.certOpen = e.target.open; }, true);
+$('wizard').addEventListener('toggle', (e) => { if (wiz && e.target.id === 'wz-cert') wiz.certOpen = e.target.open; if (wiz && e.target.id === 'wz-ca') wiz.caOpen = e.target.open; }, true);
 $('wizard').addEventListener('keydown', (e) => {
   if (composing(e)) return; // Enter accepts a word of an input method
   if (e.key === 'Enter' && e.target.dataset.nas) { e.preventDefault(); const m = $('wizard').querySelector('[data-wz=nas-make]'); if (m) m.click(); return; }

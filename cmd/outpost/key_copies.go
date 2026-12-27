@@ -120,7 +120,17 @@ func certPairOK(crt, key string) bool {
 	if err != nil {
 		return false
 	}
-	return !bytes.Equal(leaf.RawIssuer, leaf.RawSubject) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) {
+		return leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil
+	}
+	// One issued by an authority whose certificate is in the same file, as the controller's own authority's is
+	// (controller_ca.go), can be checked to the last bit too.
+	for _, der := range c.Certificate[1:] {
+		if up, err := x509.ParseCertificate(der); err == nil && up.IsCA && bytes.Equal(up.RawSubject, leaf.RawIssuer) {
+			return leaf.CheckSignatureFrom(up) == nil
+		}
+	}
+	return true
 }
 
 // keepCertCopy copies the pair in use. Call it after the pair was replaced, too.

@@ -165,6 +165,7 @@ own:task                 GET /api/tasks/{id}/subtasks/{sid}/bestof
 account                  GET /api/templates
 own:template+run         GET /api/templates/{id}/status
 admin/session            GET /api/tls
+account/session          GET /api/tls/authority.crt  # the authority's certificate: public by nature, for each person's own devices
 admin                    GET /api/tokens/{id}
 account                  GET /api/tryouts/{id}  # own only, checked by the handler
 admin/session            GET /api/users
@@ -398,6 +399,7 @@ account                  POST /api/templates
 own:template             POST /api/templates/{id}
 own:template+run         POST /api/templates/{id}/run
 admin/session            POST /api/tls
+admin/session            POST /api/tls/authority
 admin                    POST /api/tokens
 account                  POST /api/tryouts
 admin                    POST /api/update-everything

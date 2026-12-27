@@ -74,7 +74,7 @@ func ipStrings(x *x509.Certificate) []string {
 }
 
 func (c *Controller) handleTLSInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.tlsView())
+	writeJSON(w, 200, c.tlsViewFor(r))
 }
 
 func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
@@ -83,26 +83,38 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
-	cert, err := tls.X509KeyPair([]byte(req.Cert), []byte(req.Key))
-	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "the certificate and key do not match or are not PEM: " + err.Error()})
+	if code, msg := c.swapCertificate([]byte(req.Cert), []byte(req.Key)); code != 200 {
+		writeJSON(w, code, map[string]string{"error": msg})
 		return
+	}
+	writeJSON(w, 200, c.tlsViewFor(r))
+}
+
+// swapCertificate starts serving the certificate chain and key given in PEM, and returns 200, or a
+// status and what went wrong. A pasted certificate and one issued by the controller's own authority
+// (controller_ca.go) both come through here, so nodes are handed over the same way.
+func (c *Controller) swapCertificate(certPEM, keyPEM []byte) (int, string) {
+	tlsSwapMu.Lock()
+	defer tlsSwapMu.Unlock()
+	return c.swapCertificateTurn(certPEM, keyPEM)
+}
+
+// swapCertificateTurn is swapCertificate for a caller whose turn it is: it holds tlsSwapMu (not c.mu).
+func (c *Controller) swapCertificateTurn(certPEM, keyPEM []byte) (int, string) {
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return 400, "the certificate and key do not match or are not PEM: " + err.Error()
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": err.Error()})
-		return
+		return 400, err.Error()
 	}
 	if time.Now().After(leaf.NotAfter) {
-		writeJSON(w, 400, map[string]string{"error": "that certificate expired on " + leaf.NotAfter.Format("2 January 2006") + " (this machine's clock says " + time.Now().Format("2 January 2006") + ")"})
-		return
+		return 400, "that certificate expired on " + leaf.NotAfter.Format("2 January 2006") + " (this machine's clock says " + time.Now().Format("2 January 2006") + ")"
 	}
-	tlsSwapMu.Lock()
-	defer tlsSwapMu.Unlock()
 	newFP := certFingerprint(cert.Certificate[0])
 	if newFP == c.fingerprintNow() {
-		writeJSON(w, 200, c.tlsView())
-		return
+		return 200, ""
 	}
 
 	c.mu.Lock()
@@ -161,8 +173,8 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	// there is nothing to put back.
 	oldCrt, oldCrtErr := os.ReadFile(crt)
 	if err == nil {
-		if err = writeFileAtomic(crt, []byte(req.Cert), 0o644); err == nil {
-			if err = writeFileAtomic(key, []byte(req.Key), 0o600); err != nil && oldCrtErr == nil {
+		if err = writeFileAtomic(crt, certPEM, 0o644); err == nil {
+			if err = writeFileAtomic(key, keyPEM, 0o600); err != nil && oldCrtErr == nil {
 				_ = writeFileAtomic(crt, oldCrt, 0o644)
 			}
 		}
@@ -170,8 +182,7 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		putBackHandoff()
 		tlsStateMu.Unlock()
-		writeJSON(w, 500, map[string]string{"error": "saving the certificate: " + err.Error()})
-		return
+		return 500, "saving the certificate: " + err.Error()
 	}
 	keepCertCopy(c.dataDir) // key_copies.go
 	// Every node is waiting for its new pin until it confirms; written before the switch so a crash
@@ -229,7 +240,7 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	c.repinDone(acked...)
-	writeJSON(w, 200, c.tlsView())
+	return 200, ""
 }
 
 // Package level because a swap is rare and one controller runs per process. Order: tlsSwapMu,
