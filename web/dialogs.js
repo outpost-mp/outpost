@@ -134,7 +134,7 @@ $('run-go').onclick = async () => {
 };
 function openJob(id) {
   clearTimeout(jobTimer); openJobId = id;
-  ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = null; // nothing of the job shown before
+  ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = $('job-files')._h = null; // nothing of the job shown before
   $('job-status').className = 'pill hidden'; ['job-err', 'job-cleaned', 'job-cancel'].forEach((x) => $(x).classList.add('hidden'));
   openModal('modal-job'); pollJob();
 }
@@ -166,8 +166,9 @@ async function pollJob() {
   $('job-err').classList.toggle('hidden', !err);
   if (err) $('job-err').textContent = `${err.code}: ${err.message}`;
   const files = (j.result && j.result.files) || [];
-  $('job-files').innerHTML = files.length ? 'Collected: ' + files.map((f) =>
-    `<a download="${esc(f.path.split('/').pop())}" href="data:application/octet-stream;base64,${esc(f.inline_b64)}">${esc(f.path)} (${bytes(f.bytes)})</a>`).join('') : '';
+  // A file over 1 MB is not in the answer: it waits on the node until that clears the job's folder, and the controller fetches it on a click.
+  setHTML($('job-files'), files.length ? 'Collected: ' + files.map((f) => f.blob && j.cleaned ? `<span title="The node has deleted it. Run the command again.">${esc(f.path)} (${bytes(f.bytes)}, no longer on the node)</span>`
+    : `<a download="${esc(f.path.split('/').pop())}" href="/api/jobs/${esc(id)}/file?path=${encodeURIComponent(f.path)}"${f.blob ? ' data-far title="Fetched from the node, which keeps it for 30 minutes after the command"' : ''}>${esc(f.path)} (${bytes(f.bytes)})</a>`).join(' ') : '');
   $('job-cleaned').classList.toggle('hidden', !j.cleaned);
   if (j.cleaned) $('job-cleaned').textContent = `✓ Workspace deleted on the node (${bytes(j.cleaned.bytes_freed)} freed).`;
   const live = j.status === 'running' || j.status === 'dispatched';
@@ -176,6 +177,14 @@ async function pollJob() {
   const recent = j.ended && (srvNow() - new Date(j.ended)) < 15000;
   if (live || (j.kind === 'exec' && !j.cleaned && recent)) jobTimer = setTimeout(pollJob, live ? 500 : 1500);
 }
+
+$('job-files').addEventListener('click', async (e) => { // a browser gives no reason when a download fails, so ask before it starts
+  const a = e.target.closest('a[data-far]');
+  if (!a || a._ok) { if (a) a._ok = false; return; }
+  e.preventDefault();
+  try { await api(a.getAttribute('href') + '&check=1'); } catch (err) { if (err.message !== SIGNED_OUT) toast(err.message, 8000); return; }
+  toast('Fetching the file from the node; the download starts when it is here'); a._ok = true; a.click();
+});
 
 // ---------- command palette (Ctrl+K) ----------
 let palItems = [], palSel = 0;
@@ -337,7 +346,7 @@ document.addEventListener('change', async (e) => {
   if (pz) { const v = pz.value; pz.value = ''; if (v) pauseNode(pz.dataset.pause, v); return; } // back to Pause…, so the same choice works again after Cancel
   const sl = e.target.closest('[data-storage-limit]');
   if (sl) {
-    const v = sl.value.trim().replace(',', '.'), gb = v === '' ? 0 : Number(v);
+    const gb = sl.value.trim() ? nsetNum(sl.value) : 0;
     if (!(gb === 0 || gb >= 1)) { toast('Enter at least 1 GB, or leave it empty for no limit'); return; }
     setStorage(sl.dataset.storageLimit, { storage_limit_gb: gb }, gb ? `Storage limit ${gb} GB` : 'No storage limit');
     return;

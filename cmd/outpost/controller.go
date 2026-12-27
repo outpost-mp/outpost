@@ -560,6 +560,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/nodes/{id}", c.auth(c.handleNodeDelete))
 	mux.HandleFunc("POST /api/nodes/{id}/jobs", c.auth(c.handleNewJob))
 	mux.HandleFunc("GET /api/jobs/{id}", c.auth(c.handleGetJob))
+	mux.HandleFunc("GET /api/jobs/{id}/file", c.auth(c.handleJobFile))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.auth(c.handleCancelJob))
 	mux.HandleFunc("POST /api/releases", c.auth(c.counting(&c.relUploads, c.handleUploadRelease)))
 	mux.HandleFunc("DELETE /api/releases/{platform}", c.auth(c.handleDeleteRelease))

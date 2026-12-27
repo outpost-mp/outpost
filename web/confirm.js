@@ -52,7 +52,7 @@ function askShow({ title, body, yes, no, danger, text, value, secret }) {
   return p;
 }
 function askConfirm(message, opts = {}) {
-  const i = message.replace(/"[^"]*"/g, (q) => 'x'.repeat(q.length)).search(/\?(?=\s|$)/); // not a ? inside a name
+  const i = message.replace(/"[^"]*"|“[^”]*”/g, (q) => 'x'.repeat(q.length)).search(/\?(?=\s|$)/); // not a ? inside a name
   const title = i > 0 && i < message.length - 1 ? message.slice(0, i + 1) : message;
   const body = title === message ? '' : message.slice(i + 1).trim();
   let yes = 'OK', danger = false;

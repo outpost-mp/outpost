@@ -40,7 +40,7 @@ second try, the restart in the middle, the answer that comes late. The part abou
 
 - Loading: a server started again while the card is still away runs on the processor. (Fixed since: the node looks for its card before such a start, and the controller loads the model on the card again once it is back; `cardLook` in `cmd/outpost/node_llama.go`.)
 - An update of the controller waits until a node has read a found model. A crash of the controller at that moment still leaves the model in no list.
-- A file over 1 MB collected with Run command downloads empty from the dialog (`web/dialogs.js`).
+- A file over 1 MB collected with Run command downloads empty from the dialog (`web/dialogs.js`). Fixed since: [web-again-browsers](web-again-browsers.md).
 - A build cut off by a node's restart is not tried on another node.
 - Windows: more than 64 processor threads show as one group. Intel Macs ask `system_profiler` at every hardware look.
 - Model names with spaces or letters outside English are skipped when looking for files on a disk.

@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -219,6 +220,11 @@ func (c *Controller) peerFor(nodeID string) (transfer.Peer, *nodeConn, error) {
 // decoded, blobs are fetched from the node in hash-checked chunks. The node's
 // workspace is closed afterwards. progress, if set, gets the bytes done so far.
 func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, files []FileEntry, dst string, progress func(done int64)) ([]Artifact, error) {
+	return c.copyJobFiles(ctx, nodeID, jobID, files, dst, false, progress)
+}
+
+// copyJobFiles is fetchJobFiles that, with stay, leaves the node's workspace open: more of its files may be asked for.
+func (c *Controller) copyJobFiles(ctx context.Context, nodeID, jobID string, files []FileEntry, dst string, stay bool, progress func(done int64)) ([]Artifact, error) {
 	var blobs bool
 	var total int64
 	for _, f := range files {
@@ -244,7 +250,9 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 				if token != "" {
 					_ = nc.send("peer.grant", PeerGrant{Token: token})
 				}
-				_ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID})
+				if !stay {
+					_ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID})
+				}
 			}
 		}()
 	}
@@ -476,6 +484,85 @@ func (c *Controller) handleTaskArtifact(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	setDownload(w, filepath.Base(p))
 	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// handleJobFile downloads one file that a command brought back (Run command). Small ones came with the job's result; a
+// big one is fetched from its node now, where it waits until the node clears the job's folder (workspaceTTL).
+func (c *Controller) handleJobFile(w http.ResponseWriter, r *http.Request) {
+	want := r.URL.Query().Get("path")
+	var f FileEntry
+	var node string
+	var cleaned bool
+	c.mu.Lock()
+	j := c.jobs[r.PathValue("id")]
+	if j != nil && j.Result != nil {
+		for _, e := range j.Result.Files {
+			if e.Path == want {
+				f, node, cleaned = e, j.NodeID, j.Cleaned != nil
+				break
+			}
+		}
+	}
+	c.mu.Unlock()
+	if j == nil {
+		writeJSON(w, 404, map[string]string{"error": gone("job")})
+		return
+	}
+	if node == "" {
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
+		return
+	}
+	if f.Blob {
+		if cleaned {
+			writeJSON(w, 410, map[string]string{"error": "the node has deleted this file: a file over 1 MB waits there for 30 minutes after the command. Run the command again"})
+			return
+		}
+		peer, _, err := c.peerFor(node)
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": err.Error()})
+			return
+		}
+		conn, err := net.DialTimeout("tcp", peer.Addr, runFetchDial) // a fetch tries a closed port for a minute and a half
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"error": "the controller cannot reach the node's file port, so the file stays there: open port 8444 on the node to the controller"})
+			return
+		}
+		conn.Close()
+		if err := roomFor(c.dataDir, f.Bytes); err != nil {
+			writeJSON(w, 507, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if r.URL.Query().Get("check") != "" { // the page asks first: a browser shows no reason for a download that fails
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	tmp, err := os.MkdirTemp(c.dataDir, ".inputs-file-") // dropOldPacks removes it after a crash
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": explainErr(err)})
+		return
+	}
+	defer os.RemoveAll(tmp)
+	if _, err := c.copyJobFiles(r.Context(), node, r.PathValue("id"), []FileEntry{f}, tmp, true, nil); err != nil {
+		writeJSON(w, 502, map[string]string{"error": "the file could not be fetched from the node, which keeps it for 30 minutes after the command: " + explainErr(err)})
+		return
+	}
+	p, err := safeJoin(tmp, f.Path)
+	if err != nil {
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
+		return
+	}
+	file, err := os.Open(p)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": explainErr(err)})
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	setDownload(w, path.Base(f.Path))
+	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
 // viewTypes are the formats the file browser shows as themselves: pictures,

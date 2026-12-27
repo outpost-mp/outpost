@@ -214,8 +214,8 @@ function nsetClosed() {
   if (!nset.closing && /^#\/nodes\/[\w.-]+\/settings/.test(location.hash)) history.replaceState(null, '', '#/nodes');
 }
 $('nset-q').addEventListener('input', () => { nset.q = $('nset-q').value; renderNodeSettings(); });
-// nsetNum reads a typed number whole: parseFloat took "1 TB" for 1 and "8,5" for 8.
-const nsetNum = (v) => (v.trim() ? Number(v.trim().replace(',', '.')) : NaN);
+// nsetNum reads a typed number whole: parseFloat took "1 TB" for 1 and "8,5" for 8. The comma in "1,000" is no decimal one.
+const nsetNum = (v) => { const t = v.trim(); return t ? Number(/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t) ? t.replaceAll(',', '') : t.replace(',', '.')) : NaN; };
 async function nsetSetTps(id) {
   const n = nodeById(id);
   const v = await askText('Target speed for this node, in tok/s', String(+(n.target_tps || 8)), { body: 'Pick best and Recommended choose models that reach about this speed here. 8 is the default.' });

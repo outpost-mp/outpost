@@ -94,6 +94,7 @@ own:gen                  GET /api/images/{id}
 own:gen                  GET /api/images/{id}/files/{index}
 link                     GET /api/invite/{token}
 admin                    GET /api/jobs/{id}
+admin                    GET /api/jobs/{id}/file
 admin                    GET /api/links
 admin/session            GET /api/mcp/nodes
 account                  GET /api/me
