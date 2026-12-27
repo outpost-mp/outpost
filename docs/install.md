@@ -132,8 +132,9 @@ from the desktop login and the app menu.
 **What a node keeps.** Task results, project files, build artifacts, screenshots and generated pictures
 are stored on the controller only. A node runs each job in its own folder under `work/` in its data
 folder and deletes it when the job ends. When a job collected a file over 1 MB, the folder stays only
-until the controller has fetched that file (after **Run command** on the Nodes page, for 30 minutes, so that you
-can download it from the dialog); a cancelled, timed-out or failed-build job's folder is
+until the controller has fetched that file, which starts as soon as the job ends. The files of **Run command** on
+the Nodes page are fetched the same way: the controller keeps those over 1 MB for a day, until it restarts, or until
+newer ones need the room (8 GB for all commands together), and you download them from the command's dialog. A cancelled, timed-out or failed-build job's folder is
 deleted straight away, and anything left behind (for example after a controller restart) is deleted
 after 30 minutes, at node start, or after a minute without the controller. The folder of a command that
 is still running is never deleted, however long it runs. What stays on a node is
