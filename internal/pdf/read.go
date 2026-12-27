@@ -34,6 +34,10 @@ type Reader struct {
 
 	packed     map[uint32]*objStm // unpacked object streams
 	packedSize int
+
+	glyphMaps  map[uint32]map[int]rune // read from TrueType fonts, by the number of the font program
+	glyphBytes int                     // of font programs read for them
+	glyphsKept int
 }
 
 // An xref says where an object is: at an offset of the file, or as part of an object stream.

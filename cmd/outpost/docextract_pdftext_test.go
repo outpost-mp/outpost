@@ -139,3 +139,63 @@ func TestPDFRepeatedCodeRangesAreCounted(t *testing.T) {
 		}
 	}
 }
+
+// Chinese, Japanese and Korean files often name only the numbers of their glyphs, with no table from them to letters.
+func TestPDFLettersOfGlyphNumbers(t *testing.T) {
+	read := func(shown, info, descendant string, more ...string) string {
+		font := "/Font << /F << /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts " +
+			"[<< /Type /Font /CIDSystemInfo << /Registry (Adobe) /Ordering (" + info + ") /Supplement 0 >> " + descendant + " >>] >> >>"
+		text, _, err := pdfText(pdfWith("BT /F 12 Tf 72 700 Td <"+shown+"> Tj ET", font, more...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, text, _ = strings.Cut(text, "[page 1]\n")
+		return strings.TrimSpace(text)
+	}
+	// Adobe's collections say which letter each number is.
+	for info, c := range map[string]struct{ shown, want string }{
+		"Japan1": {"0CD40E8A07A00226", "日本語の"}, "GB1": {"11CF0ED3", "中文"}, "CNS1": {"029502D6", "中文"}, "Korea1": {"0CE004D6", "한글"},
+	} {
+		if got := read(c.shown, info, "/Subtype /CIDFontType0"); got != c.want {
+			t.Errorf("%s: %q, want %q", info, got, c.want)
+		}
+	}
+	// A TrueType font program has its own table from letters to glyphs: here 日 is glyph 3 and 本 glyph 4.
+	program := "\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00cmap\x00\x00\x00\x00\x00\x00\x00\x1c\x00\x00\x00\x00" +
+		"\x00\x00\x00\x01\x00\x03\x00\x0a\x00\x00\x00\x0c" + // all of Unicode
+		"\x00\x0c\x00\x00\x00\x00\x00\x28\x00\x00\x00\x00\x00\x00\x00\x02" +
+		"\x00\x00\x65\xe5\x00\x00\x65\xe5\x00\x00\x00\x03" + "\x00\x00\x67\x2c\x00\x00\x67\x2c\x00\x00\x00\x04"
+	const trueType = "/Subtype /CIDFontType2 /FontDescriptor << /FontFile2 5 0 R >>"
+	if got := read("00030004", "Identity", trueType, pdfStream("", program)); got != "日本" {
+		t.Errorf("TrueType: %q", got)
+	}
+	// The same font with its own numbers for the codes: code 1 is glyph 4, code 2 glyph 3, code 3 nothing.
+	if got := read("000100020003", "Identity", trueType+" /CIDToGIDMap 6 0 R", pdfStream("", program), pdfStream("", "\x00\x00\x00\x04\x00\x03")); got != "本日\uFFFD" {
+		t.Errorf("TrueType with CIDToGIDMap: %q", got)
+	}
+	// A CMap of the file's own says which number each code is. One that cannot be followed says nothing, and a huge number
+	// is not a glyph.
+	font := func(cmap string) string {
+		text, _, err := pdfText(pdfWith("BT /F 12 Tf 72 700 Td <0001> Tj ET",
+			"/Font << /F << /Type /Font /Subtype /Type0 /BaseFont /X /Encoding 7 0 R /DescendantFonts [<< /Type /Font "+trueType+" /CIDToGIDMap 6 0 R >>] >> >>",
+			pdfStream("", program), pdfStream("", "\x00\x00\x00\x04\x00\x03"), pdfStream("", cmap)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, text, _ = strings.Cut(text, "[page 1]\n")
+		return strings.TrimSpace(text)
+	}
+	const space = "1 begincodespacerange <0000> <FFFF> endcodespacerange "
+	for cmap, want := range map[string]string{
+		space + "1 begincidrange <0000> <0001> 1 endcidrange":                   "日",
+		"1 begincidrange <0000> <0001> 1 endcidrange":                           "\uFFFD",
+		space + "1 begincidrange <0000> <FFFF> 4611686018427387904 endcidrange": "\uFFFD",
+	} {
+		if got := font(cmap); got != want {
+			t.Errorf("%s: %q, want %q", cmap, got, want)
+		}
+	}
+	if got := read("0003", "Identity", "/Subtype /CIDFontType0"); got != "\uFFFD" {
+		t.Errorf("nothing to go by: %q", got)
+	}
+}

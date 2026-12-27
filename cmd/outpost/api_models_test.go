@@ -490,3 +490,36 @@ func TestPictureInToolOutputIsMentioned(t *testing.T) {
 		}
 	}
 }
+
+// A tool that needs a large context (Hermes asks for 64,000) reads context_length before it sends anything, so a
+// model that is not loaded says what a request would get it loaded with.
+func TestV1ModelsGivesContextOfUnloadedModels(t *testing.T) {
+	c, m, _ := byNameMux(t)
+	c.mu.Lock()
+	c.models[byNameModel].Ctx = 8192
+	c.mu.Unlock()
+	ctxOf := func() int {
+		var v struct {
+			Data []struct {
+				ID  string `json:"id"`
+				Ctx int    `json:"context_length"`
+			}
+		}
+		json.Unmarshal(send(m, "GET", "/v1/models", "", tokHdr).Body.Bytes(), &v)
+		for _, d := range v.Data {
+			if d.ID == byNameModel {
+				return d.Ctx
+			}
+		}
+		return -1
+	}
+	if n := ctxOf(); n != 8192 {
+		t.Fatalf("library context: %d", n)
+	}
+	c.mu.Lock() // lent to a request for another model: it comes back with the context it ran with
+	c.nodes["n"].LoadPrefs = &ModelLoad{Name: "other", Loan: &TaskLoan{Prev: &ModelLoad{Name: byNameModel, Ctx: 65536}}}
+	c.mu.Unlock()
+	if n := ctxOf(); n != 65536 {
+		t.Fatalf("lent out: %d", n)
+	}
+}
