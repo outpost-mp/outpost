@@ -369,7 +369,16 @@ func (n *Node) execEnv() []string {
 			env = append(env, "GOPATH="+filepath.Join(n.toolchainDir(), "gopath"))
 		}
 	}
-	return env
+	return append(env, pythonOutputEnv(runtime.GOOS)...)
+}
+
+// pythonOutputEnv makes Python on Windows print UTF-8. Into a pipe it uses the system's old code page there, and a
+// program that prints a check mark, an arrow or an emoji ends with a UnicodeEncodeError.
+func pythonOutputEnv(goos string) []string {
+	if goos != "windows" || os.Getenv("PYTHONIOENCODING") != "" {
+		return nil
+	}
+	return []string{"PYTHONIOENCODING=utf-8"}
 }
 
 // toolsAgainIn is the time until the next look for the tools.

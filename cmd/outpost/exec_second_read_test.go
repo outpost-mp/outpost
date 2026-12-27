@@ -149,3 +149,17 @@ func TestAppLogEnd(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestPythonPrintsUTF8OnWindows(t *testing.T) {
+	t.Setenv("PYTHONIOENCODING", "")
+	if got := pythonOutputEnv("windows"); len(got) != 1 || got[0] != "PYTHONIOENCODING=utf-8" {
+		t.Errorf("Windows: %v", got)
+	}
+	if got := pythonOutputEnv("linux"); got != nil {
+		t.Errorf("Linux: %v", got)
+	}
+	t.Setenv("PYTHONIOENCODING", "latin-1")
+	if got := pythonOutputEnv("windows"); got != nil {
+		t.Errorf("the owner's own setting: %v", got)
+	}
+}
