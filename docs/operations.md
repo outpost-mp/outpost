@@ -497,11 +497,41 @@ Local-only mode stops the bot. Links, codes and their use are in the audit log (
 
 **Untested:** the real Telegram servers and apps; everything was tried against a stand-in.
 
+## Discord
+
+**Settings → Display and alerts → Discord** does the same with a Discord bot of your own. What the phone gets, what it can send, who may link and
+what ends a link are as under [Telegram](#telegram); both can be connected at once. The controller connects out to `discord.com` and
+`gateway.discord.gg` and keeps that connection open.
+
+**Setting it up.**
+
+1. An admin opens the [Discord developer portal](https://discord.com/developers/applications), selects **New Application**, opens its **Bot** page,
+   selects **Reset Token**, copies the token and pastes it into Outpost. No "privileged intent" is needed.
+2. Discord lets people write to a bot only when they share a server with it. Select **Add the bot to a server** in Outpost; a private server
+   of your own is enough. The bot asks for no rights there and reads nothing but its direct messages.
+3. Each person selects **Link my account**, opens the bot with **Open the bot in Discord**, sends it the code alone, and confirms in Outpost.
+
+**What differs from Telegram.**
+
+- Outpost's commands (`/task`, `/tasks` and the rest) are in Discord's own `/` menu, in the chat with the bot. They replace any other commands the
+  application had, so use an application made for Outpost.
+- Messages hold 2,000 characters, so long plans and answers come in more parts. Files are sent up to the size Discord names for that chat, 10 MB until it has named one.
+- After a break in the connection Outpost reads what linked people wrote in the last 24 hours, and tries again if it cannot; requests older than 10
+  minutes ask first, as with Telegram. Buttons and `/` commands used while Outpost was off are lost, and Discord says so at once.
+- Blocking the bot, or leaving the last server shared with it, stops what it sends but does not end the link. Select **Unlink…** for that.
+- If the bot's token leaks, select **Reset Token** in the developer portal and connect the bot again. Discord allows a bot 1,000 sign-ins a day;
+  if another program uses them up, Outpost waits instead of losing the token, and says so.
+
+**Know before you connect it.** The same text passes through Discord's servers and stays in that chat, and messages to bots are not end-to-end
+encrypted.
+
+**Untested:** the real Discord servers and apps; everything was tried against a stand-in.
+
 ## Where things live
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
 | --- | --- | --- |
-| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger), `messaging.json` (the Telegram bot, its token encrypted, and who is linked) | `node.json` (node key) |
+| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger), `messaging.json` (the Telegram and Discord bots, their tokens encrypted, and who is linked) | `node.json` (node key) |
 | Models | `models/<name>/` (only for models stored on the controller) | `models/<name>/` (from Hugging Face or the controller) |
 | llama.cpp | `runtime/<variant>/` (from GitHub releases) | `llama/<build>-<variant>/` |
 | Work | `tasks/<id>/` (conversation, `result.zip`, `artifacts/`, attachments; `repo/` unless the task is in a project), `projects/<id>/` (`project.json`, `repo/`) | `work/` — deleted after every job |

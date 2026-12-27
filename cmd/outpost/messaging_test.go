@@ -697,10 +697,10 @@ func TestTelegramErrorsHideTheToken(t *testing.T) {
 			t.Fatalf("%v", e)
 		}
 	}
-	if _, _, err := msgWhoAmI(t.Context(), "telegram", "../../x"); err == nil {
+	if _, _, err := newTelegram("../../x").check(t.Context()); err == nil {
 		t.Fatal("a token with a path was sent")
 	}
-	if _, _, err := msgWhoAmI(t.Context(), "telegram", "111111111:"+strings.Repeat("a", 35)); err == nil || !strings.Contains(err.Error(), "BotFather") {
+	if _, _, err := newTelegram("111111111:" + strings.Repeat("a", 35)).check(t.Context()); err == nil || !strings.Contains(err.Error(), "BotFather") {
 		t.Fatal(err)
 	}
 }

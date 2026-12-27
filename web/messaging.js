@@ -1,5 +1,5 @@
 'use strict';
-// Messaging apps: Settings → Display and alerts → Telegram (server side: messaging.go). An admin connects a bot; everyone
+// Messaging apps: Settings → Display and alerts → Telegram and Discord (server side: messaging.go). An admin connects a bot; everyone
 // links their own account with a code that works once. A bot's token is never sent back to the browser.
 
 let mgApps = [];
@@ -8,21 +8,27 @@ let mgFresh = 0; // when a bot was just connected: look again soon, until it say
 const mgHow = {
   telegram: {
     steps: 'In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, choose a name, and copy the token it gives you.',
-    place: '123456789:AA…', open: 'Open Telegram',
+    place: '123456789:AA…', open: 'Open Telegram', cmd: '/start ', at: '@',
     sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Telegram\'s servers and stay in that chat there. Bot chats are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
+  },
+  discord: {
+    steps: 'Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a>, select <b>New Application</b>, open its <b>Bot</b> page, select <b>Reset Token</b> and copy the token. Nothing else there needs changing.',
+    place: 'MTIz….Gabc….…', open: 'Open the bot in Discord', cmd: '', at: '',
+    sees: 'Task titles, plan steps, questions, your messages, the answers and every file you ask for pass through Discord\'s servers and stay in that chat there. Messages to bots are not end-to-end encrypted. Deleting a task or a chat in Outpost does not delete what was already sent.',
   },
 };
 const mgWho = (l) => `<b>${esc(l.name)}</b>${l.handle ? ` <span class="muted">(@${esc(l.handle)})</span>` : ''}`;
 const mgLast = (l) => (l.last && !l.last.startsWith('0001') ? 'last message ' + ago(l.last) : 'no message yet');
 
 function mgAccount(a) {
-  const p = a.pending;
+  const p = a.pending, how = mgHow[a.id];
   if (p && p.name) {
     return `<div class="mg-box mg-ask" role="group" aria-label="Confirm the account"><span>${mgWho(p)} sent your code. Is this you?</span><span class="spacer"></span><button type="button" data-mg="deny">Not me</button><button type="button" class="primary" data-mg="confirm" data-ext="${esc(p.ext)}">Link this account</button></div>`;
   }
   if (p) {
     const min = Math.max(1, Math.round((new Date(p.expires) - srvNow()) / 60000));
-    return `<div class="mg-box">${p.url ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${mgHow[a.id].open}</a><span class="muted">or send this to the bot from your phone:</span>` : '<span class="muted">Send this to the bot:</span>'}<code class="mg-code">/start ${esc(p.code)}</code><button type="button" class="small" data-mg="copy" data-text="/start ${esc(p.code)}">Copy</button><p class="hint mg-wide">Works once, for the next ${min} ${min === 1 ? 'minute' : 'minutes'}. Then confirm here that it is you.</p></div>`;
+    const text = how.cmd + p.code;
+    return `<div class="mg-box">${p.url ? `<a class="btn primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${how.open}</a><span class="muted">${how.cmd ? 'or send this to the bot from your phone:' : 'and send it this message:'}</span>` : '<span class="muted">Send this to the bot:</span>'}<code class="mg-code">${esc(text)}</code><button type="button" class="small" data-mg="copy" data-text="${esc(text)}">Copy</button><p class="hint mg-wide">Works once, for the next ${min} ${min === 1 ? 'minute' : 'minutes'}. Then confirm here that it is you.</p></div>`;
   }
   if (a.me) {
     return `<div class="mg-row"><span>${mgWho(a.me)} <span class="muted">· linked ${ago(a.me.linked)} · ${mgLast(a.me)}</span></span><span class="spacer"></span><button type="button" class="small" data-mg="test">Send test</button><button type="button" class="small danger" data-mg="unlink">Unlink…</button></div>
@@ -39,7 +45,8 @@ function mgCard(a) {
       <p class="hint">One bot serves everyone on this controller. Each person then links their own account.</p>`
       : `<p class="sub">Not set up yet. An admin connects a ${esc(a.name)} bot here first.</p>`;
   } else {
-    h += `<div class="mg-row"><span><b>@${esc(a.bot)}</b> <span class="pill ${a.error ? 'st-failed' : a.trying ? '' : 'st-done'}">${a.error ? 'Not connected' : a.trying ? 'Connecting…' : 'Connected'}</span></span><span class="spacer"></span>${admin ? '<button type="button" class="small danger" data-mg="disconnect">Disconnect…</button>' : ''}</div>${a.error ? `<div class="note bad">${esc(a.error)}</div>` : ''}
+    h += `<div class="mg-row"><span><b>${how.at}${esc(a.bot)}</b> <span class="pill ${a.error ? 'st-failed' : a.trying ? '' : 'st-done'}">${a.error ? 'Not connected' : a.trying ? 'Connecting…' : 'Connected'}</span></span><span class="spacer"></span>${admin ? '<button type="button" class="small danger" data-mg="disconnect">Disconnect…</button>' : ''}</div>${a.error ? `<div class="note bad">${esc(a.error)}</div>` : ''}${a.invite ? `
+      <p class="hint">Discord lets people write to the bot only when they share a server with it. A private server of your own is enough. ${admin ? `<a href="${esc(a.invite)}" target="_blank" rel="noopener noreferrer">Add the bot to a server</a>` : 'Ask an admin which server it is in'}. It needs no rights there and reads nothing but its direct messages.</p>` : ''}
       <div class="lbl">Your account</div>${mgAccount(a)}`;
     const ppl = a.people || [];
     if (admin && ppl.some((l) => !a.me || l.user !== a.me.user)) {
