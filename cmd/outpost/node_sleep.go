@@ -148,6 +148,9 @@ func (n *Node) sleepObserve(hb *Heartbeat, now time.Time) bool {
 	if why == "" && n.vllm.running() {
 		why = "it is serving a vLLM model" // vLLM does not survive a suspend and takes minutes to start
 	}
+	if why == "" && n.vllm != nil && n.vllm.installing.Load() {
+		why = "vLLM is being installed" // a long download, which a suspend would cut off
+	}
 	used := n.llama.usedAt()
 	s := &n.sleep
 	s.mu.Lock()

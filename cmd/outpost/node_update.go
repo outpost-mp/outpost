@@ -232,6 +232,7 @@ func (n *Node) stopServers(forgetLending bool) {
 	if n.llama != nil {
 		n.llama.stop()
 	}
+	n.vllm.stopInstall()
 	n.vllm.stop()
 	n.stopSmallServers()
 	if n.sd != nil {

@@ -54,7 +54,8 @@ const (
 	vllmKVFloor = 2 << 30
 	vllmUsable  = 0.92
 
-	vllmInstallLimit = 90 * time.Minute
+	// vllmInstallLimit is for a slow line: 9 GB in 6 hours are 3.3 Mbit/s. A download that stands still, uv ends itself.
+	vllmInstallLimit = 6 * time.Hour
 	vllmReadyLimit   = 15 * time.Minute
 )
 
@@ -126,12 +127,14 @@ type vllmMgr struct {
 
 	installing atomic.Bool
 	opMu       sync.Mutex // one load or stop at a time
+	stepMu     sync.Mutex // held while a program of an install runs (stopInstall)
 
 	mu         sync.Mutex
 	seq        int                // the newest ticket of a request for this manager (begin; node_gpu.go)
 	wants      int                // the newest ticket of a load or an unload, unless that load came to nothing (beginBoth)
 	loadSeq    int                // the request number of the load that started the current process
 	cancelLoad context.CancelFunc // ends the wait of the load in progress
+	cancelInst context.CancelFunc // ends the install in progress
 	srv        *child             // the running vllm serve; nil when there is none
 	last       lastChild          // the one that was stopped last
 	gen        int
@@ -349,6 +352,9 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), vllmInstallLimit)
 	defer cancel()
+	v.mu.Lock()
+	v.cancelInst = cancel
+	v.mu.Unlock()
 	os.RemoveAll(dir) // an install that did not finish
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -358,9 +364,18 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	step := func(what string, fatal bool, name string, args ...string) error {
 		_ = n.send("node.op_status", OpStatus{Op: "engine", Target: engineVLLM, State: "installing", Detail: what})
 		log.Printf("vllm install: %s", what)
+		v.stepMu.Lock()
+		if n.leavingErr() != nil {
+			v.stepMu.Unlock()
+			return errInstallCut
+		}
 		out, err := runStep(ctx, dir, env, name, args...)
+		v.stepMu.Unlock()
 		if err == nil {
 			return nil
+		}
+		if n.leavingErr() != nil {
+			return errInstallCut // clearUnfinished deletes it
 		}
 		if !fatal {
 			log.Printf("vllm install: %s failed (%v), going on: %s", what, explainErr(err), out)
@@ -405,6 +420,58 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	v.mu.Unlock()
 	log.Printf("vLLM %s installed at %s (%s)", ei.Version, dir, humanBytes(rec.Bytes))
 	return nil
+}
+
+var errInstallCut = errors.New("Outpost restarted on this node in the middle of it. What it left is deleted: start it again")
+
+// stopInstall ends the program an install runs, and returns once it has ended: the process that replaces this one
+// (relaunch) would not know of it, and uv would go on filling the folder that clearUnfinished has just deleted.
+func (v *vllmMgr) stopInstall() {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	cancel := v.cancelInst
+	v.mu.Unlock()
+	if cancel == nil {
+		return
+	}
+	cancel()
+	v.stepMu.Lock()
+	defer v.stepMu.Unlock()
+}
+
+// clearUnfinished deletes what is left of an install (or a removal) that ended with the process, up to 18 GB, and tells
+// the controller, which still shows it as going on. runNode calls it once.
+func (v *vllmMgr) clearUnfinished() {
+	left := func() (paths []string) {
+		entries, _ := os.ReadDir(v.root())
+		for _, e := range entries {
+			p := filepath.Join(v.root(), e.Name())
+			if e.IsDir() && vllmVersionRe.MatchString(e.Name()) {
+				if _, err := os.Lstat(filepath.Join(p, "installed.json")); errors.Is(err, os.ErrNotExist) { // written last
+					paths = append(paths, p)
+				}
+			} else if e.Name() == ".uv-cache" {
+				paths = append(paths, p)
+			}
+		}
+		return paths
+	}
+	if len(left()) == 0 || !v.installing.CompareAndSwap(false, true) { // a new install clears up for itself
+		return
+	}
+	defer func() {
+		v.installing.Store(false)
+		v.n.resendHello()
+	}()
+	for _, p := range left() { // again: an install can have ended in between
+		if err := os.RemoveAll(p); err != nil {
+			log.Printf("vllm: %s of an install that was cut off could not be deleted: %v", p, explainErr(err))
+		}
+	}
+	log.Printf("vllm: deleted what an install that was cut off had left")
+	v.n.opStatus("engine", engineVLLM, "failed", 0, 0, errInstallCut.Error())
 }
 
 // pruneOld removes every version folder but the two named: the one in use and the one before it.

@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -74,9 +73,14 @@ func parseRerank(raw []byte, want int) ([]float64, error) {
 func (e *embedMgr) rerankDocs(ctx context.Context, model, query string, docs []string) ([]float64, *ErrInfo) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
+	return askTwice(ctx, e.what(), func() ([]float64, *ErrInfo, bool) { return e.rerankOnce(ctx, model, query, docs) })
+}
+
+// rerankOnce is one try of rerankDocs. lost: the server went away without an answer. callMu is held.
+func (e *embedMgr) rerankOnce(ctx context.Context, model, query string, docs []string) (scores []float64, ei *ErrInfo, lost bool) {
 	port, ei := e.ensure(ctx, model)
 	if ei != nil {
-		return nil, ei
+		return nil, ei, false
 	}
 	body, _ := json.Marshal(map[string]any{"model": model, "query": query, "documents": docs})
 	cctx, cancel := context.WithTimeout(ctx, rerankCallMax)
@@ -91,31 +95,25 @@ func (e *embedMgr) rerankDocs(ctx context.Context, model, query string, docs []s
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errf("cancelled", true, "cancelled")
+			return nil, errf("cancelled", true, "cancelled"), false
 		}
-		e.stop() // restart on the next try
-		return nil, errf("internal", true, "rerank request failed: %v", err)
+		e.stop()                                                                                // restart on the next try
+		return nil, errf("internal", true, "rerank request failed: %v", err), cctx.Err() == nil // else it was too slow
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, rerankMaxReply))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return nil, errf("bad_request", false, "the rerank model refused the text: %s", clip(msg, 300))
+		ei, lost = e.refused("text", resp.StatusCode, raw)
+		return nil, ei, lost
 	}
-	scores, err := parseRerank(raw, len(docs))
+	scores, err = parseRerank(raw, len(docs))
 	if err != nil {
-		return nil, errf("internal", true, "%v", err)
+		return nil, errf("internal", true, "%v", err), false
 	}
 	e.mu.Lock()
 	e.lastUsed = time.Now()
 	e.mu.Unlock()
-	return scores, nil
+	return scores, nil, false
 }
 
 // runRerank handles a job with kind "rerank".
