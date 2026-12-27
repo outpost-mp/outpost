@@ -587,7 +587,8 @@ class Soak:
                 self.post(f"/api/nodes/{nid}/unload", name)
                 time.sleep(5)
                 keys = ("name", "ctx", "gpu_layers", "threads", "cache_type", "flash_attn", "draft", "parallel", "cpu_moe")
-                self.post(f"/api/nodes/{nid}/load", name, {k: prefs[k] for k in keys if prefs.get(k)})
+                self.post(f"/api/nodes/{nid}/load", name, {k: prefs[k] for k in keys if prefs.get(k)},
+                          fine="already setting up a model")  # a waiting chat asked for the model first; ready() below checks it
             elif name == "node-rollback":
                 self.expected.add(who)
                 if not self.switch_node(nid, n):
@@ -606,8 +607,11 @@ class Soak:
         finally:
             span[1] = time.time()
 
-    def post(self, path, what, body=None):
+    def post(self, path, what, body=None, fine=None):
+        """Sends a request that must work. fine: words of a refusal (409) that is no fault."""
         code, res = self.call("POST", path, body or {}, timeout=60)
+        if code == 409 and fine and fine in str(res):
+            return True
         if code != 200:
             self.fail(f"{what}: {path.rsplit('/', 1)[1]} returned {code}: {str(res)[:200]}")
         return code == 200
