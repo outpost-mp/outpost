@@ -23,6 +23,10 @@ func (c *Controller) noteLoadingLocked(n *NodeRec, hello *Hello) {
 	if p := n.LoadPrefs; p != nil && slices.Contains(hello.Ops, opKey("model.load", p.Name)) {
 		name = p.Name
 	}
+	if name == "" {
+		c.loadingEndedLocked(n.ID) // it may have ended while the node was away
+		return
+	}
 	c.liveLocked(n.ID).loading = name
 }
 

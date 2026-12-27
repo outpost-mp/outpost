@@ -170,7 +170,7 @@ func (c *Controller) joinLoansLocked(task string, kept []ModelSwap) {
 		}
 		old, cur := n.LoadPrefs.Loan, hb.LoadedModel
 		// Not while a load is under way there, or its previous model is on its way back (planTaskModels does not plan then).
-		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil {
+		if cur == "" || !old.runs(cur) || old.names(task) || c.peekLiveLocked(k.Node).loanBack != nil || c.pipelines[k.Node] != nil || c.stillLoadingLocked(k.Node) {
 			continue
 		}
 		ln := *old
@@ -223,7 +223,7 @@ func (c *Controller) endLoan(id string) {
 	c.mu.Lock()
 	n := c.nodes[id]
 	hb := c.peekLiveLocked(id).hb
-	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil || c.pipelines[id] != nil || !n.LoadPrefs.Loan.runs(hb.LoadedModel) {
+	if n == nil || n.LoadPrefs == nil || n.LoadPrefs.Loan == nil || hb == nil || c.pipelines[id] != nil || c.stillLoadingLocked(id) || !n.LoadPrefs.Loan.runs(hb.LoadedModel) {
 		c.mu.Unlock()
 		return
 	}
