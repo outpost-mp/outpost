@@ -208,6 +208,10 @@ func Build(in Input) *Policy {
 		// uv: its package cache and any Python it downloads live in the task cache and go with it
 		"UV_CACHE_DIR=" + filepath.Join(in.CacheDir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(in.CacheDir, "uv-python"),
 		"UV_LINK_MODE=copy", "UV_PYTHON_PREFERENCE=system", "UV_NO_CONFIG=1",
+		// Java asks neither HOME nor TMPDIR: it takes the account's home folder and /tmp, which are closed here.
+		"JAVA_TOOL_OPTIONS=" + javaProperty("user.home", tmp) + " " + javaProperty("java.io.tmpdir", tmp) + " " +
+			javaProperty("maven.repo.local", filepath.Join(in.CacheDir, "m2")),
+		"GRADLE_USER_HOME=" + filepath.Join(in.CacheDir, "gradle"),
 	}
 	env = append(env, QuietEnv...) // no usage reporting or update checks from the tools a command starts
 	for _, k := range sandboxPassEnv {
@@ -233,6 +237,13 @@ func Build(in Input) *Policy {
 	}
 	p.Env = dedupeEnv(env)
 	return p
+}
+
+func javaProperty(name, path string) string {
+	if strings.ContainsAny(path, " \t") {
+		return "'-D" + name + "=" + path + "'"
+	}
+	return "-D" + name + "=" + path
 }
 
 // dedupeEnv keeps the last value of each variable, in first-seen order.

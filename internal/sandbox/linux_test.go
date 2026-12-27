@@ -483,3 +483,35 @@ func TestTarUnpacksAsRoot(t *testing.T) {
 		}
 	})
 }
+
+// Java takes its home folder from the account and its temporary folder from nowhere, so Maven, Gradle and every program
+// that makes a temporary file failed.
+func TestJavaFindsItsFolders(t *testing.T) {
+	java, err := exec.LookPath("java")
+	if err != nil {
+		t.Skip("no java")
+	}
+	needLandlock(t)
+	src := `cat > T.java <<'X'
+public class T { public static void main(String[] a) throws Exception {
+  java.io.File.createTempFile("abc", "d");
+  if (!new java.io.File(System.getProperty("user.home"), ".x").createNewFile()) throw new Exception("home");
+  System.out.println("fine"); } }
+X
+`
+	root := filepath.Join(t.TempDir(), "a b")
+	if r, _ := runSandboxedIn(t, root, Basic, sh(src+java+" T.java"), nil); r.err != nil || r.exit != 0 || r.stdout != "fine\n" {
+		t.Errorf("%+v", r)
+	}
+	if mvn, err := exec.LookPath("mvn"); err == nil {
+		pom := `echo '<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>b</artifactId><version>1</version><packaging>pom</packaging></project>' > pom.xml; `
+		if r, _ := runSandboxed(t, Basic, sh(pom+mvn+" -o -q validate")); r.err != nil || r.exit != 0 {
+			t.Errorf("mvn: %+v", r)
+		}
+	}
+	if gradle, err := exec.LookPath("gradle"); err == nil {
+		if r, _ := runSandboxed(t, Basic, sh("echo > settings.gradle; "+gradle+" -q help --offline")); r.err != nil || r.exit != 0 {
+			t.Errorf("gradle: %+v", r)
+		}
+	}
+}
