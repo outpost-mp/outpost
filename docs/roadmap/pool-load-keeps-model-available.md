@@ -14,8 +14,9 @@ model counts until the node reports that it stopped it. Not when that model has 
 next pool takes them away, and not on a node too old to say whether it has.
 
 A node starts a load only at a moment when it answers nothing, and waits 20 seconds for one. With questions still going
-there, there may be none, and the person's Load would fail. In that case the node gets no new questions and is told to
-load once more (`loadPastAnswers`), so the person's Load wins as before.
+there, there may be none, and the person's Load would fail. In that case the node gets no new questions and is told
+again until its last answer has ended, for up to ten minutes (`loadPastAnswers`). Such a pause is not noted or notified
+as a failed load.
 
 **Left:** a Load without helpers takes the node out from its start, also while the model's files are still being copied
 there. A pooled model that answers is not kept during the Load of another pool.

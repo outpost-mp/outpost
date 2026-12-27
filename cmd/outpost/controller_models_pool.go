@@ -830,13 +830,16 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 // endPipeline clears a finished model setup (if it is still the current one).
 type pipeline struct {
 	cancel  context.CancelFunc
-	release bool          // Release to a node: a copy to it, not a model being set up on it
-	byHand  bool          // a person's load, which a restart of the controller cuts off (load_due.go)
-	auto    bool          // the pool keeper started it by itself: it gives way to a person's load
-	gives   bool          // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
-	alone   bool          // a person's pooled load that questions kept from starting: the node gets no new ones until it ends (loadPastAnswers). Guarded by c.mu
-	done    chan struct{} // closed when the setup goroutine is finished (nil in tests)
-	once    sync.Once
+	release bool // Release to a node: a copy to it, not a model being set up on it
+	byHand  bool // a person's load, which a restart of the controller cuts off (load_due.go)
+	auto    bool // the pool keeper started it by itself: it gives way to a person's load
+	gives   bool // a load for a chat, a request, a task or a put-back (loadWithPrefs): it gives way to a person's load too
+	// A person's pooled load that questions kept from starting (refusedForAnswersLocked). Guarded by c.mu.
+	alone bool          // the node gets no new questions until the setup ends
+	again bool          // the node's last refusal was only a pause: it is to be told again
+	until time.Time     // when that ends
+	done  chan struct{} // closed when the setup goroutine is finished (nil in tests)
+	once  sync.Once
 }
 
 func (c *Controller) endPipeline(id string, p *pipeline) {

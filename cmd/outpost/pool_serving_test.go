@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,14 +101,19 @@ func TestQuestionsDuringAPersonsPooledLoad(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		blocked, busy bool
+		long          int // an answer that began before the load goes on for this many of its tries
 		runs          string
 		tries         int
 	}{
-		{"a helper behind a firewall", true, false, "x", 1},
-		{"helpers that are reached", false, false, "m", 1},
-		{"questions without a gap", false, true, "m", 2},
+		{"a helper behind a firewall", true, false, 0, "x", 1},
+		{"helpers that are reached", false, false, 0, "m", 1},
+		{"questions without a gap", false, true, 0, "m", 2},
+		{"questions without a gap, and one long answer", false, true, 3, "m", 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			pause := pastAnswersPause
+			pastAnswersPause = 10 * time.Millisecond
+			t.Cleanup(func() { pastAnswersPause = pause })
 			w := newOrderWorld(t, 1, "a", "b", "c")
 			w.rest()
 			w.load("a", "x", nil)
@@ -118,7 +124,14 @@ func TestQuestionsDuringAPersonsPooledLoad(t *testing.T) {
 			a, asked := w.nodes["a"], 0
 			before, others := a.loads, w.nodes["c"].loads
 			if tc.busy { // it answers for as long as the controller sends it questions
-				a.busy = func() bool { return slices.Contains(w.c.workerNodes(), "a") }
+				long := tc.long
+				a.busy = func() bool {
+					if slices.Contains(w.c.workerNodes(), "a") {
+						return true
+					}
+					long--
+					return long >= 0
+				}
 			}
 			w.also = func(n *orderNode, env Envelope) {
 				if n != a || env.Type != "model.load" || asked > 0 {
@@ -139,6 +152,15 @@ func TestQuestionsDuringAPersonsPooledLoad(t *testing.T) {
 				t.Fatal("the load was refused")
 			}
 			w.rest()
+			failures := uint64(1)
+			if !tc.blocked {
+				failures = 0
+			}
+			w.c.mu.Lock()
+			if got := w.c.whyLocked("a").loadFailures; got != failures {
+				t.Errorf("%d loads were noted as failed, want %d", got, failures)
+			}
+			w.c.mu.Unlock()
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			if asked == 0 || a.loaded != tc.runs || a.err != "" || a.loads-before != tc.tries {
@@ -148,5 +170,35 @@ func TestQuestionsDuringAPersonsPooledLoad(t *testing.T) {
 				t.Errorf("another node was given a load for the question: it runs %q", c.loaded)
 			}
 		})
+	}
+}
+
+// A node that never stops answering ends a person's pooled Load with that reason, noted once as a failure.
+func TestAPersonsPooledLoadGivesUpOnAnEndlessAnswer(t *testing.T) {
+	pause, long := pastAnswersPause, pastAnswersFor
+	pastAnswersPause, pastAnswersFor = 10*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { pastAnswersPause, pastAnswersFor = pause, long })
+	if got := advised(errAnswering.Error()); got != errAnswering.Error() {
+		t.Errorf("a node reports %q, which refusedForAnswersLocked does not know", got)
+	}
+	w := newOrderWorld(t, 1, "a", "b")
+	w.rest()
+	w.load("a", "x", nil)
+	w.settle(1)
+	w.mu.Lock()
+	w.nodes["a"].busy = func() bool { return true }
+	w.mu.Unlock()
+	if !w.load("a", "m", []string{"b"}) {
+		t.Fatal("the load was refused")
+	}
+	w.rest()
+	w.c.mu.Lock()
+	op, failures := w.c.peekLiveLocked("a").op, w.c.whyLocked("a").loadFailures
+	w.c.mu.Unlock()
+	if op == nil || op.State != "failed" || !strings.Contains(op.Error, errAnswering.Error()) || failures != 1 {
+		t.Errorf("the node shows %+v, with %d failures noted", op, failures)
+	}
+	if !slices.Contains(w.c.workerNodes(), "a") {
+		t.Error("the node gets no questions after the load was given up")
 	}
 }

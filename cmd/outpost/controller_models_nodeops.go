@@ -51,8 +51,8 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	if st.Op == "model.load" && st.Target == c.peekLiveLocked(nodeID).loading && (st.State == "ready" || st.State == "done" || st.State == "failed") {
 		c.loadingEndedLocked(nodeID)
 	}
-	if st.Op == "model.load" && st.State == "failed" && st.Error == opReplaced {
-		// The node says a newer request replaced this load. It ends this load's waiter (through opFinal) but is
+	if st.Op == "model.load" && st.State == "failed" && (st.Error == opReplaced || c.refusedForAnswersLocked(nodeID, st)) {
+		// The node says a newer request replaced this load, or it is still answering and is told again. It ends this load's waiter (through opFinal) but is
 		// no failure to show, count or notify about, and it must not overwrite what another operation shows now.
 		c.liveLocked(nodeID).finals()[opKey(st.Op, st.Target)] = st
 		if prev != nil && prev.Op == st.Op && prev.Target == st.Target { // only the card of that same load, so it does not stay on "loading"
@@ -644,6 +644,11 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, ml ModelLoa
 
 // loadAgain sends a model to its node once more, after a change of llama.cpp there, and waits for it.
 func (c *Controller) loadAgain(ctx context.Context, id string, ml ModelLoad) error {
+	return c.loadPastAnswers(ctx, id, ml, c.loadOnce(ctx, id, ml))
+}
+
+// loadOnce is one message of loadAgain and its outcome.
+func (c *Controller) loadOnce(ctx context.Context, id string, ml ModelLoad) error {
 	nc, err := c.nodeConnSoon(ctx, id)
 	if err != nil {
 		return err
