@@ -38,7 +38,7 @@ func (c *Controller) apiModels() []apiModel {
 	// Not workerNodes: a model on a node that is taking no work for a moment (a picture is rendering) is still loaded.
 	loaded, names := map[string]bool{}, map[string]bool{}
 	for id, n := range c.nodes {
-		if hb := c.peekLiveLocked(id).hb; c.peekLiveLocked(id).conn != nil && hb != nil && hb.InferenceRdy && !hb.Paused && hb.LoadedModel != "" && c.pipelines[id] == nil && n.Hours.open(now) {
+		if hb := c.peekLiveLocked(id).hb; c.peekLiveLocked(id).conn != nil && hb != nil && hb.InferenceRdy && !hb.Paused && hb.LoadedModel != "" && !c.setupTakesModelLocked(id) && n.Hours.open(now) {
 			loaded[hb.LoadedModel], names[hb.LoadedModel] = true, true
 		}
 	}
@@ -109,7 +109,7 @@ func notChatModel(m *ModelRec) bool {
 // modelServedLocked reports whether a node has the model, or has it again
 // shortly (restarting, or asleep and woken by a request). An offline or paused
 // node does not count: its last heartbeat still names the model, but it cannot
-// answer. Nor does a node setting up a model: it is leaving this one, or loading
+// answer. Nor does a node setting up a model (setupTakesModelLocked): it is leaving this one, or loading
 // it, which can take longer than a request waits for a slot (loadingLocked).
 // Nor does a node not heard from since the controller started: it may be
 // switched off (modelExpectedLocked).
@@ -117,7 +117,7 @@ func notChatModel(m *ModelRec) bool {
 func (c *Controller) modelServedLocked(model string, now time.Time) bool {
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
-		if (hb != nil && hb.Paused) || !n.Hours.open(now) || c.pipelines[id] != nil || c.notHeardYetLocked(id, now) {
+		if (hb != nil && hb.Paused) || !n.Hours.open(now) || c.setupTakesModelLocked(id) || c.notHeardYetLocked(id, now) {
 			continue
 		}
 		if c.modelComingBackLocked(id, now) == model && (hb == nil || hb.LoadedModel == "" || hb.LoadedModel == model) {
