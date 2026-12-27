@@ -46,6 +46,7 @@ type placeWorld struct {
 	tasks     []*Task           // of this controller, still running
 	taskN     int
 
+	took int          // how long the last question took, to vary the next; w.mu
 	long atomic.Int64 // how long the next questions take, in nanoseconds; 0: a few milliseconds
 
 	reqs sync.WaitGroup
@@ -123,7 +124,8 @@ func (w *placeWorld) message(n *orderNode, env Envelope) {
 		if len(w.jobs[n.id]) > 1 {
 			w.broke("%s was given %d questions at once, and its model has one slot", n.id, len(w.jobs[n.id]))
 		}
-		run, model, takes := n.run, n.loaded, time.Duration(1+w.rng.Intn(25))*time.Millisecond
+		w.took = w.took*31 + 7
+		run, model, takes := n.run, n.loaded, time.Duration(1+(w.took&0xffff)%25)*time.Millisecond // not w.rng: that is the test's own, read without a lock
 		if d := w.long.Load(); d > 0 {
 			takes = time.Duration(d)
 		}
