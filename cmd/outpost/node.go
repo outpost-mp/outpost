@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"outpost/internal/netguard"
+	"outpost/internal/sandbox"
 
 	"github.com/coder/websocket"
 )
@@ -1685,6 +1686,11 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 		endProcGroup(cmd, stopGrace) // a command that was stopped leaves nothing running either; one that ended by itself may
 	}
 	cleanShared()
+	if mode == sandboxOff && ctx.Err() == nil && cmd.ProcessState != nil { // in the sandbox its watcher says this
+		if sig, ok := strings.CutPrefix(cmd.ProcessState.String(), "signal: "); ok {
+			fmt.Fprintf(cmd.Stderr, "\noutpost: %s\n", sandbox.SignalText(sig))
+		}
+	}
 	sw.close()
 
 	out := ExecOutput{ExitCode: -1, StdoutTail: stdoutTail.String(), StderrTail: stderrTail.String()}

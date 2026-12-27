@@ -106,3 +106,16 @@ func TestTimedOutCommandKeepsItsOutput(t *testing.T) {
 		t.Errorf("a task's command: %+v %v", o, err)
 	}
 }
+
+// Without a sandbox (a Mac) a command that crashed came back as "exit code -1" and no word more.
+func TestCrashIsNamedWithoutASandbox(t *testing.T) {
+	n := workNode(t)
+	n.mail.welcomed(true)
+	spec := rawJSON(ExecSpec{Argv: []string{"sh", "-c", "echo hi >&2; kill -SEGV $$"}})
+	n.runJob(JobDispatch{JobID: "j", Kind: "exec", TimeoutS: 60, Spec: spec})
+	var out ExecOutput
+	_ = json.Unmarshal(sentResult(t, n).Output, &out)
+	if out.ExitCode != -1 || !strings.HasPrefix(out.StderrTail, "hi\n") || !strings.Contains(strings.ToLower(out.StderrTail), "segmentation fault") {
+		t.Errorf("%+v", out)
+	}
+}
