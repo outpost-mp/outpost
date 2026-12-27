@@ -1,7 +1,7 @@
 package main
 
-// How the cells of a table are written: which numbers of an Excel workbook are dates, and what stands between the columns
-// of a CSV file.
+// How the cells of a table are written: which numbers of an Excel workbook are shown as dates, percentages or money, and
+// what stands between the columns of a CSV file.
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // cellNumber writes a number as Excel does: with 15 digits, so that 0.1+0.2 is 0.3 and not 0.30000000000000004.
@@ -37,15 +39,24 @@ func savedNumber(s string) string {
 	return cellNumber(v)
 }
 
-// xlsxDates says which cell styles of a workbook show a number as a date or a time.
-type xlsxDates struct {
-	kind  []byte // by style number: 'd' a date, 'h' a time that may pass 24 hours ([h]:mm), 0 a plain number
-	from0 bool   // days count from 1904 (old Excel for Mac)
+// cellFormat is what a number format does to a number that a model has to know: that it is a date, a percentage or money.
+// The number keeps all its digits (a model adds them up), so this is not how Excel rounds it or groups its thousands.
+type cellFormat struct {
+	date           byte   // 'd' a date, 'h' a time that may pass 24 hours ([h]:mm)
+	scale          bool   // a percentage: 0.15 is shown as 15
+	prefix, suffix string // the currency, and the percent sign
+	decimals       int    // the fewest decimals a percentage or money is shown with
 }
 
-// xlsxDateStyles reads the style part and the workbook part; parts that cannot be read leave the numbers as they are.
-func xlsxDateStyles(styles, workbook []byte) xlsxDates {
-	var out xlsxDates
+// xlsxStyles is the number format of each cell style of a workbook.
+type xlsxStyles struct {
+	format []cellFormat // by style number
+	from0  bool         // days count from 1904 (old Excel for Mac)
+}
+
+// xlsxNumberStyles reads the style part and the workbook part; parts that cannot be read leave the numbers as they are.
+func xlsxNumberStyles(styles, workbook []byte) xlsxStyles {
+	var out xlsxStyles
 	var st struct {
 		Fmts []struct {
 			ID   int    `xml:"numFmtId,attr"`
@@ -65,9 +76,9 @@ func xlsxDateStyles(styles, workbook []byte) xlsxDates {
 	}
 	_ = xmlSmall(workbook, &wb)
 	out.from0 = wb.Pr.Date1904 == "1" || wb.Pr.Date1904 == "true"
-	own := map[int]byte{}
+	own := map[int]cellFormat{}
 	for _, f := range st.Fmts {
-		own[f.ID] = dateFormat(f.Code)
+		own[f.ID] = numberFormat(f.Code)
 	}
 	for _, x := range st.Xfs {
 		out.add(x.Fmt, own)
@@ -75,15 +86,157 @@ func xlsxDateStyles(styles, workbook []byte) xlsxDates {
 	return out
 }
 
-// builtinDateFormat: the formats that have a number but no text in the file (27 to 36 and 50 to 58 are the East Asian ones).
-func builtinDateFormat(id int) byte {
+// builtinFormat: the formats that have a number but no text in the file (27 to 36 and 50 to 58 are the East Asian ones).
+// Those of money (5 to 8 and 41 to 44) show the currency of whoever opens the file, so none is guessed for them.
+func builtinFormat(id int) cellFormat {
 	switch {
+	case id == 9:
+		return cellFormat{scale: true, suffix: "%"}
+	case id == 10:
+		return cellFormat{scale: true, suffix: "%", decimals: 2}
 	case id == 46:
-		return 'h'
+		return cellFormat{date: 'h'}
 	case id >= 14 && id <= 22, id >= 27 && id <= 36, id == 45, id == 47, id >= 50 && id <= 58:
-		return 'd'
+		return cellFormat{date: 'd'}
 	}
-	return 0
+	return cellFormat{}
+}
+
+// numberFormat reads a format such as "0.00%", `"$"#,##0.00`, "#,##0 [$€-407]" or "dd/mm/yyyy".
+func numberFormat(code string) cellFormat {
+	if d := dateFormat(code); d != 0 {
+		return cellFormat{date: d}
+	}
+	var f cellFormat
+	var before, after strings.Builder // the text shown on each side of the digits
+	var money [2]string               // a currency named as such, on each side
+	digits, point, percent, literal := false, false, false, false
+	side := func() int {
+		if digits {
+			return 1
+		}
+		return 0
+	}
+	text := func(s string) {
+		b := &before
+		if digits {
+			b = &after
+		}
+		if strings.Contains(s, "%") {
+			literal = true
+		}
+		for _, r := range s {
+			if b.Len() < 64 && !strings.ContainsRune("%()+-", r) {
+				b.WriteRune(r)
+			}
+		}
+	}
+scan:
+	for i := 0; i < len(code); {
+		c, n := utf8.DecodeRuneInString(code[i:])
+		i += n
+		switch c {
+		case ';':
+			break scan // the part for positive numbers
+		case '\\':
+			r, n := utf8.DecodeRuneInString(code[i:])
+			if n > 0 {
+				text(string(r))
+				i += n
+			}
+		case '_', '*': // a space as wide as the next character, or that character repeated to fill the cell
+			_, n := utf8.DecodeRuneInString(code[i:])
+			i += n
+		case '"':
+			j := strings.IndexByte(code[i:], '"')
+			if j < 0 {
+				break scan
+			}
+			text(code[i : i+j])
+			i += j + 1
+		case '[':
+			j := strings.IndexByte(code[i:], ']')
+			if j < 0 {
+				break scan
+			}
+			if in, ok := strings.CutPrefix(code[i:i+j], "$"); ok { // [$€-407]: a currency and a language
+				if k := strings.LastIndexByte(in, '-'); k >= 0 {
+					in = in[:k]
+				}
+				if in = strings.TrimSpace(in); in != "" && utf8.RuneCountInString(in) <= maxCurrency {
+					money[side()] = in
+				}
+			}
+			i += j + 1
+		case '0', '#', '?':
+			digits = true
+			if point && c == '0' && f.decimals < 10 {
+				f.decimals++
+			}
+		case '.':
+			if digits {
+				point = true
+			} else {
+				text(".")
+			}
+		case ',':
+		case '%':
+			percent = true
+		default:
+			if len(code)-i+n >= 7 && strings.EqualFold(code[i-n:i-n+7], "general") {
+				digits, i = true, i-n+7
+				break
+			}
+			text(string(c))
+		}
+	}
+	if !digits {
+		return cellFormat{}
+	}
+	for k, s := range []string{before.String(), after.String()} {
+		space := ""
+		if k == 0 && strings.HasSuffix(s, " ") || k == 1 && strings.HasPrefix(s, " ") {
+			space = " "
+		}
+		if money[k] == "" && isCurrency(strings.TrimSpace(s)) {
+			money[k] = strings.TrimSpace(s)
+		}
+		if money[k] == "" {
+			continue
+		}
+		if k == 0 {
+			f.prefix = money[k] + space
+		} else {
+			f.suffix = space + money[k]
+		}
+	}
+	if percent || literal {
+		f.scale = percent // "%" in quotes is only text after the number
+		f.suffix = "%" + f.suffix
+	}
+	if f.prefix == "" && f.suffix == "" {
+		return cellFormat{}
+	}
+	return f
+}
+
+const maxCurrency = 8 // letters
+
+// currencyNames are the ways of writing money without a currency sign.
+var currencyNames = func() map[string]bool {
+	out := map[string]bool{}
+	for s := range strings.FieldsSeq("AED ARS AUD BDT BGN BRL CAD CHF CLP CNY COP CZK DKK EGP EUR GBP HKD HRK HUF IDR ILS INR ISK JPY KES KRW LKR MXN MYR NGN NOK NZD PEN PHP PKR PLN RON RSD RUB SAR SEK SGD THB TRY TWD UAH USD VND ZAR " +
+		"kr kr. Kr Kč zł Ft lei Lei лв лв. руб руб. р. Fr Fr. CHF. RM Rp Rs Rs. R TL kn din. Br 元 円 원") {
+		out[s] = true
+	}
+	return out
+}()
+
+func isCurrency(s string) bool {
+	if utf8.RuneCountInString(s) > maxCurrency {
+		return false
+	}
+	return currencyNames[s] || strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Sc, r) }) >= 0
 }
 
 // dateFormat reads a format such as "dd/mm/yyyy;@", "[$-409]mmm d", "[h]:mm" or `0.00" days"`.
@@ -121,8 +274,8 @@ func dateFormat(code string) byte {
 	return kind
 }
 
-// show writes a cell's number as the date or time it stands for, or as it is.
-func (d xlsxDates) show(style, val string) string {
+// show writes a cell's number as what it stands for, or as it is.
+func (d xlsxStyles) show(style, val string) string {
 	i, err := strconv.Atoi(style)
 	if err != nil {
 		return val
@@ -131,17 +284,21 @@ func (d xlsxDates) show(style, val string) string {
 }
 
 // add notes the next cell style, which shows numbers in the format id; own holds the formats that the file describes itself.
-func (d *xlsxDates) add(id int, own map[int]byte) {
-	k, ok := own[id]
+func (d *xlsxStyles) add(id int, own map[int]cellFormat) {
+	f, ok := own[id]
 	if !ok {
-		k = builtinDateFormat(id)
+		f = builtinFormat(id)
 	}
-	d.kind = append(d.kind, k)
+	d.format = append(d.format, f)
 }
 
-func (d xlsxDates) at(i int, val string) string {
-	if i < 0 || i >= len(d.kind) || d.kind[i] == 0 {
+func (d xlsxStyles) at(i int, val string) string {
+	if i < 0 || i >= len(d.format) {
 		return val
+	}
+	f := d.format[i]
+	if f.date == 0 {
+		return f.number(val)
 	}
 	n, err := strconv.ParseFloat(val, 64)
 	if err != nil || !(n >= 0) || n >= 2958466 { // the end of the year 9999
@@ -154,7 +311,7 @@ func (d xlsxDates) at(i int, val string) string {
 		}
 		return pad2(s/3600) + ":" + pad2(s/60%60) + ":" + pad2(s%60)
 	}
-	if d.kind[i] == 'h' || secs < 86400 {
+	if f.date == 'h' || secs < 86400 {
 		return clock(secs)
 	}
 	day := secs / 86400
@@ -172,6 +329,31 @@ func (d xlsxDates) at(i int, val string) string {
 		out += " " + clock(rest)
 	}
 	return out
+}
+
+// number writes a percentage or an amount of money: 0.15 as 15%, 1234.5 as $1234.50.
+func (f cellFormat) number(val string) string {
+	if f.prefix == "" && f.suffix == "" {
+		return val
+	}
+	n, err := strconv.ParseFloat(val, 64)
+	if f.scale {
+		n *= 100
+	}
+	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
+		return val
+	}
+	s, sign := cellNumber(n), ""
+	if rest, ok := strings.CutPrefix(s, "-"); ok {
+		s, sign = rest, "-"
+	}
+	if !strings.Contains(s, "e") {
+		whole, frac, _ := strings.Cut(s, ".")
+		if len(frac) < f.decimals {
+			s = whole + "." + frac + strings.Repeat("0", f.decimals-len(frac))
+		}
+	}
+	return sign + f.prefix + s + f.suffix
 }
 
 func pad2(n int64) string {
