@@ -17,4 +17,6 @@ Second night (2026-12-24): the node rollback was refused because the load kept t
 
 Third night (2026-12-25): the first rollbacks from a version with second copies of chats to one without. Chats deleted on the old version left their copy on the disk; `dropChatCopies` in `controller_update.go` now deletes the copies before such a rollback. The way back after a node rollback now holds back new work too.
 
+Fifth night (2026-12-27): the model unload break failed once because a waiting chat had the model loading again before the soak asked for it. That refusal is right, so the soak accepts it and only checks that the model comes back.
+
 Not covered: Windows and macOS nodes, GPUs, big models, more than one node, a leak too slow to rise by a fifth in a day.
