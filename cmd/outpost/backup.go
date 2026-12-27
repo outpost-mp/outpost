@@ -34,11 +34,12 @@ type backupCheck struct {
 
 // runRestore is `outpost install controller --restore FILE`.
 //
-// With noService (--no-service) the restore is the only step: a controller service it had to stop is started
-// again afterwards, or the exact command to do it is printed, so the machine is not left without a controller.
+// A controller service it had to stop is started again when the restore changed nothing (a wrong passphrase, a damaged
+// backup). After one that stopped partway the exact command to do it is printed. With noService (--no-service) the
+// restore is the only step, so it also starts the service after one that worked; otherwise the installer does.
 //
 // With partial (--partial) a damaged backup is restored as far as it can be read.
-func runRestore(file, dir string, force, noService, partial bool) error {
+func runRestore(file, dir string, force, noService, partial bool) (err error) {
 	for _, f := range []string{"admin.json", "users.json", "nodes.json", "settings.json", "secret.key", "chats", "projects", "tasks"} { // any of them: the rest may be what was damaged
 		if _, err := os.Stat(filepath.Join(dir, f)); err == nil && !force {
 			return fmt.Errorf("%s already holds a controller; restore is for a fresh machine (add --force to overwrite)", dir)
@@ -56,9 +57,16 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	stopped := false
-	if force {
-		stopped = stopControllerService() // a running controller would write its old state back over the restore
+	aside := ""
+	if force && stopControllerService() { // a running controller would write its old state back over the restore
+		defer func() {
+			switch {
+			case err != nil && aside != "":
+				fmt.Println("The outpost-controller service was stopped for the restore and has not been started, because the restore stopped partway. Once the data is right: sudo systemctl start outpost-controller")
+			case err != nil || noService:
+				startAfterRestore()
+			}
+		}()
 	}
 	if _, err := os.Stat(filepath.Join(dir, "controller.lock")); err == nil {
 		// A controller that is run by hand (no service to stop) would write its old state back over the restore.
@@ -84,15 +92,6 @@ func runRestore(file, dir string, force, noService, partial bool) error {
 			return err
 		}
 		err = nil // what there was is in place
-	}
-	if stopped && noService {
-		// Start it again whenever the data folder is whole: after a restore, or after a restore that was refused
-		// before anything moved. After one that stopped partway it is not, so only say how.
-		if err == nil || aside == "" {
-			startAfterRestore()
-		} else {
-			fmt.Println("The outpost-controller service was stopped for the restore and has not been started, because the restore stopped partway. Once the data is right: sudo systemctl start outpost-controller")
-		}
 	}
 	if err != nil {
 		if aside != "" {
@@ -418,9 +417,9 @@ func (c *Controller) backupLoop() {
 	}
 }
 
-// stopControllerService stops a running outpost-controller service before a restore over its data folder
-// (Linux with systemd; elsewhere or when there is no such service this does nothing). The install that follows
-// starts it again.
+// stopControllerService stops a running outpost-controller service before its data folder is written to (a restore,
+// a password reset). Elsewhere than Linux with systemd, or without such a service, it does nothing. The caller starts
+// it again when this returned true.
 func stopControllerService() bool {
 	if runtime.GOOS != "linux" {
 		return false
@@ -429,7 +428,7 @@ func stopControllerService() bool {
 		return false // not running (or no such service): nothing to stop, nothing to start again
 	}
 	if out, err := exec.Command("systemctl", "stop", "outpost-controller").CombinedOutput(); err != nil {
-		log.Printf("restore: could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", explainErr(err), strings.TrimSpace(string(out)))
+		log.Printf("could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", explainErr(err), strings.TrimSpace(string(out)))
 		return false
 	}
 	return true
