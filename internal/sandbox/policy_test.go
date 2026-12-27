@@ -92,8 +92,9 @@ func TestSandboxPolicyRoundTrip(t *testing.T) {
 
 func TestNeedsNetwork(t *testing.T) {
 	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "uv venv && uv pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x",
-		"curl https://x/y", "curl -fsSL https://x/y -o y", "npx vite build", "npx --yes create-thing", "mvn test", "mvn -q test", "gradle build", "./gradlew", "cd app && ./gradlew test"}
-	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test", "./curl-test.sh", "python3 curl.py", "cat gradlew.txt", "ls gradlew-files", "cat docs/npx.md"}
+		"curl https://x/y", "curl -fsSL https://x/y -o y", "npx vite build", "npx --yes create-thing", "mvn test", "mvn -q test", "gradle build", "wget https://x/y", "wget -q https://x/y", "apt install -y jq", "sudo apt -y install jq", "apt-get -qq update", "./mvnw", "./mvnw -q test",
+		"./gradlew", "cd app && ./gradlew test"}
+	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test", "./curl-test.sh", "python3 curl.py", "cat gradlew.txt", "ls gradlew-files", "cat docs/npx.md", "cat mvnw.cmd", "./wget-test.sh", "ls apt-cache.txt", "python3 adapt.py x"}
 	for _, c := range yes {
 		if !NeedsNetwork([]string{c}) {
 			t.Errorf("%q should need network", c)
