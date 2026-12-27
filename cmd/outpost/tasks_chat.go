@@ -606,19 +606,32 @@ func sortedCopy(in []string) []string {
 func (c *Controller) roundURLs(t *Task) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var out []string
-	for i := len(t.Messages) - 1; i >= 0; i-- {
-		m := t.Messages[i]
+	var urls [][]string
+	for _, m := range t.Messages {
 		if m.Round != t.Round || m.Role != "user" || m.Kind == "steer" || m.Superseded {
 			continue
 		}
-		text := m.Text
 		if m.LimitURLs {
-			text = strings.Join(m.AskURLs, "\n")
+			urls = append(urls, extractURLs(strings.Join(m.AskURLs, "\n")))
+		} else {
+			urls = append(urls, extractURLs(m.Text))
 		}
-		urls := extractURLs(text)
-		out = slices.DeleteFunc(out, func(u string) bool { return slices.Contains(urls, u) })
-		out = append(urls[:min(len(urls), webMaxURLs-len(out))], out...)
+	}
+	return newestURLs(urls)
+}
+
+// newestURLs joins the links of several messages, oldest first, without repeats. Of more than webMaxURLs those of the
+// newest messages stay.
+func newestURLs(byMessage [][]string) []string {
+	var out []string
+	for i := len(byMessage) - 1; i >= 0; i-- {
+		var older []string
+		for _, u := range byMessage[i] {
+			if len(older)+len(out) < webMaxURLs && !slices.Contains(out, u) {
+				older = append(older, u)
+			}
+		}
+		out = append(older, out...)
 	}
 	return out
 }

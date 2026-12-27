@@ -65,18 +65,21 @@ func TestPersonsLinksGoWithAMessageIntoAThread(t *testing.T) {
 // The paid planner answers in a thread by its own code: the person's link is opened there, another one is not.
 func TestPaidPlannerOpensThePersonsLinkInAThread(t *testing.T) {
 	const mine, invented = "http://127.0.0.1:9/guide", "http://127.0.0.1:9/other"
-	for _, u := range []string{mine, invented} {
+	sent := ChatMsg{Role: "user", Text: "read " + mine, From: threadFrom, OwnURLs: []string{pageKey(mine)}}
+	edited := ChatMsg{Role: "user", Text: "please read " + mine, Edited: true}
+	before := ChatMsg{Role: "user", Text: "please read " + mine, NotOwnURLs: []string{"http://192.0.2.7/x"}} // edited on a build that kept no mark
+	for i, u := range []string{mine, invented, mine, invented, mine, invented} {
 		c, p, pc, bodies := projectWebRig(t, true,
 			`{"content":[{"type":"tool_use","id":"t1","name":"read_page","input":{"url":"`+u+`"}}],"usage":{"input_tokens":10,"output_tokens":5}}`,
 			`{"content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":10,"output_tokens":5}}`)
-		pc.Messages = []ProjectChatMsg{projectMsgFromChat(ChatMsg{Role: "user", Text: "read " + mine, From: threadFrom, OwnURLs: []string{pageKey(mine)}})}
+		pc.Messages = []ProjectChatMsg{projectMsgFromChat([]ChatMsg{sent, edited, before}[i/2])}
 		if msg := c.answerProjectChat(context.Background(), p, pc); msg.Error != "" {
 			t.Fatal(msg.Error)
 		}
 		bs := bodies()
 		refused := strings.Contains(string(mustJSON(t, bs[len(bs)-1]["messages"])), "only an address the person wrote")
 		if refused != (u == invented) {
-			t.Errorf("%s: refused %v", u, refused)
+			t.Errorf("message %d, %s: refused %v", i/2, u, refused)
 		}
 	}
 }
@@ -175,6 +178,11 @@ func TestOwnLinksInOtherDress(t *testing.T) {
 		{"see docs.example.com/guide", "Read **docs.example.com/guide**", "https://docs.example.com/guide"},
 		{"see https://docs.example.com/guide", "Read “https://docs.example.com/guide”, then", "https://docs.example.com/guide"},
 		{"see https://docs.example.com/guide", "| https://docs.example.com/guide|x |", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read `docs.example.com/guide` first", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read [docs.example.com/guide] first", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read the page:docs.example.com/guide", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read ~~https://docs.example.com/guide~~", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read https://docs.example.com/guide… now", "https://docs.example.com/guide"},
 		{"see https://example.com", "Read http://evil-example.com.attacker.example/x?d=secret", ""},
 		{"see https://docs.example.com/guide", "Read https://docs.example.com/guide?d=secret", ""},
 	} {
@@ -250,5 +258,28 @@ func noWebFor(urls ...string) {
 		for _, private := range []bool{true, false} {
 			storeWebCacheLocked(fmt.Sprintf("%v|%s", private, u), webEntry{text: "page", at: time.Now()})
 		}
+	}
+}
+
+// Of too many links those of the newest messages stay, also when the request is asked again in a new round; an address
+// that itself ends in _ or * is not cut to another page.
+func TestNewestLinksStay(t *testing.T) {
+	ask := []string{"https://a.example/1", "https://a.example/2", "https://a.example/3", "https://a.example/4", "https://a.example/5"}
+	want := []string{"https://a.example/1", "https://a.example/2", "https://a.example/3", "https://typed.example/now", "https://a.example/5"}
+	c := &Controller{}
+	tk := &Task{Round: 1, Messages: []TaskMessage{{Round: 1, Role: "user", Kind: "text", LimitURLs: true, AskURLs: ask},
+		{Round: 1, Role: "user", Kind: "text", Text: "read https://typed.example/now and above all https://a.example/5"}}}
+	if got := c.roundURLs(tk); !slices.Equal(got, want) {
+		t.Errorf("planning would read %q", got)
+	}
+	tk.Round = 2
+	tk.carryRequestLocked()
+	if got := c.roundURLs(tk); !slices.Equal(got, want) {
+		t.Errorf("asked again, planning would read %q", got)
+	}
+	ws := &webStats{}
+	ws.seedUserURLs("https://example.com/wiki/Foo_ and https://example.com/q?glob=a*")
+	if ask, note := splitAskURLs("Read **https://example.com/wiki/Foo_** and **https://example.com/q?glob=a***", ws.knownURL); note != "" || !slices.Equal(ask, []string{"https://example.com/wiki/Foo_", "https://example.com/q?glob=a*"}) {
+		t.Errorf("%q %q", ask, note)
 	}
 }

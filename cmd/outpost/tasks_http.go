@@ -326,8 +326,8 @@ func splitAskURLs(prompt string, known func(string) bool) (ask []string, note st
 	for _, raw := range extractURLsMax(prompt, 1000) {
 		u, mine := raw, false
 		forms := addressForms(raw)
-		if strings.Contains(raw, "**") {
-			slices.Reverse(forms) // bold: the person may have written it so too, but the page is the one without the marks
+		if strings.HasSuffix(raw, "**") {
+			forms = append(forms[1:], raw) // the person may have typed it in bold too, but the page is the one without the marks
 		}
 		for _, form := range forms {
 			if known != nil && known(pageKey(form)) {
@@ -1242,22 +1242,23 @@ func (t *Task) carryRequestLocked() {
 	if from == 0 || from == t.Round {
 		return
 	}
-	var texts, images, urls []string
+	var texts, images []string
+	var urls [][]string
 	limit := false
 	for _, m := range t.Messages {
 		if m.Round == from && m.Role == "user" && !m.Superseded && (m.Kind == "text" || m.Kind == "answers") {
 			texts, images = append(texts, m.Text), append(images, m.Images...)
 			if m.LimitURLs { // a request a model wrote keeps its limit on which links are read
-				limit, urls = true, append(urls, m.AskURLs...)
+				limit, urls = true, append(urls, m.AskURLs)
 			} else {
-				urls = append(urls, extractURLs(m.Text)...)
+				urls = append(urls, extractURLs(m.Text))
 			}
 		}
 	}
 	t.Round++
 	carried := TaskMessage{Role: "user", Kind: "text", Text: strings.Join(texts, "\n\n"), Images: images}
 	if limit {
-		carried.LimitURLs, carried.AskURLs = true, urls
+		carried.LimitURLs, carried.AskURLs = true, newestURLs(urls)
 	}
 	t.addMsgLocked(carried)
 }

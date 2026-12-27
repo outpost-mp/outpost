@@ -124,19 +124,23 @@ func pageKey(raw string) string {
 }
 
 // bareHostRe finds an address typed without http:// in front (docs.example.com/guide).
-var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'*_|“‘«])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
+var bareHostRe = regexp.MustCompile(`(?i)(^|[\s(<"'*_|“‘«\x60\[:=>~])((?:[a-z0-9-]+\.)+[a-z]{2,}/` + urlRest + `*)`)
 
 // addressForms are an address as it stands in a text and, where they differ, the address without what a sentence puts
-// right behind it: a closing quote mark, a table's bar, the marks of bold and italic text.
+// right behind it: a closing quote mark, an ellipsis, a table's bar, the marks of bold and italic text.
 func addressForms(raw string) []string {
 	forms := []string{raw}
+	add := func(u string) {
+		if u != forms[len(forms)-1] {
+			forms = append(forms, u)
+		}
+	}
+	add(strings.TrimSuffix(raw, "**")) // only the marks of bold: an address may itself end in _ or *
 	plain := raw
-	if i := strings.IndexAny(plain, "”’»|"); i > 0 {
+	if i := strings.IndexAny(plain, "”’»|…"); i > 0 {
 		plain = plain[:i]
 	}
-	if plain = strings.TrimRight(plain, "*_.,;:!?"); plain != raw {
-		forms = append(forms, plain)
-	}
+	add(strings.TrimRight(plain, "*_~\\.,;:!?"))
 	return forms
 }
 
@@ -222,7 +226,7 @@ func (ch *Chat) ownURLsIn(text string) []string {
 
 // notWritten: the person did not write this user message, or only edited one that they had not written.
 func (m ChatMsg) notWritten() bool {
-	return m.Role == "user" && (m.Auto != "" || m.From != "" || m.Edited)
+	return m.Role == "user" && (m.Auto != "" || m.From != "" || m.Edited || len(m.NotOwnURLs) > 0) // the last: edited before Edited was kept
 }
 
 // notOwnURLs are the addresses in a message the person did not write that are not theirs, for when they edit it.
