@@ -223,7 +223,8 @@ different subnet from the controller needs a wider rule; Check cluster shows the
 
 The controller makes its own certificate. Nodes remember (pin) its fingerprint when they join and refuse any other.
 
-**The browser warns that the connection is not private.** Expected, see [The web UI](#the-web-ui).
+**The browser warns that the connection is not private.** Expected, see [The web UI](#the-web-ui). To end the warning, have Outpost
+[make a certificate other apps trust](operations.md#a-certificate-other-apps-trust) and add `outpost-ca.crt` to the browser or the system.
 
 **A node logs `controller certificate fingerprint mismatch`.** The controller's certificate changed. If you changed it,
 run the `outpost repin --fingerprint ...` command that the log shows, on that node. (Changing it under **Settings →
@@ -238,8 +239,9 @@ the controller at the address they were joined with. On each node run `outpost r
 keeps its name, settings and pools either way. If `repin` answers `flag provided but not defined: -controller`, the program
 installed there is older than the running node ([why](operations.md#commands-you-type-after-an-update)): use the **Add node** command. [Moving the controller](moving.md) has the rest.
 
-**A tool or script rejects the certificate.** Either install a certificate it trusts (**Settings → Security and tokens
-→ HTTPS certificate**), or tell that one tool to trust the controller's: `NODE_EXTRA_CA_CERTS` for Node-based editors,
+**A tool or script rejects the certificate.** Either have Outpost make a certificate other apps trust and add its
+`outpost-ca.crt` to the tool, or install a certificate of your own (both under **Settings → Security and tokens
+→ HTTPS certificate**, [more](operations.md#a-certificate-other-apps-trust)), or tell that one tool to trust the controller's: `NODE_EXTRA_CA_CERTS` for Node-based editors,
 `curl -k` for a quick test, `--trust` or `--fingerprint` for the `outpost` command line. See
 [Integration recipes](integrations.md).
 

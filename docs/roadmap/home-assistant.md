@@ -8,5 +8,5 @@ A real Home Assistant (2026.12.3) was connected both ways with a real llama.cpp 
 
 Ideas, not built:
 
-- Outpost could make a small certificate authority instead of one self-signed certificate, so Home Assistant (through Additional CA) accepts it without OpenSSL commands. It changes what every node pins and how some browsers treat the certificate, so it needs its own look.
+- Built since: Outpost makes a small certificate authority at the press of a button, so Home Assistant (through Additional CA) accepts it without OpenSSL commands. See [trusted-certificates.md](trusted-certificates.md).
 - The other outside APIs (Responses, Anthropic, Ollama) can still return a reply that is only thinking.
