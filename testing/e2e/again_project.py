@@ -60,7 +60,9 @@ async def pane_task(pg, a, b):
     main = next(c["id"] for c in l if c.get("main"))
     th = (await pg.evaluate(CALL, ["/api/chats", {"text": "a thread", "project_id": a, "parent_id": main}, None]))["id"]
     await opened(pg, a); await pg.evaluate("(h) => { location.hash = h; }", f"#/projects/{a}/pane/new")
-    f = pg.frame_locator("#pj-frame"); await f.locator("#pj-mode [data-mode=task]").click(); await f.locator("#chat-text").fill("write a poem")
+    await until(pg, "$('pj-frame').contentWindow.location.search.includes('embed=1') && $('pj-frame').contentDocument.readyState === 'complete'")
+    f = next(x for x in pg.frames if "embed=1" in x.url)  # frame_locator finds nothing in Firefox once the frame has held another page
+    await f.locator("#pj-mode [data-mode=task]").click(); await f.locator("#chat-text").fill("write a poem")
     await pg.route("**/api/chats/task", answer({"task": "task_x", "chat": th})); await f.locator("#chat-send").click()
     try: await until(pg, f"location.hash === '#/projects/{a}/pane/{th}'", 5000)
     finally: await pg.unroute("**/api/chats/task")

@@ -148,7 +148,11 @@ window.addEventListener('message', (e) => {
 });
 function pvLoad(it) {
   pvSend = pvMsg(it);
-  $('pv-frame').src = '/preview/frame?n=' + ++pvSeq; // a fresh document for every show
+  // A fresh frame for every show: the text of the one before, written while its frame was already leaving, stopped the
+  // frame from going on in Firefox, and the older version stayed on screen. It also leaves nothing for Back to step through.
+  const old = $('pv-frame'), f = old.cloneNode(false);
+  f.src = '/preview/frame?n=' + ++pvSeq;
+  old.replaceWith(f);
 }
 
 function pvDownload() {
