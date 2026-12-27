@@ -155,7 +155,9 @@ func TestJobFilesMakeRoom(t *testing.T) {
 	c.mu.Lock()
 	var js []*JobRec
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
-		js = append(js, add(id))
+		j := add(id)
+		j.filesUntil = int64(len(js) + 1)
+		js = append(js, j)
 	}
 	c.trimJobFilesLocked()
 	c.dropJobLocked("b")

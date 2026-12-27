@@ -554,7 +554,7 @@ func (c *Controller) handleNodeMessageLocked(nodeID string, env *Envelope, res *
 			return
 		}
 		j := c.jobs[res.JobID]
-		if j == nil || j.NodeID == nodeID && j.Status == "lost" {
+		if j == nil || j.NodeID == nodeID && (j.Status == "lost" || j.Status == "cancelled") {
 			go c.releaseJobFiles(nodeID, &res.JobResult) // nobody will fetch its big files: the node deletes them now
 		}
 		if j == nil || j.NodeID != nodeID {

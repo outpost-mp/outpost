@@ -132,8 +132,9 @@ $('run-go').onclick = async () => {
   catch (e) { if (!here()) toast(e.message, 5000); $('run-err').textContent = e.message; $('run-err').classList.toggle('hidden', !here()); }
   $('run-go').disabled = false;
 };
+let jobCopied = 0; // when the open job's files were last seen on their way
 function openJob(id) {
-  clearTimeout(jobTimer); openJobId = id;
+  clearTimeout(jobTimer); openJobId = id; jobCopied = 0;
   ['job-title', 'job-status', 'job-kv', 'job-out', 'job-files'].forEach((x) => { $(x).innerHTML = ''; }); $('job-out')._h = $('job-files')._h = null; // nothing of the job shown before
   $('job-status').className = 'pill hidden'; ['job-err', 'job-cleaned', 'job-cancel'].forEach((x) => $(x).classList.add('hidden'));
   openModal('modal-job'); pollJob();
@@ -176,7 +177,8 @@ async function pollJob() {
   const live = j.status === 'running' || j.status === 'dispatched';
   $('job-cancel').classList.toggle('hidden', !live);
   $('job-cancel').onclick = () => post(`/api/jobs/${id}/cancel`).then(() => toast('Cancel sent')).catch((e) => toast(e.message));
-  const recent = j.ended && (srvNow() - new Date(j.ended)) < 15000;
+  if (j.files_state === 'fetching') jobCopied = Date.now(); // the node deletes the folder a moment after the copy
+  const recent = (j.ended && (srvNow() - new Date(j.ended)) < 15000) || Date.now() - jobCopied < 15000;
   if (live || j.files_state === 'fetching' || (j.kind === 'exec' && !j.cleaned && recent)) jobTimer = setTimeout(pollJob, live ? 500 : 1500);
 }
 

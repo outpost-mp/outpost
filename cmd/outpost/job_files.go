@@ -60,7 +60,6 @@ func (c *Controller) bringJobFilesLocked(j *JobRec) {
 		return
 	}
 	j.Files, j.filesBytes = jobFilesComing, total
-	c.trimJobFilesLocked()
 	go c.bringJobFiles(j.ID, j.NodeID, big, total)
 }
 
@@ -71,6 +70,7 @@ func (c *Controller) bringJobFiles(id, node string, files []FileEntry, total int
 	j := c.jobs[id]
 	if err == nil && j != nil {
 		j.Files, j.filesUntil = jobFilesHere, monoNow()+int64(jobFilesKeep)
+		c.trimJobFilesLocked() // only now: a copy that fails must not cost the files of other commands
 		c.mu.Unlock()
 		return
 	}
@@ -107,8 +107,10 @@ func (c *Controller) copyJobFiles(id, node string, files []FileEntry, total int6
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), jobFilesLimit)
 	defer cancel()
-	_, err = c.fetchJobFiles(ctx, node, id, files, dir, nil)
-	return err
+	if _, err = c.fetchJobFiles(ctx, node, id, files, dir, nil); err != nil {
+		return refuse(err) // it may have refused them before it asked the node for anything
+	}
+	return nil
 }
 
 // dropJobFilesLocked deletes the files kept for a job, or leaves that to the copy that is still running when the job
@@ -127,14 +129,18 @@ func (c *Controller) trimJobFilesLocked() {
 	for _, j := range c.jobs {
 		sum += j.filesBytes
 	}
-	for _, id := range c.jobOrder {
-		if sum <= jobFilesTotal {
+	for sum > jobFilesTotal {
+		var old *JobRec // by when they came, not by when the command started: one may run for a day
+		for _, j := range c.jobs {
+			if j.Files == jobFilesHere && (old == nil || j.filesUntil < old.filesUntil) {
+				old = j
+			}
+		}
+		if old == nil {
 			return
 		}
-		if j := c.jobs[id]; j != nil && j.Files == jobFilesHere {
-			sum -= j.filesBytes
-			c.dropJobFilesLocked(j, "Files over 1 MB were deleted to make room for those of newer commands. Run the command again to get them.")
-		}
+		sum -= old.filesBytes
+		c.dropJobFilesLocked(old, "Files over 1 MB were deleted to make room for those of newer commands. Run the command again to get them.")
 	}
 }
 
@@ -192,6 +198,10 @@ func (c *Controller) handleJobFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		file, err := os.Open(p)
+		if errors.Is(err, os.ErrNotExist) { // deleted since the look above
+			writeJSON(w, 410, map[string]string{"error": "the file was just deleted: run the command again to get it"})
+			return
+		}
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": explainErr(err)})
 			return
