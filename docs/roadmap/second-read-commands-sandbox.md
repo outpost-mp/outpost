@@ -29,4 +29,5 @@ The sandbox, tool scripts, tools on a node and what tests and Run code get back 
 - macOS: a node started by the system does not find Homebrew's or Go's own folder. Whether a root service should run programs
   from folders a user owns is the owner's choice.
 - `go run` in Run code builds the standard library each time, within the 60-second limit.
-- A connector program that failed its first test at a busy start stays off until its switch is used or the node restarts.
+- A node that failed its first test of the sealed space for connector programs at a busy start kept them off until the switch
+  was used or the node restarted. Built since: [connector-check-again.md](connector-check-again.md).
