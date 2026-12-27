@@ -335,7 +335,10 @@ func (h *sealedApp) api(b *sealedBox, v *sealedVersion) http.Handler {
 		}
 		r.RemoteAddr = "127.0.0.1:0" // a socket has none
 		ctx := context.WithValue(r.Context(), sealedUserKey{}, b.uid)
-		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, minCtxKey{}, minCtx{h.kind.MinCtx, h.kind.Name})))
+		if strings.HasPrefix(r.URL.Path, "/v1/") { // the app's own prompts; what it hands on over MCP suits any model
+			ctx = context.WithValue(ctx, minCtxKey{}, minCtx{h.kind.MinCtx, h.kind.Name})
+		}
+		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -542,6 +545,25 @@ func (c *fewConn) Close() error {
 func (h *sealedApp) start(uid string, now bool) (*sealedBox, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
+	return h.startInTurn(uid, now)
+}
+
+// startKnown is start for a copy that nobody asked for in this moment: when its data was deleted meanwhile it stays
+// gone, and the box is nil.
+func (h *sealedApp) startKnown(uid string, now bool) (*sealedBox, error) {
+	h.turn.Lock() // deleting holds it from its first step to its last
+	defer h.turn.Unlock()
+	h.mu.Lock()
+	known := h.st.Accounts[uid] != nil
+	h.mu.Unlock()
+	if !known {
+		return nil, nil
+	}
+	return h.startInTurn(uid, now)
+}
+
+// startInTurn is for a caller that holds h.turn.
+func (h *sealedApp) startInTurn(uid string, now bool) (*sealedBox, error) {
 	if h.c.currentUser(uid) == nil {
 		return nil, errors.New("this account is switched off or gone")
 	}
@@ -808,7 +830,7 @@ func (h *sealedApp) keep() {
 	h.mu.Unlock()
 	for id, run := range want {
 		if run && h.c.currentUser(id) != nil {
-			if _, err := h.start(id, false); err != nil {
+			if _, err := h.startKnown(id, false); err != nil {
 				log.Printf(h.kind.Name+": %v", explainErr(err))
 			}
 		} else if err := h.stop(id); err != nil {

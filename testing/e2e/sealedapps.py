@@ -27,6 +27,7 @@ async def walk(cx, pg, id):
     now = {**base, "port": port}
     side = {"v": None}
     calls = []
+    refuse = {"on": False}
     assert not await pg.is_visible(f"#side-{id}")
 
     # 1. the real answer of this controller
@@ -38,6 +39,8 @@ async def walk(cx, pg, id):
 
     async def answer(route):
         r = route.request
+        if refuse["on"] and r.method != "GET":
+            return await route.fulfill(status=502, json={"error": "could not look for a new version: no route"})
         if r.method != "GET":
             body = json.loads(r.post_data or "{}")
             calls.append((r.method, r.url.split(f"/api/apps/{id}")[1], body))
@@ -90,6 +93,17 @@ async def walk(cx, pg, id):
     await pg.get_by_text(f"Delete everything sam's {name} keeps?").wait_for(state="hidden")
     assert not calls, calls
     assert await card.locator("tr", has_text="kim").get_by_role("button").count() == 0
+    says = pg.get_by_text(f"{name} is up to date")
+    refuse["on"] = True
+    await card.get_by_role("button", name="Check now").click()
+    await pg.get_by_text("could not look for a new version").first.wait_for()
+    await pg.wait_for_timeout(300)
+    assert not await says.count(), "up to date after a check that failed"
+    refuse["on"] = False
+    await card.get_by_role("button", name="Check now").click()
+    await says.wait_for()
+    assert [c[1] for c in calls] == ["/check"], calls
+    calls.clear()
     await again(newer=True)
     await card.get_by_role("button", name="Update now").wait_for()
     await again(newer=False, job={"error": f"{name} 1.2 did not start for everyone, so Outpost went back to 1.1.1."})

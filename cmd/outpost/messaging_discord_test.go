@@ -543,3 +543,14 @@ func TestDiscordText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Discord's numbers are for good, unlike Telegram's: a bot that nobody wrote to for a week still knows what it handled last.
+func TestDiscordReadsWhatItMissedAfterAQuietWeek(t *testing.T) {
+	const quiet = 8 * 24 * time.Hour
+	_, s := dcRig(t, func(c *Controller, s *dcStub) {
+		handled := s.message("77", "before", quiet)
+		s.history = []map[string]any{handled, s.message("77", "/help", time.Minute)}
+		c.msgr.st.Bots["discord"].Next, c.msgr.st.Bots["discord"].NextAt = dcSeq(handled["id"].(string))+1, time.Now().Add(-quiet)
+	})
+	s.wait(0, "to chat with your models")
+}

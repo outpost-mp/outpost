@@ -83,8 +83,9 @@ function appsPoll() {
   if (document.hidden) { appsTimer = setTimeout(appsPoll, 2000); return; }
   appsLoad();
 }
+// appSend asks for something and says how it went; false when it failed.
 async function appSend(id, method, path, body, said) {
-  try { apps[id] = await api('/api/apps/' + id + path, { method, body: JSON.stringify(body || {}) }); appDraw(id); appsPollLater(); if (said) toast(said); } catch (e) { toast(e.message); appsLoad(); }
+  try { apps[id] = await api('/api/apps/' + id + path, { method, body: JSON.stringify(body || {}) }); appDraw(id); appsPollLater(); if (said) toast(said); return true; } catch (e) { toast(e.message); appsLoad(); return false; }
 }
 for (const [id, t] of Object.entries(APPS)) {
   const body = $('ig-' + id + '-body');
@@ -103,7 +104,7 @@ for (const [id, t] of Object.entries(APPS)) {
     try {
       switch (act) {
         case 'install': await appSend(id, 'POST', '/install'); break;
-        case 'check': await appSend(id, 'POST', '/check'); if (apps[id] && !apps[id].newer && !apps[id].check_error) toast(t.name + ' is up to date'); break;
+        case 'check': if (await appSend(id, 'POST', '/check') && !apps[id].newer) toast(t.name + ' is up to date'); break;
         case 'restart': await appSend(id, 'POST', who + '/restart', {}, t.name + ' restarts'); break;
         case 'forget': await appSend(id, 'DELETE', who, {}, 'Deleted'); break;
         case 'remove': await appSend(id, 'DELETE', '', {}, t.name + ' is removed'); break;
