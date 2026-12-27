@@ -71,12 +71,6 @@ func runFakeLlamaServer(args []string) {
 		}
 		w.WriteHeader(200)
 	})
-	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) { // as a real one started with a key: not without it
-		// $OUTPOST_FAKE_NOKEY: a build that does not ask for the key here.
-		if key := os.Getenv("LLAMA_API_KEY"); key != "" && os.Getenv("OUTPOST_FAKE_NOKEY") == "" && r.Header.Get("Authorization") != "Bearer "+key {
-			w.WriteHeader(401)
-		}
-	})
 	// $OUTPOST_FAKE_ASKED names a folder: the first small server that is asked something is in trouble (node_engines_second_read_test.go).
 	// $OUTPOST_FAKE_TROUBLE says how: "" gives that request no answer, "card" fails it and all that follow, as with a lost
 	// graphics card, "stop" answers it as llama-server does when it is asked to end.
@@ -108,12 +102,18 @@ func runFakeLlamaServer(args []string) {
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { small(w, r, answer) })
 	}
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) { // as a real one started with a key: not without it
+		// $OUTPOST_FAKE_NOKEY: a build that does not ask for the key here.
+		if key := os.Getenv("LLAMA_API_KEY"); key != "" && os.Getenv("OUTPOST_FAKE_NOKEY") == "" && r.Header.Get("Authorization") != "Bearer "+key {
+			w.WriteHeader(401)
+		}
+	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
+		w.Header().Set("Content-Type", "text/event-stream")
 		if slices.Contains(args, "--mmproj") && slices.Contains(args, "--no-mmproj-offload") { // the speech server
 			small(w, r, `{"choices":[{"message":{"content":"hello"}}]}`)
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
 		// $OUTPOST_FAKE_POOL names a file that says what goes wrong (node_poolcheck_test.go); each question goes on record beside it.
 		if f := os.Getenv("OUTPOST_FAKE_POOL"); f != "" {
 			body, _ := io.ReadAll(r.Body)
