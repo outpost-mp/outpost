@@ -15,7 +15,8 @@ import (
 // port or its key any more. systemd clears up after a service by itself; launchd does so only for programs in the
 // node's own process group (the picture server and vLLM have their own), and for a node started by hand nobody does.
 //
-// Nothing here can help when the node is killed outright (kill -9, or the system is out of memory).
+// Nothing here can help when the node crashes or is killed outright (kill -9, or the system is out of memory): see
+// node_leftovers_unix.go and node_leftovers_windows.go.
 
 // How long a node may take to end before whatever still runs is killed. What takes longest is saving the chats' caches
 // (kvStopBudget) and a vLLM that does not listen (vllmStop).
@@ -148,8 +149,9 @@ func (n *Node) replaceProcess(start func()) {
 type childSet struct {
 	mu       sync.Mutex
 	m        map[*child]bool
-	starting int  // programs being started right now, not in m yet
-	closed   bool // killAll was there: nothing is started any more
+	notes    string // where the notes for the next node are (node_leftovers_unix.go); set before the first start
+	starting int    // programs being started right now, not in m yet
+	closed   bool   // killAll was there: nothing is started any more
 }
 
 // start starts c's program and remembers it until it has ended. One that was being started when killAll came is killed
@@ -163,6 +165,9 @@ func (s *childSet) start(c *child) error {
 	s.starting++
 	s.mu.Unlock()
 	err := c.cmd.Start() // without the lock: it hangs when the program is on a disk that does not answer
+	if err == nil {
+		c.untie = tieServer(s.notes, c.cmd.Process.Pid, c.how.group)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.starting--
@@ -171,7 +176,7 @@ func (s *childSet) start(c *child) error {
 	}
 	if s.closed {
 		killProgram(c.cmd, c.how.group)
-		go func() { _ = c.cmd.Wait() }() // the only Wait: the caller gets no child
+		go func() { _ = c.cmd.Wait(); c.untie() }() // the only Wait: the caller gets no child
 		return errLeaving
 	}
 	if s.m == nil {
@@ -182,6 +187,7 @@ func (s *childSet) start(c *child) error {
 }
 
 func (s *childSet) gone(c *child) {
+	c.untie()
 	s.mu.Lock()
 	delete(s.m, c)
 	s.mu.Unlock()

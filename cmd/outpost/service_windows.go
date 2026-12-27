@@ -155,16 +155,18 @@ func newKillOnCloseJob() *killJob {
 	return &killJob{h: h}
 }
 
-func (j *killJob) add(cmd *exec.Cmd) {
+func (j *killJob) add(cmd *exec.Cmd) { _ = j.addPID(cmd.Process.Pid) }
+
+func (j *killJob) addPID(pid int) error {
 	if j.h == 0 {
-		return
+		return errors.New("Windows made no job object")
 	}
-	ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	ph, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
-		return
+		return err
 	}
 	defer windows.CloseHandle(ph)
-	_ = windows.AssignProcessToJobObject(j.h, ph)
+	return windows.AssignProcessToJobObject(j.h, ph)
 }
 
 func (j *killJob) close() {

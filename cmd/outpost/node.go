@@ -342,6 +342,8 @@ func runNode(args []string) error {
 	}
 
 	n.watchStopSignals() // before anything is started that would have to be stopped
+	n.kids.notes = serverNotesDir(*data)
+	endLeftServers(n.kids.notes) // the lock is ours: whoever started them is gone
 	n.leaveOldCluster()
 	n.loadPaused()
 	n.loadRest()
