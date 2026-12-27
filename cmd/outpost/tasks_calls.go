@@ -626,6 +626,10 @@ func (c *Controller) nodeLabel(id string) string {
 func (c *Controller) nodeCtx(id string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.nodeCtxLocked(id)
+}
+
+func (c *Controller) nodeCtxLocked(id string) int {
 	n := c.nodes[id]
 	if n == nil || n.LoadPrefs == nil {
 		return 8192

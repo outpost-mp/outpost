@@ -48,6 +48,8 @@ For a self-signed certificate, n8n's HTTP Request node has an *Ignore SSL Issues
 
 ## Home Assistant
 
+The steps are also in short under **Settings → Integrations → Home Assistant**.
+
 Home Assistant runs wherever you already have it; Outpost does not install or host it. It can be connected both ways, and you can do either one alone:
 
 - [Home Assistant thinks with your cluster's models](#home-assistant-uses-your-models): its voice and text assistant controls your devices, and the model runs on your nodes.
@@ -159,7 +161,37 @@ By default the bridge starts the program again for every connection. A server th
 
 **Tried on 2026-12-22** with Supergateway 4.5.0 and a small test server on one Linux machine: Outpost listed its tool with the right key and was refused with a wrong one. Not tried: `--stateful`, a tool call from a chat, two machines, macOS, Windows, and any published MCP server.
 
+## Hermes in Outpost
+
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research) is an assistant that works on longer jobs by itself, remembers how you work and can run on a schedule. Outpost can install it on the controller, give every account its own, and keep it up to date. To run Hermes on your own computer instead, see [the next section](#hermes-agent).
+
+**Set it up (admin).**
+1. Open **Settings → Integrations → Hermes** and choose **Install Hermes**. Outpost downloads the makers' own release from Docker Hub (about 1.4 GB, no Docker needed), unpacks it (about 4 GB), starts it once to see that it works, and switches it on. The controller needs about 8 GB of free disk while it installs.
+2. [Load a model](models.md) with a context of 64,000 or more. Hermes refuses to work with less.
+3. If the controller has a firewall, open TCP port **8446** beside 8443: Hermes's page has a port of its own.
+
+**Use it.** **Hermes** in the sidebar opens your Hermes in a new tab. The first time takes about half a minute. If Outpost uses its own certificate, the browser shows its warning once more for this port. There is nothing to sign in to: your Outpost sign-in counts, and signing out of Outpost closes Hermes's page too.
+
+**What it does with your cluster.** Hermes is set up to use Outpost and nothing else has to be filled in:
+- It thinks with your nodes' models. It asks the controller, and the controller picks the node, among those whose loaded model has room for 64,000 tokens.
+- It can hand Outpost tasks and read their results, through the [MCP server](chat-and-api.md#connect-an-agent-hermes-aider-open-webui-and-others). It acts as your account: it reaches your tasks, not other people's. The settings under **Settings → Connections → MCP server**, such as whether an agent may approve plans, count for Hermes too.
+
+**What it can reach.** Hermes can run commands, so each one is sealed off on the controller. It sees its own files and the public internet. It does not see Outpost's keys and data, other accounts' Hermes, other programs, or your home network (so no NAS or printer either). It holds no Outpost password or token. The internet goes through the controller, web pages only (http and https); with Local-only mode on there is none. Each may use up to 3 GB of memory.
+
+**Good to know.**
+- Once opened, a Hermes stays running (about 0.6 GB of memory each), because its schedules need it. It stops when Hermes is switched off, when the account is disabled, and when the controller has less than 1 GB of free disk.
+- **Updates** come at night, between 2 and 5 o'clock on the controller's clock, or when you choose **Update now**. The new version is tried first with empty data, then each running Hermes is restarted on it, which ends what it is doing at that moment. If one does not come up again, everybody goes back to the version before; what the new version changed in someone's data by then stays changed.
+- **Backups:** Outpost's backups do not hold what Hermes remembers. It is in `hermes/home/` in the controller's data folder.
+- **Delete data…** beside an account removes everything its Hermes keeps. Deleting the account does too. **Remove Hermes…** removes the program and everybody's data.
+
+**Not available** when the controller runs in a container, on Windows or on a Mac, or was not installed as a service.
+
+**Untested:** the real cluster, arm64 controllers, and controllers on another Linux than Debian 13.
+
 ## Hermes Agent
+
+This is about Hermes on your own computer. For one that Outpost installs and runs, see [above](#hermes-in-outpost).
+
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research) can run on your cluster's models: it runs on your own machine, and the thinking happens on your nodes.
 

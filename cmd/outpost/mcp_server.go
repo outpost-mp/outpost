@@ -48,7 +48,10 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		c.mu.Lock()
-		if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
+		own := c.hermesUserLocked(r) // from the account's own Hermes, which holds no key (hermes_run.go)
+		if own != nil {
+			ok = true
+		} else if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it
 			ok = true
 		}
 		if i := c.bearerAPIToken(r); !ok && i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "mcp") {
@@ -63,7 +66,10 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		if ok {
 			// Fail closed: a session or token whose account is gone or disabled
 			// (identify returns nil) is refused too, not treated as the admin.
-			u := c.identify(r)
+			u := own
+			if u == nil {
+				u = c.identify(r)
+			}
 			if u == nil {
 				writeJSON(w, 403, map[string]string{"error": "the account this token belongs to is switched off or gone"})
 				return

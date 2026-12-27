@@ -428,7 +428,7 @@ func (c *Controller) updateUserLocking(r *http.Request, req userChange) (code in
 	}
 	if stop {
 		// Nothing keeps writing files, running commands or pushing for an account that is off.
-		after = append(after, func() { c.stopWorkOf(id, "", "the account was switched off") })
+		after = append(after, func() { c.stopWorkOf(id, "", "the account was switched off"); c.herm.wake.fire() })
 	}
 	return 200, v, after
 }

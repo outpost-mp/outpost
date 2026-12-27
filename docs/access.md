@@ -81,6 +81,10 @@ Typed commands that change something (`/start`, `/load`, `/unload`, `/ssh`) run 
 every person's), under the same rules as in the web UI; its chat tools reach only chats the caller started through MCP. It cannot reach accounts, tokens, backups, certificates, settings, public links, SSH or saved
 APIs, and it never approves a plan held for a click.
 
+**Hermes** ([installed by Outpost](integrations.md#hermes-in-outpost)) acts as the account it belongs to and reaches the model
+APIs and `/mcp` only. Its page, on port 8446, needs that account's browser sign-in; no API token opens it, and an admin cannot open
+somebody else's.
+
 **A node** fetches model files, llama.cpp builds, tools and Outpost releases, the input files of jobs that were sent
 to it, and reports on those jobs only. Its key is no sign-in. A node is believed about what it has loaded (see the
 threat model).

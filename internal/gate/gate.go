@@ -388,6 +388,12 @@ func (g *Gate) allowed(e Exit, a netip.Addr) error {
 	return nil
 }
 
+// Public says why an address is not one on the public internet: this machine, its networks, private and special ranges, and
+// everything while local-only mode is on.
+func Public(a netip.Addr) error {
+	return (&Gate{opt: Options{Local: localNetworks}}).allowed(Exit{}, a)
+}
+
 // localNetworks reads the networks of this machine's interfaces.
 func localNetworks() ([]netip.Prefix, error) {
 	as, err := net.InterfaceAddrs()
