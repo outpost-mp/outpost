@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,5 +46,43 @@ func TestStoppedDownloadWithItsNoteIsInterrupted(t *testing.T) {
 	n.cleanupModels(ModelCleanup{Incomplete: true})
 	if exists(dir) {
 		t.Error("the clean-up of unfinished downloads left it")
+	}
+}
+
+// Stop reaches every request for the model: also one that waits for the download that is running, which would otherwise
+// begin where that one was stopped.
+func TestStopAlsoStopsTheWaitingDownload(t *testing.T) {
+	data := bytes.Repeat([]byte("x"), 4000)
+	asked := make(chan struct{}, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		w.Header().Set("Content-Length", "4000")
+		w.Write(data[:1000])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	n := testNode(t)
+	mf := ModelFetch{Name: "m", Base: srv.URL, Files: []ModelFetchFile{{ModelFile: ModelFile{Path: "a.gguf", Bytes: 4000, SHA256: sumHex(data)}, URL: srv.URL + "/acme/m/resolve/main/a.gguf"}}}
+	n.fetchAsked(mf)
+	<-asked
+	n.fetchAsked(mf)
+	waitFor(t, func() bool { // the second one waits its turn
+		n.copies.mu.Lock()
+		defer n.copies.mu.Unlock()
+		turn := n.copies.by["model m"]
+		return turn != nil && turn.users == 2
+	})
+	n.stopFetch("m")
+	waitFor(t, func() bool { return len(n.opsUnderWay()) == 0 || len(asked) > 0 })
+	if len(asked) > 0 {
+		t.Error("the waiting request went on with the download that was stopped")
+		n.stopFetch("m")
+	}
+	waitFor(t, func() bool { return len(n.opsUnderWay()) == 0 })
+	n.fetchMu.Lock()
+	defer n.fetchMu.Unlock()
+	if len(n.fetchStops) != 0 {
+		t.Errorf("%d stopped downloads are still noted", len(n.fetchStops))
 	}
 }

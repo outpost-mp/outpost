@@ -105,16 +105,16 @@ type Node struct {
 	mcp         nodeMCP     // MCP servers that run as a program (node_mcp.go); its own lock
 	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
 	peer        peerState
-	artifacts   map[string]string      // "<job>/<path>" -> file on disk, served to the controller
-	disk        nodeDisk               // what Outpost's folders take, and the storage limit (node_storage.go)
-	down        linkDown               // why there is no connection to the controller, or was none (node_uptime.go)
-	busyModels  map[string]int         // models being written right now; cleanup skips them
-	fetchMu     sync.Mutex             // guards fetchStops
-	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
-	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
-	otherCfg    *NodeConfig            // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
-	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
-	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
+	artifacts   map[string]string              // "<job>/<path>" -> file on disk, served to the controller
+	disk        nodeDisk                       // what Outpost's folders take, and the storage limit (node_storage.go)
+	down        linkDown                       // why there is no connection to the controller, or was none (node_uptime.go)
+	busyModels  map[string]int                 // models being written right now; cleanup skips them
+	fetchMu     sync.Mutex                     // guards fetchStops
+	fetchStops  map[string]map[*fetchStop]bool // model downloads asked for, by model name, so Pause can stop them
+	verifyMu    sync.Mutex                     // serialises model re-checks (node_verify.go)
+	otherCfg    *NodeConfig                    // the other copy of node.json when the two are not the same (otherNodeConfig); under fpMu
+	scopes      map[string]*cacheScope         // task build caches in use (node_pkgcache.go)
+	kvMu        sync.Mutex                     // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
 	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
 	kvGone      map[string]bool // chat caches the controller dropped
@@ -878,8 +878,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.fetch":
 			var mf ModelFetch
 			if json.Unmarshal(env.Body, &mf) == nil {
-				end := n.opBegin("model.fetch", mf.Name)
-				go func() { defer end(); defer n.oneCopy("model " + mf.Name)(); n.fetchModel(mf) }()
+				n.fetchAsked(mf)
 			}
 		case "model.load":
 			var ml ModelLoad
