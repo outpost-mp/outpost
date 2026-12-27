@@ -216,7 +216,7 @@ func (t *trayApp) loop() {
 			misses = 0
 			t.follow(st.Version)
 		}
-		if st == nil && runtime.GOOS == "windows" && !t.service && (first || (!recent && misses >= 3)) {
+		if st == nil && runtime.GOOS == "windows" && !t.service && t.mayStart() && (first || (!recent && misses >= 3)) {
 			t.startNode()
 			misses = 0
 		}
@@ -225,6 +225,9 @@ func (t *trayApp) loop() {
 		time.Sleep(3 * time.Second)
 	}
 }
+
+// mayStart: a node that was removed in the web UI ends again at once, so the tray must not go on starting it.
+func (t *trayApp) mayStart() bool { return !nodeWasRemoved(filepath.Join(t.dataDir, "node.json")) }
 
 // follow changes to the version the node runs, once for each: it was updated or rolled back while the icon stayed.
 func (t *trayApp) follow(version string) {
