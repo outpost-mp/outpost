@@ -102,8 +102,9 @@ func (s *stubHermes) runs(unit string) bool {
 	defer s.mu.Unlock()
 	return s.units[unit] != nil
 }
-func (s *stubHermes) lastWords(string) string { return "it said so" }
-func (s *stubHermes) own(string, int) error   { return nil }
+func (s *stubHermes) lastWords(string) string           { return "it said so" }
+func (s *stubHermes) own(string, int) error             { return nil }
+func (s *stubHermes) ownIn(*os.Root, string, int) error { return nil }
 
 // hermesFixture is a controller with an installed Hermes, an admin, sam and the switched-off kim.
 func hermesFixture(t *testing.T) (*Controller, *stubHermes) {

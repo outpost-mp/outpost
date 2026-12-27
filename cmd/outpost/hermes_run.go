@@ -71,6 +71,7 @@ type hermesHost interface {
 	active(unit string) (bool, error)
 	lastWords(unit string) string // the end of its log
 	own(path string, uid int) error
+	ownIn(r *os.Root, name string, uid int) error // the same for something in a folder that the box can write to
 }
 
 type systemdHost struct{}
@@ -136,6 +137,8 @@ func (s systemdHost) lastWords(unit string) string {
 }
 
 func (systemdHost) own(path string, uid int) error { return os.Chown(path, uid, uid) }
+
+func (systemdHost) ownIn(r *os.Root, name string, uid int) error { return r.Lchown(name, uid, uid) }
 
 // hermesProps are the rules of a box's unit.
 //
@@ -278,7 +281,7 @@ func (h *hermes) writeSkill(home string, uid int) error {
 	defer r.Close()
 	for _, d := range []string{"skills", "skills/outpost"} {
 		if err := r.Mkdir(d, 0o755); err == nil {
-			_ = r.Lchown(d, uid, uid)
+			_ = h.host.ownIn(r, d, uid)
 		}
 	}
 	const name = "skills/outpost/SKILL.md"
@@ -288,7 +291,7 @@ func (h *hermes) writeSkill(home string, uid int) error {
 		return nil
 	}
 	_, err = f.WriteString(hermesSkill)
-	return errors.Join(err, f.Close(), r.Lchown(name, uid, uid))
+	return errors.Join(err, f.Close(), h.host.ownIn(r, name, uid))
 }
 
 // openBox makes the controller's side of a box: the three sockets and who answers on them.
