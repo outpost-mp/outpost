@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,7 +78,7 @@ func TestOAuthTokenAnswersInTheWild(t *testing.T) {
 }
 
 // askingSSH is a server that takes a password only as an answer to a question, as FreeBSD and PAM setups do.
-func askingSSH(t *testing.T, ask func(q ssh.KeyboardInteractiveChallenge) error) (*Controller, *SSHServer) {
+func askingSSH(t *testing.T, ask func(q ssh.KeyboardInteractiveChallenge) error, more ...func(*ssh.ServerConfig)) (*Controller, *SSHServer) {
 	t.Helper()
 	c, srv, _ := sshFixture(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -95,6 +97,9 @@ func askingSSH(t *testing.T, ask func(q ssh.KeyboardInteractiveChallenge) error)
 				cfg := &ssh.ServerConfig{MaxAuthTries: 3, KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, q ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
 					return nil, ask(q)
 				}}
+				for _, f := range more {
+					f(cfg)
+				}
 				cfg.AddHostKey(srv.hostKey)
 				sc, chans, reqs, err := ssh.NewServerConn(conn, cfg)
 				if err != nil {
@@ -149,6 +154,12 @@ func TestSSHPasswordAsAQuestion(t *testing.T) {
 			}
 			return one(q, "Verification code: ", "123456")
 		}, "one-time code"},
+		"only a code": {func(q ssh.KeyboardInteractiveChallenge) error {
+			if a, err := q("", "", []string{"Verification code: "}, []bool{false}); err == nil && len(a) > 0 {
+				t.Error("the password was given as the one-time code")
+			}
+			return fmt.Errorf("no")
+		}, "one-time code"},
 		"not a password": {func(q ssh.KeyboardInteractiveChallenge) error {
 			a, err := q("", "", []string{"Favourite colour: "}, []bool{true})
 			if err == nil && len(a) > 0 && a[0] == "hunter22" {
@@ -167,6 +178,34 @@ func TestSSHPasswordAsAQuestion(t *testing.T) {
 				t.Errorf("want %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// A wrong password counted twice at a server that takes it both ways, so the account was locked after half the tries.
+func TestSSHWrongPasswordIsSentOnce(t *testing.T) {
+	var plain, asked atomic.Int32
+	c, s := askingSSH(t, func(q ssh.KeyboardInteractiveChallenge) error {
+		if a, err := q("", "", []string{"Password: "}, []bool{false}); err == nil && len(a) > 0 {
+			asked.Add(1)
+		}
+		return fmt.Errorf("no")
+	}, func(cfg *ssh.ServerConfig) {
+		cfg.PasswordCallback = func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+			plain.Add(1)
+			return nil, fmt.Errorf("no")
+		}
+	})
+	if _, err := c.sshConnect(t.Context(), s); !errors.Is(err, errSSHPassword) || plain.Load() != 1 || asked.Load() != 0 {
+		t.Errorf("%v; sent %d times plain and %d times as an answer", err, plain.Load(), asked.Load())
+	}
+}
+
+func TestSSHAsksForCode(t *testing.T) {
+	for q, code := range map[string]bool{"Password: ": false, "Passwort: ": false, "Mot de passe : ": false, "密码：": false, "Password for opencode@token.example.local:": false,
+		"Verification code: ": true, "One-time password (OATH) for `jo': ": true, "Passcode or option (1-3): ": true, "Enter PIN: ": true} {
+		if sshAsksForCode(q) != code {
+			t.Errorf("%q: %v", q, !code)
+		}
 	}
 }
 
@@ -220,6 +259,10 @@ func TestAPITailOfALongLog(t *testing.T) {
 	out := apiResultText("r", "GET", "/log", res, 0, 2)
 	if !strings.Contains(out, "FAIL: the reason") || !strings.Contains(out, "only its end was read") || strings.Contains(out, " of ") {
 		t.Errorf("%.400q", out)
+	}
+	endless := io.MultiReader(io.LimitReader(zeros{}, apiMaxTail+1<<20), strings.NewReader("the end"))
+	if b, over, err := readAPIReply(endless, true); !over || !errors.Is(err, errAPITail) || len(b) > apiMaxReply {
+		t.Errorf("a reply with no end in sight: %d bytes, %v, %v", len(b), over, err)
 	}
 	if res, err := c.apiDo(t.Context(), a, &apiRequest{Path: "/log"}); err != nil || res.FromEnd || !res.Truncated {
 		t.Errorf("without a tail the beginning is kept: %+v %v", res.FromEnd, err)
@@ -316,7 +359,7 @@ func TestConfigFileFromAnotherCluster(t *testing.T) {
 	if b.Paused == nil {
 		t.Error("the import resumed a schedule that is paused here")
 	}
-	if a.Request.Planner != "" || b.Request.Planner != "node:here" {
+	if a.Request.Planner != "auto" || b.Request.Planner != "node:here" {
 		t.Errorf("planners: %q, %q", a.Request.Planner, b.Request.Planner)
 	}
 	if n != 1 {
@@ -325,6 +368,29 @@ func TestConfigFileFromAnotherCluster(t *testing.T) {
 }
 
 // The default planner was a node that has been removed since: every new task was refused.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { return len(p), nil }
+
+// A project that planned on its own node must not go to a paid default because that node was removed.
+func TestProjectPlannerThatWasRemovedStaysFree(t *testing.T) {
+	c, _, _ := clusterFixture(t)
+	key, err := c.encrypt("sk-ant-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.nodes, c.lives = map[string]*NodeRec{}, nil
+	c.settings.DefaultPlanner, c.settings.AnthropicKeyEnc = "claude", key
+	c.projects = map[string]*Project{"p1": {ID: "p1", Name: "p", Owner: adminID, Planner: "node:gone"}}
+	c.mu.Unlock()
+	_, want := c.resolveAutoPlanner("auto")
+	_, _, err = c.createTask(createReq{Prompt: "a dice game", Project: "p1"}, nil, createOpts{Owner: adminID})
+	if want == nil || fmt.Sprint(err) != fmt.Sprint(want) {
+		t.Errorf("got %v, want %v", err, want)
+	}
+}
+
 func TestDefaultPlannerThatWasRemoved(t *testing.T) {
 	c, _, _ := clusterFixture(t)
 	c.mu.Lock()

@@ -215,7 +215,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		typed := req.Planner
 		req = proj.applyDefaults(req)
 		if typed == "" && c.plannerGone(req.Planner) {
-			req.Planner = "" // the project's own default was a node that has been removed
+			req.Planner = "auto" // the project's own default was a node that has been removed: another node, never a paid default
 		}
 	}
 	askedPlanner := req.Planner != ""

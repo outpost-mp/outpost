@@ -294,14 +294,19 @@ var errSSHHostKey = errors.New("the server's host key is not the one you trusted
 // sshAnswerPassword answers a server that asks for the password as a question (keyboard-interactive): FreeBSD, and every
 // server where PasswordAuthentication is off and PAM does the asking, take no password any other way. Only one hidden
 // question gets the password, and only once: a second one is either the same question again (it was wrong) or something
-// else, such as a one-time code, and then *asked says so.
-func sshAnswerPassword(pw string, asked *error) ssh.KeyboardInteractiveChallenge {
+// else, such as a one-time code, and then *asked says so. A password that the server already turned down the plain way
+// (tried) is not sent again: a second failed sign-in each time would lock the account twice as fast.
+func sshAnswerPassword(pw string, tried *bool, asked *error) ssh.KeyboardInteractiveChallenge {
 	first := ""
 	return func(_, _ string, questions []string, echos []bool) ([]string, error) {
 		switch {
 		case len(questions) == 0: // only a message
 			return nil, nil
-		case len(questions) == 1 && !echos[0] && first == "":
+		case len(questions) == 1 && !echos[0] && first == "" && !sshAsksForCode(questions[0]):
+			if *tried {
+				*asked = errSSHPassword
+				break
+			}
 			first = questions[0] + " "
 			return []string{pw}, nil
 		case len(questions) == 1 && first == questions[0]+" ":
@@ -312,6 +317,15 @@ func sshAnswerPassword(pw string, asked *error) ssh.KeyboardInteractiveChallenge
 		return nil, *asked
 	}
 }
+
+// sshAsksForCode: a hidden question that wants a one-time code or a PIN, not the password. Password questions come in
+// the server's language, so the codes are what is told apart. The name after "for" is an account or a server.
+func sshAsksForCode(q string) bool {
+	q, _, _ = strings.Cut(strings.ToLower(q), " for ")
+	return sshCodeRe.MatchString(q)
+}
+
+var sshCodeRe = regexp.MustCompile(`code|token|verification|one[- ]time|\botp\b|\bpin\b`)
 
 var errSSHPassword = errors.New("the server refused the password")
 
@@ -329,7 +343,9 @@ func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client,
 		if err != nil || pw == "" {
 			return nil, errors.New("no password is saved for this server")
 		}
-		auth = []ssh.AuthMethod{ssh.Password(pw), ssh.KeyboardInteractive(sshAnswerPassword(pw, &asked))}
+		tried := false
+		auth = []ssh.AuthMethod{ssh.PasswordCallback(func() (string, error) { tried = true; return pw, nil }),
+			ssh.KeyboardInteractive(sshAnswerPassword(pw, &tried, &asked))}
 	default:
 		pemText, err := c.decrypt(s.KeyEnc)
 		if err != nil || pemText == "" {

@@ -417,7 +417,7 @@ only the admin's own tasks. Every message links to the task (or the Nodes page).
 
 Links use the address an admin was last browsing (other people's browsers do not change it), or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
-*Send test* checks the channels. An address that redirects (`http://` typed for a server that moved to `https://`) is reported instead of counted as sent; a long message is cut to 1,500 characters, because Discord and ntfy refuse longer ones. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
+*Send test* checks the channels. An address that redirects (`http://` typed for a server that moved to `https://`) is reported instead of counted as sent; a long message is shortened (to 1,500 bytes, which is 1,500 plain letters), because Discord and ntfy refuse longer ones. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
 
 ## Config file, store check and node health
 
@@ -427,7 +427,7 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   install by themselves (set those on each controller), and it can make the command sandbox stricter but not weaker.
   The switches that let MCP approve plans or use paid planners, let web lookups reach internal addresses, and the lists
   of trusted proxies and of sites allowed to call the API are not taken from a file either: set them by hand.
-  A schedule that is paused in the file or here stays paused. A saved task planned by a node this controller does not have goes to the default planner. What a saved task starts next and its *Start when* events are not taken over: set them again.
+  A schedule that is paused in the file or here stays paused. A saved task planned by a node this controller does not have is planned by a node here (*Auto*). What a saved task starts next and its *Start when* events are not taken over: set them again.
   It is not a backup: tasks, models and node keys are not in it.
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
   model file again and compares it with the checksum recorded at download. A damaged or missing file raises a

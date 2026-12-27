@@ -34,6 +34,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,8 @@ const (
 	apiMaxTimeout     = 5 * time.Minute
 	apiMaxPath        = 2000      // characters of a path and query
 	apiMaxBody        = 32 << 10  // bytes of a request body before any base64 encoding: the card shows all of it
-	apiMaxReply       = 4 << 20   // bytes read of a reply
+	apiMaxReply       = 4 << 20   // bytes kept of a reply
+	apiMaxTail        = 128 << 20 // bytes read of a reply whose end is wanted
 	apiMaxParallel    = 4         // requests at once, over all APIs
 	apiMaxRedirects   = 3         // for reads only
 	apiMaxToken       = 4096      // characters of a saved token or header value
@@ -766,6 +768,7 @@ type apiResult struct {
 	FinalHost   string // set when a read was redirected to another host
 	Truncated   bool   // the reply was longer than apiMaxReply
 	FromEnd     bool   // and what was kept is its end
+	NoEnd       bool   // the end was wanted, but the reply is longer than apiMaxTail: what was kept is the last part read
 	CutShort    bool   // the connection ended before the reply did
 }
 
@@ -864,12 +867,17 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
 	defer resp.Body.Close()
-	body, over, err := readAPIReply(resp.Body, ar.Tail)
+	tail := ar.Tail && !apiBinaryType(strings.ToLower(resp.Header.Get("Content-Type"))) // no need to fetch all of an image
+	body, over, err := readAPIReply(resp.Body, tail)
+	noEnd := errors.Is(err, errAPITail)
+	if noEnd {
+		err = nil
+	}
 	if err != nil && len(body) == 0 {
 		return nil, &apiNoReply{fmt.Errorf("the API answered HTTP %d, but its reply could not be read: %s", resp.StatusCode, apiScrub(err.Error(), scrub))}
 	}
 	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body), CutShort: err != nil}
-	res.Truncated, res.FromEnd = over, over && ar.Tail
+	res.Truncated, res.FromEnd, res.NoEnd = over, over && tail, noEnd
 	if res.Truncated || res.CutShort {
 		body = body[:len(body)-halfRune(body)] // do not cut a character in half
 	}
@@ -895,8 +903,11 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 	return res, nil
 }
 
-// readAPIReply reads at most apiMaxReply bytes of a reply: its beginning, or with tail its end, for which all of it goes
-// by. over says that there was more.
+// errAPITail: the reply went on after apiMaxTail bytes, so its end was not reached.
+var errAPITail = errors.New("the reply is too long to read to its end")
+
+// readAPIReply keeps at most apiMaxReply bytes of a reply: its beginning, or with tail its end, for which all of it goes
+// by, up to apiMaxTail. over says that there was more.
 func readAPIReply(r io.Reader, tail bool) (body []byte, over bool, err error) {
 	if !tail {
 		body, err = io.ReadAll(io.LimitReader(r, apiMaxReply+1))
@@ -906,9 +917,12 @@ func readAPIReply(r io.Reader, tail bool) (body []byte, over bool, err error) {
 		return body, false, err
 	}
 	buf := make([]byte, 64<<10)
-	for {
+	for read := 0; ; {
 		n, rerr := r.Read(buf)
 		body = append(body, buf[:n]...)
+		if read += n; read > apiMaxTail && rerr == nil {
+			rerr = errAPITail
+		}
 		if len(body) > 2*apiMaxReply {
 			body, over = append(body[:0], body[len(body)-apiMaxReply:]...), true
 		}
@@ -930,14 +944,20 @@ func readAPIReply(r io.Reader, tail bool) (body []byte, over bool, err error) {
 // does not make it a program either.
 func apiText(ct string, b []byte) (string, bool) {
 	ct = strings.ToLower(ct)
-	for _, t := range []string{"zip", "x-tar", "image/", "audio/", "video/", "pdf", "x-msdownload"} {
-		if strings.Contains(ct, t) && !strings.Contains(ct, "svg") {
-			return "", false
-		}
+	if apiBinaryType(ct) {
+		return "", false
 	}
 	_, params, _ := mime.ParseMediaType(ct)
 	s, _, ok := decodeText(b, params["charset"])
+	if ok && strings.Count(s, "\uFFFD")*10 > len(b) {
+		return "", false // called UTF-8 by the server, and it is not
+	}
 	return s, ok
+}
+
+// apiBinaryType: a content type (in small letters) that is never text.
+func apiBinaryType(ct string) bool {
+	return !strings.Contains(ct, "svg") && slices.ContainsFunc([]string{"zip", "x-tar", "image/", "audio/", "video/", "pdf", "x-msdownload"}, func(t string) bool { return strings.Contains(ct, t) })
 }
 
 // apiDecodeContent: Gitea's and GitHub's file contents come base64-encoded inside JSON. Small models cannot decode

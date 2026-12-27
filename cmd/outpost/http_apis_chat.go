@@ -59,7 +59,9 @@ func apiResultText(name, method, path string, res *apiResult, start, tail int) s
 	if res.Location != "" {
 		fmt.Fprintf(&b, "Redirect not followed: Location %s\n", clipText(res.Location, 300))
 	}
-	if res.FromEnd {
+	if res.NoEnd {
+		fmt.Fprintf(&b, "The reply is longer than %d MB and reading stopped there: what follows is the last part read, not the reply's end.\n", apiMaxTail>>20)
+	} else if res.FromEnd {
 		fmt.Fprintf(&b, "The reply is longer than %d MB: only its end was read.\n", apiMaxReply>>20)
 	} else if res.Truncated {
 		fmt.Fprintf(&b, "Only the first %d MB of the reply was read.\n", apiMaxReply>>20)
@@ -83,7 +85,9 @@ func apiResultText(name, method, path string, res *apiResult, start, tail int) s
 	if tail > 0 {
 		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 		if len(lines) > tail {
-			if res.FromEnd {
+			if res.NoEnd {
+				fmt.Fprintf(&b, "Showing the last %d lines of that part.\n", tail)
+			} else if res.FromEnd {
 				fmt.Fprintf(&b, "Showing the last %d lines.\n", tail)
 			} else {
 				fmt.Fprintf(&b, "Showing the last %d of %d lines.\n", tail, len(lines))

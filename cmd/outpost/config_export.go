@@ -341,7 +341,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 			t.Request.Project = "" // a project of the other cluster
 		}
 		if c.plannerGone(t.Request.Planner) {
-			t.Request.Planner = "" // and a node of it: the default here plans instead
+			t.Request.Planner = "auto" // and a node of it: a node here plans instead, never a paid default
 		}
 		c.mu.Lock()
 		owner := importer
