@@ -28,6 +28,7 @@ type child struct {
 	how    childStop
 	exited chan struct{} // closed when the program has ended
 	err    error         // how it ended; read it only after exited is closed
+	untie  func()        // forgets what tieServer noted; called when it has ended
 }
 
 // childStop is how a program is stopped.

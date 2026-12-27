@@ -345,9 +345,10 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
 A node stopped in another way (Ctrl+C in its terminal, a closed terminal, `kill`, or by the service manager) also stops
 its running work, its model servers and the picture server before it ends, so none of them keeps graphics memory. That
 usually takes a second or two; saving chat caches or a stuck server can take up to a minute (15 seconds on a Mac, 4 on Windows, 12 for the controller's built-in node). Press
-Ctrl+C again to end everything at once. Only a node that is killed outright (`kill -9`, or **End task** in Windows when it does
-not run as the service) can leave a model server behind: end `llama-server`, `sd-server` or `vllm` by hand then. A service on
-Linux clears up in that case too. Untested on real Windows and Macs.
+Ctrl+C again to end everything at once. A node that crashes or is killed outright (`kill -9`)
+can leave its model servers running on Linux and Macs when it does not run as a service: start the node again, and it ends them before it
+loads anything. It ends only programs it started itself, never a `llama-server` of your own or another node's. On Windows they end
+together with the node. Untested on real Windows and Macs.
 
 On Windows, open **Outpost** in the Start menu to bring the icon back; after **Quit Outpost** it starts the node
 again too. The installer adds the entry (for every account with the service, for yours with `--no-service`), a
