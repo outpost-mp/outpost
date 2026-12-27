@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,6 +34,10 @@ func runFakeUV(args []string) {
 		_ = os.MkdirAll(bin, 0o755)
 		_ = os.WriteFile(filepath.Join(bin, "python"), nil, 0o755)
 	case len(args) > 1 && args[0] == "pip" && args[1] == "install":
+		if f := os.Getenv("FAKE_UV_HANG"); f != "" { // a long download
+			_ = os.WriteFile(f, []byte(strconv.Itoa(os.Getpid())), 0o644)
+			time.Sleep(time.Minute)
+		}
 		if os.Getenv("FAKE_UV_FAIL") != "" {
 			fmt.Fprintln(os.Stderr, "error: No solution found when resolving dependencies")
 			os.Exit(1)

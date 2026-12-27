@@ -35,3 +35,33 @@ func TestHungPictureServerIsReplaced(t *testing.T) {
 		t.Error("the server that hangs still runs")
 	}
 }
+
+// An update replaces this process and leaves what it started: uv would go on downloading for hours into a folder that the new
+// process has just cleared up.
+func TestVLLMInstallEndsWithTheProcess(t *testing.T) {
+	n := vllmNode(t)
+	out := filepath.Join(t.TempDir(), "uv.log")
+	t.Setenv("FAKE_UV_OUT", out)
+	t.Setenv("FAKE_UV_HANG", out+".pid")
+	ended := make(chan error, 1)
+	go func() { ended <- n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}) }()
+	pid := 0
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(out + ".pid")
+		pid, _ = strconv.Atoi(string(b))
+		return pid > 0
+	})
+	n.stopServers(false)
+	if syscall.Kill(pid, 0) == nil {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Error("uv lives on")
+	}
+	select {
+	case err := <-ended:
+		if err == nil || !strings.Contains(err.Error(), "restart") {
+			t.Errorf("the install ended with %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the install goes on")
+	}
+}

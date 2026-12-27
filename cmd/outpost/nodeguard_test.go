@@ -63,6 +63,7 @@ var nodeLockKind = map[string]string{
 	"llamaMgr.wakeMu":    lockTurn, // one reload of an idle-unloaded model at a time
 	"vllmMgr.mu":         lockState,
 	"vllmMgr.opMu":       lockTurn, // one load or stop at a time
+	"vllmMgr.stepMu":     lockTurn, // one program of an install at a time
 	"vllmMgr.wakeMu":     lockTurn,
 	"rpcMgr.mu":          lockState,
 	"rpcMgr.opMu":        lockTurn, // a start or a stop from beginning to end
@@ -368,10 +369,10 @@ var nodeFieldGuards = []fieldGuardSet{
 	{
 		typ: "vllmMgr",
 		guard: fieldsOf(map[string]string{
-			gIsLock: "opMu mu wakeMu",
+			gIsLock: "opMu stepMu mu wakeMu",
 			gStart:  "n pause",
 			gOwn:    "installing last",
-			gMu:     "seq wants loadSeq cancelLoad srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
+			gMu:     "seq wants loadSeq cancelLoad cancelInst srv taking gen model port key ready busy lastErr tail opts cold lastUsed idleAfter note forgot runVer",
 		}),
 		notFollowed: map[string]string{
 			"vllmMgr.chat": "its loop that wakes the model leaves with v.mu held through a break, which the scan does not follow",
