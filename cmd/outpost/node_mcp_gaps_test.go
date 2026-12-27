@@ -356,10 +356,17 @@ func TestMCPNodeSaysWhy(t *testing.T) {
 		t.Errorf("paused: %+v", s)
 	}
 	n.pause.on = false
+	n.mcp.state = ""
 	n.tell("mcp.start", MCPStart{RunID: "aaaaaaaaaaaa"})
 	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "aaaaaaaaaaaa" || !strings.Contains(s.Error, "not finished checking") || !s.Busy {
 		t.Errorf("before the check is done: %+v", s)
 	}
+	n.mcp.groups, n.mcp.state = &sandbox.SealedGroups{}, "its kernel is too old" // an earlier check worked, the one after the switch was used did not
+	n.tell("mcp.start", MCPStart{RunID: "eeeeeeeeeeee"})
+	if s := waitMCP[MCPStarted](t, n, "mcp.started"); s.RunID != "eeeeeeeeeeee" || !strings.Contains(s.Error, "for now: its kernel is too old") || !s.Busy {
+		t.Errorf("after a check that failed: %+v", s)
+	}
+	n.mcp.state = "ok"
 	n.mcp.start = func(*sandbox.SealedSpec) (*sandbox.SealedProc, error) { return nil, errors.New("no") }
 	n.tell("mcp.start", MCPStart{RunID: "../x"}) // no answer to an id that is none
 	n.tell("mcp.start", MCPStart{RunID: "bbbbbbbbbbbb", Lock: strings.Repeat("ab", 20)})
@@ -460,6 +467,9 @@ func TestMCPNodeTriesAgain(t *testing.T) {
 	mcp.waits = []time.Duration{time.Millisecond, 5 * time.Millisecond}
 	mcp.start = func(s *sandbox.SealedSpec) (*sandbox.SealedProc, error) {
 		if !open.Load() {
+			if len(s.Argv) != 1 || s.Argv[0] != "/bin/true" {
+				t.Errorf("a program was started before a check had worked: %q", s.Argv)
+			}
 			tries.Add(1)
 			return nil, errors.New("the trial ended with code 1")
 		}

@@ -232,8 +232,12 @@ func (n *Node) mcpTry() error {
 		}
 		return err
 	}
-	if n.local || n.controllerIsHere() {
-		return errors.New("this is the controller's own machine, which holds every secret")
+	const here = "this is the controller's own machine, which holds every secret"
+	if n.local {
+		return errMCPNever{errors.New(here)}
+	}
+	if n.controllerIsHere() { // also when its name cannot be looked up right now
+		return errors.New(here)
 	}
 	m.mu.Lock()
 	g := m.groups
@@ -363,7 +367,9 @@ func (n *Node) mcpStart(q MCPStart) {
 	case m.runs[q.RunID] != nil || slices.Contains(m.ended, q.RunID):
 		m.mu.Unlock()
 		return // asked twice
-	case m.groups == nil && m.start == nil:
+	case m.state != "ok" && m.state != "":
+		err = errMCPNotNow{errors.New("this node cannot seal off a program for now: " + m.state)}
+	case m.state == "" || m.groups == nil && m.start == nil:
 		err = errMCPNotNow{errors.New("this node has not finished checking whether it can seal off a program")}
 	case len(m.runs) >= mcpMaxRuns:
 		err = errMCPNotNow{fmt.Errorf("%d programs already run on this node; try again when one has been idle for a while", mcpMaxRuns)}
