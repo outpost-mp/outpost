@@ -57,6 +57,11 @@ func (p RPCPeer) label() string { return cmp.Or(p.Name, p.Addr) }
 // to start it again.
 var helperPatience = 12 * time.Second
 
+// helperUnreached ends the error of a pooled load that ended before it began: the node did not reach a helper, at its
+// first look, before it stopped anything. The controller reads it (poolTried): such a pool can be tried again without
+// harm to the model that answers in its place. Never add it to an error from after the running model was stopped.
+const helperUnreached = "Nothing was stopped for this try"
+
 // reachHelpers makes sure that this node reaches every helper, before llama-server is started and goes on without it.
 // It ends early when the load that asks is over.
 func (l *llamaMgr) reachHelpers(peers []RPCPeer, over func() bool) error {

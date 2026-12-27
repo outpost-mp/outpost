@@ -42,6 +42,7 @@ type poolLook struct {
 	back      bool          // a node of the pool came back since the last try, and the pool went with it
 	justBack  bool          // the main node connected a moment ago and has not yet said what it loads by itself
 	changed   bool          // since the failure something changed that was not tried yet (poolMayWorkLocked)
+	harmless  bool          // a try that fails as the last one did leaves the model that answers alone (poolGave.Unreached)
 	all       bool          // every helper is online
 	sinceTry  time.Duration // since the pool keeper's last try
 	untilNext time.Duration // how long it is still left alone after its failures; zero or less: not at all
@@ -51,7 +52,9 @@ type poolLook struct {
 // step decides. The order of the cases is the order of the rules:
 //  1. a pool that answers is left alone, unless one of its nodes came back without its part of it;
 //  2. a node that is just back says first whether it loads another model by itself;
-//  3. a model that answers in the place of a pool that failed is not taken down, unless something changed: then once;
+//  3. a model that answers in the place of a pool that failed is not taken down, unless something changed: then once.
+//     A pool that failed because a helper was not reached is tried in its turn all the same: the node looks for the
+//     helpers first, and stops its model only when it reaches them;
 //  4. no try without every helper;
 //  5. after a failure the pool is left alone for a time that grows; a node that came back ends the wait;
 //  6. what only a person can solve is said, not tried.
@@ -61,7 +64,7 @@ func (l poolLook) step() poolStep {
 		return poolStepLeave
 	case l.failed && l.justBack:
 		return poolStepLeave
-	case l.rests && !l.changed:
+	case l.rests && !l.changed && !l.harmless:
 		if l.back {
 			return poolStepForget
 		}
@@ -115,6 +118,9 @@ func (c *Controller) poolLookLocked(main string, tried time.Time, settled string
 	}
 	if l.rests {
 		l.changed = c.poolMayWorkLocked(main, settled)
+		// featSaysPooled came after the look for helpers before the model is stopped, so a node with it has both.
+		// Not during an update of the nodes, as for a change: a try then meets mixed versions.
+		l.harmless = n.PoolGave.Unreached && !c.rollout.running() && n.Hello != nil && slices.Contains(n.Hello.Features, featSaysPooled)
 	}
 	if old := c.poolTLSBlockerLocked(main, n.Pool); old != "" {
 		// A pool saved before pools were TLS only, with a node too old for it.

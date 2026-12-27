@@ -44,7 +44,9 @@ func TestAFailedPoolGivesTheModelBack(t *testing.T) {
 		t.Fatal("a helper that is not reached took the running model down")
 	}
 	waitFor(t, func() bool {
-		return slices.ContainsFunc(statusesOf(sent(), "model.load"), func(x string) bool { return strings.Contains(x, "cannot reach") })
+		return slices.ContainsFunc(statusesOf(sent(), "model.load"), func(x string) bool {
+			return strings.Contains(x, "cannot reach") && strings.Contains(x, helperUnreached) // the controller goes by that: such a pool is tried again in its turn
+		})
 	})
 
 	bad := ml
