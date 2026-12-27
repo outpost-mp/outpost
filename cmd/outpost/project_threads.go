@@ -173,6 +173,10 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	owner, node, parent, runCode, instr := par.Owner, par.Node, par.ParentID, par.RunCode, par.Instructions
 	netOpen := par.NetOpen
 	stashes := append([]string(nil), par.Stashes...)
+	own := make([][]string, len(blocks))
+	for i, b := range blocks {
+		own[i] = par.ownURLsIn(b.brief)
+	}
 	par.mu.Unlock()
 	if parent != "" {
 		return nil, errors.New("a thread cannot start threads")
@@ -181,7 +185,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		node = chatPlanner
 	}
 	var ids []string
-	for _, b := range blocks {
+	for i, b := range blocks {
 		now := time.Now()
 		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
 			RunCode: runCode, NetOpen: netOpen, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
@@ -193,7 +197,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		c.chats[ch.ID] = ch
 		c.chatMu.Unlock()
 		ch.mu.Lock()
-		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, Outside: outside, At: now})
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, OwnURLs: own[i], Outside: outside, At: now})
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
 		ids = append(ids, ch.ID)
 	}

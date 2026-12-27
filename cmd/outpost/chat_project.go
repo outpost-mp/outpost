@@ -42,15 +42,15 @@ var convCreateMu sync.Mutex // one conversation chat is made per project
 
 func chatFromProjectMsg(m ProjectChatMsg) ChatMsg {
 	return ChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, At: m.Time, Tasks: m.Tasks, Node: m.Who, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
+		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
 }
 
 func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
 	if m.Role == "user" && m.Auto == "" && m.From != "" {
-		m.Auto = m.From // the project conversation sent it into this thread: not the person's words or addresses
+		m.Auto = m.From // the project conversation sent it into this thread: not the person's words, and of its addresses only OwnURLs are theirs
 	}
 	return ProjectChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, Time: m.At, Tasks: m.Tasks, Who: m.Node, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
+		Reads: m.Reads, Held: m.Held, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, OwnURLs: m.OwnURLs, NotOwnURLs: m.NotOwnURLs, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
 }
 
 // convChatID is the id of the chat a project's old conversation is copied into. It is derived from

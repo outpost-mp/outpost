@@ -196,22 +196,26 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 // sendToThreads sends each follow-up into its thread. It returns the threads reached and a note for
 // the answer about those that could not be (shown to the owner, so the model's claim is checked).
 func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock, outside bool) (ids []string, note string) {
+	own := make([][]string, len(sends))
 	if par := c.getChat(parentID); par != nil {
 		par.mu.Lock()
 		parent := par.ParentID
+		for i, s := range sends {
+			own[i] = par.ownURLsIn(s.message)
+		}
 		par.mu.Unlock()
 		if parent != "" {
 			return nil, "a thread cannot send messages to other threads"
 		}
 	}
 	var notes []string
-	for _, s := range sends {
+	for i, s := range sends {
 		th, err := c.findThread(p, uid, s.ref)
 		if err != nil {
 			notes = append(notes, "Not sent: "+err.Error())
 			continue
 		}
-		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, Outside: outside, At: time.Now()})
+		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, OwnURLs: own[i], Outside: outside, At: time.Now()})
 		ids = append(ids, th.ID)
 	}
 	return ids, strings.Join(notes, "; ")

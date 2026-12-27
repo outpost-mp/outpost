@@ -28,17 +28,20 @@ import (
 )
 
 type ProjectChatMsg struct {
-	ID    string    `json:"id"`
-	Role  string    `json:"role"` // user | assistant
-	Text  string    `json:"text,omitempty"`
-	Time  time.Time `json:"time"`
-	Auto  string    `json:"auto,omitempty"`  // a message from Outpost, not the owner (projects_continue.go)
-	Tasks []string  `json:"tasks,omitempty"` // tasks this message started
-	Who   string    `json:"who,omitempty"`   // assistant: the model or node that answered
-	Error string    `json:"error,omitempty"`
-	Cost  float64   `json:"cost_usd,omitempty"`
-	Reads []string  `json:"reads,omitempty"` // assistant: files it listed, read, searched or outlined
-	Held  string    `json:"held,omitempty"`  // assistant: what a paid model was not given, and why (projects_chat_artifacts.go)
+	ID   string    `json:"id"`
+	Role string    `json:"role"` // user | assistant
+	Text string    `json:"text,omitempty"`
+	Time time.Time `json:"time"`
+	Auto string    `json:"auto,omitempty"` // a message from Outpost, not the owner (projects_continue.go)
+	// OwnURLs are the addresses in an Auto message that the person gave all the same (ChatMsg.OwnURLs).
+	OwnURLs    []string `json:"own_urls,omitempty"`
+	NotOwnURLs []string `json:"not_own_urls,omitempty"` // ChatMsg.NotOwnURLs
+	Tasks      []string `json:"tasks,omitempty"`        // tasks this message started
+	Who        string   `json:"who,omitempty"`          // assistant: the model or node that answered
+	Error      string   `json:"error,omitempty"`
+	Cost       float64  `json:"cost_usd,omitempty"`
+	Reads      []string `json:"reads,omitempty"` // assistant: files it listed, read, searched or outlined
+	Held       string   `json:"held,omitempty"`  // assistant: what a paid model was not given, and why (projects_chat_artifacts.go)
 	// Suggest is a fact for this project's memory offered by a node planner (memory.go).
 	Suggest string `json:"suggest,omitempty"`
 	// A research answer (projects_research.go): the question, the lanes, and the Stash resource the report went to.
@@ -569,11 +572,12 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	// prior: the conversation held outside text before this answer (not a mark on the answer itself)
 	ws := &webStats{carried: pc.opinion != nil, prior: chatOutside(pc.conv)}
 	for _, m := range hist {
-		if m.Role == "user" && m.Auto == "" {
-			ws.seedUserURLs(m.Text)
+		if m.Role != "user" {
+			continue
+		}
+		ws.seedMsg(m.Text, m.Auto != "", m.OwnURLs, m.NotOwnURLs)
+		if m.Auto == "" {
 			ws.ask = searchClip(m.Text, 1000)
-		} else if m.Role == "user" {
-			ws.carried = true // a report Outpost wrote: not the person's words or addresses
 		}
 	}
 	if webOn {

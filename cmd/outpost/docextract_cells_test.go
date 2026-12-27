@@ -42,6 +42,8 @@ func TestCSVWithOtherSeparators(t *testing.T) {
 	for in, c := range map[string]struct{ text, sep string }{
 		"Name;Preis\r\nApfel;1,50\r\nBirne;2,30\r\n": {"Name\tPreis\nApfel\t1,50\nBirne\t2,30\n", "semicolon"},
 		"a;1,5\nb;2,5\n":                                 {"a\t1,5\nb\t2,5\n", "semicolon"},
+		"1,5;2,5;3,5\n4,5;5,5;6,5\n":                     {"1,5\t2,5\t3,5\n4,5\t5,5\t6,5\n", "semicolon"},
+		"x;1,2,3\ny;4,5,6\n":                             {"x;1\t2\t3\ny;4\t5\t6\n", ""},
 		"sep=;\r\na;b\r\n1;2,5\r\n":                      {"a\tb\n1\t2,5\n", "semicolon"},
 		"name\tprice\nx\t1,5\n":                          {"name\tprice\nx\t1,5\n", "tab"},
 		"item,note\nx,\"a; b\"\ny,c;d\n":                 {"item\tnote\nx\ta; b\ny\tc;d\n", ""},
