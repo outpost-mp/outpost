@@ -195,7 +195,9 @@ func (c *Controller) deleteUserData(uid string, o *userOwned) error {
 	for _, id := range o.cads {
 		c.deleteCad(id)
 	}
-	note(c.hermesForget(uid))
+	for _, h := range c.sealed {
+		note(h.forget(uid))
+	}
 
 	m := c.mem()
 	m.mu.Lock()

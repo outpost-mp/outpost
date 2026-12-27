@@ -30,8 +30,8 @@ own:chat,lost            DELETE /api/chats/{id}
 account                  DELETE /api/compare/{id}  # own only, checked by the handler
 admin/session            DELETE /api/connectors/{id}
 own:group                DELETE /api/groups/{id}
-admin/session            DELETE /api/hermes
-admin/session            DELETE /api/hermes/accounts/{id}
+admin/session            DELETE /api/apps/{app}
+admin/session            DELETE /api/apps/{app}/accounts/{id}
 admin/session            DELETE /api/http-apis/{id}
 own:gen                  DELETE /api/images/{id}
 own:memory               DELETE /api/memory/{id}
@@ -87,7 +87,7 @@ admin/session            GET /api/connectors
 link                     GET /api/connectors/oauth/callback
 admin                    GET /api/github-updates/branches
 account                  GET /api/groups
-account                  GET /api/hermes  # an ordinary account sees its own Hermes only
+account                  GET /api/apps/{app}  # an ordinary account sees its own copy only
 admin                    GET /api/hf/files
 admin/session            GET /api/http-apis
 account                  GET /api/images
@@ -253,11 +253,11 @@ admin                    POST /api/github-updates/hold
 admin                    POST /api/github-updates/test
 account                  POST /api/groups
 own:group                POST /api/groups/{id}
-admin/session            POST /api/hermes/accounts/{id}/restart
-admin/session            POST /api/hermes/check
-admin/session            POST /api/hermes/install
-account                  POST /api/hermes/restart  # the caller's own
-admin/session            POST /api/hermes/settings
+admin/session            POST /api/apps/{app}/accounts/{id}/restart
+admin/session            POST /api/apps/{app}/check
+admin/session            POST /api/apps/{app}/install
+account                  POST /api/apps/{app}/restart  # the caller's own
+admin/session            POST /api/apps/{app}/settings
 admin/session            POST /api/http-apis
 admin/session            POST /api/http-apis/{id}
 admin/session            POST /api/http-apis/{id}/check

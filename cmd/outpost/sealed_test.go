@@ -28,8 +28,8 @@ import (
 	"outpost/internal/netguard"
 )
 
-// stubHermes stands in for systemd: a "unit" is a web server behind the box's web.sock, as hermes_box.go keeps one.
-type stubHermes struct {
+// stubSealed stands in for systemd: a "unit" is a web server behind the box's web.sock, as hermes_box.go keeps one.
+type stubSealed struct {
 	mu     sync.Mutex
 	units  map[string]context.CancelFunc
 	starts []string
@@ -37,8 +37,8 @@ type stubHermes struct {
 	page   http.Handler
 }
 
-func (s *stubHermes) missing() string { return "" }
-func (s *stubHermes) start(unit string, props []string, program ...string) error {
+func (s *stubSealed) missing(string) string { return "" }
+func (s *stubSealed) start(unit, _ string, props []string, program ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.units[unit] != nil {
@@ -87,7 +87,7 @@ func (s *stubHermes) start(unit string, props []string, program ...string) error
 	}
 	return nil
 }
-func (s *stubHermes) stop(unit string) error {
+func (s *stubSealed) stop(unit string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f := s.units[unit]; f != nil {
@@ -96,18 +96,18 @@ func (s *stubHermes) stop(unit string) error {
 	}
 	return nil
 }
-func (s *stubHermes) active(unit string) (bool, error) { return s.runs(unit), nil }
-func (s *stubHermes) runs(unit string) bool {
+func (s *stubSealed) active(unit string) (bool, error) { return s.runs(unit), nil }
+func (s *stubSealed) runs(unit string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.units[unit] != nil
 }
-func (s *stubHermes) lastWords(string) string           { return "it said so" }
-func (s *stubHermes) own(string, int) error             { return nil }
-func (s *stubHermes) ownIn(*os.Root, string, int) error { return nil }
+func (s *stubSealed) lastWords(string) string           { return "it said so" }
+func (s *stubSealed) own(string, int) error             { return nil }
+func (s *stubSealed) ownIn(*os.Root, string, int) error { return nil }
 
-// hermesFixture is a controller with an installed Hermes, an admin, sam and the switched-off kim.
-func hermesFixture(t *testing.T) (*Controller, *stubHermes) {
+// sealedFixture is a controller with an installed Hermes, an admin, sam and the switched-off kim.
+func sealedFixture(t *testing.T, kinds ...*sealedKind) (*sealedApp, *stubSealed) {
 	t.Helper()
 	c, _, _, _ := compatMux(t)
 	dir, err := os.MkdirTemp("", "hz") // a socket's path has room for about 100 characters
@@ -116,31 +116,36 @@ func hermesFixture(t *testing.T) (*Controller, *stubHermes) {
 	}
 	c.dataDir = dir
 	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u1", Name: "sam", Role: roleUser}, {ID: "u2", Name: "kim", Role: roleUser, Disabled: true}}
-	host := &stubHermes{units: map[string]context.CancelFunc{}, page: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host := &stubSealed{units: map[string]context.CancelFunc{}, page: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Set-Cookie", "outpost_session=x")
 		w.Header().Set("Clear-Site-Data", `"*"`)
 		if r.URL.Path == "/go" {
-			w.Header().Set("Location", hermesPublicURL+"/there?a=1")
+			w.Header().Set("Location", "https://"+r.Host+"/there?a=1")
 			w.WriteHeader(302)
 			return
 		}
 		fmt.Fprintf(w, "auth=%s host=%s origin=%s cookie=%s fwd=%s", r.Header.Get("Authorization"), r.Host, r.Header.Get("Origin"), r.Header.Get("Cookie"), r.Header.Get("X-Forwarded-For"))
 	})}
-	c.herm.host = host
-	c.loadHermes()
-	c.herm.st.On, c.herm.st.Version = true, &hermesVersion{ID: "v1", Name: "1.0", Env: []string{"PATH=/bin", "HERMES_DASHBOARD_X=1"}}
+	kind := hermesKind
+	if len(kinds) > 0 {
+		kind = kinds[0]
+	}
+	c.loadSealed()
+	h := c.sealedApp(kind.ID)
+	h.host = host
+	h.st.On, h.st.Version = true, &sealedVersion{ID: "v1", Name: "1.0", Env: []string{"PATH=/bin", "HERMES_DASHBOARD_X=1"}}
 	t.Cleanup(func() {
-		for id := range c.herm.st.Accounts {
-			_ = c.hermesStop(id)
+		for id := range h.st.Accounts {
+			_ = h.stop(id)
 		}
 		os.RemoveAll(dir)
 	})
-	return c, host
+	return h, host
 }
 
-func hermesReady(t *testing.T, c *Controller, uid string) *hermesBox {
+func sealedReady(t *testing.T, h *sealedApp, uid string) *sealedBox {
 	t.Helper()
-	b, err := c.hermesStart(uid, true)
+	b, err := h.start(uid, true)
 	if err == nil {
 		err = b.untilReady()
 	}
@@ -161,15 +166,15 @@ func signedIn(c *Controller, uid string) string {
 	return "outpost_session=" + k
 }
 
-func TestHermesOpensEachPersonTheirOwn(t *testing.T) {
-	c, host := hermesFixture(t)
-	visit := func(path, cookie string, h map[string]string) *httptest.ResponseRecorder {
+func TestSealedOpensEachPersonTheirOwn(t *testing.T) {
+	h, host := sealedFixture(t)
+	visit := func(path, cookie string, heads map[string]string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "https://ctl.example.local:8446"+path, nil)
 		r.Header.Set("Accept", "text/html")
 		if cookie != "" {
 			r.Header.Set("Cookie", cookie)
 		}
-		for k, v := range h {
+		for k, v := range heads {
 			if v == "" {
 				r.Header.Del(k)
 			} else {
@@ -177,36 +182,55 @@ func TestHermesOpensEachPersonTheirOwn(t *testing.T) {
 			}
 		}
 		w := httptest.NewRecorder()
-		c.handleHermesWeb(w, r)
+		h.serveWeb(w, r)
 		return w
 	}
 	if w := visit("/", "", nil); w.Code != 401 || len(host.starts) != 0 {
 		t.Fatalf("not signed in: %d, started %v", w.Code, host.starts)
 	}
-	if w := visit("/", signedIn(c, "u2"), nil); w.Code != 401 || len(host.starts) != 0 {
+	if w := visit("/", signedIn(h.c, "u2"), nil); w.Code != 401 || len(host.starts) != 0 {
 		t.Fatalf("a switched-off account: %d", w.Code)
 	}
-	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full")}}
+	h.c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full")}}
 	if w := visit("/", "", map[string]string{"Authorization": "Bearer full"}); w.Code != 401 {
 		t.Fatalf("an API token opened Hermes: %d", w.Code)
 	}
-	sam, admin := signedIn(c, "u1"), signedIn(c, adminID)
+	sam, admin := signedIn(h.c, "u1"), signedIn(h.c, adminID)
 	if w := visit("/", sam, nil); w.Code != 503 || !strings.Contains(w.Body.String(), "Starting your Hermes") || w.Header().Get("Refresh") == "" {
 		t.Fatalf("the first visit: %d %s", w.Code, w.Body)
 	}
-	hermesReady(t, c, "u1")
-	hermesReady(t, c, adminID)
-	a, b := c.herm.st.Accounts["u1"], c.herm.st.Accounts[adminID]
+	sealedReady(t, h, "u1")
+	sealedReady(t, h, adminID)
+	a, b := h.st.Accounts["u1"], h.st.Accounts[adminID]
 	if a.Token == b.Token || a.N == b.N || len(a.Token) < 32 {
 		t.Fatalf("two accounts share something: %+v %+v", a, b)
 	}
 	w := visit("/x", sam, map[string]string{"X-Forwarded-For": "1.2.3.4", "Authorization": "Bearer mine", "Origin": "https://ctl.example.local:8446"})
-	if want := "auth=Bearer " + a.Token + " host=hermes.outpost.internal origin=" + hermesPublicURL + " cookie= fwd="; w.Code != 200 || w.Body.String() != want {
+	if want := "auth=Bearer " + a.Token + " host=hermes.outpost.internal origin=https://hermes.outpost.internal cookie= fwd="; w.Code != 200 || w.Body.String() != want {
 		t.Fatalf("sam's: %d %q, want %q", w.Code, w.Body, want)
 	}
-	for _, k := range []string{"Set-Cookie", "Clear-Site-Data"} {
-		if w.Header().Get(k) != "" {
-			t.Errorf("Hermes sent %s to the browser", k)
+	set := w.Header().Values("Set-Cookie")
+	if len(set) != 1 || !strings.HasPrefix(set[0], "__Host-outpost_hermes=") || w.Header().Get("Clear-Site-Data") != `"cache", "storage"` {
+		t.Fatalf("the first visit of a sign-in: %v", w.Header())
+	}
+	mark := "; " + strings.Split(set[0], ";")[0]
+	if w := visit("/x", sam+mark, nil); w.Code != 200 || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Clear-Site-Data") != "" {
+		t.Errorf("the next one: %d %v", w.Code, w.Header())
+	}
+	if w := visit("/x", admin+mark, nil); w.Header().Get("Clear-Site-Data") == "" {
+		t.Error("the admin gets what sam's page kept in the browser")
+	}
+	// Sam's page is still open in a tab when the admin signs in: it must not reach the admin's copy, nor start it.
+	starts := len(host.starts)
+	for _, x := range []map[string]string{
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Accept": "*/*"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"},
+		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"},
+		{"Upgrade": "websocket", "Origin": "https://ctl.example.local:8446", "Accept": ""},
+	} {
+		if w := visit("/x", admin+mark, x); w.Code != 401 || w.Header().Get("Set-Cookie") != "" || strings.Contains(w.Body.String(), b.Token) || len(host.starts) != starts {
+			t.Errorf("sam's open page, %v: %d %v %s", x, w.Code, w.Header(), w.Body)
 		}
 	}
 	if w := visit("/x", admin, nil); !strings.Contains(w.Body.String(), b.Token) {
@@ -231,99 +255,99 @@ func TestHermesOpensEachPersonTheirOwn(t *testing.T) {
 		{map[string]string{"Upgrade": "websocket", "Origin": "https://ctl.example.local:8443"}, false},
 		{map[string]string{"Sec-Fetch-Site": "same-origin", "Accept": "*/*"}, true},
 	} {
-		if w := visit("/x", sam, x.h); (w.Code == 200) != x.in {
+		if w := visit("/x", sam+mark, x.h); (w.Code == 200) != x.in {
 			t.Errorf("%v: %d", x.h, w.Code)
 		}
 	}
 }
 
-func TestHermesKeepsTheRightOnesRunning(t *testing.T) {
-	c, host := hermesFixture(t)
+func TestSealedKeepsTheRightOnesRunning(t *testing.T) {
+	h, host := sealedFixture(t)
 	for _, id := range []string{adminID, "u1", "u2"} {
-		if _, err := c.herm.accountLocked(id); err != nil {
+		if _, err := h.accountLocked(id); err != nil {
 			t.Fatal(err)
 		}
-		c.herm.st.Accounts[id].Opened = time.Now()
+		h.st.Accounts[id].Opened = time.Now()
 	}
-	unit := func(id string) string { return hermesUnit(c.herm.st.Accounts[id].N) }
-	c.hermesKeep()
+	unit := func(id string) string { return h.kind.unit(h.st.Accounts[id].N) }
+	h.keep()
 	if !host.runs(unit(adminID)) || !host.runs(unit("u1")) || host.runs(unit("u2")) {
 		t.Fatal("not exactly the active accounts' run")
 	}
-	hermesReady(t, c, "u1")
+	sealedReady(t, h, "u1")
 
 	// A controller that starts again takes over what runs, without starting it anew.
 	n := len(host.starts)
-	for _, b := range c.herm.boxes {
+	for _, b := range h.boxes {
 		b.close()
 	}
-	c.loadHermes()
-	c.hermesKeep()
-	hermesReady(t, c, "u1")
-	hermesReady(t, c, adminID)
+	h.load()
+	h.keep()
+	sealedReady(t, h, "u1")
+	sealedReady(t, h, adminID)
 	if len(host.starts) != n {
 		t.Fatalf("started again: %v", host.starts[n:])
 	}
 
-	c.users[1].Disabled = true
-	c.hermesKeep()
+	h.c.users[1].Disabled = true
+	h.keep()
 	if host.runs(unit("u1")) || !host.runs(unit(adminID)) {
 		t.Fatal("a switched-off account's Hermes runs on")
 	}
-	home := hermesHome(c.herm.dir, c.herm.st.Accounts["u1"].N)
-	last := c.herm.st.LastN
-	if err := c.deleteUserData("u1", c.ownedBy("u1")); err != nil {
+	home := sealedHome(h.dir, h.st.Accounts["u1"].N)
+	last := h.st.LastN
+	if err := h.c.deleteUserData("u1", h.c.ownedBy("u1")); err != nil {
 		t.Fatal(err)
 	}
-	if fileExists(home) || c.herm.st.Accounts["u1"] != nil {
+	if fileExists(home) || h.st.Accounts["u1"] != nil {
 		t.Fatal("deleting the account left its Hermes")
 	}
-	if a, _ := c.herm.accountLocked("new"); a.N != last+1 {
+	if a, _ := h.accountLocked("new"); a.N != last+1 {
 		t.Fatalf("number %d is given out again", a.N)
 	}
-	c.herm.st.On = false
-	c.hermesKeep()
+	h.st.On = false
+	h.keep()
 	if host.runs(unit(adminID)) {
 		t.Fatal("it runs although Hermes is off")
 	}
-	if _, err := c.hermesStart(adminID, true); err == nil {
+	if _, err := h.start(adminID, true); err == nil {
 		t.Fatal("it starts although Hermes is off")
 	}
 }
 
-func TestHermesThatFailsWaitsBeforeTheNextTry(t *testing.T) {
-	c, host := hermesFixture(t)
+func TestSealedThatFailsWaitsBeforeTheNextTry(t *testing.T) {
+	h, host := sealedFixture(t)
 	host.broken = func([]string) bool { return true }
-	b, err := c.hermesStart("u1", false)
+	b, err := h.start("u1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := b.untilReady(); err == nil || !strings.Contains(err.Error(), "it said so") {
 		t.Fatalf("a unit that ended: %v", err)
 	}
-	if again, _ := c.hermesStart("u1", false); again != b || len(host.starts) != 1 {
+	if again, _ := h.start("u1", false); again != b || len(host.starts) != 1 {
 		t.Fatal("tried again at once")
 	}
 	host.broken = nil
-	hermesReady(t, c, "u1") // somebody opens it: that does not wait
+	sealedReady(t, h, "u1") // somebody opens it: that does not wait
 }
 
 // What comes in over a box's socket is its account's, whatever the request says.
-func TestHermesActsAsItsAccount(t *testing.T) {
-	c, _ := hermesFixture(t)
-	c.tasks = map[string]*Task{
+func TestSealedActsAsItsAccount(t *testing.T) {
+	h, _ := sealedFixture(t)
+	h.c.tasks = map[string]*Task{
 		"mine":   {ID: "mine", Title: "Sams task", Owner: "u1", Status: "done", Created: time.Now()},
 		"theirs": {ID: "theirs", Title: "Admins task", Owner: adminID, Status: "done", Created: time.Now()},
 	}
-	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full")}}
-	b := newHermesBox("u1", 1, "tok")
-	h := c.hermesAPI(b, c.herm.st.Version)
+	h.c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("full")}}
+	b := newSealedBox(h.kind, "u1", 1, "tok")
+	api := h.api(b, h.st.Version)
 	ask := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://outpost"+path, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer full")
-		r.Header.Set("Cookie", signedIn(c, adminID))
+		r.Header.Set("Cookie", signedIn(h.c, adminID))
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
+		api.ServeHTTP(w, r)
 		return w
 	}
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_tasks","arguments":{}}}`
@@ -333,12 +357,12 @@ func TestHermesActsAsItsAccount(t *testing.T) {
 	if w := ask("GET", "/v1/models", ""); w.Code != 200 {
 		t.Fatalf("models: %d %s", w.Code, w.Body)
 	}
-	for _, p := range []string{"/api/state", "/api/users", "/api/hermes", "/v1/node/ws", "/v1/releases/linux-amd64", "/", "/healthz"} {
+	for _, p := range []string{"/api/state", "/api/users", "/api/apps/hermes", "/v1/node/ws", "/v1/releases/linux-amd64", "/", "/healthz"} {
 		if w := ask("GET", p, ""); w.Code != 404 {
 			t.Errorf("a box reaches %s: %d", p, w.Code)
 		}
 	}
-	var l hermesLaunch
+	var l sealedLaunch
 	if err := json.Unmarshal(ask("GET", "/start", "").Body.Bytes(), &l); err != nil || len(l.Args) == 0 {
 		t.Fatal(err)
 	}
@@ -346,7 +370,7 @@ func TestHermesActsAsItsAccount(t *testing.T) {
 	if !strings.Contains(env, "HERMES_DASHBOARD_SESSION_TOKEN=tok") || strings.Contains(env, "HERMES_DASHBOARD_X") || !strings.Contains(env, "PATH=/bin") {
 		t.Errorf("environment: %s", env)
 	}
-	c.users[1].Disabled = true
+	h.c.users[1].Disabled = true
 	if w := ask("POST", "/mcp", list); w.Code == 200 {
 		t.Errorf("a switched-off account's Hermes still works: %s", w.Body)
 	}
@@ -354,49 +378,49 @@ func TestHermesActsAsItsAccount(t *testing.T) {
 		t.Error("and still reaches the models")
 	}
 	// The trial of a new version belongs to nobody.
-	h = c.hermesAPI(newHermesBox("", 0, "x"), c.herm.st.Version)
+	api = h.api(newSealedBox(h.kind, "", 0, "x"), h.st.Version)
 	if w := ask("GET", "/v1/models", ""); w.Code != 401 {
 		t.Errorf("the trial reaches the models: %d", w.Code)
 	}
 }
 
-func TestHermesNeedsRoom(t *testing.T) {
-	c, _ := hermesFixture(t)
-	c.nodes = map[string]*NodeRec{}
-	ctx := context.WithValue(t.Context(), minCtxKey{}, hermesMinCtx)
+func TestSealedNeedsRoom(t *testing.T) {
+	h, _ := sealedFixture(t)
+	h.c.nodes = map[string]*NodeRec{}
+	ctx := context.WithValue(t.Context(), minCtxKey{}, minCtx{hermesMinCtx, "Hermes"})
 	addReady := func(id string, size int) {
-		c.nodes[id] = &NodeRec{ID: id, Name: id, LoadPrefs: &ModelLoad{Name: "m-" + id, Ctx: size}}
-		c.liveLocked(id).hb = &Heartbeat{LoadedModel: "m-" + id, InferenceRdy: true}
-		c.liveLocked(id).conn = &nodeConn{}
+		h.c.nodes[id] = &NodeRec{ID: id, Name: id, LoadPrefs: &ModelLoad{Name: "m-" + id, Ctx: size}}
+		h.c.liveLocked(id).hb = &Heartbeat{LoadedModel: "m-" + id, InferenceRdy: true}
+		h.c.liveLocked(id).conn = &nodeConn{}
 	}
 	addReady("small", 32768)
-	if _, err := c.acquireAPINode(ctx, ""); err == nil || !strings.Contains(err.Error(), "64000") {
+	if _, err := h.c.acquireAPINode(ctx, ""); err == nil || !strings.Contains(err.Error(), "64000") {
 		t.Fatalf("a small model took it: %v", err)
 	}
 	addReady("big", 65536)
-	if id, err := c.acquireAPINode(ctx, ""); err != nil || id != "big" {
+	if id, err := h.c.acquireAPINode(ctx, ""); err != nil || id != "big" {
 		t.Fatalf("%q %v", id, err)
 	}
 }
 
-func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
+func TestSealedProxyReachesThePublicInternetOnly(t *testing.T) {
 	for _, a := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.9", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "224.0.0.1"} {
-		if hermesMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)) == nil {
+		if sealedMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)) == nil {
 			t.Errorf("%s is let through", a)
 		}
 	}
 	for _, a := range []string{"1.1.1.1", "2606:4700::1111"} {
-		if err := hermesMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)); err != nil {
+		if err := sealedMayReach(netip.AddrPortFrom(netip.MustParseAddr(a), 443)); err != nil {
 			t.Error(err)
 		}
 	}
 	for _, p := range []string{"25", "22", "8006"} {
-		if hermesMayReach(netip.MustParseAddrPort("1.1.1.1:"+p)) == nil {
+		if sealedMayReach(netip.MustParseAddrPort("1.1.1.1:"+p)) == nil {
 			t.Errorf("port %s is let through", p)
 		}
 	}
 	netguard.SetOn(true)
-	if hermesMayReach(netip.MustParseAddrPort("1.1.1.1:443")) == nil {
+	if sealedMayReach(netip.MustParseAddrPort("1.1.1.1:443")) == nil {
 		t.Error("local-only mode lets it out")
 	}
 	netguard.SetOn(false)
@@ -412,7 +436,7 @@ func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newHermesBox("u1", 1, "")
+	b := newSealedBox(hermesKind, "u1", 1, "")
 	b.lns = append(b.lns, ln)
 	go b.serveNet(ln)
 	defer b.close()
@@ -450,8 +474,8 @@ func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
 	} else {
 		conn.Close()
 	}
-	hermesMayReach = func(netip.AddrPort) error { return nil }
-	defer func() { hermesMayReach = gatePublic }()
+	sealedMayReach = func(netip.AddrPort) error { return nil }
+	defer func() { sealedMayReach = gatePublic }()
 	big := bytes.Repeat([]byte("x"), 300<<10) // more than the request's head may be
 	if code, out := through("POST", site.URL+"/a", big); code != 200 || out != fmt.Sprintf("POST /a %d", len(big)) {
 		t.Errorf("a plain request: %d %q", code, out)
@@ -464,10 +488,10 @@ func TestHermesProxyReachesThePublicInternetOnly(t *testing.T) {
 	}
 }
 
-var gatePublic = hermesMayReach
+var gatePublic = sealedMayReach
 
-// hermesRegistry serves an image whose Hermes calls itself name.
-func hermesRegistry(t *testing.T) (set func(name string)) {
+// sealedRegistry serves an image whose Hermes calls itself name.
+func sealedRegistry(t *testing.T) (set func(name string)) {
 	t.Helper()
 	blobs, tag := map[string][]byte{}, []byte{}
 	var mu sync.Mutex
@@ -482,7 +506,7 @@ func hermesRegistry(t *testing.T) (set func(name string)) {
 		defer mu.Unlock()
 		ref := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		b := blobs[ref]
-		if ref == hermesTag {
+		if ref == hermesKind.Tag {
 			b = tag
 		}
 		if b == nil {
@@ -511,30 +535,30 @@ func hermesRegistry(t *testing.T) (set func(name string)) {
 	}
 }
 
-func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
-	c, host := hermesFixture(t)
-	c.herm.st.Version, c.herm.st.On = nil, false
-	set := hermesRegistry(t)
+func TestSealedInstallsUpdatesAndGoesBack(t *testing.T) {
+	h, host := sealedFixture(t)
+	h.st.Version, h.st.On = nil, false
+	set := sealedRegistry(t)
 	set("1.0")
-	install := func() error { return c.hermesInstall(context.Background()) }
+	install := func() error { return h.install(context.Background()) }
 	if err := install(); err != nil {
 		t.Fatal(err)
 	}
-	one := c.herm.st.Version
-	if one == nil || one.Name != "1.0" || !c.herm.st.On || host.runs(hermesUnit(0)) || fileExists(hermesHome(c.herm.dir, 0)) {
-		t.Fatalf("installed: %+v, on %v", one, c.herm.st.On)
+	one := h.st.Version
+	if one == nil || one.Name != "1.0" || !h.st.On || host.runs(h.kind.unit(0)) || fileExists(sealedHome(h.dir, 0)) {
+		t.Fatalf("installed: %+v, on %v", one, h.st.On)
 	}
-	c.herm.st.Accounts["u1"] = nil
-	delete(c.herm.st.Accounts, "u1")
-	hermesReady(t, c, "u1")
-	keep := filepath.Join(hermesHome(c.herm.dir, c.herm.st.Accounts["u1"].N), "memory")
+	h.st.Accounts["u1"] = nil
+	delete(h.st.Accounts, "u1")
+	sealedReady(t, h, "u1")
+	keep := filepath.Join(sealedHome(h.dir, h.st.Accounts["u1"].N), "memory")
 	if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runs := func() string {
-		c.herm.mu.Lock()
-		defer c.herm.mu.Unlock()
-		return c.herm.boxes["u1"].version
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.boxes["u1"].version
 	}
 	if err := install(); err != nil || runs() != one.ID {
 		t.Fatalf("nothing new: %v", err)
@@ -544,8 +568,8 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 	if err := install(); err != nil {
 		t.Fatal(err)
 	}
-	two := c.herm.st.Version
-	if two.Name != "1.1" || c.herm.st.Prev.ID != one.ID || runs() != two.ID || !fileExists(keep) {
+	two := h.st.Version
+	if two.Name != "1.1" || h.st.Prev.ID != one.ID || runs() != two.ID || !fileExists(keep) {
 		t.Fatalf("updated: %+v, runs %s", two, runs())
 	}
 
@@ -556,13 +580,13 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 	if err := install(); err == nil || !strings.Contains(err.Error(), "did not start") {
 		t.Fatal(err)
 	}
-	if c.herm.st.Version.ID != two.ID || runs() != two.ID || len(host.starts) != n+1 || c.herm.st.Bad == "" {
-		t.Fatalf("after a broken version: %+v, %d starts", c.herm.st.Version, len(host.starts)-n)
+	if h.st.Version.ID != two.ID || runs() != two.ID || len(host.starts) != n+1 || h.st.Bad == "" {
+		t.Fatalf("after a broken version: %+v, %d starts", h.st.Version, len(host.starts)-n)
 	}
 	night := time.Date(2026, 12, 27, 3, 0, 0, 0, time.Local)
-	c.herm.st.Checked = night.Add(-24 * time.Hour)
-	c.hermesNightly(night)
-	if c.herm.working || !c.herm.st.Newer {
+	h.st.Checked = night.Add(-24 * time.Hour)
+	h.nightly(night)
+	if h.working || !h.st.Newer {
 		t.Fatal("the broken version is tried again by itself")
 	}
 
@@ -575,14 +599,14 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 	if err := install(); err == nil || !strings.Contains(err.Error(), "went back to 1.1") {
 		t.Fatal(err)
 	}
-	if c.herm.st.Version.ID != two.ID || runs() != two.ID || c.herm.st.Prev.ID != one.ID {
-		t.Fatalf("not back: %+v", c.herm.st.Version)
+	if h.st.Version.ID != two.ID || runs() != two.ID || h.st.Prev.ID != one.ID {
+		t.Fatalf("not back: %+v", h.st.Version)
 	}
-	if !c.herm.st.Newer {
+	if !h.st.Newer {
 		t.Error("it says that it is up to date")
 	}
-	hermesReady(t, c, "u1")
-	ents, _ := os.ReadDir(hermesVersions(c.herm.dir))
+	sealedReady(t, h, "u1")
+	ents, _ := os.ReadDir(sealedVersions(h.dir))
 	if len(ents) != 2 {
 		t.Errorf("%d versions on the disk", len(ents))
 	}
@@ -590,18 +614,18 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 	// At night a good one is installed; the oldest goes.
 	host.broken = nil
 	set("1.4")
-	c.herm.st.Checked = night.Add(-24 * time.Hour)
-	c.herm.st.NoAuto = true
-	c.hermesNightly(night)
-	if c.herm.working {
+	h.st.Checked = night.Add(-24 * time.Hour)
+	h.st.NoAuto = true
+	h.nightly(night)
+	if h.working {
 		t.Fatal("updates although that is switched off")
 	}
-	c.herm.st.NoAuto = false
-	c.hermesNightly(night)
+	h.st.NoAuto = false
+	h.nightly(night)
 	for i := 0; ; i++ {
-		c.herm.mu.Lock()
-		done := !c.herm.working && c.herm.st.Version.Name == "1.4"
-		c.herm.mu.Unlock()
+		h.mu.Lock()
+		done := !h.working && h.st.Version.Name == "1.4"
+		h.mu.Unlock()
 		if done {
 			break
 		}
@@ -610,21 +634,21 @@ func TestHermesInstallsUpdatesAndGoesBack(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if fileExists(filepath.Join(hermesVersions(c.herm.dir), one.ID)) {
+	if fileExists(filepath.Join(sealedVersions(h.dir), one.ID)) {
 		t.Error("the oldest version stays")
 	}
 
-	if err := c.hermesRemove(); err != nil {
+	if err := h.remove(); err != nil {
 		t.Fatal(err)
 	}
-	if fileExists(keep) || fileExists(hermesVersions(c.herm.dir)) || c.herm.st.Version != nil || len(host.units) != 0 {
+	if fileExists(keep) || fileExists(sealedVersions(h.dir)) || h.st.Version != nil || len(host.units) != 0 {
 		t.Error("something is left after removing it")
 	}
 }
 
 // Every rule of a box's unit is there; a rule that is lost says nothing by itself, the Hermes runs on without it.
-func TestHermesUnitIsSealed(t *testing.T) {
-	props := hermesProps("/v/rootfs", "/h/3", "/b/3", "/usr/local/bin/outpost")
+func TestSealedUnitIsSealed(t *testing.T) {
+	props := sealedProps("/v/rootfs", "/h/3", "/b/3", "/usr/local/bin/outpost")
 	for _, want := range strings.Fields(`PrivateNetwork=yes PrivateDevices=yes PrivateTmp=yes PrivateIPC=yes ProtectSystem=strict NoNewPrivileges=yes
 		RestrictSUIDSGID=yes RestrictNamespaces=yes ProtectProc=invisible ProtectKernelTunables=yes ProtectKernelModules=yes ProtectKernelLogs=yes
 		ProtectControlGroups=yes ProtectClock=yes ProtectHostname=yes LockPersonality=yes RestrictRealtime=yes KeyringMode=private DevicePolicy=closed
@@ -641,7 +665,7 @@ func TestHermesUnitIsSealed(t *testing.T) {
 	}
 }
 
-func TestHermesEndsWithoutAController(t *testing.T) {
+func TestSealedEndsWithoutAController(t *testing.T) {
 	dir, _ := os.MkdirTemp("", "hz")
 	defer os.RemoveAll(dir)
 	ln, err := net.Listen("unix", filepath.Join(dir, "a"))
@@ -649,7 +673,7 @@ func TestHermesEndsWithoutAController(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone := make(chan struct{})
-	go func() { hermesAlone(filepath.Join(dir, "a"), 200*time.Millisecond); close(gone) }()
+	go func() { sealedAlone(filepath.Join(dir, "a"), 200*time.Millisecond); close(gone) }()
 	select {
 	case <-gone:
 		t.Fatal("ended although the controller is there")
@@ -696,76 +720,76 @@ func TestAnotherPortCannotReplaceTheSession(t *testing.T) {
 }
 
 // What is in one person's Hermes does not keep the others from an update.
-func TestHermesUpdateIsNotStoppedByOne(t *testing.T) {
-	c, host := hermesFixture(t)
-	c.herm.st.Version = nil
-	set := hermesRegistry(t)
+func TestSealedUpdateIsNotStoppedByOne(t *testing.T) {
+	h, host := sealedFixture(t)
+	h.st.Version = nil
+	set := sealedRegistry(t)
 	set("1.0")
-	if err := c.hermesInstall(context.Background()); err != nil {
+	if err := h.install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	c.users = append(c.users, &User{ID: "u3", Name: "lee", Role: roleUser})
+	h.c.users = append(h.c.users, &User{ID: "u3", Name: "lee", Role: roleUser})
 	for _, id := range []string{adminID, "u1", "u3"} {
-		hermesReady(t, c, id)
+		sealedReady(t, h, id)
 	}
-	bad := fmt.Sprintf("/home/%d:", c.herm.st.Accounts["u1"].N)
-	one := c.herm.st.Version.ID
+	bad := fmt.Sprintf("/home/%d:", h.st.Accounts["u1"].N)
+	one := h.st.Version.ID
 	host.broken = func(p []string) bool {
 		all := strings.Join(p, " ")
 		return strings.Contains(all, bad) && !strings.Contains(all, one)
 	}
 	set("1.1")
-	if err := c.hermesInstall(context.Background()); err == nil || !strings.Contains(err.Error(), "did not start for 1 account:") {
+	if err := h.install(context.Background()); err == nil || !strings.Contains(err.Error(), "did not start for 1 account:") {
 		t.Fatal(err)
 	}
-	if c.herm.st.Version.Name != "1.1" || c.herm.st.Bad != "" {
-		t.Fatalf("%+v", c.herm.st)
+	if h.st.Version.Name != "1.1" || h.st.Bad != "" {
+		t.Fatalf("%+v", h.st)
 	}
-	hermesReady(t, c, adminID)
-	hermesReady(t, c, "u3")
+	sealedReady(t, h, adminID)
+	sealedReady(t, h, "u3")
 }
 
-func TestHermesLimits(t *testing.T) {
-	c, host := hermesFixture(t)
-	hermesReady(t, c, "u1")
-	a := c.herm.st.Accounts["u1"]
+func TestSealedLimits(t *testing.T) {
+	h, host := sealedFixture(t)
+	sealedReady(t, h, "u1")
+	a := h.st.Accounts["u1"]
 	a.Opened = time.Now()
 	// More files than it may have.
-	big, err := os.Create(filepath.Join(hermesHome(c.herm.dir, a.N), "big"))
+	big, err := os.Create(filepath.Join(sealedHome(h.dir, a.N), "big"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(big.Truncate(hermesMaxHome+1), big.Close()); err != nil {
+	if err := errors.Join(big.Truncate(sealedMaxHome+1), big.Close()); err != nil {
 		t.Skip("no sparse files here")
 	}
-	c.herm.measure()
-	c.hermesKeep()
-	if host.runs(hermesUnit(a.N)) {
+	h.measure()
+	h.keep()
+	if host.runs(h.kind.unit(a.N)) {
 		t.Error("it runs on")
 	}
-	if _, err := c.hermesStart("u1", true); err == nil || !strings.Contains(err.Error(), "20.0 GB") && !strings.Contains(err.Error(), "20 GB") {
+	if _, err := h.start("u1", true); err == nil || !strings.Contains(err.Error(), "20.0 GB") && !strings.Contains(err.Error(), "20 GB") {
 		t.Errorf("starts again: %v", err)
 	}
 	// Nobody gets a folder that is somebody's, also when state.json was lost.
-	if err := os.Remove(filepath.Join(c.herm.dir, "state.json")); err != nil {
+	if err := os.Remove(filepath.Join(h.dir, "state.json")); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.Remove(filepath.Join(c.herm.dir, "state.json.bak"))
-	c.loadHermes()
-	if b, err := c.herm.accountLocked(adminID); err != nil || b.N <= a.N {
+	_ = os.Remove(filepath.Join(h.dir, "state.json.bak"))
+	h.load()
+	if b, err := h.accountLocked(adminID); err != nil || b.N <= a.N {
 		t.Errorf("%+v %v", b, err)
 	}
 	// A deleted or switched-off account does not start one.
-	c.herm.st.On, c.herm.st.Version = true, &hermesVersion{ID: "v1"}
+	h.st.On, h.st.Version = true, &sealedVersion{ID: "v1"}
 	for _, id := range []string{"u2", "nobody"} {
-		if _, err := c.hermesStart(id, true); err == nil || c.herm.st.Accounts[id] != nil {
+		if _, err := h.start(id, true); err == nil || h.st.Accounts[id] != nil {
 			t.Errorf("%s: started", id)
 		}
 	}
 	// Large requests.
-	h := c.hermesAPI(newHermesBox(adminID, 9, "x"), c.herm.st.Version)
+	api := h.api(newSealedBox(h.kind, adminID, 9, "x"), h.st.Version)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("POST", "/v1/chat/completions", io.LimitReader(zeros{}, hermesAPIBody+1)))
+	api.ServeHTTP(w, httptest.NewRequest("POST", "/v1/chat/completions", io.LimitReader(zeros{}, sealedAPIBody+1)))
 	if w.Code != 413 {
 		t.Errorf("a large request: %d", w.Code)
 	}

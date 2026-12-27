@@ -96,7 +96,7 @@ async function loadSettings() {
   settings = got;
   loadPrefs();
   if (typeof mgLoad === 'function') mgLoad(); // messaging.js
-  if (typeof hzLoad === 'function') hzLoad(); // hermes.js
+  if (typeof appsLoad === 'function') appsLoad(); // apps.js
   if (typeof ssLoad === 'function') ssLoad(); // sshservers.js: also after a sign-in on this page
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
@@ -589,7 +589,7 @@ let connectTab = 'openai';
 function connectRender() {
   const o = esc(location.origin), box = (t) => `<div class="codebox"><span>${t}</span><button data-copy-text="${t.replace(/"/g, '&quot;')}">Copy</button></div>`;
   const tabs = {
-    openai: `<p class="hint">For Continue, aider, Open WebUI, Hermes and most editors and agents.</p>
+    openai: `<p class="hint">For Continue, aider, Open WebUI, Hermes, OpenClaw and most editors and agents.</p>
       <label>Base URL</label>${box(`${o}/v1`)}<label>API key</label><p class="hint">A token from above. Model: <code>auto</code>, or a name from <code>/v1/models</code>.</p>`,
     anthropic: `<p class="hint">For tools that only speak Claude's API, including Claude Code. Any <code>claude-…</code> model name means <code>auto</code>. Text, images, tool use and streaming are passed to the local model; thinking text is left out.</p>
       <label>Base URL</label>${box(`${o}/anthropic`)}

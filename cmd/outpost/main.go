@@ -94,8 +94,8 @@ func main() {
 		err = runResetPassword(os.Args[2:])
 	case "sandbox-child":
 		runSandboxChild(os.Args[2:])
-	case "hermes-box":
-		err = runHermesBox(strings.Join(os.Args[2:], " ")) // inside the sealed unit of one account's Hermes (hermes_box.go)
+	case "sealed-box":
+		err = runSealedBox(strings.Join(os.Args[2:], " ")) // inside the sealed unit of one account's Hermes or OpenClaw (sealed_box.go)
 	case "script-child":
 		runScriptChild() // chat_script.go: interprets one tool_script script for the controller
 	case "browse-driver":

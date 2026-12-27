@@ -1333,7 +1333,7 @@ function renderSideCluster() {
 // The account row at the bottom of the sidebar: initial, signed-in name, node count (amber dot if any are offline).
 // Everything else that used to sit in the sidebar footer lives in the menu it opens.
 function renderAccount() {
-  if (typeof hzSide === 'function') hzSide(); // hermes.js
+  if (typeof appsSide === 'function') appsSide(); // apps.js
   const name = (me && me.name) || 'admin';
   $('acct-av').textContent = cut(name.trim(), 1, '').toUpperCase();
   $('acct-name').textContent = name;

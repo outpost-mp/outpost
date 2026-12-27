@@ -42,7 +42,7 @@ func TestEveryCommandHasATypedKind(t *testing.T) {
 			quiet += cmd + " "
 		}
 	}
-	if quiet != "browse-driver controller hermes-box node pdf-text sandbox-child script-child service tray unit-check " {
+	if quiet != "browse-driver controller node pdf-text sandbox-child script-child sealed-box service tray unit-check " {
 		t.Errorf("services and child processes are now %q: is each of them started by a program, never by a person, and is none missing?", quiet)
 	}
 	for _, cmd := range []string{"install", "uninstall", "reset-password", "share"} {

@@ -53,7 +53,7 @@ var controllerFieldGuard = map[string]string{
 
 	// Set before the controller serves anyone.
 	"dataDir": gStart, "listen": gStart, "catShapesKick": gStart, "resumeWake": gStart, "safeMode": gStart,
-	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "localNode": gMu, "began": gMu,
+	"setupAllow": gStart, "advertise": gStart, "advertiseAuto": gStart, "rtCache": gStart, "cad": gStart, "gens": gStart, "sealed": gStart, "localNode": gMu, "began": gMu,
 	// Tests only.
 	"nodeGone": gStart, "inferStub": gStart, "loadStub": gStart, "execStub": gStart, "restartHook": gStart,
 	"admitHook": gStart, "pipelineStub": gStart,
@@ -62,7 +62,7 @@ var controllerFieldGuard = map[string]string{
 	"vllmUp": gOwn, "conn": gOwn, "mcp": gOwn, "sshs": gOwn, "apis": gOwn, "v1State": gOwn, "opWake": gOwn,
 	"line": gOwn, "embedTurns": gOwn, "nodeWake": gOwn, "loanKick": gOwn, "modelShares": gOwn, "spend": gOwn, "cmp": gOwn,
 	"tryo": gOwn, "local": gOwn, "captures": gOwn, "loginWake": gOwn, "ownBuildC": gOwn, "sentOnce": gOwn,
-	"nt": gOwn, "msgr": gOwn, "herm": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
+	"nt": gOwn, "msgr": gOwn, "links": gOwn, "move": gOwn, "recovered": gOwn, "asks": gOwn, "check": gOwn, "storage": gOwn,
 	"stash": gOwn, "serving": gOwn, "relUploads": gOwn, "clk": gOwn, "chatSw": gOwn, "place": gOwn,
 	"recallIx": gOwn, "memRide": gOwn, "mcpMuxV": gOwn, "trig": gOwn, "health": gOwn,
 	"nodeEv": gOwn, "card": gOwn, "stateHub": gOwn, "files": gOwn, "hb": gOwn, "modelUse": gOwn,

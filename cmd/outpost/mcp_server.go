@@ -48,7 +48,7 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		c.mu.Lock()
-		own := c.hermesUserLocked(r) // from the account's own Hermes, which holds no key (hermes_run.go)
+		own := c.sealedUserLocked(r) // from the account's own Hermes or OpenClaw, which holds no key (sealed_run.go)
 		if own != nil {
 			ok = true
 		} else if k, found := c.liveSessionLocked(r); found && c.sessionUserLocked(k) != nil { // as identify judges it

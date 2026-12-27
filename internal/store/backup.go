@@ -44,7 +44,7 @@ const (
 // program, the built-in node's own folder (models and caches), locks, a deploy key written out while a git command uses it.
 var (
 	backupBigDirs = []string{"models", "runtime", "runtimes", "releases", "toolchains"}
-	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock", "git-keys", "hermes"}
+	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock", "git-keys", "hermes", "openclaw"}
 )
 
 // backupSkipTop reports top-level files that are leftovers of an interrupted

@@ -19,6 +19,7 @@
     'Telegram': 'phone messaging bot chat app alerts notifications approve link account mobile',
     'Discord': 'phone messaging bot chat app alerts notifications approve link account mobile server',
     'Hermes': 'agent assistant nous install update integrations',
+    'OpenClaw': 'agent assistant claw install update integrations',
     'Home Assistant': 'smart lights mcp voice integrations',
     'Backup': 'restore export passphrase nightly',
     'Admin password': 'login reset change password',
