@@ -215,7 +215,7 @@ func (c *Controller) handleUpdateNode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-var errNodeBusy = errors.New("the node has running jobs: try again when it is idle, or pause it first so that no new ones start")
+var errNodeBusy = errors.New("the node has running jobs, or files of one are being copied from it: try again when it is idle, or pause it first so that no new ones start")
 
 func (c *Controller) startNodeUpdate(id string) error { return c.startNodeUpdateTo(id, "") }
 
@@ -242,7 +242,7 @@ func (c *Controller) startNodeUpdateTo(id, sum string) error {
 		c.mu.Unlock()
 		return fmt.Errorf("%w: v%s", errReplaced, rel.Version)
 	}
-	if c.runningLocked(id) > 0 {
+	if c.runningLocked(id) > 0 || c.jobFilesComingLocked(id) {
 		c.mu.Unlock()
 		return errNodeBusy
 	}
@@ -397,6 +397,9 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 		to = n.Hello.RollbackTo
 	}
 	running := c.runningLocked(id)
+	if c.jobFilesComingLocked(id) {
+		running++
+	}
 	boxed := n != nil && n.Hello != nil && n.Hello.Container
 	before, sent := c.peekLiveLocked(id).update, &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
 	if to != "" && nc != nil && running == 0 {
@@ -413,7 +416,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	case to == "":
 		writeJSON(w, 409, map[string]string{"error": "this node has no older version to roll back to"})
 	case running > 0:
-		writeJSON(w, 409, map[string]string{"error": "the node has running jobs: try again when it is idle, or pause it first so that no new ones start"})
+		writeJSON(w, 409, map[string]string{"error": errNodeBusy.Error()})
 	default:
 		log.Printf("node %s: rollback to %s requested", id, to)
 		if err := nc.send("node.rollback", NodeRollback{Version: to}); err != nil {

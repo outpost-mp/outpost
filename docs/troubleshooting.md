@@ -352,7 +352,7 @@ binaries on the Nodes page by hand.
 **A download is discarded: `the download does not match SHA256SUMS and was discarded`, or the signature is missing or wrong.** The file is
 not what the release says it is. Do not install it by hand. Check again later; if it stays, report it.
 
-**"the node has running jobs" or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
+**"the node has running jobs, or files of one are being copied from it", or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
 are back.
 
 **The controller does not restart and the bar says it is waiting.** It waits for running tasks (up to an hour) and

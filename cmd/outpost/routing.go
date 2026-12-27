@@ -509,7 +509,7 @@ func (c *Controller) benchBlockedLocked(id string) string {
 		return pausedText(hb)
 	case hb.LoadedModel == "" || !hb.InferenceRdy:
 		return "no model is ready on the node"
-	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil:
+	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.setupOnLocked(id):
 		return "the node is busy"
 	}
 	if n := c.nodes[id]; n != nil && n.Benching {

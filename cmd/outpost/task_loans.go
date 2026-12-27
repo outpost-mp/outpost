@@ -636,7 +636,7 @@ func (c *Controller) loanVerdictLocked(id string, ln *TaskLoan, due, keep bool, 
 		c.liveLocked(id).lastCall = now // in use: noted here, because a long call may have started before the task ended
 		return loanWait, "", ""
 	}
-	if hb.Paused || hb.GPUYielding || c.pipelines[id] != nil || placing {
+	if hb.Paused || hb.GPUYielding || c.setupOnLocked(id) || placing {
 		return loanWait, "", ""
 	}
 	if ln.Prev != nil && hb.LoadedModel == ln.Prev.Name && !ln.Sent {

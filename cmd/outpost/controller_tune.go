@@ -45,7 +45,7 @@ func (c *Controller) tuneBlockedLocked(id, model string) string {
 		return "the node runs an older Outpost that cannot tune; update it first"
 	case n.Benching:
 		return "a benchmark or tuning run is already going"
-	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.pipelines[id] != nil:
+	case hb.InferenceBusy != 0 || c.peekLiveLocked(id).reserved > 0 || c.setupOnLocked(id):
 		return "the node is busy"
 	case len(n.Pool) > 0:
 		return "the node serves a pooled model"

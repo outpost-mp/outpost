@@ -137,14 +137,14 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 		if model != "" && hb.LoadedModel != model {
 			continue
 		}
-		if n.Benching || c.pipelines[id] != nil || c.restartingLocked(id, now) || c.peekLiveLocked(id).reserved < c.slotsLocked(id) && !c.nodeMakingPicture(id) {
+		if n.Benching || c.setupOnLocked(id) || c.restartingLocked(id, now) || c.peekLiveLocked(id).reserved < c.slotsLocked(id) && !c.nodeMakingPicture(id) {
 			return nil // free, or free again without a copy
 		}
 		size[hb.LoadedModel] = max(size[hb.LoadedModel], c.loadedModelBytesLocked(id))
 	}
 	var out []string
 	for name := range size {
-		if now.Before(c.copies.failed[name]) || c.apiLoads[name] != nil || c.loadingLocked(name) != nil {
+		if now.Before(c.copies.failed[name]) || c.apiLoads[name] != nil || c.loadingLocked(name) != nil || c.modelStillLoadingLocked(name) {
 			continue
 		}
 		out = append(out, name)
@@ -238,7 +238,7 @@ func (c *Controller) servedElsewhereLocked(not, model string, now time.Time) boo
 	for id, n := range c.nodes {
 		hb := c.peekLiveLocked(id).hb
 		if id != not && c.peekLiveLocked(id).conn != nil && hb != nil && !hb.Paused && hb.InferenceRdy && hb.LoadedModel == model && n.Hours.open(now) &&
-			c.pipelines[id] == nil && !c.claimedLocked(id) {
+			!c.setupOnLocked(id) && !c.claimedLocked(id) {
 			return true
 		}
 	}
