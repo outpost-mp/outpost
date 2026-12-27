@@ -11,7 +11,7 @@ a few people you invited.
 | --- | --- | --- |
 | Admin (browser) | Session cookie (7 days; the controller stores only its SHA-256, `sessions.go`) | Every `/api/` route |
 | User (browser) | Same cookie; the session carries the user id | Only the routes in `userAny` and items they own (`userdata.go`) |
-| API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`, admins only), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
+| API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
 | Node | Join code once, then a node id and secret over a pinned TLS connection | The node protocol only |
 
 ## What the multi-user gate rests on
@@ -25,7 +25,8 @@ a few people you invited.
 4. **Tokens act as their owner** and are removed when the owner is disabled. A *full* token cannot manage tokens, sessions,
    certificates or backups.
 5. **The `/v1`, `/anthropic`, `/ollama` and `/mcp` APIs** are outside the `/api/` gate and use their own check (`authAPI`, the MCP
-   handler). The MCP server sees the whole cluster's tasks, so it refuses non-admins. The `/v1` APIs only run models; chats
+   handler). The MCP server's calls on tasks and chats go
+   through the same gate as the web UI's (`gateRoute`), so an ordinary account reaches only its own. The `/v1` APIs only run models; chats
    continued with `previous_response_id` belong to the token's owner.
 6. **Paid cloud models** are refused for people without the permission, in the planner choice and in chat and web search.
 7. **Requests from other web pages.** The session cookie is `SameSite=Strict`, so pages of other sites cannot use it. Another

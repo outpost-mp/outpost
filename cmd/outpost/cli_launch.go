@@ -365,7 +365,7 @@ func (c *cliClient) launchCheckMCP(errOut io.Writer) int {
 		fmt.Fprintln(errOut, "error: the controller refused the token for its MCP server: it needs a token with \"MCP only\" or Full access (Settings → Security and tokens), in OUTPOST_MCP_TOKEN")
 		return cliConnError
 	case 403:
-		fmt.Fprintln(errOut, "error: the MCP server is for admins only, and this token belongs to someone who is not one. Use --local for a cluster model with a Chat only token.")
+		fmt.Fprintln(errOut, "error: the controller refused this token's account for its MCP server: the account is switched off, or the controller is older than this program and lets only admins use it.")
 		return cliConnError
 	default:
 		fmt.Fprintln(errOut, "error:", apiError(code, b))

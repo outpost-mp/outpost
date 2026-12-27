@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +69,7 @@ func TestClusterToolsByRoleAndChatKind(t *testing.T) {
 func TestClusterToolsShowOnlyOwnTasks(t *testing.T) {
 	c, a, u := clusterFixture(t)
 	c.tasks["task_a"] = &Task{ID: "task_a", Owner: adminID, Title: "admin secret", Status: "done", Created: time.Now()}
-	c.tasks["task_u"] = &Task{ID: "task_u", Owner: "u1", Title: "sam's thing", Status: "done", Created: time.Now()}
+	c.tasks["task_u"] = &Task{ID: "task_u", Owner: "u1", Title: "sam's thing", Status: "done", Created: time.Now(), dir: filepath.Join(t.TempDir(), "task_u")}
 	ctx := context.Background()
 	ct := c.newClusterTools(u.ID, true, "")
 	list, _ := ct.exec(ctx, "list_tasks", map[string]any{})
@@ -78,6 +81,16 @@ func TestClusterToolsShowOnlyOwnTasks(t *testing.T) {
 	}
 	if out, ok := ct.exec(ctx, "task_files", map[string]any{"task_id": "task_a"}); ok || out != "no such task" {
 		t.Fatalf("task_files of another person's task: %q %v", out, ok)
+	}
+	own := c.tasks["task_u"]
+	if err := errors.Join(os.MkdirAll(own.repoDir(), 0o755), os.WriteFile(filepath.Join(own.repoDir(), "a.txt"), []byte("hello"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if out, ok := ct.exec(ctx, "task_files", map[string]any{"task_id": "task_u"}); !ok || !strings.Contains(out, "a.txt (5 bytes)") {
+		t.Fatalf("task_files of their own task: %q %v", out, ok)
+	}
+	if out, ok := ct.exec(ctx, "task_files", map[string]any{"task_id": "task_u", "path": "a.txt"}); !ok || out != "hello" {
+		t.Fatalf("a file of their own task: %q %v", out, ok)
 	}
 	if st, _ := ct.exec(ctx, "cluster_status", map[string]any{}); strings.Contains(st, "done 2") {
 		t.Fatalf("a person's cluster_status counts everyone's tasks:\n%s", st)

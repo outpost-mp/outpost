@@ -22,7 +22,7 @@ func readAccessTools(t *testing.T) []toolLine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rules := map[string][]string{"tool": {"owner", "admin", "task"}, "command": {"owner", "admin"}, "mcp": {"admin"}, "cli": {"none", "chat", "run", "full", "admin"}}
+	rules := map[string][]string{"tool": {"owner", "admin", "task"}, "command": {"owner", "admin"}, "mcp": {"account"}, "cli": {"none", "chat", "run", "full", "admin"}}
 	var out []toolLine
 	seen := map[string]bool{}
 	for n, line := range strings.Split(string(b), "\n") {
@@ -150,6 +150,6 @@ func TestAccessToolsTable(t *testing.T) {
 	}
 	// Every MCP tool is behind the route's rule.
 	if ru := readAccessTable(t)["POST /mcp"]; ru.base != "mcp" {
-		t.Errorf("POST /mcp has rule %q; the MCP tools are listed as admin only", ru.base)
+		t.Errorf("POST /mcp has rule %q; the MCP tools are listed under that rule", ru.base)
 	}
 }

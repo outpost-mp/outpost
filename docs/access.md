@@ -21,7 +21,7 @@ does not defend against, see [the threat model](threat-model.md).
 | Link | An invite link, a notification button link or a task's public link: whoever has the address |
 | Linked messaging account | A Telegram or Discord account a person linked: it can do a few things as that person (below) |
 | Node | A machine that joined with a join code and holds a node key |
-| MCP client | A tool connected to `/mcp` with an admin's MCP only or Full access token |
+| MCP client | A tool connected to `/mcp` with an MCP only or Full access token |
 
 ## The rules
 
@@ -67,7 +67,7 @@ never an API token: accounts, sign-ins, API tokens, certificates, backups, setti
 saved APIs, adding or changing saved SSH servers, and making or removing a task's public link.
 
 **API tokens.** *Chat only* reaches the model APIs (`/v1`, `/anthropic`, `/ollama`) and nothing else. *Chat and
-images* adds the picture API. *MCP only* reaches `/mcp`, for admins. A saved-task token starts headless saved tasks
+images* adds the picture API. *MCP only* reaches `/mcp`. A saved-task token starts headless saved tasks
 of its owner and reads their status. *Full access* does what its owner does in the web UI, except the session-only
 things above; it cannot approve a plan held for a click unless it was made with **May approve held plans**, and it
 can only answer *no* to a question card in a chat. On the web UI's own API (`/api/`) every token that is not Full
@@ -77,8 +77,8 @@ access is nobody (401), whoever owns it.
 and saved APIs are for admins; SSH and saved APIs also need the owner's own turn in a plain chat and show a card.
 Typed commands that change something (`/start`, `/load`, `/unload`, `/ssh`) run only in the typist's own chat.
 
-**The MCP server** is for admins. Its task tools see every person's tasks; its chat tools reach only chats the caller
-started through MCP. It cannot reach accounts, tokens, backups, certificates, settings, public links, SSH or saved
+**The MCP server** acts as the person the token belongs to. Its task tools reach that person's own tasks (an admin's reach
+every person's), under the same rules as in the web UI; its chat tools reach only chats the caller started through MCP. It cannot reach accounts, tokens, backups, certificates, settings, public links, SSH or saved
 APIs, and it never approves a plan held for a click.
 
 **A node** fetches model files, llama.cpp builds, tools and Outpost releases, the input files of jobs that were sent
