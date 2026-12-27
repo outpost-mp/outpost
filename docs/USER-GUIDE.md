@@ -20,7 +20,7 @@ short overview.
 | [Image generation](images-generation.md) | stable-diffusion.cpp on nodes, the image models, results and their retention, the API |
 | [3D models](3d-models.md) | The New 3D model page: a chat model writes OpenSCAD, a node renders STL, parameters, the viewer |
 | [Updating, security and operations](operations.md) | Updates and rollback, passwords, sign-in security, backups, notifications, where files live, logs, diagnostics |
-| [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n, Home Assistant and Hermes Agent with the cluster, and MCP servers that run as a program |
+| [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n, Home Assistant, Hermes Agent and OpenClaw with the cluster, and MCP servers that run as a program |
 | [Users and permissions](users.md) | Admins and users, adding someone with a one-time link, disabling, the activity list, resetting a password |
 | [Who can do what](access.md) | What each kind of caller may do: accounts, project members, API tokens, links, nodes, MCP; the table a test holds the code to |
 | [Security notes](security.md) | Who can reach what, what the multi-user gate rests on, known gaps |

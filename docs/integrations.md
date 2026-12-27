@@ -1,6 +1,6 @@
 # Integration recipes
 
-Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n and Home Assistant, and for using MCP servers that run as a local program. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
+Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n, Home Assistant, Hermes Agent and OpenClaw, and for using MCP servers that run as a local program. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
 
 **Before you start.**
 - Make an API token under Settings → Security and tokens → API tokens. **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
@@ -8,7 +8,7 @@ Short recipes for wiring Outpost into tools people already run: Open WebUI, Lite
 - The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 - Use model `auto` unless you want one model; `GET /v1/models` lists the names, and a library model that is not loaded yet is [loaded for the request](chat-and-api.md#models-by-name).
 
-**None of these have been tried against the real tools**, except the MCP bridge near the end. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
+**None of these have been tried against the real tools**, except the MCP bridge, Hermes Agent and OpenClaw. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
 
 ## Open WebUI
 
@@ -152,6 +152,71 @@ Then run `hermes`. `auto` uses whatever is loaded; a model's name instead of `au
 - **Unused models may be changed.** If requests or chats load other models on the same node, check the context again after it comes back.
 
 **Tried on 2026-12-27** with Hermes Agent from its main branch (commit `95e707d`), one Linux machine, a real llama.cpp and Qwen3.5 2B: a plain question, a task of four tool steps (write a file, run a command, read it back), a long answer, and a model named while it was not loaded. Not tried: Windows, macOS, a GPU, the chat platforms Hermes connects to (Telegram and the rest), its interactive setup, or pictures. `outpost launch hermes --local` was tried the same day with Hermes 0.19.0 and its main branch (commit `95dbb62`) on the test rig's stand-in model: a first run, a one-off and a chat message. Not tried with it: a real model, Windows or macOS.
+
+## OpenClaw
+
+[OpenClaw](https://github.com/openclaw/openclaw) is a personal assistant that runs on your own machine: it reads and writes files, runs commands, keeps notes about you and can answer in messaging apps. It can do its thinking on your cluster's models.
+
+**What you give it.** OpenClaw acts with every right of the account that starts it: your files, your programs, your network. Text it reads (a web page, a mail, a chat message) can try to talk it into something, and a small local model is easier to fool than a large one. Run it under an account, or better on a virtual machine, that holds nothing precious, and not on the controller. One OpenClaw is for one person: its makers do not support people who do not trust each other sharing a copy.
+
+**1. Load a model with 64K context.** On the **Nodes** page choose **Load model…**, pick a model that is trained for tools, and set **Context size** to 65,536. From a terminal: `outpost models load MODEL --node NODE --ctx 65536`.
+
+**2. Make a token.** **Settings → Security and tokens**, name it `openclaw`, choose **Chat only**, create, copy.
+
+**3. Start OpenClaw through Outpost**, on the machine that has [OpenClaw](https://docs.openclaw.ai/install) and the `outpost` program:
+
+```sh
+export OUTPOST_CONTROLLER=https://controller.example.local:8443
+export OUTPOST_CHAT_TOKEN=YOUR-TOKEN
+outpost launch openclaw --local --trust     # --trust only the first time, for a controller with its own certificate
+```
+
+After some seconds it prints a link: open it on the same computer, and OpenClaw's web page is signed in. The link works once, for 10 minutes; the browser stays signed in after that. OpenClaw runs until you press Ctrl+C. Its own setup is not needed: launch gives it the address, the token, the certificate and the context size.
+
+- **Its own folder.** This OpenClaw lives in `outpost/openclaw/` in your user config folder, with its own memory, sessions and workspace. Your `~/.openclaw` is not touched. What you change in its settings stays, except the cluster's address, the model that answers and where the gateway runs, which launch writes again each time.
+- **It asks before it runs a command.** OpenClaw's own default is to run any command without asking. Launch starts a new folder with asking on (`tools.exec.mode` is `ask`), and the question appears as a card in the web page. Reading and writing files does not ask.
+- **A new sign-in link** (another browser, or the first one ran out): leave OpenClaw running, and in a second terminal with the same two variables run `outpost launch openclaw --local -- dashboard`.
+- **In the terminal instead:** `outpost launch openclaw --local -- chat`, with OpenClaw's web page stopped, since one folder runs one OpenClaw. The terminal cannot show the question before a command, so there every command that would need it fails.
+- **Other commands** of OpenClaw go after `--` in the same way.
+
+### Give it the cluster's tools
+
+With Outpost's [MCP server](chat-and-api.md#outpost-as-an-mcp-server-claude-code-claude-desktop) OpenClaw can also start chats on other models and whole tasks, and fetch their files. The controller picks the node. It needs an admin's **MCP only** token. Add it to the OpenClaw you use, your own or the launched one (put `outpost launch openclaw --local --` in front):
+
+```sh
+export CLUSTER_MCP_KEY=YOUR-MCP-TOKEN      # must also be set whenever OpenClaw starts
+openclaw mcp set outpost '{"url":"https://controller.example.local:8443/mcp","transport":"streamable-http","headers":{"Authorization":"Bearer ${CLUSTER_MCP_KEY}"}}'
+```
+
+### By hand instead
+
+For OpenClaw without the `outpost` program, or to keep your own memory and settings. Save the controller's certificate as in [the Hermes recipe](#by-hand-instead) (skip it if you installed a trusted one), start OpenClaw with `NODE_EXTRA_CA_CERTS=/path/to/outpost.crt`, and add to `~/.openclaw/openclaw.json`:
+
+```json5
+{
+  models: { providers: { outpost: {
+    baseUrl: "https://controller.example.local:8443/v1",
+    apiKey: "YOUR-TOKEN",
+    api: "openai-completions",
+    timeoutSeconds: 3600,              // a slow node reads the first prompt for minutes
+    models: [{ id: "auto", name: "Outpost", input: ["text"], contextWindow: 65536, maxTokens: 8192,
+      reasoning: true, compat: { thinkingFormat: "qwen-chat-template" } }],
+  } } },
+  agents: { defaults: { model: { primary: "outpost/auto" } } },
+  tools: { exec: { mode: "ask" } },    // ask before running a command
+}
+```
+
+`contextWindow` must be what the model was loaded with: OpenClaw shortens its history to fit it.
+
+**What to expect**
+
+- **The first answer is the slowest.** OpenClaw sends about 9,000 tokens of instructions and tool descriptions before your question; later turns reuse them. On the test machine (4 CPU cores, Qwen3.5 2B) the first answer took 2 minutes and the steps after it 20 to 35 seconds.
+- **A thinking model may think for minutes** before each step on a slow node. `/think off` in OpenClaw's chat turns that off for the chat.
+- **It checks for its own updates** once a day, at its makers' server, while its gateway runs. `OPENCLAW_NO_AUTO_UPDATE=1` in the environment stops that.
+- **Its messaging apps are its own.** Telegram, Discord and the rest are set up inside OpenClaw and talk to OpenClaw, not to Outpost's chats.
+
+**Tried on 2026-12-27** with OpenClaw 2026.12.22 on one Linux machine, with a real llama.cpp and Qwen3.5 2B: a question, a task of three tool steps (write a file, run a command, report), `outpost launch openclaw --local` with its web page, and a command approved there. Not tried: Windows, macOS, a GPU, messaging apps, pictures, or OpenClaw as a background service (it would need the token in its own environment).
 
 ## Other tools
 
