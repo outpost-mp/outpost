@@ -12,7 +12,7 @@
 #   node              a joined node's key
 #   api               the model APIs: a browser session, or a Chat only, Chat and pictures or Full access token
 #   api-images        a browser session, or a Chat and pictures or Full access token while the image API is on
-#   mcp               an admin: browser session, MCP only token or Full access token
+#   mcp               any signed-in account: browser session, MCP only token or Full access token
 #   account           any signed-in account: browser session or Full access token
 #   admin             an admin: browser session or Full access token
 #   own:KIND          the item's owner (an admin too, by its address); anyone else gets the same 404 as for an id nobody has

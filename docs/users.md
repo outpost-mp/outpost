@@ -62,8 +62,8 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 - **Usage**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
   reach their own browser tabs.
-- **API and tokens**: a token acts as the person who made it; disabling that person removes it. The MCP server works with the whole
-  cluster's tasks, so only admins can use it.
+- **API and tokens**: a token acts as the person who made it; disabling that person removes it. The MCP server is for
+  every account: a person's tools reach their own tasks and chats only, an admin's task tools reach everybody's.
 - **Paid cloud models**: Claude and OpenRouter cost money, so a user needs the permission (Users page). Without it a task, project
   conversation or web search that would use them is refused, and the default planner becomes a node instead of an error.
 

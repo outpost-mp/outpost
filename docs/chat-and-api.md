@@ -771,7 +771,8 @@ MCP** shows both). The tools:
 
 `start_task` also takes `model`: the planner then runs on the node that has that model loaded. Web links in a request sent over MCP are not read by the planner (a model wrote it); add the link in the task yourself if the planner should read the page. The tools act as
 the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
-`send_chat` reach only that person's own chats. A model name that matches more than one loaded model is refused with the matches.
+`send_chat` reach only that person's own chats. The task tools reach only that person's own tasks, unless the person is an
+admin: an admin's reach everybody's. A model name that matches more than one loaded model is refused with the matches.
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
@@ -1124,8 +1125,8 @@ By default the tool keeps its own models (Claude Code uses your Claude login) an
 can plan and hand work to your nodes: `start_chat` sends a request to a chosen local model and returns at once,
 several can run side by side, and `chat_reply` collects the answers; `start_task` runs a whole Outpost task.
 Claude Code is also told, in a short addition to its system prompt, what the tools are for. The chats show in
-your chat list in the web UI. The MCP server is for admins, so this needs an admin's **MCP only** (or Full
-access) token.
+your chat list in the web UI. It needs an **MCP only** (or Full access) token
+of your account.
 
 `--local` runs the tool itself on a cluster model instead: Claude Code through the Anthropic API, opencode through
 the OpenAI API, Codex through the Responses API. It needs a **Chat only** (or Full access) token. Before starting, it warns when no model is loaded,

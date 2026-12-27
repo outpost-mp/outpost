@@ -233,8 +233,9 @@ func TestMCPClientOneStart(t *testing.T) {
 // mcpDoor is Outpost's own MCP server with an admin's token.
 type mcpDoor struct {
 	*Controller
-	t *testing.T
-	m *http.ServeMux
+	t     *testing.T
+	m     *http.ServeMux
+	token string // who calls the tools: "mcp" is the admin, "sam" an ordinary account
 }
 
 func newMCPDoor(t *testing.T) *mcpDoor {
@@ -242,7 +243,7 @@ func newMCPDoor(t *testing.T) *mcpDoor {
 	c.tasks, c.projects = map[string]*Task{}, map[string]*Project{}
 	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u1", Name: "sam", Role: roleUser}}
 	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("mcp"), Scope: "mcp"}, {ID: "f", Hash: hashAPIToken("full")}, {ID: "s", Hash: hashAPIToken("sam"), Scope: "mcp", Owner: "u1"}}
-	d := &mcpDoor{Controller: c, t: t, m: http.NewServeMux()}
+	d := &mcpDoor{Controller: c, t: t, m: http.NewServeMux(), token: "mcp"}
 	c.mcpRoutes(d.m)
 	return d
 }
@@ -254,7 +255,7 @@ func (d *mcpDoor) raw(token, body string) *httptest.ResponseRecorder {
 func (d *mcpDoor) tool(name string, args map[string]any) (string, bool) {
 	d.t.Helper()
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
-	rec := d.raw("mcp", string(b))
+	rec := d.raw(d.token, string(b))
 	var out struct {
 		Result struct {
 			Content []struct{ Text string }
@@ -292,9 +293,14 @@ func TestMCPServerDoor(t *testing.T) {
 	if rec.Code != 401 || rec.Header().Get("WWW-Authenticate") == "" {
 		t.Errorf("no token: %d %v", rec.Code, rec.Header())
 	}
-	if rec := d.raw("sam", ping); rec.Code != 403 {
+	if rec := d.raw("sam", ping); rec.Code != 200 {
 		t.Errorf("a person who is no admin: %d", rec.Code)
 	}
+	d.users[1].Disabled = true
+	if rec := d.raw("sam", ping); rec.Code != 403 {
+		t.Errorf("a person who is switched off: %d", rec.Code)
+	}
+	d.users[1].Disabled = false
 	for _, tok := range []string{"mcp", "full"} {
 		if rec := d.raw(tok, ping); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"jsonrpc":"2.0","id":1,"result":{}}` {
 			t.Errorf("%s: %d %s", tok, rec.Code, rec.Body)
@@ -703,4 +709,74 @@ func TestMCPServerCallsCannotApproveHeldPlans(t *testing.T) {
 	if !seen {
 		t.Error("a call made for an MCP client may approve a held plan")
 	}
+}
+
+// An ordinary account's tools reach its own tasks and nobody else's, by the rules of the web UI.
+func TestMCPServerOrdinaryAccount(t *testing.T) {
+	d := newMCPDoor(t)
+	d.settings.MCPAllowApprove, d.settings.MCPAllowPaid = true, true
+	task := func(id, owner, project, status string) *Task {
+		tk := &Task{ID: id, Title: "Title " + id, Owner: owner, ProjectID: project, Status: status, Planner: "node:n", Created: time.Now(), dir: filepath.Join(d.dataDir, "tasks", id)}
+		if err := errors.Join(os.MkdirAll(tk.repoDir(), 0o755), os.WriteFile(filepath.Join(tk.repoDir(), "a.txt"), []byte("of "+id), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		d.tasks[id] = tk
+		return tk
+	}
+	d.projects["p1"] = &Project{ID: "p1", Name: "Shed", Owner: adminID}
+	task("mine", "u1", "", "done")
+	waits := task("waits", "u1", "", "awaiting_answers")
+	waits.Messages = []TaskMessage{{Kind: "questions", Questions: []Question{{ID: "q1", Question: "Which?"}}}}
+	theirs := task("theirs", adminID, "", "awaiting_approval")
+	lost := task("lost", "u1", "p1", "done") // the project is not shared with them any more
+
+	d.token = "sam"
+	if s := d.says("list_tasks", nil, "mine", "waits", "lost"); strings.Contains(s, "theirs") {
+		t.Error(s)
+	}
+	if s := d.says("cluster_status", nil, "done 2"); strings.Contains(s, "awaiting_approval") {
+		t.Error(s)
+	}
+	d.says("task_status", map[string]any{"task_id": "mine"}, "Title mine")
+	d.says("get_files", map[string]any{"task_id": "mine"}, "a.txt")
+	if s := d.says("get_files", map[string]any{"task_id": "mine", "path": "a.txt"}); s != "of mine" {
+		t.Error(s)
+	}
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+	}{{"task_status", nil}, {"get_files", nil}, {"get_files", map[string]any{"path": "a.txt"}}, {"answer_task", map[string]any{"text": "go on"}}, {"approve_plan", nil}} {
+		said := map[string]string{}
+		for _, id := range []string{"theirs", "nobodys"} {
+			args := map[string]any{"task_id": id}
+			for k, v := range call.args {
+				args[k] = v
+			}
+			s, isErr := d.tool(call.tool, args)
+			if !isErr {
+				t.Errorf("%s on %s: %q", call.tool, id, s)
+			}
+			said[id] = strings.ReplaceAll(s, id, "")
+		}
+		if said["theirs"] != said["nobodys"] {
+			t.Errorf("%s tells which ids exist: %q and %q", call.tool, said["theirs"], said["nobodys"])
+		}
+	}
+	if theirs.Status != "awaiting_approval" || len(theirs.Messages) != 0 {
+		t.Errorf("somebody else's task was changed: %s, %v", theirs.Status, theirs.Messages)
+	}
+	d.says("task_status", map[string]any{"task_id": "lost"}, "Title lost")
+	d.refuses("get_files", map[string]any{"task_id": "lost"}, msgProjectLost)
+	d.refuses("get_files", map[string]any{"task_id": "lost", "path": "a.txt"}, msgProjectLost)
+	d.refuses("answer_task", map[string]any{"task_id": "lost", "text": "go on"}, msgProjectLost)
+	if len(lost.Messages) != 0 {
+		t.Errorf("a message reached a task in a lost project: %v", lost.Messages)
+	}
+	d.refuses("start_task", map[string]any{"prompt": "x", "project": "Shed"}, "no project called Shed")
+	d.refuses("start_task", map[string]any{"prompt": "x", "project": "p1"}, "no project called p1")
+	d.refuses("start_task", map[string]any{"prompt": "x", "planner": "claude"}, msgNoPaid)
+
+	d.token = "mcp"
+	d.says("list_tasks", nil, "mine", "theirs")
+	d.says("task_status", map[string]any{"task_id": "mine"}, "Title mine")
 }
