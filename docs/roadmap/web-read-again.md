@@ -111,7 +111,6 @@ A second read of every file in `web/`, by fresh eyes, a day after the first one 
 
 **Nodes** (`again_nodes.py`)
 
-- Every change is answered here; the rig's node never hears of it.
 - Load pressed for one node, the dialog closed and opened for another: the first answer closed it, or put its error there.
 - Tuning found that 8 calls at once is best: with its saved settings the dialog showed nothing there and loaded for 1.
 - Helpers ticked, then saved settings chosen: the ticks were gone, and the model was loaded on this node alone.
