@@ -337,7 +337,7 @@ document.addEventListener('change', async (e) => {
   if (pz) { const v = pz.value; pz.value = ''; if (v) pauseNode(pz.dataset.pause, v); return; } // back to Pause…, so the same choice works again after Cancel
   const sl = e.target.closest('[data-storage-limit]');
   if (sl) {
-    const v = sl.value.trim().replace(',', '.'), gb = v === '' ? 0 : Number(v);
+    const gb = sl.value.trim() ? nsetNum(sl.value) : 0;
     if (!(gb === 0 || gb >= 1)) { toast('Enter at least 1 GB, or leave it empty for no limit'); return; }
     setStorage(sl.dataset.storageLimit, { storage_limit_gb: gb }, gb ? `Storage limit ${gb} GB` : 'No storage limit');
     return;

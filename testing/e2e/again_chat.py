@@ -2,7 +2,7 @@
 # person saw. Everything it makes is deleted again.
 import asyncio, json, os, time
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise, permissions
+from pwlaunch import BROWSER, launch, console_noise, permissions
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 PW = open(E + "pw.txt").read().strip()
@@ -209,6 +209,7 @@ async def compare_again(pg):
     assert "the answer" in text and run, f"after one lost request: {text!r}"
 
 async def dictation_part(pg):
+    if BROWSER == "webkit": return  # no fake microphone there
     # A long dictation of which one part failed: all of it was thrown away, also what had been understood.
     await show(pg, ""); n = 0
     async def tr(r):
