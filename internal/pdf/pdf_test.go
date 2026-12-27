@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -285,6 +286,7 @@ func TestFilters(t *testing.T) {
 		"a wrong checksum":       {"/FlateDecode", "null", raw[:len(raw)-4] + "abcd", "Rent is due"},
 		"hex, an odd digit":      {"/ASCIIHexDecode", "null", "52 65 6E7 4 2>99", "Rent "},
 		"base 85":                {"/ASCII85Decode", "null", "<~87cURD]\nj7BEbo7~>", "Hello world"},
+		"base 85, < at the end":  {"/ASCII85Decode", "null", ";Ipt<~>", "Re C"},
 		"runs":                   {"/RunLengthDecode", "null", "\x03Rent\xfe!\x80zz", "Rent!!!"},
 		"two filters":            {"[/ASCIIHexDecode /FlateDecode]", "[null null]", fmt.Sprintf("%x>", raw), "Rent is due"},
 		"the spec's LZW":         {"/LZWDecode", "null", "\x80\x0B\x60\x50\x22\x0C\x0C\x85\x01", "-----A---B"},
@@ -303,12 +305,15 @@ func TestFilters(t *testing.T) {
 
 func TestLetters(t *testing.T) {
 	font := func(s string) Value {
-		r, err := NewReader(file(table(0), append(onePage("x"), s)...))
+		r, err := NewReader(file(table(0), append(onePage("x"), s,
+			strm("", "%!PS-AdobeFont-1.0: CMR10\n/Encoding 256 array\n0 1 255 {1 index exch /.notdef put} for\ndup 14 /ffi put\ndup 15/bullet put\ndup 300 /a put\n"+
+				"dup 88 /summationdisplay put\ndup 48 /prime put\nreadonly def\ndup 65 /B put\ncurrentfile eexec dup 66 /C put"))...))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r.resolve(objptr{5, 0}, 0)
 	}
+	const tex = "<< /Subtype /Type1 /BaseFont /ABCDEF+CMR10 /FontDescriptor << /FontFile 6 0 R >> "
 	for _, c := range []struct {
 		font string
 		code byte
@@ -325,6 +330,22 @@ func TestLetters(t *testing.T) {
 		{"<< /Encoding << /Differences [65 /Eacute /f_f_i /uni20AC /u1F600 /a.sc] >> >>", 'C', "€"},
 		{"<< /Encoding << /Differences [65 /Eacute /f_f_i /uni20AC /u1F600 /a.sc] >> >>", 'D', "😀"},
 		{"<< /Encoding << /Differences [65 /Eacute /f_f_i /uni20AC /u1F600 /a.sc] >> >>", 'E', "a"},
+		{tex + ">>", 14, "\uFB03"},
+		{tex + ">>", 15, "•"},
+		{tex + ">>", 'X', "∑"},
+		{tex + ">>", '0', "′"},
+		{tex + ">>", 'A', "A"},
+		{tex + ">>", 'B', "B"},
+		{tex + "/Encoding << /Differences [14 /fi] >> >>", 14, "\uFB01"},
+		{tex + "/Encoding /WinAnsiEncoding >>", '0', "0"},
+		{"<< /Subtype /Type3 >>", 0xE9, "é"},
+		{"<< /Subtype /Type3 /Encoding << /Differences [228 /a228 /c229 97 /a97] >> >>", 0xE4, "ä"},
+		{"<< /Subtype /Type3 /Encoding << /Differences [228 /a228 /c229 97 /a97] >> >>", 0xE5, "å"},
+		{"<< /Subtype /Type1 /BaseFont /ZapfDingbats >>", '4', "✔"},
+		{"<< /Subtype /Type1 /BaseFont /ABCDEF+ZapfDingbats >>", 'l', "●"},
+		{"<< /Subtype /Type1 /BaseFont /ZapfDingbats >>", 0xFE, "➾"},
+		{"<< /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [65 /a20 /a191] >> >>", 'A', "✔"},
+		{"<< /Subtype /Type1 /BaseFont /ZapfDingbats /Encoding << /Differences [65 /a20 /a191] >> >>", 'B', "➾"},
 	} {
 		if got := Letters(font(c.font))[c.code]; got != c.want {
 			t.Errorf("%s, %q: %q, want %q", c.font, c.code, got, c.want)
@@ -344,6 +365,24 @@ func TestLetters(t *testing.T) {
 		if got != c[1] {
 			t.Errorf("%s: %q, want %q", enc, got, c[1])
 		}
+	}
+}
+
+// A page that is listed twice is there twice in every viewer; left out, all pages after it had the wrong number.
+func TestPagesListedTwice(t *testing.T) {
+	objs := onePage("x")
+	objs[1] = "<< /Type /Pages /Kids [3 0 R 5 0 R 3 0 R 2 0 R 6 0 R 6 0 R] /Count 7 >>"
+	objs = append(objs, "<< /Type /Page /Parent 2 0 R /N 1 >>", "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R 6 0 R] /Count 1 >>")
+	r, err := NewReader(file(table(0), objs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ""
+	for _, p := range r.Pages() {
+		got += strconv.Itoa(int(p.V.Key("N").Int64()))
+	}
+	if got != "01011" {
+		t.Errorf("pages %q", got)
 	}
 }
 
@@ -370,11 +409,20 @@ func TestHostileFilesEnd(t *testing.T) {
 		}
 		return b.String()
 	}
+	wide := func(n int, last string) string { // three levels, each naming the next one n times
+		s := "%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+		for i := range 3 {
+			s += fmt.Sprintf("%d 0 obj << /Type /Pages /Kids [%s] >> endobj\n", i+2, many(fmt.Sprintf("%d 0 R ", i+3), n))
+		}
+		return s + "5 0 obj " + last + " endobj\n"
+	}
 	for what, s := range map[string]string{
 		"arrays in arrays":           "%PDF-1.4\n1 0 obj " + many("[", 2<<20),
 		"dictionaries":               "%PDF-1.4\n1 0 obj " + many("<< /A ", 1<<20),
 		"brackets in a string":       "%PDF-1.4\n1 0 obj " + many("(", 2<<20),
 		"the same pages many times":  kids(3000),
+		"a list named many times":    wide(1000, "["+many("0 ", 1000)+"]"),
+		"pages named many times":     wide(3000, "<< /Type /Page >>"),
 		"an object that is itself":   "%PDF-1.4\n1 0 obj 1 0 R endobj trailer << /Root 1 0 R >>",
 		"a length that is itself":    "%PDF-1.4\n1 0 obj << /Length 1 0 R >> stream\nx\nendstream endobj trailer << /Root 1 0 R >>",
 		"a stream inside itself":     "%PDF-1.4\n1 0 obj << /Type /ObjStm /N 9 /First 5 /Length 6 0 R >> stream\n6 0 9\nendstream endobj trailer << /Root 6 0 R >>",

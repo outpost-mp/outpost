@@ -281,6 +281,10 @@ var (
 
 // ---- zip + XML (DOCX, ODT, XLSX) ----
 
+func xmlInUTF16(head []byte) bool {
+	return bytes.HasPrefix(head, []byte("\xFF\xFE<\x00")) || bytes.HasPrefix(head, []byte("\xFE\xFF\x00<"))
+}
+
 // zipPart unpacks one part, or its first maxXMLPartBytes: the readers stop at maxDocText, long before that, so the start of
 // a very big part is all they need. Refusing such a part made a spreadsheet of 500,000 rows read as an empty one.
 func zipPart(zr *zip.Reader, name string) ([]byte, error) {
@@ -293,7 +297,13 @@ func zipPart(zr *zip.Reader, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, maxXMLPartBytes))
+	b, err := io.ReadAll(io.LimitReader(rc, maxXMLPartBytes))
+	if xmlInUTF16(b) {
+		if text, _, ok := decodeText(b, ""); ok {
+			b = []byte(text)
+		}
+	}
+	return b, err
 }
 
 // partCut says whether zipPart returned only the start of a part that holds the text of an office file.
@@ -350,7 +360,21 @@ type xmlWalker struct {
 	set    bool
 }
 
-func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{dec: xml.NewDecoder(r), Strict: true} }
+func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{dec: newXMLDecoder(r), Strict: true} }
+
+// newXMLDecoder also reads XML that says it is in another encoding than UTF-8. Go's own decoder stops at the first line
+// of it, and the document was empty: Python's XML library writes "us-ascii" there unless told otherwise.
+func newXMLDecoder(r io.Reader) *xml.Decoder {
+	dec := xml.NewDecoder(r)
+	dec.CharsetReader = func(label string, in io.Reader) (io.Reader, error) {
+		label = strings.ToLower(strings.TrimSpace(label))
+		if e, _ := namedEncoding(label); e != nil { // UTF-16 is none of them: it is UTF-8 by now, see xmlInUTF16
+			return e.NewDecoder().Reader(in), nil
+		}
+		return in, nil
+	}
+	return dec
+}
 
 // Token is the decoder's Token with the depth limit.
 func (x *xmlWalker) Token() (xml.Token, error) {
@@ -579,7 +603,7 @@ func xmlSmall(part []byte, v any) error {
 			break // the end, or a fault that Unmarshal reports in its own words
 		}
 	}
-	return xml.Unmarshal(part, v)
+	return newXMLDecoder(bytes.NewReader(part)).Decode(v)
 }
 
 func xlsxText(data []byte) (string, int, error) { return xlsxTextWith(data, "") }

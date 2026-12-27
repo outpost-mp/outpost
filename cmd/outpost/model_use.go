@@ -336,6 +336,20 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, 200, map[string]any{"deleted": deleted, "skipped": skipped})
 }
 
+// keptModels are the models of this node's load settings: the one it loads after a restart and, when a task or a
+// request borrowed the node, the one that goes back on it (task_loans.go), each with the draft model that is loaded
+// beside it. A clean-up and a model switch leave them alone.
+func (n *NodeRec) keptModels() map[string]bool {
+	keep := map[string]bool{}
+	if n.LoadPrefs != nil {
+		keep[n.LoadPrefs.Name], keep[n.LoadPrefs.Draft] = true, true
+		if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil {
+			keep[ln.Prev.Name], keep[ln.Prev.Draft] = true, true
+		}
+	}
+	return keep
+}
+
 // modelCleanupPreview lists, per place, the copies not used since cutoff that may be deleted. others counts
 // the online nodes with nothing to offer.
 func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]cleanupPlace, int) {
@@ -348,13 +362,8 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		if hb := c.peekLiveLocked(id).hb; hb != nil && hb.LoadedModel != "" {
 			loaded[hb.LoadedModel] = true
 		}
-		if n.LoadPrefs != nil {
-			loaded[n.LoadPrefs.Name] = true
-			loaded[n.LoadPrefs.Draft] = true // a draft model is loaded beside it
-			if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil {
-				loaded[ln.Prev.Name] = true // it goes back on the node when the task ends (task_loans.go)
-				loaded[ln.Prev.Draft] = true
-			}
+		for name := range n.keptModels() {
+			loaded[name] = true
 		}
 	}
 	now := time.Now()
@@ -399,17 +408,9 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		if c.peekLiveLocked(id).conn == nil || n.Hello == nil {
 			continue // its list may be stale, and it could not delete anything now
 		}
-		keep := map[string]bool{}
+		keep := n.keptModels()
 		if hb := c.peekLiveLocked(id).hb; hb != nil {
 			keep[hb.LoadedModel] = true
-		}
-		if n.LoadPrefs != nil {
-			keep[n.LoadPrefs.Name] = true
-			keep[n.LoadPrefs.Draft] = true
-			if ln := n.LoadPrefs.Loan; ln != nil && ln.Prev != nil {
-				keep[ln.Prev.Name] = true
-				keep[ln.Prev.Draft] = true
-			}
 		}
 		p := cleanupPlace{ID: id, Name: displayName(n), Online: true}
 		for _, sm := range n.Hello.Models {

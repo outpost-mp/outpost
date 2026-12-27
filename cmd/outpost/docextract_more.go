@@ -207,6 +207,7 @@ func odpText(data []byte) (string, int, error) {
 	dec.Strict = false
 	var b strings.Builder
 	depth, slides := 0, 0
+	object := odfObjects(zr)
 	for b.Len() < maxDocText {
 		tok, err := dec.Token()
 		if err != nil {
@@ -231,6 +232,8 @@ func odpText(data []byte) (string, int, error) {
 					n, _ := strconv.Atoi(xmlAttr(t, "c"))
 					b.WriteString(strings.Repeat(" ", min(max(n, 1), 100)))
 				}
+			case "object": // a chart, a table
+				b.WriteString(object(xmlAttr(t, "href")))
 			case "annotation": // a comment
 				_ = dec.Skip() // an error comes back from the next Token
 			}

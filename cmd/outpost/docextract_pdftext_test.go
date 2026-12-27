@@ -39,6 +39,7 @@ func pdfStream(dict, s string) string {
 // Words, lines and table cells come out apart and in the order the page draws them, whichever way a program places them.
 func TestPDFTextPlacement(t *testing.T) {
 	const helv = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> " +
+		"/R << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >> /B << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> " +
 		"/C << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> " +
 		"/W << /Type /Font /Subtype /TrueType /BaseFont /Wide /Encoding /WinAnsiEncoding /FirstChar 97 /LastChar 98 /Widths [2000 100] /FontDescriptor << /MissingWidth 3000 >> >> " +
 		"/T << /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 97 /LastChar 98 /Widths [200 10] /Encoding /WinAnsiEncoding >> " +
@@ -63,6 +64,9 @@ func TestPDFTextPlacement(t *testing.T) {
 		"a gap and a space":        {"BT /F1 12 Tf 72 700 Td (one ) Tj 28 0 Td (two) Tj 25 0 Td ( three) Tj ET", "one two three"},
 		"placed word by word":      {"BT /F1 10 Tf 72 700 Td (The) Tj 19.5 0 Td (cost) Tj 22 0 Td (fell) Tj ET", "The cost fell"},
 		"split inside a word":      {"BT /F1 10 Tf 72 700 Td (illi) Tj 8.9 0 Td (cit) Tj ET", "illicit"},
+		"Times is narrower":        {"BT /R 10 Tf 72 700 Td (the page) Tj 36.1 0 Td (fax) Tj ET", "the page fax"},
+		"accents are as wide":      {"BT /R 10 Tf 72 700 Td (\355\355\355\355) Tj 13.6 0 Td (t) Tj ET", "íííí t"},
+		"bold is wider":            {"BT /B 10 Tf 72 700 Td (building hood) Tj 66.1 0 Td (s) Tj 8.5 0 Td (up) Tj ET", "building hoods up"},
 		"Courier":                  {"BT /C 10 Tf 72 700 Td (illi) Tj 24 0 Td (cit) Tj 24 0 Td (x) Tj ET", "illicit x"},
 		"a raised number":          {"BT /F1 12 Tf 72 700 Td (x) Tj /F1 7 Tf 4 Ts (2) Tj 0 Ts /F1 12 Tf (+1) Tj ET", "x2+1"},
 		"letter spacing":           {"BT /F1 12 Tf 6 Tc 72 700 Td (ab) Tj 25.3 0 Td (cd) Tj ET", "abcd"},

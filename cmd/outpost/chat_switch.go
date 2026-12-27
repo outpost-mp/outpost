@@ -454,6 +454,7 @@ func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need
 func (c *Controller) evictCandsLocked(id string, n *NodeRec, hb *Heartbeat) []evictCand {
 	var out []evictCand
 	use := c.useStore() // its times survive a restart of the controller
+	keep := n.keptModels()
 	for _, sm := range n.Hello.Models {
 		m := c.models[sm.Name]
 		kind := c.modelKindLocked(sm.Name)
@@ -468,6 +469,8 @@ func (c *Controller) evictCandsLocked(id string, n *NodeRec, hb *Heartbeat) []ev
 		switch {
 		case m == nil, kind == "", hb != nil && sm.Name == hb.LoadedModel:
 			ec.Protected = true // unknown to the controller, unknown type, or in use
+		case m.Pinned, keep[sm.Name]:
+			ec.Protected = true // pinned by a person (it may be the only copy), or what the node loads or goes back to
 		case time.Since(ec.Last) < chatSwitchGuard:
 			ec.Protected = true
 		}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/text/encoding/charmap"
 )
@@ -36,6 +37,10 @@ func TestDocumentsWithTheWrongEnding(t *testing.T) {
 	wantDoc(t, "a web page as .xls", "a.xls", []byte(`<html><body><table><tr><td>Hinge</td><td>37</td></tr></table></body></html>`), "Hinge | 37")
 	wantDoc(t, "tabs as .xls", "a.xls", []byte("Item\tCost\nHinge\t37\n"), "Item\tCost\nHinge\t37")
 	wantDoc(t, "the XML of Excel 2003", "a.xls", []byte(sheetML), "[sheet Stock]\nHinge\t\t37")
+	wantDoc(t, "the XML of Excel 2003, texts like numbers and merged cells", "a.xls", []byte(`<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Stock"><Table>`+
+		`<Row><Cell ss:MergeAcross="2"><Data ss:Type="String">Hinges</Data></Cell><Cell><Data ss:Type="String">Total</Data></Cell></Row>`+
+		`<Row><Cell><Data ss:Type="String">12.000</Data></Cell><Cell ss:MergeAcross="1"/><Cell><Data ss:Type="DateTime">2026-03-01T00:00:00.000</Data></Cell><Cell><Data ss:Type="DateTime">2026-03-01T09:30:00.000</Data></Cell></Row></Table></Worksheet></Workbook>`),
+		"[sheet Stock]\nHinges\t\t\tTotal\n12.000\t\t\t2026-03-01\t2026-03-01T09:30:00")
 	wantDoc(t, "the XML of Word 2003", "a.doc", []byte(`<?xml version="1.0"?><w:wordDocument xmlns:w="http://schemas.microsoft.com/office/word/2003/wordml"><w:body><w:p><w:r><w:t>Rent is due</w:t></w:r></w:p></w:body></w:wordDocument>`), "Rent is due")
 	wantNoDoc(t, "text as .docx", "a.docx", []byte("Rent is due"), "")
 	wantNoDoc(t, "a locked .docx", "a.docx", mkCFB("EncryptedPackage", []byte("xyz")), "password")
@@ -50,6 +55,75 @@ func TestOfficePartNames(t *testing.T) {
 	wantDoc(t, "Word for the web", "a.docx", testZip(map[string]string{"word/document2.xml": main, "_rels/.rels": relsHead + rel("rId1", "officeDocument", "word/document2.xml") + `</Relationships>`}), "Rent is due")
 	wantDoc(t, "small letters", "a.docx", testZip(map[string]string{"word/Document.XML": main}), "Rent is due")
 	wantDoc(t, "backslashes", "a.docx", testZip(map[string]string{`word\document.xml`: main}), "Rent is due")
+}
+
+// Python's XML library names us-ascii when it is not told an encoding, and other programs write UTF-16: such a document was
+// read as empty, and one that a model had made was called damaged.
+func TestOfficePartsInOtherEncodings(t *testing.T) {
+	utf16 := func(s string) string {
+		b := []byte{0xFF, 0xFE}
+		for _, u := range utf16.Encode([]rune(s)) {
+			b = append(b, byte(u), byte(u>>8))
+		}
+		return string(b)
+	}
+	docx := `<w:document xmlns:w="w"><w:body>` + testDocxPara("Caf%s is due") + `</w:body></w:document>`
+	odp := `<office:document-content xmlns:office="o" xmlns:draw="d" xmlns:text="t"><draw:page><text:p>Caf%s is due</text:p></draw:page></office:document-content>`
+	for name, c := range map[string]struct{ encoding, letter string }{
+		"ascii":  {"us-ascii", "&#233;"},
+		"latin1": {"ISO-8859-1", "\xe9"},
+		"utf-16": {"UTF-16", "é"},
+		"UTF8":   {"utf8", "é"},
+	} {
+		part := func(body string) string {
+			s := `<?xml version='1.0' encoding='` + c.encoding + `'?>` + "\n" + fmt.Sprintf(body, c.letter)
+			if name == "utf-16" {
+				s = utf16(s)
+			}
+			return s
+		}
+		wantDoc(t, name+" docx", "a.docx", testZip(map[string]string{"word/document.xml": part(docx)}), "Café is due")
+		wantDoc(t, name+" odp", "a.odp", testZip(map[string]string{"content.xml": part(odp)}), "[slide 1]\nCafé is due")
+		wantDoc(t, name+" relations", "a.docx", testZip(map[string]string{"word/document2.xml": part(docx),
+			"_rels/.rels": part(relsHead[strings.Index(relsHead, "<Rel"):] + rel("rId%.0s1", "officeDocument", "word/document2.xml") + `</Relationships>`)}), "Café is due")
+		whole := map[string]string{"[Content_Types].xml": "<Types/>", "_rels/.rels": relsHead + `</Relationships>`, "word/document.xml": part(docx)}
+		if p := officeFileProblem("a.docx", testZip(whole)); strings.Contains(p, "well-formed") {
+			t.Errorf("%s: %s", name, p)
+		}
+	}
+}
+
+// ---- OpenDocument ----
+
+// The numbers of a chart are in a part of their own; the page holds only the frame.
+func TestOpenDocumentCharts(t *testing.T) {
+	cell := func(s string) string { return `<table:table-cell><text:p>` + s + `</text:p></table:table-cell>` }
+	row := func(cells ...string) string {
+		return `<table:table-row>` + strings.Join(cells, "") + `</table:table-row>`
+	}
+	chart := `<office:document-content xmlns:office="o" xmlns:chart="c" xmlns:text="t" xmlns:table="b"><office:body><office:chart><chart:chart><chart:title><text:p>Rent</text:p></chart:title>` +
+		`<table:table table:name="local-table"><table:table-header-rows>` + row(`<table:table-cell><text:p/></table:table-cell>`, cell("North"), cell("South")) +
+		`</table:table-header-rows><table:table-rows>` + row(cell("May"), cell("1200"), cell("900")) + row(cell("June"), `<table:table-cell table:number-columns-repeated="2"><text:p>950</text:p></table:table-cell>`) + row(`<table:table-cell table:number-columns-repeated="16384"/>`) + `</table:table-rows></table:table></chart:chart></office:chart></office:body></office:document-content>`
+	sheet := `<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="b"><office:body><office:spreadsheet><table:table>` + row(cell("Hinge"), cell("37")) + `</table:table></office:spreadsheet></office:body></office:document-content>`
+	frame := func(n string) string {
+		return `<draw:frame><draw:object xlink:href="./Object ` + n + `"/><draw:image xlink:href="./ObjectReplacements/Object ` + n + `"/></draw:frame>`
+	}
+	const table = "[chart] Rent\n\tNorth\tSouth\nMay\t1200\t900\nJune\t950\t950"
+	head := `<office:document-content xmlns:office="o" xmlns:draw="d" xmlns:text="t" xmlns:xlink="x">`
+	files := func(body string) []byte {
+		return testZip(map[string]string{"content.xml": head + body + `</office:document-content>`, "Object 1/content.xml": chart, "Object 2/content.xml": sheet})
+	}
+	wantDoc(t, "a slide", "a.odp", files(`<draw:page><text:p>Before</text:p>`+frame("1")+frame("2")+frame("3")+`<text:p>After</text:p></draw:page>`), "[slide 1]\nBefore\n\n"+table+"\n\nHinge\t37\nAfter")
+	// One cell, repeated, was copied into its row 51 times: 32 KB of file took 8 GB.
+	big := `<c><table:table-row><table:table-cell table:number-columns-repeated="60"><text:p>` + strings.Repeat("a", 4<<20) + `</text:p></table:table-cell></table:table-row></c>`
+	if n := len(odfObjectText([]byte(big))); n == 0 || n > 200_000 {
+		t.Errorf("a huge cell gave %d characters", n)
+	}
+	many := `<c>` + strings.Repeat(`<table:table-row><table:table-cell table:number-columns-repeated="60"><text:p>`+strings.Repeat("a", 1500)+`</text:p></table:table-cell></table:table-row>`, 400) + `</c>`
+	if n := len(odfObjectText([]byte(many))); n < maxDocText || n > maxDocText+100_000 {
+		t.Errorf("many long cells gave %d characters", n)
+	}
+	wantDoc(t, "a text", "a.odt", files(`<text:p>Before</text:p><text:p>`+frame("1")+`</text:p><text:p>After</text:p>`), "Before\n\n"+table+"\n\nAfter")
 }
 
 // ---- Word ----

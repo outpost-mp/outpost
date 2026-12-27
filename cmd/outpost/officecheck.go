@@ -8,6 +8,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"encoding/xml"
 	"errors"
@@ -154,7 +155,14 @@ func officeWalkText(f *zip.File, total *int, visit func(stack []string, t xml.St
 	budget := int64(max(0, min(officeCheckPart, officeCheckTotal-*total)))
 	lr := &io.LimitedReader{R: rc, N: budget + 1}
 	defer func() { *total += int(budget + 1 - lr.N) }()
-	dec := newXMLWalker(lr)
+	in := bufio.NewReader(lr)
+	dec := newXMLWalker(in)
+	if head, _ := in.Peek(4); xmlInUTF16(head) {
+		data, _ := io.ReadAll(in)
+		if s, _, ok := decodeText(data, ""); ok {
+			dec = newXMLWalker(strings.NewReader(s))
+		}
+	}
 	dec.Strict = true
 	unread := false // in an encoding that is not read here; Office reads more of them
 	dec.dec.CharsetReader = func(charset string, in io.Reader) (io.Reader, error) {

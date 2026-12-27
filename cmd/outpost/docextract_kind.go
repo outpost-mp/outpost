@@ -142,7 +142,7 @@ func sheetMLText(data []byte) string {
 	}
 	var b, cell strings.Builder
 	var row []string
-	col, inData := 0, false
+	col, across, inData, isDate := 0, 0, false, false
 	for b.Len() < maxDocText {
 		tok, err := dec.Token()
 		if err != nil {
@@ -159,9 +159,14 @@ func sheetMLText(data []byte) string {
 				if n, err := strconv.Atoi(attr(t, "Index")); err == nil && n > col { // cells left out before this one
 					col = n - 1
 				}
+				across = 0
+				if n, err := strconv.Atoi(attr(t, "MergeAcross")); err == nil && n > 0 { // the columns a merged cell covers
+					across = min(n, xlsbMaxCols)
+				}
+				isDate = false
 				cell.Reset()
 			case "Data":
-				inData = true
+				inData, isDate = true, attr(t, "Type") == "DateTime"
 			case "Comment":
 				_ = dec.Skip() // an error comes back from the next Token
 			}
@@ -174,9 +179,12 @@ func sheetMLText(data []byte) string {
 					for len(row) < col {
 						row = append(row, "")
 					}
-					row = append(row, strings.TrimSuffix(strings.TrimSuffix(v, "T00:00:00.000"), ".000"))
+					if isDate {
+						v = strings.TrimSuffix(strings.TrimSuffix(v, "T00:00:00.000"), ".000")
+					}
+					row = append(row, v)
 				}
-				col++
+				col = min(col+1+across, xlsbMaxCols)
 			case "Row":
 				if len(row) > 0 {
 					b.WriteString(strings.Join(row, "\t") + "\n")
