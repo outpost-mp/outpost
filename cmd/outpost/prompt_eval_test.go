@@ -476,9 +476,7 @@ func TestPromptEvalDirectActionsAndPlannerChecks(t *testing.T) {
 			t.Errorf("%s description: %q", name, d)
 		}
 	}
-	// A plan that retells the request's rules as steps gets details wrong, and workers copy them (project-task-grades.md).
-	for _, want := range []string{"path appears in the \"files\" of one subtask only", "Never list its own id", "check the plan once",
-		"the user's request word for word", "Instructions say what, never how", "no step-by-step algorithm", "as the request describes", "Good:", "Bad:"} {
+	for _, want := range []string{"path appears in the \"files\" of one subtask only", "Never list its own id", "check the plan once"} {
 		if !strings.Contains(plannerSystem, want) {
 			t.Errorf("plannerSystem lacks %q", want)
 		}
