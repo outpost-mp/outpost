@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // downloadResumable keeps a note beside its .part (store.MarkPart). A stopped download of a split model was taken for a
@@ -84,5 +86,34 @@ func TestStopAlsoStopsTheWaitingDownload(t *testing.T) {
 	defer n.fetchMu.Unlock()
 	if len(n.fetchStops) != 0 {
 		t.Errorf("%d stopped downloads are still noted", len(n.fetchStops))
+	}
+}
+
+// A chat does not wait for a long request that runs on a slot of llama-server's own choice while other slots are free.
+func TestChatDoesNotWaitBesideFreeSlots(t *testing.T) {
+	defer func(d time.Duration) { kvLooseWait = d }(kvLooseWait)
+	kvLooseWait = 200 * time.Millisecond
+	n, _ := kvNode(t, 2)
+	task, slot := n.llama.kvAcquire(context.Background(), nil)
+	if slot != -1 {
+		t.Fatalf("slot %d", slot)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, slot := n.llama.kvAcquire(ctx, kvRef(1))
+	if ctx.Err() != nil {
+		t.Fatal("the chat waited for the other request with a slot free")
+	}
+	if st == nil || slot != -1 {
+		t.Fatalf("state %v, slot %d", st, slot)
+	}
+	if _, s := n.llama.kvAcquire(ctx, nil); s != -1 || ctx.Err() != nil { // nor does the next task
+		t.Fatalf("the next request: slot %d, %v", s, ctx.Err())
+	}
+	n.llama.kvRelease(st, -1, nil, promptProgress{})
+	n.llama.kvRelease(st, -1, nil, promptProgress{})
+	n.llama.kvRelease(task, -1, nil, promptProgress{})
+	if _, s := n.llama.kvAcquire(ctx, kvRef(1)); s < 0 {
+		t.Error("in a quiet moment the chat got no slot of its own")
 	}
 }

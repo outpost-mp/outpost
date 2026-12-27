@@ -77,6 +77,7 @@ var (
 	kvCallTimeout  = 3 * time.Minute     // one save or restore inside llama-server
 	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in its RAM file
 	kvGuessPerTok  = int64(256 << 10)    // bytes of cache per token until a save has shown the real figure
+	kvLooseWait    = 3 * time.Second     // how long a chat waits for requests on slots of llama-server's own choice while a slot is free
 )
 
 // kvFeatures is what this node adds to its feature list.
@@ -557,14 +558,20 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 		srv  kvServer
 		keep bool // the cache now on the slot is worth saving
 	)
-	for {
+	for began := time.Now(); ; {
 		l.mu.Lock()
 		st = l.kv
 		if st == nil || !l.stateLocked().answers() {
 			l.mu.Unlock()
 			return nil, -1
 		}
-		if ref == nil && !st.active {
+		// A long request on a slot nobody here knows would hold every other one up beside a free slot: after a moment
+		// this one goes that way too, and the node begins to choose the slots at a quieter time.
+		held := st.loose > 0 && st.loose < len(st.slots) && time.Since(began) > kvLooseWait
+		if held {
+			st.active = false
+		}
+		if held || ref == nil && !st.active {
 			st.loose++
 			l.mu.Unlock()
 			return st, -1
