@@ -18,7 +18,6 @@ A second read of every file in `web/`, by fresh eyes, a day after the first one 
 
 **Chat** (`again_chat.py`)
 
-- A chat with one answered question, made without the page.
 - A message was being edited, another page was opened for a moment: the edit was gone.
 - An edit was sent, another chat opened, and then the edit was refused: its text was gone.
 - Instructions saved for a chat not started yet were gone after a look at another page.
@@ -95,7 +94,6 @@ A second read of every file in `web/`, by fresh eyes, a day after the first one 
 
 **Tasks, saved tasks and dialogs** (`again_tasks.py`)
 
-- Answers a request itself, late if asked to; the bodies that were sent come in the list.
 - Files showed the file as it was when it was last looked at. Edit started from that old text, and Save undid what a request had done since.
 - Files ticked for the zip lost their ticks each time the working task wrote another file.
 - Options picked on the planner's questions were the suggested ones again after a look at another page, or a reload.
