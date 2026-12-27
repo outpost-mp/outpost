@@ -30,11 +30,12 @@ type sshTestServer struct {
 	ln       net.Listener
 	mu       sync.Mutex
 	hostKey  ssh.Signer
-	allowed  string   // the authorized_keys line that may sign in ("" = none)
-	password string   // the password that may sign in ("" = none)
-	stuck    bool     // accept the sign-in, then never answer a session
-	auths    int      // sign-in attempts seen
-	ran      []string // commands run
+	allowed  string        // the authorized_keys line that may sign in ("" = none)
+	password string        // the password that may sign in ("" = none)
+	stuck    bool          // accept the sign-in, then never answer a session
+	auths    int           // sign-in attempts seen
+	ran      []string      // commands run
+	hold     chan struct{} // closed when the test ends: programs left running in the background end then
 }
 
 func newSSHTestServer(t *testing.T) *sshTestServer {
@@ -43,9 +44,9 @@ func newSSHTestServer(t *testing.T) *sshTestServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &sshTestServer{t: t, ln: ln}
+	s := &sshTestServer{t: t, ln: ln, hold: make(chan struct{})}
 	s.newHostKey()
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { ln.Close(); close(s.hold) })
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -154,10 +155,46 @@ func (s *sshTestServer) serve(conn net.Conn) {
 					time.Sleep(5 * time.Second)
 				case p.Command == "big":
 					ch.Write([]byte(strings.Repeat("x", sshMaxOutput+5000)))
+				case strings.HasPrefix(p.Command, "bg"):
+					fmt.Fprint(ch, "started\n")
+				case p.Command == "killed":
+					ch.SendRequest("exit-signal", false, ssh.Marshal(struct {
+						Signal    string
+						Core      bool
+						Msg, Lang string
+					}{Signal: "KILL"}))
+					return
+				case p.Command == "dropped":
+					fmt.Fprint(ch, "half\n")
+					return
 				default:
 					fmt.Fprintf(ch, "ran: %s\n", p.Command)
 				}
+				if p.Command == "bg fail" {
+					code = 3
+				}
 				ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
+				// As OpenSSH does: the channel stays open while a program the command left behind holds its output.
+				switch p.Command {
+				case "bg", "bg fail":
+					<-s.hold
+				case "bg prints on":
+					for i := 0; ; i++ {
+						if _, err := fmt.Fprintf(ch, "tick %d\n", i); err != nil {
+							return
+						}
+						select {
+						case <-s.hold:
+							return
+						case <-time.After(20 * time.Millisecond):
+						}
+					}
+				case "bg late output": // the command's own output, still on its way when the exit code came
+					for i := 0; i < 8; i++ {
+						time.Sleep(200 * time.Millisecond)
+						fmt.Fprintf(ch, "part %d\n", i)
+					}
+				}
 				return
 			}
 		}()

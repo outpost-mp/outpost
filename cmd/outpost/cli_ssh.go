@@ -89,6 +89,9 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 	if res.Truncated {
 		fmt.Fprintln(errOut, "\n(output is longer than the controller keeps; the rest is cut)")
 	}
+	if res.Background {
+		fmt.Fprintln(errOut, "(the command ended, but something it started still holds its output open; what that prints now is not shown, and it may be ended when it prints. To keep a program running, send its output to a file: nohup PROGRAM >FILE 2>&1 &)")
+	}
 	switch {
 	case res.TimedOut:
 		fmt.Fprintln(errOut, "stopped: the command did not finish in", *timeout)
