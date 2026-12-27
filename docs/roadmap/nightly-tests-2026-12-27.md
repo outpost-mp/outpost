@@ -9,4 +9,4 @@ The nightly run had failed every night. Causes: chats of one size changed order 
 in the controller, the only change people see); a node that scripts had made fail stayed marked shaky for the scripts
 after it (`rigreset.py` now resets node health); two scripts depended on what was there before (programs as connectors left switched on,
 a bar drawn anew while being scrolled to; a one-pixel checkbox a newer Firefox would not click); the robot called two things faults that are not (a draft kept with another of
-a project's conversations, a page still loading); and a GPU test ended before the hellos it started.
+a project's conversations, a page still loading).
