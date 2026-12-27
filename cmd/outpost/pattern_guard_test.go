@@ -239,8 +239,6 @@ var errorTextsFromOutside = map[string]string{
 	"401":                              "the status in an answer's text",
 	"timeout":                          "net and context errors",
 	"timed out":                        "net errors and node answers",
-	"encrypt":                          "the document readers' libraries",
-	"password":                         "the document readers' libraries",
 	"no common algorithm for host key": "golang.org/x/crypto/ssh",
 	"unable to authenticate":           "golang.org/x/crypto/ssh",
 }

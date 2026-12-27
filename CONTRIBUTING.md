@@ -47,6 +47,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |
 | `internal/toolscript` | The interpreter behind the `tool_script` chat tool (vendored Starlark). The controller runs its own binary as `script-child` for each script and ends it when it will not stop; tool calls come back over a pipe (`cmd/outpost/chat_script.go`) |
 | `internal/sandbox` | The command sandbox (Linux Landlock and seccomp, Windows job object). The node runs its own binary as `sandbox-child` |
+| `internal/pdf` | Reads the objects, fonts and encryption of a PDF (once a copy of ledongthuc/pdf); the text of a page is put together in `cmd/outpost/docextract_pdf*.go` |
 | `internal/gguf`, `internal/platform` | GGUF header parsing, per-OS helpers (disk, process groups, node lock, firewall text) |
 | `transfer/` | The peer file server on port 8444 |
 | `web/` | The UI: plain script files loaded in order by `index.html` (`theme.js`, `guard.js`, `app.js`, one file per page, `boot.js` last). No build step, no modules. A new file must be added to `index.html` (`web_scripts_test.go` checks) |

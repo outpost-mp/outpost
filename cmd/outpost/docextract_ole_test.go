@@ -83,8 +83,8 @@ func TestOffice97Damaged(t *testing.T) {
 	if _, _, err := extractDocument("memo.doc", b); err == nil {
 		t.Fatal("a looping directory chain was read")
 	}
-	if _, _, err := extractDocument("x.doc", []byte("not a compound file at all, just text")); err == nil {
-		t.Fatal("plain text read as .doc")
+	if _, _, err := extractDocument("x.doc", []byte("not a compound file \x00\x01\x02\xff and not text")); err == nil {
+		t.Fatal("noise read as .doc")
 	}
 }
 

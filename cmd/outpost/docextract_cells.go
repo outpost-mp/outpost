@@ -11,6 +11,32 @@ import (
 	"time"
 )
 
+// cellNumber writes a number as Excel does: with 15 digits, so that 0.1+0.2 is 0.3 and not 0.30000000000000004.
+func cellNumber(v float64) string {
+	if v == math.Trunc(v) && math.Abs(v) < 1<<53 { // a number that a program wrote can have a digit more than Excel shows
+		return strconv.FormatInt(int64(v), 10)
+	}
+	if r, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 15, 64), 64); err == nil {
+		v = r
+	}
+	if a := math.Abs(v); a >= 1e21 || a < 1e-9 {
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// savedNumber is a number as an .xlsx holds it (9.9999999999999978E-2) as cellNumber writes it.
+func savedNumber(s string) string {
+	if !strings.ContainsAny(s, ".eE") {
+		return s
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
+		return s
+	}
+	return cellNumber(v)
+}
+
 // xlsxDates says which cell styles of a workbook show a number as a date or a time.
 type xlsxDates struct {
 	kind  []byte // by style number: 'd' a date, 'h' a time that may pass 24 hours ([h]:mm), 0 a plain number

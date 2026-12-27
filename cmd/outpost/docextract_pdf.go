@@ -1,6 +1,6 @@
 package main
 
-// PDFs are untrusted files and the parser (ledongthuc/pdf) can loop forever on a few hundred crafted
+// PDFs are untrusted files and the parser could once loop forever on a few hundred crafted
 // bytes (a page tree that lists itself as a child). A loop cannot be recovered like a panic, and it pins a
 // CPU core for good, so the PDF is read in a child process (this binary, "pdf-text") that is killed after
 // pdfChildTimeout. Same self re-exec pattern as sandbox-child.

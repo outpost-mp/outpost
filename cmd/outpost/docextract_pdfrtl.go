@@ -52,7 +52,7 @@ func pdfLineText(runs []pdfRun) string {
 			switch gap := r.begin - runs[i-1].end; {
 			case gap > 1.5*h:
 				b.WriteByte('\t')
-			case gap > 0.15*h:
+			case gap > pdfSpaceGap*h:
 				b.WriteByte(' ')
 			}
 		}
