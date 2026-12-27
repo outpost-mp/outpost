@@ -393,6 +393,8 @@ var (
 // One that is here already is not fetched again. One that cannot be fetched stays marked as it was, and report says so.
 func (r *codeRunner) fetchRunFiles(ctx context.Context, node string, res *JobResult) {
 	var big []FileEntry
+	blobs := *res // releaseJobFiles looks for what came as a blob
+	blobs.Files = slices.Clone(res.Files)
 	at := map[string]int{} // path: its place in res.Files. The node chose that list, so nothing in it is taken twice.
 	for i, f := range res.Files {
 		if !f.Blob || f.Bytes > maxRunFile || len(at) >= maxRunFiles {
@@ -409,6 +411,7 @@ func (r *codeRunner) fetchRunFiles(ctx context.Context, node string, res *JobRes
 		big = append(big, f)
 	}
 	if len(big) == 0 {
+		r.c.releaseJobFiles(node, &blobs) // nothing more is taken from the node
 		return
 	}
 	failed := func(err error) { log.Printf("chat: the files of a program were not fetched: %v", explainErr(err)) }
@@ -478,7 +481,7 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 				blobs = true
 				why := " (too big to return)"
 				if f.Blob && f.Bytes <= maxRunFile {
-					why = " (over 1 MB, and the controller could not fetch it from the node: is the node's port 8444 open to it?)"
+					why = " (over 1 MB, and the controller could not fetch it from the node within a minute: is the node's port 8444 open to it?)"
 				}
 				skipped = append(skipped, name+why)
 				continue

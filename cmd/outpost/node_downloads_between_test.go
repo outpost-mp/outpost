@@ -159,3 +159,29 @@ func TestShareAutoAddWaitsForTheCopy(t *testing.T) {
 		t.Errorf("then %s", s)
 	}
 }
+
+// Several requests on slots of llama-server's choice, of which all but one end soon: their slots are used again, and
+// nobody waits for the last one.
+func TestSlotsOfEndedCallsAreUsedAgain(t *testing.T) {
+	defer func(d time.Duration) { kvLooseWait = d }(kvLooseWait)
+	kvLooseWait = 200 * time.Millisecond
+	n, f := kvNode(t, 4)
+	busy := func(m map[int]bool) { f.mu.Lock(); f.busy = m; f.mu.Unlock() }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, _ := n.llama.kvAcquire(ctx, nil)
+	n.llama.kvAcquire(ctx, nil)
+	n.llama.kvAcquire(ctx, nil)
+	busy(map[int]bool{0: true, 1: true, 2: true})
+	if _, s := n.llama.kvAcquire(ctx, kvRef(1)); s != 3 {
+		t.Fatalf("the first chat: slot %d, want 3", s)
+	}
+	n.llama.kvRelease(st, -1, nil, promptProgress{})
+	n.llama.kvRelease(st, -1, nil, promptProgress{})
+	busy(map[int]bool{2: true, 3: true}) // 3 is the chat's own
+	for i := range 2 {
+		if _, s := n.llama.kvAcquire(ctx, kvRef(byte(2+i))); s != 0 && s != 1 {
+			t.Fatalf("chat %d: slot %d (%v), want one of those that are free again", 2+i, s, ctx.Err())
+		}
+	}
+}

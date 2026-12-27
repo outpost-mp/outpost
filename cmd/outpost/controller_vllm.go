@@ -203,7 +203,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	go func() {
 		defer func() {
 			c.mu.Lock()
-			c.liveLocked(id).engineAsk = false
+			c.peekLiveLocked(id).engineAsk = false
 			c.mu.Unlock()
 		}()
 		if err := c.installEngineOn(context.Background(), id, version); err != nil {

@@ -577,7 +577,8 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 		slot = -1
 		if st.loose == 0 || st.looseOn != nil {
 			slot = st.pick(ref)
-		} else if st.loose < len(st.slots) && time.Since(began) > kvLooseWait && time.Since(st.looseAsk) > kvLooseWait {
+		}
+		if slot < 0 && st.looseUnclear() && time.Since(began) > kvLooseWait && time.Since(st.looseAsk) > kvLooseWait {
 			// A long request on a slot nobody here knows would hold every other one up beside a free slot.
 			st.looseAsk = time.Now()
 			srv = l.kvServerLocked()
@@ -642,6 +643,20 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 	return st, slot
 }
 
+// looseUnclear: llama-server can tell which slots are free of loose requests: nobody asked yet, or some of them ended since.
+func (st *kvState) looseUnclear() bool {
+	if st.loose == 0 || st.looseOn == nil {
+		return st.loose > 0 && st.loose < len(st.slots)
+	}
+	n := 0
+	for _, on := range st.looseOn {
+		if on {
+			n++
+		}
+	}
+	return n > st.loose
+}
+
 // askLoose asks llama-server which slots the loose requests run on, so that others can use the rest. New requests wait
 // or take a slot of the node's choice since the first chat came, so the loose ones only become fewer. l.mu is not held.
 func (l *llamaMgr) askLoose(ctx context.Context, st *kvState, srv kvServer) {
@@ -666,17 +681,18 @@ func (l *llamaMgr) askLoose(ctx context.Context, st *kvState, srv kvServer) {
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&slots) != nil {
 		return
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	on, n := make([]bool, len(st.slots)), 0
 	for _, s := range slots {
-		if s.Busy && s.ID >= 0 && s.ID < len(on) && !on[s.ID] {
+		// Asked again, only those from before count: the node may have given out the others itself.
+		if s.Busy && s.ID >= 0 && s.ID < len(on) && !on[s.ID] && (st.looseOn == nil || st.looseOn[s.ID]) {
 			on[s.ID] = true
 			n++
 		}
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	// Fewer than there are: one has not reached its slot yet.
-	if l.kv == st && st.loose > 0 && st.looseOn == nil && n >= st.loose && n < len(on) {
+	if l.kv == st && st.loose > 0 && n >= st.loose && n < len(on) {
 		st.looseOn = on
 	}
 }
