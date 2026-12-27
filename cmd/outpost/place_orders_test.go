@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -45,6 +46,8 @@ type placeWorld struct {
 	tasks     []*Task           // of this controller, still running
 	taskN     int
 
+	long atomic.Int64 // how long the next questions take, in nanoseconds; 0: a few milliseconds
+
 	reqs sync.WaitGroup
 }
 
@@ -59,7 +62,8 @@ func (w *placeWorld) prepare() {
 	c.mu.Lock()
 	c.models["v"] = &ModelRec{Name: "v", Status: "ready", Storage: "controller", Files: []ModelFile{{Path: "v.gguf", Bytes: 1000}}, HFFiles: []string{"v.gguf", "mmproj-v.gguf"}, BytesTotal: 1000, Ctx: 4096}
 	c.models["big"] = &ModelRec{Name: "big", Status: "ready", Storage: "controller", Files: []ModelFile{{Path: "big.gguf", Bytes: 1 << 50}}, BytesTotal: 1 << 50, Ctx: 4096}
-	c.settings.Roles = []RoleCfg{{Role: roleGeneral, Keep: "demand"}, {Role: roleCoding, Keep: "demand"}, {Role: roleVision, Model: "v", Keep: "demand"}}
+	// Coding is kept ready with x: the role keeper puts it on a node that runs nothing, when no node has it.
+	c.settings.Roles = []RoleCfg{{Role: roleGeneral, Keep: "demand"}, {Role: roleCoding, Model: "x", Keep: "always"}, {Role: roleVision, Model: "v", Keep: "demand"}}
 	c.tasks = map[string]*Task{}
 	c.chats = map[string]*Chat{"c1": {ID: "c1"}}
 	off := false
@@ -120,6 +124,9 @@ func (w *placeWorld) message(n *orderNode, env Envelope) {
 			w.broke("%s was given %d questions at once, and its model has one slot", n.id, len(w.jobs[n.id]))
 		}
 		run, model, takes := n.run, n.loaded, time.Duration(1+w.rng.Intn(25))*time.Millisecond
+		if d := w.long.Load(); d > 0 {
+			takes = time.Duration(d)
+		}
 		go func() {
 			time.Sleep(takes)
 			w.mu.Lock()
@@ -146,6 +153,9 @@ func (w *placeWorld) message(n *orderNode, env Envelope) {
 			delete(w.jobs[n.id], jc.JobID)
 		}
 	case "model.load", "model.unload", "rpc.start":
+		if at := w.pausedAt[n.id]; w.paused[n.id] && !at.IsZero() && time.Since(at) > 300*time.Millisecond && !w.hand[n.id] {
+			w.broke("%s is paused and was sent %s, and no person asked for that", n.id, env.Type)
+		}
 		if len(w.jobs[n.id]) > 0 && !w.hand[n.id] {
 			w.broke("%s was sent %s while it answered a question, and no person asked for that", n.id, env.Type)
 		}
@@ -386,6 +396,10 @@ func (w *placeWorld) pass(d time.Duration) {
 	w.c.loanPass(time.Now().Add(w.ahead))
 	w.moves.Add(1)
 	w.quiet()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	w.c.fillLineup(ctx)
+	cancel()
+	w.quiet()
 }
 
 // quiet waits until no request runs, no model is being put back and the cluster rests.
@@ -599,7 +613,7 @@ func (w *placeWorld) event() {
 	case k < 60:
 		w.api("big")
 	case k < 68:
-		if id != placeManual {
+		if id != placeManual && !paused { // a task's plan leaves both out (planTaskModels)
 			w.task(id, models[w.rng.Intn(3)])
 		}
 	case k < 73:
@@ -659,6 +673,17 @@ func (w *placeWorld) opening(kind int64) {
 			w.load(id, "m")
 		}
 		w.slow.Store(0)
+		w.check()
+	case 4: // A load waits for a node's calls to end, and gives up when they do not: it never stops a model that answers.
+		w.load("a", "m")
+		w.check()
+		w.long.Store(int64(900 * time.Millisecond)) // longer than a load waits (prepareFreeWait)
+		w.pinned("a")
+		time.Sleep(60 * time.Millisecond)
+		w.long.Store(0)
+		w.task("a", "x")
+		w.quiet()
+		w.endTask()
 		w.check()
 	case 3: // A task borrows a node, then a chat borrows it too: the node still goes back to its own model.
 		w.load("a", "m")

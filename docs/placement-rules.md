@@ -92,7 +92,8 @@ What is kept:
 `TestPlaceOrders` starts a controller with its real node hub and five stand-in nodes (those of the pool test, which
 here also answer questions). It plays 12 orders of 40 events: a person's Load and Unload, API requests by name and for
 any model, chats set to one node, chats on Auto with a picture, a model too big for every node, tasks that borrow
-nodes and end, nodes that stop, start, lose their connection or are paused, controller restarts, and time passing.
+nodes and end, nodes that stop, start, lose their connection or are paused, controller restarts, and time passing (45 minutes at
+a step, with the loan check and the keeper of ready roles run after it).
 Some orders begin by the book with cases that random events reach too seldom, among them the one from the real
 cluster: a node's usual model asked for by name while that node runs something else. Whenever the cluster is at rest it
 checks the rules: no model was replaced while it answered unless a person did it, no node got two questions for one
@@ -106,9 +107,13 @@ OUTPOST_PLACE_ORDERS=300 go test ./cmd/outpost -run TestPlaceOrders -timeout 60m
 OUTPOST_PLACE_SEED=2003 go test ./cmd/outpost -run TestPlaceOrders  # one order again (the events repeat, their timing only roughly)
 ```
 
-It does not cover pictures, embeddings, sleeping nodes, working hours, games, downloads and removals from a disk, the
-second copy of a busy model, roles that are kept ready, turns between people (`fairline_test.go` does) or anything a
-real llama-server does.
+Three cases need two things to meet within microseconds, which random orders do about once in 200, so
+`place_rules_test.go` holds them directly: no slot on a node while its model is being set up, a planned load that
+gives way to a person's Load or Unload, and a request's load that is a loan.
 
-After changing this code, put an old fault back on purpose and see that the test fails: make `setupHoldsLocked`
-return `p != nil && !p.auto`, take `borrow: true` off a plan, or take `l.inUse` out of `nodeLook.wait`.
+The orders do not cover pictures, embeddings, sleeping nodes, working hours, games, downloads and removals from a
+disk, the second copy of a busy model, turns between people (`fairline_test.go` does) or anything a real llama-server
+does.
+
+After changing this code, put an old fault back on purpose and see that a test fails: make `setupHoldsLocked` return
+`p != nil && !p.auto`, take `borrow: true` off a plan, or take `l.paused` out of `nodeLook.wait`.
