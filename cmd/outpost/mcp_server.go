@@ -258,8 +258,12 @@ func (c *Controller) mcpTask(ctx context.Context, id string) *Task {
 }
 
 // mcpLocal calls one of the controller's own handlers in process, as the caller and through the gate that a request
-// of theirs from the web UI goes through (scopeGate). ctx carries the caller (mcpUser); its cancellation is dropped, since a handler may start work that outlives the call.
+// of theirs from the web UI goes through (scopeGate). ctx must carry the caller: without one the handlers would act as the admin (Controller.me), so nothing is called. Its cancellation is dropped, since a handler may start work that outlives the call.
 func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any) (int, []byte) {
+	u, _ := ctx.Value(userKey{}).(*User)
+	if u == nil {
+		return 403, []byte(`{"error":"this call has no account"}`)
+	}
 	var rd *bytes.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -272,7 +276,7 @@ func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any
 	rec := httptest.NewRecorder()
 	mux := c.mcpMux()
 	_, pat := mux.Handler(req)
-	c.gateRoute(rec, req, mux, mcpUser(ctx), pat)
+	c.gateRoute(rec, req, mux, u, pat)
 	return rec.Code, rec.Body.Bytes()
 }
 

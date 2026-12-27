@@ -705,7 +705,10 @@ func TestMCPServerCallsCannotApproveHeldPlans(t *testing.T) {
 	mux.HandleFunc("GET /probe", func(w http.ResponseWriter, r *http.Request) { seen = d.heldPlanBlocked(r) })
 	d.mcpMuxOnce.Do(func() {})
 	d.mcpMuxV = mux
-	d.mcpLocal(context.Background(), "GET", "/probe", nil)
+	d.mcpLocal(context.WithValue(t.Context(), userKey{}, d.users[0]), "GET", "/probe", nil)
+	if code, _ := d.mcpLocal(t.Context(), "POST", "/api/tasks", map[string]any{"prompt": "x"}); code != 403 || len(d.tasks) != 0 {
+		t.Errorf("a call for nobody: %d, %d tasks", code, len(d.tasks))
+	}
 	if !seen {
 		t.Error("a call made for an MCP client may approve a held plan")
 	}
