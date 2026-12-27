@@ -162,7 +162,7 @@ func interruptedDownload(dir string) bool {
 	parts := map[string]int{} // number of parts and split model -> parts here
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") {
+		if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".part.done") || strings.HasSuffix(name, ".part.ok") { // .ok: store.MarkPart
 			part = true
 			continue
 		}
