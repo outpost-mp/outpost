@@ -624,7 +624,8 @@ and are never offered as chat or task models. When a request arrives, Outpost pi
 llama.cpp (preferring one that already has the model, then the one with the most CPU threads), copies the
 model there if needed, and starts a second llama-server on the CPU just for embeddings, so the chat model
 keeps the GPU. That server stops after 5 minutes without a request; nothing is kept on the node but the
-model file. With no embedding model in the library the API answers 404 and says what to add. The catalog
+model file. If it is stopped in the middle of a request (a new llama.cpp build), crashes or loses the graphics card, the
+node starts a new one and asks it once more, as it does for speech, reranking and decisions. With no embedding model in the library the API answers 404 and says what to add. The catalog
 files of Nomic Embed Text and Qwen3 Embedding 0.6B were downloaded and tried; if a download fails, use the **Hugging Face** tab of *Add a model* instead.
 
 ### Artifacts: files your chats can search

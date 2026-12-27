@@ -123,36 +123,67 @@ func TestVLLMInstallCanBeAskedForAgainAfterALostConnection(t *testing.T) {
 	})
 }
 
+// smallAsks is one request to each of the small servers of a node that has the model "small".
+func smallAsks(t *testing.T) (*startNode, map[string]func(context.Context) *ErrInfo) {
+	s := newStartNode(t)
+	s.model("small", "small.gguf", "mmproj-small.gguf")
+	s.embed, s.speech, s.rerank, s.decide = newEmbedMgr(s.Node), newSpeechMgr(s.Node), newRerankMgr(s.Node), newDecideMgr(s.Node)
+	t.Cleanup(s.stopSmallServers)
+	return s, map[string]func(context.Context) *ErrInfo{
+		"embed": func(ctx context.Context) *ErrInfo {
+			_, ei := s.embed.embed(ctx, "small", []string{"a barn"})
+			return ei
+		},
+		"speech": func(ctx context.Context) *ErrInfo { _, ei := s.speech.transcribe(ctx, "small", "QUJD"); return ei },
+		"rerank": func(ctx context.Context) *ErrInfo {
+			_, ei := s.rerank.rerankDocs(ctx, "small", "where?", []string{"a barn"})
+			return ei
+		},
+		"decide": func(ctx context.Context) *ErrInfo {
+			_, ei := s.decide.decideOne(ctx, DecideSpec{Model: "small", State: "s", Instructions: "i", Options: []DecideOption{{Key: "yes"}, {Key: "no"}}})
+			return ei
+		},
+	}
+}
+
 // A new llama.cpp build or a vLLM load stops the small servers, also in the middle of a request. The request is made
 // again on a new server: else one such moment fails a whole document, or the transcript of an hour of audio.
 func TestSmallServerStoppedUnderARequest(t *testing.T) {
-	for _, speech := range []bool{false, true} {
-		s := newStartNode(t)
-		s.model("small", "small.gguf", "mmproj-small.gguf")
-		s.embed, s.speech = newEmbedMgr(s.Node), newSpeechMgr(s.Node)
-		t.Cleanup(s.stopSmallServers)
+	s, asks := smallAsks(t)
+	for name, ask := range asks {
 		dir := t.TempDir()
 		t.Setenv("OUTPOST_FAKE_ASKED", dir)
 		ended := make(chan *ErrInfo, 1)
-		go func() {
-			var ei *ErrInfo
-			if speech {
-				_, ei = s.speech.transcribe(context.Background(), "small", "QUJD")
-			} else {
-				_, ei = s.embed.embed(context.Background(), "small", []string{"a barn"})
-			}
-			ended <- ei
-		}()
+		go func() { ended <- ask(context.Background()) }()
 		waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "asked")); return err == nil })
 		s.stopSmallServers()
 		select {
 		case ei := <-ended:
 			if ei != nil {
-				t.Errorf("speech %v: %v", speech, ei)
+				t.Errorf("%s: %v", name, ei)
 			}
 		case <-time.After(30 * time.Second):
-			t.Fatalf("speech %v: no end", speech)
+			t.Fatalf("%s: no end", name)
 		}
+	}
+}
+
+// Two answers are about the server and not about the text: "Compute error.", which one that lost its graphics card gives
+// to every request for as long as it runs, and the 503 of one that was asked to end. Both get a new server and a second try.
+func TestSmallServerInTroubleIsReplaced(t *testing.T) {
+	for _, trouble := range []string{"card", "stop"} {
+		s, asks := smallAsks(t)
+		t.Setenv("OUTPOST_FAKE_TROUBLE", trouble)
+		for name, ask := range asks {
+			t.Setenv("OUTPOST_FAKE_ASKED", t.TempDir())
+			if ei := ask(context.Background()); ei != nil {
+				t.Errorf("%s, %s: %v", trouble, name, ei)
+			}
+			if ei := ask(context.Background()); ei != nil {
+				t.Errorf("%s, %s, the request after it: %v", trouble, name, ei)
+			}
+		}
+		s.stopSmallServers()
 	}
 }
 

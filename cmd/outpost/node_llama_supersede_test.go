@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -76,21 +77,40 @@ func runFakeLlamaServer(args []string) {
 			w.WriteHeader(401)
 		}
 	})
-	stopped := func(r *http.Request) { // $OUTPOST_FAKE_ASKED names a folder: the first request there gets no answer (node_engines_second_read_test.go)
+	// $OUTPOST_FAKE_ASKED names a folder: the first small server that is asked something is in trouble (node_engines_second_read_test.go).
+	// $OUTPOST_FAKE_TROUBLE says how: "" gives that request no answer, "card" fails it and all that follow, as with a lost
+	// graphics card, "stop" answers it as llama-server does when it is asked to end.
+	var trouble atomic.Bool
+	small := func(w http.ResponseWriter, r *http.Request, answer string) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		if dir := os.Getenv("OUTPOST_FAKE_ASKED"); dir != "" && os.Mkdir(filepath.Join(dir, "asked"), 0o755) == nil {
+			trouble.Store(true)
+		}
+		if !trouble.Load() {
+			io.WriteString(w, answer)
+			return
+		}
+		switch os.Getenv("OUTPOST_FAKE_TROUBLE") {
+		case "card":
+			w.WriteHeader(500)
+			io.WriteString(w, `{"error":{"code":500,"message":"Compute error.","type":"server_error"}}`)
+		case "stop":
+			w.WriteHeader(503)
+			io.WriteString(w, `{"error":{"code":503,"message":"server is shutting down","type":"unavailable_error"}}`)
+		default:
 			<-r.Context().Done()
 		}
 	}
-	mux.HandleFunc("/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		stopped(r)
-		io.WriteString(w, `{"data":[{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":3}}`)
-	})
+	for path, answer := range map[string]string{
+		"/v1/embeddings": `{"data":[{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":3}}`,
+		"/v1/rerank":     `{"results":[{"index":0,"relevance_score":0.5}]}`,
+		"/v1/systemone":  `{"answers":{"q":{"choice":"yes","confidence":0.9,"probabilities":{"yes":0.9,"no":0.1}}}}`,
+	} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { small(w, r, answer) })
+	}
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { // one short answer (node_timing_test.go)
 		if slices.Contains(args, "--mmproj") && slices.Contains(args, "--no-mmproj-offload") { // the speech server
-			_, _ = io.Copy(io.Discard, r.Body)
-			stopped(r)
-			io.WriteString(w, `{"choices":[{"message":{"content":"hello"}}]}`)
+			small(w, r, `{"choices":[{"message":{"content":"hello"}}]}`)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

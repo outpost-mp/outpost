@@ -261,15 +261,42 @@ func (e *embedMgr) idleLoop() {
 	}
 }
 
-// askTwice asks a small server again when it went away without an answer: a new llama.cpp build or a vLLM load stops
-// these servers whatever they do, and one can crash. Once more only: a request can be what it crashes on.
+// askTwice asks a small server again when it went away without an answer or is of no use any more (smallRefusal): a new
+// llama.cpp build or a vLLM load stops these servers whatever they do, and one can crash or lose its graphics card.
+// Once more only: a request can be what it crashes on.
 func askTwice[T any](ctx context.Context, what string, ask func() (out T, ei *ErrInfo, lost bool)) (T, *ErrInfo) {
 	out, ei, lost := ask()
 	if lost && ctx.Err() == nil {
-		log.Printf("the %s server went away during a request; asking a new one", what)
+		log.Printf("the %s server was lost during a request; asking a new one", what)
 		out, ei, _ = ask()
 	}
 	return out, ei
+}
+
+// smallRefusal reads an answer other than 200 of a small server. Two of them are about the server and not about what it was
+// asked, and get the code "internal": "Compute error.", which one that lost its graphics card gives to every request from
+// then on (a card is used for some of the work also with -ngl 0), and 503, which one gives that was asked to end.
+func smallRefusal(who, what string, status int, raw []byte) *ErrInfo {
+	var er struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &er)
+	msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
+	if status == http.StatusServiceUnavailable || strings.HasSuffix(msg, "Compute error.") {
+		return errf("internal", true, "the %s server failed: %s", who, clip(msg, 300))
+	}
+	return errf("bad_request", false, "the %s model refused the %s: %s", who, what, clip(msg, 300))
+}
+
+// refused is smallRefusal, and stops a server that is of no use any more. lost: another one may answer.
+func (e *embedMgr) refused(what string, status int, raw []byte) (ei *ErrInfo, lost bool) {
+	ei = smallRefusal(e.what(), what, status, raw)
+	if lost = ei.Code == "internal"; lost {
+		e.stop()
+	}
+	return ei, lost
 }
 
 // embed turns texts into vectors with the named model.
@@ -306,14 +333,8 @@ func (e *embedMgr) embedOnce(ctx context.Context, model string, texts []string) 
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return nil, errf("bad_request", false, "the embedding model refused the text: %s", clip(msg, 300)), false
+		ei, lost = e.refused("text", resp.StatusCode, raw)
+		return nil, ei, lost
 	}
 	vecs, tokens, err := parseEmbeddings(raw, len(texts))
 	if err != nil {

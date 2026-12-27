@@ -108,14 +108,7 @@ func speechRequest(ctx context.Context, port int, key, model, wavB64 string) (st
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, speechMaxReply))
 	if resp.StatusCode != 200 {
-		var er struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &er)
-		msg := firstNonEmpty(er.Error.Message, strings.TrimSpace(string(raw)))
-		return "", errf("bad_request", false, "the speech model refused the audio: %s", clip(msg, 300))
+		return "", smallRefusal("speech", "audio", resp.StatusCode, raw)
 	}
 	var r struct {
 		Choices []struct {
