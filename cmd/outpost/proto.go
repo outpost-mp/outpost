@@ -129,6 +129,7 @@ type GPUCheck struct {
 // the Vulkan and CUDA builds (cuda.go). Failed is set when the build did not run.
 type GPUTrial struct {
 	Variant string  `json:"variant"`
+	Build   string  `json:"build,omitempty"` // the llama.cpp build that was timed; older nodes do not say
 	GPUTPS  float64 `json:"gpu_tps,omitempty"`
 	CPUTPS  float64 `json:"cpu_tps,omitempty"`
 	Failed  string  `json:"failed,omitempty"`

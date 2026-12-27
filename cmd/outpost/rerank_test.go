@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestParseRerank(t *testing.T) {
@@ -76,5 +79,34 @@ func TestRerankCooldown(t *testing.T) {
 	c := &Controller{models: map[string]*ModelRec{}}
 	if !rerankCooling() || c.rerankAvailable() {
 		t.Fatal("cooldown not applied")
+	}
+}
+
+// A small server stops after five minutes without a request. The pause after a slow search was longer than that, so on a node
+// that takes a while to load the model every try found it cold again. A node that is slow while warm still gets the long pause.
+func TestRerankPauseAfterASlowSearch(t *testing.T) {
+	reset := func() { rerankCoolUntil.Store(0); rerankSlowAt.Store(0) }
+	reset()
+	defer reset()
+	left := func() time.Duration { return time.Duration(rerankCoolUntil.Load() - monoNow()) }
+	slow := fmt.Errorf("scores: %w", context.DeadlineExceeded)
+
+	rerankFailed(slow)
+	if d := left(); d <= 0 || d >= embedIdle {
+		t.Fatalf("after one slow search the pause is %s: the server is gone after %s", d, embedIdle)
+	}
+	rerankFailed(slow)
+	if d := left(); d < rerankCooldown-time.Minute {
+		t.Errorf("slow again with the model loaded: the pause is %s", d)
+	}
+	rerankSlowAt.Store(monoNow() - int64(embedIdle) - 1) // the server has stopped since
+	rerankFailed(slow)
+	if d := left(); d >= embedIdle {
+		t.Errorf("slow with a server that had stopped: the pause is %s", d)
+	}
+	reset()
+	rerankFailed(errors.New("no such model"))
+	if d := left(); d < rerankCooldown-time.Minute {
+		t.Errorf("after a failure the pause is %s", d)
 	}
 }

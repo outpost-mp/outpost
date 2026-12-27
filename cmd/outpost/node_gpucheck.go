@@ -72,7 +72,19 @@ func (n *Node) currentGPUCheck(gpus []GPUInfo) *GPUCheck {
 	if rt == nil || !gpuCheckWanted(rt.Variant, gpus) {
 		return nil
 	}
-	return n.savedGPUCheck(gpuCheckKey(rt, gpus))
+	key := gpuCheckKey(rt, gpus)
+	if c := n.savedGPUCheck(key); c != nil {
+		return c
+	}
+	return checkFromTrial(trialFor(n.gpuTrials(gpus), rt.Variant), key)
+}
+
+// checkFromTrial makes a check result of a timing kept for the choice between Vulkan and CUDA, or nil if it has no figures.
+func checkFromTrial(t *GPUTrial, key string) *GPUCheck {
+	if t == nil || t.Failed != "" || t.GPUTPS <= 0 || t.CPUTPS <= 0 {
+		return nil
+	}
+	return &GPUCheck{Key: key, At: time.Now(), GPUTPS: t.GPUTPS, CPUTPS: t.CPUTPS, Slower: gpuSlower(t.GPUTPS, t.CPUTPS)}
 }
 
 // clearGPUCheck forgets the result, so the next load checks again.
@@ -101,14 +113,20 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 		return last
 	}
 	// A build that was timed before (the node switches between Vulkan and CUDA while it
-	// compares them) reuses its timing instead of running again.
-	if t := trialFor(n.gpuTrials(gpus), rt.Variant); t != nil && t.Failed == "" && t.GPUTPS > 0 && t.CPUTPS > 0 {
-		c := &GPUCheck{Key: key, At: time.Now(), GPUTPS: t.GPUTPS, CPUTPS: t.CPUTPS, Slower: gpuSlower(t.GPUTPS, t.CPUTPS)}
+	// compares them) reuses its timing instead of running again. The figures of an older build only fill in until this
+	// one is timed, or when it cannot be.
+	t := trialFor(n.gpuTrials(gpus), rt.Variant)
+	before := checkFromTrial(t, key)
+	if before != nil && t.Build == rt.Build {
+		c := before
 		if b, err := json.Marshal(c); err == nil {
 			_ = os.WriteFile(n.gpuCheckFile(), b, 0o644)
 		}
 		go n.resendHello()
 		return c
+	}
+	if waiting && before != nil {
+		return before
 	}
 	if waiting {
 		return &GPUCheck{Skipped: "a request waits for this load"} // the next ordinary load times the card
@@ -116,8 +134,11 @@ func (n *Node) ensureGPUCheck(rt *runtimeRecord, model string, waiting bool) *GP
 	n.opStatus("model.load", model, "checking GPU speed", 0, 0, "")
 	c := n.runGPUCheck(rt, gpus, hw.RAMBytes)
 	c.Key, c.At = key, time.Now()
-	if c.Skipped == "" {
-		t := GPUTrial{Variant: rt.Variant, GPUTPS: c.GPUTPS, CPUTPS: c.CPUTPS}
+	if c.Skipped != "" && before != nil {
+		log.Printf("GPU speed check: this llama.cpp build could not be timed (%s); using the speeds of an earlier build", c.Skipped)
+		c = before
+	} else if c.Skipped == "" {
+		t := GPUTrial{Variant: rt.Variant, Build: rt.Build, GPUTPS: c.GPUTPS, CPUTPS: c.CPUTPS}
 		if c.GPUTPS == 0 {
 			t.Failed = c.Note
 		}

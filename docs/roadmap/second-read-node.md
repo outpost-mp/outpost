@@ -39,8 +39,6 @@ second try, the restart in the middle, the answer that comes late. The part abou
 **Found and left**
 
 - Loading (work in progress elsewhere): a server started again while the card is still away runs on the processor, and nothing loads it on the card again.
-- The speed check of a graphics card keeps the result of an older llama.cpp build of the same kind. Measuring each new build costs about a minute.
-- The re-ranking model is paused for 10 minutes after one slow search but stops after 5 idle minutes, so a slow node may never re-rank.
 - An update of the controller waits until a node has read a found model. A crash of the controller at that moment still leaves the model in no list.
 - A file over 1 MB collected with Run command downloads empty from the dialog (`web/dialogs.js`).
 - A build cut off by a node's restart is not tried on another node.

@@ -301,8 +301,10 @@ nodes. If the figures are missing, nothing is shown rather than a false 0%. Inte
 **GPU speed check.** Some GPUs are slower than the CPU next to them (old or small cards, or a backend that lacks
 the features llama.cpp's fast kernels need). Before the first model load on a new llama.cpp build, or after the GPUs
 change, a node with a discrete GPU times the smallest model it has (one that fits in 60% of its biggest GPU) with
-`llama-bench`: once all on the GPU and once all on the CPU. This takes about a minute, once, and the load shows
-"checking GPU speed". If the GPU generates under 90% of the CPU's speed, loads on that node run on the CPU (an explicit
+`llama-bench`: once all on the GPU and once all on the CPU. This takes about a minute, once per build, and the load shows
+"checking GPU speed". A load that a chat is waiting for is not held up: until the next ordinary load, the speeds measured with
+the build before it are used, as they are when the new build cannot be timed.
+If the GPU generates under 90% of the CPU's speed, loads on that node run on the CPU (an explicit
 GPU layer count in the Load dialog is kept), Pick best stops counting its VRAM, and the node's details say
 "GPU slower than CPU here". Otherwise the details show both speeds, and Pick best uses the measured ratio to estimate
 models split between VRAM and RAM. **Re-check** measures again on the next load, for example after a driver update.
@@ -316,8 +318,8 @@ NVIDIA, with a driver of 551.61 or newer (read from `nvidia-smi`), also tries ll
 Vulkan has been timed by the speed check, the next load installs the CUDA build (the controller downloads it with its
 `cudart` runtime libraries and sends them as one archive; a few hundred MB, once), times it the same way, and keeps
 whichever generates faster. CUDA has to win by at least 5%; if it does not start, fails its timing or is not faster, the node goes
-back to Vulkan. The timings are kept per GPU set and driver, so this happens once, and again only after a driver or
-GPU change. If the CUDA build cannot be downloaded or installed, the node stays on Vulkan and does not retry for a
+back to Vulkan. The timings are kept per GPU set and driver, so CUDA is tried once, and again only after a driver or
+GPU change. A new llama.cpp build is timed again on the build kind in use, which can change the choice. If the CUDA build cannot be downloaded or installed, the node stays on Vulkan and does not retry for a
 day. There is no setting. Machines with an NVIDIA and another make of card keep Vulkan, which drives every card, and
 Linux keeps Vulkan (upstream publishes no Linux CUDA build). Untested on real NVIDIA hardware and on Windows.
 

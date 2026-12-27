@@ -58,13 +58,32 @@ func (c *Controller) rerankAvailable() bool {
 }
 
 // After a failed warm-up, job or wait, searches skip the reranker for a while, so a wrong model name or a slow
-// node costs one slow search, not every search.
-const rerankCooldown = 10 * time.Minute
+// node costs one slow search, not every search. After a slow search the pause is short: the node goes on loading the
+// model, and the next search must come before the node stops it again (embedIdle). If that one is slow too, the pause is long.
+const (
+	rerankCooldown  = 10 * time.Minute
+	rerankSlowPause = 2 * time.Minute
+)
 
-var rerankCoolUntil atomic.Int64 // unix nanoseconds
+// Both by monoNow.
+var rerankCoolUntil, rerankSlowAt atomic.Int64
 
 func rerankCooling() bool { return monoNow() < rerankCoolUntil.Load() }
 func rerankCoolDown()     { rerankCoolUntil.Store(monoNow() + int64(rerankCooldown)) }
+
+// rerankFailed sets the pause after a search that got no scores.
+func rerankFailed(err error) {
+	if !errors.Is(err, context.DeadlineExceeded) {
+		rerankCoolDown()
+		return
+	}
+	now := monoNow()
+	if last := rerankSlowAt.Swap(now); last != 0 && now-last < int64(embedIdle) {
+		rerankCoolDown()
+		return
+	}
+	rerankCoolUntil.Store(now + int64(rerankSlowPause))
+}
 
 // rerankNodeLocks makes one job run on a node at a time.
 var rerankNodeLocks sync.Map // node id -> chan struct{} (size 1, so a waiting search can give up with its context)
@@ -183,7 +202,7 @@ func (c *Controller) rerankHits(ctx context.Context, q string, hits []hitView, k
 	scores, err := c.Rerank(rctx, q, docs)
 	if err != nil {
 		if !errors.Is(err, errRerankNotReady) && ctx.Err() == nil {
-			rerankCoolDown()
+			rerankFailed(err)
 		}
 		return hits[:min(len(hits), k)], false
 	}
