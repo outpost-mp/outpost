@@ -303,23 +303,10 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	first := TaskMessage{Role: "user", Kind: "text", Text: t.Prompt, Images: imgNames}
 	if opt.Written {
 		first.LimitURLs = true
-		var unread []string
-		for _, u := range extractURLsMax(t.Prompt, 1000) {
-			if plain := strings.TrimRight(u, "*_"); opt.Known != nil && !opt.Known(pageKey(u)) && opt.Known(pageKey(plain)) {
-				u = plain // in bold or italics
-			}
-			if opt.Known != nil && opt.Known(pageKey(u)) && len(first.AskURLs) < webMaxURLs {
-				first.AskURLs = append(first.AskURLs, u)
-			} else if opt.Known == nil || !opt.Known(pageKey(u)) {
-				unread = append(unread, clip(u, 200))
-			}
-		}
-		if n := len(unread); n > 0 {
-			more := ""
-			if n > webMaxURLs {
-				unread, more = unread[:webMaxURLs], fmt.Sprintf(" and %d more", n-webMaxURLs)
-			}
-			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: "A model or an app wrote this request, so planning does not open the links in it that you did not type yourself: " + strings.Join(unread, ", ") + more + ". To have one read, send it when the plan waits for you, or as a follow-up when the task is done."})
+		note := ""
+		first.AskURLs, note = splitAskURLs(t.Prompt, opt.Known)
+		if note != "" {
+			t.Events = append(t.Events, TaskEvent{Time: time.Now(), Level: "info", Text: note})
 		}
 	}
 	t.addMsgLocked(first)
@@ -329,6 +316,58 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	c.mu.Unlock()
 	c.startTask(t, c.planTask)
 	return t, 200, nil
+}
+
+// splitAskURLs are the links in a request a model wrote that planning may open: those the person gave (known), at most
+// webMaxURLs. note says which ones it leaves out, for the activity log.
+func splitAskURLs(prompt string, known func(string) bool) (ask []string, note string) {
+	var strange, over []string
+	seen := map[string]bool{}
+	for _, raw := range extractURLsMax(prompt, 1000) {
+		u, mine := raw, false
+		forms := addressForms(raw)
+		if strings.Contains(raw, "**") {
+			slices.Reverse(forms) // bold: the person may have written it so too, but the page is the one without the marks
+		}
+		for _, form := range forms {
+			if known != nil && known(pageKey(form)) {
+				u, mine = form, true
+				break
+			}
+		}
+		k := pageKey(u)
+		switch {
+		case seen[k]:
+		case !mine:
+			strange = append(strange, u)
+		case len(ask) < webMaxURLs:
+			ask = append(ask, u)
+		default:
+			over = append(over, u)
+		}
+		seen[k] = true
+	}
+	list := func(urls []string) string {
+		n, more := len(urls), ""
+		if n > webMaxURLs {
+			urls, more = urls[:webMaxURLs], fmt.Sprintf(" and %d more", n-webMaxURLs)
+		}
+		short := make([]string, len(urls))
+		for i, u := range urls {
+			short[i] = clip(u, 200)
+		}
+		return strings.Join(short, ", ") + more
+	}
+	if len(strange) > 0 {
+		note = "A model or an app wrote this request, so planning does not open the links in it that you did not type yourself: " + list(strange) + ". "
+	}
+	if len(over) > 0 {
+		note += fmt.Sprintf("Planning opens at most %d links at a time, so these are left out: %s. ", webMaxURLs, list(over))
+	}
+	if note != "" {
+		note += "To have one read, send it when the plan waits for you, or as a follow-up when the task is done."
+	}
+	return ask, note
 }
 
 // makeDirs creates the task's own folder and its working files folder. For a project task the working files

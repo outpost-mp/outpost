@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -600,20 +601,24 @@ func sortedCopy(in []string) []string {
 	return out
 }
 
-// roundURLs lists the links in the user's messages for the current round (not steering notes).
+// roundURLs lists the links in the user's messages for the current round (not steering notes), at most webMaxURLs. When
+// there are more, those of the newest messages stay: a link sent while the plan waits is read however many came before it.
 func (c *Controller) roundURLs(t *Task) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var text strings.Builder
-	for _, m := range t.Messages {
+	var out []string
+	for i := len(t.Messages) - 1; i >= 0; i-- {
+		m := t.Messages[i]
 		if m.Round != t.Round || m.Role != "user" || m.Kind == "steer" || m.Superseded {
 			continue
 		}
+		text := m.Text
 		if m.LimitURLs {
-			text.WriteString(strings.Join(m.AskURLs, "\n") + "\n")
-		} else {
-			text.WriteString(m.Text + "\n")
+			text = strings.Join(m.AskURLs, "\n")
 		}
+		urls := extractURLs(text)
+		out = slices.DeleteFunc(out, func(u string) bool { return slices.Contains(urls, u) })
+		out = append(urls[:min(len(urls), webMaxURLs-len(out))], out...)
 	}
-	return extractURLs(text.String())
+	return out
 }

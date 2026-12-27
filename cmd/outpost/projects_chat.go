@@ -36,6 +36,7 @@ type ProjectChatMsg struct {
 	// OwnURLs are the addresses in an Auto message that the person gave all the same (ChatMsg.OwnURLs).
 	OwnURLs    []string `json:"own_urls,omitempty"`
 	NotOwnURLs []string `json:"not_own_urls,omitempty"` // ChatMsg.NotOwnURLs
+	Edited     bool     `json:"edited_sent,omitempty"`  // ChatMsg.Edited
 	Tasks      []string `json:"tasks,omitempty"`        // tasks this message started
 	Who        string   `json:"who,omitempty"`          // assistant: the model or node that answered
 	Error      string   `json:"error,omitempty"`
@@ -576,6 +577,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 			continue
 		}
 		ws.seedMsg(m.Text, m.Auto != "", m.OwnURLs, m.NotOwnURLs)
+		ws.carried = ws.carried || m.Edited
 		if m.Auto == "" {
 			ws.ask = searchClip(m.Text, 1000)
 		}

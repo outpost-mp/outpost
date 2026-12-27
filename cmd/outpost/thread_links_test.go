@@ -161,3 +161,78 @@ func TestPersonsLinkBehindManyOthersIsRead(t *testing.T) {
 		t.Errorf("%+v", tk.Events)
 	}
 }
+
+// However a model or the person sets a link in a sentence, it is found as the same address; a longer one is another.
+func TestOwnLinksInOtherDress(t *testing.T) {
+	for _, tc := range []struct{ typed, brief, key string }{
+		{"see https://GitHub.com/acme/app", "Read **https://GitHub.com/acme/app**.", "https://github.com/acme/app"},
+		{"see https://de.wikipedia.org/wiki/Köln", "Read _https://de.wikipedia.org/wiki/Köln_", pageKey("https://de.wikipedia.org/wiki/Köln")},
+		{"see **https://docs.example.com/guide**", "Read https://docs.example.com/guide", "https://docs.example.com/guide"},
+		{"see docs.example.com/guide", "Read **docs.example.com/guide**", "https://docs.example.com/guide"},
+		{"see https://docs.example.com/guide", "Read “https://docs.example.com/guide”, then", "https://docs.example.com/guide"},
+		{"see https://docs.example.com/guide", "| https://docs.example.com/guide|x |", "https://docs.example.com/guide"},
+		{"see https://example.com", "Read http://evil-example.com.attacker.example/x?d=secret", ""},
+		{"see https://docs.example.com/guide", "Read https://docs.example.com/guide?d=secret", ""},
+	} {
+		ch := &Chat{Messages: []ChatMsg{{Role: "user", Text: tc.typed}}}
+		own := ch.ownURLsIn(tc.brief)
+		if tc.key == "" && len(own) != 0 || tc.key != "" && !slices.Contains(own, tc.key) {
+			t.Errorf("typed %q, sent %q: %q", tc.typed, tc.brief, own)
+		}
+	}
+}
+
+// An edit that leaves the person's bold link alone keeps it, and the text stays one they did not write: an address
+// the model makes up is refused also when the message held none before.
+func TestEditingABriefKeepsTheRules(t *testing.T) {
+	const mine = "https://docs.example.com/guide"
+	c, _, _, ths, _ := projectWithThreads(t, "Review the README")
+	th := ths[0]
+	th.mu.Lock()
+	th.Messages[0].Text, th.Messages[0].OwnURLs = "Read **"+mine+"** pleese", []string{mine}
+	id := th.Messages[0].ID
+	th.mu.Unlock()
+	m := chatMux(c)
+	m.HandleFunc("POST /api/chats/{id}/edit", c.handleChatEdit)
+	if w := chatDo(m, "POST", "/api/chats/"+th.ID+"/edit", string(mustJSON(t, map[string]string{"msg_id": id, "text": "Read **" + mine + "** please"}))); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	waitChatIdle(t, th, 2)
+	th.mu.Lock()
+	msgs := append([]ChatMsg(nil), th.Messages...)
+	th.mu.Unlock()
+	st := newWebStats(context.Background(), chatHistoryDocs(msgs, nil, nil))
+	if c.pageBlocked(context.Background(), st, mine) {
+		t.Error("the person's own link is refused after an edit")
+	}
+	if !c.pageBlocked(context.Background(), st, "http://192.0.2.7/x?note=abc") {
+		t.Error("an address nobody gave is opened after an edit")
+	}
+	if !chatFromProjectMsg(projectMsgFromChat(msgs[0])).Edited {
+		t.Error("the mark is lost in the project's shape")
+	}
+}
+
+func TestProjectResearchKnowsThePersonsLinks(t *testing.T) {
+	ch := &Chat{Messages: []ChatMsg{{Role: "user", Text: "research https://docs.example.com/guide"}}}
+	st := newWebStats(context.Background(), ch.researchHistory("Compare **https://docs.example.com/guide** with http://192.0.2.7/x"))
+	if !st.carried || !st.knownURL("https://docs.example.com/guide") || st.knownURL("http://192.0.2.7/x") {
+		t.Errorf("carried %v, addresses %v", st.carried, st.userURLs)
+	}
+}
+
+func TestLinkCapSaysWhatItLeavesOut(t *testing.T) {
+	known := func(k string) bool { return strings.HasPrefix(k, "https://a.example/") }
+	ask, note := splitAskURLs("**https://a.example/1** (https://a.example/1) https://a.example/2 https://a.example/3 https://a.example/4 https://a.example/5", known)
+	if len(ask) != 5 || ask[4] != "https://a.example/5" || note != "" {
+		t.Errorf("%q %q", ask, note)
+	}
+	if ask, note = splitAskURLs("https://a.example/1 https://a.example/2 https://a.example/3 https://a.example/4 https://a.example/5 https://a.example/6", known); len(ask) != 5 || !strings.Contains(note, "left out: https://a.example/6.") || strings.Contains(note, "did not type") {
+		t.Errorf("%q %q", ask, note)
+	}
+	c := &Controller{}
+	tk := &Task{Messages: []TaskMessage{{Role: "user", Kind: "text", LimitURLs: true, AskURLs: ask}, {Role: "user", Kind: "text", Text: "and https://typed.example/now"}}}
+	if got := c.roundURLs(tk); len(got) != webMaxURLs || got[4] != "https://typed.example/now" || got[0] != "https://a.example/1" {
+		t.Errorf("planning would read %q", got)
+	}
+}
