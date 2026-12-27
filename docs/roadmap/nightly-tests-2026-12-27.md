@@ -7,6 +7,6 @@ e2e: again_art.py, again_nodes.py, again_settings.py, browserpass_new.py, robot.
 ---
 The nightly run had failed every night. Causes: chats of one size changed order on every look in Settings > Storage (fixed
 in the controller, the only change people see); a node that scripts had made fail stayed marked shaky for the scripts
-after it (`rigreset.py` now resets node health); two scripts raced the page (a settings read that arrived before a click,
+after it (`rigreset.py` now resets node health); two scripts depended on what was there before (programs as connectors left switched on,
 a bar drawn anew while being scrolled to); the robot called two things faults that are not (a draft kept with another of
 a project's conversations, a page still loading); and a GPU test ended before the hellos it started.
