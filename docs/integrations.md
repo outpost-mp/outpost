@@ -190,6 +190,8 @@ openclaw mcp set outpost '{"url":"https://controller.example.local:8443/mcp","tr
 
 For the one that launch starts, the same with `outpost launch openclaw --local -- mcp set outpost …` in place of `openclaw mcp set outpost …`.
 
+OpenClaw shows its model about 20 tools at first and lets it search for the other 50, Outpost's among them. A small model may not find them: with Qwen3.5 2B the hand-off worked only after `tools` in OpenClaw's settings was cut down to `{"allow": ["outpost__start_chat", "outpost__list_models", "outpost__chat_reply"], "toolSearch": false}`. Try a larger model first.
+
 ### By hand instead
 
 For OpenClaw without the `outpost` program, or to keep your own memory and settings. Save the controller's certificate as in [the Hermes recipe](#by-hand-instead) (skip it if you installed a trusted one), start OpenClaw with `NODE_EXTRA_CA_CERTS=/path/to/outpost.crt`, and add to `~/.openclaw/openclaw.json`:
@@ -218,7 +220,7 @@ For OpenClaw without the `outpost` program, or to keep your own memory and setti
 - **It checks for its own updates** once a day, at its makers' server, while its gateway runs. `OPENCLAW_NO_AUTO_UPDATE=1` in the environment stops that.
 - **Its messaging apps are its own.** Telegram, Discord and the rest are set up inside OpenClaw and talk to OpenClaw, not to Outpost's chats.
 
-**Tried on 2026-12-27** with OpenClaw 2026.12.22 on one Linux machine, with a real llama.cpp and Qwen3.5 2B: a question, a task of three tool steps (write a file, run a command, report), `outpost launch openclaw --local` with its web page, and a command approved there. Not tried: Windows, macOS, a GPU, messaging apps, pictures, or OpenClaw as a background service (it would need the token in its own environment).
+**Tried on 2026-12-27** with OpenClaw 2026.12.22 on one Linux machine, with a real llama.cpp and Qwen3.5 2B: a question, a task of three tool steps (write a file, run a command, report), `outpost launch openclaw --local` with its web page, a command approved there, and a chat handed to the cluster with Outpost's tools. Not tried: Windows, macOS, a GPU, messaging apps, pictures, or OpenClaw as a background service (it would need the token in its own environment).
 
 ## Other tools
 
