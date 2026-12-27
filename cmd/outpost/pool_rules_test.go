@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -162,28 +161,5 @@ func TestHelperBackInTheSameRun(t *testing.T) {
 	c.poolNodeBackLocked("n2", true, false, "")
 	if !stale() {
 		t.Error("a new controller leaves a pool that was not whole")
-	}
-}
-
-// A pool whose model is gone from the library and from the node is not tried: only a person can go on.
-func TestPoolOfADeletedLibraryModel(t *testing.T) {
-	g := newNodeLink(t)
-	c := g.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	n := c.nodes["n1"]
-	n.Pool, n.LoadPrefs, n.Hello, c.nodes["n2"].Hello = []string{"n2"}, &ModelLoad{Name: "m"}, gapPoolHello(), gapPoolHello()
-	n.Hello.Models = []ModelInfo{{Name: "m"}}
-	c.liveLocked("n1").conn = &nodeConn{}
-	if l := c.poolLookLocked("n1", time.Time{}, ""); l.warning != "" {
-		t.Errorf("the node has the model: %q", l.warning)
-	}
-	n.Hello.Models = nil
-	if l := c.poolLookLocked("n1", time.Time{}, ""); !strings.Contains(l.warning, "not in the library") || l.step() == poolStepTry {
-		t.Errorf("the model is nowhere: warning %q, step %d", l.warning, l.step())
-	}
-	c.models["m"] = &ModelRec{Name: "m"}
-	if l := c.poolLookLocked("n1", time.Time{}, ""); l.warning != "" {
-		t.Errorf("the library has the model: %q", l.warning)
 	}
 }

@@ -34,8 +34,7 @@ node's owner attached). Ending a pool clears every note above, so that no note i
    after a restart. That model stays. The pool is tried once when something changed that was not tried yet. One exception: a pool that
    failed because the main node did not reach a helper (`poolGave.Unreached`) is tried in its turn, as in state 3,
    because a node that looks for its helpers first loses nothing by a try that fails the same way.
-5. **Waiting for a person.** Something only a person can solve (a node too old to pool, another copy of the file, a model that is
-   neither in the library nor on the main node): said
+5. **Waiting for a person.** Something only a person can solve (a node too old to pool, another copy of the file): said
    once, not tried.
 
 The pool keeper looks at every pool each 15 seconds. What it does at one look is decided by `poolLook.step()` from facts

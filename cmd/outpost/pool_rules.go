@@ -131,12 +131,6 @@ func (c *Controller) poolLookLocked(main string, tried time.Time, settled string
 			l.warning = otherCopyErr(displayName(n), name).Error()
 			break
 		}
-		// Deleted from the library, and the node has no copy: no try can bring it. It used to fail once an hour for
-		// good, with a line in the controller's log and nothing on the Nodes page.
-		if name != "" && c.models[name] == nil && n.Hello != nil && !nodeHasModel(n, name) {
-			l.warning = name + " is not in the library any more, and " + displayName(n) + " has no copy of it: add the model again, or unload it here"
-			break
-		}
 	}
 	return l
 }
