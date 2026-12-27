@@ -250,6 +250,7 @@ func msgPage(f *oleFile, kids []int) encoding.Encoding {
 				return e
 			}
 		}
+		break // a file can list one large stream many times
 	}
 	return encNames["cp1252"]
 }

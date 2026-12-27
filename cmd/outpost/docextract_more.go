@@ -440,6 +440,7 @@ func rtfText(data []byte) (string, error) {
 		}
 	}
 	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+	lastPar := bytes.LastIndex(data, []byte(`\par`)) // looked for once: a file can be all closing braces
 	i := 0
 	for i < len(data) && b.Len() < maxDocText {
 		c := data[i]
@@ -463,7 +464,7 @@ func rtfText(data []byte) (string, error) {
 			}
 			pendingSkip = 0
 			i++
-			if len(stack) == 0 && overflow == 0 && !bytes.Contains(data[i:], []byte(`\par`)) {
+			if len(stack) == 0 && overflow == 0 && lastPar < i {
 				return b.String(), nil // the document ends here, whatever follows
 			}
 		case '\r', '\n':

@@ -124,8 +124,19 @@ func (r *Reader) readIndex() (ok bool) {
 		var hdr dict
 		switch tok := b.readToken(); tok {
 		case keyword("xref"):
-			if hdr = r.readTable(b); hdr == nil {
+			var free []uint32
+			if hdr, free = r.readTable(b); hdr == nil {
 				return false
+			}
+			// A table can name a stream with more objects, for programs that know those; the table calls them deleted.
+			if extra, ok := hdr["XRefStm"].(int64); ok {
+				def, _ := r.at(extra).readObject().(objdef)
+				if strm, ok := def.obj.(stream); !ok || !r.readIndexStream(strm) {
+					return false
+				}
+			}
+			for _, id := range free { // an older index may still name them
+				r.put(id, xref{})
 			}
 		default:
 			b.unreadToken(tok)
@@ -138,10 +149,6 @@ func (r *Reader) readIndex() (ok bool) {
 		}
 		if r.trailer == nil {
 			r.trailer = hdr
-		}
-		// A table can name a stream with more objects, for programs that know those. It comes before the older ones.
-		if extra, ok := hdr["XRefStm"].(int64); ok {
-			next = append([]int64{extra}, next...)
 		}
 		switch prev := hdr["Prev"].(type) {
 		case int64:
@@ -160,24 +167,25 @@ func (r *Reader) put(id uint32, x xref) {
 }
 
 // readTable reads the classic index: "xref", then for each run of objects its first number and their count, then their lines.
-func (r *Reader) readTable(b *buffer) dict {
+// It gives the last part, "trailer", and the numbers of the deleted objects.
+func (r *Reader) readTable(b *buffer) (hdr dict, free []uint32) {
 	for {
 		tok := b.readToken()
 		if tok == keyword("trailer") {
-			hdr, _ := b.readObject().(dict)
-			return hdr
+			hdr, _ = b.readObject().(dict)
+			return hdr, free
 		}
 		start, ok1 := tok.(int64)
 		n, ok2 := b.readToken().(int64)
 		if !ok1 || !ok2 || start < 0 || n < 0 || start+n > math.MaxUint32 {
-			return nil
+			return nil, nil
 		}
 		for i := range n {
 			off, ok1 := b.readToken().(int64)
 			gen, ok2 := b.readToken().(int64)
 			kind, ok3 := b.readToken().(keyword)
 			if !ok1 || !ok2 || !ok3 {
-				return nil
+				return nil, nil
 			}
 			switch kind {
 			case "n":
@@ -185,9 +193,9 @@ func (r *Reader) readTable(b *buffer) dict {
 					r.put(uint32(start+i), xref{gen: uint16(gen), offset: off})
 				}
 			case "f":
-				r.put(uint32(start+i), xref{}) // deleted: an older index may still name it
+				free = append(free, uint32(start+i))
 			default:
-				return nil
+				return nil, nil
 			}
 		}
 	}

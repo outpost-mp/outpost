@@ -475,23 +475,29 @@ func xmlTextWith(data []byte, o xmlTextOpts) (text string, err error) {
 			}
 			if tab[t.Name.Local] {
 				b.WriteByte('\t')
+				size++
 			}
 			switch t.Name.Local {
 			case "br", "cr", "line-break":
 				b.WriteByte('\n')
+				size++
 			case "s": // OpenDocument writes the second and further spaces in a row like this, and the first after a tag
 				if depth > 0 && strings.Contains(t.Name.Space, "text") {
 					n, _ := strconv.Atoi(xmlAttr(t, "c"))
-					b.WriteString(strings.Repeat(" ", min(max(n, 1), 100)))
+					n = min(max(n, 1), 100)
+					b.WriteString(strings.Repeat(" ", n))
+					size += n
 				}
 			case "note":
 				if o.notes != nil && note == nil && len(*o.notes) < maxDocxNotes && strings.Contains(t.Name.Space, "text") {
 					fmt.Fprintf(b, "[^%d]", len(*o.notes)+1)
+					size += len("[^1]")
 					note, noteIn = &strings.Builder{}, b
 					b = note
 				}
 			case "noBreakHyphen": // Ctrl+Shift+hyphen in Word, as in phone numbers and ranges
 				b.WriteByte('-')
+				size++
 			}
 		case xml.EndElement:
 			if isText(t.Name) && depth > 0 {

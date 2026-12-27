@@ -121,6 +121,21 @@ func TestNewestVersionCounts(t *testing.T) {
 	}
 }
 
+// A file for old and new readers has a table that calls some objects deleted, and a stream that says where they are.
+func TestIndexForOldAndNewReaders(t *testing.T) {
+	objs := onePage("(both) Tj")
+	data := file(func(offs []int, at int) string {
+		row := func(off int) string { return fmt.Sprintf("%010d 00000 n \n", off) }
+		ix := strm("/Type /XRef /Size 7 /Index [4 1] /W [1 4 1] /Root 1 0 R", string([]byte{1, 0, 0, byte(offs[3] >> 8), byte(offs[3]), 0}))
+		s := "6 0 obj\n" + ix + "\nendobj\n"
+		return s + "xref\n0 5\n0000000000 65535 f \n" + row(offs[0]) + row(offs[1]) + row(offs[2]) + "0000000000 00000 f \n" +
+			fmt.Sprintf("trailer\n<< /Size 7 /Root 1 0 R /XRefStm %d >>\nstartxref\n%d\n%%%%EOF\n", at, at+len(s))
+	}, objs...)
+	if got := contents(t, "both", data); got != "(both) Tj" {
+		t.Errorf("read %q", got)
+	}
+}
+
 func deflate(s string) string {
 	var b bytes.Buffer
 	w := zlib.NewWriter(&b)

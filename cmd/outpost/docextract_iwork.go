@@ -551,6 +551,7 @@ func iwaCell(buf []byte, off int, strs, rich map[uint64]string) string {
 // Finder: the folder is there again with its name, and the parts are in an Index.zip of their own. old says that the file
 // is in the format from before 2013.
 func iwaFiles(zr *zip.Reader) (files []*zip.File, old bool) {
+	inner := false // only the first is unpacked: a small file can list one a thousand times
 	for _, f := range zr.File {
 		name := f.Name
 		if first, rest, ok := strings.Cut(name, "/"); ok && first != "Index" {
@@ -562,7 +563,8 @@ func iwaFiles(zr *zip.Reader) (files []*zip.File, old bool) {
 		case strings.HasPrefix(name, "Index/"):
 			f.Name = name
 			files = append(files, f)
-		case name == "Index.zip" && len(files) == 0:
+		case name == "Index.zip" && len(files) == 0 && !inner:
+			inner = true
 			body, whole, err := readZipEntry(f, maxDocBytes)
 			if err != nil || !whole {
 				continue

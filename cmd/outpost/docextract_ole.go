@@ -1187,6 +1187,7 @@ func pptText(data []byte) (string, int, error) {
 	for _, i := range f.children(0) { // saved for PowerPoint 95 and 97 at once: the newer one is in a folder of its own
 		if strings.EqualFold(f.entries[i].name, "PP97_DUALSTORAGE") {
 			f.rootAt(i)
+			break
 		}
 	}
 	s := f.stream("PowerPoint Document")

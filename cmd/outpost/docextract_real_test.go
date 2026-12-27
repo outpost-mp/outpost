@@ -341,6 +341,18 @@ func TestKeynoteOrder(t *testing.T) {
 
 // ---- hostile files ----
 
+// zipListedOften is a zip with one packed file that its list of files names n times.
+func zipListedOften(name string, body []byte, n int) []byte {
+	z := testZip(map[string]string{name: string(body)})
+	at := bytes.Index(z, []byte("PK\x01\x02"))
+	end := bytes.LastIndex(z, []byte("PK\x05\x06"))
+	tail := bytes.Clone(z[end:])
+	binary.LittleEndian.PutUint16(tail[8:], uint16(n))
+	binary.LittleEndian.PutUint16(tail[10:], uint16(n))
+	binary.LittleEndian.PutUint32(tail[12:], uint32(n*(end-at)))
+	return append(append(bytes.Clone(z[:at]), bytes.Repeat(z[at:end], n)...), tail...)
+}
+
 func TestReadersOfRealFilesStaySmall(t *testing.T) {
 	quick := func(what string, f func()) {
 		t.Helper()
@@ -376,6 +388,40 @@ func TestReadersOfRealFilesStaySmall(t *testing.T) {
 		if n := len(rtfUnpack(b)); n > msgMaxBody+200 {
 			t.Errorf("%d bytes", n)
 		}
+	})
+	// Found by the review: small files that name one large thing many times, or send a reader over the rest of the file
+	// again and again. Each took from ten seconds to hours.
+	quick("RTF, closing braces", func() {
+		_, _, _ = extractDocument("a.rtf", []byte(`{\rtf1 hello}`+strings.Repeat("}", 8<<20)+`\par`))
+	})
+	quick("Keynote, one Index.zip many times", func() {
+		_, _, _ = extractDocument("a.key", zipListedOften("Index.zip", bytes.Repeat([]byte{0}, 25<<20), 2000))
+	})
+	quick("docx, charts that are not there", func() {
+		_, _, _ = extractDocument("a.docx", testZip(map[string]string{"word/document.xml": `<w:document xmlns:w="w" xmlns:r="r"><w:body>` + strings.Repeat(`<c:chart id="q"/>`, 400000) + `</w:body></w:document>`,
+			"word/_rels/document.xml.rels": relsHead + strings.Repeat(rel("r", "chart", "x"), 20000) + `</Relationships>`}))
+	})
+	quick("odt, spaces", func() {
+		text, _, err := extractDocument("a.odt", testZip(map[string]string{"content.xml": `<office:document-content xmlns:office="o" xmlns:text="urn:text"><office:text><text:p>x` + strings.Repeat(`<text:s text:c="100"/>`, 2<<20) + `</text:p></office:text></office:document-content>`}))
+		if err != nil || !strings.HasPrefix(text, "x") {
+			t.Errorf("%.20q %v", text, err)
+		}
+	})
+	same := func(n int, kid func(i int) *cfbNode) []byte {
+		var kids []*cfbNode
+		for i := range n {
+			kids = append(kids, kid(i))
+		}
+		return buildCFB(kids)
+	}
+	quick("msg, many properties", func() {
+		props := make([]byte, 5000)
+		_, _, _ = extractDocument("a.msg", same(3000, func(int) *cfbNode { return &cfbNode{name: "__properties_version1.0", data: props} }))
+	})
+	quick("ppt, many storages", func() {
+		_, _, _ = extractDocument("a.ppt", same(3000, func(int) *cfbNode {
+			return &cfbNode{name: "PP97_DUALSTORAGE", dir: true, kids: []*cfbNode{{name: "x", data: []byte("x")}}}
+		}))
 	})
 	locked := office97(t, "locked.xls")
 	for i := range 300 {

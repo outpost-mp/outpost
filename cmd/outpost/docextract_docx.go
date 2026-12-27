@@ -482,30 +482,36 @@ func docxNotes(d *docxWalk, kind string, part []byte, into map[string]string) {
 
 // officeGraphics returns what a chart or a piece of SmartArt says, by the id its document or slide has for it.
 func officeGraphics(p *partReader, base string, rels ooxmlRels) func(id string) string {
+	type graphic struct {
+		target string
+		chart  bool
+	}
+	known := map[string]graphic{} // a file can have thousands of both, relations and places that name one
+	for _, r := range rels.Rel {
+		chart := strings.HasSuffix(r.Type, "/chart")
+		if _, twice := known[r.ID]; !twice && r.ID != "" && (chart || strings.HasSuffix(r.Type, "/diagramData")) {
+			known[r.ID] = graphic{r.Target, chart}
+		}
+	}
 	read := 0
 	return func(id string) string {
-		for _, r := range rels.Rel {
-			chart := strings.HasSuffix(r.Type, "/chart")
-			if id == "" || r.ID != id || !chart && !strings.HasSuffix(r.Type, "/diagramData") {
-				continue
-			}
-			if read++; read > maxDocxParts {
-				return ""
-			}
-			part, err := p.read(zipTarget(base, r.Target))
-			if err != nil {
-				return ""
-			}
-			text := ""
-			if chart {
-				text = chartText(part)
-			} else {
-				text, _ = xmlText(part, isWordText, map[string]bool{"p": true}, nil)
-			}
-			if text = strings.TrimSpace(text); text != "" {
-				return "\n" + text + "\n"
-			}
+		g, ok := known[id]
+		if !ok || read >= maxDocxParts {
 			return ""
+		}
+		read++
+		part, err := p.read(zipTarget(base, g.target))
+		if err != nil {
+			return ""
+		}
+		text := ""
+		if g.chart {
+			text = chartText(part)
+		} else {
+			text, _ = xmlText(part, isWordText, map[string]bool{"p": true}, nil)
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			return "\n" + text + "\n"
 		}
 		return ""
 	}
