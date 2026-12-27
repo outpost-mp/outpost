@@ -14,7 +14,7 @@ func TestProcessBirth(t *testing.T) {
 	if me == "" || me != ProcessBirth(os.Getpid()) {
 		t.Fatalf("this program's birth: %q, then %q", me, ProcessBirth(os.Getpid()))
 	}
-	time.Sleep(50 * time.Millisecond) // two programs started in the same clock tick (10 ms) have the same birth, and different numbers
+	time.Sleep(50 * time.Millisecond)                         // two programs started in the same clock tick (10 ms) have the same birth, and different numbers
 	cmd := exec.Command("sh", "-c", "read x; exec sleep 300") // it becomes another program when told to
 	in, err := cmd.StdinPipe()
 	if err != nil {
