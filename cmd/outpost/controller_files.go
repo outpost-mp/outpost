@@ -216,13 +216,21 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 	if total > maxJobFiles || total < 0 {
 		return nil, fmt.Errorf("the files total %s, over the %s limit", humanBytes(total), humanBytes(maxJobFiles))
 	}
-	if blobs {
-		if nc := c.connOf(nodeID); nc != nil {
-			defer func() { _ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID}) }()
-		}
-	}
 	var peer transfer.Peer
 	var token string
+	if blobs {
+		defer func() { // on the connection the node has then: it may have a new one
+			if p := recover(); p != nil { // running after a fault (crash.go)
+				defer crashAfterCleanup("fetchJobFiles", p)()
+			}
+			if nc := c.connOf(nodeID); nc != nil {
+				if token != "" {
+					_ = nc.send("peer.grant", PeerGrant{Token: token})
+				}
+				_ = nc.send("ws.close", WSClose{WorkspaceID: "ws_" + jobID})
+			}
+		}()
+	}
 	if blobs {
 		p, nc, err := c.peerFor(nodeID)
 		if err != nil {
@@ -237,7 +245,6 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		if err := nc.send("peer.grant", PeerGrant{Token: token, TTLSeconds: int(time.Hour / time.Second)}); err != nil {
 			return nil, err
 		}
-		defer func() { _ = nc.send("peer.grant", PeerGrant{Token: token}) }()
 	}
 	var out []Artifact
 	var done int64
@@ -249,7 +256,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return out, err
 		}
-		if f.Blob {
+		if f.Blob && f.Bytes > 0 { // a node with more files than fit in a message leaves empty ones to be fetched too
 			base := done
 			_, err := transfer.Fetch(ctx, transfer.Request{
 				ID: "art/" + jobID + "/" + f.Path, Dest: p, Size: f.Bytes, SHA256: f.SHA256,

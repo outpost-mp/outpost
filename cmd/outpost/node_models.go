@@ -172,6 +172,8 @@ func humanBytes(b int64) string {
 // resendHello refreshes the controller's view of models and runtime.
 func (n *Node) resendHello() {
 	n.storageChanged() // the hello is resent when the model list changes
+	n.helloMu.Lock()
+	defer n.helloMu.Unlock()
 	h := n.hello()
 	if n.send("node.hello_update", h) == nil {
 		n.stats.follow(h.gpuDirs)

@@ -220,6 +220,11 @@ func (n *Node) adoptModel(name string) {
 		fail("bad model name")
 		return
 	}
+	defer n.oneCopy("adopt " + name)() // asked twice: the second waits for the first, and has nothing left to do
+	if _, err := n.modelManifest(name); err == nil {
+		n.opStatus(op, name, "done", 0, 0, "")
+		return
+	}
 	var stray *StrayModel
 	for _, s := range n.listStrays() {
 		if s.Name == name {

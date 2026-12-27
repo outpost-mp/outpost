@@ -76,6 +76,10 @@ type Node struct {
 	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
 	conn        *websocket.Conn
 	connMu      sync.Mutex
+	helloMu     sync.Mutex     // held while a hello is built and sent: one that was begun earlier must not arrive last
+	beatNo      atomic.Int64   // counts the heartbeats begun
+	beatMu      sync.Mutex     // held while one is sent
+	beatSent    int64          // the number of the newest one sent (beatMu)
 	link        *movingConn    // the network connection below conn (connMu)
 	mail        nodeMail       // reports the controller has not confirmed (link.go)
 	opsNow      map[string]int // operations under way (mu; opBegin)
@@ -697,7 +701,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	// heartbeats), and the hello takes a while to build, so it is built before anything else can
 	// see the connection and written under the send lock, which is released with the connection
 	// in place.
-	if err := n.sendHelloFirst(conn, link, n.hello()); err != nil {
+	n.helloMu.Lock() // what changes while it is built is told right after it (resendHello), not to no connection
+	err = n.sendHelloFirst(conn, link, n.hello())
+	n.helloMu.Unlock()
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1143,10 +1150,18 @@ func autoMaxJobs(hw Hardware) int {
 func (n *Node) pushHeartbeat() { _ = n.sendHeartbeat() }
 
 func (n *Node) sendHeartbeat() error {
+	no := n.beatNo.Add(1)
 	hb := n.buildHeartbeat()
 	if n.sleepObserve(&hb, time.Now()) { // idle long enough to sleep (node_sleep.go)
 		go n.sleepAsk()
 	}
+	// Not one lock over both steps, as for the hello: building one can unload the model (yieldObserve), which sends its own.
+	n.beatMu.Lock()
+	defer n.beatMu.Unlock()
+	if no < n.beatSent {
+		return nil // one that was begun later has gone out: it knows better
+	}
+	n.beatSent = no
 	return n.send("node.heartbeat", hb)
 }
 
@@ -1400,7 +1415,8 @@ func (n *Node) cancelJob(id string) {
 		c()
 	}
 	n.mu.Unlock()
-	n.dropJobMail(id) // nobody waits for it
+	// Nobody waits for its output. Its end is still told: the controller counts the job as running until it hears of it.
+	n.mail.drop(func(it mailItem) bool { return it.job == id && it.typ == "job.output" })
 }
 
 // loadAsked runs a load the controller asked for, with the ticket taken when the request arrived.
@@ -1462,6 +1478,9 @@ func (n *Node) runAccepted(ctx context.Context, cancel context.CancelFunc, jd Jo
 	finish := func() {
 		releaseWS()
 		n.markStoppedByPause(&res)
+		if res.Status == "cancelled" && n.restartingNow() { // by the node's own end, not by the person: another node can do it
+			res.Status, res.Error = "failed", errf("lost", true, "the node restarted or was stopped in the middle of this job")
+		}
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
 			log.Printf("job %s: could not send result: %v", jd.JobID, explainErr(err))
