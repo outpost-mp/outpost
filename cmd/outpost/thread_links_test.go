@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A link the person pasted in the project chat stays theirs when the project chat passes the message, or a brief
@@ -82,6 +84,7 @@ func TestPaidPlannerOpensThePersonsLinkInAThread(t *testing.T) {
 // Links of a written request that planning does not open are named in the task.
 func TestLinksPlanningDoesNotOpenAreSaid(t *testing.T) {
 	c, _ := shareFixture(t)
+	noWebFor("https://docs.example.com/guide", "https://example.org/two", "http://192.0.2.9/notes", "http://192.0.2.7/admin")
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
 	ws := &webStats{}
 	ws.seedUserURLs("https://docs.example.com/guide")
@@ -140,6 +143,7 @@ func TestEditingASentMessageKeepsWhoseLinksTheyAre(t *testing.T) {
 // The person's link is read however many others the request holds, also when it stands in bold.
 func TestPersonsLinkBehindManyOthersIsRead(t *testing.T) {
 	c, _ := shareFixture(t)
+	noWebFor("https://docs.example.com/guide", "https://example.org/two", "http://192.0.2.9/notes", "http://192.0.2.7/admin")
 	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
 	ws := &webStats{}
 	ws.seedUserURLs("https://docs.example.com/guide")
@@ -234,5 +238,17 @@ func TestLinkCapSaysWhatItLeavesOut(t *testing.T) {
 	tk := &Task{Messages: []TaskMessage{{Role: "user", Kind: "text", LimitURLs: true, AskURLs: ask}, {Role: "user", Kind: "text", Text: "and https://typed.example/now"}}}
 	if got := c.roundURLs(tk); len(got) != webMaxURLs || got[4] != "https://typed.example/now" || got[0] != "https://a.example/1" {
 		t.Errorf("planning would read %q", got)
+	}
+}
+
+// noWebFor answers these links from the page cache, so that a task a test starts does not dial out for them. A dial
+// that is still going on when the test ends reads webBlocked while another test sets it.
+func noWebFor(urls ...string) {
+	webCacheMu.Lock()
+	defer webCacheMu.Unlock()
+	for _, u := range urls {
+		for _, private := range []bool{true, false} {
+			storeWebCacheLocked(fmt.Sprintf("%v|%s", private, u), webEntry{text: "page", at: time.Now()})
+		}
 	}
 }
